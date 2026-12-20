@@ -3,7 +3,9 @@
 //! builds, an operation's from Python's numeric tower, a conditional's and a boolean operation's as the union of its branches.
 use super::interface::TypeFactsServicePort;
 use crate::domain::expression_types::constants as expression_types_constants;
-use crate::domain::expression_types::types::{BasicType, Resolution, TypeInclusion};
+use crate::domain::expression_types::types::{
+    BasicType, Resolution, TypeInclusion, TypeResolutions,
+};
 use crate::domain::literal_facts::interface::LiteralFactsServicePort;
 use crate::domain::node::interface::NodeServicePort;
 use crate::domain::node::types::SyntaxFile;
@@ -239,8 +241,7 @@ impl<I: Instruments, G: NodeServicePort, Lit: LiteralFactsServicePort> TypeFacts
 
     fn resolution(&self, node: AnyNodeRef<'_>, known: &[Resolution]) -> Resolution {
         let of = |operand: &Expr| {
-            self.nodes
-                .id_of(operand)
+            Option::from(self.nodes.id_of(operand))
                 .and_then(|id| known.get(usize::from(self.nodes.index_of(id))))
                 .cloned()
                 .unwrap_or(Resolution::Unknown)
@@ -278,15 +279,18 @@ impl<I: Instruments, G: NodeServicePort, Lit: LiteralFactsServicePort> TypeFacts
                 &of(&operation.right),
             )
         } else {
-            self.literals
-                .properties(node)
-                .map_or(Resolution::Unknown, |literal| {
-                    Resolution::Atom(expression_types_constants::literal_type(literal.kind))
-                })
+            match self.literals.properties(node) {
+                crate::domain::literal_facts::types::LiteralPropertiesMatch::Properties(
+                    literal,
+                ) => Resolution::Atom(expression_types_constants::literal_type(literal.kind)),
+                crate::domain::literal_facts::types::LiteralPropertiesMatch::NotPrimitiveLiteral => {
+                    Resolution::Unknown
+                }
+            }
         }
     }
 
-    fn resolutions(&self, file: &SyntaxFile<'_>, types: &mut Vec<Resolution>) {
+    fn resolutions(&self, file: &SyntaxFile<'_>, types: &mut TypeResolutions) {
         let mark = self.instruments.enter(PointName::from(concat!(
             module_path!(),
             stringify!(::),

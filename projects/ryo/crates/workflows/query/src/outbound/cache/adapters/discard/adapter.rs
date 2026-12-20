@@ -3,7 +3,7 @@
 use crate::outbound::cache::errors::CacheError;
 use crate::outbound::cache::interface::CacheOutboundPort;
 use crate::outbound::cache::types::{
-    BuildIdentity, CacheOutcome, CachePersistence, CachePoint, Kept,
+    BuildIdentityLookup, CacheOutcome, CachePersistence, CachePoint, Kept,
 };
 use instrumentation::{Instruments, OutcomeName, PointName};
 
@@ -46,7 +46,7 @@ impl<I: Instruments> CacheOutboundPort for CacheDiscardAdapter<I> {
         Ok(())
     }
 
-    fn build_identity(&self) -> Result<Option<BuildIdentity>, CacheError> {
-        Ok(None)
+    fn build_identity(&self) -> Result<BuildIdentityLookup, CacheError> {
+        Ok(BuildIdentityLookup::Absent)
     }
 }

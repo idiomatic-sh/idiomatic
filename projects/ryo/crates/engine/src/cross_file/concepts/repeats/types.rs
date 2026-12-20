@@ -61,6 +61,73 @@ pub struct NodeReuseCandidate {
     pub(crate) deps: ReuseDeps,
 }
 
+/// Ordered candidate plan nodes eligible for [`NodeReuseMemo`] caching.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ReusableNodes(pub Vec<NodeReuseCandidate>);
+
+impl core::ops::Deref for ReusableNodes {
+    type Target = Vec<NodeReuseCandidate>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl core::ops::DerefMut for ReusableNodes {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl AsRef<[NodeReuseCandidate]> for ReusableNodes {
+    fn as_ref(&self) -> &[NodeReuseCandidate] {
+        &self.0
+    }
+}
+
+impl From<Vec<NodeReuseCandidate>> for ReusableNodes {
+    fn from(value: Vec<NodeReuseCandidate>) -> Self {
+        Self(value)
+    }
+}
+
+impl IntoIterator for ReusableNodes {
+    type Item = NodeReuseCandidate;
+    type IntoIter = std::vec::IntoIter<NodeReuseCandidate>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a ReusableNodes {
+    type Item = &'a NodeReuseCandidate;
+    type IntoIter = core::slice::Iter<'a, NodeReuseCandidate>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
+impl PartialEq<Vec<NodeReuseCandidate>> for ReusableNodes {
+    fn eq(&self, other: &Vec<NodeReuseCandidate>) -> bool {
+        self.0 == *other
+    }
+}
+
+impl PartialEq<[NodeReuseCandidate]> for ReusableNodes {
+    fn eq(&self, other: &[NodeReuseCandidate]) -> bool {
+        self.0.as_slice() == other
+    }
+}
+
+impl<const N: usize> PartialEq<[NodeReuseCandidate; N]> for ReusableNodes {
+    fn eq(&self, other: &[NodeReuseCandidate; N]) -> bool {
+        self.0.as_slice() == other.as_slice()
+    }
+}
+
 /// Whether [`NodeReuseMemo`] is active for the current program group.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ReuseToggle {

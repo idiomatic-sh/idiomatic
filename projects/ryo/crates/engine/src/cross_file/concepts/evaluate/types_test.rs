@@ -80,7 +80,7 @@ fn publish_request_holds_bound_emit_and_scope() {
         project_for_memo: &[],
         hosted_for_memo: &[],
         paths: &shard_paths,
-        file_sources: &file_sources,
+        file_sources: &crate::cross_file::concepts::framing::types::FileSourceMap(file_sources),
         words: &dict,
         answer_words: &mut answer_words,
     };

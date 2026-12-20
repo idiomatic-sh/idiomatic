@@ -83,7 +83,9 @@ impl<I: Instruments, G: NodeServicePort + Send + Sync + 'static> FactNotesServic
                 }
                 let module_clean = written_module.trim_start_matches('.');
                 for alias in aliases {
-                    let Some(id) = self.nodes.id_of(alias) else {
+                    let crate::domain::node::types::NodePosition::Present(id) =
+                        self.nodes.id_of(alias)
+                    else {
                         continue;
                     };
                     let span = Element::from((table, id)).span;

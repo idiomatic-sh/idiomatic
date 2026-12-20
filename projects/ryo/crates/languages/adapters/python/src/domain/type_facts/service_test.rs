@@ -2,7 +2,7 @@
 use super::interface::TypeFactsServicePort;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
-use crate::domain::expression_types::types::{BasicType, Resolution};
+use crate::domain::expression_types::types::{BasicType, Resolution, TypeResolutions};
 use crate::domain::node::interface::NodeServicePort as _;
 use crate::domain::nodes::types::Node;
 use crate::fixtures as syntax_files;
@@ -49,7 +49,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(source: Input) -> &'static str {
     let mut shown: Vec<String> = Vec::new();
     syntax_files::with_file(source, &mut |file| {
-        let mut types = Vec::new();
+        let mut types = TypeResolutions::default();
         super::factory::new(
             crate::fixtures::contracts::nodes(),
             crate::domain::literal_facts::factory::new(
@@ -62,9 +62,10 @@ fn subject(source: Input) -> &'static str {
         .resolutions(file, &mut types);
         for numbered in crate::fixtures::contracts::nodes().typed_nodes(file) {
             if let AnyNodeRef::StmtExpr(statement) = numbered.node
-                && let Some(found) = crate::fixtures::contracts::nodes()
-                    .id_of(&*statement.value)
-                    .and_then(|id| types.get(usize::try_from(u32::from(id)).unwrap_or(usize::MAX)))
+                && let Some(found) = Option::<ryo_language::Position>::from(
+                    crate::fixtures::contracts::nodes().id_of(&*statement.value),
+                )
+                .and_then(|id| types.get(usize::try_from(u32::from(id)).unwrap_or(usize::MAX)))
             {
                 shown.push(format!("{found:?}"));
             }
@@ -92,8 +93,8 @@ fn check(service: &impl TypeFactsServicePort) {
     assert_eq!(service.resolution(literal, &[]), integer);
     assert_eq!(service.union(integer.clone(), float.clone()), float);
     assert_eq!(service.binary(Node::Div, &integer, &integer), float);
-    let expected = vec![Resolution::Unknown, Resolution::Unknown, integer];
-    let mut actual = Vec::new();
+    let expected = TypeResolutions(vec![Resolution::Unknown, Resolution::Unknown, integer]);
+    let mut actual = TypeResolutions::default();
     assert_ne!(actual, expected);
     service.resolutions(&file, &mut actual);
     assert_eq!(actual, expected);

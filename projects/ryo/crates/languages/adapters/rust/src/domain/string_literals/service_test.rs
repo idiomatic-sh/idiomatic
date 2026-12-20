@@ -55,7 +55,7 @@ fn subject(service: &impl StringLiteralsServicePort, scenario: Scenario) -> &'st
                     crate::fixtures::contracts::navigation(QuietKit).kind(&tree, *at)
                         == Kind::Node(Node::Literal)
                 })
-                .and_then(|at| service.string_token(&tree, at))
+                .and_then(|at| Option::from(service.string_token(&tree, at)))
                 .is_some_and(|tok| {
                     crate::fixtures::contracts::navigation(QuietKit).kind(&tree, tok)
                         == Kind::Token(Token::String)

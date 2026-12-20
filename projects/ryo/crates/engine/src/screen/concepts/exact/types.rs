@@ -90,6 +90,46 @@ pub struct CollectedClauses {
     pub word_origin: WordClauseOrigin,
 }
 
+/// Per-node memoization table used during bottom-up rule clause collection.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default)]
+pub struct ClauseCollectionMemo(
+    pub rustc_hash::FxHashMap<ryo_operators::steps::types::PlanNodeId, CollectedClauses>,
+);
+
+impl core::ops::Deref for ClauseCollectionMemo {
+    type Target = rustc_hash::FxHashMap<ryo_operators::steps::types::PlanNodeId, CollectedClauses>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl core::ops::DerefMut for ClauseCollectionMemo {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+/// Active DFS recursion stack guarding cycles during bottom-up rule clause collection.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ActivePlanNodes(pub rustc_hash::FxHashSet<ryo_operators::steps::types::PlanNodeId>);
+
+impl core::ops::Deref for ActivePlanNodes {
+    type Target = rustc_hash::FxHashSet<ryo_operators::steps::types::PlanNodeId>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl core::ops::DerefMut for ActivePlanNodes {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
 /// Resolved logical column ordinal and cell kind for one input source column.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SourceColumnInfo {

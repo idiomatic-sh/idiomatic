@@ -37,3 +37,30 @@ pub(super) struct ResolutionInputs<C, D, N> {
     /// Recognize builtin names.
     pub(super) names: N,
 }
+
+/// Outcome of statically resolving a read name to a file definition.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ResolvedBinding {
+    /// Resolved to the definition at this syntax position.
+    Bound(Position),
+    /// Did not resolve to a file definition.
+    Unresolved,
+}
+
+impl From<Option<Position>> for ResolvedBinding {
+    fn from(value: Option<Position>) -> Self {
+        match value {
+            Some(position) => Self::Bound(position),
+            None => Self::Unresolved,
+        }
+    }
+}
+
+impl From<ResolvedBinding> for Option<Position> {
+    fn from(value: ResolvedBinding) -> Self {
+        match value {
+            ResolvedBinding::Bound(position) => Some(position),
+            ResolvedBinding::Unresolved => None,
+        }
+    }
+}

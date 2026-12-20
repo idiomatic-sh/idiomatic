@@ -346,7 +346,7 @@ fn subject() -> impl Fn(Input) -> Value {
         grammar,
         crate::domain::pieces::factory::new,
     );
-    let pending = RefCell::new(Vec::new());
+    let pending = RefCell::new(super::types::ShapeVisitStack::default());
     move |source| {
         let answer = found::found_by(source, |tree, pieces| {
             shapes.find_into(tree, pieces, &mut pending.borrow_mut());
@@ -360,7 +360,7 @@ fn subject() -> impl Fn(Input) -> Value {
 fn check(service: &impl TreeShapesServicePort) {
     let (tree, _) = found::construct("package p\n", GrammarForm::Source);
     let mut pieces = AstPieces::default();
-    let mut pending = Vec::new();
+    let mut pending = super::types::ShapeVisitStack::default();
     let expected = AstPieces {
         lexemes: vec![
             Lexeme {
@@ -377,5 +377,5 @@ fn check(service: &impl TreeShapesServicePort) {
     assert_ne!(pieces, expected);
     service.find_into(&tree, &mut pieces, &mut pending);
     assert_eq!(pieces, expected);
-    assert_eq!(pending, []);
+    assert!(pending.is_empty());
 }

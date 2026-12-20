@@ -6,8 +6,8 @@ use crate::domain::packages::constants::{
 use crate::domain::packages::interface::PackagesServicePort;
 use crate::domain::packages::types::{
     Checkout, Declared, Dependency, DependencyName, ManifestPath, Marker, Naming, Normalized,
-    Package, PackageLocation, PackageSet, PackageTarget, Parsed, Redirect, Reference, Replacement,
-    Requirement, Revision, Specifier, Wired, Wiring, Written,
+    Package, PackageDependencies, PackageLocation, PackageSet, PackageTarget, Parsed, Redirect,
+    Reference, Replacement, Requirement, Revision, Specifier, Wired, Wiring, Written,
 };
 use crate::domain::patterns::constants::SEPARATOR;
 use crate::domain::patterns::types::{Directory, PackageMembership, PatternPart};
@@ -217,7 +217,7 @@ impl<P: PackagesServicePort, I: Instruments> DependenciesServicePort for Depende
         }
     }
 
-    fn dependencies_of(&self, packages: &PackageSet) -> Vec<Dependency> {
+    fn dependencies_of(&self, packages: &PackageSet) -> PackageDependencies {
         let mut found = Vec::new();
         let members = self.packages.members_of(packages);
         for package in &packages.packages {
@@ -265,7 +265,7 @@ impl<P: PackagesServicePort, I: Instruments> DependenciesServicePort for Depende
                 }
             }
         }
-        found
+        PackageDependencies(found)
     }
 
     fn wirings_in(&self, files: &[FilePath], packages: &PackageSet) -> Wired<Wiring> {
@@ -280,9 +280,9 @@ impl<P: PackagesServicePort, I: Instruments> DependenciesServicePort for Depende
             .into_iter()
             .filter_map(|dependency| {
                 Some(Wiring {
-                    source: self.packages.file_of(files, &dependency.source)?,
+                    source: Option::from(self.packages.file_of(files, &dependency.source))?,
                     target: match &dependency.target {
-                        Some(target) => self.packages.file_of(files, target)?,
+                        Some(target) => Option::from(self.packages.file_of(files, target))?,
                         None => FileId::NO_FILE,
                     },
                     dependency,
@@ -291,7 +291,7 @@ impl<P: PackagesServicePort, I: Instruments> DependenciesServicePort for Depende
             .collect();
         let result = Wired {
             rows,
-            refused: self.packages.causes_of(packages),
+            refused: self.packages.causes_of(packages).0,
         };
         self.instruments.leave(mark, &[]);
         result

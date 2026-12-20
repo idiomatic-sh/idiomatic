@@ -1,6 +1,6 @@
 //! The `indent_region` concept's interface.
 
-use crate::domain::layout_facts::types::IndentationRegion;
+use crate::domain::layout_facts::types::IndentationRegions;
 use crate::domain::node::types::SyntaxFile;
 use ryo_language::Instruments;
 
@@ -28,8 +28,8 @@ pub(crate) trait IndentProjectionServicePort {
     fn fill(
         &mut self,
         file: &SyntaxFile<'_>,
-        regions: &mut Vec<IndentationRegion>,
-        open: &mut Vec<IndentationRegion>,
+        regions: &mut IndentationRegions,
+        open: &mut IndentationRegions,
         words: &mut Dictionary,
     ) -> FileRows;
 }

@@ -71,7 +71,12 @@ where
                     outcome: spelling.fixed_word(words, memo, writer.label(outcome)),
                     invalid_type: writer.invalid_type_word(words, outcome),
                     selector: spelling.word(words, NameText::from(field.selector_text.0.as_ref())),
-                    conversion: writer.conversion_word(words, field.conversion),
+                    conversion: writer.conversion_word(
+                        words,
+                        crate::domain::standard_format_spec::types::ConversionChoice::from(
+                            field.conversion,
+                        ),
+                    ),
                     file: syntax.file,
                     span: nodes.span_at(&syntax, id),
                 });

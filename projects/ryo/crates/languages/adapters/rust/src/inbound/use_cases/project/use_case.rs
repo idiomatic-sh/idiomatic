@@ -6,7 +6,7 @@ use crate::domain::conditions::interface::ConditionsServicePort as Batch;
 use crate::domain::language::constants::{COUNT_JOBS, UNORDERED_PROJECT, UNPAIRED_NOTES};
 use crate::domain::link_state::interface::LinkStateServicePort as LinkState;
 use crate::domain::links::interface::LinksServicePort as Links;
-use crate::domain::links::types::{LinkRun, Linked};
+use crate::domain::links::types::{FileExaminations, LinkRun, Linked, PackageModuleTrees};
 use crate::domain::manifests::collections::manifests::analyzed_source::item::AnalyzedSourceItem;
 use crate::domain::manifests::collections::manifests::file_package::item::FilePackageItem;
 use crate::domain::manifests::collections::manifests::manifest_diagnostic::item::ManifestDiagnosticItem;
@@ -14,7 +14,7 @@ use crate::domain::manifests::collections::manifests::package_dependency::item::
 use crate::domain::manifests::collections::manifests::source_dependency::item::SourceDependencyItem;
 use crate::domain::manifests::collections::manifests::workspace_member::item::WorkspaceMemberItem;
 use crate::domain::manifests::interface::ManifestsServicePort;
-use crate::domain::module_tree::types::ModuleSegment;
+use crate::domain::module_tree::types::ModuleSegmentSet;
 use crate::domain::package_index::interface::PackageIndexServicePort as PackageIndex;
 use crate::domain::package_index::types::{IndexedProject, ListIndex};
 use crate::domain::packages::constants::{CONFIGURATION, LEGACY_CONFIGURATION};
@@ -22,7 +22,8 @@ use crate::domain::packages::interface::PackagesServicePort as ReadPackages;
 use crate::domain::packages::types::{Located, PackageRefusal, Packages};
 use crate::domain::paths::interface::PathsServicePort as Paths;
 use crate::domain::paths::types::{
-    EntryName, FileText, Height, Look, ManifestSupply, PathLinking, RepoPath, Section, Settlement,
+    DirectoryEntries, EntryName, FileText, Height, Look, ManifestSupply, PathLinking, RepoPath,
+    Section, Settlement,
 };
 use crate::domain::rust_targets::types::Package;
 use crate::domain::rust_targets::types::{Manifest as TargetManifest, Pattern, WrittenPath};
@@ -83,7 +84,7 @@ use ryo_language::project::concepts::project_entry::interface::ProjectEntrySourc
 use ryo_language::project::concepts::provider::interface::PerFileHandle;
 use ryo_language::project::concepts::provider::interface::ProviderServicePort;
 use ryo_language::project::concepts::provider::types::NoPerFileReader as NoPerFileProject;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 /// 128-bit FNV-1a offset basis for consulted dependency fingerprints.
 const FNV1A_OFFSET_BASIS: u128 = 0x6c62_272e_07bb_0142_62b8_2175_6295_c58d;
@@ -220,13 +221,14 @@ where
                 Ok(Some(links.declared_in(&note)))
             },
         ))
-        .run(request.notes);
+        .run(request.notes)
+        .0;
         finish(declared_start, Count::from(request.notes.len()));
         let declared = declared
             .into_iter()
             .collect::<Result<Vec<_>, NotesError>>()?;
         let externs = links.externs_in(packages);
-        let names: BTreeSet<ModuleSegment> = declared
+        let names: ModuleSegmentSet = declared
             .into_iter()
             .flatten()
             .flatten()
@@ -248,7 +250,8 @@ where
                 Ok(Some(links.facts_in(&note, &names)))
             },
         ))
-        .run(request.notes);
+        .run(request.notes)
+        .0;
         finish(facts_start, Count::from(request.notes.len()));
         let facts = facts.into_iter().collect::<Result<Vec<_>, NotesError>>()?;
         drop(names);
@@ -262,9 +265,10 @@ where
             self.adapters.scheduler.as_ref(),
             |_: Count, package: &Package| links.draw(run, package),
         ))
-        .run(&owners.directories);
+        .run(&owners.directories)
+        .0;
         finish(drawn_start, Count::from(owners.directories.len()));
-        let trees: BTreeMap<_, _> = drawn
+        let trees: PackageModuleTrees = drawn
             .into_iter()
             .map(|each| (each.directory, each.trees))
             .collect();
@@ -282,12 +286,13 @@ where
                 )
             },
         ))
-        .run(request.files);
+        .run(request.files)
+        .0;
         finish(examined_start, Count::from(request.files.len()));
         let gaps = self.env.links.gaps_in(&trees);
         drop(trees);
         drop(externs);
-        Ok(links.merged(run, gaps, examined))
+        Ok(links.merged(run, gaps, FileExaminations(examined)))
     }
 
     /// Reads packages either from disk or from a host-supplied file list.
@@ -330,10 +335,7 @@ where
                         read
                     }
                 };
-                let value = self
-                    .env
-                    .paths
-                    .present(text)
+                let value = Option::from(self.env.paths.present(text))
                     .ok_or_else(|| Reason(path.0.clone()))
                     .and_then(|content| self.parsed(&content));
                 let _old = looking.manifests.seen.insert(path, value);
@@ -343,7 +345,7 @@ where
                     Section::Present(files) => {
                         self.env.paths.entries_among(files, supplied, &directory)
                     }
-                    Section::Absent => repository.entries(&directory).0,
+                    Section::Absent => DirectoryEntries(repository.entries(&directory).0),
                 };
                 let _old = looking.directories.seen.insert(directory, value);
             }
@@ -416,7 +418,7 @@ where
             let names: Vec<&EntryName> = group.iter().map(|item| &item.name).collect();
             match self.adapters.matching.match_batch(&pattern, &names) {
                 Ok(outcomes) => {
-                    for (item, outcome) in group.into_iter().zip(outcomes) {
+                    for (item, outcome) in group.into_iter().zip(outcomes.0) {
                         drop(looking.matches.seen.insert(item, Ok(outcome)));
                     }
                 }
@@ -659,7 +661,7 @@ where
                 derived = self.linked(request, &packages, &index)?;
             }
             if place {
-                derived.placement = self.env.links.packaged_in(request.files, index);
+                derived.placement = self.env.links.packaged_in(request.files, index).0;
             }
         }
         // Every resolution needs the unlisted suffix. Gather its names once under project

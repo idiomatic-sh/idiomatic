@@ -1,7 +1,9 @@
 //! Contract for binary wire encoding and decoding of [`OperatorCall`] argument structs.
 
 use super::super::pack_wire::types::{WireBytes, WireOwnedBytes, WireTag};
-use crate::domain::pack_cache::types::{CallPool, PackDecodeFault};
+use crate::domain::pack_cache::types::{
+    CallPool, DecodedColumns, DecodedOutputColumns, PackDecodeFault,
+};
 use instrumentation::Instruments;
 use ryo_operators::operands::types::OutputColumn;
 use ryo_operators::operator_catalog::types::{
@@ -23,7 +25,7 @@ pub(crate) trait CallArgsCodecServicePort: Send + Sync {
     /// # Errors
     ///
     /// Returns [`PackDecodeFault`] on truncated or invalid UTF-8 input.
-    fn dec_cols(&self, unread: &mut WireBytes<'_>) -> Result<Vec<ColumnName>, PackDecodeFault>;
+    fn dec_cols(&self, unread: &mut WireBytes<'_>) -> Result<DecodedColumns, PackDecodeFault>;
 
     /// Write a slice of [`OutputColumn`]s.
     fn enc_output_cols(&self, encoded: &mut WireOwnedBytes, cols: &[OutputColumn]);
@@ -36,7 +38,7 @@ pub(crate) trait CallArgsCodecServicePort: Send + Sync {
     fn dec_output_cols(
         &self,
         unread: &mut WireBytes<'_>,
-    ) -> Result<Vec<OutputColumn>, PackDecodeFault>;
+    ) -> Result<DecodedOutputColumns, PackDecodeFault>;
 
     /// Encode [`SelectArguments`] for either persisted call pool.
     fn enc_select(&self, encoded: &mut WireOwnedBytes, pool: CallPool, args: &SelectArguments);

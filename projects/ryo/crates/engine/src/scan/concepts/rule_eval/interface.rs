@@ -3,9 +3,10 @@ use super::types::{CutStep, LentFileLoan, LocalEmitTarget, NodeEvalContext};
 use crate::answers::interface::AnswersServicePort;
 use crate::answers::types::AnswerPlace;
 use crate::completeness::interface::CompletenessServicePort;
+use crate::completeness::types::RulePartials;
 use crate::file_visit::types::GroupWorkerState;
 use crate::scan::errors::FileRefusal;
-use crate::scan::types::{FileBytes, PartialRead, RuleAnswer};
+use crate::scan::types::{FileBytes, RuleAnswer};
 use ryo_language::connection::concepts::facts::interface::FileFactsServicePort as FactAccess;
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::steps::types::PlanNodeId;
@@ -68,7 +69,7 @@ where
     fn evaluate_cut_step(
         self,
         node: PlanNodeId,
-        partials: &mut Vec<PartialRead>,
+        partials: &mut RulePartials,
     ) -> Result<CutStep<S::Table>, FileRefusal>;
 
     /// Publish the current rule's local result while the operator frame is live.
@@ -78,6 +79,6 @@ where
     fn evaluate_local_emit(
         self,
         target: LocalEmitTarget<'_>,
-        partials: Vec<PartialRead>,
+        partials: RulePartials,
     ) -> Result<RuleAnswer<S::Answers>, FileRefusal>;
 }

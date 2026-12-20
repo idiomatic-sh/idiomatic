@@ -357,8 +357,8 @@ fn clause_count(calls: &[(&OperatorCall, &[usize])]) -> usize {
                 word_columns: &[],
             },
             root,
-            &mut FxHashMap::default(),
-            &mut FxHashSet::default(),
+            &mut crate::screen::concepts::exact::types::ClauseCollectionMemo::default(),
+            &mut crate::screen::concepts::exact::types::ActivePlanNodes::default(),
         )
         .words
         .items
@@ -526,8 +526,8 @@ fn b2_word_clauses_only_for_wildcard_free_glob_on_proven_source_text() {
 #[test]
 fn a_missing_shape_leaves_word_projection_unasked_and_reads_no_facts() {
     let mut table = ClauseTable::default();
-    let mut shape_dedup = FxHashMap::default();
-    let mut word_dedup = FxHashMap::default();
+    let mut shape_dedup = super::types::ShapeClauseDedup::default();
+    let mut word_dedup = super::types::WordClauseDedup::default();
     let mut dict = wiring::dictionaries(Off).layer(&FrozenDictionary::default());
     let kinds_vocab = [NameText::from("alpha"), NameText::from("beta")];
     let fields_vocab = [NameText::from("body")];
@@ -612,7 +612,7 @@ fn incomplete_alternatives_cannot_prove_absence_and_sparse_field_codes_work() {
 
 fn check(service: &impl ClausesServicePort) {
     let mut table = ClauseTable::default();
-    let mut shape_dedup = FxHashMap::default();
+    let mut shape_dedup = super::types::ShapeClauseDedup::default();
     let kinds_vocab = [NameText::from("left")];
     let mut fields_vocab = vec![NameText::from("pad"); 301_usize];
     if let Some(slot) = fields_vocab.get_mut(300_usize) {

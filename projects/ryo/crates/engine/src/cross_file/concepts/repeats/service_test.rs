@@ -11,7 +11,6 @@ use crate::scan::types::BindingPlace;
 
 use crate::scan::service_test::fake_store::Store;
 use instrumentation::Off;
-use rustc_hash::FxHashSet;
 use ryo_operators::prepare::types::HostedNumber;
 use ryo_operators::prepare::types::InputNumber;
 use ryo_operators::prepare::types::RuleOrdinal;
@@ -101,7 +100,7 @@ where
         .into();
     let programs = crate::cross_file::service_test::make_programs_with_bases(&[file_name]);
     let rule = RuleOrdinal::from(0_u32);
-    let mut restored = FxHashSet::default();
+    let mut restored = crate::cross_file::concepts::framing::types::CarriedNodeSet::default();
     assert_eq!(
         service.compute_reusable_nodes(&programs, rule, &plan, root, &restored),
         vec![NodeReuseCandidate {

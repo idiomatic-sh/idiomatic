@@ -10,6 +10,33 @@ pub(crate) struct Written<'a>(pub &'a str);
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Unquoted<'a>(pub Cow<'a, str>);
 
+/// Result of decoding a Go string literal into UTF-8 text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum UnquotedLiteral<'a> {
+    /// Decoded valid UTF-8 text.
+    Valid(Unquoted<'a>),
+    /// Literal could not be decoded as valid UTF-8.
+    Invalid,
+}
+
+impl<'a> From<Option<Unquoted<'a>>> for UnquotedLiteral<'a> {
+    fn from(value: Option<Unquoted<'a>>) -> Self {
+        match value {
+            Some(text) => Self::Valid(text),
+            None => Self::Invalid,
+        }
+    }
+}
+
+impl<'a> From<UnquotedLiteral<'a>> for Option<Unquoted<'a>> {
+    fn from(value: UnquotedLiteral<'a>) -> Self {
+        match value {
+            UnquotedLiteral::Valid(text) => Some(text),
+            UnquotedLiteral::Invalid => None,
+        }
+    }
+}
+
 /// What opens and closes a string.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Delimiter(pub char);

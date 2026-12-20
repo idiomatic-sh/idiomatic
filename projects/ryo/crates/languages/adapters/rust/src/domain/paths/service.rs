@@ -1,14 +1,16 @@
 //! The `paths` service: free functions named by verb that place and cut the paths of a repository, with no IO and no ports.
 use super::constants::{CUTS, DIRECTORY_OWNER, HERE, MANIFEST, SEPARATOR, UP};
 use super::interface::PathsServicePort;
-use super::types::{Asked, Lying, ManifestSupply, Ownership, PathLinking, Relative, Settlement};
+use super::types::{
+    Asked, DirectoryEntries, JoinedPath, KnownAnswer, Lying, ManifestSupply, Ownership,
+    PathLinking, PendingKeys, Relative, SectionPresence, Settlement,
+};
 use crate::domain::paths::types::{Entry, EntryKind, EntryName, Height, RepoPath, Section};
 use ryo_language::Instruments;
 use ryo_language::PointName;
 use ryo_language::Relation;
 use ryo_language::author::types::FilePath;
 use ryo_language::connection::concepts::manifest::types::ManifestFile;
-use std::collections::BTreeSet;
 
 /// What a section holds, none when it is absent.
 fn present<T>(section: Section<T>) -> Option<T> {
@@ -243,14 +245,14 @@ impl<I: Instruments> PathsService<I> {
 }
 
 impl<Kit: Instruments> PathsServicePort for PathsService<Kit> {
-    fn present<T>(&self, section: Section<T>) -> Option<T> {
+    fn present<T>(&self, section: Section<T>) -> SectionPresence<T> {
         self.instruments.measure(
             PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
                 stringify!(PathsService.present)
             )),
-            || present(section),
+            || SectionPresence::from(present(section)),
         )
     }
 
@@ -276,14 +278,14 @@ impl<Kit: Instruments> PathsServicePort for PathsService<Kit> {
         )
     }
 
-    fn join(&self, directory: &RepoPath, relative: &Relative) -> Option<RepoPath> {
+    fn join(&self, directory: &RepoPath, relative: &Relative) -> JoinedPath {
         self.instruments.measure(
             PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
                 stringify!(PathsService.join)
             )),
-            || join(directory, relative),
+            || JoinedPath::from(join(directory, relative)),
         )
     }
 
@@ -342,14 +344,14 @@ impl<Kit: Instruments> PathsServicePort for PathsService<Kit> {
         )
     }
 
-    fn lexical_join(&self, base: &RepoPath, relative: &Relative) -> Option<RepoPath> {
+    fn lexical_join(&self, base: &RepoPath, relative: &Relative) -> JoinedPath {
         self.instruments.measure(
             PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
                 stringify!(PathsService.lexical_join)
             )),
-            || lexical_join(base, relative),
+            || JoinedPath::from(lexical_join(base, relative)),
         )
     }
 
@@ -364,7 +366,7 @@ impl<Kit: Instruments> PathsServicePort for PathsService<Kit> {
         )
     }
 
-    fn told<K, V>(&self, asked: &mut Asked<K, V>, key: &K) -> Option<V>
+    fn told<K, V>(&self, asked: &mut Asked<K, V>, key: &K) -> KnownAnswer<V>
     where
         K: Ord + Clone,
         V: Clone,
@@ -375,7 +377,7 @@ impl<Kit: Instruments> PathsServicePort for PathsService<Kit> {
                 stringify!(::),
                 stringify!(PathsService.told)
             )),
-            || told(asked, key),
+            || KnownAnswer::from(told(asked, key)),
         )
     }
 
@@ -398,18 +400,18 @@ impl<Kit: Instruments> PathsServicePort for PathsService<Kit> {
         files: &[FilePath],
         supplied: &[ManifestFile],
         directory: &RepoPath,
-    ) -> Vec<Entry> {
+    ) -> DirectoryEntries {
         self.instruments.measure(
             PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
                 stringify!(PathsService.entries_among)
             )),
-            || entries_among(files, supplied, directory),
+            || DirectoryEntries(entries_among(files, supplied, directory)),
         )
     }
 
-    fn pending<K, V>(&self, asked: &mut Asked<K, V>) -> BTreeSet<K>
+    fn pending<K, V>(&self, asked: &mut Asked<K, V>) -> PendingKeys<K>
     where
         K: Ord,
     {
@@ -419,7 +421,7 @@ impl<Kit: Instruments> PathsServicePort for PathsService<Kit> {
                 stringify!(::),
                 stringify!(PathsService.pending)
             )),
-            || std::mem::take(&mut asked.wanted),
+            || PendingKeys(std::mem::take(&mut asked.wanted)),
         )
     }
 

@@ -135,7 +135,7 @@ impl<I: Instruments> CompletenessServicePort for CompletenessService<I> {
         binding_num: BindingNumber,
         layout_partials: &[PartialRead],
         named: impl Iterator<Item = NamedPartial<'a>>,
-    ) -> Vec<PartialRead> {
+    ) -> super::types::RulePartials {
         let start = self.instruments.enter(ScanPoint::RuleCoverage.into());
         let mut partials = layout_partials.to_vec();
         let mut named = named.peekable();
@@ -151,7 +151,7 @@ impl<I: Instruments> CompletenessServicePort for CompletenessService<I> {
             }
         }
         self.instruments.leave(start, &[]);
-        partials
+        super::types::RulePartials(partials)
     }
 }
 

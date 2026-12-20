@@ -1,5 +1,5 @@
 //! The `imports` service's cases, on trees written by hand: the leaves of a `use`, each by its text.
-use super::types::Import;
+use super::types::{Import, LeafImport};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::file_view::types::FileParts;
@@ -129,7 +129,7 @@ fn check(service: &impl ImportsServicePort) {
     assert_eq!(service.leaves(tree, leaf).collect::<Vec<_>>(), [leaf]);
     assert_eq!(
         service.import_of(&tree, &mut symbols, leaf),
-        Some(Import {
+        LeafImport::Bound(Import {
             binding: local,
             target: qualified
         })

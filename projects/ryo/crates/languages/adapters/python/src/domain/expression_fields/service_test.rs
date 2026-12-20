@@ -4,7 +4,7 @@ use super::interface::ExpressionFieldsServicePort;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::labels::types::Field;
-use crate::domain::node::types::ChildField;
+use crate::domain::node::types::{ChildField, ChildFields, OptionalExpr};
 use crate::fixtures::contract::QuietKit;
 use ruff_python_ast::{AnyNodeRef, Expr, Stmt};
 
@@ -42,7 +42,7 @@ fn subject(source: Input) -> Result<Value, Failure> {
     let Some(Stmt::Expr(statement)) = parsed.syntax().body.first() else {
         return Err(());
     };
-    let mut fields = Vec::new();
+    let mut fields = ChildFields::default();
     super::factory::new(QuietKit)
         .expression_child_fields(AnyNodeRef::from(statement.value.as_ref()), &mut fields);
     let names: Vec<&'static str> = fields.iter().map(|each| each.field.into()).collect();
@@ -64,20 +64,20 @@ fn check(service: &impl ExpressionFieldsServicePort) {
         child: AnyNodeRef::from(value),
         field: Field::Value,
     }];
-    let mut single = Vec::new();
-    assert_ne!(single, wanted);
+    let mut single = ChildFields::default();
+    assert_ne!(single.0, wanted);
     service.put(&mut single, Field::Value, value);
-    assert_eq!(single, wanted);
-    let mut many = Vec::new();
-    assert_ne!(many, wanted);
+    assert_eq!(single.0, wanted);
+    let mut many = ChildFields::default();
+    assert_ne!(many.0, wanted);
     service.each(&mut many, Field::Value, std::slice::from_ref(value));
-    assert_eq!(many, wanted);
-    let mut present = Vec::new();
-    assert_ne!(present, wanted);
-    service.maybe(&mut present, Field::Value, Some(value));
-    assert_eq!(present, wanted);
-    service.maybe(&mut present, Field::Value, None);
-    assert_eq!(present, wanted);
+    assert_eq!(many.0, wanted);
+    let mut present = ChildFields::default();
+    assert_ne!(present.0, wanted);
+    service.maybe(&mut present, Field::Value, OptionalExpr::Present(value));
+    assert_eq!(present.0, wanted);
+    service.maybe(&mut present, Field::Value, OptionalExpr::Absent);
+    assert_eq!(present.0, wanted);
     let pair = vec![
         ChildField {
             child: AnyNodeRef::from(value),
@@ -88,14 +88,14 @@ fn check(service: &impl ExpressionFieldsServicePort) {
             field: Field::Attr,
         },
     ];
-    let mut attribute = Vec::new();
-    assert_ne!(attribute, pair);
+    let mut attribute = ChildFields::default();
+    assert_ne!(attribute.0, pair);
     service.attribute_fields(attr, &mut attribute);
-    assert_eq!(attribute, pair);
-    let mut children = Vec::new();
-    assert_ne!(children, pair);
+    assert_eq!(attribute.0, pair);
+    let mut children = ChildFields::default();
+    assert_ne!(children.0, pair);
     service.expression_child_fields(AnyNodeRef::from(expression), &mut children);
-    assert_eq!(children, pair);
+    assert_eq!(children.0, pair);
 }
 
 #[test]

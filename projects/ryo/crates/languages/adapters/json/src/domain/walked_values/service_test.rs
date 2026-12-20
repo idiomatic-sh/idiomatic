@@ -1,5 +1,6 @@
 //! Cases for `WalkedValuesService`: float formatting, integer/radix classification, and comment stripping.
 use super::interface::WalkedValuesServicePort;
+use super::types::{ElementValueKind, MemberValue};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::extras::types::Extra;
@@ -142,7 +143,7 @@ fn subject((token_kind, raw): Input) -> Value {
         &FrozenDictionary::default(),
     );
     let pos = Position::from(1_u32);
-    if service.value_kind(&syntax, pos) == Some(ValueKind::Integer) {
+    if service.value_kind(&syntax, pos) == ElementValueKind::Value(ValueKind::Integer) {
         return Cow::Owned(i64::from(service.integer(&syntax, pos)).to_string());
     }
     let sym = match token_kind {
@@ -220,7 +221,10 @@ fn check(service: &impl WalkedValuesServicePort<QuietKit>) {
     let [boolean] = <[_; 1]>::try_from(ids(Kind::Token(Token::True))).expect("one boolean");
     let [comment] = <[_; 1]>::try_from(ids(Kind::Extra(Extra::BlockComment))).expect("one comment");
     assert_eq!(service.keyness(syntax, key), Keyness::Key);
-    assert_eq!(service.value_of(syntax, member), Some(array));
+    assert_eq!(
+        service.value_of(syntax, member),
+        MemberValue::Present(array)
+    );
     assert_eq!(service.holder(syntax, array), key);
     assert_eq!(service.mapping_id(syntax, object), root);
     assert_eq!(
@@ -229,7 +233,7 @@ fn check(service: &impl WalkedValuesServicePort<QuietKit>) {
     );
     assert_eq!(
         service.value_kind(syntax, integer),
-        Some(ValueKind::Integer)
+        ElementValueKind::Value(ValueKind::Integer)
     );
     assert_eq!(service.integer(syntax, integer), Integer::from(7_i64));
     assert_eq!(service.radix(syntax, integer), Integer::from(10_i64));

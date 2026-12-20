@@ -105,9 +105,9 @@ impl<I: Instruments> WholeFileOpenersServicePort for EmptyOpeners<I> {
 }
 
 /// Session implementing [`NoLendServicePort`] and [`ReaderLendServicePort`] for [`ScriptedFileLend`].
-pub(crate) struct ScriptedLendSession<'a, I, F, O> {
+pub(crate) struct ScriptedLendSession<'a, Lend, O> {
     /// Owning scripted file-lend double.
-    lend: &'a ScriptedFileLend<I, F>,
+    lend: &'a Lend,
     /// File project observation port supplied by the pipeline.
     observe: &'a O,
 }
@@ -119,7 +119,7 @@ impl<'a, 's, I, F, L, X, Exec, P, O>
         &'a mut X,
         &'a [P],
         &'a O,
-    )> for ScriptedLendSession<'a, I, F, O>
+    )> for ScriptedLendSession<'a, ScriptedFileLend<I, F>, O>
 where
     's: 'a,
     I: Instruments + 'a,
@@ -153,7 +153,7 @@ impl<'a, 's, I, F, L, X, Exec, R, P, O>
         &'a mut R,
         &'a [P],
         &'a O,
-    )> for ScriptedLendSession<'a, I, F, O>
+    )> for ScriptedLendSession<'a, ScriptedFileLend<I, F>, O>
 where
     's: 'a,
     I: Instruments + 'a,
@@ -181,7 +181,7 @@ where
     }
 }
 
-impl<I, F, O> ScriptedLendSession<'_, I, F, O>
+impl<I, F, O> ScriptedLendSession<'_, ScriptedFileLend<I, F>, O>
 where
     F: Fn(&str, u64) -> RuleAnswer<TestTable> + Send + Sync,
     O: FileProjectServicePort,
@@ -223,7 +223,7 @@ where
     }
 }
 
-impl<I, F, O> NoLendServicePort<TestTable> for ScriptedLendSession<'_, I, F, O>
+impl<I, F, O> NoLendServicePort<TestTable> for ScriptedLendSession<'_, ScriptedFileLend<I, F>, O>
 where
     F: Fn(&str, u64) -> RuleAnswer<TestTable> + Send + Sync,
     O: FileProjectServicePort,
@@ -238,7 +238,8 @@ where
     }
 }
 
-impl<I, F, O> ReaderLendServicePort<TestTable> for ScriptedLendSession<'_, I, F, O>
+impl<I, F, O> ReaderLendServicePort<TestTable>
+    for ScriptedLendSession<'_, ScriptedFileLend<I, F>, O>
 where
     F: Fn(&str, u64) -> RuleAnswer<TestTable> + Send + Sync,
     O: FileProjectServicePort,
@@ -276,7 +277,7 @@ where
     }
 
     type Session<'a, 's, L, X, Exec, P, O>
-        = ScriptedLendSession<'a, I, F, O>
+        = ScriptedLendSession<'a, Self, O>
     where
         's: 'a,
         Self: 'a,
@@ -289,7 +290,7 @@ where
         Exec: RunServicePort<Store> + 'a;
 
     type Visit<'a, 's, L, X, Exec, R, P, O>
-        = ScriptedLendSession<'a, I, F, O>
+        = ScriptedLendSession<'a, Self, O>
     where
         's: 'a,
         Self: 'a,

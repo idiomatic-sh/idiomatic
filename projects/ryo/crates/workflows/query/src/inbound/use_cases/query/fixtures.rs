@@ -516,7 +516,7 @@ fn load_one_fixture_group(
 }
 
 impl LoadOutboundPort for CountingKernelLoad {
-    fn load(&self, groups: LoadGroups<'_>) -> Vec<LoadedRules> {
+    fn load(&self, groups: LoadGroups<'_>) -> crate::outbound::load::types::LoadedRuleGroups {
         let _prev = self.calls.fetch_add(1_usize, Ordering::SeqCst);
         let rec = Recorder::default();
         let lower = plan_factory::lower(rec.clone());

@@ -3,7 +3,7 @@
 use super::types::{
     BatchPopulation, CarryBatch, CrossingFilterOutcome, CrossingKeyFilter, CrossingLookup,
     CrossingOutput, CrossingRegistry, CrossingSlot, KeyWordTest, NodeColumnLookup, NodeColumnRole,
-    SharedCarry, StageCarry,
+    NodePositions, SharedCarry, StageCarry,
 };
 use crate::scan::types::{CarriedBlock, CarriedInput};
 use ryo_operators::worker_write::interface::WorkerWriteServicePort;
@@ -49,7 +49,7 @@ pub trait CrossingOriginsServicePort: Send + Sync {
         tree: &FileColumns,
         seeds: &[Position],
         limit: Position,
-    ) -> Vec<Position>;
+    ) -> NodePositions;
     /// Bind the worker store reader and write buffer for crossing table reads and filtering.
     type Tables<'a, W, S>: From<(&'a Self, &'a S, &'a mut W)> + CrossingTablesServicePort<S>
     where
@@ -70,7 +70,7 @@ pub trait CrossingTablesServicePort<S: Tables> {
         column: ColumnNumber,
         key_words: &[KeyWordTest],
         limit: Position,
-    ) -> Vec<Position>;
+    ) -> NodePositions;
     /// Filter `table` to rows satisfying `key_filter` and disjunctive `bound_keys`.
     fn filter_crossing_table(
         &mut self,

@@ -1,6 +1,7 @@
 //! Contract for repository package assembly, nearest-package ownership, and dependency projections.
 use super::types::{
-    Containment, Declared, Directory, Fact, ManifestKind, ManifestPath, Package, RepositoryPath,
+    AssembledPackages, Containment, Declared, Directory, ManifestKind, ManifestPath, PackageFacts,
+    RepositoryPath,
 };
 use ryo_language::Instruments as InstrumentsPort;
 
@@ -33,7 +34,7 @@ pub(crate) trait PackagesServicePort:
     /// Policy selected to reconcile facts from multiple readers.
     type Declarations: CombineDeclarationsServicePort;
     /// Assembles per-adapter facts into deduplicated `Package` entries.
-    fn assembled(&self, facts: Vec<Fact>) -> Vec<Package>;
+    fn assembled(&self, facts: PackageFacts) -> AssembledPackages;
 }
 
 /// Locate a manifest relative to package directories.

@@ -17,7 +17,11 @@ fn check(service: &impl RootsServicePort) {
         facts: Box::new([]),
         columns: Box::new([]),
     };
-    let mut certificates = vec![certificate(1), certificate(0), certificate(1)];
+    let mut certificates = crate::screen::concepts::compile::types::RootCertificates(vec![
+        certificate(1),
+        certificate(0),
+        certificate(1),
+    ]);
     let expected = vec![certificate(0), certificate(1)];
     assert_ne!(certificates, expected);
     service.finalize(&mut certificates);

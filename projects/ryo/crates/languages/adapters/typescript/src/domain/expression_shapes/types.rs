@@ -4,6 +4,15 @@ use ryo_language::author::concepts::keys::types::RetainedKeyIndex;
 use ryo_language::author::concepts::keys::types::ShapeWord;
 use ryo_language::author::concepts::keys::types::StructuralKeySlot;
 
+/// Whether all shape words for a node could be emitted from already-classified children.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ShapeWordsOutcome {
+    /// Every child class was present and words were emitted.
+    Emitted,
+    /// At least one child node lacked a computed equivalence class.
+    MissingChild,
+}
+
 /// Whether every shape word pushed into the retained index fit within index limits.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum KeyCompleteness {

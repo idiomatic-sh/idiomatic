@@ -4,7 +4,7 @@ use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::language::types::PythonSourceKind;
 use crate::domain::model_view::types::PythonScratch;
-use crate::domain::node::types::{ChildField, Placed};
+use crate::domain::node::types::{ChildFields, Placed};
 use crate::domain::node_fields::interface::NodeFieldsServicePort;
 use crate::domain::string_annotations::interface::StringAnnotationsServicePort;
 use crate::domain::syntax::types as syntax_types;
@@ -267,11 +267,11 @@ struct Projection {
 }
 
 impl NodeFieldsServicePort for Arc<Projection> {
-    fn module_body<'t>(&self, _module: &'t ModModule, _out: &mut Vec<ChildField<'t>>) {
+    fn module_body<'t>(&self, _module: &'t ModModule, _out: &mut ChildFields<'t>) {
         let _previous = self.modules.fetch_add(1, Ordering::Relaxed);
     }
 
-    fn child_fields<'t>(&self, placed: Placed<'t>, out: &mut Vec<ChildField<'t>>) {
+    fn child_fields<'t>(&self, placed: Placed<'t>, out: &mut ChildFields<'t>) {
         if let AnyNodeRef::ModModule(module) = placed.node {
             self.module_body(module, out);
         }

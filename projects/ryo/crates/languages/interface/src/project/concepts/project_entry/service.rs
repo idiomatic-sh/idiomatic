@@ -18,14 +18,14 @@ impl<I: Instruments> ProjectEntryService<I> {
     }
 }
 /// Only a completed append can supply a start token and actual delta.
-pub(super) struct AppendReceipt<S> {
+pub(super) struct AppendReceipt<I: Instruments> {
     /// Token captured before the provider runs.
-    start: S,
+    start: I::Start,
     /// Paths appended by this provider.
     added: CountAmount,
 }
 impl<I: Instruments> ProjectEntryServicePort for ProjectEntryService<I> {
-    type Receipt = AppendReceipt<I::Start>;
+    type Receipt = AppendReceipt<I>;
     fn finish(&self, receipt: Self::Receipt) {
         let AppendReceipt { start, added } = receipt;
         self.instruments.leave(
@@ -72,7 +72,7 @@ impl<I: Instruments, P: ?Sized> CollectServicePort
             let before = entries.0.len();
             append(*project, request, entries);
             let added = entries.0.len().saturating_sub(before);
-            self.owner.finish(AppendReceipt {
+            self.owner.finish(AppendReceipt::<I> {
                 start,
                 added: CountAmount::from(u64::try_from(added).unwrap_or(u64::MAX)),
             });

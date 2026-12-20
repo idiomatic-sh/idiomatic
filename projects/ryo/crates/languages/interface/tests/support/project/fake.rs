@@ -46,9 +46,12 @@ pub(crate) struct MemberPair {
 /// Declared manifest reader item for `WorkspaceMember`.
 struct FixtureMembers;
 
+#[derive(Clone, Default)]
+pub(crate) struct MemberPairs(pub(crate) Vec<MemberPair>);
+
 ryo_language::reads! {
-    FixtureMembers => WorkspaceMember, manifests(Vec<MemberPair>) |input, _symbols|
-    model pairs: &[MemberPair] = (Some(input.derived.as_slice())) {
+    FixtureMembers => WorkspaceMember, manifests(MemberPairs) |input, _symbols|
+    model pairs: &[MemberPair] = (Some(input.derived.0.as_slice())) {
         each (pairs.iter()) as pair {
             row {
                 workspace: value(pair.workspace),
@@ -180,7 +183,7 @@ impl PerFileProject for FixtureProject {
 }
 
 impl ProjectUseCase for FixtureProject {
-    type Derived = Vec<MemberPair>;
+    type Derived = MemberPairs;
     type PerFile = Self;
 
     fn receipt<'a>(&'a self, observed: &'a ObservedEntries) -> &'a [EntryObservation] {
@@ -297,7 +300,7 @@ impl ProjectUseCase for FixtureProject {
             unlisted: Vec::new(),
             consulted,
             observed_entries: request.observed_entries.as_ref().to_vec(),
-            derived,
+            derived: MemberPairs(derived),
         })
     }
 

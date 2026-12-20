@@ -250,7 +250,7 @@ fn assert_interned_demand_borrows_without_cloning<S, L>(
         selection: SelectionNumber::from(7_u32),
         rules: enabled,
     };
-    let mut common_demands = FxHashMap::default();
+    let mut common_demands = crate::demand::types::FileDemandCache::default();
     let kit = Recorder::default();
     let resolver = crate::demand::factory::new(kit.clone());
     let first_ptr = core::ptr::from_ref(resolver.resolve_file_demand(
@@ -806,7 +806,7 @@ fn share_with_hosts_deduplicates_across_sibling_languages_and_opens_worker_group
         JobRules(&places),
     );
     assert!(core.groups.is_empty());
-    let mut demands = FxHashMap::default();
+    let mut demands = crate::demand::types::FileDemandCache::default();
     let _demand = crate::demand::factory::new(Off).resolve_file_demand(
         &mut demands,
         core.shared,

@@ -1,7 +1,6 @@
 //! Contract for the `module_tree` domain concept.
-use super::types::{ModuleSegment, ModuleSources, ModuleTree as ModuleTreeData};
-use crate::domain::paths::types::RepoPath;
-use std::collections::BTreeSet;
+use super::types::{ModuleResolution, ModuleSegment, ModuleSources, ModuleTree as ModuleTreeData};
+use crate::domain::paths::types::{RepoPath, RepoPathSet};
 
 /// Operations provided by the `module_tree` domain concept.
 pub(crate) trait ModuleTreeServicePort {
@@ -11,7 +10,7 @@ pub(crate) trait ModuleTreeServicePort {
         tree: &'a ModuleTreeData,
         module: &[ModuleSegment],
         written: &[ModuleSegment],
-    ) -> Option<&'a [RepoPath]>;
+    ) -> ModuleResolution<'a>;
 
     /// The leading segments of `written`, a path from the crate root of `tree`, another crate may name.
     fn exported<'w>(
@@ -23,7 +22,7 @@ pub(crate) trait ModuleTreeServicePort {
     /// The tree of the crate rooted at `root`, of the package in `package`, its module files found among `files`.
     fn tree(
         &self,
-        files: &BTreeSet<RepoPath>,
+        files: &RepoPathSet,
         package: &RepoPath,
         root: &RepoPath,
         sources: ModuleSources<'_>,

@@ -348,6 +348,133 @@ pub(crate) struct Validation {
     pub incomplete: Option<Reason>,
 }
 
+/// Outcome of locating a manifest path among the files listed for a run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ManifestFileMatch {
+    /// The manifest path appears among the run's files.
+    Matched(FileId),
+    /// The manifest path is not listed among the run's files.
+    Unlisted,
+}
+
+impl From<Option<FileId>> for ManifestFileMatch {
+    fn from(value: Option<FileId>) -> Self {
+        match value {
+            Some(file) => Self::Matched(file),
+            None => Self::Unlisted,
+        }
+    }
+}
+
+impl From<ManifestFileMatch> for Option<FileId> {
+    fn from(value: ManifestFileMatch) -> Self {
+        match value {
+            ManifestFileMatch::Matched(file) => Some(file),
+            ManifestFileMatch::Unlisted => None,
+        }
+    }
+}
+
+/// Refusal causes reported for manifests the tool could not read.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct RefusalCauses(pub Vec<Cause>);
+
+impl std::ops::Deref for RefusalCauses {
+    type Target = Vec<Cause>;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for RefusalCauses {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl From<Vec<Cause>> for RefusalCauses {
+    fn from(value: Vec<Cause>) -> Self {
+        Self(value)
+    }
+}
+
+impl From<RefusalCauses> for Vec<Cause> {
+    fn from(value: RefusalCauses) -> Self {
+        value.0
+    }
+}
+
+/// Resolved dependencies across a package set.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct PackageDependencies(pub Vec<Dependency>);
+
+impl std::ops::Deref for PackageDependencies {
+    type Target = Vec<Dependency>;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for PackageDependencies {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl From<Vec<Dependency>> for PackageDependencies {
+    fn from(value: Vec<Dependency>) -> Self {
+        Self(value)
+    }
+}
+
+impl IntoIterator for PackageDependencies {
+    type Item = Dependency;
+    type IntoIter = std::vec::IntoIter<Dependency>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+/// Collection of manifest-derived packages before or after directory merging.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct PackageList(pub Vec<Package>);
+
+impl std::ops::Deref for PackageList {
+    type Target = Vec<Package>;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for PackageList {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl From<Vec<Package>> for PackageList {
+    fn from(value: Vec<Package>) -> Self {
+        Self(value)
+    }
+}
+
+impl From<PackageList> for Vec<Package> {
+    fn from(value: PackageList) -> Self {
+        value.0
+    }
+}
+
+impl IntoIterator for PackageList {
+    type Item = Package;
+    type IntoIter = std::vec::IntoIter<Package>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
 /// Validation for a real requested manifest file, numbered by the project request.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct FileValidation {

@@ -59,7 +59,8 @@ use crate::domain::route::types::{ByteLength, FileIndex, OverlayEntry, Shard, Sh
 use crate::outbound::cache::errors::CacheError;
 use crate::outbound::cache::interface::CacheOutboundPort;
 use crate::outbound::cache::types::{
-    BuildIdentity, CachePersistence, Kept, KeptEntry, KeptKey, KeptRecord, KeptScope, ScopeIndex,
+    BuildIdentityLookup, CachePersistence, Kept, KeptEntry, KeptKey, KeptRecord, KeptScope,
+    ScopeIndex,
 };
 use crate::outbound::corpus::constants::MAX_READ_FILE_BYTES;
 use crate::outbound::corpus::errors::CorpusError;
@@ -72,7 +73,7 @@ use crate::outbound::corpus::types::{
 use crate::outbound::load::interface::LoadOutboundPort;
 use crate::outbound::load::types::{LoadGroup, LoadGroups, LoadPack, LoadRule};
 use crate::outbound::path_globs::interface::PathGlobsOutboundPort;
-use crate::outbound::path_globs::types::{Glob, GlobPathOrdinal, SortedPaths};
+use crate::outbound::path_globs::types::{Glob, SortedPaths};
 use crate::outbound::query_headings::types::Message;
 use crate::outbound::refusal::interface::RefusalOutboundPort;
 use crate::outbound::refusal::types::Refusal;
@@ -83,7 +84,9 @@ use crate::outbound::scheduler::interface::{
 };
 use crate::outbound::scheduler::types::{JobCount, JobNumber, SelectedScheduler};
 use crate::outbound::session_report::interface::SessionReportOutboundPort;
-use crate::outbound::session_report::types::{RoundTally, SessionFailureReason, SessionReportText};
+use crate::outbound::session_report::types::{
+    FormattedSessionReport, RoundTally, SessionFailureReason,
+};
 use core::fmt::{Debug, Formatter, Result as FmtResult};
 use core::marker::PhantomData;
 use core::ops::Deref;
@@ -1019,11 +1022,10 @@ impl<E: PipelineEnv, O: SlotObserverSessionServicePort> SlotProjectReader<'_, E,
                 self.service.effective_row_keeping(&slot.listed.request),
             );
         let path_index = build_path_index(slot.listed.paths.as_ref());
-        self.hosts = Some([self
-            .service
-            .domain
-            .route
-            .build_request_hosts(slot.listed.request.hosted.clone(), path_index)]);
+        self.hosts = Some([self.service.domain.route.build_request_hosts(
+            crate::domain::route::types::HostRelations(slot.listed.request.hosted.clone()),
+            crate::domain::route::types::FilePathIndex(path_index),
+        )]);
         self.population = Some([population]);
         plan
     }
@@ -1072,11 +1074,15 @@ impl<E: PipelineEnv, O: SlotObserverSessionServicePort> SlotProjectReader<'_, E,
         let scan_vocabs = self.collect_scan_vocabs();
         let mut source_words = Vec::with_capacity(scan_vocabs.len());
         for idx in 0_usize..scan_vocabs.len() {
-            source_words.push(self.service.build_source_words(Some(LanguageNumber::from(
-                u32::try_from(idx).unwrap_or(u32::MAX),
-            ))));
+            source_words.push(self.service.build_source_words(
+                super::types::SourceWordsLanguage::Language(LanguageNumber::from(
+                    u32::try_from(idx).unwrap_or(u32::MAX),
+                )),
+            ));
         }
-        let fallback_words = self.service.build_source_words(None);
+        let fallback_words = self
+            .service
+            .build_source_words(super::types::SourceWordsLanguage::Fallback);
         let mut scan_languages = Vec::with_capacity(scan_vocabs.len());
         for ((vocabulary, prep), screen) in scan_vocabs
             .iter()
@@ -1799,7 +1805,11 @@ impl<E: PipelineEnv, O: SlotObserverSessionServicePort> SlotProjectReader<'_, E,
         read_failures: &mut BTreeMap<FileIndex, HeldReadFailure>,
         evidence: CrossFileEvidence<EnvCrossFileAnswers<E>>,
     ) -> Result<ExecutedSlotReport, PipelineError> {
-        let finished_obs = self.observer.finish_entries(read_failures);
+        let mut wrapped_failures = super::concepts::slot_observer::types::WorkerReadFailures(
+            std::mem::take(read_failures),
+        );
+        let finished_obs = self.observer.finish_entries(&mut wrapped_failures);
+        *read_failures = wrapped_failures.0;
         let decode_start = self
             .service
             .instruments
@@ -1866,13 +1876,15 @@ impl<E: PipelineEnv, O: SlotObserverSessionServicePort> SlotProjectReader<'_, E,
     }
 }
 
-impl<E: PipelineEnv, O: SlotObserverSessionServicePort>
-    SlotProjectServicePort<<E::PathGlobs as PathGlobsOutboundPort>::Compiled>
-    for SlotProjectReader<'_, E, O>
+impl<E, P, O> SlotProjectServicePort<P::Compiled> for SlotProjectReader<'_, E, O>
+where
+    E: PipelineEnv<PathGlobs = P>,
+    P: PathGlobsOutboundPort,
+    O: SlotObserverSessionServicePort,
 {
     fn execute_slot(
         &mut self,
-        slot: &AdmittedSlot<<E::PathGlobs as PathGlobsOutboundPort>::Compiled>,
+        slot: &AdmittedSlot<P::Compiled>,
         loaded: &LoadedGroupState,
         prepared_languages: &[PreparedLanguage],
         counters: &mut BatchCounters,
@@ -1918,8 +1930,11 @@ impl<E: PipelineEnv, O: SlotObserverSessionServicePort>
             None
         } else {
             self.observer.set_phase(SlotProjectPhase::Physical);
-            self.observer
-                .set_scanned_digests(std::mem::take(&mut shard_outputs.file_digests));
+            self.observer.set_scanned_digests(
+                super::concepts::slot_observer::types::ScannedDigests(std::mem::take(
+                    &mut shard_outputs.file_digests,
+                )),
+            );
             Some(self.run_cross_file(
                 &CrossFileContext {
                     slot,
@@ -2717,8 +2732,9 @@ where
 {
     fn execute_checked(
         self,
-        requests: Vec<CorpusQueryRequest>,
+        requests: super::types::CorpusQueryRequests,
     ) -> CheckedBatchResult<PipelineError, E2> {
+        let requests = requests.0;
         let service = self.service;
         if requests.is_empty() {
             return CheckedBatchResult {
@@ -2815,13 +2831,14 @@ where
     }
 }
 
-impl<E, W> PipelineServicePort for PipelineService<E>
+impl<E, P, W> PipelineServicePort for PipelineService<E>
 where
-    E: PipelineEnv,
+    E: PipelineEnv<PathGlobs = P>,
+    P: PathGlobsOutboundPort,
     E::Language: LanguagePort<Walk = W>,
     W: WalkEngineServicePort,
 {
-    type Globs = <E::PathGlobs as PathGlobsOutboundPort>::Compiled;
+    type Globs = P::Compiled;
 
     type Checked<'a, G, E2>
         = CheckedPipelineReader<'a, E, G>
@@ -2838,24 +2855,26 @@ where
 
     type SourceWords = SourceWordsReader<W>;
 
-    fn build_source_words(&self, language: Option<LanguageNumber>) -> Self::SourceWords {
+    fn build_source_words(&self, language: super::types::SourceWordsLanguage) -> Self::SourceWords {
         let walk = match language {
-            Some(lang) => match usize::try_from(u32::from(lang)) {
-                Ok(idx) => match self.parts.language.connections().get(idx) {
-                    Some(conn) => match conn.as_ref().walk.source_words() {
-                        SourceWords::Declared { .. } => Some(Arc::clone(&conn.as_ref().walk)),
-                        SourceWords::Undeclared => None,
+            super::types::SourceWordsLanguage::Language(lang) => {
+                match usize::try_from(u32::from(lang)) {
+                    Ok(idx) => match self.parts.language.connections().get(idx) {
+                        Some(conn) => match conn.as_ref().walk.source_words() {
+                            SourceWords::Declared { .. } => Some(Arc::clone(&conn.as_ref().walk)),
+                            SourceWords::Undeclared => None,
+                        },
+                        None => None,
                     },
-                    None => None,
-                },
-                Err(_) => None,
-            },
-            None => None,
+                    Err(_) => None,
+                }
+            }
+            super::types::SourceWordsLanguage::Fallback => None,
         };
         Self::SourceWords::from(walk)
     }
 
-    fn session_report(&self) -> Option<SessionReportText> {
+    fn session_report(&self) -> FormattedSessionReport {
         match &self.parts.session_report {
             SelectedSessionReport::Off(port) => port.report(),
             SelectedSessionReport::CheckSessionLine(port) => port.report(),
@@ -2887,7 +2906,7 @@ where
         }
     }
 
-    fn cache_build_identity(&self) -> Result<Option<BuildIdentity>, CacheError> {
+    fn cache_build_identity(&self) -> Result<BuildIdentityLookup, CacheError> {
         match &self.parts.cache {
             SelectedCache::Discard(port) => port.build_identity(),
             SelectedCache::Memory(port) => port.build_identity(),
@@ -2896,7 +2915,8 @@ where
     }
 
     fn verify_scheduler(&self) -> Result<(), PipelineError> {
-        let probe_jobs = vec![JobNumber::from(0_u32)];
+        let probe_jobs =
+            crate::outbound::scheduler::types::ScheduledJobs(vec![JobNumber::from(0_u32)]);
         let owner_res = match &self.parts.scheduler {
             SelectedScheduler::Sequential(sched) => {
                 <<E::SeqScheduler as Deref>::Target as SchedulerOutboundPort>::OwnerSession::from((
@@ -3778,7 +3798,7 @@ impl<E: PipelineEnv> PipelineService<E> {
             .admit
             .validate_host_relations(&listed.request.hosted)
         {
-            Ok(rels) => rels,
+            Ok(rels) => rels.0,
             Err(err) => {
                 self.instruments
                     .outcome(admit_point, OutcomeName::from(QueryOutcome::Refused));
@@ -4237,7 +4257,8 @@ impl<E: PipelineEnv> PipelineService<E> {
                     packs: self
                         .domain
                         .engine_plan
-                        .build_rule_packs(&slot.specs, &slot.observations),
+                        .build_rule_packs(&slot.specs, &slot.observations)
+                        .0,
                     hosted: slot.hosted.as_slice(),
                 });
             }
@@ -4245,9 +4266,12 @@ impl<E: PipelineEnv> PipelineService<E> {
         let per_group_pack_rules = collect_load_rules(&owned_groups);
         let per_group_packs = collect_load_packs(&owned_groups, &per_group_pack_rules);
         let groups = collect_load_groups(&owned_groups, &per_group_packs, linked_languages);
-        self.parts.load.load(LoadGroups {
-            groups: groups.as_slice(),
-        })
+        self.parts
+            .load
+            .load(LoadGroups {
+                groups: groups.as_slice(),
+            })
+            .0
     }
 
     /// Maps a load-time [`RefusedRule`] to its [`PipelineError`].
@@ -4464,7 +4488,7 @@ impl<E: PipelineEnv> PipelineService<E> {
         slot: &AdmittedSlot<<E::PathGlobs as PathGlobsOutboundPort>::Compiled>,
     ) -> Vec<SelectedRuleFiles> {
         let mut selected_per_rule = Vec::with_capacity(slot.specs.len());
-        let mut tmp_selected: Vec<GlobPathOrdinal> = Vec::new();
+        let mut tmp_selected = crate::outbound::path_globs::types::SelectedGlobPaths::default();
         for rule_glob in &slot.rule_globs {
             let includes = [&slot.request_globs, &rule_glob.include];
             self.parts.path_globs.select(

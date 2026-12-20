@@ -8,10 +8,14 @@ use super::types::{
     WorkspacePackageMembership,
 };
 use crate::domain::dependencies::interface::ReadDeclarationsServicePort as ReadDeclarations;
-use crate::domain::dependencies::types::{DeclaredDependency, Dependency, Shared};
+use crate::domain::dependencies::types::{
+    DeclaredDependencies, DeclaredDependency, Dependency, Shared,
+};
 use crate::domain::paths::constants::{MANIFEST, SEPARATOR};
 use crate::domain::paths::interface::PathsServicePort as Paths;
-use crate::domain::paths::types::{Placement, Relative, RepoPath, Section, Settlement};
+use crate::domain::paths::types::{
+    Placement, Relative, RepoPath, RepoPathList, RepoPathSet, Section, Settlement,
+};
 use crate::domain::rust_targets::interface::DiscoverTargetsServicePort as DiscoverTargets;
 use crate::domain::rust_targets::types::{Inheritance, Library, Manifest};
 use crate::domain::workspaces::interface::WorkspacesServicePort as Workspaces;
@@ -139,9 +143,7 @@ impl<P: Paths, W: Workspaces, T: DiscoverTargets, D: ReadDeclarations, I: Instru
         candidate: &RepoPath,
         manifest: &Manifest,
     ) -> Result<RepoPath, PackagesError> {
-        let mut root = self
-            .workspaces
-            .root_of(looking, candidate)
+        let mut root = Option::from(self.workspaces.root_of(looking, candidate))
             .unwrap_or_else(|| candidate.clone());
         if root != *candidate {
             let workspace = self.workspaces.members_of(looking, &root)?;
@@ -166,7 +168,7 @@ impl<P: Paths, W: Workspaces, T: DiscoverTargets, D: ReadDeclarations, I: Instru
 
     /// The manifests the packages name: the workspaces and their members, the packages that depend and those depended on, and the
     /// package of each directory.
-    fn named_manifests(&self, packages: &Packages) -> BTreeSet<RepoPath> {
+    fn named_manifests(&self, packages: &Packages) -> RepoPathSet {
         let members = packages
             .members
             .iter()
@@ -178,10 +180,10 @@ impl<P: Paths, W: Workspaces, T: DiscoverTargets, D: ReadDeclarations, I: Instru
             .roots
             .keys()
             .map(|directory| self.paths.manifest_in(directory));
-        members.chain(dependencies).chain(directories).collect()
+        RepoPathSet(members.chain(dependencies).chain(directories).collect())
     }
 
-    fn candidates(&self, supplied: &[ManifestFile]) -> Vec<RepoPath> {
+    fn candidates(&self, supplied: &[ManifestFile]) -> RepoPathList {
         self.workspaces.candidates(supplied)
     }
     fn settled(&self, looking: &Looking) -> Settlement {
@@ -234,9 +236,11 @@ impl<P: Paths, W: Workspaces, T: DiscoverTargets, D: ReadDeclarations, I: Instru
                 .workspaces
                 .configurations_above(looking, &root_directory);
             let output = configured_output(configurations).unwrap_or_else(|| {
-                self.paths
-                    .lexical_join(&root_directory, &Relative(OUTPUTS.into()))
-                    .map_or(Placement::Outside, Placement::Inside)
+                Option::from(
+                    self.paths
+                        .lexical_join(&root_directory, &Relative(OUTPUTS.into())),
+                )
+                .map_or(Placement::Outside, Placement::Inside)
             });
             if let Placement::Inside(path) = output {
                 packages.outputs.push(path);
@@ -254,13 +258,16 @@ impl<P: Paths, W: Workspaces, T: DiscoverTargets, D: ReadDeclarations, I: Instru
                 let targets =
                     self.targets
                         .targets_of(&directory, &each, package, &mut looking.directories);
-                let library = self
-                    .targets
-                    .library_of(&directory, &each, package, &mut looking.directories)
-                    .map(|lib_root| Library {
-                        root: lib_root,
-                        name: self.targets.library_name(&each, package),
-                    });
+                let library = Option::from(self.targets.library_of(
+                    &directory,
+                    &each,
+                    package,
+                    &mut looking.directories,
+                ))
+                .map(|lib_root| Library {
+                    root: lib_root,
+                    name: self.targets.library_name(&each, package),
+                });
                 let dependencies = self.dependencies.declared_of(
                     &directory,
                     &each,
@@ -291,9 +298,9 @@ fn record_member(
     root: &RepoPath,
     member: &RepoPath,
     directory: RepoPath,
-    targets: BTreeSet<RepoPath>,
+    targets: RepoPathSet,
     library: Option<Library>,
-    dependencies: Vec<DeclaredDependency>,
+    dependencies: DeclaredDependencies,
 ) {
     packages.roots.entry(directory).or_default().extend(targets);
     if let Some(library) = library {

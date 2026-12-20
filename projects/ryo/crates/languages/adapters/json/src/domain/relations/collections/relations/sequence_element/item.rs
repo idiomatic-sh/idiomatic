@@ -7,6 +7,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::domain::walked_values::interface::WalkedValuesServicePort;
+use crate::domain::walked_values::types::ElementValueKind;
 use ryo_language::RelationsItem;
 use ryo_language::SequenceElement;
 use ryo_language::Symbol;
@@ -52,7 +53,7 @@ ryo_language::fills! {
                 if owner.view.kind(&syntax, container) != Kind::Node(Node::Array) {
                     continue;
                 }
-                let Some(kind) = owner.values.value_kind(&syntax, at) else {
+                let ElementValueKind::Value(kind) = owner.values.value_kind(&syntax, at) else {
                     continue;
                 };
                 rows.write(Row {

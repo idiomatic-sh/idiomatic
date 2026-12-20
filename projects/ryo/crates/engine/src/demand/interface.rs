@@ -1,17 +1,14 @@
 //! The `demand` contract.
 
-use super::types::DemandRelation;
-use crate::file_visit::types::{FileDemand, FrozenScan, SelectionKey};
+use super::types::{DemandRelation, FileDemandCache, HostRefusals};
+use crate::file_visit::types::{FileDemand, FrozenScan};
 
 use crate::scan::types::{EnabledRules, FileLanguage};
-use crate::scan::{errors::FileRefusal, types::HostSource};
-use rustc_hash::FxHashMap;
 use ryo_operators::prepare::types::Demand;
 use ryo_programs::bind::types::BoundPrograms;
 
 use ryo_tree::tree_read::types::Presence;
 use std::borrow::Cow;
-use std::collections::BTreeMap;
 /// Worker behavior supplied to the scan factory.
 pub trait DemandServicePort: Send + Sync {
     /// Builds a full-width [`Demand::Columns`] covering every column of `target` (or
@@ -53,9 +50,9 @@ pub trait DemandServicePort: Send + Sync {
     #[must_use = "Use the borrowed FileDemand to drive the file visit."]
     fn resolve_file_demand<'a>(
         &self,
-        common_demands: &'a mut FxHashMap<SelectionKey, FileDemand>,
+        common_demands: &'a mut FileDemandCache,
         shared: &FrozenScan<'_>,
-        host_refusals: &BTreeMap<HostSource, FileRefusal>,
+        host_refusals: &HostRefusals,
         language: FileLanguage,
         rules: EnabledRules<'_>,
     ) -> &'a FileDemand;

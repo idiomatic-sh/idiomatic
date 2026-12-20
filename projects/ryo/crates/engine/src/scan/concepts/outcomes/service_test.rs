@@ -79,7 +79,7 @@ fn check(service: &impl OutcomesServicePort) {
         load: Count::from(2_usize),
         language: FileLanguage::Unclaimed,
     };
-    let mut queued = Vec::new();
+    let mut queued = super::types::QueuedFrontiers::default();
     let mut counters = ScanCounters::default();
     for _ in 0_usize..2_usize {
         assert_eq!(
@@ -87,11 +87,11 @@ fn check(service: &impl OutcomesServicePort) {
                 &enabled,
                 group,
                 CutCarry::Empty,
-                Vec::new(),
+                crate::completeness::types::RulePartials::default(),
                 &mut queued,
                 &mut counters
             ),
-            Ok(Vec::new())
+            Ok(crate::completeness::types::RulePartials::default())
         );
     }
     assert_eq!(queued.len(), 1);
@@ -107,11 +107,11 @@ fn check(service: &impl OutcomesServicePort) {
             &enabled,
             group,
             CutCarry::Empty,
-            evidence.clone(),
+            crate::completeness::types::RulePartials(evidence.clone()),
             &mut queued,
             &mut counters
         ),
-        Ok(evidence.clone())
+        Ok(crate::completeness::types::RulePartials(evidence.clone()))
     );
     assert_eq!(queued.len(), 2);
     assert_eq!(queued[1].group, FrontierScope::Group(group));

@@ -43,12 +43,18 @@ fn succeeds() {
 struct RawStrings<T>(T);
 
 impl<T: StringTokenServicePort> StringTokenServicePort for RawStrings<T> {
-    fn string_token(&self, tree: &WalkedTree<'_>, at: Position) -> Option<Position> {
-        self.0.string_token(tree, at).filter(|token| {
-            Text::from((tree.table, tree.source, *token))
-                .0
-                .starts_with('`')
-        })
+    fn string_token(
+        &self,
+        tree: &WalkedTree<'_>,
+        at: Position,
+    ) -> crate::domain::string_token::types::FoundStringToken {
+        Option::from(self.0.string_token(tree, at))
+            .filter(|token| {
+                Text::from((tree.table, tree.source, *token))
+                    .0
+                    .starts_with('`')
+            })
+            .into()
     }
 }
 

@@ -1,5 +1,6 @@
 //! The types of the `modules` concept: plain data, public fields and derives, with no constructor and no inherent impl.
 
+use core::ops::{Deref, DerefMut};
 use ryo_language::DependencyOrigin;
 use ryo_language::FileId;
 use ryo_language::Integer;
@@ -237,3 +238,71 @@ pub(crate) enum Verb {
 /// Diagnoses attached to manifests present in this request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ManifestDiagnoses(pub Vec<Diagnosed>);
+
+/// Collection of parsed repository manifests passed into assembly.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ManifestList(pub Vec<Manifest>);
+
+impl Deref for ManifestList {
+    type Target = Vec<Manifest>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl DerefMut for ManifestList {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl From<Vec<Manifest>> for ManifestList {
+    fn from(value: Vec<Manifest>) -> Self {
+        Self(value)
+    }
+}
+
+impl FromIterator<Manifest> for ManifestList {
+    fn from_iter<T>(iter: T) -> Self
+    where
+        T: IntoIterator<Item = Manifest>,
+    {
+        Self(iter.into_iter().collect())
+    }
+}
+
+/// Collection of refused repository manifests passed into assembly.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ManifestRefusals(pub Vec<ManifestRefusal>);
+
+impl Deref for ManifestRefusals {
+    type Target = Vec<ManifestRefusal>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl DerefMut for ManifestRefusals {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl From<Vec<ManifestRefusal>> for ManifestRefusals {
+    fn from(value: Vec<ManifestRefusal>) -> Self {
+        Self(value)
+    }
+}
+
+impl FromIterator<ManifestRefusal> for ManifestRefusals {
+    fn from_iter<T>(iter: T) -> Self
+    where
+        T: IntoIterator<Item = ManifestRefusal>,
+    {
+        Self(iter.into_iter().collect())
+    }
+}

@@ -95,9 +95,10 @@ impl<I: Instruments> BuffersServicePort for BuffersService<(I, PointName)> {
         };
         Self::Storage::from((self.clone(), PythonWalkScratch::default(), clear))
     }
-    fn measure_reset(&self) -> impl Drop + '_ {
+    fn measure_reset(&self, reset: impl FnOnce()) {
         let (observer, point) = &self.policy;
-        observer.span(*point)
+        let _span = observer.span(*point);
+        reset();
     }
 }
 impl<P: BuffersServicePort, B, R> From<(P, B, R)> for BuffersService<P, B, R> {
@@ -118,8 +119,7 @@ impl<I: BuffersServicePort, B: Send + 'static, R: Fn(&mut B) + Send + 'static>
     WalkScratchServicePort for BuffersService<I, B, R>
 {
     fn reset_after_file(&mut self) {
-        let _span = self.policy.measure_reset();
-        (self.reset)(&mut self.state);
+        self.policy.measure_reset(|| (self.reset)(&mut self.state));
     }
 }
 

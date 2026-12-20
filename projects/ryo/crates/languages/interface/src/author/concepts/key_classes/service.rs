@@ -1,7 +1,9 @@
 //! Child-first classification with all-or-nothing publication.
 use super::interface::{ClassifyServicePort, KeyClassesServicePort};
 use crate::author::concepts::keys::interface::KeysServicePort;
-use crate::author::concepts::keys::types::{KeyStep, RetainedKeyIndex, StructuralKeySlot};
+use crate::author::concepts::keys::types::{
+    KeyStep, RetainedKeyIndex, StructuralKeySlot, StructuralKeySlots,
+};
 use ryo_table::table::types::Position;
 use std::hash::Hash;
 
@@ -49,7 +51,7 @@ impl<I: Instruments, K: KeysServicePort> KeyClassesServicePort for KeyClassesSer
         &'a I,
         &'a K,
         &'a mut RetainedKeyIndex<Position, Word>,
-        &'a mut Vec<StructuralKeySlot>,
+        &'a mut StructuralKeySlots,
         Builder,
     >
     where
@@ -62,14 +64,14 @@ impl<'a, S: KeyClassesServicePort, Word, B>
     From<(
         &'a S,
         &'a mut RetainedKeyIndex<Position, Word>,
-        &'a mut Vec<StructuralKeySlot>,
+        &'a mut StructuralKeySlots,
         B,
     )>
     for KeyClassesService<
         &'a S::Recorder,
         &'a S::Keys,
         &'a mut RetainedKeyIndex<Position, Word>,
-        &'a mut Vec<StructuralKeySlot>,
+        &'a mut StructuralKeySlots,
         B,
     >
 {
@@ -77,7 +79,7 @@ impl<'a, S: KeyClassesServicePort, Word, B>
         (owner, index, classes, build): (
             &'a S,
             &'a mut RetainedKeyIndex<Position, Word>,
-            &'a mut Vec<StructuralKeySlot>,
+            &'a mut StructuralKeySlots,
             B,
         ),
     ) -> Self {
@@ -91,13 +93,7 @@ impl<'a, S: KeyClassesServicePort, Word, B>
     }
 }
 impl<I, K, Word, B> ClassifyServicePort
-    for KeyClassesService<
-        &I,
-        &K,
-        &mut RetainedKeyIndex<Position, Word>,
-        &mut Vec<StructuralKeySlot>,
-        B,
-    >
+    for KeyClassesService<&I, &K, &mut RetainedKeyIndex<Position, Word>, &mut StructuralKeySlots, B>
 where
     I: Instruments,
     K: KeysServicePort,

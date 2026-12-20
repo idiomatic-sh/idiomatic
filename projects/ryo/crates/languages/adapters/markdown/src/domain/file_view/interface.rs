@@ -1,8 +1,9 @@
 //! Contract for inspecting a walked Markdown file view, resolving link targets, and interning cells.
 use super::types::{
-    Decodings, JoinedTarget, MarkdownFile, MarkdownScratch, MarkdownSyntax, RowText, TextSlice,
+    DecodedText, Decodings, HeadingLevel, JoinedTarget, MarkdownFile, MarkdownScratch,
+    MarkdownSyntax, MarkerName, RowText, TextSlices,
 };
-use crate::domain::syntax::types::{Kind, Level};
+use crate::domain::syntax::types::Kind;
 use ryo_language::ByteSpan;
 use ryo_language::Dictionary;
 use ryo_language::FileColumns;
@@ -46,13 +47,13 @@ pub(crate) trait FileViewServicePort: Clone + Send + Sync + 'static {
     fn written<'f>(&self, syntax: &MarkdownSyntax<'f>, at: Position) -> NameText<'f>;
 
     /// What the library decoded of the element `at`.
-    fn decoded<'f>(&self, syntax: &MarkdownSyntax<'f>, at: Position) -> Option<NameText<'f>>;
+    fn decoded<'f>(&self, syntax: &MarkdownSyntax<'f>, at: Position) -> DecodedText<'f>;
 
     /// The text the first marker of the construct `at` carries.
-    fn named_by<'f>(&self, syntax: &MarkdownSyntax<'f>, at: Position) -> Option<NameText<'f>>;
+    fn named_by<'f>(&self, syntax: &MarkdownSyntax<'f>, at: Position) -> MarkerName<'f>;
 
-    /// Heading depth of `at`, or `None` when not a heading with a valid depth marker.
-    fn level_of(&self, syntax: &MarkdownSyntax<'_>, at: Position) -> Option<Level>;
+    /// Heading depth of `at`, or `NotHeading` when not a heading with a valid depth marker.
+    fn level_of(&self, syntax: &MarkdownSyntax<'_>, at: Position) -> HeadingLevel;
 
     /// Where an element is, as a row's byte span.
     fn span_at(&self, syntax: &MarkdownSyntax<'_>, at: Position) -> ByteSpan;
@@ -73,7 +74,7 @@ pub(crate) trait FileViewServicePort: Clone + Send + Sync + 'static {
         written: NameText<'_>,
         out: &mut RowText,
         joined: &mut JoinedTarget,
-        parts: &mut Vec<TextSlice>,
+        parts: &mut TextSlices,
     );
 }
 

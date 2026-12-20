@@ -244,14 +244,14 @@ fn decodes_negative_one_number_distinct_from_null_sentinels() {
 fn projects_rows_with_heading_union_plurality_and_limit_truncation() {
     let decode = super::factory::new(answers_factory::new(Off), Off);
     let headings = vec![
-        vec![
+        super::types::QueryColumnHeadings(vec![
             ColumnName::from("path".to_owned()),
             ColumnName::from("kind".to_owned()),
-        ],
-        vec![
+        ]),
+        super::types::QueryColumnHeadings(vec![
             ColumnName::from("kind".to_owned()),
             ColumnName::from("name".to_owned()),
-        ],
+        ]),
     ];
     let emitted = vec![
         EmittedRow {
@@ -323,7 +323,9 @@ fn projects_rows_with_heading_union_plurality_and_limit_truncation() {
     );
 
     let empty_one = decode.project_rows(
-        &[vec![ColumnName::from("path".to_owned())]],
+        &[super::types::QueryColumnHeadings(vec![ColumnName::from(
+            "path".to_owned(),
+        )])],
         &[],
         RowLimit::default(),
         QueryPlurality::One,

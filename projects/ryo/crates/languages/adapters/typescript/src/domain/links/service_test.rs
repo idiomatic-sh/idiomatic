@@ -33,11 +33,23 @@ impl SpecifiersServicePort for VirtualModule {
     fn file_id(&self, _: FilePlace) -> FileId {
         FileId::from(41_u32)
     }
-    fn normalized(&self, _: Directory<'_>, path: RepositoryPath<'_>) -> Option<Candidate> {
-        (path.0 == "./virtual").then(|| Candidate("virtual-entry".into()))
+    fn normalized(
+        &self,
+        _: Directory<'_>,
+        path: RepositoryPath<'_>,
+    ) -> crate::domain::specifiers::types::NormalizedCandidate {
+        (path.0 == "./virtual")
+            .then(|| Candidate("virtual-entry".into()))
+            .into()
     }
-    fn probed(&self, _: &[FilePath], path: RepositoryPath<'_>) -> Option<FileId> {
-        (path.0 == "virtual-entry").then(|| FileId::from(42_u32))
+    fn probed(
+        &self,
+        _: &[FilePath],
+        path: RepositoryPath<'_>,
+    ) -> crate::domain::specifiers::types::ProbedFile {
+        (path.0 == "virtual-entry")
+            .then(|| FileId::from(42_u32))
+            .into()
     }
 }
 
@@ -247,7 +259,10 @@ fn succeeds() {
     );
     let found = selected.linked(
         &files,
-        &[None, Some(Note::default())],
+        &[
+            super::types::FileNote::Absent,
+            super::types::FileNote::Present(Note::default()),
+        ],
         PackageSet::default(),
     );
     assert_eq!(found.analyzed, [FileId::from(1_u32)]);
@@ -270,7 +285,10 @@ fn succeeds() {
     );
     let alternate = custom.linked(
         &files,
-        &[None, Some(Note::default())],
+        &[
+            super::types::FileNote::Absent,
+            super::types::FileNote::Present(Note::default()),
+        ],
         PackageSet::default(),
     );
     assert_eq!(alternate.analyzed, [FileId::from(41_u32)]);

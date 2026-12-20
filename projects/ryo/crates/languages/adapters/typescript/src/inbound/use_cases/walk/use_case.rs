@@ -19,9 +19,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::patterns::types::CarrierPresence;
 use crate::domain::syntax::constants::NO_CONFIGURATION;
 use crate::domain::syntax::types as syntax_types;
-use crate::domain::syntax::types::{
-    Dialect, Kind, MaskedScript, PatternNode, ScriptSource, Stretch,
-};
+use crate::domain::syntax::types::{Dialect, Kind, MaskedScript, PatternNode, ScriptSource};
 use crate::domain::tokens::types::Token;
 use crate::outbound::embedded::interface::EmbeddedOutboundPort;
 use crate::outbound::embedded::types::Markup;
@@ -173,7 +171,7 @@ where
         &self,
         path: SourcePath<'_>,
         source: ByteSlice<'_>,
-        out: &mut Vec<Stretch>,
+        out: &mut crate::outbound::embedded::types::ScriptStretches,
     ) -> Recognition {
         out.clear();
         if self.ports.vue.claims(path) == Recognition::Reads {
@@ -214,7 +212,7 @@ where
         Q::Storage::from((
             self.ports.buffers.clone(),
             TypeScriptBuffers {
-                blocks: Vec::new(),
+                blocks: crate::outbound::embedded::types::ScriptStretches::default(),
                 script: MaskedScript::default(),
                 model: ReadIndexes::default(),
                 parser: self.ports.syntax.scratch(),
@@ -572,8 +570,9 @@ where
             {
                 self.ensure_semantics(state);
             }
-            let semantics =
-                (state.semantics_ready == PassState::Loaded).then_some(&*state.semantics_buf);
+            let semantics = (state.semantics_ready == PassState::Loaded)
+                .then_some(&*state.semantics_buf)
+                .into();
             self.ports.syntax.read_patterns(
                 state.script.text,
                 state.table,
@@ -609,7 +608,7 @@ where
             state.table,
             state.syntax_scratch,
             state.flow_buf,
-            piggyback.then_some(&mut *state.semantics_buf),
+            piggyback.then_some(&mut *state.semantics_buf).into(),
         );
         if matches!(scope, FlowScope::GraphOnly | FlowScope::Full) {
             state.flow_graph_ready = PassState::Loaded;

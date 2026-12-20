@@ -95,7 +95,7 @@ fn check(service: &impl PatternsServicePort) {
         Matching::Differs
     );
     assert_eq!(
-        service.members_of(candidates.into_iter()),
+        service.members_of(candidates.into_iter()).0,
         vec![PackageMembership {
             workspace: 1,
             package: 2

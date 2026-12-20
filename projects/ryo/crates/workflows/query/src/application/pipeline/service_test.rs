@@ -40,7 +40,7 @@ use crate::outbound::cache::errors::CacheError;
 use crate::outbound::cache::fixtures::fake::CacheFake;
 use crate::outbound::cache::interface::CacheOutboundPort;
 use crate::outbound::cache::types::{
-    BuildIdentity, CacheDirectory, CacheFailure, CachePersistence, Kept,
+    BuildIdentityLookup, CacheDirectory, CacheFailure, CachePersistence, Kept,
 };
 use crate::outbound::corpus::adapters::ignore::factory as ignore_corpus;
 use crate::outbound::corpus::errors::CorpusError;
@@ -73,7 +73,7 @@ use crate::outbound::scheduler::types::{SelectedScheduler, WorkerCount, WorkersA
 use crate::outbound::session_report::adapters::check_session_line::factory as check_session_report;
 use crate::outbound::session_report::fixtures::fake::SessionReportFake;
 use crate::outbound::session_report::interface::SessionReportOutboundPort;
-use crate::outbound::session_report::types::{RoundTally, SessionReportText};
+use crate::outbound::session_report::types::{FormattedSessionReport, RoundTally};
 use core::marker::PhantomData;
 use instrumentation::recording::Recorder;
 use instrumentation::{Instruments, Off};
@@ -174,7 +174,7 @@ impl<P: PipelineServicePort> TestExecute for P {
         requests: Vec<CorpusQueryRequest>,
     ) -> Vec<Result<PipelineReport, PipelineError>> {
         P::Checked::from((self, || Ok::<(), ()>(())))
-            .execute_checked(requests)
+            .execute_checked(super::types::CorpusQueryRequests(requests))
             .results
     }
 }
@@ -781,7 +781,7 @@ fn load_matrix_group(
 }
 
 impl LoadOutboundPort for MatrixLoad {
-    fn load(&self, groups: LoadGroups<'_>) -> Vec<LoadedRules> {
+    fn load(&self, groups: LoadGroups<'_>) -> crate::outbound::load::types::LoadedRuleGroups {
         let _prev = self.calls.fetch_add(1_usize, Ordering::SeqCst);
         let rec = Recorder::default();
         let lower = plan::lower(rec.clone());
@@ -803,7 +803,7 @@ impl<R: SessionReportOutboundPort> SessionReportOutboundPort for SharedReport<R>
         self.0.round(tally);
     }
 
-    fn report(&self) -> Option<SessionReportText> {
+    fn report(&self) -> FormattedSessionReport {
         self.0.report()
     }
 }
@@ -1091,7 +1091,8 @@ fn check(service: &impl PipelineServicePort, cache: &CacheFake, scans: &AtomicUs
             G: FnOnce() -> Result<(), E2> + Send,
             E2: Send,
         {
-            P::Checked::from((service, gate)).execute_checked(requests)
+            P::Checked::from((service, gate))
+                .execute_checked(super::types::CorpusQueryRequests(requests))
         }
         call(service, requests.clone(), gate)
     };
@@ -1521,7 +1522,10 @@ fn soundness_matrix_covers_m2_and_m4() {
         .filter_map(|point| point.outcomes.get("refused"))
         .sum();
     assert_eq!(refused_keep, 1_u64, "M4 keep refused outcome");
-    let formatted = report_adapter.report().expect("session report text");
+    let formatted = Option::<crate::outbound::session_report::types::SessionReportText>::from(
+        report_adapter.report(),
+    )
+    .expect("session report text");
     assert!(
         formatted.as_ref().contains("disk full"),
         "M4 keep failure reason surfaced in session report"
@@ -1708,8 +1712,8 @@ impl SessionReportOutboundPort for SharedRoundRecorder {
             .push(tally.clone());
     }
 
-    fn report(&self) -> Option<SessionReportText> {
-        None
+    fn report(&self) -> FormattedSessionReport {
+        FormattedSessionReport::Silent
     }
 }
 
@@ -2273,8 +2277,8 @@ impl CacheOutboundPort for DiscardTestCache {
         Ok(())
     }
 
-    fn build_identity(&self) -> Result<Option<BuildIdentity>, CacheError> {
-        Ok(None)
+    fn build_identity(&self) -> Result<BuildIdentityLookup, CacheError> {
+        Ok(BuildIdentityLookup::Absent)
     }
 }
 

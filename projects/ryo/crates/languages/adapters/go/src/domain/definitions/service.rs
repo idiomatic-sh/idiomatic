@@ -7,7 +7,8 @@ use super::constants::{
 };
 use super::interface::DefinitionsServicePort;
 use super::types::{
-    Annotation, Assignment, Declaration, DeclarationShape, Defined, Meaning, NameSpelling,
+    Annotation, Assignment, Declaration, DeclarationShape, DeclaredName, Defined, FoundDeclaration,
+    Meaning, NameSpelling,
 };
 use crate::domain::assignments::interface::AssignmentsServicePort;
 use crate::domain::definitions::types::DeclarationReaders;
@@ -91,17 +92,15 @@ impl<
     /// What the fields of the list that holds the field at `field` declare.
     fn meaning(&self, tree: &WalkedTree<'_>, field: Position) -> Option<Meaning> {
         let list = Element::from((tree.table, field)).parent;
-        let listed = self.readers.signatures.listing(tree, list)?;
-        let function = || {
-            self.readers
-                .signatures
-                .callable(tree, list)
-                .map(|each| each.callable)
+        let listed = Option::from(self.readers.signatures.listing(tree, list))?;
+        let function = || match self.readers.signatures.callable(tree, list) {
+            crate::domain::signature_lookup::types::OwningCallable::Present(each) => {
+                Some(each.callable)
+            }
+            crate::domain::signature_lookup::types::OwningCallable::Absent => None,
         };
         let variadic = || {
-            self.readers
-                .fields
-                .field_type(tree, field)
+            Option::from(self.readers.fields.field_type(tree, field))
                 .is_some_and(|each| Kind::from((tree.table, each)) == Kind::Node(Node::Ellipsis))
         };
         let (kind, word, owner) = match listed {
@@ -167,7 +166,7 @@ impl<
         .flat_map(move |wanted| tree.table[syntax_types::kind_bits(wanted)].iter().copied())
         .flat_map(move |at| {
             self.declarations(tree, at).filter_map(move |declared| {
-                let name = self.declared_name(tree, words, &declared)?;
+                let name = Option::from(self.declared_name(tree, words, &declared))?;
                 Some(DefinesRow {
                     id: self.names.node(tree, at),
                     kind: declared.defined.kind,
@@ -282,17 +281,20 @@ impl<
         }
     }
 
-    fn function_declaration(&self, tree: &WalkedTree<'_>, at: Position) -> Option<Declaration> {
+    fn function_declaration(&self, tree: &WalkedTree<'_>, at: Position) -> FoundDeclaration {
         let parts = self.readers.signatures.signature(tree, at);
-        let name = parts
+        let Some(name) = parts
             .name
-            .filter(|each| self.names.blankness(tree, *each) == Blankness::Named)?;
+            .filter(|each| self.names.blankness(tree, *each) == Blankness::Named)
+        else {
+            return FoundDeclaration::Absent;
+        };
         let (kind, word) = if parts.receiver.is_some() {
             (DeclarationKind::Method, METHOD)
         } else {
             (DeclarationKind::Function, FUNCTION)
         };
-        Some(Declaration {
+        FoundDeclaration::Present(Declaration {
             defined: defined(kind, word),
             written: NameSpelling::Identifier,
             owner: self.readers.scopes.enclosing(tree, at),
@@ -300,12 +302,15 @@ impl<
         })
     }
 
-    fn label_declaration(&self, tree: &WalkedTree<'_>, at: Position) -> Option<Declaration> {
-        let name = ChildNodes::from((tree.table, at))
+    fn label_declaration(&self, tree: &WalkedTree<'_>, at: Position) -> FoundDeclaration {
+        let Some(name) = ChildNodes::from((tree.table, at))
             .next()
             .filter(|each| Kind::from((tree.table, *each)) == Kind::Node(Node::Ident))
-            .filter(|each| self.names.blankness(tree, *each) == Blankness::Named)?;
-        Some(Declaration {
+            .filter(|each| self.names.blankness(tree, *each) == Blankness::Named)
+        else {
+            return FoundDeclaration::Absent;
+        };
+        FoundDeclaration::Present(Declaration {
             defined: defined(DeclarationKind::Label, LABEL),
             written: NameSpelling::Identifier,
             owner: self.readers.scopes.enclosing(tree, at),
@@ -313,19 +318,19 @@ impl<
         })
     }
 
-    fn type_declaration(&self, tree: &WalkedTree<'_>, at: Position) -> Option<Declaration> {
-        let name = self
-            .readers
-            .specs
-            .name(tree, at)
-            .filter(|each| self.names.blankness(tree, *each) == Blankness::Named)?;
+    fn type_declaration(&self, tree: &WalkedTree<'_>, at: Position) -> FoundDeclaration {
+        let Some(name) = Option::from(self.readers.specs.name(tree, at))
+            .filter(|each| self.names.blankness(tree, *each) == Blankness::Named)
+        else {
+            return FoundDeclaration::Absent;
+        };
         let (kind, word) = match self.readers.specs.underlying(tree, at) {
             Underlying::Structure => (DeclarationKind::Struct, STRUCT),
             Underlying::Interface => (DeclarationKind::Interface, INTERFACE),
             Underlying::Alias => (DeclarationKind::TypeAlias, ALIAS),
             Underlying::Other => (DeclarationKind::Type, DEFINED_TYPE),
         };
-        Some(Declaration {
+        FoundDeclaration::Present(Declaration {
             defined: defined(kind, word),
             written: NameSpelling::Identifier,
             owner: self.readers.scopes.enclosing(tree, at),
@@ -338,7 +343,7 @@ impl<
         tree: &'a WalkedTree<'_>,
         at: Position,
     ) -> impl Iterator<Item = Declaration> + 'a {
-        let (kind, word) = match self.readers.specs.declares(tree, at) {
+        let (kind, word) = match Option::from(self.readers.specs.declares(tree, at)) {
             Some(Declares::Constants) => (DeclarationKind::Constant, CONSTANT),
             Some(Declares::Variables | Declares::Types | Declares::Imports) | None => {
                 (DeclarationKind::Variable, VARIABLE)
@@ -357,24 +362,18 @@ impl<
             })
     }
 
-    fn import_declaration(&self, tree: &WalkedTree<'_>, at: Position) -> Option<Declaration> {
-        if self
-            .readers
-            .specs
-            .import_name(tree, at)
+    fn import_declaration(&self, tree: &WalkedTree<'_>, at: Position) -> FoundDeclaration {
+        if Option::from(self.readers.specs.import_name(tree, at))
             .is_some_and(|each| self.names.blankness(tree, each) == Blankness::Blank)
         {
-            return None;
+            return FoundDeclaration::Absent;
         }
-        Some(Declaration {
+        FoundDeclaration::Present(Declaration {
             defined: defined(DeclarationKind::Import, IMPORT),
             written: NameSpelling::Import,
             owner: self.readers.scopes.enclosing(tree, at),
-            named: self
-                .readers
-                .specs
-                .import_name(tree, at)
-                .or_else(|| self.readers.specs.import_path(tree, at))
+            named: Option::from(self.readers.specs.import_name(tree, at))
+                .or_else(|| Option::from(self.readers.specs.import_path(tree, at)))
                 .unwrap_or(at),
         })
     }
@@ -401,15 +400,12 @@ impl<
             .filter(|meant| meant.kind == DeclarationKind::Property)
             .filter(|_| self.readers.fields.field_names(tree, at).next().is_none())
             .and_then(|meant| {
-                self.readers
-                    .fields
-                    .field_type(tree, at)
-                    .map(|named| Declaration {
-                        defined: defined(DeclarationKind::Property, EMBEDDED_FIELD),
-                        written: NameSpelling::Embedded,
-                        owner: meant.owner,
-                        named,
-                    })
+                Option::from(self.readers.fields.field_type(tree, at)).map(|named| Declaration {
+                    defined: defined(DeclarationKind::Property, EMBEDDED_FIELD),
+                    written: NameSpelling::Embedded,
+                    owner: meant.owner,
+                    named,
+                })
             });
         identified.chain(embedded)
     }
@@ -419,10 +415,11 @@ impl<
         tree: &'a WalkedTree<'_>,
         at: Position,
     ) -> impl Iterator<Item = Declaration> + 'a {
-        let declares = self
-            .statements
-            .operator(tree, at)
-            .is_some_and(|each| each.token == Token::Define);
+        let declares = matches!(
+            self.statements.operator(tree, at),
+            crate::domain::assignments::types::AssignmentOperator::Present(each)
+                if each.token == Token::Define
+        );
         let word = if Kind::from((tree.table, at)) == Kind::Node(Node::RangeStmt) {
             RANGE_VARIABLE
         } else if Kind::from((tree.table, Element::from((tree.table, at)).parent))
@@ -453,11 +450,15 @@ impl<
         tree: &WalkedTree<'_>,
         symbols: &WalkWords<'_>,
         declaration: &Declaration,
-    ) -> Option<Symbol> {
+    ) -> DeclaredName {
         match declaration.written {
-            NameSpelling::Identifier => self.names.name_of(tree, symbols, declaration.named),
-            NameSpelling::Embedded => self.names.embedded_name(tree, symbols, declaration.named),
-            NameSpelling::Import => Some(self.names.import_binding(
+            NameSpelling::Identifier => {
+                Option::from(self.names.name_of(tree, symbols, declaration.named)).into()
+            }
+            NameSpelling::Embedded => {
+                Option::from(self.names.embedded_name(tree, symbols, declaration.named)).into()
+            }
+            NameSpelling::Import => DeclaredName::Present(self.names.import_binding(
                 tree,
                 symbols,
                 Element::from((tree.table, declaration.named)).parent,
@@ -472,19 +473,21 @@ impl<
     ) -> impl Iterator<Item = Annotation> + 'a {
         let listed = (Kind::from((tree.table, at)) == Kind::Node(Node::Field))
             .then(|| {
-                self.readers
-                    .signatures
-                    .listing(tree, Element::from((tree.table, at)).parent)
+                Option::from(
+                    self.readers
+                        .signatures
+                        .listing(tree, Element::from((tree.table, at)).parent),
+                )
             })
             .flatten();
         let field_type = matches!(
             listed,
             Some(Listing::Members | Listing::Receiver | Listing::Parameters | Listing::Results)
         )
-        .then(|| self.readers.fields.field_type(tree, at))
+        .then(|| Option::from(self.readers.fields.field_type(tree, at)))
         .flatten();
         let spec_type = (Kind::from((tree.table, at)) == Kind::Node(Node::ValueSpec))
-            .then(|| self.readers.specs.value_type(tree, at))
+            .then(|| Option::from(self.readers.specs.value_type(tree, at)))
             .flatten();
         let fields = field_type.into_iter().flat_map(move |annotation| {
             let mut named = self.readers.fields.field_names(tree, at).peekable();
@@ -523,7 +526,10 @@ impl<
             }))
             .filter(move |(binding, value)| {
                 Kind::from((tree.table, *binding)) == Kind::Node(Node::Ident)
-                    && self.tokens.string_token(tree, *value).is_some()
+                    && matches!(
+                        self.tokens.string_token(tree, *value),
+                        crate::domain::string_token::types::FoundStringToken::Present(_)
+                    )
             })
             .map(|(binding, value)| Assignment { binding, value })
     }
@@ -535,10 +541,10 @@ impl<
     ) -> impl Iterator<Item = Declaration> + 'a {
         let shaped = self.shape(tree, at);
         let one = match shaped {
-            DeclarationShape::Function => self.function_declaration(tree, at),
-            DeclarationShape::Type => self.type_declaration(tree, at),
-            DeclarationShape::Import => self.import_declaration(tree, at),
-            DeclarationShape::Label => self.label_declaration(tree, at),
+            DeclarationShape::Function => Option::from(self.function_declaration(tree, at)),
+            DeclarationShape::Type => Option::from(self.type_declaration(tree, at)),
+            DeclarationShape::Import => Option::from(self.import_declaration(tree, at)),
+            DeclarationShape::Label => Option::from(self.label_declaration(tree, at)),
             DeclarationShape::Values
             | DeclarationShape::Field
             | DeclarationShape::Variables

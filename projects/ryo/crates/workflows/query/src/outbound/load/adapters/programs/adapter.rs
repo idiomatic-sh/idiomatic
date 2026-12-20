@@ -158,7 +158,7 @@ where
         + Sync,
     I: Instruments,
 {
-    fn load(&self, groups: LoadGroups<'_>) -> Vec<LoadedRules> {
+    fn load(&self, groups: LoadGroups<'_>) -> crate::outbound::load::types::LoadedRuleGroups {
         let envelope_point = PointName::from(LoadPoint::Groups);
         let envelope_start = self.instruments.enter(envelope_point);
 
@@ -188,6 +188,6 @@ where
             value: CountAmount::from(u64::try_from(results.len()).unwrap_or(u64::MAX)),
         }];
         self.instruments.leave(envelope_start, &counts);
-        results
+        crate::outbound::load::types::LoadedRuleGroups(results)
     }
 }

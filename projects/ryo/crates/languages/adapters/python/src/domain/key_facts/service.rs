@@ -101,9 +101,13 @@ impl<
 
     /// The class of an operand, when it has a key.
     fn class_of(&self, index: &KeyTable<KeyClass, KeyWord>, operand: &Expr) -> Option<KeyClass> {
+        let crate::domain::node::types::NodePosition::Present(id) = self.nodes.id_of(operand)
+        else {
+            return None;
+        };
         index
             .classes
-            .get(usize::from(self.nodes.index_of(self.nodes.id_of(operand)?)))
+            .get(usize::from(self.nodes.index_of(id)))
             .copied()
             .flatten()
     }
@@ -143,10 +147,14 @@ impl<
         match operation.op {
             UnaryOp::UAdd => {}
             UnaryOp::USub => {
-                let Some(real_neg) = numbers.negate(number.real) else {
+                let crate::domain::constant_numbers::types::NegatedKey::Negated(real_neg) =
+                    numbers.negate(number.real)
+                else {
                     return KeyOutcome::NotConstant;
                 };
-                let Some(imag_neg) = numbers.negate(number.imaginary) else {
+                let crate::domain::constant_numbers::types::NegatedKey::Negated(imag_neg) =
+                    numbers.negate(number.imaginary)
+                else {
                     return KeyOutcome::NotConstant;
                 };
                 number.real = real_neg;

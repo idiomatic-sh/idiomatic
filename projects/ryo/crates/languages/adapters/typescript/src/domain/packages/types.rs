@@ -1,4 +1,5 @@
 //! Repository package declarations and the paths they connect.
+use core::ops::{Deref, DerefMut};
 use ryo_language::DependencyKind;
 use ryo_language::DependencyOrigin;
 use ryo_language::FileId;
@@ -214,4 +215,72 @@ pub(crate) enum Containment {
     Inside,
     /// The path is somewhere else.
     Outside,
+}
+
+/// Collection of per-adapter manifest facts passed into package assembly.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct PackageFacts(pub Vec<Fact>);
+
+impl Deref for PackageFacts {
+    type Target = Vec<Fact>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl DerefMut for PackageFacts {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl IntoIterator for PackageFacts {
+    type Item = Fact;
+    type IntoIter = std::vec::IntoIter<Fact>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl From<Vec<Fact>> for PackageFacts {
+    fn from(value: Vec<Fact>) -> Self {
+        Self(value)
+    }
+}
+
+/// Deduplicated package entries assembled from repository manifest facts.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct AssembledPackages(pub Vec<Package>);
+
+impl Deref for AssembledPackages {
+    type Target = Vec<Package>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl DerefMut for AssembledPackages {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl IntoIterator for AssembledPackages {
+    type Item = Package;
+    type IntoIter = std::vec::IntoIter<Package>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl From<Vec<Package>> for AssembledPackages {
+    fn from(value: Vec<Package>) -> Self {
+        Self(value)
+    }
 }

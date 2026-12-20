@@ -36,6 +36,64 @@ pub struct ScreenedRule {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ScreenedFile(Vec<ScreenedRule>);
 
+/// Reusable per-file buffer of projected dictionary [`ryo_symbols::lookup::types::TextId`] words.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PositionWordBuffer(pub Vec<ryo_symbols::lookup::types::TextId>);
+
+impl core::ops::Deref for PositionWordBuffer {
+    type Target = Vec<ryo_symbols::lookup::types::TextId>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl core::ops::DerefMut for PositionWordBuffer {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl AsRef<[ryo_symbols::lookup::types::TextId]> for PositionWordBuffer {
+    fn as_ref(&self) -> &[ryo_symbols::lookup::types::TextId] {
+        &self.0
+    }
+}
+
+impl From<Vec<ryo_symbols::lookup::types::TextId>> for PositionWordBuffer {
+    fn from(value: Vec<ryo_symbols::lookup::types::TextId>) -> Self {
+        Self(value)
+    }
+}
+
+impl IntoIterator for PositionWordBuffer {
+    type Item = ryo_symbols::lookup::types::TextId;
+    type IntoIter = std::vec::IntoIter<ryo_symbols::lookup::types::TextId>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl PartialEq<Vec<ryo_symbols::lookup::types::TextId>> for PositionWordBuffer {
+    fn eq(&self, other: &Vec<ryo_symbols::lookup::types::TextId>) -> bool {
+        self.0 == *other
+    }
+}
+
+impl PartialEq<[ryo_symbols::lookup::types::TextId]> for PositionWordBuffer {
+    fn eq(&self, other: &[ryo_symbols::lookup::types::TextId]) -> bool {
+        self.0.as_slice() == other
+    }
+}
+
+impl<const N: usize> PartialEq<[ryo_symbols::lookup::types::TextId; N]> for PositionWordBuffer {
+    fn eq(&self, other: &[ryo_symbols::lookup::types::TextId; N]) -> bool {
+        self.0.as_slice() == other.as_slice()
+    }
+}
+
 impl From<Vec<ScreenedRule>> for ScreenedFile {
     fn from(rules: Vec<ScreenedRule>) -> Self {
         Self(rules)

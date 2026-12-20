@@ -129,5 +129,5 @@ where
     F: FileFactsServicePort,
     S: TableFill,
 {
-    F::Named::from((facts, sinks)).named(request)
+    F::Named::from((facts, sinks)).named(request).0
 }

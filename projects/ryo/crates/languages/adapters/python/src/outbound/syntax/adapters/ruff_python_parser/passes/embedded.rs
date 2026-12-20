@@ -145,7 +145,7 @@ impl<I: Instruments, N, G: NodeServicePort, T: TreeRead, H>
 pub(in super::super) fn finish_embedded(
     tree: WalkedTree<'_>,
     open_ends: Vec<Offset>,
-    hosts: Vec<Position>,
+    hosts: crate::domain::string_annotations::types::HostPositions,
     embedded_rounds: Vec<Vec<ModExpression>>,
 ) -> EmbeddedDone {
     let node_count = Count::from(tree.parents.len());
@@ -178,7 +178,7 @@ pub(in super::super) fn finish_embedded(
             imports: bound_vec(imports),
             segments: Vec::new(),
             open_ends: bound_vec(open_ends),
-            hosts: bound_vec(hosts),
+            hosts: crate::domain::string_annotations::types::HostPositions(bound_vec(hosts.0)),
         },
     }
 }
@@ -257,11 +257,13 @@ impl<I: Instruments, N: NodeFieldsServicePort, G: NodeServicePort, T: TreeRead, 
             parents: std::mem::take(&mut tree.parents),
             subtree_ends: std::mem::take(&mut tree.ends),
             open: Vec::with_capacity(16),
-            fields: Vec::with_capacity(if emit_fields == FieldRequest::Wanted {
-                32_usize
-            } else {
-                0_usize
-            }),
+            fields: crate::domain::node::types::ChildFields(Vec::with_capacity(
+                if emit_fields == FieldRequest::Wanted {
+                    32_usize
+                } else {
+                    0_usize
+                },
+            )),
             origin: string.start,
             host: Some(string.host),
             // Every string of a type expression stands where the language writes a type.

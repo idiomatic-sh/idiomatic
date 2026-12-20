@@ -401,7 +401,7 @@ where
         symbols: &Symbols,
         paths: &[FilePath],
         words: &mut Dictionary,
-        partials_out: &mut Vec<CollectedPartial>,
+        partials_out: &mut super::types::CollectedPartials,
     ) -> Result<(), FileRefusal> {
         let no_file_raw = u64::from(u32::from(FileId::NO_FILE));
         let mut word_offset = 0_usize;
@@ -484,8 +484,8 @@ where
     fn pack_relations(
         mut self,
         wanted: &[Relation],
-    ) -> Result<BTreeMap<Relation, S::Packed>, FileRefusal> {
-        let mut packed_tables = BTreeMap::new();
+    ) -> Result<super::types::PackedProjectTables<S::Packed>, FileRefusal> {
+        let mut packed_tables = super::types::PackedProjectTables::default();
         for &rel in wanted {
             if let Some(entry) = self.writers.remove(&rel) {
                 let table = entry.writer.finish();
@@ -512,7 +512,10 @@ where
         mut self,
         kept: &[Relation],
         all_paths: &[FilePath],
-    ) -> Result<Vec<RelationFileSlice<S::Packed>>, SliceFailure> {
+    ) -> Result<
+        crate::cross_file::concepts::population::types::RelationFileSlices<S::Packed>,
+        SliceFailure,
+    > {
         let mut sliced = Vec::with_capacity(kept.len());
         for &rel in kept {
             let Some(entry) = self.writers.remove(&rel) else {
@@ -593,7 +596,7 @@ where
                 slices: blocks,
             });
         }
-        Ok(sliced)
+        Ok(crate::cross_file::concepts::population::types::RelationFileSlices(sliced))
     }
 }
 

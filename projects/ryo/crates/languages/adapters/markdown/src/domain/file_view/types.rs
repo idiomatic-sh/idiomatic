@@ -6,10 +6,12 @@ use crate::domain::syntax::types::{Kind, Level};
 use ryo_language::Count;
 use ryo_language::FileColumns;
 use ryo_language::FileId;
+use ryo_language::NameText;
 use ryo_language::Offset;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::author::types::SourcePath;
 use std::collections::HashMap;
+use std::ops::{Deref, DerefMut};
 
 /// Reusable text buffer formatted by relation fillers for one row.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -48,6 +50,52 @@ pub(crate) struct TextSlice {
     pub(crate) start: Count,
     /// Exclusive end byte index.
     pub(crate) end: Count,
+}
+
+/// Reusable segment-slice buffer for relative link target normalization.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct TextSlices(pub(crate) Vec<TextSlice>);
+
+impl Deref for TextSlices {
+    type Target = Vec<TextSlice>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl DerefMut for TextSlices {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+/// Whether the parser recorded a decoded spelling for a Markdown element.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DecodedText<'f> {
+    /// Parser recorded a decoded spelling for this element.
+    Recorded(NameText<'f>),
+    /// No decoded spelling was recorded for this element.
+    Unrecorded,
+}
+
+/// Carried text on the first markup marker of a Markdown construct, if present.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MarkerName<'f> {
+    /// Construct carries this marker text.
+    Named(NameText<'f>),
+    /// Construct has no carried marker text.
+    Unnamed,
+}
+
+/// Heading depth of a Markdown element, if it is a heading with a valid depth marker.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HeadingLevel {
+    /// Element is a heading of this depth.
+    Level(Level),
+    /// Element is not a heading or lacks a valid depth marker.
+    NotHeading,
 }
 
 /// Byte span of a decoded token used as a lookup key in `Decodings`.
@@ -107,7 +155,7 @@ pub(crate) struct MarkdownFile<'f> {
     /// Reusable joined path buffer for relative target normalization.
     pub(crate) target_joined: &'f mut JoinedTarget,
     /// Reusable segment range buffer for relative target normalization.
-    pub(crate) target_parts: &'f mut Vec<TextSlice>,
+    pub(crate) target_parts: &'f mut TextSlices,
     /// Reusable line-start offsets for `source_location`, lent from the worker's buffers.
     pub(crate) line_starts: &'f mut Vec<Offset>,
     /// Whether the sections have been worked out for this file.
@@ -163,7 +211,7 @@ pub(crate) struct MarkdownScratch {
     /// Reusable joined path buffer for relative target normalization.
     pub(crate) target_joined: JoinedTarget,
     /// Reusable segment range buffer for relative target normalization.
-    pub(crate) target_parts: Vec<TextSlice>,
+    pub(crate) target_parts: TextSlices,
     /// Reusable line-start offsets for `source_location`.
     pub(crate) line_starts: Vec<Offset>,
 }
@@ -192,7 +240,7 @@ pub(crate) struct SectionedFile<'a> {
     /// Reusable joined path buffer for relative target normalization.
     pub(crate) target_joined: &'a mut JoinedTarget,
     /// Reusable segment range buffer for relative target normalization.
-    pub(crate) target_parts: &'a mut Vec<TextSlice>,
+    pub(crate) target_parts: &'a mut TextSlices,
 }
 
 /// Collaborators retained by a view worker between files.

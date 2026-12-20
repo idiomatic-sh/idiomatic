@@ -1,7 +1,7 @@
 //! Unit tests for `FileViewService`.
 use super::interface::{FileViewReadServicePort as _, FileViewServicePort};
 use super::types::{
-    Decodings, ParserScratch, Syntax, TextBuffer, TextIndex, TextRange, WorkerScratch,
+    DecodedToken, Decodings, ParserScratch, Syntax, TextBuffer, TextIndex, TextRange, WorkerScratch,
 };
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
@@ -142,7 +142,10 @@ where
     assert_eq!(view.children(&syntax, root), &[child]);
     assert_eq!(view.parent(&syntax, child), root);
     assert_eq!(view.written(&syntax, child), NameText::from("/* hi */"));
-    assert_eq!(view.decoded(&syntax, child), Some(NameText::from(" hi ")));
+    assert_eq!(
+        view.decoded(&syntax, child),
+        DecodedToken::Recorded(NameText::from(" hi "))
+    );
     assert_eq!(view.span_at(&syntax, child), span);
     check_reopen_after_reset(view, scratch, span, request);
 }
@@ -195,7 +198,10 @@ fn check_reopen_after_reset<V>(
     assert_eq!(reopened.syntax.file, FileId::from(41_u32));
     assert!(std::ptr::eq(reopened.syntax.table, table));
     assert_eq!(reopened.syntax.decodings, &Decodings::default());
-    assert_eq!(view.decoded(&reopened.syntax, root), None);
+    assert_eq!(
+        view.decoded(&reopened.syntax, root),
+        DecodedToken::Unrecorded
+    );
     let mut words = Dictionaries::layer(
         &ryo_provider_fixtures::dictionaries(QuietKit),
         &FrozenDictionary::default(),

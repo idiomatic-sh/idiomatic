@@ -1,6 +1,6 @@
 //! Implementation of `ModelServicePort`: clears reusable per-file indexes while shrinking oversized buffers.
 use super::interface::ModelServicePort;
-use super::types::{IndexState, ReadIndexes, ShapeTable};
+use super::types::{IndexState, LineStarts, ReadIndexes, ShapeTable};
 use ryo_language::Instruments;
 use ryo_language::Offset;
 use ryo_language::PointName;
@@ -69,13 +69,13 @@ where
         }
     }
 
-    fn release_lines(&self, lines: &mut Vec<Offset>) {
+    fn release_lines(&self, lines: &mut LineStarts) {
         lines.clear();
         if lines.capacity() > SOFT_CAP_NAMES_AND_LINES {
             lines.shrink_to(SOFT_CAP_NAMES_AND_LINES);
         }
     }
-    fn line_starts(&self, source: ByteSlice<'_>, starts: &mut Vec<Offset>) {
+    fn line_starts(&self, source: ByteSlice<'_>, starts: &mut LineStarts) {
         let mark = self.instruments.enter(PointName::from(concat!(
             module_path!(),
             stringify!(::),

@@ -3,10 +3,10 @@ use super::interface::RustTargetsServicePort;
 use super::interface::{BatchServicePort as _, DiscoverTargetsServicePort as _};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
-use crate::domain::paths::types::{Asked, RepoPath, Section};
+use crate::domain::paths::types::{Asked, RepoPath, RepoPathSet, Section};
 use crate::domain::rust_targets::types::{
-    Build, Discovery, LibrarySection, Manifest, PackageName, PackageSection, TargetName,
-    TargetSection, WrittenPath,
+    Build, Discovery, LibrarySection, Manifest, PackageLibraryRoot, PackageName, PackageSection,
+    PackageTargetRoots, TargetName, TargetSection, WrittenPath,
 };
 use crate::domain::workspaces::fixtures;
 use crate::fixtures::contract::QuietKit;
@@ -224,7 +224,7 @@ fn succeeds() {
 /// Omit missing files, absent manifests and paths that escape the repository.
 fn retained() -> Value {
     let path = |name: &str| RepoPath(name.into());
-    let files = [
+    let files: RepoPathSet = [
         "app/Cargo.toml",
         "app/src/lib.rs",
         "empty/Cargo.toml",
@@ -233,7 +233,7 @@ fn retained() -> Value {
     .map(path)
     .into_iter()
     .collect();
-    let roots = BTreeMap::from([
+    let roots = PackageTargetRoots(BTreeMap::from([
         (
             path("app"),
             [
@@ -249,7 +249,7 @@ fn retained() -> Value {
             path("other"),
             [path("other/src/main.rs")].into_iter().collect(),
         ),
-    ]);
+    ]));
     let mut visited = Vec::new();
     for package in super::factory::new(
         RestrictedPaths(crate::domain::paths::factory::new(QuietKit)),
@@ -270,7 +270,7 @@ fn retained() -> Value {
     let mut entries = Asked::default();
     assert_eq!(
         crate::factory::target_batch(QuietKit).library_of(&app, &explicit, &package, &mut entries),
-        Some(path("app/explicit.rs"))
+        PackageLibraryRoot::Found(path("app/explicit.rs"))
     );
     assert_eq!(
         super::factory::new(
@@ -278,7 +278,7 @@ fn retained() -> Value {
             QuietKit
         )
         .library_of(&app, &explicit, &package, &mut entries),
-        None
+        PackageLibraryRoot::Absent
     );
     let mut actual = Vec::new();
     for retained in crate::factory::target_batch(QuietKit).visit_roots(&files, &roots) {

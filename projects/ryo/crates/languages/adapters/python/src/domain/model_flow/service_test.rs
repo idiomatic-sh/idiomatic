@@ -4,7 +4,7 @@ use super::types::FlowModel;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::model_frames::interface::FrameLookupServicePort;
-use crate::domain::model_frames::types::{FrameCode, FrameModel, Reaching};
+use crate::domain::model_frames::types::{FrameCode, FrameLookup, FrameModel, WildcardFrame};
 use crate::domain::model_lexical::types::NamespaceKey;
 use crate::domain::model_reaching::types::{FlowReadState, FlowSource};
 
@@ -118,21 +118,16 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 struct EmptyFrames;
 
 impl FrameLookupServicePort for EmptyFrames {
-    fn lookup(
-        &self,
-        _model: &FrameModel,
-        _frame: FrameCode,
-        _key: NamespaceKey,
-    ) -> Option<Reaching> {
-        None
+    fn lookup(&self, _model: &FrameModel, _frame: FrameCode, _key: NamespaceKey) -> FrameLookup {
+        FrameLookup::Unbound
     }
     fn wildcard_frame(
         &self,
         _model: &FrameModel,
         _frame: FrameCode,
         _scope: Position,
-    ) -> Option<FrameCode> {
-        None
+    ) -> WildcardFrame {
+        WildcardFrame::Absent
     }
 }
 

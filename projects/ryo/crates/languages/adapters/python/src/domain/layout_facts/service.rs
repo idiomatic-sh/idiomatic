@@ -2,7 +2,7 @@
 use super::interface::LayoutFactsServicePort;
 use super::interface::LayoutScanServicePort;
 use super::types::LayoutFactsInputs;
-use super::types::{FileLines, IndentationRegion, LinePlace, LinkIndex};
+use super::types::{FileLines, IndentationRegion, IndentationRegions, LinePlace, LinkIndex};
 use crate::domain::model_lexical::constants::NO_NODE;
 use crate::domain::node::interface::NodeServicePort;
 use crate::domain::node::types::SyntaxFile;
@@ -10,7 +10,7 @@ use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
 use crate::domain::token_links::interface::TokenLinksServicePort;
 use crate::domain::token_links::interface::TokenScanServicePort as _;
-use crate::domain::token_links::types::{LinkKind, Opener, Pairing, TokenAt, TokenLink};
+use crate::domain::token_links::types::{LinkKind, OpenerStack, Pairing, TokenAt, TokenLink};
 use crate::domain::tokens::types::Token;
 use ryo_language::ByteSpan;
 use ryo_language::Count;
@@ -152,7 +152,7 @@ impl<I: Instruments, G: NodeServicePort, L: TokenLinksServicePort> LayoutFactsSe
         = LayoutFactsService<&'a I, &'a Self, &'a mut Out>
     where
         Self: 'a;
-    fn link_index(&self, file: &SyntaxFile<'_>, stack: &mut Vec<Opener>, index: &mut LinkIndex) {
+    fn link_index(&self, file: &SyntaxFile<'_>, stack: &mut OpenerStack, index: &mut LinkIndex) {
         let first =
             u32::try_from(usize::from(FileSummary::from(file.table).nodes)).unwrap_or(u32::MAX);
         let places = usize::from(self.source.nodes.index_of(Position::from(
@@ -323,8 +323,8 @@ impl<I: Instruments, G: NodeServicePort, L: TokenLinksServicePort> LayoutFactsSe
     fn indent_regions(
         &self,
         file: &SyntaxFile<'_>,
-        regions: &mut Vec<IndentationRegion>,
-        open: &mut Vec<IndentationRegion>,
+        regions: &mut IndentationRegions,
+        open: &mut IndentationRegions,
     ) -> SyntaxCompleteness {
         let mark = self.instruments.enter(PointName::from(concat!(
             module_path!(),
@@ -353,7 +353,7 @@ impl<I: Instruments, G: NodeServicePort, L: TokenLinksServicePort, Out: FnMut(To
     LayoutScanServicePort
     for LayoutFactsService<&I, &LayoutFactsService<I, LayoutFactsInputs<G, L>>, &mut Out>
 {
-    fn token_links(&mut self, file: &SyntaxFile<'_>, stack: &mut Vec<Opener>) -> Pairing {
+    fn token_links(&mut self, file: &SyntaxFile<'_>, stack: &mut OpenerStack) -> Pairing {
         let worker = self.source;
         L::Scan::from((&worker.source.links, &mut *self.emit)).scan(worker.tokens(file), stack)
     }

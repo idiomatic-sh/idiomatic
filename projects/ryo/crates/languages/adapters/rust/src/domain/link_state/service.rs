@@ -2,12 +2,11 @@
 //! the manifests declared, read in process on every run. Nothing of it is kept for another run.
 use super::interface::LinkStateServicePort;
 use crate::domain::packages::types::{Located, Packages};
-use crate::domain::paths::types::RepoPath;
+use crate::domain::paths::types::RepoPathSet;
 use ryo_language::FileId;
 use ryo_language::Instruments;
 use ryo_language::PointName;
 use ryo_language::author::types::FilePath;
-use std::collections::BTreeSet;
 
 /// Resolves manifest numbers using the reader's worker.
 #[derive(Debug)]
@@ -24,12 +23,7 @@ impl<I: Instruments> LinkStateService<I> {
 }
 
 impl<I: Instruments> LinkStateServicePort for LinkStateService<I> {
-    fn located_of(
-        &self,
-        files: &[FilePath],
-        names: BTreeSet<RepoPath>,
-        packages: Packages,
-    ) -> Located {
+    fn located_of(&self, files: &[FilePath], names: RepoPathSet, packages: Packages) -> Located {
         self.instruments.measure(
             PointName::from(concat!(
                 module_path!(),

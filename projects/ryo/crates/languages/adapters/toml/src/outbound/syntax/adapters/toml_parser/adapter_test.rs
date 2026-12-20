@@ -10,7 +10,7 @@ use crate::domain::file_view::factory as views;
 use crate::domain::file_view::interface::FileViewReadServicePort;
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::{
-    DecodedSlice, Decodings, TomlFile, TomlScratch, TomlSyntax, WrittenSlice,
+    DecodedSlice, DecodedToken, Decodings, TomlFile, TomlScratch, TomlSyntax, WrittenSlice,
 };
 use crate::domain::key_slots::types::KeyText;
 use crate::domain::nodes::types::Node;
@@ -602,7 +602,7 @@ impl<T: FileViewServicePort<Instruments = PrefixLog>> FileViewServicePort for Co
     fn written<'f>(&self, syntax: &TomlSyntax<'f>, at: Position) -> WrittenSlice<'f> {
         self.inner.written(syntax, at)
     }
-    fn decoded<'f>(&self, syntax: &TomlSyntax<'f>, at: Position) -> Option<DecodedSlice<'f>> {
+    fn decoded<'f>(&self, syntax: &TomlSyntax<'f>, at: Position) -> DecodedToken<'f> {
         self.inner.decoded(syntax, at)
     }
     fn span_at(&self, syntax: &TomlSyntax<'_>, at: Position) -> ByteSpan {

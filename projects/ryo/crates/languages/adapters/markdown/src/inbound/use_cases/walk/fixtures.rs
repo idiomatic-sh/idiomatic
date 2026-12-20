@@ -243,5 +243,5 @@ fn fill_named<F>(
 where
     F: FileFactsServicePort,
 {
-    F::Named::from((facts, &mut [sink][..])).named(request)
+    F::Named::from((facts, &mut [sink][..])).named(request).0
 }

@@ -1,9 +1,13 @@
 //! Registration inputs selected by the caller.
-use super::interface::ProjectServicePort;
-use super::types::{WalkSelection, WorkerSelection};
+use super::interface::{ProjectServicePort, WorkerRoles};
+use super::types::{TextRoles, WalkSelection, WorkerSelection};
+use crate::author::concepts::files::interface::FilesServicePort;
+use crate::author::concepts::project_context::interface::ProjectContextServicePort;
 use crate::author::types::ProjectDependencies;
 
 use instrumentation::{Instruments, PointName};
+
+impl<W, L, C, S, D, R> WorkerRoles for TextRoles<W, L, C, S, D, R> {}
 
 /// Keep the project selector only until the provider binds its worker components.
 pub(super) struct ProjectService<I, P, W> {
@@ -26,7 +30,17 @@ impl<I: Instruments, P, W> ProjectService<I, P, W> {
     }
 }
 
-impl<I: Instruments, P, W> ProjectServicePort<I> for ProjectService<I, P, W> {
+impl<I, F, C, P, R, W> ProjectServicePort<I> for ProjectService<I, P, W>
+where
+    I: Instruments,
+    F: FilesServicePort + Send + Sync + 'static,
+    C: ProjectContextServicePort + Send + Sync + 'static,
+    P: Fn() -> ProjectDependencies<F, C>,
+    R: WorkerRoles,
+    W: Fn(I) -> R,
+{
+    type Files = F;
+    type Context = C;
     type Project = P;
     type Worker = W;
     fn into_worker(self) -> WorkerSelection<I, W> {
@@ -35,10 +49,7 @@ impl<I: Instruments, P, W> ProjectServicePort<I> for ProjectService<I, P, W> {
             worker: self.worker,
         }
     }
-    fn project<F, C>(&self) -> ProjectDependencies<F, C>
-    where
-        P: Fn() -> ProjectDependencies<F, C>,
-    {
+    fn project(&self) -> ProjectDependencies<F, C> {
         self.instruments.measure_leaf(
             PointName::from(concat!(
                 module_path!(),

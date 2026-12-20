@@ -2,13 +2,13 @@
 use super::constants;
 use super::interface::{InventoryContextServicePort, ModuleContextServicePort};
 use super::types::{
-    Basenames, Markers, ModuleDecision, ModuleDottedPath, PackageModule, PackageRootName,
+    Basenames, ExtractedBasenames, InventoryPaths, Markers, ModuleDecision, ModuleDottedPath,
+    PackageModule, PackageRootName, RelativePath,
 };
 use ryo_language::Instruments;
 use ryo_language::NameText;
 use ryo_language::PointName;
 use ryo_language::author::types::ProjectInventoryCompleteness;
-use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
 
 /// Derive a dotted identity only within a fully observed package ancestry.
@@ -73,8 +73,8 @@ fn basenames(file: &Path) -> Option<Basenames<'_>> {
 }
 
 impl<I: Instruments> ModuleContextServicePort for ModuleContextService<I> {
-    fn basenames<'a>(&self, file: &'a Path) -> Option<Basenames<'a>> {
-        basenames(file)
+    fn basenames<'a>(&self, file: &'a Path) -> ExtractedBasenames<'a> {
+        ExtractedBasenames::from(basenames(file))
     }
 
     fn disk(&self, root: &Path, file: &Path, markers: &Markers) -> ModuleDecision {
@@ -113,7 +113,7 @@ impl<I: Instruments> ModuleContextServicePort for ModuleContextService<I> {
         self.clone()
     }
 
-    fn relative_to(&self, root: &Path, path: &Path) -> Option<PathBuf> {
+    fn relative_to(&self, root: &Path, path: &Path) -> RelativePath {
         let root: Vec<_> = root.components().collect();
         let path: Vec<_> = path.components().collect();
         if !matches!(
@@ -121,7 +121,7 @@ impl<I: Instruments> ModuleContextServicePort for ModuleContextService<I> {
             Some(Component::RootDir | Component::Prefix(_))
         ) || root.first() != path.first()
         {
-            return None;
+            return RelativePath::Disjoint;
         }
         let common = root
             .iter()
@@ -137,7 +137,7 @@ impl<I: Instruments> ModuleContextServicePort for ModuleContextService<I> {
             }
             result.push(part);
         }
-        Some(PathBuf::from(result))
+        RelativePath::Relative(PathBuf::from(result))
     }
 }
 
@@ -145,7 +145,7 @@ impl<I: Instruments> InventoryContextServicePort for ModuleContextService<I> {
     fn given(
         &self,
         file: &Path,
-        files: &BTreeSet<PathBuf>,
+        files: &InventoryPaths,
         completeness: ProjectInventoryCompleteness,
     ) -> ModuleDecision {
         self.instruments.measure(

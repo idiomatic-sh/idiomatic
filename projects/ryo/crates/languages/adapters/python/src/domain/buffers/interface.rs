@@ -10,5 +10,5 @@ pub(crate) trait BuffersServicePort: Clone + Send + Sync + 'static {
     /// Admit a fresh parser scratch with the worker's measured reset policy.
     fn parser_scratch(&self) -> Self::Storage<PythonWalkScratch>;
     /// Measure one reset using the worker’s selected observer.
-    fn measure_reset(&self) -> impl Drop + '_;
+    fn measure_reset(&self, reset: impl FnOnce());
 }

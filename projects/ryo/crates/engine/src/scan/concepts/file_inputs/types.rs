@@ -232,6 +232,82 @@ pub struct FileResources<'a> {
 #[derive(Debug)]
 pub(crate) struct FailedRelations(pub Vec<Relation>);
 
+/// Catalog relations newly demanded by operator evaluation since the previous drain.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DemandedRelations(pub Vec<Relation>);
+
+impl core::ops::Deref for DemandedRelations {
+    type Target = Vec<Relation>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl core::ops::DerefMut for DemandedRelations {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl AsRef<[Relation]> for DemandedRelations {
+    fn as_ref(&self) -> &[Relation] {
+        &self.0
+    }
+}
+
+impl From<Vec<Relation>> for DemandedRelations {
+    fn from(value: Vec<Relation>) -> Self {
+        Self(value)
+    }
+}
+
+impl FromIterator<Relation> for DemandedRelations {
+    fn from_iter<T>(iter: T) -> Self
+    where
+        T: IntoIterator<Item = Relation>,
+    {
+        Self(iter.into_iter().collect())
+    }
+}
+
+impl IntoIterator for DemandedRelations {
+    type Item = Relation;
+    type IntoIter = std::vec::IntoIter<Relation>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a DemandedRelations {
+    type Item = &'a Relation;
+    type IntoIter = core::slice::Iter<'a, Relation>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
+impl PartialEq<Vec<Relation>> for DemandedRelations {
+    fn eq(&self, other: &Vec<Relation>) -> bool {
+        self.0 == *other
+    }
+}
+
+impl PartialEq<[Relation]> for DemandedRelations {
+    fn eq(&self, other: &[Relation]) -> bool {
+        self.0.as_slice() == other
+    }
+}
+
+impl<const N: usize> PartialEq<[Relation; N]> for DemandedRelations {
+    fn eq(&self, other: &[Relation; N]) -> bool {
+        self.0.as_slice() == other.as_slice()
+    }
+}
+
 /// An unfilled slot whose declared inputs permit a worker fill.
 pub(super) struct FillTarget {
     /// Catalog relation used to resolve demand.

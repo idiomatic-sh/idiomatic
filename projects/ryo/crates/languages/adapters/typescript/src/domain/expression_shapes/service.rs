@@ -143,8 +143,12 @@ where
             Kind::Token(_) => Some(ShapeWord::Token {
                 kind: self.syntax.kind_bits(tree, at),
                 text: match self.syntax.decoded_of(tree, at) {
-                    Some(decoded) => self.syntax.derived(symbols, decoded),
-                    None => self.syntax.spelling(tree, symbols, at),
+                    crate::domain::syntax_reading::types::DecodedText::Decoded(decoded) => {
+                        self.syntax.derived(symbols, decoded)
+                    }
+                    crate::domain::syntax_reading::types::DecodedText::Absent => {
+                        self.syntax.spelling(tree, symbols, at)
+                    }
                 },
             }),
         }
@@ -174,21 +178,28 @@ where
         at: Position,
         symbols: &mut WordSink<'_>,
         key: &mut ShapeKeyBuffer<'_>,
-    ) -> Option<()> {
+    ) -> super::types::ShapeWordsOutcome {
         self.push_word(key, ShapeWord::Kind(self.syntax.kind_bits(tree, at)));
-        let numeric = self.syntax.property_of(tree, at, NUMERIC_VALUE);
+        let numeric = Option::from(self.syntax.property_of(tree, at, NUMERIC_VALUE));
         for property in [NUMERIC_KIND, NUMERIC_VALUE] {
-            if let Some(raw) = self.syntax.property_of(tree, at, property) {
+            if let crate::domain::syntax_reading::types::ElementProperty::Recorded(raw) =
+                self.syntax.property_of(tree, at, property)
+            {
                 let text = self.syntax.derived(symbols, raw);
                 self.push_word(key, ShapeWord::Property { property, text });
             }
         }
         for child in self.syntax.children(tree, at) {
             let word = match self.syntax.is_token(tree, child) {
-                Leaf::Node => ShapeWord::Child {
-                    field: FieldCode::NO_FIELD,
-                    child: class_of(key, child)?,
-                },
+                Leaf::Node => {
+                    let Some(child_class) = class_of(key, child) else {
+                        return super::types::ShapeWordsOutcome::MissingChild;
+                    };
+                    ShapeWord::Child {
+                        field: FieldCode::NO_FIELD,
+                        child: child_class,
+                    }
+                }
                 Leaf::Token => match self.token_word(tree, child, symbols, numeric) {
                     Some(word) => word,
                     None => continue,
@@ -196,7 +207,7 @@ where
             };
             self.push_word(key, word);
         }
-        Some(())
+        super::types::ShapeWordsOutcome::Emitted
     }
 }
 
@@ -268,7 +279,9 @@ where
                         completeness: KeyCompleteness::Whole,
                     };
                     let found = reader.words(file, at, &mut words, &mut sink);
-                    if found.is_none() || sink.completeness != KeyCompleteness::Whole {
+                    if found != super::types::ShapeWordsOutcome::Emitted
+                        || sink.completeness != KeyCompleteness::Whole
+                    {
                         KeyStep::Refused
                     } else {
                         KeyStep::Built

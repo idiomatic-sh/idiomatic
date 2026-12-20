@@ -74,7 +74,6 @@ use ryo_language::connection::concepts::typed_reader::types::NumberedFile;
 use ryo_language::connection::concepts::vocabulary::types::FieldNames;
 use ryo_language::connection::types::FactAnswer;
 use ryo_language::connection::types::FileCompleteness;
-use ryo_language::connection::types::FileRows;
 use ryo_language::connection::types::FillCompleteness;
 use ryo_language::connection::types::FillExtent;
 use ryo_language::connection::types::LanguageNaming;
@@ -624,8 +623,8 @@ fn run_word_projection(
             None => Symbol::NO_SYMBOL,
         })
         .collect();
-    let mut cache = Vec::new();
-    let mut out = Vec::new();
+    let mut cache = super::types::PositionWordBuffer::default();
+    let mut out = super::types::PositionWordBuffer::default();
     let flag = pass.project_position_words(
         &word_syms,
         &syms,
@@ -637,7 +636,7 @@ fn run_word_projection(
         &mut cache,
         &mut out,
     );
-    (flag, out)
+    (flag, out.0)
 }
 
 #[test]
@@ -824,8 +823,11 @@ impl<T: TableFill> CatalogFillServicePort for LazyWriter<'_, &mut T> {
     }
 }
 impl<T: TableFill> NamedFillServicePort for LazyWriter<'_, &mut [&mut T]> {
-    fn named(self, _: NamedRequest<'_, '_>) -> Vec<Result<FileRows, WalkError>> {
-        Vec::new()
+    fn named(
+        self,
+        _: NamedRequest<'_, '_>,
+    ) -> ryo_language::connection::concepts::facts::types::NamedFillOutcomes {
+        ryo_language::connection::concepts::facts::types::NamedFillOutcomes::default()
     }
 }
 

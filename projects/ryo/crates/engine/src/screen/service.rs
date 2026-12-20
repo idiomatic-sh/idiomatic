@@ -408,7 +408,7 @@ where
             clauses: prepared_clauses.table,
             asked_first,
             tree_needs,
-            word_intern_bindings,
+            word_intern_bindings: word_intern_bindings.0,
             requirement_programs: prepared_clauses.insertions,
         }
     }
@@ -445,7 +445,7 @@ where
 fn build_compile_target(target: ScreenTarget<'_>) -> CompileTarget {
     let ScreenTarget::Claimed(lang) = target else {
         return CompileTarget {
-            offers: FxHashMap::default(),
+            offers: crate::screen::concepts::compile::types::TargetOffers::default(),
             kinds: FxHashMap::default(),
             fields: FxHashMap::default(),
         };

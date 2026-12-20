@@ -194,7 +194,7 @@ impl<Tree: TreeRead, I, T, G, S, A, Q: BuffersServicePort>
                 Kind::Extra(Extra::Whitespace),
                 Offset::from(0_u32),
                 writer::offset(writer::byte_index(Count::from(mark))),
-                None,
+                crate::domain::modfile::types::DecodedToken::Raw,
             );
             at = mark;
         }
@@ -223,7 +223,7 @@ impl<Tree: TreeRead, I, T, G, S, A, Q: BuffersServicePort>
                 kind,
                 writer::offset(writer::byte_index(Count::from(at))),
                 writer::offset(writer::byte_index(Count::from(next))),
-                None,
+                crate::domain::modfile::types::DecodedToken::Raw,
             );
             at = next;
         }
@@ -255,7 +255,12 @@ impl<Tree: TreeRead, I, T, G, S, A, Q: BuffersServicePort>
         self.fill_to(cursor, start);
         let start = start.max(cursor.end);
         let end = end.max(start);
-        self.writer.emit_token(kind, start, end, None);
+        self.writer.emit_token(
+            kind,
+            start,
+            end,
+            crate::domain::modfile::types::DecodedToken::Raw,
+        );
         cursor.end = end;
     }
 

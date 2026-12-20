@@ -43,3 +43,41 @@ pub(crate) struct PackageMembership<M> {
     /// Member manifest.
     pub package: M,
 }
+
+/// Workspace memberships resolved from package patterns.
+#[repr(transparent)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PackageMemberships<M>(pub Vec<PackageMembership<M>>);
+
+impl<M> Default for PackageMemberships<M> {
+    fn default() -> Self {
+        Self(Vec::new())
+    }
+}
+
+impl<M> std::ops::Deref for PackageMemberships<M> {
+    type Target = Vec<PackageMembership<M>>;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl<M> std::ops::DerefMut for PackageMemberships<M> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl<M> From<Vec<PackageMembership<M>>> for PackageMemberships<M> {
+    fn from(value: Vec<PackageMembership<M>>) -> Self {
+        Self(value)
+    }
+}
+
+impl<M> IntoIterator for PackageMemberships<M> {
+    type Item = PackageMembership<M>;
+    type IntoIter = std::vec::IntoIter<PackageMembership<M>>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}

@@ -26,7 +26,7 @@ use crate::screen::concepts::clauses::types::{ClauseBinding, DerivedRequirements
 use crate::screen::concepts::compile::constants::NEED_EMPTY;
 use crate::screen::concepts::compile::types::{
     DomainId, ExactProjectionSpec, ExactRowState, FactSlot, NeedId, RootCertificate, ScreenNeed,
-    SyntaxOnlyFlag, TargetOffer,
+    SyntaxOnlyFlag,
 };
 use crate::screen::concepts::exact::interface::{
     BindingRequirementsServicePort, ColumnAnalysisServicePort, ExactRowsServicePort,
@@ -2920,7 +2920,7 @@ impl<A: ColumnAnalysisServicePort> ColumnAnalysisServicePort for EvaluateAll<A> 
         node: PlanNodeId,
         input: InputNumber,
         column: ColumnNumber,
-        offers: &FxHashMap<Relation, TargetOffer>,
+        offers: &crate::screen::concepts::compile::types::TargetOffers,
     ) -> ColumnProvenance {
         self.0
             .trace_column_provenance(plan, node, input, column, offers)
@@ -2932,7 +2932,7 @@ impl<A: ColumnAnalysisServicePort> ColumnAnalysisServicePort for EvaluateAll<A> 
         input: InputNumber,
         test_column: ColumnNumber,
         domain_column: ColumnNumber,
-        offers: &FxHashMap<Relation, TargetOffer>,
+        offers: &crate::screen::concepts::compile::types::TargetOffers,
     ) -> DomainColumnAlignment {
         self.0
             .domain_column_alignment(plan, node, input, test_column, domain_column, offers)

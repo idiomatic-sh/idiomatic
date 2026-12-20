@@ -73,9 +73,8 @@ fn subject(service: &impl ImportsServicePort, (): ()) -> bool {
         FileTrees::lookup(&ryo_provider_fixtures::trees(QuietKit)).clone(),
     );
     let mut sink = syntax.word_sink(&mut dict, &mut buf);
-    service
-        .import_source(&file, &mut sink, Position::from(0_u32))
-        .is_none()
+    service.import_source(&file, &mut sink, Position::from(0_u32))
+        == super::types::ImportSource::Absent
 }
 
 #[test]
@@ -138,7 +137,7 @@ where
     );
     assert_eq!(
         service.import_source(&input, &mut sink, 1_u32.into()),
-        Some(1_u32.into())
+        super::types::ImportSource::Present(1_u32.into())
     );
     let mut static_import_out = fixture::rows([]);
     let static_import_expected = fixture::rows([StaticImportRow {

@@ -928,6 +928,16 @@ impl<K: Instruments> Drop for LintLeaveGuard<'_, K> {
     }
 }
 
+/// Ordered batch of lint requests passed across `LintEntryServicePort`.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct QueryRequests(pub Vec<QueryRequest>);
+
+/// Ordered batch of lint results returned across `LintEntryServicePort`.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LintOutcomes(pub Vec<Result<QueryReport, super::errors::LintError>>);
+
 /// Construction and dispatch points measured by the registered SDK linter.
 pub(crate) enum LintPoint {
     /// Registration of the full lint graph.

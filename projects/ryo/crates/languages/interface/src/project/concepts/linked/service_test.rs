@@ -43,13 +43,16 @@ struct MemberPair {
     package: FileId,
 }
 
+#[derive(Clone, Default)]
+struct MemberPairs(Vec<MemberPair>);
+
 struct MembersReader;
 
 crate::reads! {
-    MembersReader => WorkspaceMember, manifests(Vec<MemberPair>) |input, symbols, kit, worker|
+    MembersReader => WorkspaceMember, manifests(MemberPairs) |input, symbols, kit, worker|
     model pairs: &[MemberPair] = (kit.measure(
         instrumentation::point_literal(b"test.members.model"),
-        || Some(input.derived.as_slice())
+        || Some(input.derived.0.as_slice())
     )) {
         given label = worker.intern(symbols, NameText::from("member"));
         require label != Symbol::NO_SYMBOL;
@@ -123,7 +126,7 @@ macro_rules! absent_readers {
 }
 
 impl ProjectUseCase for MockProjectUseCase {
-    type Derived = Vec<MemberPair>;
+    type Derived = MemberPairs;
     type PerFile = NoPerFileReader;
 
     fn receipt<'a>(&'a self, observed: &'a ObservedEntries) -> &'a [EntryObservation] {
@@ -161,7 +164,7 @@ impl ProjectUseCase for MockProjectUseCase {
                 unlisted: Vec::new(),
                 consulted: Vec::new(),
                 observed_entries: request.observed_entries.as_ref().to_vec(),
-                derived: pairs.clone(),
+                derived: MemberPairs(pairs.clone()),
             }),
             ProjectMode::FailContext => Err(ProjectError::Context {
                 reason: ToolMessage::from("missing root".to_owned()),
@@ -192,7 +195,7 @@ impl ProjectUseCase for MockProjectUseCase {
 }
 
 impl ProjectUseCase for PerFileMockProjectUseCase {
-    type Derived = Vec<MemberPair>;
+    type Derived = MemberPairs;
     type PerFile = Self;
 
     fn receipt<'a>(&'a self, observed: &'a ObservedEntries) -> &'a [EntryObservation] {

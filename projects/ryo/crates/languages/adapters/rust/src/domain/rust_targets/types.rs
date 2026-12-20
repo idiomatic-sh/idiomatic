@@ -3,8 +3,9 @@ use crate::domain::paths::types::{RepoPath, Section};
 use ryo_language::DependencyKind;
 use ryo_language::DependencyOrigin;
 use ryo_language::Optionality;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{Display, Formatter, Result as FmtResult};
-use std::ops::Deref;
+use std::ops::{Deref, DerefMut};
 
 /// What a `Cargo.toml` declares, as far as the packages and their targets are concerned.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -359,4 +360,90 @@ pub(crate) struct Package {
     pub directory: RepoPath,
     /// The crate roots among the files.
     pub roots: Vec<RepoPath>,
+}
+
+/// Target root source files keyed by owning package directory.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct PackageTargetRoots(pub(crate) BTreeMap<RepoPath, BTreeSet<RepoPath>>);
+
+impl Deref for PackageTargetRoots {
+    type Target = BTreeMap<RepoPath, BTreeSet<RepoPath>>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl DerefMut for PackageTargetRoots {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl From<BTreeMap<RepoPath, BTreeSet<RepoPath>>> for PackageTargetRoots {
+    fn from(value: BTreeMap<RepoPath, BTreeSet<RepoPath>>) -> Self {
+        Self(value)
+    }
+}
+
+/// Retained packages with their declared crate root files in manifest order.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct TargetPackages(pub(crate) Vec<Package>);
+
+impl Deref for TargetPackages {
+    type Target = Vec<Package>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl DerefMut for TargetPackages {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl IntoIterator for TargetPackages {
+    type Item = Package;
+    type IntoIter = std::vec::IntoIter<Package>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl From<Vec<Package>> for TargetPackages {
+    fn from(value: Vec<Package>) -> Self {
+        Self(value)
+    }
+}
+
+/// Result of locating a package's explicit or implicit library root file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum PackageLibraryRoot {
+    /// Found this library root file.
+    Found(RepoPath),
+    /// The package declares no library target.
+    Absent,
+}
+
+impl From<Option<RepoPath>> for PackageLibraryRoot {
+    fn from(value: Option<RepoPath>) -> Self {
+        match value {
+            Some(path) => Self::Found(path),
+            None => Self::Absent,
+        }
+    }
+}
+
+impl From<PackageLibraryRoot> for Option<RepoPath> {
+    fn from(value: PackageLibraryRoot) -> Self {
+        match value {
+            PackageLibraryRoot::Found(path) => Some(path),
+            PackageLibraryRoot::Absent => None,
+        }
+    }
 }

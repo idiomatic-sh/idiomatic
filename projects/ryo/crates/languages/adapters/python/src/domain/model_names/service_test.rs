@@ -64,17 +64,20 @@ fn subject((names, asked): Input) -> Value {
         let _: NameCode =
             crate::fixtures::contracts::spelling().intern(&mut table, NameText::from(*name));
     }
-    let code = crate::fixtures::contracts::spelling().find(&table, NameText::from(asked))?;
-    let text = crate::fixtures::contracts::spelling()
-        .text_of(&table, code)
-        .filter(|text| <&str>::from(*text) == asked)
-        .map(|_| asked)?;
+    let code = Option::<NameCode>::from(
+        crate::fixtures::contracts::spelling().find(&table, NameText::from(asked)),
+    )?;
+    let text =
+        Option::<NameText<'_>>::from(crate::fixtures::contracts::spelling().text_of(&table, code))
+            .filter(|text| <&str>::from(*text) == asked)
+            .map(|_| asked)?;
     Some((
         code,
         text,
-        crate::fixtures::contracts::spelling()
-            .builtin_of(&table, code)
-            .is_some(),
+        matches!(
+            crate::fixtures::contracts::spelling().builtin_of(&table, code),
+            super::types::BuiltinVersion::Introduced(_)
+        ),
     ))
 }
 

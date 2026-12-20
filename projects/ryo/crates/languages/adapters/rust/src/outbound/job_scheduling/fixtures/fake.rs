@@ -1,6 +1,7 @@
 //! The fake of the `job_scheduling` port: what the provider's tests stand in for it with.
 
 use super::super::interface::JobSchedulingOutboundPort;
+use super::super::types::JobResults;
 use ryo_language::Count;
 
 /// What the provider's tests stand in for `job_scheduling` with: runs items serially on the caller thread.
@@ -18,21 +19,22 @@ impl<F> From<(&(), F)> for JobSchedulingFake<F> {
     }
 }
 
-impl<J: Send + Sync> JobSchedulingOutboundPort for JobSchedulingFake<J> {
+impl<J: Send + Sync> JobSchedulingOutboundPort<J> for JobSchedulingFake<J> {
     type Policy = ();
-    type Job = J;
     type Bound<F: Send + Sync> = JobSchedulingFake<F>;
-    fn run<T, R>(&self, items: &[T]) -> Vec<R>
+    fn run<T, R>(&self, items: &[T]) -> JobResults<R>
     where
         T: Sync,
         R: Send,
         J: Fn(Count, &T) -> R + Sync,
     {
-        items
-            .iter()
-            .enumerate()
-            .map(|(at, item)| (self.0)(Count::from(at), item))
-            .collect()
+        JobResults(
+            items
+                .iter()
+                .enumerate()
+                .map(|(at, item)| (self.0)(Count::from(at), item))
+                .collect(),
+        )
     }
 }
 

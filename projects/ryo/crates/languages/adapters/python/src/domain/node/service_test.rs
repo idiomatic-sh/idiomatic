@@ -1,6 +1,6 @@
 //! The `node` service's cases: the field a token fills under the node that holds it, and what a walked file answers for an id.
 use super::interface::NodeServicePort;
-use super::types::{WalkedAst, WalkedAstView};
+use super::types::{FoundNode, NodePosition, TypedNodes, WalkedAst, WalkedAstView};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::labels::types::Field;
@@ -91,7 +91,9 @@ fn subject(service: &impl NodeServicePort, asked: Input) -> Result<Value, Failur
             let mut found = String::new();
             syntax_files::with_file(source, &mut |file| {
                 for Numbered { id, node } in service.typed_nodes(file) {
-                    if service.id_of(node) != Some(id) || service.node_at(file, id).is_none() {
+                    if service.id_of(node) != NodePosition::Present(id)
+                        || service.node_at(file, id) == FoundNode::Absent
+                    {
                         found.push_str("a node does not answer its id; ");
                     }
                 }
@@ -137,21 +139,27 @@ fn check(service: &impl NodeServicePort) {
     let text = NameText::from("other");
     let mut words = contracts::projection_words();
     let interned = contracts::symbol(&mut words, "other");
-    assert_eq!(service.id_of(*value), Some(id));
+    assert_eq!(service.id_of(*value), NodePosition::Present(id));
     assert_eq!(service.table_id(file.tree.segments, id), id);
-    assert_eq!(service.place_of_id(file.tree, id), Some(id));
-    assert_eq!(service.keyed_id(file.file, key), Some(id));
-    assert_eq!(service.keyed_place(file.file, file.tree, key), Some(id));
-    assert_eq!(service.keyed_node(&file, key), Some(id));
+    assert_eq!(
+        service.place_of_id(file.tree, id),
+        NodePosition::Present(id)
+    );
+    assert_eq!(service.keyed_id(file.file, key), NodePosition::Present(id));
+    assert_eq!(
+        service.keyed_place(file.file, file.tree, key),
+        NodePosition::Present(id)
+    );
+    assert_eq!(service.keyed_node(&file, key), NodePosition::Present(id));
     // Four nodes, two names, two spaces, equals and newline.
     assert_eq!(service.own_end(&file), Position::from(10));
-    assert_eq!(service.node_at(&file, id), Some(*value));
+    assert_eq!(service.node_at(&file, id), FoundNode::Present(*value));
     assert_eq!(service.typed_nodes(&file).collect::<Vec<_>>(), numbered);
     assert_eq!(
         service.nodes_of_kind(&file, kind).collect::<Vec<_>>(),
         names
     );
-    assert_eq!(service.semantic_node(&file, id), Some(*value));
+    assert_eq!(service.semantic_node(&file, id), FoundNode::Present(*value));
     assert_eq!(
         service
             .semantic_nodes_of_kind(&file, kind)
@@ -177,10 +185,10 @@ fn check(service: &impl NodeServicePort) {
     let scopes = [Position::from(1); 4];
     assert_eq!(service.scope_id(&file, &scopes, id), Position::from(1));
 
-    let mut nodes = Vec::new();
-    assert_ne!(nodes, expected);
+    let mut nodes = TypedNodes::default();
+    assert_ne!(nodes.0, expected);
     service.collect_mod_nodes(parsed.syntax(), &mut nodes);
-    assert_eq!(nodes, expected);
+    assert_eq!(nodes.0, expected);
 
     check_embedded_expression(service);
 
@@ -206,24 +214,27 @@ fn check_embedded_expression(service: &impl NodeServicePort) {
         .expect("annotation")
         .into_syntax()];
     let expression = [AnyNodeRef::from(exprs[0].body.as_ref())];
-    let mut embedded = Vec::new();
-    assert_ne!(embedded, expression);
+    let mut embedded = TypedNodes::default();
+    assert_ne!(embedded.0, expression);
     service.collect_expr_nodes(&exprs, &mut embedded);
-    assert_eq!(embedded, expression);
+    assert_eq!(embedded.0, expression);
 }
 
 fn check_round_trips(service: &impl NodeServicePort) {
     syntax_files::with_file("value = 42\n", &mut |file| {
         let mut count = 0_usize;
         for Numbered { id, node } in service.typed_nodes(file) {
-            assert_eq!(service.id_of(node), Some(id));
-            let place = service
-                .place_of_id(file.tree, id)
-                .expect("original position");
+            assert_eq!(service.id_of(node), NodePosition::Present(id));
+            let NodePosition::Present(place) = service.place_of_id(file.tree, id) else {
+                panic!("original position");
+            };
             assert_eq!(service.table_id(file.tree.segments, place), id);
             let key = CellWord::from(u64::from(service.node_cell(file, id)));
-            assert_eq!(service.keyed_node(file, key), Some(id));
-            assert_eq!(service.keyed_id(ryo_language::FileId::from(1), key), None);
+            assert_eq!(service.keyed_node(file, key), NodePosition::Present(id));
+            assert_eq!(
+                service.keyed_id(ryo_language::FileId::from(1), key),
+                NodePosition::Absent
+            );
             count += 1;
         }
         assert!(count > 0);

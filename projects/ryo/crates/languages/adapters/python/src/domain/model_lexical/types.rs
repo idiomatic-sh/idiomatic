@@ -260,3 +260,84 @@ pub(crate) struct LexicalModel {
     /// Where each imported name comes from, in source order.
     pub imports: Vec<ImportOrigin>,
 }
+
+/// Whether a node class opens a lexical scope namespace.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ScopeOpening {
+    /// Opens a scope with this form.
+    Opens(ScopeForm),
+    /// Does not open a scope.
+    NotScope,
+}
+
+impl From<Option<ScopeForm>> for ScopeOpening {
+    fn from(value: Option<ScopeForm>) -> Self {
+        match value {
+            Some(form) => Self::Opens(form),
+            None => Self::NotScope,
+        }
+    }
+}
+
+impl From<ScopeOpening> for Option<ScopeForm> {
+    fn from(value: ScopeOpening) -> Self {
+        match value {
+            ScopeOpening::Opens(form) => Some(form),
+            ScopeOpening::NotScope => None,
+        }
+    }
+}
+
+/// Import origin carried when opening a lexical node.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AliasOrigin {
+    /// The node is an import alias with this origin.
+    Imported(ImportOrigin),
+    /// The node is not an import alias.
+    NotAlias,
+}
+
+impl From<Option<ImportOrigin>> for AliasOrigin {
+    fn from(value: Option<ImportOrigin>) -> Self {
+        match value {
+            Some(origin) => Self::Imported(origin),
+            None => Self::NotAlias,
+        }
+    }
+}
+
+impl From<AliasOrigin> for Option<ImportOrigin> {
+    fn from(value: AliasOrigin) -> Self {
+        match value {
+            AliasOrigin::Imported(origin) => Some(origin),
+            AliasOrigin::NotAlias => None,
+        }
+    }
+}
+
+/// Outcome of querying a scope's `global`/`nonlocal` declaration for a name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RedirectTarget {
+    /// The scope declares this redirect for the name.
+    Redirected(ScopeRedirect),
+    /// The scope does not redirect the name.
+    Unredirected,
+}
+
+impl From<Option<ScopeRedirect>> for RedirectTarget {
+    fn from(value: Option<ScopeRedirect>) -> Self {
+        match value {
+            Some(redirect) => Self::Redirected(redirect),
+            None => Self::Unredirected,
+        }
+    }
+}
+
+impl From<RedirectTarget> for Option<ScopeRedirect> {
+    fn from(value: RedirectTarget) -> Self {
+        match value {
+            RedirectTarget::Redirected(redirect) => Some(redirect),
+            RedirectTarget::Unredirected => None,
+        }
+    }
+}

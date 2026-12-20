@@ -26,7 +26,8 @@ where
     T: Send,
     F: Fn(JobNumber, J) -> T + Sync,
 {
-    S::SpreadSession::from((scheduler, work)).spread(jobs)
+    S::SpreadSession::from((scheduler, work))
+        .spread(crate::outbound::scheduler::types::ScheduledJobs(jobs))
 }
 
 /// Helper invoking `on_owner` through the [`SchedulerOutboundPort`] session contract.

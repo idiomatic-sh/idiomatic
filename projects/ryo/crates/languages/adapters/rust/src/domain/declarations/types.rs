@@ -52,3 +52,84 @@ pub(crate) struct IncompleteDeclaration {
     /// Reason for reporting partial coverage.
     pub(crate) reason: ReportText<'static>,
 }
+
+/// Result of classifying a syntax node kind that declares its own name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NamedKind {
+    /// This node kind declares this Rust kind.
+    Declared(Declared),
+    /// This node kind does not declare its own name.
+    Unnamed,
+}
+
+impl From<Option<Declared>> for NamedKind {
+    fn from(value: Option<Declared>) -> Self {
+        match value {
+            Some(declared) => Self::Declared(declared),
+            None => Self::Unnamed,
+        }
+    }
+}
+
+impl From<NamedKind> for Option<Declared> {
+    fn from(value: NamedKind) -> Self {
+        match value {
+            NamedKind::Declared(declared) => Some(declared),
+            NamedKind::Unnamed => None,
+        }
+    }
+}
+
+/// Result of reading a declaration from a syntax node or `use` tree leaf.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FoundDeclaration {
+    /// The node declares this item or binding.
+    Declared(Declaration),
+    /// The node declares no name.
+    Absent,
+}
+
+impl From<Option<Declaration>> for FoundDeclaration {
+    fn from(value: Option<Declaration>) -> Self {
+        match value {
+            Some(declaration) => Self::Declared(declaration),
+            None => Self::Absent,
+        }
+    }
+}
+
+impl From<FoundDeclaration> for Option<Declaration> {
+    fn from(value: FoundDeclaration) -> Self {
+        match value {
+            FoundDeclaration::Declared(declaration) => Some(declaration),
+            FoundDeclaration::Absent => None,
+        }
+    }
+}
+
+/// Result of reading a trait `impl` relationship.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ImplementationMatch {
+    /// The `impl` implements this trait for this target.
+    TraitImpl(Implementation),
+    /// The `impl` is inherent or incomplete.
+    Absent,
+}
+
+impl From<Option<Implementation>> for ImplementationMatch {
+    fn from(value: Option<Implementation>) -> Self {
+        match value {
+            Some(implementation) => Self::TraitImpl(implementation),
+            None => Self::Absent,
+        }
+    }
+}
+
+impl From<ImplementationMatch> for Option<Implementation> {
+    fn from(value: ImplementationMatch) -> Self {
+        match value {
+            ImplementationMatch::TraitImpl(implementation) => Some(implementation),
+            ImplementationMatch::Absent => None,
+        }
+    }
+}

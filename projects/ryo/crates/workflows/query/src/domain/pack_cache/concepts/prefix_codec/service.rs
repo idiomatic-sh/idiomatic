@@ -240,7 +240,7 @@ impl<
         };
         let matcher_plan = match self.wire.read_tag(unread)?.0 {
             0_u8 => MatcherPlanSnapshot::SingleNode {
-                required_kinds: self.patterns.dec_words(unread)?,
+                required_kinds: self.patterns.dec_words(unread)?.0,
                 condition: self.patterns.dec_cond(unread)?,
                 reads_base_text: self.operators.dec_presence(unread)?,
                 needs_text: self.operators.dec_presence(unread)?,
@@ -424,7 +424,7 @@ impl<
         unread: &mut WireBytes<'_>,
     ) -> Result<SyntaxPrefixSnapshot, PackDecodeFault> {
         let prefix_fingerprint = PrefixFingerprintValue(self.wire.read_u64_fixed(unread)?.0);
-        let kind_words = self.patterns.dec_words(unread)?;
+        let kind_words = self.patterns.dec_words(unread)?.0;
         let pred_header = self.wire.read_vec_header(unread)?;
         let mut byte_predicates = Vec::with_capacity(pred_header.prealloc.0);
         for _ in 0..pred_header.count.0 {

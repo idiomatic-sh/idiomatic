@@ -2,13 +2,16 @@
 use super::interface::LiteralFactsServicePort;
 use crate::domain::raw_format::types::RawFormatToken;
 
-use super::types::StringValue;
+use super::types::{
+    BytesHexOutcome, LiteralPropertiesMatch, RawFormatBodyMatch, StringValue, StringValueMatch,
+};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::model::types::TextBuffer;
 use crate::domain::node::interface::NodeServicePort as _;
 use crate::domain::node::types::Numbered;
 use crate::domain::numeric_literals::interface::NumericLiteralsServicePort as _;
+use crate::domain::numeric_literals::types::ParsedNumber;
 use crate::fixtures as syntax_files;
 use crate::fixtures::contract::QuietKit;
 use ryo_language::Flag;
@@ -50,28 +53,30 @@ fn subject(literals: &impl LiteralFactsServicePort, source: Input) -> &'static s
             QuietKit,
         );
         for Numbered { id, node } in crate::fixtures::contracts::nodes().typed_nodes(file) {
-            if let Some(found) = numbers.number(file, id, &mut buffer) {
+            if let ParsedNumber::Number(found) = numbers.number(file, id, &mut buffer) {
                 let exact = found.exact == Flag::Raised;
                 shown.push(format!(
                     "{} {} exact={exact}",
                     <&str>::from(found.kind),
                     buffer.0
                 ));
-            } else if let Some(found) = literals.properties(node) {
+            } else if let LiteralPropertiesMatch::Properties(found) = literals.properties(node) {
                 let zero = found.zero == Flag::Raised;
                 shown.push(format!("{} zero={zero}", <&str>::from(found.kind)));
             } else {
                 // A node that is no number and no primitive literal may still be an f-string.
             }
             match literals.string_value(node, &mut buffer) {
-                Some(StringValue::Known(text)) => {
+                StringValueMatch::Value(StringValue::Known(text)) => {
                     let loads = literals.specifier(file, id) == Flag::Raised;
                     shown.push(format!("holds {:?} loads={loads}", <&str>::from(text)));
                 }
-                Some(StringValue::Interpolated) => shown.push("interpolates".to_owned()),
-                None => {}
+                StringValueMatch::Value(StringValue::Interpolated) => {
+                    shown.push("interpolates".to_owned());
+                }
+                StringValueMatch::NotString => {}
             }
-            if literals.bytes_hex(node, &mut buffer).is_some() {
+            if literals.bytes_hex(node, &mut buffer) == BytesHexOutcome::Written {
                 shown.push(format!("hex {}", buffer.0));
             }
             pieces.clear();
@@ -88,16 +93,12 @@ fn subject(literals: &impl LiteralFactsServicePort, source: Input) -> &'static s
 
 fn check(literals: &impl LiteralFactsServicePort) {
     assert_eq!(
-        literals
-            .raw_body(RawFormatToken("r'\\n'"))
-            .map(|value| value.0),
-        Some("\\n")
+        literals.raw_body(RawFormatToken("r'\\n'")),
+        RawFormatBodyMatch::Body(crate::domain::raw_format::types::RawFormatBody("\\n"))
     );
     assert_eq!(
-        literals
-            .raw_body(RawFormatToken("b'\\n'"))
-            .map(|value| value.0),
-        None
+        literals.raw_body(RawFormatToken("b'\\n'")),
+        RawFormatBodyMatch::NotOrdinaryString
     );
 }
 #[test]

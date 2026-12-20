@@ -62,6 +62,34 @@ impl Display for SessionReportText {
     }
 }
 
+/// Optional formatted session report returned by [`super::interface::SessionReportOutboundPort::report`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) enum FormattedSessionReport {
+    /// Formatted multi-line session report text.
+    Text(SessionReportText),
+    /// Adapter retained no formatted report output.
+    #[default]
+    Silent,
+}
+
+impl From<Option<SessionReportText>> for FormattedSessionReport {
+    fn from(value: Option<SessionReportText>) -> Self {
+        match value {
+            Some(text) => Self::Text(text),
+            None => Self::Silent,
+        }
+    }
+}
+
+impl From<FormattedSessionReport> for Option<SessionReportText> {
+    fn from(value: FormattedSessionReport) -> Self {
+        match value {
+            FormattedSessionReport::Text(text) => Some(text),
+            FormattedSessionReport::Silent => None,
+        }
+    }
+}
+
 /// One completed nonempty epoch tally handed to [`super::interface::SessionReportOutboundPort::round`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct RoundTally {

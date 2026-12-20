@@ -2,7 +2,7 @@
 use super::super::super::{
     factory,
     interface::{InventoryContextServicePort as _, ModuleContextServicePort as _},
-    types::{Markers, ModuleDecision},
+    types::{InventoryPaths, Markers, ModuleDecision},
 };
 use crate::fixtures::contract::QuietKit;
 use ryo_language::author::types::ProjectInventoryCompleteness;
@@ -36,7 +36,10 @@ pub(super) fn standalone_is_complete_empty_and_pyi_is_not_a_marker() -> String {
         "{:?}",
         context.disk(Path::new("/root"), Path::new("/root/mod.py"), &markers)
     ));
-    let files = BTreeSet::from([PathBuf::from("__init__.pyi"), PathBuf::from("mod.py")]);
+    let files = InventoryPaths(BTreeSet::from([
+        PathBuf::from("__init__.pyi"),
+        PathBuf::from("mod.py"),
+    ]));
     observed.push(format!(
         "{:?}",
         context.inventory().given(
@@ -52,7 +55,7 @@ pub(super) fn given_knows_nested_packages_but_never_an_unnamed_root_package() ->
     let mut observed: Vec<String> = Vec::new();
     let resolver = factory::new(QuietKit).inventory();
     let source = Path::new("pkg/mod.py");
-    let mut files = BTreeSet::from([source.to_path_buf()]);
+    let mut files = InventoryPaths(BTreeSet::from([source.to_path_buf()]));
     let complete = ProjectInventoryCompleteness::CompleteWithinDeclaredScope;
     observed.push(format!("{:?}", resolver.given(source, &files, complete)));
     let _package = files.insert("pkg/__init__.py".into());
@@ -66,10 +69,10 @@ pub(super) fn paths_above_root_remain_real_relative_dependencies() -> String {
     let mut observed: Vec<String> = Vec::new();
     observed.push(format!(
         "{:?}",
-        factory::new(QuietKit).relative_to(
+        Option::<PathBuf>::from(factory::new(QuietKit).relative_to(
             Path::new("/boundary/pkg/sub"),
             Path::new("/boundary/pkg/__init__.py")
-        )
+        ))
     ));
     observed.join("|")
 }
@@ -79,7 +82,10 @@ pub(super) fn raw_basenames_and_directory_components_are_not_filename_stems() ->
     let mut observed: Vec<String> = Vec::new();
 
     let source = Path::new("/boundary/pkg.with.dot/nested.name/mod.with.dot.pyi");
-    observed.push(format!("{:?}", context.basenames(source)));
+    observed.push(format!(
+        "{:?}",
+        Option::<super::super::super::types::Basenames<'_>>::from(context.basenames(source))
+    ));
     let markers = Markers(BTreeMap::from([
         (
             "/boundary/pkg.with.dot/nested.name/__init__.py".into(),
@@ -94,11 +100,15 @@ pub(super) fn raw_basenames_and_directory_components_are_not_filename_stems() ->
     ));
     observed.push(format!(
         "{:?}",
-        context.basenames(Path::new("/boundary/pkg.with.dot/__init__.py"))
+        Option::<super::super::super::types::Basenames<'_>>::from(
+            context.basenames(Path::new("/boundary/pkg.with.dot/__init__.py"))
+        )
     ));
     observed.push(format!(
         "{:?}",
-        context.basenames(Path::new("/boundary/pkg/mod.txt"))
+        Option::<super::super::super::types::Basenames<'_>>::from(
+            context.basenames(Path::new("/boundary/pkg/mod.txt"))
+        )
     ));
     observed.join("|")
 }
@@ -115,7 +125,7 @@ pub(super) fn dotted_nonpackage_directory_does_not_create_module_context() -> St
         "{:?}",
         context.disk(Path::new("/boundary"), source, &markers)
     ));
-    let files = BTreeSet::from([PathBuf::from("no.package/mod.py")]);
+    let files = InventoryPaths(BTreeSet::from([PathBuf::from("no.package/mod.py")]));
     observed.push(format!(
         "{:?}",
         context.inventory().given(
@@ -207,7 +217,7 @@ pub(super) fn disk_stops_at_repository_root_when_root_has_init_py() -> String {
 
 /// Given mode with `Partial` inventory returns `Unknown` (never `Known(None)`) for unlisted markers.
 pub(super) fn given_partial_inventory_returns_unknown_for_unlisted_marker() -> String {
-    let files = BTreeSet::from([PathBuf::from("pkg/mod.py")]);
+    let files = InventoryPaths(BTreeSet::from([PathBuf::from("pkg/mod.py")]));
     format!(
         "partial:{:?}",
         factory::new(QuietKit).inventory().given(

@@ -1,7 +1,7 @@
 //! The types of the `paths` concept: plain data, public fields and derives, with no constructor and no inherent impl.
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{Display, Formatter, Result as FmtResult};
-use std::ops::Deref;
+use std::ops::{Deref, DerefMut};
 
 /// Whether a path is a directory or lies below it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -190,4 +190,245 @@ pub(crate) enum PathLinking {
     Asked,
     /// It does not.
     NotAsked,
+}
+
+/// Ordered set of repository paths.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct RepoPathSet(pub(crate) BTreeSet<RepoPath>);
+
+impl Deref for RepoPathSet {
+    type Target = BTreeSet<RepoPath>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl DerefMut for RepoPathSet {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl IntoIterator for RepoPathSet {
+    type Item = RepoPath;
+    type IntoIter = std::collections::btree_set::IntoIter<RepoPath>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a RepoPathSet {
+    type Item = &'a RepoPath;
+    type IntoIter = std::collections::btree_set::Iter<'a, RepoPath>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
+impl From<BTreeSet<RepoPath>> for RepoPathSet {
+    fn from(value: BTreeSet<RepoPath>) -> Self {
+        Self(value)
+    }
+}
+
+impl FromIterator<RepoPath> for RepoPathSet {
+    fn from_iter<I>(iter: I) -> Self
+    where
+        I: IntoIterator<Item = RepoPath>,
+    {
+        Self(iter.into_iter().collect())
+    }
+}
+
+/// Ordered sequence of repository paths.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct RepoPathList(pub(crate) Vec<RepoPath>);
+
+impl Deref for RepoPathList {
+    type Target = Vec<RepoPath>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl DerefMut for RepoPathList {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl IntoIterator for RepoPathList {
+    type Item = RepoPath;
+    type IntoIter = std::vec::IntoIter<RepoPath>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl From<Vec<RepoPath>> for RepoPathList {
+    fn from(value: Vec<RepoPath>) -> Self {
+        Self(value)
+    }
+}
+
+/// Direct entries listed under one repository directory.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct DirectoryEntries(pub(crate) Vec<Entry>);
+
+impl Deref for DirectoryEntries {
+    type Target = Vec<Entry>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl DerefMut for DirectoryEntries {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl IntoIterator for DirectoryEntries {
+    type Item = Entry;
+    type IntoIter = std::vec::IntoIter<Entry>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl From<Vec<Entry>> for DirectoryEntries {
+    fn from(value: Vec<Entry>) -> Self {
+        Self(value)
+    }
+}
+
+/// Unseen keys drained from an `Asked` lookup table.
+#[repr(transparent)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PendingKeys<K: Ord>(pub(crate) BTreeSet<K>);
+
+impl<K: Ord> Default for PendingKeys<K> {
+    fn default() -> Self {
+        Self(BTreeSet::new())
+    }
+}
+
+impl<K: Ord> Deref for PendingKeys<K> {
+    type Target = BTreeSet<K>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl<K: Ord> DerefMut for PendingKeys<K> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl<K: Ord> IntoIterator for PendingKeys<K> {
+    type Item = K;
+    type IntoIter = std::collections::btree_set::IntoIter<K>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl<K: Ord> From<BTreeSet<K>> for PendingKeys<K> {
+    fn from(value: BTreeSet<K>) -> Self {
+        Self(value)
+    }
+}
+
+/// Result of extracting an optional manifest section.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SectionPresence<T> {
+    /// The section is present with this value.
+    Present(T),
+    /// The section is absent.
+    Absent,
+}
+
+impl<T> From<Option<T>> for SectionPresence<T> {
+    fn from(value: Option<T>) -> Self {
+        match value {
+            Some(inner) => Self::Present(inner),
+            None => Self::Absent,
+        }
+    }
+}
+
+impl<T> From<SectionPresence<T>> for Option<T> {
+    fn from(value: SectionPresence<T>) -> Self {
+        match value {
+            SectionPresence::Present(inner) => Some(inner),
+            SectionPresence::Absent => None,
+        }
+    }
+}
+
+/// Result of joining a relative path under a repository directory.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum JoinedPath {
+    /// Resolved to this path within the repository.
+    Within(RepoPath),
+    /// Absolute or climbs above the repository root.
+    Outside,
+}
+
+impl From<Option<RepoPath>> for JoinedPath {
+    fn from(value: Option<RepoPath>) -> Self {
+        match value {
+            Some(path) => Self::Within(path),
+            None => Self::Outside,
+        }
+    }
+}
+
+impl From<JoinedPath> for Option<RepoPath> {
+    fn from(value: JoinedPath) -> Self {
+        match value {
+            JoinedPath::Within(path) => Some(path),
+            JoinedPath::Outside => None,
+        }
+    }
+}
+
+/// Result of consulting an `Asked` cache for one key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum KnownAnswer<V> {
+    /// Previously supplied answer for this key.
+    Known(V),
+    /// Not yet supplied; recorded as wanted for the next pass.
+    Unknown,
+}
+
+impl<V> From<Option<V>> for KnownAnswer<V> {
+    fn from(value: Option<V>) -> Self {
+        match value {
+            Some(inner) => Self::Known(inner),
+            None => Self::Unknown,
+        }
+    }
+}
+
+impl<V> From<KnownAnswer<V>> for Option<V> {
+    fn from(value: KnownAnswer<V>) -> Self {
+        match value {
+            KnownAnswer::Known(inner) => Some(inner),
+            KnownAnswer::Unknown => None,
+        }
+    }
 }

@@ -1,6 +1,7 @@
 //! Verify fields against parsed Go source.
 
 use super::interface::FieldsServicePort;
+use super::types::FieldType;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::nodes::types::Node;
@@ -48,7 +49,10 @@ fn check(service: &impl FieldsServicePort) {
     let node = |kind, index| reading::position(&tree, Kind::Node(kind), index);
 
     let field = node(Node::Field, 0);
-    assert_eq!(service.field_type(&tree, field), Some(node(Node::Ident, 4)));
+    assert_eq!(
+        service.field_type(&tree, field),
+        FieldType::Present(node(Node::Ident, 4))
+    );
     assert_eq!(
         service.field_names(&tree, field).collect::<Vec<_>>(),
         [node(Node::Ident, 2), node(Node::Ident, 3)]

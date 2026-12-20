@@ -3,7 +3,7 @@
 use super::super::constants::MAX_KEPT_SCOPES;
 use super::super::errors::CacheError;
 use super::super::interface::CacheOutboundPort;
-use super::super::types::{BuildIdentity, CachePersistence, Kept};
+use super::super::types::{BuildIdentityLookup, CachePersistence, Kept};
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -125,8 +125,8 @@ impl CacheOutboundPort for CacheFake {
         Ok(())
     }
 
-    fn build_identity(&self) -> Result<Option<BuildIdentity>, CacheError> {
-        Ok(None)
+    fn build_identity(&self) -> Result<BuildIdentityLookup, CacheError> {
+        Ok(BuildIdentityLookup::Absent)
     }
 }
 

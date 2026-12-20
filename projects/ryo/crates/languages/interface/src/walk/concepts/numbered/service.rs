@@ -6,6 +6,7 @@ use super::interface::NumberedServicePort;
 use super::schema::{CheckedVocabulary, ReaderParts};
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::concepts::token_words::interface::TokenWordsServicePort;
+use crate::author::concepts::token_words::types::TokenWordBuffer;
 use crate::author::types::{Bytes, SourcePath};
 use crate::connection::concepts::facts::interface::FileFactsServicePort;
 use crate::connection::concepts::fillers::interface::FillersServicePort as Fillers;
@@ -29,6 +30,7 @@ use crate::connection::concepts::vocabulary::types::{
 use crate::connection::concepts::walk_engine::interface::{
     NumberedReaderServicePort as NumberedReader, WalkEngineServicePort as WalkEngine,
 };
+use crate::connection::concepts::walk_engine::types::OptionalCapabilities;
 use crate::connection::errors::WalkError;
 use crate::connection::types::{
     Coverage, FileRelation, LanguageNaming, ProjectUse, Recognition, RenderSupport, VisitRequest,
@@ -47,7 +49,7 @@ use ryo_relations::catalog::types::{
     Expansions, OptionalCapability, Provenance, Relation, RelationPromise,
 };
 use ryo_relations::description::interface::DescriptionServicePort;
-use ryo_relations::terms::types::{AbsenceCause, Symbol, UnknownName};
+use ryo_relations::terms::types::{AbsenceCause, UnknownName};
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
 use std::panic::AssertUnwindSafe;
@@ -228,7 +230,7 @@ where
     /// Spelling policy and recorder retained across all files on this worker.
     tokens: &'a S,
     /// Reusable token-word buffer populated when `WordRequest::Wanted` is requested.
-    words: Vec<Symbol>,
+    words: TokenWordBuffer,
     /// Per-file dictionary layer for catalog fills and concrete renders.
     fact_words: Dictionary,
     /// Independent per-file dictionary layer for named relations.
@@ -375,7 +377,7 @@ where
     D: InternServicePort<Instruments = I>,
     I: Instruments,
 {
-    fn capabilities(&self) -> Vec<OptionalCapability> {
+    fn capabilities(&self) -> OptionalCapabilities {
         let mut promised: Vec<OptionalCapability> = self
             .catalog
             .all()
@@ -392,7 +394,7 @@ where
             })
             .collect();
         promised.extend_from_slice(self.registration.walk.capabilities());
-        promised
+        OptionalCapabilities(promised)
     }
 
     fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> {
@@ -630,7 +632,7 @@ where
 }
 
 /// Clears per-visit reader buffers and shrinks oversized allocations back to soft caps.
-fn shrink_reader_buffers(words: &mut Vec<Symbol>, notes: &mut Bytes) {
+fn shrink_reader_buffers(words: &mut TokenWordBuffer, notes: &mut Bytes) {
     words.clear();
     if words.capacity() > TRIGGER_WORDS {
         words.shrink_to(RETAIN_WORDS);
@@ -684,7 +686,7 @@ where
             tokens: readers.tokens,
             fact_words,
             named_words,
-            words: Vec::new(),
+            words: TokenWordBuffer::default(),
             notes: Bytes::default(),
         }
     }

@@ -54,7 +54,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Classifies whether `token` contributes to structural expression shape.
 fn subject(token: Input) -> Value {
-    crate::domain::shape_facts::factory::new(
+    match crate::domain::shape_facts::factory::new(
         FileTrees::lookup(&ryo_provider_fixtures::trees(QuietKit)).clone(),
         contracts::spelling(),
         contracts::nodes(),
@@ -63,7 +63,10 @@ fn subject(token: Input) -> Value {
         QuietKit,
     )
     .shape_token(token)
-    .map(|significant| significant.0)
+    {
+        super::types::ShapeTokenMatch::Token(significant) => Some(significant.0),
+        super::types::ShapeTokenMatch::Ignored => None,
+    }
 }
 
 /// A module and expression statement precede the string, then its token follows.
@@ -108,15 +111,19 @@ where
     let classes = vec![Some(id); file.nodes.len()];
     let member = ShapeMember { id, class: id };
 
-    assert_eq!(service.shape_row(&file, member), Some(expected.rows[0]));
     assert_eq!(
-        service.keyed_shape(&file, key, &classes),
-        Some(expected.rows[0])
+        service.shape_row(&file, member),
+        super::types::ExpressionShapeRowMatch::Row(expected.rows[0])
+    );
+    assert_eq!(
+        service.keyed_shape(&file, key, super::types::ShapeClasses(&classes)),
+        super::types::ExpressionShapeRowMatch::Row(expected.rows[0])
     );
 
     let mut emitted = Projected::default();
     assert_ne!(emitted, expected);
-    S::Projection::from((service, &mut emitted)).expression_shape_rows(&file, &classes);
+    S::Projection::from((service, &mut emitted))
+        .expression_shape_rows(&file, super::types::ShapeClasses(&classes));
     assert_eq!(emitted, expected);
     check_boundaries(service);
 }
@@ -131,7 +138,8 @@ where
 
         let mut rows = Projected::default();
         let classes = vec![Some(id); file.nodes.len()];
-        S::Projection::from((service, &mut rows)).expression_shape_rows(file, &classes);
+        S::Projection::from((service, &mut rows))
+            .expression_shape_rows(file, super::types::ShapeClasses(&classes));
         assert_eq!(rows.rows.len(), 1);
         assert_eq!(rows.rows[0].shape, rows.rows[0].id);
         assert_eq!(rows.rows[0].id, contracts::node(u32::from(id)));

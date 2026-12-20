@@ -62,6 +62,15 @@ pub(crate) struct WrittenSlice<'a>(pub(crate) &'a str);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct DecodedSlice<'a>(pub(crate) &'a str);
 
+/// Whether the parser recorded a decoded spelling for a TOML token.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DecodedToken<'a> {
+    /// Parser recorded a decoded spelling for this token.
+    Recorded(DecodedSlice<'a>),
+    /// Token was not decoded or was refused by the parser.
+    Unrecorded,
+}
+
 /// Reusable scratch owned by `WorkerScratch` and lent to the syntax adapter per file.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ParserScratch<P = ()> {

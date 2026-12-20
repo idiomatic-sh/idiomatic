@@ -22,9 +22,10 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 fn subject(service: &impl SpecifiersServicePort, path: &str) -> bool {
-    service
-        .normalized(Directory("src"), RepositoryPath(path))
-        .is_some_and(|candidate| candidate.0.as_ref() == "dep")
+    Option::<super::types::Candidate>::from(
+        service.normalized(Directory("src"), RepositoryPath(path)),
+    )
+    .is_some_and(|candidate| candidate.0.as_ref() == "dep")
 }
 #[test]
 fn succeeds() {
@@ -33,9 +34,8 @@ fn succeeds() {
     cases::run(CASES, Word::Succeeds, |path| Ok(subject(&service, path)));
 }
 fn check(service: &impl SpecifiersServicePort) {
-    assert!(
-        service
-            .normalized(Directory(""), RepositoryPath(".."))
-            .is_none()
+    assert_eq!(
+        service.normalized(Directory(""), RepositoryPath("..")),
+        super::types::NormalizedCandidate::EscapesRoot
     );
 }

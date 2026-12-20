@@ -111,25 +111,29 @@ impl<
                 FieldSlot::Declares
             }
             Kind::Node(Node::ImportSpec)
-                if self.readers.specs.import_name(tree, holder) == Some(ident) =>
+                if self.readers.specs.import_name(tree, holder)
+                    == crate::domain::spec_lookup::types::SpecNode::Present(ident) =>
             {
                 FieldSlot::Declares
             }
-            Kind::Node(Node::TypeSpec) if self.readers.specs.name(tree, holder) == Some(ident) => {
+            Kind::Node(Node::TypeSpec)
+                if self.readers.specs.name(tree, holder)
+                    == crate::domain::spec_lookup::types::SpecNode::Present(ident) =>
+            {
                 FieldSlot::Declares
             }
             Kind::Node(Node::FuncType) if self.signature_name(tree, holder) == Some(ident) => {
                 FieldSlot::Declares
             }
             Kind::Node(Node::AssignStmt | Node::RangeStmt)
-                if self
+                if matches!(
+                    self.assignments.operator(tree, holder),
+                    crate::domain::assignments::types::AssignmentOperator::Present(each)
+                        if each.token == Token::Define
+                ) && self
                     .assignments
-                    .operator(tree, holder)
-                    .is_some_and(|each| each.token == Token::Define)
-                    && self
-                        .assignments
-                        .left(tree, holder)
-                        .any(|each| each == ident) =>
+                    .left(tree, holder)
+                    .any(|each| each == ident) =>
             {
                 FieldSlot::Declares
             }
@@ -177,7 +181,7 @@ impl<
             .filter_map(move |&at| {
                 let _span = &measurement;
                 let target = match self.referencing(tree, at) {
-                    Referencing::Used => self.names.dotted(tree, words, at)?,
+                    Referencing::Used => Option::from(self.names.dotted(tree, words, at))?,
                     Referencing::Unclear => self.names.unknown(Unresolved::AmbiguousKey),
                     Referencing::Other => return None,
                 };

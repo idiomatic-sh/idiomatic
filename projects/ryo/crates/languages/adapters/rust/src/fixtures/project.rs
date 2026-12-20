@@ -2,7 +2,7 @@
 use super::contract::Collect;
 use crate::domain::conditions::types::PlatformCondition;
 use crate::domain::dependencies::interface::ReadDeclarationsServicePort as ReadDeclarations;
-use crate::domain::dependencies::types::{DeclaredDependency, Shared};
+use crate::domain::dependencies::types::{DeclaredDependencies, Shared};
 use crate::domain::fact_notes;
 use crate::domain::fact_notes::interface::FactNotesServicePort as _;
 use crate::domain::link_state;
@@ -14,8 +14,8 @@ use crate::domain::module_tree::types::{
 };
 use crate::domain::paths::interface::PathsServicePort as Paths;
 use crate::domain::paths::types::{
-    Asked, Entry, EntryName, Height, Lying, ManifestSupply, Ownership, PathLinking, Relative,
-    RepoPath, Section, Settlement,
+    Asked, DirectoryEntries, EntryName, Height, JoinedPath, KnownAnswer, Lying, ManifestSupply,
+    Ownership, PathLinking, PendingKeys, Relative, RepoPath, Section, SectionPresence, Settlement,
 };
 use crate::domain::rust_targets::types::{Manifest, Platform};
 use crate::fixtures::contract;
@@ -57,7 +57,6 @@ use ryo_language::connection::errors::ProjectError;
 use ryo_language::project::concepts::linked::interface::LinkedServicePort;
 use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
 use ryo_language::project::concepts::provider::types::NoPerFileReader as NoPerFileProject;
-use std::collections::BTreeSet;
 
 /// What the contract wrote for one relation: its rows in full, and the causes for which it read the relation only in part.
 #[derive(Debug, PartialEq, Eq)]
@@ -480,7 +479,7 @@ where
 pub(crate) struct RestrictedPaths<P>(pub(crate) P);
 
 impl<P: Paths> Paths for RestrictedPaths<P> {
-    fn present<T>(&self, section: Section<T>) -> Option<T> {
+    fn present<T>(&self, section: Section<T>) -> SectionPresence<T> {
         self.0.present(section)
     }
 
@@ -492,8 +491,8 @@ impl<P: Paths> Paths for RestrictedPaths<P> {
         self.0.name_of(path)
     }
 
-    fn join(&self, _: &RepoPath, _: &Relative) -> Option<RepoPath> {
-        None
+    fn join(&self, _: &RepoPath, _: &Relative) -> JoinedPath {
+        JoinedPath::Outside
     }
 
     fn written(&self, directory: &RepoPath, relative: &Relative) -> RepoPath {
@@ -516,15 +515,15 @@ impl<P: Paths> Paths for RestrictedPaths<P> {
         self.0.owns_directory(file)
     }
 
-    fn lexical_join(&self, _: &RepoPath, _: &Relative) -> Option<RepoPath> {
-        None
+    fn lexical_join(&self, _: &RepoPath, _: &Relative) -> JoinedPath {
+        JoinedPath::Outside
     }
 
     fn found_above(&self, directory: &RepoPath, height: Height, name: &EntryName) -> RepoPath {
         self.0.found_above(directory, height, name)
     }
 
-    fn told<K, V>(&self, asked: &mut Asked<K, V>, key: &K) -> Option<V>
+    fn told<K, V>(&self, asked: &mut Asked<K, V>, key: &K) -> KnownAnswer<V>
     where
         K: Ord + Clone,
         V: Clone,
@@ -544,16 +543,16 @@ impl<P: Paths> Paths for RestrictedPaths<P> {
         files: &[FilePath],
         supplied: &[ManifestFile],
         directory: &RepoPath,
-    ) -> Vec<Entry> {
+    ) -> DirectoryEntries {
         self.0.entries_among(files, supplied, directory)
     }
 
-    fn pending<K, V>(&self, asked: &mut Asked<K, V>) -> BTreeSet<K>
+    fn pending<K, V>(&self, asked: &mut Asked<K, V>) -> PendingKeys<K>
     where
         K: Ord,
     {
         asked.wanted.clear();
-        BTreeSet::new()
+        PendingKeys::default()
     }
 
     fn supply_of(&self, manifests: &[ManifestFile]) -> ManifestSupply {
@@ -574,8 +573,8 @@ impl ReadDeclarations for NoDeclarations {
         _manifest: &Manifest,
         _shared: Shared<'_>,
         _platforms: &mut Asked<Platform, PlatformCondition>,
-    ) -> Vec<DeclaredDependency> {
-        Vec::new()
+    ) -> DeclaredDependencies {
+        DeclaredDependencies::default()
     }
 }
 

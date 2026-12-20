@@ -5,12 +5,12 @@ use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::packages::interface::PackagesServicePort;
 use crate::domain::packages::types::{
-    Cause, Checkout, Declared, Dependency, DependencyName, FilePlacement, Interpreter,
-    ManifestPath, Marker, Naming, Normalized, Package, PackageLocation, PackageName, PackageSet,
-    Parsed, Redirect, Reference, Replacement, Requirement, Revision, Specifier, Wired, Wiring,
+    Checkout, Declared, Dependency, DependencyName, FilePlacement, Interpreter, ManifestPath,
+    Marker, Naming, Normalized, Package, PackageLocation, PackageName, PackageSet, Parsed,
+    Redirect, Reference, Replacement, Requirement, Revision, Specifier, Wired, Wiring,
     WorkspaceMembership, Written,
 };
-use crate::domain::patterns::types::{Directory, PackageMembership, Pattern, PatternPart};
+use crate::domain::patterns::types::{Directory, Pattern, PatternPart};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::DependencyKind;
 use ryo_language::DependencyOrigin;
@@ -339,7 +339,7 @@ fn check(service: &impl DependenciesServicePort) {
         UnknownReason::from(22),
     );
     assert_eq!(
-        service.dependencies_of(&unnamed),
+        service.dependencies_of(&unnamed).0,
         vec![Dependency {
             target: None,
             name: DependencyName::Unnamed(term),
@@ -370,7 +370,7 @@ fn check(service: &impl DependenciesServicePort) {
     );
     let set = repository();
     assert_eq!(
-        service.dependencies_of(&set),
+        service.dependencies_of(&set).0,
         vec![expected("lib/pyproject.toml")]
     );
     assert_eq!(
@@ -415,13 +415,20 @@ impl<P: PackagesServicePort> PackagesServicePort for Vendored<P> {
     fn locating(&self, directory: Directory<'_>, relative: PatternPart<'_>) -> Reference {
         self.0.locating(directory, relative)
     }
-    fn file_of(&self, files: &[FilePath], manifest: &ManifestPath) -> Option<FileId> {
+    fn file_of(
+        &self,
+        files: &[FilePath],
+        manifest: &ManifestPath,
+    ) -> crate::domain::packages::types::ManifestFileMatch {
         self.0.file_of(files, manifest)
     }
-    fn causes_of(&self, packages: &PackageSet) -> Vec<Cause> {
+    fn causes_of(&self, packages: &PackageSet) -> crate::domain::packages::types::RefusalCauses {
         self.0.causes_of(packages)
     }
-    fn members_of(&self, packages: &PackageSet) -> Vec<PackageMembership<ManifestPath>> {
+    fn members_of(
+        &self,
+        packages: &PackageSet,
+    ) -> crate::domain::patterns::types::PackageMemberships<ManifestPath> {
         self.0.members_of(packages)
     }
     fn holdings_in(&self, files: &[FilePath], packages: &PackageSet) -> Wired<WorkspaceMembership> {

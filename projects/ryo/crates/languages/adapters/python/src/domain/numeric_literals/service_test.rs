@@ -1,6 +1,6 @@
 //! Numeric row projection and normalization through the selected worker.
 use super::interface::NumericLiteralsServicePort;
-use super::types::NumberFacts;
+use super::types::{NumberFacts, ParsedNumber};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::model::types::TextBuffer;
@@ -59,7 +59,10 @@ fn subject(source: Input) -> Value {
     );
     let mut out = TextBuffer::default();
     syntax_files::with_file(source, &mut |file| {
-        assert!(service.number(file, Position::from(2), &mut out).is_some());
+        assert!(matches!(
+            service.number(file, Position::from(2), &mut out),
+            ParsedNumber::Number(_)
+        ));
     });
     let expected = if source == "1_000" {
         "1000"
@@ -84,7 +87,7 @@ fn check(service: &impl NumericLiteralsServicePort) {
     );
     let file = syntax.file();
     let mut buffer = TextBuffer::default();
-    let integer = Some(NumberFacts {
+    let integer = ParsedNumber::Number(NumberFacts {
         kind: NameText::from("integer"),
         exact: Flag::Raised,
     });
@@ -93,7 +96,10 @@ fn check(service: &impl NumericLiteralsServicePort) {
         integer
     );
     assert_eq!(buffer.0, "16");
-    assert_eq!(service.number(&file, Position::from(4), &mut buffer), None);
+    assert_eq!(
+        service.number(&file, Position::from(4), &mut buffer),
+        ParsedNumber::NotScalarNumber
+    );
     let mut memo = FixedWords::default();
     let mut words = Dictionaries::layer(
         &ryo_provider_fixtures::dictionaries(QuietKit),
@@ -201,9 +207,10 @@ fn selected_decoder_controls_both_numeric_fields() {
     );
     syntax_files::with_file("01.5_0e0\n", &mut |file| {
         let mut buffer = TextBuffer::default();
-        let facts = service
-            .number(file, Position::from(2), &mut buffer)
-            .expect("float");
+        let ParsedNumber::Number(facts) = service.number(file, Position::from(2), &mut buffer)
+        else {
+            panic!("float");
+        };
         assert_eq!(buffer.0, "1.500");
         assert_eq!(facts.exact, Flag::Lowered);
     });

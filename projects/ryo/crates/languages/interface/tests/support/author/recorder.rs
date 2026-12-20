@@ -12,7 +12,7 @@ use ryo_language::author::concepts::element_reads::interface::ElementReadsServic
 use ryo_language::author::concepts::element_reads::types::Elements;
 
 use ryo_language::author::concepts::keys::types::{
-    KeyBatch, KeyStep, RetainedKeyIndex, ShapeWord, StructuralKeySlot,
+    KeyBatch, KeyStep, RetainedKeyIndex, ShapeWord, StructuralKeySlot, StructuralKeySlots,
 };
 use ryo_language::author::concepts::symbol_table::types::Symbols;
 use ryo_relations::cells::types::FileId;
@@ -38,7 +38,7 @@ impl<const CLEAR: bool> ReplayCase<RecordingKit> for KeyReplay<CLEAR> {
     type Prepared = (
         Elements,
         RetainedKeyIndex<Position, ShapeWord>,
-        Vec<StructuralKeySlot>,
+        StructuralKeySlots,
         Count,
         ComponentKit,
     );
@@ -57,7 +57,7 @@ impl<const CLEAR: bool> ReplayCase<RecordingKit> for KeyReplay<CLEAR> {
             prepared: (
                 elements,
                 RetainedKeyIndex::default(),
-                Vec::new(),
+                StructuralKeySlots::default(),
                 count,
                 kit.at_point(if CLEAR {
                     "ryo_language::author::concepts::keys::service::KeysService.clear_keys"
@@ -221,7 +221,7 @@ impl Counterexample<AuthorReplay> for AuthorObserved {
 pub(crate) fn bind<'a, S, Word, B>(
     worker: &'a S,
     index: &'a mut RetainedKeyIndex<Position, Word>,
-    classes: &'a mut Vec<StructuralKeySlot>,
+    classes: &'a mut StructuralKeySlots,
     build: B,
 ) -> S::Session<'a, Word, B>
 where

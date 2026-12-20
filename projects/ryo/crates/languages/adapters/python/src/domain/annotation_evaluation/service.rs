@@ -8,8 +8,8 @@ use super::constants::CLASSES;
 use super::interface::{AnnotationEvaluationServicePort, AnnotationTraversalServicePort};
 
 use super::types::{
-    AnnotationScratch, EvalBits, EvaluationRoot, EvaluationRow, PostponeFuture, Target,
-    TargetTiming,
+    AnnotationScratch, EvalBits, EvaluationRoot, EvaluationRow, FutureAnnotationsFlag,
+    PostponeFuture, Target, TargetTiming,
 };
 use crate::domain::labels::types::Field;
 use crate::domain::node::interface::NodeIndexServicePort;
@@ -402,11 +402,11 @@ impl<I: Instruments, G: NodeIndexServicePort> AnnotationEvaluationServicePort
         }
     }
 
-    fn target(&self, future: Option<Flag>, version: TargetVersion) -> Target {
+    fn target(&self, future: FutureAnnotationsFlag, version: TargetVersion) -> Target {
         let future_state = match future {
-            Some(Flag::Raised) => PostponeFuture::Enabled,
-            Some(Flag::Lowered) => PostponeFuture::Disabled,
-            None => PostponeFuture::Unknown,
+            FutureAnnotationsFlag::Reported(Flag::Raised) => PostponeFuture::Enabled,
+            FutureAnnotationsFlag::Reported(Flag::Lowered) => PostponeFuture::Disabled,
+            FutureAnnotationsFlag::Unreported => PostponeFuture::Unknown,
         };
         let timing = if version.major.0 == 3_i64 && version.minor.0 >= 14_i64 {
             TargetTiming::Native

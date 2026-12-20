@@ -2,7 +2,11 @@
 use ryo_language::FileId;
 use ryo_language::NameText;
 use ryo_language::author::types::ProjectDependency;
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ops::{Deref, DerefMut},
+    path::PathBuf,
+};
 /// One project-established module name.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ModuleIdentity {
@@ -70,4 +74,82 @@ pub(crate) struct Basenames<'a> {
     pub module: NameText<'a>,
     /// The containing directory basename.
     pub package: NameText<'a>,
+}
+
+/// Outcome of extracting a file's raw module stem and containing directory basename.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ExtractedBasenames<'a> {
+    /// Both raw stem and containing directory basename were present.
+    Found(Basenames<'a>),
+    /// The path lacked a usable stem or containing directory basename.
+    Unavailable,
+}
+
+impl<'a> From<Option<Basenames<'a>>> for ExtractedBasenames<'a> {
+    fn from(value: Option<Basenames<'a>>) -> Self {
+        match value {
+            Some(names) => Self::Found(names),
+            None => Self::Unavailable,
+        }
+    }
+}
+
+impl<'a> From<ExtractedBasenames<'a>> for Option<Basenames<'a>> {
+    fn from(value: ExtractedBasenames<'a>) -> Self {
+        match value {
+            ExtractedBasenames::Found(names) => Some(names),
+            ExtractedBasenames::Unavailable => None,
+        }
+    }
+}
+
+/// Outcome of expressing an absolute path relative to the run root.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum RelativePath {
+    /// The path can be expressed relative to the run root.
+    Relative(PathBuf),
+    /// The path does not share a filesystem root with the run root.
+    Disjoint,
+}
+
+impl From<Option<PathBuf>> for RelativePath {
+    fn from(value: Option<PathBuf>) -> Self {
+        match value {
+            Some(path) => Self::Relative(path),
+            None => Self::Disjoint,
+        }
+    }
+}
+
+impl From<RelativePath> for Option<PathBuf> {
+    fn from(value: RelativePath) -> Self {
+        match value {
+            RelativePath::Relative(path) => Some(path),
+            RelativePath::Disjoint => None,
+        }
+    }
+}
+
+/// Sorted set of normalized paths present in a supplied project inventory.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct InventoryPaths(pub BTreeSet<PathBuf>);
+
+impl Deref for InventoryPaths {
+    type Target = BTreeSet<PathBuf>;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl DerefMut for InventoryPaths {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl From<BTreeSet<PathBuf>> for InventoryPaths {
+    fn from(value: BTreeSet<PathBuf>) -> Self {
+        Self(value)
+    }
 }

@@ -782,7 +782,7 @@ fn verify_vocabulary() -> Result<(), ReplayError> {
             "first spelling was not assigned the first symbol",
         ));
     }
-    let mut buffer = Vec::new();
+    let mut buffer = token_words::types::TokenWordBuffer::default();
     let batch = token_words::factory::new(author_fixture::table(), Off).collect_words(
         &mut vocabulary,
         source,

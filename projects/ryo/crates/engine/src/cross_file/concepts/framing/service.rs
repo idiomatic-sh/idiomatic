@@ -45,7 +45,7 @@ use ryo_relations::{
     catalog::{
         interface::CatalogServicePort as Catalog,
         schema::FilesystemFile,
-        types::{NameRef, Relation, RelationLookup, RowScope},
+        types::{NameRef, RelationLookup, RowScope},
     },
     cells::{interface::RelationsItem as _, types::FileId},
 };
@@ -312,10 +312,14 @@ where
         HRet: HandoverRetentionServicePort<S> + 'a,
         I: 'a;
 
-    fn project_relations_for_rule(&self, programs: &Programs, rule: RuleOrdinal) -> Vec<Relation> {
+    fn project_relations_for_rule(
+        &self,
+        programs: &Programs,
+        rule: RuleOrdinal,
+    ) -> super::types::RuleRelations {
         let mut rels = Vec::new();
         let Ok(bases) = ProgramBasesView::from((programs, rule)).0 else {
-            return rels;
+            return super::types::RuleRelations(rels);
         };
         for base in bases {
             if let RelationLookup::Found(rel) = self
@@ -327,7 +331,7 @@ where
                 rels.push(rel);
             }
         }
-        rels
+        super::types::RuleRelations(rels)
     }
 
     fn plan_work_groups<S, H, O>(
@@ -440,14 +444,14 @@ where
         self,
         words: &mut Dictionary,
         table_cache: &mut ShardTableCache<S>,
-    ) -> Result<FxHashMap<HostedNumber, S::Table>, FileRefusal> {
+    ) -> Result<super::types::BoundHostTables<S::Table>, FileRefusal> {
         let owner = self.owner;
         let buffers = self.buffers;
         let req = self.req;
         let start = owner
             .instruments
             .enter(CrossFilePoint::EvaluateBindHosted.into());
-        let mut bound = FxHashMap::default();
+        let mut bound = super::types::BoundHostTables::default();
         for &source in &req.binding.hosted {
             if bound.contains_key(&source.table) {
                 continue;
@@ -657,7 +661,8 @@ where
     ) -> Result<FrameStep<Self, FxHashMap<HostedNumber, S::Table>>, FileRefusal> {
         let host_req = memo::host_bind_request(self.input, inv_numbers);
         let hosted = Owner::Hosts::from((self.owner, (&mut self.scratch.buffers, &host_req)))
-            .bind_request_hosts_cached(&mut self.scratch.words, &mut self.scratch.table_cache)?;
+            .bind_request_hosts_cached(&mut self.scratch.words, &mut self.scratch.table_cache)?
+            .0;
         Ok(FrameStep {
             next: self,
             value: hosted,
@@ -707,11 +712,10 @@ where
         )?;
         let filtered = memo::filter_skipped_opt(self.input.req.files, self.input.skipped);
         let accepted: &[RequestFile<'r>] = filtered.as_deref().unwrap_or(self.input.req.files);
-        let admitted_files = owner.readiness.resolve_admitted_paths(
-            accepted,
-            self.input.req.inputs.inventory,
-            &inv_numbers,
-        )?;
+        let admitted_files = owner
+            .readiness
+            .resolve_admitted_paths(accepted, self.input.req.inputs.inventory, &inv_numbers)?
+            .0;
         let FrameStep {
             next,
             value: hosted,
@@ -733,6 +737,7 @@ where
                     input.entry.request,
                     input.joined,
                 )?
+                .0
             }
             RuleCut::FileLocal | RuleCut::ProjectOnly => FxHashMap::default(),
         };

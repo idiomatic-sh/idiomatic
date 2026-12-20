@@ -2,7 +2,7 @@
 //! (the fields of `Python.asdl`, by structure), in the order the children stand in the file.
 use super::interface::ExpressionFieldsServicePort;
 use crate::domain::labels::types::Field;
-use crate::domain::node::types::ChildField;
+use crate::domain::node::types::{ChildField, ChildFields, OptionalExpr};
 use ruff_python_ast::{AnyNodeRef, Expr, ExprAttribute, FStringPartRef};
 use ryo_language::Instruments;
 
@@ -20,11 +20,7 @@ impl<I: Instruments> ExpressionFieldsService<I> {
     }
 
     /// The fields of operator, conditional, and literal-collection expressions.
-    fn operator_and_collection_fields<'t>(
-        &self,
-        node: AnyNodeRef<'t>,
-        out: &mut Vec<ChildField<'t>>,
-    ) {
+    fn operator_and_collection_fields<'t>(&self, node: AnyNodeRef<'t>, out: &mut ChildFields<'t>) {
         if let AnyNodeRef::ExprBoolOp(expression) = node {
             self.each(out, Field::Values, &expression.values);
         } else if let AnyNodeRef::ExprNamed(expression) = node {
@@ -41,7 +37,7 @@ impl<I: Instruments> ExpressionFieldsService<I> {
             self.put(out, Field::Orelse, expression.orelse.as_ref());
         } else if let AnyNodeRef::ExprDict(expression) = node {
             for item in &expression.items {
-                self.maybe(out, Field::Keys, item.key.as_ref());
+                self.maybe(out, Field::Keys, OptionalExpr::from(item.key.as_ref()));
                 self.put(out, Field::Values, &item.value);
             }
         } else if let AnyNodeRef::ExprSet(expression) = node {
@@ -56,11 +52,7 @@ impl<I: Instruments> ExpressionFieldsService<I> {
     }
 
     /// The fields of comprehensions, coroutines, calls, attributes, subscripts, slices, and keywords.
-    fn comprehension_and_access_fields<'t>(
-        &self,
-        node: AnyNodeRef<'t>,
-        out: &mut Vec<ChildField<'t>>,
-    ) {
+    fn comprehension_and_access_fields<'t>(&self, node: AnyNodeRef<'t>, out: &mut ChildFields<'t>) {
         if let AnyNodeRef::ExprListComp(expression) = node {
             self.put(out, Field::Elt, expression.elt.as_ref());
             for generator in &expression.generators {
@@ -95,7 +87,11 @@ impl<I: Instruments> ExpressionFieldsService<I> {
         } else if let AnyNodeRef::ExprAwait(expression) = node {
             self.put(out, Field::Value, expression.value.as_ref());
         } else if let AnyNodeRef::ExprYield(expression) = node {
-            self.maybe(out, Field::Value, expression.value.as_deref());
+            self.maybe(
+                out,
+                Field::Value,
+                OptionalExpr::from(expression.value.as_deref()),
+            );
         } else if let AnyNodeRef::ExprYieldFrom(expression) = node {
             self.put(out, Field::Value, expression.value.as_ref());
         } else if let AnyNodeRef::ExprCompare(expression) = node {
@@ -111,9 +107,21 @@ impl<I: Instruments> ExpressionFieldsService<I> {
         } else if let AnyNodeRef::ExprStarred(expression) = node {
             self.put(out, Field::Value, expression.value.as_ref());
         } else if let AnyNodeRef::ExprSlice(expression) = node {
-            self.maybe(out, Field::Lower, expression.lower.as_deref());
-            self.maybe(out, Field::Upper, expression.upper.as_deref());
-            self.maybe(out, Field::Step, expression.step.as_deref());
+            self.maybe(
+                out,
+                Field::Lower,
+                OptionalExpr::from(expression.lower.as_deref()),
+            );
+            self.maybe(
+                out,
+                Field::Upper,
+                OptionalExpr::from(expression.upper.as_deref()),
+            );
+            self.maybe(
+                out,
+                Field::Step,
+                OptionalExpr::from(expression.step.as_deref()),
+            );
         } else if let AnyNodeRef::Keyword(keyword) = node {
             if let Some(name) = &keyword.arg {
                 self.put(out, Field::Arg, name);
@@ -125,7 +133,7 @@ impl<I: Instruments> ExpressionFieldsService<I> {
     }
 
     /// The fields of a string, an f-string, a t-string and their parts.
-    fn string_fields<'t>(&self, node: AnyNodeRef<'t>, out: &mut Vec<ChildField<'t>>) {
+    fn string_fields<'t>(&self, node: AnyNodeRef<'t>, out: &mut ChildFields<'t>) {
         if let AnyNodeRef::ExprStringLiteral(literal) = node {
             for part in &literal.value {
                 self.put(out, Field::Value, part);
@@ -168,7 +176,7 @@ impl<I: Instruments> ExpressionFieldsService<I> {
     }
 
     /// The fields of a pattern of a `match` and its parts.
-    fn pattern_fields<'t>(&self, node: AnyNodeRef<'t>, out: &mut Vec<ChildField<'t>>) {
+    fn pattern_fields<'t>(&self, node: AnyNodeRef<'t>, out: &mut ChildFields<'t>) {
         if let AnyNodeRef::PatternMatchValue(pattern) = node {
             self.put(out, Field::Value, pattern.value.as_ref());
         } else if let AnyNodeRef::PatternMatchClass(pattern) = node {
@@ -215,31 +223,26 @@ impl<I: Instruments> ExpressionFieldsService<I> {
 }
 
 impl<I: Instruments> ExpressionFieldsServicePort for ExpressionFieldsService<I> {
-    fn put<'t>(
-        &self,
-        out: &mut Vec<ChildField<'t>>,
-        field: Field,
-        child: impl Into<AnyNodeRef<'t>>,
-    ) {
+    fn put<'t>(&self, out: &mut ChildFields<'t>, field: Field, child: impl Into<AnyNodeRef<'t>>) {
         out.push(ChildField {
             child: child.into(),
             field,
         });
     }
 
-    fn each<'t>(&self, out: &mut Vec<ChildField<'t>>, field: Field, expressions: &'t [Expr]) {
+    fn each<'t>(&self, out: &mut ChildFields<'t>, field: Field, expressions: &'t [Expr]) {
         for expression in expressions {
             self.put(out, field, expression);
         }
     }
 
-    fn maybe<'t>(&self, out: &mut Vec<ChildField<'t>>, field: Field, expression: Option<&'t Expr>) {
-        if let Some(present) = expression {
+    fn maybe<'t>(&self, out: &mut ChildFields<'t>, field: Field, expression: OptionalExpr<'t>) {
+        if let OptionalExpr::Present(present) = expression {
             self.put(out, field, present);
         }
     }
 
-    fn attribute_fields<'t>(&self, expression: &'t ExprAttribute, out: &mut Vec<ChildField<'t>>) {
+    fn attribute_fields<'t>(&self, expression: &'t ExprAttribute, out: &mut ChildFields<'t>) {
         self.instruments.measure_leaf(
             concat!(
                 module_path!(),
@@ -254,7 +257,7 @@ impl<I: Instruments> ExpressionFieldsServicePort for ExpressionFieldsService<I> 
             },
         );
     }
-    fn expression_child_fields<'t>(&self, node: AnyNodeRef<'t>, out: &mut Vec<ChildField<'t>>) {
+    fn expression_child_fields<'t>(&self, node: AnyNodeRef<'t>, out: &mut ChildFields<'t>) {
         if let AnyNodeRef::ExprAttribute(expression) = node {
             self.attribute_fields(expression, out);
             return;

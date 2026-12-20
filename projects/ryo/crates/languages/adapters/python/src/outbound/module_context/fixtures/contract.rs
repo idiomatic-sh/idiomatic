@@ -171,8 +171,8 @@ pub(crate) fn check(adapter: &impl ModuleContextOutboundPort) {
     let unreadable = request(Repository::Disk, &["mod.py"]);
     assert_eq!(
         adapter.directory_presence(&unreadable.as_request(), &FilePath::from("pkg".to_owned())),
-        None,
-        "directory_presence must return None when the root is not an existing directory"
+        crate::domain::project_namespace::types::ObservedPresence::Unobserved,
+        "directory_presence must return Unobserved when the root is not an existing directory"
     );
     ryo_replay::report::contract_subject(module_path!(), adapter);
 }

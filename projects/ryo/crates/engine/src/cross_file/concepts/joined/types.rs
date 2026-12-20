@@ -134,3 +134,37 @@ pub struct PhaseResources<'a, I> {
 
 /// One collected cell in the active file and text numbering.
 pub(super) struct MappedCell(pub(super) CellWord);
+
+/// Joined crossing frontier tables keyed by crossing ordinal (`InputNumber`).
+#[repr(transparent)]
+#[derive(Debug)]
+pub struct JoinedFrontierTables<T>(pub FxHashMap<InputNumber, T>);
+
+impl<T> Default for JoinedFrontierTables<T> {
+    fn default() -> Self {
+        Self(FxHashMap::default())
+    }
+}
+
+impl<T> core::ops::Deref for JoinedFrontierTables<T> {
+    type Target = FxHashMap<InputNumber, T>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl<T> core::ops::DerefMut for JoinedFrontierTables<T> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl<T> IntoIterator for JoinedFrontierTables<T> {
+    type Item = (InputNumber, T);
+    type IntoIter = std::collections::hash_map::IntoIter<InputNumber, T>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}

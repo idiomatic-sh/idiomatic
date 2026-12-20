@@ -1,8 +1,17 @@
 //! The types of the `bases` concept: plain data, public fields and derives, with no constructor and no inherent impl.
 
 use ryo_language::NameText;
-use ryo_language::author::concepts::targets::types::ResolvedTarget;
+use ryo_language::author::concepts::targets::types::{ResolvedTarget, WrittenTarget};
 use ryo_language::author::types::SourcePath;
+
+/// The `href` attribute of the document's first `<base>` element, if present.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BaseHref<'a> {
+    /// Document declares a `<base href="...">` target.
+    Declared(WrittenTarget<'a>),
+    /// Document has no `<base href>` element.
+    Absent,
+}
 
 /// What the targets of a document are resolved against: the file's own path, and the `<base href>` the document names, if it names one.
 #[derive(Clone, Debug)]

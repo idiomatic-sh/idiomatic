@@ -2,7 +2,9 @@
 //! an element, and what a construct of the file defines, using the worker's file view.
 use super::interface::WalkedModelServicePort;
 use crate::domain::file_view::interface::FileViewServicePort;
-use crate::domain::file_view::types::{MarkdownFile, MarkdownSyntax, Modelled, SectionedFile};
+use crate::domain::file_view::types::{
+    DecodedText, HeadingLevel, MarkdownFile, MarkdownSyntax, MarkerName, Modelled, SectionedFile,
+};
 use crate::domain::labels::types::{Defined, LabelText};
 use crate::domain::model::types::{Holding, Section, SectionPlace, Sections, Up};
 use crate::domain::nodes::types::Node;
@@ -40,7 +42,7 @@ impl<I: Instruments, V: FileViewServicePort<Instruments = I>> WalkedModelService
             u32::try_from(usize::from(FileSummary::from(syntax.table).nodes)).unwrap_or(u32::MAX);
         for id in 0..nodes {
             let at = Position::from(id);
-            let Some(level) = self.view.level_of(syntax, at) else {
+            let HeadingLevel::Level(level) = self.view.level_of(syntax, at) else {
                 continue;
             };
             let start = self.view.span_at(syntax, at).start;
@@ -131,18 +133,16 @@ impl<I: Instruments, V: FileViewServicePort<Instruments = I>> WalkedModelService
     fn defined<'a>(&self, syntax: &MarkdownSyntax<'a>, at: Position) -> Defined<'a> {
         let of = self.view.kind(syntax, at);
         if of == Kind::Node(Node::Definition) {
-            self.view
-                .decoded(syntax, at)
-                .map_or(Defined::Nothing, |label| {
-                    Defined::Label(LabelText(<&str>::from(label)))
-                })
+            match self.view.decoded(syntax, at) {
+                DecodedText::Recorded(label) => Defined::Label(LabelText(<&str>::from(label))),
+                DecodedText::Unrecorded => Defined::Nothing,
+            }
         } else if of == Kind::Node(Node::FootnoteDefinition) {
-            self.view
-                .named_by(syntax, at)
-                .map_or(Defined::Nothing, |label| {
-                    Defined::Label(LabelText(<&str>::from(label)))
-                })
-        } else if self.view.level_of(syntax, at).is_some() {
+            match self.view.named_by(syntax, at) {
+                MarkerName::Named(label) => Defined::Label(LabelText(<&str>::from(label))),
+                MarkerName::Unnamed => Defined::Nothing,
+            }
+        } else if matches!(self.view.level_of(syntax, at), HeadingLevel::Level(_)) {
             Defined::Section
         } else {
             Defined::Nothing

@@ -41,7 +41,6 @@ use ryo_language::connection::concepts::language_port::types::LanguageNumber;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::connection::types::FactAnswer;
 use ryo_language::connection::types::FileCompleteness;
-use ryo_language::connection::types::FileRows;
 use ryo_language::connection::types::FillCompleteness;
 use ryo_language::connection::types::FillExtent;
 use ryo_language::connection::types::FillerSentence;
@@ -172,9 +171,12 @@ impl<D: InternServicePort<Instruments = Off>, T: TableFill> CatalogFillServicePo
 impl<D: InternServicePort<Instruments = Off>, T: TableFill> NamedFillServicePort
     for TestOutput<'_, CountingFacts<D>, &mut [&mut T]>
 {
-    fn named(self, _request: NamedRequest<'_, '_>) -> Vec<Result<FileRows, WalkError>> {
+    fn named(
+        self,
+        _request: NamedRequest<'_, '_>,
+    ) -> ryo_language::connection::concepts::facts::types::NamedFillOutcomes {
         let Self(_source, _out) = self;
-        Vec::new()
+        ryo_language::connection::concepts::facts::types::NamedFillOutcomes::default()
     }
 }
 impl<D: InternServicePort<Instruments = Off>> FactSource for CountingFacts<D> {
@@ -244,9 +246,12 @@ impl<T: TableFill> CatalogFillServicePort for TestOutput<'_, ModeFacts, &mut T> 
     }
 }
 impl<T: TableFill> NamedFillServicePort for TestOutput<'_, ModeFacts, &mut [&mut T]> {
-    fn named(self, _request: NamedRequest<'_, '_>) -> Vec<Result<FileRows, WalkError>> {
+    fn named(
+        self,
+        _request: NamedRequest<'_, '_>,
+    ) -> ryo_language::connection::concepts::facts::types::NamedFillOutcomes {
         let Self(_source, _out) = self;
-        Vec::new()
+        ryo_language::connection::concepts::facts::types::NamedFillOutcomes::default()
     }
 }
 impl FactSource for ModeFacts {
@@ -1166,9 +1171,12 @@ impl<D: InternServicePort<Instruments = Off>, T: TableFill> CatalogFillServicePo
 impl<D: InternServicePort<Instruments = Off>, T: TableFill> NamedFillServicePort
     for TestOutput<'_, ColumnAwareFacts<D>, &mut [&mut T]>
 {
-    fn named(self, _request: NamedRequest<'_, '_>) -> Vec<Result<FileRows, WalkError>> {
+    fn named(
+        self,
+        _request: NamedRequest<'_, '_>,
+    ) -> ryo_language::connection::concepts::facts::types::NamedFillOutcomes {
         let Self(_source, _out) = self;
-        Vec::new()
+        ryo_language::connection::concepts::facts::types::NamedFillOutcomes::default()
     }
 }
 impl<D: InternServicePort<Instruments = Off>> FactSource for ColumnAwareFacts<D> {

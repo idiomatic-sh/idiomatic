@@ -85,7 +85,7 @@ fn packages(manifests: Input) -> Vec<Package> {
 }
 
 fn subject(manifests: Input) -> Value {
-    let found = packages(manifests);
+    let found = crate::domain::packages::types::PackageList(packages(manifests));
     let lines: Vec<String> = super::factory::new(QuietKit)
         .merged(found)
         .iter()
@@ -125,5 +125,10 @@ fn check(service: &impl MergingServicePort) {
         ("a/pyproject.toml", "app", &["b", "a"]),
         ("z/pyproject.toml", "other", &["c"]),
     ]);
-    assert_eq!(service.merged(inputs), expected);
+    assert_eq!(
+        service
+            .merged(crate::domain::packages::types::PackageList(inputs))
+            .0,
+        expected
+    );
 }

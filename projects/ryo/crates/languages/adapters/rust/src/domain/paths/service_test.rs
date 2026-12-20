@@ -140,9 +140,11 @@ fn subject(scenario: Input) -> Value {
             names.sort();
             Box::leak(names.join(" ").into_boxed_str())
         }
-        Scenario::Join(directory, relative) => crate::domain::paths::factory::new(QuietKit)
-            .join(&path(directory), &Relative(relative.into()))
-            .map_or("outside", shown),
+        Scenario::Join(directory, relative) => Option::from(
+            crate::domain::paths::factory::new(QuietKit)
+                .join(&path(directory), &Relative(relative.into())),
+        )
+        .map_or("outside", shown),
         Scenario::Written(directory, relative) => shown(
             crate::domain::paths::factory::new(QuietKit)
                 .written(&path(directory), &Relative(relative.into())),
@@ -153,9 +155,11 @@ fn subject(scenario: Input) -> Value {
         Scenario::Manifest(directory) => {
             shown(crate::domain::paths::factory::new(QuietKit).manifest_in(&path(directory)))
         }
-        Scenario::Lexical(directory, relative) => crate::domain::paths::factory::new(QuietKit)
-            .lexical_join(&path(directory), &Relative(relative.into()))
-            .map_or("outside", shown),
+        Scenario::Lexical(directory, relative) => Option::from(
+            crate::domain::paths::factory::new(QuietKit)
+                .lexical_join(&path(directory), &Relative(relative.into())),
+        )
+        .map_or("outside", shown),
         Scenario::Within(inside, directory) => {
             if crate::domain::paths::factory::new(QuietKit).within(&path(inside), &path(directory))
                 == Lying::Within

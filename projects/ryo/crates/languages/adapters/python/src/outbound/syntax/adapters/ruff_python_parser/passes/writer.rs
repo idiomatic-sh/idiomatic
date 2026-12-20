@@ -409,7 +409,7 @@ impl<
             parents: buffers.parents,
             subtree_ends: buffers.ends,
             open: Vec::with_capacity(32),
-            fields: Vec::with_capacity(fields_capacity),
+            fields: crate::domain::node::types::ChildFields(Vec::with_capacity(fields_capacity)),
             origin: Offset::from(0),
             host: None,
             annotating: Depth(0),

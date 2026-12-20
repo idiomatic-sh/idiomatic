@@ -5,7 +5,7 @@ use ryo_language::ReferenceRow;
 use ryo_language::StaticImportRow;
 use ryo_language::StringLiteralRow;
 
-use crate::domain::file_view::types::{Syntax, TextBuffer, TextRange};
+use crate::domain::file_view::types::{Syntax, TextBuffer, TextRanges};
 use ryo_language::NameText;
 use ryo_language::author::types::SourcePath;
 
@@ -19,7 +19,7 @@ pub(crate) trait WalkedTargetsServicePort<I: Instruments>: Send + Sync + 'static
         written: NameText<'_>,
         out: &mut TextBuffer,
         joined: &mut TextBuffer,
-        parts: &mut Vec<TextRange>,
+        parts: &mut TextRanges,
     );
 
     /// Stream reference rows from the walked stylesheet.

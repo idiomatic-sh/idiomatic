@@ -223,7 +223,7 @@ where
         project_for_memo: &[],
         hosted_for_memo: &[],
         paths: &shard_paths,
-        file_sources: &file_sources,
+        file_sources: &framing::types::FileSourceMap(file_sources),
         words: &words,
         answer_words: &mut answer_words,
     };
@@ -875,7 +875,7 @@ fn check_window_balance_on_errors<E>(
         project_for_memo: &[],
         hosted_for_memo: &[],
         paths: &shard_paths,
-        file_sources: &file_sources,
+        file_sources: &framing::types::FileSourceMap(file_sources),
         words: &dict,
         answer_words: &mut answer_words,
     };

@@ -6,6 +6,10 @@ use ryo_language::Dictionary;
 use ryo_language::FileId;
 use ryo_language::NameText;
 use ryo_language::NodeId;
+use ryo_language::QualifiedNameRow;
+use ryo_language::ReferenceRow;
+use ryo_language::ResolvesRow;
+use ryo_language::ScopeRow;
 use ryo_language::Symbol;
 use std::sync::Arc;
 
@@ -97,4 +101,112 @@ pub(super) struct LexicalFactsInputs<M, L, N, G, C, R, W, U, Q> {
     pub origins: U,
     /// Emit the versioned builtin catalog.
     pub builtins: Q,
+}
+
+/// Outcome of building a `scope` row for one node.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ScopeRowMatch {
+    /// The node opens a scope and produces this row.
+    Row(ScopeRow),
+    /// The node does not open a scope.
+    NotScope,
+}
+
+impl From<Option<ScopeRow>> for ScopeRowMatch {
+    fn from(value: Option<ScopeRow>) -> Self {
+        match value {
+            Some(row) => Self::Row(row),
+            None => Self::NotScope,
+        }
+    }
+}
+
+impl From<ScopeRowMatch> for Option<ScopeRow> {
+    fn from(value: ScopeRowMatch) -> Self {
+        match value {
+            ScopeRowMatch::Row(row) => Some(row),
+            ScopeRowMatch::NotScope => None,
+        }
+    }
+}
+
+/// Outcome of building a `reference` row for one node.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ReferenceRowMatch {
+    /// The node produces this reference row.
+    Row(ReferenceRow),
+    /// The node does not produce a reference row.
+    NotReference,
+}
+
+impl From<Option<ReferenceRow>> for ReferenceRowMatch {
+    fn from(value: Option<ReferenceRow>) -> Self {
+        match value {
+            Some(row) => Self::Row(row),
+            None => Self::NotReference,
+        }
+    }
+}
+
+impl From<ReferenceRowMatch> for Option<ReferenceRow> {
+    fn from(value: ReferenceRowMatch) -> Self {
+        match value {
+            ReferenceRowMatch::Row(row) => Some(row),
+            ReferenceRowMatch::NotReference => None,
+        }
+    }
+}
+
+/// Outcome of building a `resolves` row for one node.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ResolvesRowMatch {
+    /// The read name resolves to a file definition and produces this row.
+    Row(ResolvesRow),
+    /// The node does not produce a resolves row.
+    Unresolved,
+}
+
+impl From<Option<ResolvesRow>> for ResolvesRowMatch {
+    fn from(value: Option<ResolvesRow>) -> Self {
+        match value {
+            Some(row) => Self::Row(row),
+            None => Self::Unresolved,
+        }
+    }
+}
+
+impl From<ResolvesRowMatch> for Option<ResolvesRow> {
+    fn from(value: ResolvesRowMatch) -> Self {
+        match value {
+            ResolvesRowMatch::Row(row) => Some(row),
+            ResolvesRowMatch::Unresolved => None,
+        }
+    }
+}
+
+/// Outcome of building a `qualified_name` row for one node.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum QualifiedNameRowMatch {
+    /// The read name or attribute produces this qualified-name row.
+    Row(QualifiedNameRow),
+    /// The node is not a read name or attribute expression.
+    NotReadable,
+}
+
+impl From<Option<QualifiedNameRow>> for QualifiedNameRowMatch {
+    fn from(value: Option<QualifiedNameRow>) -> Self {
+        match value {
+            Some(row) => Self::Row(row),
+            None => Self::NotReadable,
+        }
+    }
+}
+
+impl From<QualifiedNameRowMatch> for Option<QualifiedNameRow> {
+    fn from(value: QualifiedNameRowMatch) -> Self {
+        match value {
+            QualifiedNameRowMatch::Row(row) => Some(row),
+            QualifiedNameRowMatch::NotReadable => None,
+        }
+    }
 }

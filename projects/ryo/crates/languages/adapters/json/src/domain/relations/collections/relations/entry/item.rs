@@ -7,6 +7,7 @@ use crate::domain::file_view::types::{JsonFile, ModelledFile};
 use crate::domain::syntax::types::{Keyness, Kind};
 use crate::domain::tokens::types::Token;
 use crate::domain::walked_values::interface::WalkedValuesServicePort;
+use crate::domain::walked_values::types::{ElementValueKind, MemberValue};
 use ryo_language::Entry;
 use ryo_language::RelationsItem;
 use ryo_language::Symbol;
@@ -43,10 +44,10 @@ ryo_language::fills! {
                 continue;
             }
             let member = owner.view.parent(&syntax, at);
-            let Some(value) = owner.values.value_of(&syntax, member) else {
+            let MemberValue::Present(value) = owner.values.value_of(&syntax, member) else {
                 continue;
             };
-            let Some(kind) = owner.values.value_kind(&syntax, value) else {
+            let ElementValueKind::Value(kind) = owner.values.value_kind(&syntax, value) else {
                 continue;
             };
             let object = owner.view.parent(&syntax, member);

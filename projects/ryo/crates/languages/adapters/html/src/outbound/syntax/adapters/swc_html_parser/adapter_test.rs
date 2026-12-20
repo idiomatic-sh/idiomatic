@@ -2,7 +2,7 @@
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::bases::interface::BasesServicePort;
-use crate::domain::bases::types::{Base, LinkTarget, Targeting, Whose};
+use crate::domain::bases::types::{Base, BaseHref, LinkTarget, Targeting, Whose};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::TARGET_PROPERTY;
 use crate::domain::syntax::types as syntax_types;
@@ -358,8 +358,12 @@ fn parser_uses_the_selected_source_reader() {
 struct Outside(Option<&'static str>);
 
 impl BasesServicePort for Outside {
-    fn based<'a>(&self, file: SourcePath<'a>, href: Option<WrittenTarget<'_>>) -> Targeting<'a> {
-        assert_eq!(href.map(|value| <&str>::from(value.0)), self.0);
+    fn based<'a>(&self, file: SourcePath<'a>, href: BaseHref<'_>) -> Targeting<'a> {
+        let actual = match href {
+            BaseHref::Declared(value) => Some(<&str>::from(value.0)),
+            BaseHref::Absent => None,
+        };
+        assert_eq!(actual, self.0);
         Targeting {
             file,
             base: Base::Outside,

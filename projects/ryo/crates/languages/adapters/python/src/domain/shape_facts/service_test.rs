@@ -82,15 +82,16 @@ fn subject(service: &impl ShapeFactsServicePort, input: Input) -> Result<Value, 
         );
         for numbered in crate::fixtures::contracts::nodes().typed_nodes(file) {
             if let AnyNodeRef::StmtExpr(statement) = numbered.node {
-                let class = crate::fixtures::contracts::nodes()
-                    .id_of(&*statement.value)
-                    .and_then(|id| {
-                        index
-                            .classes
-                            .get(usize::try_from(u32::from(id)).unwrap_or(usize::MAX))
-                            .copied()
-                            .flatten()
-                    });
+                let class = Option::<ryo_language::Position>::from(
+                    crate::fixtures::contracts::nodes().id_of(&*statement.value),
+                )
+                .and_then(|id| {
+                    index
+                        .classes
+                        .get(usize::try_from(u32::from(id)).unwrap_or(usize::MAX))
+                        .copied()
+                        .flatten()
+                });
                 shown.push(class.map_or_else(
                     || "-".to_owned(),
                     |found| {

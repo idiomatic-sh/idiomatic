@@ -36,7 +36,11 @@ ryo_language::fills! {
             let tree = file.tree;
             for wanted in [Kind::Extra(Extra::ModFile), Kind::Extra(Extra::ModLineBlock)] {
                 for &at in &tree.table[kind_bits(wanted)] {
-                    let Some(mapping) = owner.lines.mapping_of(&tree, at) else { continue };
+                    let crate::domain::module_lines::types::FoundModuleMapping::Present(mapping) =
+                        owner.lines.mapping_of(&tree, at)
+                    else {
+                        continue;
+                    };
                     rows.write(Row {
                         id: owner.reader.node(&tree, at),
                         kind: mapping.kind,

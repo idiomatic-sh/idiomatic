@@ -1,5 +1,6 @@
 //! Unit tests for the `resolutions` domain service.
 use super::interface::ResolutionsServicePort;
+use super::types::{LexicalBinding, PlainTypeName};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::file_view::types::FileParts;
@@ -85,8 +86,8 @@ fn subject(resolutions: &impl ResolutionsServicePort, scenario: Input) -> Value 
                         == Kind::Node(Node::PathType)
                 })
                 .and_then(|at| {
-                    let sym = resolutions.plain_type_name(&tree, at)?;
-                    let def = resolutions.binding_of(&tree, at, sym)?;
+                    let sym = Option::from(resolutions.plain_type_name(&tree, at))?;
+                    let def = Option::from(resolutions.binding_of(&tree, at, sym))?;
                     Some(
                         crate::fixtures::contracts::navigation(QuietKit).kind(&tree, def)
                             == Kind::Node(Node::Struct),
@@ -126,11 +127,17 @@ fn check(service: &impl ResolutionsServicePort) {
         NameText::from("S"),
     );
     let at = Position::from(16);
-    assert_eq!(service.plain_type_name(&tree, at), Some(symbol));
-    assert_eq!(service.plain_type_name(&tree, Position::from(22)), None);
+    assert_eq!(
+        service.plain_type_name(&tree, at),
+        PlainTypeName::Plain(symbol)
+    );
+    assert_eq!(
+        service.plain_type_name(&tree, Position::from(22)),
+        PlainTypeName::Absent
+    );
     assert_eq!(
         service.binding_of(&tree, at, symbol),
-        Some(Position::from(1))
+        LexicalBinding::Bound(Position::from(1))
     );
     assert_eq!(service.holder(&tree, at), NodeId::from(8));
     let mut words =

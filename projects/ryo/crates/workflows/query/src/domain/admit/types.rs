@@ -1,12 +1,14 @@
 //! Plain data types for request admission, host relations, parameters, and observation bindings.
 use super::constants::{FLAG_LOWERED_TEXT, FLAG_RAISED_TEXT};
 use core::fmt::{Display, Formatter, Result as FmtResult};
+use core::ops::{Deref, DerefMut};
 use instrumentation::PointName;
 use ryo_language::author::types::FilePath;
 use ryo_language::connection::concepts::language_port::types::LanguageNumber;
 use ryo_operators::operands::types::ParameterName;
 use ryo_operators::prepare::types::RuleOrdinal;
 use ryo_plan::lower::schema::RuleId;
+use ryo_plan::lower::types::ContextObservation;
 use ryo_relations::description::types::{
     HostKind, HostRelationName, HostedColumn, HostedRelation, LanguageName,
 };
@@ -14,6 +16,205 @@ use ryo_ryoql::query_tokens::types::ObservationName;
 use ryo_ryoql::ryo_ql_syntax::schema::RyoQlQuery;
 use ryo_table::table::types::ColumnName;
 use std::collections::BTreeMap;
+
+/// Validated host relation declarations returned in input order by
+/// [`super::interface::AdmitServicePort::validate_host_relations`].
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ValidatedHostRelations(pub Vec<HostedRelation>);
+
+impl Deref for ValidatedHostRelations {
+    type Target = Vec<HostedRelation>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl DerefMut for ValidatedHostRelations {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl From<Vec<HostedRelation>> for ValidatedHostRelations {
+    fn from(value: Vec<HostedRelation>) -> Self {
+        Self(value)
+    }
+}
+
+impl From<ValidatedHostRelations> for Vec<HostedRelation> {
+    fn from(value: ValidatedHostRelations) -> Self {
+        value.0
+    }
+}
+
+impl IntoIterator for ValidatedHostRelations {
+    type Item = HostedRelation;
+    type IntoIter = std::vec::IntoIter<HostedRelation>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a ValidatedHostRelations {
+    type Item = &'a HostedRelation;
+    type IntoIter = core::slice::Iter<'a, HostedRelation>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
+/// Compatible load groups returned in first-occurrence order by
+/// [`super::interface::AdmitServicePort::partition_compatible_groups`].
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct CompatibleGroups(pub Vec<CompatibleGroup>);
+
+impl Deref for CompatibleGroups {
+    type Target = Vec<CompatibleGroup>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl DerefMut for CompatibleGroups {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl From<Vec<CompatibleGroup>> for CompatibleGroups {
+    fn from(value: Vec<CompatibleGroup>) -> Self {
+        Self(value)
+    }
+}
+
+impl From<CompatibleGroups> for Vec<CompatibleGroup> {
+    fn from(value: CompatibleGroups) -> Self {
+        value.0
+    }
+}
+
+impl IntoIterator for CompatibleGroups {
+    type Item = CompatibleGroup;
+    type IntoIter = std::vec::IntoIter<CompatibleGroup>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a CompatibleGroups {
+    type Item = &'a CompatibleGroup;
+    type IntoIter = core::slice::Iter<'a, CompatibleGroup>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
+/// Resolved observation bindings for one consumer rule.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct RuleObservations(pub Vec<ContextObservation>);
+
+impl Deref for RuleObservations {
+    type Target = Vec<ContextObservation>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl DerefMut for RuleObservations {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl From<Vec<ContextObservation>> for RuleObservations {
+    fn from(value: Vec<ContextObservation>) -> Self {
+        Self(value)
+    }
+}
+
+impl From<RuleObservations> for Vec<ContextObservation> {
+    fn from(value: RuleObservations) -> Self {
+        value.0
+    }
+}
+
+impl IntoIterator for RuleObservations {
+    type Item = ContextObservation;
+    type IntoIter = std::vec::IntoIter<ContextObservation>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a RuleObservations {
+    type Item = &'a ContextObservation;
+    type IntoIter = core::slice::Iter<'a, ContextObservation>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
+/// Resolved observation bindings per rule returned by
+/// [`super::interface::AdmitServicePort::resolve_observations`].
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ResolvedObservations(pub Vec<RuleObservations>);
+
+impl Deref for ResolvedObservations {
+    type Target = Vec<RuleObservations>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl DerefMut for ResolvedObservations {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl From<Vec<RuleObservations>> for ResolvedObservations {
+    fn from(value: Vec<RuleObservations>) -> Self {
+        Self(value)
+    }
+}
+
+impl From<ResolvedObservations> for Vec<RuleObservations> {
+    fn from(value: ResolvedObservations) -> Self {
+        value.0
+    }
+}
+
+impl IntoIterator for ResolvedObservations {
+    type Item = RuleObservations;
+    type IntoIter = std::vec::IntoIter<RuleObservations>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a ResolvedObservations {
+    type Item = &'a RuleObservations;
+    type IntoIter = core::slice::Iter<'a, RuleObservations>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
 
 /// Owned text cell inside a caller-supplied host relation.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]

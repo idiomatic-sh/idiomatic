@@ -3,12 +3,10 @@
 use super::interface::RootsServicePort;
 use super::types::AdmittedBinding;
 use crate::screen::concepts::compile::types::{
-    DomainId, NeedId, RootCertificate, ScreenDomain, ScreenNeed, WitnessProgram,
+    DomainId, NeedId, ScreenDomain, ScreenNeed, WitnessProgram,
 };
 use crate::screen::types::{ScreenCount, ScreenPoint};
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
-use rustc_hash::FxHashSet;
-use ryo_plan::lower::types::BindingNumber;
 
 /// Memoized traversal state for pattern-word interning analysis across domains and needs.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -159,7 +157,7 @@ impl<I: Instruments> RootsServicePort for RootsService<I> {
         &self,
         program: &WitnessProgram,
         bindings: &[AdmittedBinding],
-    ) -> FxHashSet<BindingNumber> {
+    ) -> super::types::WordInternBindings {
         let has_pattern_need = program.domains.iter().any(|domain| {
             matches!(domain, ScreenDomain::TextMatching { .. })
                 || matches!(domain, ScreenDomain::Text(spelling) if spelling.0.is_empty())
@@ -168,11 +166,11 @@ impl<I: Instruments> RootsServicePort for RootsService<I> {
             .iter()
             .any(|need| matches!(need, ScreenNeed::SyntaxMatches { .. }));
         if !has_pattern_need {
-            return FxHashSet::default();
+            return super::types::WordInternBindings::default();
         }
         let mut domain_memo = vec![InternNeedState::Unvisited; program.domains.len()];
         let mut need_memo = vec![InternNeedState::Unvisited; program.needs.len()];
-        let mut out = FxHashSet::default();
+        let mut out = super::types::WordInternBindings::default();
         for admitted in bindings {
             let binding = admitted.binding;
             let Some(plan) = program.by_binding.get(&binding) else {
@@ -217,7 +215,10 @@ impl<I: Instruments> RootsServicePort for RootsService<I> {
         }
         out
     }
-    fn finalize(&self, certificates: &mut Vec<RootCertificate>) {
+    fn finalize(
+        &self,
+        certificates: &mut crate::screen::concepts::compile::types::RootCertificates,
+    ) {
         let start = self.instruments.enter(ScreenPoint::PrepareProof.into());
         certificates.sort_unstable_by_key(|cert| cert.root);
         certificates.dedup_by_key(|cert| cert.root);

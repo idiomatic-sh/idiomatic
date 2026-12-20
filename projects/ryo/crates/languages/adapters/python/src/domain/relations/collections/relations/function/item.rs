@@ -52,8 +52,8 @@ ryo_language::fills! {
             }
         }
         key(ryo_language::Column::Function(ryo_language::FunctionColumn::Id)) |file, words, key, rows, owner| {
-            let found = owner.nodes.keyed_node(&file.syntax, key)
-                .and_then(|id| owner.nodes.node_at(&file.syntax, id).map(|node| Numbered { id, node }));
+            let found = Option::from(owner.nodes.keyed_node(&file.syntax, key))
+                .and_then(|id| Option::from(owner.nodes.node_at(&file.syntax, id)).map(|node| Numbered { id, node }));
             if let Some(Numbered {
                 id,
                 node: AnyNodeRef::StmtFunctionDef(function),

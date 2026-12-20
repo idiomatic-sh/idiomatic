@@ -5,9 +5,10 @@ use super::types::MemoAdmission;
 use super::types::MemoCandidate;
 use super::types::MemoMiss;
 use super::types::NodeReuseCandidate;
+use super::types::ReusableNodes;
 use super::types::{CarriedMemoTable, HostedMemoTable, NodeReuseMemo, ProjectMemoTable, ReuseDeps};
+use crate::cross_file::concepts::framing::types::CarriedNodeSet;
 use crate::cross_file::concepts::last_reader::types::WorkScope;
-use rustc_hash::FxHashSet;
 use ryo_operators::prepare::types::PreparedProgram;
 use ryo_operators::prepare::types::RuleOrdinal;
 use ryo_operators::steps::types::PlanNodeId;
@@ -36,8 +37,8 @@ pub trait RepeatsServicePort: Send + Sync {
         rule: RuleOrdinal,
         plan: &PreparedProgram,
         root: PlanNodeId,
-        carried_nodes: &FxHashSet<PlanNodeId>,
-    ) -> Vec<NodeReuseCandidate>;
+        carried_nodes: &CarriedNodeSet,
+    ) -> ReusableNodes;
 }
 
 /// Memo access borrows the actual worker frame for this group.

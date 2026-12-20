@@ -1,6 +1,6 @@
 //! Resolve file imports against linked packages.
-use super::types::{ImportOutcome, Linked};
-use crate::domain::fact_notes::types::{Note, Specifier};
+use super::types::{FileNote, ImportOutcome, Linked};
+use crate::domain::fact_notes::types::Specifier;
 use crate::domain::packages::types::{PackageSet, RepositoryPath};
 use ryo_language::author::types::FilePath;
 /// Resolve a single module specifier or all imports in a project.
@@ -14,5 +14,5 @@ pub(crate) trait LinksServicePort {
         specifier: &Specifier,
     ) -> ImportOutcome;
     /// Links all per-file `notes` against `files` and `packages`.
-    fn linked(&self, files: &[FilePath], notes: &[Option<Note>], packages: PackageSet) -> Linked;
+    fn linked(&self, files: &[FilePath], notes: &[FileNote], packages: PackageSet) -> Linked;
 }

@@ -15,7 +15,7 @@ pub(crate) fn concreted(text: GoText<'_>) -> Option<Concrete<'_>> {
     let grammar = crate::domain::grammar::factory::new(QuietKit);
     Some(grammar.assemble(
         text,
-        &mut Vec::new(),
+        &mut crate::domain::grammar::types::RawNodes::default(),
         writer::records(&tree, &mut Vec::new(), &mut Vec::new()),
     ))
 }

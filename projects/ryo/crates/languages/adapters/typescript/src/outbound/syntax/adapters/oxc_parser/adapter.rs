@@ -390,14 +390,14 @@ impl<
         tree: &FileColumns,
         buffers: &mut Self::Projection,
         out: &mut FlowFacts,
-        semantics_out: Option<&mut SemanticFacts>,
+        semantics_out: crate::outbound::syntax::types::FlowSemanticsOutput<'_>,
     ) {
         let mark = self.instruments.enter(PointName::from(concat!(
             module_path!(),
             stringify!(::),
             stringify!(SyntaxOxcParserAdapter.read_flow)
         )));
-        self.collect_flow(input, tree, buffers, out, semantics_out);
+        self.collect_flow(input, tree, buffers, out, Option::from(semantics_out));
         self.instruments.leave(mark, &[]);
     }
 
@@ -406,11 +406,16 @@ impl<
         text: ByteSlice<'_>,
         tree: &FileColumns,
         decoded: &TokenSpellings,
-        semantics: Option<&SemanticFacts>,
+        semantics: crate::outbound::syntax::types::PatternSemantics<'_>,
         out: &mut PatternFacts,
     ) {
-        <Self as ParserSession>::Pass::from((&self.instruments, &self.source))
-            .pattern_facts(text, tree, decoded, semantics, out);
+        <Self as ParserSession>::Pass::from((&self.instruments, &self.source)).pattern_facts(
+            text,
+            tree,
+            decoded,
+            Option::from(semantics),
+            out,
+        );
     }
 
     fn source_words(&self) -> SourceWords {

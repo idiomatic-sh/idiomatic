@@ -1,5 +1,5 @@
 //! The `model_resolution` concept's interface.
-use super::types::{OriginProof, ResolutionModel};
+use super::types::{OriginProof, ResolutionModel, ResolvedBinding};
 use crate::domain::model_definitions::types::DefinitionModel;
 use crate::domain::model_lexical::interface::ModelLexicalServicePort;
 use crate::domain::model_lexical::types::{LexicalModel, TypedTree};
@@ -14,7 +14,7 @@ pub(crate) trait ModelResolutionServicePort: ResolveNameServicePort {
 
     /// The definition the name expression `at` resolves to, when it is read and resolves to one.
     #[must_use = "returns a value that should be used by the caller"]
-    fn resolved_at(&self, model: &ResolutionModel, at: Position) -> Option<Position>;
+    fn resolved_at(&self, model: &ResolutionModel, at: Position) -> ResolvedBinding;
 
     /// Whether the origin of the name `name` read at `at`, resolved to `binding`, is proven: a wildcard import or a deletion between
     /// the definition and the read leaves it unproven.
@@ -26,7 +26,7 @@ pub(crate) trait ModelResolutionServicePort: ResolveNameServicePort {
         names: &NameTable,
         at: Position,
         name: NameCode,
-        binding: Option<Position>,
+        binding: ResolvedBinding,
     ) -> OriginProof;
 }
 
@@ -53,5 +53,5 @@ pub(crate) trait ResolveNameServicePort {
         tree: TypedTree<'_, '_>,
         at: Position,
         name: NameCode,
-    ) -> Option<Position>;
+    ) -> ResolvedBinding;
 }

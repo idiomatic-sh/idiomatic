@@ -116,34 +116,37 @@ where
         tree: &TypeScriptFile<'_>,
         symbols: &mut WordSink<'_>,
         at: Position,
-    ) -> Option<Symbol> {
+    ) -> super::types::ImportSource {
         if self.syntax.kind(tree, at) == Kind::Node(Node::CallExpression) {
             let mut parts = self.names.nodes(tree, at);
-            let callee = parts.next()?;
+            let Some(callee) = parts.next() else {
+                return super::types::ImportSource::Absent;
+            };
             if self.syntax.kind(tree, callee) != Kind::Node(Node::Identifier)
                 || self.names.text(tree, callee).0 != REQUIRE
             {
-                return None;
+                return super::types::ImportSource::Absent;
             }
-            return Some(
+            return super::types::ImportSource::Present(
                 parts
                     .next()
-                    .and_then(|source| self.names.string(tree, symbols, source))
+                    .and_then(|source| Option::from(self.names.string(tree, symbols, source)))
                     .unwrap_or_else(|| self.names.unknown()),
             );
         }
         if self.syntax.kind(tree, at) == Kind::Node(Node::ImportExpression) {
-            return Some(
+            return super::types::ImportSource::Present(
                 self.names
                     .nodes(tree, at)
                     .next()
-                    .and_then(|source| self.names.string(tree, symbols, source))
+                    .and_then(|source| Option::from(self.names.string(tree, symbols, source)))
                     .unwrap_or_else(|| self.names.unknown()),
             );
         }
         self.names
             .nodes(tree, at)
-            .find_map(|child| self.names.string(tree, symbols, child))
+            .find_map(|child| Option::from(self.names.string(tree, symbols, child)))
+            .into()
     }
 }
 
@@ -176,7 +179,9 @@ where
                     Kind::Node(Node::CallExpression),
                 ],
             ) {
-                let Some(target) = reader.import_source(file, &mut words, at) else {
+                let super::types::ImportSource::Present(target) =
+                    reader.import_source(file, &mut words, at)
+                else {
                     continue;
                 };
                 for binding in reader.imports(file, at) {

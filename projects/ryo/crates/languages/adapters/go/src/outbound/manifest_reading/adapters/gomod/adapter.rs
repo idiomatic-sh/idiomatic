@@ -73,11 +73,13 @@ impl<I, L: LiteralTextServicePort> ManifestReadingGomodAdapter<I, L> {
                     })?;
                 let end = first.len_utf8() + close + first.len_utf8();
                 let quoted = rest.get(..end).unwrap_or_default();
-                let decoded = self.literals.unquoted(Written(quoted)).ok_or(
-                    ManifestReadingError::Unquoted {
+                let crate::domain::literals::types::UnquotedLiteral::Valid(decoded) =
+                    self.literals.unquoted(Written(quoted))
+                else {
+                    return Err(ManifestReadingError::Unquoted {
                         line: ManifestLine(number.0),
-                    },
-                )?;
+                    });
+                };
                 words.push(Word(decoded.0.into_owned()));
                 rest = rest.get(end..).unwrap_or_default().trim_start();
                 continue;

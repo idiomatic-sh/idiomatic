@@ -1,5 +1,6 @@
 //! Bind a module parser to the tree being written.
 
+use super::types::DecodedToken;
 use crate::domain::syntax::types::Kind;
 use ryo_language::Instruments;
 use ryo_language::NameText;
@@ -10,7 +11,7 @@ pub(crate) trait TreeOutputServicePort {
     /// Opens a node of `kind` at `start`.
     fn enter(&mut self, kind: Kind, start: Offset);
     /// Writes a token of `kind` from `start` to `end`, with the text its library decoded from it when it has one.
-    fn emit_token(&mut self, kind: Kind, start: Offset, end: Offset, decoded: Option<NameText<'_>>);
+    fn emit_token(&mut self, kind: Kind, start: Offset, end: Offset, decoded: DecodedToken<'_>);
     /// Closes the innermost node at `end`.
     fn leave(&mut self, end: Offset);
     /// Records what is said of the file at a place.

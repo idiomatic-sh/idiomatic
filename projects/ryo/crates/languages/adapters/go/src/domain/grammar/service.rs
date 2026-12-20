@@ -2,7 +2,8 @@
 
 use super::interface::{GrammarAssemblyServicePort, GrammarServicePort, GrammarSpanServicePort};
 use super::types::{
-    ByteIndex, Concrete, GoText, GrammarForm, Index, Naming, NodeLink, NodePresence, Raw, Role,
+    ByteIndex, Concrete, GoText, GrammarForm, GrammarNode, Index, LabelEnd, Naming, NodeLink,
+    NodePresence, ParentForm, Raw, RawNodes, Role,
 };
 use crate::domain::tokens::types::Token;
 use ryo_language::Count;
@@ -60,10 +61,11 @@ impl<I: Instruments> GrammarServicePort for GrammarService<I> {
         self.raw(tree, at).end
     }
 
-    fn parent_form(&self, tree: &Concrete<'_>, at: Index) -> Option<GrammarForm> {
+    fn parent_form(&self, tree: &Concrete<'_>, at: Index) -> ParentForm {
         self.raw(tree, at)
             .parent
             .map(|each| self.form(tree, index_of(each)))
+            .into()
     }
 
     fn children<'a>(
@@ -119,20 +121,23 @@ impl<I: Instruments> GrammarServicePort for GrammarService<I> {
         })
     }
 
-    fn field(&self, tree: &Concrete<'_>, at: Index, role: Role) -> Option<Index> {
+    fn field(&self, tree: &Concrete<'_>, at: Index, role: Role) -> GrammarNode {
         self.children(tree, at)
             .find(|each| self.raw(tree, *each).role == Some(role))
+            .into()
     }
 
-    fn spelled(&self, tree: &Concrete<'_>, at: Index, token: Token) -> Option<Index> {
-        self.children(tree, at).find(|each| {
-            let node = self.raw(tree, *each);
-            node.naming == Naming::Anonymous && node.form == GrammarForm::Spelled(token)
-        })
+    fn spelled(&self, tree: &Concrete<'_>, at: Index, token: Token) -> GrammarNode {
+        self.children(tree, at)
+            .find(|each| {
+                let node = self.raw(tree, *each);
+                node.naming == Naming::Anonymous && node.form == GrammarForm::Spelled(token)
+            })
+            .into()
     }
 
-    fn first(&self, tree: &Concrete<'_>, at: Index) -> Option<Index> {
-        self.raw(tree, at).first.map(index_of)
+    fn first(&self, tree: &Concrete<'_>, at: Index) -> GrammarNode {
+        self.raw(tree, at).first.map(index_of).into()
     }
 
     fn next_token(&self, tree: &Concrete<'_>, at: Index) -> ByteIndex {
@@ -149,9 +154,10 @@ impl<I: Instruments> GrammarServicePort for GrammarService<I> {
         }
     }
 
-    fn empty_label(&self, tree: &Concrete<'_>, at: Index) -> Option<ByteIndex> {
+    fn empty_label(&self, tree: &Concrete<'_>, at: Index) -> LabelEnd {
         (self.form(tree, at) == GrammarForm::Labeled && self.named(tree, at).count() == 1)
             .then(|| self.next_token(tree, at))
+            .into()
     }
 
     fn written<'a>(&self, tree: &Concrete<'a>, at: Index) -> GoText<'a> {
@@ -170,7 +176,7 @@ impl<I: Instruments> GrammarAssemblyServicePort for GrammarService<I> {
     fn assemble<'t>(
         &self,
         text: GoText<'t>,
-        nodes: &mut Vec<Raw>,
+        nodes: &mut RawNodes,
         records: impl Iterator<Item = Raw>,
     ) -> Concrete<'t> {
         // Preserve the published replay point for this file-wide pass.
@@ -210,7 +216,7 @@ impl<I: Instruments> GrammarSpanServicePort for GrammarService<I> {
     }
 
     fn ending(&self, tree: &Concrete<'_>, at: Index) -> ByteIndex {
-        if let Some(label) = self.empty_label(tree, at) {
+        if let LabelEnd::Present(label) = self.empty_label(tree, at) {
             return label;
         }
         let listing = self.form(tree, at) == GrammarForm::StatementList;

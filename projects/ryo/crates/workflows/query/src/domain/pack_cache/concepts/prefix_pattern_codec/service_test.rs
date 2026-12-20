@@ -22,7 +22,9 @@ fn check(codec: &impl PrefixPatternCodecServicePort, wire: &impl PackWireService
     let mut unread = WireBytes(&encoded.0);
     assert_eq!(
         codec.dec_words(&mut unread),
-        Ok(vec![SnapshotWord(58), SnapshotWord(129)])
+        Ok(crate::domain::pack_cache::types::DecodedSnapshotWords(
+            vec![SnapshotWord(58), SnapshotWord(129)]
+        ))
     );
     assert_eq!(
         codec.dec_cond(&mut unread),

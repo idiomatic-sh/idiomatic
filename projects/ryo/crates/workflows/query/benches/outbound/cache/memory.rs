@@ -92,13 +92,15 @@ impl ReplayCase<RecordingKit> for MemoryCacheReplay {
             })
             .collect();
         let first_reports: Vec<QueryReport> = uc
-            .query_batch(requests.clone())
+            .query_batch(
+                ryo_query::inbound::use_cases::query::types::BatchQueryRequests(requests.clone()),
+            )
             .into_iter()
             .collect::<Result<Vec<_>, _>>()
             .map_err(|err| ReplayError::new(err.to_string()))?;
         let after_first = scans.load(Ordering::SeqCst);
         let second_reports: Vec<QueryReport> = uc
-            .query_batch(requests)
+            .query_batch(ryo_query::inbound::use_cases::query::types::BatchQueryRequests(requests))
             .into_iter()
             .collect::<Result<Vec<_>, _>>()
             .map_err(|err| ReplayError::new(err.to_string()))?;

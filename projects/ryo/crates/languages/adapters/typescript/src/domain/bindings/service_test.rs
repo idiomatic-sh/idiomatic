@@ -53,7 +53,8 @@ fn subject(service: &impl BindingsServicePort, count: usize) -> &'static str {
     );
     let mut sink = syntax.word_sink(&mut dict, &mut buf);
     let sym = service.certainty(&mut sink, &candidates);
-    let word = syntax.text_of(&sink, sym).map(<&str>::from);
+    let word =
+        Option::<ryo_language::NameText<'_>>::from(syntax.text_of(&sink, sym)).map(<&str>::from);
     if word == Some("unique") {
         "unique"
     } else {
@@ -115,11 +116,11 @@ fn check(service: &impl BindingsServicePort) {
     assert_eq!(service.candidates(&input, &index, 6_u32.into()), &[class]);
     assert_eq!(
         service.declaration(&input, &index, 6_u32.into()),
-        Some(1_u32.into())
+        super::types::ResolvedDeclaration::Present(1_u32.into())
     );
     assert_eq!(
         service.context(&input, &mut sink, 6_u32.into()),
-        Some(0_u32.into())
+        super::types::ReferenceContext::Present(0_u32.into())
     );
     assert_eq!(
         service.state(&input, &mut sink, &index, 6_u32.into()),

@@ -167,7 +167,7 @@ pub trait FilePlanServicePort<S: Tables> {
     /// Borrows the measurement adapter configured for this plan reader.
     fn instruments(&self) -> &Self::Instruments;
     /// Drain demands recorded since the previous check.
-    fn take_demanded_catalog(&mut self) -> Vec<Relation>;
+    fn take_demanded_catalog(&mut self) -> super::types::DemandedRelations;
     /// Borrows the session fact cache for inspecting newly recorded partials.
     fn fact_cache(&self) -> &FileFactCache<S>;
 }
@@ -198,7 +198,7 @@ pub trait FileCacheServicePort {
         &self,
         cache: &FileFactCache<S>,
         relation: Relation,
-        out: &mut Vec<PartialRead>,
+        out: &mut crate::completeness::types::RulePartials,
     ) -> Presence
     where
         S: Tables;

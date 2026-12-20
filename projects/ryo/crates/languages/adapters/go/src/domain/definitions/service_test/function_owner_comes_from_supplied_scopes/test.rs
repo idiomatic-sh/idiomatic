@@ -51,9 +51,11 @@ fn subject(input: Input) -> Value {
     let table = reading::tree_of(source);
     let tree = reading::walked(table.as_ref(), source);
     let function = reading::position(&tree, Kind::Node(Node::FuncDecl), 0);
-    let declaration = super::super::definitions(SelfOwned)
-        .function_declaration(&tree, function)
-        .expect("named function");
+    let crate::domain::definitions::types::FoundDeclaration::Present(declaration) =
+        super::super::definitions(SelfOwned).function_declaration(&tree, function)
+    else {
+        panic!("named function");
+    };
 
     assert_ne!(declaration.owner, Position::from(0_u32));
     declaration.owner == function

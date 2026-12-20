@@ -1,8 +1,8 @@
 //! The `standard_format_spec` concept's interface.
 use super::types::{
-    FStringInput, FormatSpecText, NestedFields, StandardFormatTarget, StandardSpecOutcome,
+    ConversionChoice, FStringInput, FormatSpecText, NestedFields, StandardFormatTarget,
+    StandardSpecOutcome,
 };
-use crate::domain::format_syntax::types::FormatCharacter;
 use ryo_language::Dictionary;
 use ryo_language::FormatSpecificationRow;
 use ryo_language::Instruments;
@@ -26,11 +26,7 @@ pub(crate) trait StandardFormatSpecServicePort {
     ) -> StandardSpecOutcome;
 
     /// A conversion as a word of the file; the word of no text for none.
-    fn conversion_word(
-        &self,
-        words: &mut Dictionary,
-        conversion: Option<FormatCharacter>,
-    ) -> Symbol;
+    fn conversion_word(&self, words: &mut Dictionary, conversion: ConversionChoice) -> Symbol;
 
     /// The presentation type an invalid specification names, as a word of the file; the word of no text for any other outcome.
     fn invalid_type_word(&self, words: &mut Dictionary, outcome: StandardSpecOutcome) -> Symbol;

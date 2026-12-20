@@ -168,7 +168,7 @@ where
     ) -> Self {
         Self {
             core,
-            common_demands: FxHashMap::default(),
+            common_demands: crate::demand::types::FileDemandCache::default(),
             open_counters,
             workers,
             instruments,
@@ -393,7 +393,7 @@ struct JobHostMetadata {
     /// Deduplicated host sources referenced by the job, grouped by load ordinal.
     host_sources_by_load: BTreeMap<Count, Box<[HostSource]>>,
     /// Host fill refusals surfaced immediately for demand checks before any group opens.
-    host_refusals: BTreeMap<HostSource, FileRefusal>,
+    host_refusals: crate::demand::types::HostRefusals,
 }
 
 /// Collects deduplicated job-referenced host sources per load and eager demand-time host refusals
@@ -447,7 +447,7 @@ fn collect_job_host_metadata<P>(
     }
     JobHostMetadata {
         host_sources_by_load,
-        host_refusals,
+        host_refusals: crate::demand::types::HostRefusals(host_refusals),
     }
 }
 
@@ -1239,7 +1239,7 @@ fn finish_shared_scan<P>(
             vocabularies,
             paths: inputs.paths,
             catalog: snapshot,
-            groups: accum.groups,
+            groups: super::types::PreparedGroups(accum.groups),
             target_languages: accum.target_languages,
             cut_bindings: accum.cut_bindings,
             open_counters: OpenCounters {
@@ -1350,7 +1350,7 @@ where
                 &mut shared_by_load,
                 &mut filled_sources,
                 load_ord,
-                packed,
+                packed.0,
                 frozen_host_dict,
             );
         }
@@ -1414,7 +1414,7 @@ where
             let mut scratch_dict = owner.dictionaries.layer(&FrozenDictionary::default());
             let extra = Hosts::Shared::from((&owner.hosts, &mut *store, self.hosted))
                 .fill_shared_host_tables(&ungrouped_sources, &mut scratch_dict);
-            record_ungrouped_refusals(extra, &mut ungrouped_refusals);
+            record_ungrouped_refusals(extra.0, &mut ungrouped_refusals);
         }
 
         owner.instruments.leave(share_start, &[]);
@@ -1608,7 +1608,8 @@ where
             empty_tree,
             visit_symbols: Symbols::default(),
             file_field_words: WordSlice::default(),
-            position_words: Vec::new(),
+            position_words:
+                crate::scan::concepts::screening_pass::types::PositionWordBuffer::default(),
             last_distinct_pairs: Count::from(0_usize),
             last_literal_positions: Count::from(0_usize),
             open_counters: frozen.open_counters,

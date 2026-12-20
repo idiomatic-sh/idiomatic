@@ -609,7 +609,7 @@ where
     I: Instruments,
     F: FilesServicePort + Send + Sync + 'static,
     C: ProjectContextServicePort + Send + Sync + 'static,
-    D: ProjectServicePort<I>,
+    D: ProjectServicePort<I, Files = F, Context = C>,
     D::Project: Fn() -> ProjectDependencies<F, C>,
     D::Worker: Fn(
             I,

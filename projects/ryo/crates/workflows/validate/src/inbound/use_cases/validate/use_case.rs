@@ -62,7 +62,12 @@ impl<
             end: ByteOffset::from(<&str>::from(QueryView::from(&request.text)).len()),
         };
 
-        let named = self.language.declarations(request.named);
+        let named = self
+            .language
+            .declarations(
+                crate::domain::validation_languages::types::NamedDeclarations(request.named),
+            )
+            .0;
 
         let asked = QueryRequest {
             text: request.text,

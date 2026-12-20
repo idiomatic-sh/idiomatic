@@ -1,6 +1,6 @@
 //! CSS node categories and ownership across nested component values.
 use super::interface::NodesServicePort;
-use super::types::{Category, Node};
+use super::types::{Category, Node, StringRowCandidate};
 use ryo_language::Instruments;
 use ryo_language::PointName;
 use ryo_language::StringLiteralRow;
@@ -29,14 +29,17 @@ impl<I: Instruments> NodesServicePort for NodesService<I> {
 
     fn emit_owned_string_rows(
         &self,
-        candidates: impl Iterator<Item = Option<StringLiteralRow>>,
+        candidates: impl Iterator<Item = StringRowCandidate>,
     ) -> impl Iterator<Item = StringLiteralRow> {
         let point = PointName::from(concat!(
             module_path!(),
             stringify!(::),
             stringify!(emit_owned_string_rows)
         ));
-        let rows = candidates.flatten();
+        let rows = candidates.filter_map(|candidate| match candidate {
+            StringRowCandidate::Row(row) => Some(row),
+            StringRowCandidate::Skip => None,
+        });
         self.instruments.measure_pulls(point, rows)
     }
 }

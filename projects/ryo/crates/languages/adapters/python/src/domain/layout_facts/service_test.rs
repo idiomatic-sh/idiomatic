@@ -1,13 +1,13 @@
 //! The `layout_facts` service's cases: the links between the tokens of a source, its indentation regions and its lines.
 use super::interface::LayoutFactsServicePort;
 use super::interface::LayoutScanServicePort as _;
-use super::types::{FileLines, IndentationRegion, LinePlace, LinkIndex};
+use super::types::{FileLines, IndentationRegion, IndentationRegions, LinePlace, LinkIndex};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::node::interface::NodeServicePort as _;
 use crate::domain::token_links::interface::TokenLinksServicePort;
 use crate::domain::token_links::interface::TokenScanServicePort;
-use crate::domain::token_links::types::{LinkKind, Opener, Pairing, TokenAt, TokenLink};
+use crate::domain::token_links::types::{LinkKind, OpenerStack, Pairing, TokenAt, TokenLink};
 use crate::domain::tokens::types::Token;
 use crate::fixtures as syntax_files;
 use crate::fixtures::SyntaxFixture;
@@ -64,7 +64,7 @@ where
 {
     let mut shown: Vec<String> = Vec::new();
     syntax_files::with_file(source, &mut |file| {
-        let mut stack = Vec::new();
+        let mut stack = OpenerStack::default();
         let pairing = A::Scan::from((layout, &mut |link: TokenLink| {
             let (from, to) = (
                 <&str>::from(crate::fixtures::contracts::nodes().written(file, link.source)),
@@ -79,8 +79,8 @@ where
         if pairing == Pairing::Lost {
             shown.push("pairing lost".to_owned());
         }
-        let mut regions = Vec::new();
-        let mut open = Vec::new();
+        let mut regions = IndentationRegions::default();
+        let mut open = IndentationRegions::default();
         if layout.indent_regions(file, &mut regions, &mut open) == SyntaxCompleteness::Complete {
             shown.extend(regions.iter().map(|region| {
                 format!(
@@ -163,7 +163,7 @@ where
     S: TokenLinksServicePort,
     Out: FnMut(TokenLink),
 {
-    fn scan(&mut self, tokens: impl Iterator<Item = TokenAt>, stack: &mut Vec<Opener>) -> Pairing {
+    fn scan(&mut self, tokens: impl Iterator<Item = TokenAt>, stack: &mut OpenerStack) -> Pairing {
         self.scans.set(self.scans.get().saturating_add(1));
         S::Scan::from((self.inner, &mut *self.output)).scan(tokens, stack)
     }
@@ -196,7 +196,7 @@ where
         },
     ];
     assert_eq!(service.tokens(&file).collect::<Vec<_>>(), expected);
-    let mut stack = Vec::new();
+    let mut stack = OpenerStack::default();
     let mut links = Vec::new();
     let edge = TokenLink {
         source: first,
@@ -240,14 +240,14 @@ where
         place
     );
     assert_eq!(service.line_place(&starts, Offset::from(5)), place);
-    let mut regions = Vec::new();
-    let mut open = Vec::new();
+    let mut regions = IndentationRegions::default();
+    let mut open = IndentationRegions::default();
     assert_eq!(
         service.indent_regions(&file, &mut regions, &mut open),
         SyntaxCompleteness::Complete
     );
     assert_eq!(
-        regions,
+        regions.0,
         [IndentationRegion {
             id: Position::from(0),
             parent: Position::from(0),

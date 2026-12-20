@@ -39,8 +39,7 @@ fn subject(service: &impl ProloguesServicePort, (): ()) -> String {
     );
     let mut sink = syntax.word_sink(&mut dict, &mut buf);
     let sym = service.argument(&mut sink);
-    syntax
-        .text_of(&sink, sym)
+    Option::<ryo_language::NameText<'_>>::from(syntax.text_of(&sink, sym))
         .map_or_else(String::new, |text| <&str>::from(text).to_owned())
 }
 
@@ -80,7 +79,7 @@ where
     assert_eq!(service.argument(&mut sink), 1_u32.into());
     assert_eq!(
         service.directive(&input, &mut sink, 1_u32.into()),
-        Some(0_u32.into())
+        super::types::PrologueDirective::Present(0_u32.into())
     );
     let mut directive_out = fixture::rows([]);
     let directive_expected = fixture::rows([DirectiveRow {

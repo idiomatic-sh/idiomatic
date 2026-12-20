@@ -114,7 +114,7 @@ fn discovery_uses_the_selected_result_spans() {
     let (shapes, _) = crate::fixtures::reading::tree_shapes(QuietKit, grammar, |kit, selected| {
         super::factory::new(kit, ResultSpans(selected))
     });
-    let mut pending = Vec::new();
+    let mut pending = crate::domain::tree_shapes::types::ShapeVisitStack::default();
     for (source, start, end) in [
         ("package p\nfunc f() int {return 1}\n", 19, 22),
         ("package p\nfunc goLong() string {return \"\"}\n", 24, 30),

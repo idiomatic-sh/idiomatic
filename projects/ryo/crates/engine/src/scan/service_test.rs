@@ -87,7 +87,7 @@ use ryo_programs::bind::types::{
 };
 use ryo_programs::load::types::{LinkedLanguage, ProgramParts, Programs};
 use ryo_relations::catalog::interface::CatalogServicePort;
-use ryo_relations::catalog::types::{Expansions, OptionalCapability, Relation};
+use ryo_relations::catalog::types::{Expansions, Relation};
 use ryo_relations::cells::types::FileId;
 use ryo_relations::description::types::{KindVocabulary, LanguageName};
 use ryo_relations::terms::types::{AbsenceCause, UnknownName};
@@ -748,8 +748,10 @@ impl VisitServicePort for UnusedReader {
 }
 
 impl WalkEngine for DummyWalkEngine {
-    fn capabilities(&self) -> Vec<OptionalCapability> {
-        Vec::new()
+    fn capabilities(
+        &self,
+    ) -> ryo_language::connection::concepts::walk_engine::types::OptionalCapabilities {
+        ryo_language::connection::concepts::walk_engine::types::OptionalCapabilities::default()
     }
 
     fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> {

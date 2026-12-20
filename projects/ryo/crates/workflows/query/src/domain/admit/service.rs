@@ -109,7 +109,7 @@ where
     fn validate_host_relations(
         &self,
         relations: &[HostRelation],
-    ) -> Result<Vec<HostedRelation>, AdmitError> {
+    ) -> Result<super::types::ValidatedHostRelations, AdmitError> {
         let mut seen: BTreeSet<HostText> = BTreeSet::new();
         let mut hosted = Vec::with_capacity(relations.len());
 
@@ -152,10 +152,13 @@ where
             });
         }
 
-        Ok(hosted)
+        Ok(super::types::ValidatedHostRelations(hosted))
     }
 
-    fn partition_compatible_groups(&self, slot_hosted: &[SlotHosted]) -> Vec<CompatibleGroup> {
+    fn partition_compatible_groups(
+        &self,
+        slot_hosted: &[SlotHosted],
+    ) -> super::types::CompatibleGroups {
         self.instruments.measure(AdmitPoint::Partition.into(), || {
             let mut group_index_by_key: BTreeMap<HostSchemaKey, usize> = BTreeMap::new();
             let mut groups: Vec<CompatibleGroup> = Vec::new();
@@ -177,7 +180,7 @@ where
                 }
             }
 
-            groups
+            super::types::CompatibleGroups(groups)
         })
     }
 
@@ -215,7 +218,7 @@ where
         &self,
         rules: &[AdmittedRuleSpec],
         ordinals: &RuleOrdinalMap,
-    ) -> Result<Vec<Vec<ContextObservation>>, AdmitError> {
+    ) -> Result<super::types::ResolvedObservations, AdmitError> {
         let by_id: BTreeMap<&RuleId, &AdmittedRuleSpec> =
             rules.iter().map(|rule| (&rule.id, rule)).collect();
         let mut resolved_all = Vec::with_capacity(rules.len());
@@ -287,10 +290,10 @@ where
                 });
             }
 
-            resolved_all.push(consumer_observations);
+            resolved_all.push(super::types::RuleObservations(consumer_observations));
         }
 
-        Ok(resolved_all)
+        Ok(super::types::ResolvedObservations(resolved_all))
     }
 
     fn parameter_value_to_constant(&self, value: &ParameterValue) -> PlanConstant {

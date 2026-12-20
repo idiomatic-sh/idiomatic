@@ -43,7 +43,9 @@ ryo_language::fills! {
                 let AnyNodeRef::Parameter(parameter) = node else {
                     continue;
                 };
-                let Some(place) = owner.writer.parameter_place(&file.syntax, id) else {
+                let crate::domain::name_facts::types::ParameterPlaceMatch::Placed(place) =
+                    owner.writer.parameter_place(&file.syntax, id)
+                else {
                     continue;
                 };
                 if parameter.name.id.is_empty() {

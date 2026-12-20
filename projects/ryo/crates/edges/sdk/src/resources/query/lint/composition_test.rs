@@ -2,7 +2,7 @@
 use super::errors::LintError as QueryError;
 use super::fixtures::request;
 use super::interface::LintEntryServicePort as _;
-use super::types::{Message, QueryReport, QueryRequest};
+use super::types::{Message, QueryReport, QueryRequest, QueryRequests};
 use crate::cases::{Case, CaseName, Expect, Word};
 use instrumentation::Off;
 use ryo_engine::rule_budget::types::BudgetCheck;
@@ -10,7 +10,7 @@ use ryo_query::inbound::use_cases::query::errors::QueryError as CoreQueryError;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
 use ryo_query::inbound::use_cases::query::types::{
     BatchQueryRequest, QueryBatchReport, QueryBuildIdentity, QueryCacheKeepOutcome,
-    QueryCacheSnapshot, QueryKeptScope, QueryReport as CoreQueryReport, QueryRoundTally,
+    QueryCacheSnapshot, QueryReport as CoreQueryReport, QueryRoundTally,
     RunReport as CoreRunReport, RunRequest as CoreRunRequest, SessionReportOutput,
 };
 
@@ -39,23 +39,23 @@ impl QueryUseCase for ScriptedQuery {
 
     fn query_batch(
         &self,
-        requests: Vec<BatchQueryRequest>,
-    ) -> Vec<Result<CoreQueryReport, CoreQueryError>> {
-        assert_eq!(requests, [BatchQueryRequest::from(request())]);
-        vec![match self.0 {
+        requests: ryo_query::inbound::use_cases::query::types::BatchQueryRequests,
+    ) -> ryo_query::inbound::use_cases::query::types::BatchQueryOutcomes {
+        assert_eq!(requests.0, [BatchQueryRequest::from(request())]);
+        ryo_query::inbound::use_cases::query::types::BatchQueryOutcomes(vec![match self.0 {
             Answer::Clean => Ok(CoreQueryReport::default()),
             Answer::Refused => Err(CoreQueryError::Execution {
                 reason: String::from("replacement"),
             }),
-        }]
+        }])
     }
 
     fn query_batch_with_tally(
         &self,
-        requests: Vec<BatchQueryRequest>,
+        requests: ryo_query::inbound::use_cases::query::types::BatchQueryRequests,
     ) -> QueryBatchReport<CoreQueryError> {
         QueryBatchReport {
-            results: self.query_batch(requests),
+            results: self.query_batch(requests).0,
             round_tally: QueryRoundTally::default(),
         }
     }
@@ -76,7 +76,10 @@ impl QueryUseCase for ScriptedQuery {
         panic!("cache_read unused by lint composition test")
     }
 
-    fn cache_keep(&self, _: Vec<QueryKeptScope>) -> Result<QueryCacheKeepOutcome, CoreQueryError> {
+    fn cache_keep(
+        &self,
+        _: ryo_query::inbound::use_cases::query::types::QueryKeptScopes,
+    ) -> Result<QueryCacheKeepOutcome, CoreQueryError> {
         panic!("cache_keep unused by lint composition test")
     }
 
@@ -120,7 +123,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 fn subject(input: Input) -> Result<Value, Failure> {
     let entry = super::composition::build(input.workflow, input.instruments);
-    let reports = entry.lint(input.requests);
+    let reports = entry.lint(QueryRequests(input.requests)).0;
     if reports.len() != 1 {
         return Err(reports.len());
     }

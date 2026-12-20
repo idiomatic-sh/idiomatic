@@ -3,7 +3,7 @@ use crate::corpus::ALL_IDENTIFIERS;
 use crate::workers::Workers;
 use crate::{fake_store::Store, graph, prepare, worker};
 use instrumentation::{Instruments, Off};
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 use ryo_engine::answers::interface::{AnswersServicePort, LocationsServicePort};
 use ryo_engine::answers::types::{
     AnswerPlace, AnswerWordsIndex, CertifiedLocationContext, RowKeeping,
@@ -372,7 +372,7 @@ where
     };
     let name = ColumnNumber::from(1_u32);
     let input = InputNumber::from(0_usize);
-    let offers = FxHashMap::default();
+    let offers = compile::types::TargetOffers::default();
     if exact.find_source_column(plan, &source, &ColumnName::from("name".to_owned()))
         != Proof::Proven(SourceColumnInfo {
             column: name,
@@ -430,8 +430,8 @@ where
         exact,
         clause_ctx,
         node,
-        &mut FxHashMap::default(),
-        &mut FxHashSet::default(),
+        &mut exact::types::ClauseCollectionMemo::default(),
+        &mut exact::types::ActivePlanNodes::default(),
     );
     let dot = SegmentSeparator::DOT;
     let spelled = Option::<RawClause>::from(WordClausesServicePort::plain_spelled_clause(

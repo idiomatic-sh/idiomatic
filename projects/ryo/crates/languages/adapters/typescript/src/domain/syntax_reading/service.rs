@@ -212,29 +212,43 @@ where
         Element::from((file.table, at)).span.end
     }
 
-    fn decoded_of<'a>(&self, file: &'a TypeScriptFile<'_>, at: Position) -> Option<NameText<'a>> {
+    fn decoded_of<'a>(
+        &self,
+        file: &'a TypeScriptFile<'_>,
+        at: Position,
+    ) -> super::types::DecodedText<'a> {
         let Ok(index) = usize::try_from(u32::from(at)) else {
-            return None;
+            return super::types::DecodedText::Absent;
         };
-        let token = index.checked_sub(usize::from(FileSummary::from(file.table).nodes))?;
+        let Some(token) = index.checked_sub(usize::from(FileSummary::from(file.table).nodes))
+        else {
+            return super::types::DecodedText::Absent;
+        };
         let Ok(token_u32) = u32::try_from(token) else {
-            return None;
+            return super::types::DecodedText::Absent;
         };
         let Ok(found) = file
             .decoded
             .places
             .binary_search_by_key(&TokenOrdinal(token_u32), |place| place.token)
         else {
-            return None;
+            return super::types::DecodedText::Absent;
         };
-        let entry = *file.decoded.places.get(found)?;
+        let Some(entry) = file.decoded.places.get(found).copied() else {
+            return super::types::DecodedText::Absent;
+        };
         let Ok(from) = usize::try_from(u32::from(entry.start)) else {
-            return None;
+            return super::types::DecodedText::Absent;
         };
         let Ok(to) = usize::try_from(u32::from(entry.end)) else {
-            return None;
+            return super::types::DecodedText::Absent;
         };
-        file.decoded.texts.0.get(from..to).map(NameText::from)
+        file.decoded
+            .texts
+            .0
+            .get(from..to)
+            .map(NameText::from)
+            .into()
     }
 
     fn property_of<'a>(
@@ -242,10 +256,10 @@ where
         file: &'a TypeScriptFile<'_>,
         at: Position,
         property: PropertyId,
-    ) -> Option<NameText<'a>> {
+    ) -> super::types::ElementProperty<'a> {
         match self.lookup.property_of(file.table, at, property) {
-            PropertyText::Recorded(value) => Some(value),
-            PropertyText::Unrecorded => None,
+            PropertyText::Recorded(value) => super::types::ElementProperty::Recorded(value),
+            PropertyText::Unrecorded => super::types::ElementProperty::Unrecorded,
         }
     }
 
@@ -320,11 +334,15 @@ where
         Symbol::from(u32::from(id))
     }
 
-    fn text_of<'a>(&self, words: &'a WordSink<'_>, symbol: Symbol) -> Option<NameText<'a>> {
+    fn text_of<'a>(
+        &self,
+        words: &'a WordSink<'_>,
+        symbol: Symbol,
+    ) -> super::types::InternedText<'a> {
         let bytes = TextBytes::from(&words.words[TextId::from(u32::from(symbol))]);
         match std::str::from_utf8(<&[u8]>::from(bytes)) {
-            Ok(spelling) => Some(NameText::from(spelling)),
-            Err(_invalid_utf8) => None,
+            Ok(spelling) => super::types::InternedText::Valid(NameText::from(spelling)),
+            Err(_invalid_utf8) => super::types::InternedText::InvalidUtf8,
         }
     }
 

@@ -1,5 +1,5 @@
 //! Contract for reading a walked TypeScript file's syntax tree and interning row text cells.
-use super::types::WordSink;
+use super::types::{DecodedText, ElementProperty, InternedText, WordSink};
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::model::types::WordBuffer;
 use crate::domain::syntax::types::{Kind, Leaf};
@@ -60,7 +60,7 @@ pub(crate) trait SyntaxReadingServicePort: Clone + Send + Sync + 'static {
     fn end_of(&self, file: &TypeScriptFile<'_>, at: Position) -> Offset;
 
     /// The text the library decoded for the token at `at`.
-    fn decoded_of<'a>(&self, file: &'a TypeScriptFile<'_>, at: Position) -> Option<NameText<'a>>;
+    fn decoded_of<'a>(&self, file: &'a TypeScriptFile<'_>, at: Position) -> DecodedText<'a>;
 
     /// The scalar the parser gave the element at `at` under `property`.
     fn property_of<'a>(
@@ -68,7 +68,7 @@ pub(crate) trait SyntaxReadingServicePort: Clone + Send + Sync + 'static {
         file: &'a TypeScriptFile<'_>,
         at: Position,
         property: PropertyId,
-    ) -> Option<NameText<'a>>;
+    ) -> ElementProperty<'a>;
 
     /// The last node in preorder below `at`, or `at` itself when it has no child nodes.
     fn last(&self, file: &TypeScriptFile<'_>, at: Position) -> Position;
@@ -99,7 +99,7 @@ pub(crate) trait SyntaxReadingServicePort: Clone + Send + Sync + 'static {
     fn derived(&self, words: &mut WordSink<'_>, text: NameText<'_>) -> Symbol;
 
     /// The text of a cell `words` interned, when it has one.
-    fn text_of<'a>(&self, words: &'a WordSink<'_>, symbol: Symbol) -> Option<NameText<'a>>;
+    fn text_of<'a>(&self, words: &'a WordSink<'_>, symbol: Symbol) -> InternedText<'a>;
 
     /// Emit the file's numeric literal rows in their original order.
     type NumericLiteralRows<'a, Out:RowsServicePort<NumericLiteralRow>+'a>:From<(&'a Self,&'a mut Out)>+NumericLiteralRowsServicePort where Self:'a;

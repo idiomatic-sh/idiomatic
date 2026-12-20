@@ -20,7 +20,7 @@ use crate::scan::errors::{FileRefusal, ProjectRefusal};
 use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::{FileBytes, RequestPlace};
 use instrumentation::{CountAmount, Instruments, MeasurementCount, Off, OutcomeName, PointName};
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 use ryo_language::author::types::Bytes;
 use ryo_language::author::types::FilePath;
 use ryo_language::author::types::SourcePath;
@@ -158,7 +158,7 @@ where
         key: Box::from([ColumnNumber::from(1_u32), ColumnNumber::from(2_u32)]),
     };
 
-    let mut sources_map = FxHashMap::default();
+    let mut sources_map = crate::cross_file::concepts::framing::types::FileSourceMap::default();
     let _prev_0 = sources_map.insert(
         FileId::from(0_u32),
         FileSource::Resident(FileBytes::from(&b"ab\ncd"[..])),
@@ -309,7 +309,7 @@ where
     V: ReadinessServicePort,
 {
     let (plan, input, root) = crate::cross_file::service_test::ordered_plan();
-    let mut carried = FxHashSet::default();
+    let mut carried = crate::cross_file::concepts::framing::types::CarriedNodeSet::default();
     let missing = [IncompleteRead {
         input,
         scope: IncompleteScope::Repository,
@@ -465,7 +465,7 @@ where
     writer.row(&[CellWord::from(3_u64), span_ok]);
     let tbl = writer.finish();
 
-    let mut sources = FxHashMap::default();
+    let mut sources = crate::cross_file::concepts::framing::types::FileSourceMap::default();
     let _prev_1 = sources.insert(
         FileId::from(1_u32),
         FileSource::OnDisk(SourcePath::from("missing.py")),

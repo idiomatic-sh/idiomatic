@@ -160,15 +160,15 @@ fn partitions_compatible_groups_in_first_occurrence_order() {
     let groups = admit.partition_compatible_groups(&[
         SlotHosted {
             slot: SlotIndex::from(0_usize),
-            hosted: shape_a.clone(),
+            hosted: shape_a.0.clone(),
         },
         SlotHosted {
             slot: SlotIndex::from(1_usize),
-            hosted: shape_b,
+            hosted: shape_b.0,
         },
         SlotHosted {
             slot: SlotIndex::from(2_usize),
-            hosted: shape_a,
+            hosted: shape_a.0,
         },
     ]);
     assert_eq!(groups.len(), 2_usize, "distinct shapes form two groups");

@@ -183,12 +183,15 @@ where
         tree: &TypeScriptFile<'_>,
         index: &BindingIndex,
         at: Position,
-    ) -> Option<Position> {
-        let first = reference_fact(tree, at).and_then(|fact| fact.declaration)?;
+    ) -> super::types::ResolvedDeclaration {
+        let Some(first) = reference_fact(tree, at).and_then(|fact| fact.declaration) else {
+            return super::types::ResolvedDeclaration::Absent;
+        };
         self.candidates(tree, index, at)
             .iter()
             .find(|name| name.start == first)
             .map(|name| name.at)
+            .into()
     }
 
     fn context(
@@ -196,9 +199,11 @@ where
         tree: &TypeScriptFile<'_>,
         symbols: &mut WordSink<'_>,
         at: Position,
-    ) -> Option<Symbol> {
-        let word = reference_fact(tree, at)?.flags;
-        Some(self.syntax.derived(symbols, word))
+    ) -> super::types::ReferenceContext {
+        let Some(word) = reference_fact(tree, at).map(|fact| fact.flags) else {
+            return super::types::ReferenceContext::Absent;
+        };
+        super::types::ReferenceContext::Present(self.syntax.derived(symbols, word))
     }
 
     fn state(
@@ -215,9 +220,7 @@ where
             } else {
                 UNIQUE_DECLARATION
             }
-        } else if self
-            .syntax
-            .text_of(symbols, name)
+        } else if Option::<NameText<'_>>::from(self.syntax.text_of(symbols, name))
             .is_some_and(|name| BUILTINS.binary_search(&<&str>::from(name)).is_ok())
         {
             BUILTIN

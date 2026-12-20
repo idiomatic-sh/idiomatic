@@ -38,3 +38,30 @@ pub(crate) enum NumericState {
     /// A syntactically numeric value outside the numeric normalization range.
     StructuralInteger,
 }
+
+/// Outcome of negating an exact integer or IEEE float key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NegatedKey {
+    /// Negation succeeded within the exact key representation.
+    Negated(RealKey),
+    /// Negation overflowed the bounded exact integer range.
+    Overflow,
+}
+
+impl From<Option<RealKey>> for NegatedKey {
+    fn from(value: Option<RealKey>) -> Self {
+        match value {
+            Some(key) => Self::Negated(key),
+            None => Self::Overflow,
+        }
+    }
+}
+
+impl From<NegatedKey> for Option<RealKey> {
+    fn from(value: NegatedKey) -> Self {
+        match value {
+            NegatedKey::Negated(key) => Some(key),
+            NegatedKey::Overflow => None,
+        }
+    }
+}

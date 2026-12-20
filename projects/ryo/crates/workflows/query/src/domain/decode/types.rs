@@ -2,12 +2,111 @@
 use super::constants::DEFAULT_ROW_LIMIT;
 use crate::domain::admit::types::FlagState;
 use core::fmt::{Display, Formatter, Result as FmtResult};
+use core::ops::{Deref, DerefMut};
 use instrumentation::PointName;
 use ryo_language::author::types::FilePath;
 use ryo_plan::lower::schema::RuleId;
 use ryo_relations::cells::types::NodeId;
 use ryo_table::table::types::{ByteSpan, ColumnName, RowCount};
 use ryo_tree::locate::types::Place;
+
+/// Ordered projection column headings for a single query.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct QueryColumnHeadings(pub Vec<ColumnName>);
+
+impl Deref for QueryColumnHeadings {
+    type Target = Vec<ColumnName>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl DerefMut for QueryColumnHeadings {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl From<Vec<ColumnName>> for QueryColumnHeadings {
+    fn from(value: Vec<ColumnName>) -> Self {
+        Self(value)
+    }
+}
+
+impl From<QueryColumnHeadings> for Vec<ColumnName> {
+    fn from(value: QueryColumnHeadings) -> Self {
+        value.0
+    }
+}
+
+impl IntoIterator for QueryColumnHeadings {
+    type Item = ColumnName;
+    type IntoIter = std::vec::IntoIter<ColumnName>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a QueryColumnHeadings {
+    type Item = &'a ColumnName;
+    type IntoIter = core::slice::Iter<'a, ColumnName>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
+/// Decoded emitted rows returned by [`super::interface::DecodeTableServicePort::decode_answers`].
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct DecodedEmittedRows(pub Vec<EmittedRow>);
+
+impl Deref for DecodedEmittedRows {
+    type Target = Vec<EmittedRow>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl DerefMut for DecodedEmittedRows {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl From<Vec<EmittedRow>> for DecodedEmittedRows {
+    fn from(value: Vec<EmittedRow>) -> Self {
+        Self(value)
+    }
+}
+
+impl From<DecodedEmittedRows> for Vec<EmittedRow> {
+    fn from(value: DecodedEmittedRows) -> Self {
+        value.0
+    }
+}
+
+impl IntoIterator for DecodedEmittedRows {
+    type Item = EmittedRow;
+    type IntoIter = std::vec::IntoIter<EmittedRow>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a DecodedEmittedRows {
+    type Item = &'a EmittedRow;
+    type IntoIter = core::slice::Iter<'a, EmittedRow>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
 
 /// Decoded UTF-8 symbol or text value inside [`DecodedCell::Symbol`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]

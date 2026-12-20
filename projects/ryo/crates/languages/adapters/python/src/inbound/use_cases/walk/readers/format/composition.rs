@@ -41,7 +41,9 @@ where
             .flat_map(move |kind| nodes.semantic_nodes_of_kind(&syntax, Kind::Node(kind)));
         std::iter::from_fn(move || {
             for Numbered { id, node } in candidates.by_ref() {
-                let Some(value) = literals.string_value(node, joined) else {
+                let crate::domain::literal_facts::types::StringValueMatch::Value(value) =
+                    literals.string_value(node, joined)
+                else {
                     continue;
                 };
                 let parsed = match value {

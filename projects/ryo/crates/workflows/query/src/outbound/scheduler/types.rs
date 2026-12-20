@@ -5,6 +5,7 @@ use super::constants::{
     POINT_SCHEDULER_SPREAD,
 };
 use core::fmt::{Display, Formatter, Result as FmtResult};
+use core::ops::{Deref, DerefMut};
 use instrumentation::{CountName, OutcomeName, PointName};
 
 /// Number of workers requested by the caller (`0` asks for the runtime's default core count).
@@ -100,6 +101,70 @@ impl From<JobNumber> for u32 {
 impl Display for JobNumber {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         write!(f, "{}", self.0)
+    }
+}
+
+/// Ordered batch of jobs submitted to [`super::interface::SpreadRunServicePort::spread`].
+#[repr(transparent)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ScheduledJobs<J>(pub Vec<J>);
+
+impl<J> Default for ScheduledJobs<J> {
+    fn default() -> Self {
+        Self(Vec::new())
+    }
+}
+
+impl<J> Deref for ScheduledJobs<J> {
+    type Target = Vec<J>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl<J> DerefMut for ScheduledJobs<J> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl<J> From<Vec<J>> for ScheduledJobs<J> {
+    fn from(value: Vec<J>) -> Self {
+        Self(value)
+    }
+}
+
+impl<J> From<ScheduledJobs<J>> for Vec<J> {
+    fn from(value: ScheduledJobs<J>) -> Self {
+        value.0
+    }
+}
+
+impl<J> FromIterator<J> for ScheduledJobs<J> {
+    fn from_iter<T>(iter: T) -> Self
+    where
+        T: IntoIterator<Item = J>,
+    {
+        Self(iter.into_iter().collect())
+    }
+}
+
+impl<J> IntoIterator for ScheduledJobs<J> {
+    type Item = J;
+    type IntoIter = std::vec::IntoIter<J>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl<'a, J> IntoIterator for &'a ScheduledJobs<J> {
+    type Item = &'a J;
+    type IntoIter = core::slice::Iter<'a, J>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
     }
 }
 

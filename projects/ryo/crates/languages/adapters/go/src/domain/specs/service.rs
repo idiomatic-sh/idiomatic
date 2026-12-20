@@ -39,8 +39,8 @@ impl<I: Instruments, R: SpecLookupServicePort, N: GoNamesServicePort> SpecsServi
         symbols: &WalkWords<'_>,
         spec: Position,
     ) -> Option<Symbol> {
-        self.names
-            .name_of(tree, symbols, self.specs.name(tree, spec)?)
+        let name = Option::from(self.specs.name(tree, spec))?;
+        Option::from(self.names.name_of(tree, symbols, name))
     }
 
     /// The `type` spec of the declaration `declaration` that is named `name`.
@@ -116,8 +116,8 @@ impl<I: Instruments, R: SpecLookupServicePort, N: GoNamesServicePort> SpecsServi
             .iter()
             .filter_map(move |&at| {
                 let _span = &measurement;
-                let typed = self.specs.written_as_type(tree, at)?;
-                let name = self.names.name_of(tree, words, typed)?;
+                let typed = Option::from(self.specs.written_as_type(tree, at))?;
+                let name = Option::from(self.names.name_of(tree, words, typed))?;
                 let definition = self.binding_of(tree, words, at, name)?;
                 Some(ResolvesRow {
                     occurrence: self.names.node(tree, at),

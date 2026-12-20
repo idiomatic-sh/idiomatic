@@ -4,7 +4,7 @@ use super::interface::IndentRegionServicePort;
 use super::types::IndentRegionInputs;
 use crate::domain::indent_region::constants::INCOMPLETE;
 use crate::domain::layout_facts::interface::LayoutFactsServicePort;
-use crate::domain::layout_facts::types::IndentationRegion;
+use crate::domain::layout_facts::types::{IndentationRegion, IndentationRegions};
 use crate::domain::model_names::interface::NameBatchServicePort;
 use crate::domain::node::interface::NodeServicePort;
 use crate::domain::node::types::SyntaxFile;
@@ -172,8 +172,8 @@ impl<
     fn fill(
         &mut self,
         file: &SyntaxFile<'_>,
-        regions: &mut Vec<IndentationRegion>,
-        open: &mut Vec<IndentationRegion>,
+        regions: &mut IndentationRegions,
+        open: &mut IndentationRegions,
         words: &mut Dictionary,
     ) -> FileRows {
         let mark = self.instruments.enter(PointName::from(concat!(

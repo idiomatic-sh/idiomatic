@@ -219,9 +219,9 @@ where
         })
     }
 
-    fn pack_shards(&self, files: &[RouteFile], budget: ShardBudget) -> Vec<Shard> {
+    fn pack_shards(&self, files: &[RouteFile], budget: ShardBudget) -> super::types::PackedShards {
         if files.is_empty() {
-            return Vec::new();
+            return super::types::PackedShards::default();
         }
         let bucket_count = budget.0.max(1_usize).min(files.len());
         let mut weighted: Vec<(ShardWeight, FileIndex)> = files
@@ -253,13 +253,13 @@ where
         }
 
         shards.retain(|shard| !shard.files.is_empty());
-        shards
+        super::types::PackedShards(shards)
     }
 
     fn build_request_hosts(
         &self,
-        relations: Vec<HostRelation>,
-        path_index: BTreeMap<FilePath, FileId>,
+        relations: super::types::HostRelations,
+        path_index: super::types::FilePathIndex,
     ) -> Self::Host {
         let shapes = relations
             .iter()
@@ -275,6 +275,6 @@ where
                 Shape::from(cols)
             })
             .collect();
-        Self::Host::from((shapes, relations, path_index))
+        Self::Host::from((shapes, relations.0, path_index.0))
     }
 }

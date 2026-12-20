@@ -193,13 +193,101 @@ pub struct BindingClausePlan {
     pub has_late_reads: Presence,
 }
 
+/// Deduplicated bound shape clauses indexed by [`ClauseId`].
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BoundShapeClauses(pub Vec<BoundShapeClause>);
+
+impl core::ops::Deref for BoundShapeClauses {
+    type Target = Vec<BoundShapeClause>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl core::ops::DerefMut for BoundShapeClauses {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl AsRef<[BoundShapeClause]> for BoundShapeClauses {
+    fn as_ref(&self) -> &[BoundShapeClause] {
+        &self.0
+    }
+}
+
+/// Deduplicated bound word clauses indexed by [`ClauseId`].
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BoundWordClauses(pub Vec<BoundWordClause>);
+
+impl core::ops::Deref for BoundWordClauses {
+    type Target = Vec<BoundWordClause>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl core::ops::DerefMut for BoundWordClauses {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl AsRef<[BoundWordClause]> for BoundWordClauses {
+    fn as_ref(&self) -> &[BoundWordClause] {
+        &self.0
+    }
+}
+
+/// Deduplication map from raw shape clause to its interned [`ClauseId`].
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ShapeClauseDedup(pub FxHashMap<RawClause, ClauseId>);
+
+impl core::ops::Deref for ShapeClauseDedup {
+    type Target = FxHashMap<RawClause, ClauseId>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl core::ops::DerefMut for ShapeClauseDedup {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+/// Deduplication map from raw word clause key to its interned [`ClauseId`].
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WordClauseDedup(pub FxHashMap<WordClauseKey, ClauseId>);
+
+impl core::ops::Deref for WordClauseDedup {
+    type Target = FxHashMap<WordClauseKey, ClauseId>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl core::ops::DerefMut for WordClauseDedup {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
 /// Shared immutable table of deduplicated clauses and per-binding clause plans.
 #[derive(Clone, Debug, Default)]
 pub struct ClauseTable {
     /// Deduplicated shape clauses indexed by `ClauseId`.
-    pub shape_clauses: Vec<BoundShapeClause>,
+    pub shape_clauses: BoundShapeClauses,
     /// Deduplicated word clauses indexed by `ClauseId`.
-    pub word_clauses: Vec<BoundWordClause>,
+    pub word_clauses: BoundWordClauses,
     /// Binding-specific clause plans keyed by `BindingNumber`.
     pub by_binding: FxHashMap<BindingNumber, BindingClausePlan>,
 }

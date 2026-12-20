@@ -237,7 +237,7 @@ where
     Visit: FileVisitServicePort<E::Stores>,
 {
     #[cfg(test)]
-    fn opened_languages(&self) -> Vec<FileLanguage> {
+    fn opened_languages(&self) -> crate::scan::types::OpenedLanguages {
         self.scratch
             .core
             .as_ref()

@@ -39,6 +39,7 @@ where
         next.fetch_add(1, Ordering::Relaxed)
     }))
     .run(&items)
+    .0
 }
 
 /// Runs the contract's rows against one implementation: the fake, or an adapter.
@@ -69,5 +70,5 @@ where
             Ok(*value)
         }
     }));
-    assert_eq!(pass.run(&[9_u32, 0, 3]), [Ok(9), Err(1), Ok(3)]);
+    assert_eq!(pass.run(&[9_u32, 0, 3]).0, [Ok(9), Err(1), Ok(3)]);
 }

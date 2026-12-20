@@ -140,17 +140,19 @@ fn subject(service: &impl LinksServicePort, (file, path): Input) -> Value {
         .iter()
         .map(|each| FilePath::from((*each).to_owned()))
         .collect();
-    let notes: Vec<Option<Note>> = FILES
+    let notes: Vec<super::types::FileNote> = FILES
         .iter()
         .map(|each| {
-            (*each == file).then(|| Note {
-                imports: vec![ImportNote {
-                    path: ImportPath(path.into()),
-                    start: Offset::from(0_u32),
-                    end: Offset::from(1_u32),
-                    text: ImportSpelling(path.into()),
-                }],
-            })
+            (*each == file)
+                .then(|| Note {
+                    imports: vec![ImportNote {
+                        path: ImportPath(path.into()),
+                        start: Offset::from(0_u32),
+                        end: Offset::from(1_u32),
+                        text: ImportSpelling(path.into()),
+                    }],
+                })
+                .into()
         })
         .collect();
     let found = service.linked(&files, &notes, modules());

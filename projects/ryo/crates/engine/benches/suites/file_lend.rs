@@ -104,7 +104,10 @@ impl<T: TableFillServicePort> LanguageCatalogFill for VisitFactSink<'_, &mut T> 
 }
 
 impl<T: TableFillServicePort> NamedFillServicePort for VisitFactSink<'_, &mut [&mut T]> {
-    fn named(self, _: NamedRequest<'_, '_>) -> Vec<Result<FileRows, WalkError>> {
+    fn named(
+        self,
+        _: NamedRequest<'_, '_>,
+    ) -> ryo_language::connection::concepts::facts::types::NamedFillOutcomes {
         let status = match self.0.fills_are_complete() {
             FillCompleteness::Complete => FileRows::Complete,
             FillCompleteness::Incomplete => {
@@ -116,7 +119,7 @@ impl<T: TableFillServicePort> NamedFillServicePort for VisitFactSink<'_, &mut [&
             col.push(CellWord::from(0_u64));
             sink.column(col);
         }
-        vec![Ok(status)]
+        ryo_language::connection::concepts::facts::types::NamedFillOutcomes(vec![Ok(status)])
     }
 }
 

@@ -1,6 +1,7 @@
 //! A deterministic stand-in for the shared adapter contract.
 use super::super::errors::PatternMatchingError;
 use super::super::interface::PatternMatchingOutboundPort;
+use super::super::types::PatternMatches;
 use crate::domain::paths::types::{EntryName, Matching};
 use crate::domain::rust_targets::types::Pattern;
 use crate::domain::workspaces::types::Reason;
@@ -32,12 +33,13 @@ impl PatternMatchingOutboundPort for PatternMatchingFake {
         &self,
         pattern: &Pattern,
         names: &[&EntryName],
-    ) -> Result<Vec<Matching>, PatternMatchingError> {
+    ) -> Result<PatternMatches, PatternMatchingError> {
         validate(pattern)?;
         names
             .iter()
             .map(|name| self.matches(pattern, name))
-            .collect()
+            .collect::<Result<Vec<_>, _>>()
+            .map(PatternMatches)
     }
 }
 

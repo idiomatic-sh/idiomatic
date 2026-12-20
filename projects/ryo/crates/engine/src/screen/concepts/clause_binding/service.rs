@@ -52,8 +52,8 @@ impl<D: Intern, I: Instruments> ClauseBindingServicePort for ClauseBindingServic
         raw: &RawClause,
         kinds_vocab: &[NameText<'static>],
         fields_vocab: &[NameText<'static>],
-        out: &mut Vec<BoundShapeClause>,
-        dedup: &mut FxHashMap<RawClause, ClauseId>,
+        out: &mut crate::screen::concepts::clauses::types::BoundShapeClauses,
+        dedup: &mut crate::screen::concepts::clauses::types::ShapeClauseDedup,
     ) -> ClauseId {
         if let Some(&existing) = dedup.get(raw) {
             return existing;
@@ -117,8 +117,8 @@ impl<D: Intern, I: Instruments> ClauseBindingServicePort for ClauseBindingServic
         raw: &RawClause,
         origin: WordClauseOrigin,
         words: &mut Dictionary,
-        out: &mut Vec<BoundWordClause>,
-        dedup: &mut FxHashMap<WordClauseKey, ClauseId>,
+        out: &mut crate::screen::concepts::clauses::types::BoundWordClauses,
+        dedup: &mut crate::screen::concepts::clauses::types::WordClauseDedup,
     ) -> ClauseId {
         let key = WordClauseKey {
             raw: raw.clone(),
@@ -154,7 +154,10 @@ impl<D: Intern, I: Instruments> ClauseBindingServicePort for ClauseBindingServic
     ) -> PreparedClauses {
         let start = self.instruments.enter(ScreenPoint::PrepareBindAtoms.into());
         let mut table = ClauseTable::default();
-        let (mut shape_dedup, mut word_dedup) = (FxHashMap::default(), FxHashMap::default());
+        let (mut shape_dedup, mut word_dedup) = (
+            crate::screen::concepts::clauses::types::ShapeClauseDedup::default(),
+            crate::screen::concepts::clauses::types::WordClauseDedup::default(),
+        );
         let mut extra_tree_needs: FxHashMap<BindingNumber, Vec<TreeNeed>> = FxHashMap::default();
         let (kinds_vocab, fields_vocab) = match target {
             ScreenTarget::Claimed(lang) => (lang.kinds, lang.fields),

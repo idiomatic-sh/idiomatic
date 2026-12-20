@@ -135,7 +135,10 @@ fn assembly(assembler: &impl ModulesServicePort) -> String {
         })
         .collect();
     let modules = assembler.assemble(
-        vec![manifest("z/go.mod", None), manifest("a/go.mod", None)],
+        super::types::ManifestList::from(vec![
+            manifest("z/go.mod", None),
+            manifest("a/go.mod", None),
+        ]),
         refused,
     );
     modules

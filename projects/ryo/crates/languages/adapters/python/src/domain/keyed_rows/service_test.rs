@@ -100,14 +100,20 @@ fn subject(source: Input) -> usize {
 struct LinearIndex(Arc<AtomicUsize>);
 
 impl FindNameServicePort for LinearIndex {
-    fn find(&self, table: &NameTable, text: NameText<'_>) -> Option<NameCode> {
+    fn find(
+        &self,
+        table: &NameTable,
+        text: NameText<'_>,
+    ) -> crate::domain::model_names::types::FoundName {
         assert_eq!(self.0.fetch_add(1, Ordering::SeqCst), 0);
-        table.entries.iter().enumerate().find_map(|(index, entry)| {
-            let start = usize::try_from(u32::from(entry.start)).expect("name start fits");
-            let end = usize::try_from(u32::from(entry.end)).expect("name end fits");
-            (table.texts.0.get(start..end) == Some(<&str>::from(text)))
-                .then(|| NameCode(u32::try_from(index).expect("small name table")))
-        })
+        crate::domain::model_names::types::FoundName::from(
+            table.entries.iter().enumerate().find_map(|(index, entry)| {
+                let start = usize::try_from(u32::from(entry.start)).expect("name start fits");
+                let end = usize::try_from(u32::from(entry.end)).expect("name end fits");
+                (table.texts.0.get(start..end) == Some(<&str>::from(text)))
+                    .then(|| NameCode(u32::try_from(index).expect("small name table")))
+            }),
+        )
     }
 }
 

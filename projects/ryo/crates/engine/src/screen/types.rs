@@ -383,7 +383,7 @@ pub struct ScreenScratch {
     /// Per-binding slice ranges into [`Self::exact_masks`] for `Verdict::ExactCandidate`.
     pub(crate) exact: FxHashMap<BindingNumber, ExactMaskRange>,
     /// Reusable per-file `Symbol -> TextId` cache for `project_position_words` (`TextId(u32::MAX)` = unmapped).
-    pub(crate) symbol_word_cache: Vec<TextId>,
+    pub(crate) symbol_word_cache: crate::scan::concepts::screening_pass::types::PositionWordBuffer,
     /// Whether this file contains a bare non-ASCII identifier-like token.
     pub(crate) non_ascii_bare_word: NonAsciiBareWord,
 }

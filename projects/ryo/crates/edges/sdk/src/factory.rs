@@ -92,6 +92,7 @@ use ryo_language::connection::concepts::vocabulary::types::{
 use ryo_language::connection::concepts::walk_engine::interface::{
     NumberedReaderServicePort, WalkEngineServicePort,
 };
+use ryo_language::connection::concepts::walk_engine::types::OptionalCapabilities;
 use ryo_language::connection::errors::{ProjectError, WalkError};
 use ryo_language::connection::interface::ConnectionServicePort as _;
 use ryo_language::connection::types::{
@@ -162,13 +163,13 @@ use ryo_query::inbound::use_cases::query::types::{
     BatchQueryRequest, CacheSelection, ClosedWorkersLimit, CorpusSelection, EmptyHeadings,
     MemorySelection, PackCacheSelection, QueryBatchReport, QueryBuildIdentity,
     QueryCacheKeepOutcome, QueryCacheSnapshot, QueryConfig, QueryCrossFileWiring, QueryDiagnostic,
-    QueryEvaluateWiring, QueryHeadingsSelection, QueryKeptScope, QueryReport as CoreQueryReport,
-    QueryWiring, QueryWorkers, RefusalAttribution, RefusalSelection, RunReport as CoreRunReport,
+    QueryEvaluateWiring, QueryHeadingsSelection, QueryReport as CoreQueryReport, QueryWiring,
+    QueryWorkers, RefusalAttribution, RefusalSelection, RunReport as CoreRunReport,
     RunRequest as CoreRunRequest, SchedulerSelection, SessionReportOutput, SessionReportSelection,
     UnclaimedFiles,
 };
 use ryo_relations::catalog::interface::CatalogServicePort;
-use ryo_relations::catalog::types::{Expansions, OptionalCapability, Relation};
+use ryo_relations::catalog::types::{Expansions, Relation};
 use ryo_relations::cells::interface::CellsServicePort;
 use ryo_relations::cells::types::FileId;
 use ryo_relations::description::interface::DescriptionServicePort;
@@ -1336,6 +1337,7 @@ where
     );
     registry
         .skipped()
+        .0
         .into_keys()
         .map(|directory| FilePath::from(String::from(<&str>::from(directory))))
         .collect()
@@ -2418,14 +2420,14 @@ where
 
     fn query_batch(
         &self,
-        requests: Vec<BatchQueryRequest>,
-    ) -> Vec<Result<CoreQueryReport, CoreQueryError>> {
+        requests: ryo_query::inbound::use_cases::query::types::BatchQueryRequests,
+    ) -> ryo_query::inbound::use_cases::query::types::BatchQueryOutcomes {
         self.0.query_batch(requests)
     }
 
     fn query_batch_with_tally(
         &self,
-        requests: Vec<BatchQueryRequest>,
+        requests: ryo_query::inbound::use_cases::query::types::BatchQueryRequests,
     ) -> QueryBatchReport<CoreQueryError> {
         self.0.query_batch_with_tally(requests)
     }
@@ -2448,7 +2450,7 @@ where
 
     fn cache_keep(
         &self,
-        scopes: Vec<QueryKeptScope>,
+        scopes: ryo_query::inbound::use_cases::query::types::QueryKeptScopes,
     ) -> Result<QueryCacheKeepOutcome, CoreQueryError> {
         self.0.cache_keep(scopes)
     }
@@ -2508,14 +2510,14 @@ where
 
     fn query_batch(
         &self,
-        requests: Vec<BatchQueryRequest>,
-    ) -> Vec<Result<CoreQueryReport, CoreQueryError>> {
+        requests: ryo_query::inbound::use_cases::query::types::BatchQueryRequests,
+    ) -> ryo_query::inbound::use_cases::query::types::BatchQueryOutcomes {
         self.get().query_batch(requests)
     }
 
     fn query_batch_with_tally(
         &self,
-        requests: Vec<BatchQueryRequest>,
+        requests: ryo_query::inbound::use_cases::query::types::BatchQueryRequests,
     ) -> QueryBatchReport<CoreQueryError> {
         self.get().query_batch_with_tally(requests)
     }
@@ -2538,7 +2540,7 @@ where
 
     fn cache_keep(
         &self,
-        scopes: Vec<QueryKeptScope>,
+        scopes: ryo_query::inbound::use_cases::query::types::QueryKeptScopes,
     ) -> Result<QueryCacheKeepOutcome, CoreQueryError> {
         self.get().cache_keep(scopes)
     }
@@ -3039,7 +3041,7 @@ impl NumberedReaderServicePort for NoReader {
 }
 
 impl WalkEngineServicePort for NoWalkService {
-    fn capabilities(&self) -> Vec<OptionalCapability> {
+    fn capabilities(&self) -> OptionalCapabilities {
         match *self {}
     }
 
@@ -3346,7 +3348,7 @@ where
 impl<A: WalkEngineServicePort, B: WalkEngineServicePort> WalkEngineServicePort
     for EitherWalkService<A, B>
 {
-    fn capabilities(&self) -> Vec<OptionalCapability> {
+    fn capabilities(&self) -> OptionalCapabilities {
         match self {
             Self::First(inner) => inner.capabilities(),
             Self::Second(inner) => inner.capabilities(),

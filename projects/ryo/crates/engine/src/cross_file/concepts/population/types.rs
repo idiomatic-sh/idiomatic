@@ -120,6 +120,117 @@ pub struct RuleProjectRelations {
     pub relations: Vec<Relation>,
 }
 
+/// Ordered per-rule project-scope relation lists for the selected rules.
+#[repr(transparent)]
+#[derive(Debug, Default)]
+pub struct SelectedProjectRelations(pub Vec<RuleProjectRelations>);
+
+impl core::ops::Deref for SelectedProjectRelations {
+    type Target = Vec<RuleProjectRelations>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl core::ops::DerefMut for SelectedProjectRelations {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl AsRef<[RuleProjectRelations]> for SelectedProjectRelations {
+    fn as_ref(&self) -> &[RuleProjectRelations] {
+        &self.0
+    }
+}
+
+impl IntoIterator for SelectedProjectRelations {
+    type Item = RuleProjectRelations;
+    type IntoIter = std::vec::IntoIter<RuleProjectRelations>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a SelectedProjectRelations {
+    type Item = &'a RuleProjectRelations;
+    type IntoIter = core::slice::Iter<'a, RuleProjectRelations>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
+/// Per-rule project reach verdicts keyed by [`RuleOrdinal`].
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RuleReachMap(pub FxHashMap<RuleOrdinal, ProjectReach>);
+
+impl core::ops::Deref for RuleReachMap {
+    type Target = FxHashMap<RuleOrdinal, ProjectReach>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl core::ops::DerefMut for RuleReachMap {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl From<FxHashMap<RuleOrdinal, ProjectReach>> for RuleReachMap {
+    fn from(value: FxHashMap<RuleOrdinal, ProjectReach>) -> Self {
+        Self(value)
+    }
+}
+
+impl FromIterator<(RuleOrdinal, ProjectReach)> for RuleReachMap {
+    fn from_iter<T>(iter: T) -> Self
+    where
+        T: IntoIterator<Item = (RuleOrdinal, ProjectReach)>,
+    {
+        Self(iter.into_iter().collect())
+    }
+}
+
+/// Ordered per-file relation slices produced by `ProjectTablesWriterServicePort::slice`.
+#[repr(transparent)]
+#[derive(Debug)]
+pub struct RelationFileSlices<K>(pub Vec<RelationFileSlice<K>>);
+
+impl<K> Default for RelationFileSlices<K> {
+    fn default() -> Self {
+        Self(Vec::new())
+    }
+}
+
+impl<K> core::ops::Deref for RelationFileSlices<K> {
+    type Target = Vec<RelationFileSlice<K>>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl<K> core::ops::DerefMut for RelationFileSlices<K> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl<K> IntoIterator for RelationFileSlices<K> {
+    type Item = RelationFileSlice<K>;
+    type IntoIter = std::vec::IntoIter<RelationFileSlice<K>>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
 /// Cached reach decision for one ordered project-relation set during population building.
 #[derive(Debug)]
 pub(crate) struct CachedSetReach {

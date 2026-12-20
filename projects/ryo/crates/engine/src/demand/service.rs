@@ -18,7 +18,6 @@ use crate::scan::types::BindingPlace;
 use crate::scan::types::{EnabledRules, FileLanguage, HostSource, ScanOutcome, ScanPoint};
 use crate::screen::types::ScreenDemand;
 use instrumentation::Instruments;
-use rustc_hash::FxHashMap;
 use ryo_language::connection::types::FileRelation;
 use ryo_operators::prepare::types::ColumnSet;
 use ryo_operators::prepare::types::Demand;
@@ -427,9 +426,9 @@ where
     }
     fn resolve_file_demand<'a>(
         &self,
-        common_demands: &'a mut FxHashMap<SelectionKey, FileDemand>,
+        common_demands: &'a mut super::types::FileDemandCache,
         shared: &FrozenScan<'_>,
-        host_refusals: &BTreeMap<HostSource, FileRefusal>,
+        host_refusals: &super::types::HostRefusals,
         language: FileLanguage,
         rules: EnabledRules<'_>,
     ) -> &'a FileDemand {

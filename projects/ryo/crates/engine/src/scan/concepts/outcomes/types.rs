@@ -2,6 +2,56 @@
 use crate::file_visit::types::GroupKey;
 use crate::scan::errors::FileRefusal;
 use crate::scan::types::{BindingPlace, CarriedInput, PartialRead, RequestPlace};
+use core::ops::{Deref, DerefMut};
+
+/// Ordered pending frontiers queued during file evaluation and emitted after `Carry`.
+#[repr(transparent)]
+#[derive(Debug, Default)]
+pub struct QueuedFrontiers(pub Vec<QueuedFrontier>);
+
+impl Deref for QueuedFrontiers {
+    type Target = Vec<QueuedFrontier>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl DerefMut for QueuedFrontiers {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl AsRef<[QueuedFrontier]> for QueuedFrontiers {
+    fn as_ref(&self) -> &[QueuedFrontier] {
+        &self.0
+    }
+}
+
+impl From<Vec<QueuedFrontier>> for QueuedFrontiers {
+    fn from(value: Vec<QueuedFrontier>) -> Self {
+        Self(value)
+    }
+}
+
+impl IntoIterator for QueuedFrontiers {
+    type Item = QueuedFrontier;
+    type IntoIter = std::vec::IntoIter<QueuedFrontier>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a QueuedFrontiers {
+    type Item = &'a QueuedFrontier;
+    type IntoIter = core::slice::Iter<'a, QueuedFrontier>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
 
 /// A failed carry supersedes any rows gathered before the failure.
 #[derive(Debug)]

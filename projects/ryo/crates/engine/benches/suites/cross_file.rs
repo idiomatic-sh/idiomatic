@@ -8,7 +8,7 @@ use crate::workers::{self, BenchMissing, Workers};
 use crate::{corpus, programs};
 use divan::Bencher;
 use instrumentation::{Instruments, Off, recording::Recorder};
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 use ryo_engine::answers::interface::AnswersServicePort as _;
 use ryo_engine::answers::types::{AnswerWord, RowKeeping};
 use ryo_engine::completeness::interface::CompletenessServicePort as EngineCompleteness;
@@ -358,7 +358,7 @@ where
         rule,
         plan,
         emit_node,
-        &FxHashSet::default(),
+        &ryo_engine::cross_file::concepts::framing::types::CarriedNodeSet::default(),
     );
     if FramingServicePort::project_relations_for_rule(framing, programs, rule).is_empty()
         || !reusable.is_empty()

@@ -3,16 +3,75 @@ use super::constants::{
     LOAD_EMPTY_OUTCOME, LOAD_GROUP_POINT, LOAD_GROUPS_COUNT, LOAD_GROUPS_POINT, LOAD_HIT_OUTCOME,
     LOAD_LOADED_OUTCOME, LOAD_MISS_OUTCOME,
 };
+use core::ops::{Deref, DerefMut};
 use instrumentation::{CountName, OutcomeName, PointName};
 use ryo_operators::prepare::types::RuleOrdinal;
 use ryo_plan::expansion::types::RuleRole;
 use ryo_plan::lower::schema::RuleId;
 use ryo_plan::lower::types::{ContextObservation, ContextTable};
-use ryo_programs::load::types::{LinkedLanguage, Parameter};
+use ryo_programs::load::types::{LinkedLanguage, LoadedRules, Parameter};
 use ryo_relations::description::types::HostedRelation;
 use ryo_ryoql::parse::types::RuleText;
 use ryo_ryoql::ryo_ql_syntax::schema::QueryModuleCatalog;
 use std::path::{Path, PathBuf};
+
+/// Lowered rule groups returned in input order by [`super::interface::LoadOutboundPort::load`].
+#[repr(transparent)]
+#[derive(Default)]
+pub(crate) struct LoadedRuleGroups(pub Vec<LoadedRules>);
+
+impl Deref for LoadedRuleGroups {
+    type Target = Vec<LoadedRules>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl DerefMut for LoadedRuleGroups {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl From<Vec<LoadedRules>> for LoadedRuleGroups {
+    fn from(value: Vec<LoadedRules>) -> Self {
+        Self(value)
+    }
+}
+
+impl From<LoadedRuleGroups> for Vec<LoadedRules> {
+    fn from(value: LoadedRuleGroups) -> Self {
+        value.0
+    }
+}
+
+impl FromIterator<LoadedRules> for LoadedRuleGroups {
+    fn from_iter<T>(iter: T) -> Self
+    where
+        T: IntoIterator<Item = LoadedRules>,
+    {
+        Self(iter.into_iter().collect())
+    }
+}
+
+impl IntoIterator for LoadedRuleGroups {
+    type Item = LoadedRules;
+    type IntoIter = std::vec::IntoIter<LoadedRules>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a LoadedRuleGroups {
+    type Item = &'a LoadedRules;
+    type IntoIter = core::slice::Iter<'a, LoadedRules>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
 
 /// Root directory under which precompiled `.ryopack` files are stored in a `packs/` subdirectory.
 #[derive(Clone, Debug, PartialEq, Eq)]

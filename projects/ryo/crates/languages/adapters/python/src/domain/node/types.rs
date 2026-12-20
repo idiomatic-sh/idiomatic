@@ -5,7 +5,7 @@ use crate::domain::labels::types::Field;
 use crate::domain::model::types::TextBuffer;
 use crate::domain::model::types::{AnnotatedDeclarations, BindingAnnotationTiming};
 use crate::domain::model_lexical::types::{EmbeddedSite, TypedTree};
-use ruff_python_ast::{AnyNodeRef, Mod, ModExpression};
+use ruff_python_ast::{AnyNodeRef, Expr, Mod, ModExpression};
 use ryo_language::Count;
 use ryo_language::FileColumns;
 use ryo_language::FileId;
@@ -27,7 +27,7 @@ pub(crate) struct Wholeness {
 #[derive(Debug)]
 pub(crate) struct WalkedTree<'t> {
     /// The typed node of each syntax node, by its id.
-    pub(crate) nodes: Vec<AnyNodeRef<'t>>,
+    pub(crate) nodes: TypedNodes<'t>,
     /// The parent of each syntax node, by its id; the root is its own.
     pub(crate) parents: Vec<Position>,
     /// Where the subtree of each syntax node ends, by its id: the id after its last descendant.
@@ -129,7 +129,7 @@ pub(crate) struct WalkBuffers {
     /// Open node end offsets during syntax walking.
     pub(crate) open_ends: Vec<Offset>,
     /// Reusable host list for string-annotation expansion rounds.
-    pub(crate) hosts: Vec<Position>,
+    pub(crate) hosts: crate::domain::string_annotations::types::HostPositions,
 }
 
 /// Completed syntax AST lent after walking a file, with token streams and temporary walk buffers
@@ -194,4 +194,112 @@ pub(crate) struct TokenInputs<N, Voc, Q> {
     pub(crate) spelling: Voc,
     /// Selected nodes.
     pub(crate) nodes: N,
+}
+
+/// Outcome of locating a syntax node position.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) enum NodePosition {
+    /// A syntax node position was resolved.
+    Present(Position),
+    /// No syntax node position exists for the query.
+    Absent,
+}
+
+impl From<Option<Position>> for NodePosition {
+    fn from(value: Option<Position>) -> Self {
+        match value {
+            Some(position) => Self::Present(position),
+            None => Self::Absent,
+        }
+    }
+}
+
+impl From<NodePosition> for Option<Position> {
+    fn from(value: NodePosition) -> Self {
+        match value {
+            NodePosition::Present(position) => Some(position),
+            NodePosition::Absent => None,
+        }
+    }
+}
+
+/// Outcome of resolving a typed AST node reference.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum FoundNode<'f> {
+    /// A typed syntax node was resolved.
+    Present(AnyNodeRef<'f>),
+    /// No typed syntax node exists for the query.
+    Absent,
+}
+
+impl<'f> From<Option<AnyNodeRef<'f>>> for FoundNode<'f> {
+    fn from(value: Option<AnyNodeRef<'f>>) -> Self {
+        match value {
+            Some(node) => Self::Present(node),
+            None => Self::Absent,
+        }
+    }
+}
+
+impl<'f> From<FoundNode<'f>> for Option<AnyNodeRef<'f>> {
+    fn from(value: FoundNode<'f>) -> Self {
+        match value {
+            FoundNode::Present(node) => Some(node),
+            FoundNode::Absent => None,
+        }
+    }
+}
+
+/// Reusable buffer of pre-order typed syntax nodes.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct TypedNodes<'t>(pub Vec<AnyNodeRef<'t>>);
+
+impl<'t> std::ops::Deref for TypedNodes<'t> {
+    type Target = Vec<AnyNodeRef<'t>>;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for TypedNodes<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+/// Reusable buffer of child nodes paired with their grammar fields.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct ChildFields<'t>(pub Vec<ChildField<'t>>);
+
+impl<'t> std::ops::Deref for ChildFields<'t> {
+    type Target = Vec<ChildField<'t>>;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for ChildFields<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+/// Optional child expression passed to expression-field placement helpers.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum OptionalExpr<'t> {
+    /// A child expression is present.
+    Present(&'t Expr),
+    /// No child expression is present.
+    Absent,
+}
+
+impl<'t> From<Option<&'t Expr>> for OptionalExpr<'t> {
+    fn from(value: Option<&'t Expr>) -> Self {
+        match value {
+            Some(expr) => Self::Present(expr),
+            None => Self::Absent,
+        }
+    }
 }

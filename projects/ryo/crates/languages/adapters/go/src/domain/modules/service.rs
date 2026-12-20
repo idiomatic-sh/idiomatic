@@ -6,8 +6,8 @@ use super::constants::{
 use super::interface::ModulesServicePort;
 use super::types::{
     Cause, Diagnosed, Directory, FilePlacement, GoModules, Manifest, ManifestDiagnoses,
-    ManifestPath, ManifestRefusal, Manifestness, Part, Relative, Replacement, Replacing,
-    ResolvedDirectory, Wired, Wiring, WorkspaceMembership,
+    ManifestList, ManifestPath, ManifestRefusals, Manifestness, Part, Relative, Replacement,
+    Replacing, ResolvedDirectory, Wired, Wiring, WorkspaceMembership,
 };
 use ryo_language::DependencyOrigin;
 use ryo_language::FileId;
@@ -286,11 +286,7 @@ impl<I: Instruments> ModulesServicePort for ModulesService<I> {
         Directory::from(manifest)
     }
 
-    fn assemble(
-        &self,
-        mut manifests: Vec<Manifest>,
-        mut refused: Vec<ManifestRefusal>,
-    ) -> GoModules {
+    fn assemble(&self, mut manifests: ManifestList, mut refused: ManifestRefusals) -> GoModules {
         let start = self.instruments.enter(PointName::from(concat!(
             module_path!(),
             stringify!(::),
@@ -298,7 +294,10 @@ impl<I: Instruments> ModulesServicePort for ModulesService<I> {
         )));
         refused.sort_by(|left, right| left.manifest.cmp(&right.manifest));
         manifests.sort_by(|left, right| left.manifest.cmp(&right.manifest));
-        let modules = GoModules { manifests, refused };
+        let modules = GoModules {
+            manifests: manifests.0,
+            refused: refused.0,
+        };
         self.instruments.leave(start, &[]);
         modules
     }

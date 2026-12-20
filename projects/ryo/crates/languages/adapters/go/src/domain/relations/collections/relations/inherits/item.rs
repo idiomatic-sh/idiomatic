@@ -54,15 +54,25 @@ ryo_language::fills! {
             for &at in &tree.table[kind_bits(Kind::Node(Node::Field))] {
                 if !matches!(
                     owner.signatures.listing(&tree, Element::from((tree.table,at)).parent),
-                    Some(Listing::Members | Listing::Methods)
+                    crate::domain::signature_lookup::types::FieldListing::Present(
+                        Listing::Members | Listing::Methods
+                    )
                 ) {
                     continue;
                 }
                 if owner.fields.field_names(&tree, at).next().is_some() {
                     continue;
                 }
-                let Some(base) = owner.fields.field_type(&tree, at) else { continue };
-                let Some(target) = owner.reader.base_of(&tree, &words, base) else { continue };
+                let crate::domain::fields::types::FieldType::Present(base) =
+                    owner.fields.field_type(&tree, at)
+                else {
+                    continue;
+                };
+                let crate::domain::go_names::types::ResolvedSymbol::Present(target) =
+                    owner.reader.base_of(&tree, &words, base)
+                else {
+                    continue;
+                };
                 rows.write(Row {
                     occurrence: owner.reader.node(&tree, base),
                     declaration: owner.reader.node(&tree, walked_declaration(&tree, at)),

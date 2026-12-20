@@ -38,7 +38,9 @@ impl<I: Instruments, G: GrammarServicePort, P: PiecesServicePort> StatementsServ
         let to = self.grammar.ending(tree, at);
         self.pieces
             .node(pieces, kind, self.grammar.start(tree, at), to);
-        if let Some(open) = self.grammar.spelled(tree, at, Token::Lbrace) {
+        if let crate::domain::grammar::types::GrammarNode::Present(open) =
+            self.grammar.spelled(tree, at, Token::Lbrace)
+        {
             self.pieces
                 .node(pieces, Node::BlockStmt, self.grammar.start(tree, open), to);
         }
@@ -51,7 +53,9 @@ impl<I: Instruments, G: GrammarServicePort, P: PiecesServicePort> StatementsServ
             stringify!(StatementsService.type_switch)
         )));
         self.clauses(tree, pieces, Node::TypeSwitchStmt, at);
-        let Some(value) = self.grammar.field(tree, at, Role::Value) else {
+        let crate::domain::grammar::types::GrammarNode::Present(value) =
+            self.grammar.field(tree, at, Role::Value)
+        else {
             self.instruments.leave(mark, &[]);
             return;
         };
@@ -67,7 +71,7 @@ impl<I: Instruments, G: GrammarServicePort, P: PiecesServicePort> StatementsServ
                 || self.grammar.ending(tree, value),
                 |each| self.grammar.stop(tree, each),
             );
-        let alias = self.grammar.field(tree, at, Role::Alias);
+        let alias = Option::from(self.grammar.field(tree, at, Role::Alias));
         let from = alias.map_or_else(
             || self.grammar.start(tree, value),
             |each| self.grammar.start(tree, each),
@@ -106,7 +110,10 @@ impl<I: Instruments, G: GrammarServicePort, P: PiecesServicePort> StatementsServ
     }
 
     fn receive(&self, tree: &Concrete<'_>, pieces: &mut AstPieces, at: Index) {
-        let kind = if self.grammar.field(tree, at, Role::Left).is_some() {
+        let kind = if matches!(
+            self.grammar.field(tree, at, Role::Left),
+            crate::domain::grammar::types::GrammarNode::Present(_)
+        ) {
             Node::AssignStmt
         } else {
             Node::ExprStmt
@@ -123,7 +130,10 @@ impl<I: Instruments, G: GrammarServicePort, P: PiecesServicePort> StatementsServ
         let to = self.grammar.ending(tree, at);
         self.pieces
             .node(pieces, Node::LabeledStmt, self.grammar.start(tree, at), to);
-        if self.grammar.empty_label(tree, at).is_some() {
+        if matches!(
+            self.grammar.empty_label(tree, at),
+            crate::domain::grammar::types::LabelEnd::Present(_)
+        ) {
             self.pieces.node(pieces, Node::EmptyStmt, to, to);
         }
     }

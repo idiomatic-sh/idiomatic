@@ -1,7 +1,7 @@
 //! Implementation of `SignatureLookupServicePort`.
 
 use super::interface::SignatureLookupServicePort;
-use super::types::{Callable, Listing, Signature};
+use super::types::{Callable, FieldListing, Listing, OwningCallable, Signature};
 use crate::domain::file_view::types::WalkedTree;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::ChildNodes;
@@ -73,12 +73,12 @@ impl<I: Instruments> SignatureLookupServicePort for SignatureLookupService<I> {
         )
     }
 
-    fn listing(&self, tree: &WalkedTree<'_>, list: Position) -> Option<Listing> {
+    fn listing(&self, tree: &WalkedTree<'_>, list: Position) -> FieldListing {
         let holder = Element::from((tree.table, list)).parent;
         match Kind::from((tree.table, holder)) {
-            Kind::Node(Node::StructType) => Some(Listing::Members),
-            Kind::Node(Node::InterfaceType) => Some(Listing::Methods),
-            Kind::Node(Node::TypeSpec) => Some(Listing::TypeParameters),
+            Kind::Node(Node::StructType) => FieldListing::Present(Listing::Members),
+            Kind::Node(Node::InterfaceType) => FieldListing::Present(Listing::Methods),
+            Kind::Node(Node::TypeSpec) => FieldListing::Present(Listing::TypeParameters),
             Kind::Node(Node::FuncType) => {
                 let parts = of_type(tree, holder);
                 [
@@ -90,26 +90,29 @@ impl<I: Instruments> SignatureLookupServicePort for SignatureLookupService<I> {
                 .into_iter()
                 .find(|(place, _)| *place == Some(list))
                 .map(|(_, listing)| listing)
+                .into()
             }
-            Kind::Node(_) | Kind::Token(_) | Kind::Extra(_) => None,
+            Kind::Node(_) | Kind::Token(_) | Kind::Extra(_) => FieldListing::Absent,
         }
     }
 
-    fn callable(&self, tree: &WalkedTree<'_>, list: Position) -> Option<Callable> {
+    fn callable(&self, tree: &WalkedTree<'_>, list: Position) -> OwningCallable {
         let function_type = Element::from((tree.table, list)).parent;
         if Kind::from((tree.table, function_type)) != Kind::Node(Node::FuncType) {
-            return None;
+            return OwningCallable::Absent;
         }
         let holder = Element::from((tree.table, function_type)).parent;
         match Kind::from((tree.table, holder)) {
-            Kind::Node(Node::FuncDecl | Node::FuncLit) => Some(Callable { callable: holder }),
+            Kind::Node(Node::FuncDecl | Node::FuncLit) => {
+                OwningCallable::Present(Callable { callable: holder })
+            }
             Kind::Node(Node::Field)
                 if self.listing(tree, Element::from((tree.table, holder)).parent)
-                    == Some(Listing::Methods) =>
+                    == FieldListing::Present(Listing::Methods) =>
             {
-                Some(Callable { callable: holder })
+                OwningCallable::Present(Callable { callable: holder })
             }
-            Kind::Node(_) | Kind::Token(_) | Kind::Extra(_) => None,
+            Kind::Node(_) | Kind::Token(_) | Kind::Extra(_) => OwningCallable::Absent,
         }
     }
 }

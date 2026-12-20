@@ -1,12 +1,11 @@
 //! Per-file grouping and grammar word projection.
-use crate::file_visit::types::{GroupKey, PreparedGroup};
+use super::types::GroupedRuleEntries;
+use crate::file_visit::types::PreparedGroups;
 use crate::scan::concepts::file_inputs::types::WordSlice;
 use crate::scan::concepts::screening_pass::types::FieldVocabulary;
-use crate::scan::concepts::upfront_fill::types::GroupRuleEntry;
 use crate::scan::types::{ScanBinding, ScanFile};
 use ryo_language::NameText;
 use ryo_symbols::intern::types::Dictionary;
-use std::collections::BTreeMap;
 
 /// Group admitted file entries by load and language and project per-file grammar field names.
 pub trait WordProjectionServicePort: Send + Sync {
@@ -14,9 +13,9 @@ pub trait WordProjectionServicePort: Send + Sync {
     fn group(
         &self,
         bindings: &[ScanBinding],
-        groups: &BTreeMap<GroupKey, PreparedGroup>,
+        groups: &PreparedGroups,
         file: &ScanFile<'_>,
-    ) -> BTreeMap<GroupKey, Vec<GroupRuleEntry>>;
+    ) -> GroupedRuleEntries;
     /// Preserve fixed vocabulary and refresh dynamic fields for the current file.
     fn refresh_file_fields(
         &self,

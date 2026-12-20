@@ -21,7 +21,7 @@ fn zero_workers_and_failing_fake_cover_every_error_variant() {
         <SchedulerFake as SchedulerOutboundPort>::SpreadSession::from((&zero, |_number, value| {
             value
         }))
-        .spread(vec![1_u32])
+        .spread(super::super::super::types::ScheduledJobs(vec![1_u32]))
         .expect_err("zero workers returns NoWorkers");
     assert_eq!(no_workers, SchedulerError::NoWorkers);
     assert_eq!(

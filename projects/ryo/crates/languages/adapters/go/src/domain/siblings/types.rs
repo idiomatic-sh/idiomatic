@@ -1,7 +1,62 @@
 //! The types of the `siblings` concept: plain data, public fields and derives, with no constructor and no inherent impl.
 
 use crate::domain::nodes::types::Node;
+use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
+
+/// Kind of the immediately preceding non-trivia sibling, or absent at the head.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PreviousSibling {
+    /// Kind of the preceding non-trivia sibling.
+    Present(Kind),
+    /// No non-trivia sibling precedes this element.
+    Absent,
+}
+
+impl From<Option<Kind>> for PreviousSibling {
+    fn from(value: Option<Kind>) -> Self {
+        match value {
+            Some(kind) => Self::Present(kind),
+            None => Self::Absent,
+        }
+    }
+}
+
+impl From<PreviousSibling> for Option<Kind> {
+    fn from(value: PreviousSibling) -> Self {
+        match value {
+            PreviousSibling::Present(kind) => Some(kind),
+            PreviousSibling::Absent => None,
+        }
+    }
+}
+
+/// Opening delimiter token of a field list, or absent when unenclosed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OpeningToken {
+    /// Opening delimiter token (`(`, `{`, or `[`).
+    Present(Token),
+    /// Field list has no opening delimiter token.
+    Absent,
+}
+
+impl From<Option<Token>> for OpeningToken {
+    fn from(value: Option<Token>) -> Self {
+        match value {
+            Some(token) => Self::Present(token),
+            None => Self::Absent,
+        }
+    }
+}
+
+impl From<OpeningToken> for Option<Token> {
+    fn from(value: OpeningToken) -> Self {
+        match value {
+            OpeningToken::Present(token) => Some(token),
+            OpeningToken::Absent => None,
+        }
+    }
+}
 /// Which siblings are counted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum WantedSibling {

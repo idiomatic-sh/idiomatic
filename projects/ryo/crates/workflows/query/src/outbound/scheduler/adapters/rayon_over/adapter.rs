@@ -191,7 +191,10 @@ where
     T: Send,
     F: Fn(JobNumber, J) -> T + Sync,
 {
-    fn spread(mut self, jobs: Vec<J>) -> Result<Spread<T>, SchedulerError> {
+    fn spread(
+        mut self,
+        jobs: crate::outbound::scheduler::types::ScheduledJobs<J>,
+    ) -> Result<Spread<T>, SchedulerError> {
         let job_count = JobCount::from(u32::try_from(jobs.len()).unwrap_or(u32::MAX));
         let slot_count = self.adapter.slots();
         let counts = [
@@ -220,7 +223,7 @@ where
                 return Err(error);
             }
         };
-        let spread = self.spread_on_pool(pool, jobs);
+        let spread = self.spread_on_pool(pool, jobs.0);
         self.adapter
             .instruments
             .outcome(SchedulerPoint::Spread.into(), SchedulerOutcome::Ran.into());

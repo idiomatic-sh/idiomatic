@@ -3,8 +3,8 @@
 use super::constants::{CURRENT_SEGMENT, EMPTY_DIRECTORY, PARENT_SEGMENT};
 use super::interface::{FileViewReadServicePort, FileViewServicePort};
 use super::types::{
-    Decodings, JoinedTarget, MarkdownFile, MarkdownScratch, MarkdownSyntax, Modelled, RowText,
-    TextSlice, TokenSpan, ViewPorts,
+    DecodedText, Decodings, HeadingLevel, JoinedTarget, MarkdownFile, MarkdownScratch,
+    MarkdownSyntax, MarkerName, Modelled, RowText, TextSlice, TextSlices, TokenSpan, ViewPorts,
 };
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
@@ -99,35 +99,47 @@ impl<
         self.between(syntax, span.start, span.end)
     }
 
-    fn decoded<'f>(&self, syntax: &MarkdownSyntax<'f>, at: Position) -> Option<NameText<'f>> {
+    fn decoded<'f>(&self, syntax: &MarkdownSyntax<'f>, at: Position) -> DecodedText<'f> {
         let span = Element::from((syntax.table, at)).span;
-        let slice = *syntax.decodings.places.get(&TokenSpan {
+        let Some(&slice) = syntax.decodings.places.get(&TokenSpan {
             start: span.start,
             end: span.end,
-        })?;
+        }) else {
+            return DecodedText::Unrecorded;
+        };
         syntax
             .decodings
             .text
             .0
             .get(usize::from(slice.start)..usize::from(slice.end))
-            .map(NameText::from)
+            .map_or(DecodedText::Unrecorded, |text| {
+                DecodedText::Recorded(NameText::from(text))
+            })
     }
 
-    fn named_by<'f>(&self, syntax: &MarkdownSyntax<'f>, at: Position) -> Option<NameText<'f>> {
-        let marker = self
+    fn named_by<'f>(&self, syntax: &MarkdownSyntax<'f>, at: Position) -> MarkerName<'f> {
+        let Some(marker) = self
             .children(syntax, at)
-            .find(|child| self.kind(syntax, *child) == Kind::Extra(Extra::Markup))?;
-        self.decoded(syntax, marker)
+            .find(|child| self.kind(syntax, *child) == Kind::Extra(Extra::Markup))
+        else {
+            return MarkerName::Unnamed;
+        };
+        match self.decoded(syntax, marker) {
+            DecodedText::Recorded(text) => MarkerName::Named(text),
+            DecodedText::Unrecorded => MarkerName::Unnamed,
+        }
     }
 
-    fn level_of(&self, syntax: &MarkdownSyntax<'_>, at: Position) -> Option<Level> {
+    fn level_of(&self, syntax: &MarkdownSyntax<'_>, at: Position) -> HeadingLevel {
         if self.kind(syntax, at) != Kind::Node(Node::Heading) {
-            return None;
+            return HeadingLevel::NotHeading;
         }
-        let marked = self.named_by(syntax, at)?;
+        let MarkerName::Named(marked) = self.named_by(syntax, at) else {
+            return HeadingLevel::NotHeading;
+        };
         match <&str>::from(marked).parse::<u8>() {
-            Ok(depth) => Some(Level(depth)),
-            Err(_) => None,
+            Ok(depth) => HeadingLevel::Level(Level(depth)),
+            Err(_) => HeadingLevel::NotHeading,
         }
     }
 
@@ -165,7 +177,7 @@ impl<
         written: NameText<'_>,
         out: &mut RowText,
         joined: &mut JoinedTarget,
-        parts: &mut Vec<TextSlice>,
+        parts: &mut TextSlices,
     ) {
         let written_str = <&str>::from(written);
         out.0.clear();

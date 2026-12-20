@@ -75,5 +75,5 @@ where
     R: Send,
     F: Fn(Count, &T) -> R + Send + Sync,
 {
-    S::Bound::from((worker.as_ref(), job)).run(items)
+    S::Bound::from((worker.as_ref(), job)).run(items).0
 }

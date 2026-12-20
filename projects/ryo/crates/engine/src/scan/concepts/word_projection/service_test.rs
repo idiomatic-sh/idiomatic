@@ -14,7 +14,6 @@ use ryo_language::connection::types::LanguageNaming;
 use ryo_relations::cells::types::FileId;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
-use std::collections::BTreeMap;
 
 fn check(service: &impl WordProjectionServicePort) {
     let mut dict = service_test::dictionaries(Off).layer(&FrozenDictionary::default());
@@ -48,7 +47,11 @@ fn check(service: &impl WordProjectionServicePort) {
         project: ProjectNotes::Unwanted,
         root: &root,
     };
-    let grouped = service.group(&[], &BTreeMap::new(), &file);
+    let grouped = service.group(
+        &[],
+        &crate::file_visit::types::PreparedGroups::default(),
+        &file,
+    );
     assert!(grouped.is_empty());
 }
 

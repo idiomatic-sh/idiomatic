@@ -2,7 +2,7 @@
 //! pass run again until it wants nothing.
 
 use crate::domain::paths::interface::PathsServicePort as _;
-use crate::domain::paths::types::Settlement;
+use crate::domain::paths::types::{DirectoryEntries, Settlement};
 use crate::domain::workspaces::interface::WorkspacesServicePort as _;
 
 use crate::domain::workspaces::types::{Looking, Reason};
@@ -38,21 +38,22 @@ pub(crate) fn answering<T>(files: Files, mut pass: impl FnMut(&mut Looking) -> T
             return result;
         }
         for path in std::mem::take(&mut looking.manifests.wanted) {
-            let told = crate::domain::paths::factory::new(QuietKit)
-                .present(fake.text(&path))
-                .ok_or_else(|| Reason(path.0.clone()))
-                .and_then(|text| {
-                    manifest
-                        .read(&text)
-                        .map_err(|error| Reason(error.to_string().into()))
-                });
+            let told = Option::from(
+                crate::domain::paths::factory::new(QuietKit).present(fake.text(&path)),
+            )
+            .ok_or_else(|| Reason(path.0.clone()))
+            .and_then(|text| {
+                manifest
+                    .read(&text)
+                    .map_err(|error| Reason(error.to_string().into()))
+            });
             let _prev = looking.manifests.seen.insert(path, told);
         }
         looking.directories.seen.extend(
             std::mem::take(&mut looking.directories.wanted)
                 .into_iter()
                 .map(|directory| {
-                    let entries = fake.entries(&directory).0;
+                    let entries = DirectoryEntries(fake.entries(&directory).0);
                     (directory, entries)
                 }),
         );

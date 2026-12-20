@@ -22,7 +22,7 @@ use crate::scan::concepts::file_inputs::types::{
 use crate::scan::concepts::file_relations::interface::FileRelationsServicePort as _;
 use crate::scan::constants::NULL_WORD;
 use crate::scan::errors::FileRefusal;
-use crate::scan::types::{FileBytes, PartialRead, RuleAnswer, ScanOutcome, ScanPoint};
+use crate::scan::types::{FileBytes, RuleAnswer, ScanOutcome, ScanPoint};
 use crate::screen::types::{Completeness, ParseRecovery, PositionWords, ProjectionCoverage};
 use core::fmt::{Debug, Formatter, Result as FmtResult};
 use instrumentation::Instruments;
@@ -386,7 +386,7 @@ where
         catalog: &CatalogSnapshot,
         file: FileId,
         syntax_rejected: Presence,
-        partials: &[PartialRead],
+        partials: &[crate::scan::types::PartialRead],
     ) -> Vec<IncompleteRead> {
         self.build_incomplete_reads(plan, root, catalog, file, syntax_rejected, partials)
     }
@@ -518,7 +518,7 @@ where
     fn evaluate_cut_step(
         self,
         node: PlanNodeId,
-        partials: &mut Vec<PartialRead>,
+        partials: &mut crate::completeness::types::RulePartials,
     ) -> Result<CutStep<S::Table>, FileRefusal> {
         if partials.is_empty() && self.ctx.syntax_rejected == Presence::Absent {
             match self.worker_group.buffers.table(node) {
@@ -561,7 +561,7 @@ where
     fn evaluate_local_emit(
         self,
         target: LocalEmitTarget<'_>,
-        mut partials: Vec<PartialRead>,
+        mut partials: crate::completeness::types::RulePartials,
     ) -> Result<RuleAnswer<S::Answers>, FileRefusal> {
         let emit_desc = target.emit_desc;
         let node = emit_desc.node;
@@ -651,10 +651,10 @@ where
                     Ok(Some(ans)) if usize::from(ans.rows()) > 0_usize => RuleAnswer::Rows {
                         rows: ans,
                         words: AnswerWords::from(&*answer_words),
-                        partial: partials.clone(),
+                        partial: partials.0.clone(),
                     },
                     Ok(_) => RuleAnswer::Empty {
-                        partial: partials.clone(),
+                        partial: partials.0.clone(),
                     },
                     Err(refusal) => RuleAnswer::Refused(refusal),
                 }

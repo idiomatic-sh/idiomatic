@@ -71,3 +71,21 @@ pub(super) struct LayoutFactsInputs<G, L> {
     /// Worker-bound token scanner.
     pub(super) links: L,
 }
+
+/// Reusable buffer of indentation regions.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct IndentationRegions(pub Vec<IndentationRegion>);
+
+impl std::ops::Deref for IndentationRegions {
+    type Target = Vec<IndentationRegion>;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for IndentationRegions {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}

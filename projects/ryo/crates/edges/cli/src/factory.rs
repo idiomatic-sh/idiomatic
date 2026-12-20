@@ -132,8 +132,8 @@ use ryo_query::inbound::use_cases::query::types::{
     BatchQueryRequest, CacheSelection, ClosedWorkersLimit, CorpusSelection, MemorySelection,
     PackCacheSelection, QueryBatchReport, QueryBuildIdentity, QueryCacheKeepOutcome,
     QueryCacheSnapshot, QueryConfig, QueryCrossFileWiring, QueryDiagnostic, QueryEvaluateWiring,
-    QueryHeadingsSelection, QueryKeptScope, QueryReport, QueryRoundTally, QueryWiring,
-    QueryWorkers, RefusalAttribution, RefusalSelection, RunReport, RunRequest, SchedulerSelection,
+    QueryHeadingsSelection, QueryReport, QueryRoundTally, QueryWiring, QueryWorkers,
+    RefusalAttribution, RefusalSelection, RunReport, RunRequest, SchedulerSelection,
     SessionReportOutput, SessionReportSelection, UnclaimedFiles,
 };
 use ryo_relations::catalog::interface::CatalogServicePort;
@@ -723,8 +723,8 @@ where
 
     fn query_batch(
         &self,
-        requests: Vec<BatchQueryRequest>,
-    ) -> Vec<Result<QueryReport, QueryError>> {
+        requests: ryo_query::inbound::use_cases::query::types::BatchQueryRequests,
+    ) -> ryo_query::inbound::use_cases::query::types::BatchQueryOutcomes {
         match rows(&self.project, self.memory.clone()) {
             Ok(use_case) => use_case.query_batch(requests),
             Err(error) => requests.into_iter().map(|_| Err(error.clone())).collect(),
@@ -745,7 +745,7 @@ where
 
     fn query_batch_with_tally(
         &self,
-        requests: Vec<BatchQueryRequest>,
+        requests: ryo_query::inbound::use_cases::query::types::BatchQueryRequests,
     ) -> QueryBatchReport<QueryError> {
         match rows(&self.project, self.memory.clone()) {
             Ok(use_case) => use_case.query_batch_with_tally(requests),
@@ -760,7 +760,10 @@ where
         rows(&self.project, self.memory.clone())?.cache_read()
     }
 
-    fn cache_keep(&self, scopes: Vec<QueryKeptScope>) -> Result<QueryCacheKeepOutcome, QueryError> {
+    fn cache_keep(
+        &self,
+        scopes: ryo_query::inbound::use_cases::query::types::QueryKeptScopes,
+    ) -> Result<QueryCacheKeepOutcome, QueryError> {
         rows(&self.project, self.memory.clone())?.cache_keep(scopes)
     }
 

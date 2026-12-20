@@ -3,6 +3,7 @@
 
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
+use core::ops::{Deref, DerefMut};
 use std::num::NonZeroU32;
 /// A place among the bytes of the text the library read, from zero.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -175,11 +176,123 @@ pub(crate) struct Raw {
     pub previous: Option<NodeLink>,
 }
 
+/// Reusable storage holding the concrete Go syntax tree's raw preorder nodes.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct RawNodes(pub Vec<Raw>);
+
+impl Deref for RawNodes {
+    type Target = Vec<Raw>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl DerefMut for RawNodes {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl AsRef<[Raw]> for RawNodes {
+    fn as_ref(&self) -> &[Raw] {
+        &self.0
+    }
+}
+
+impl From<Vec<Raw>> for RawNodes {
+    fn from(value: Vec<Raw>) -> Self {
+        Self(value)
+    }
+}
+
+/// Parent grammar form of a concrete syntax node, or `Root` for the root node.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ParentForm {
+    /// Grammar form of the enclosing parent node.
+    Present(GrammarForm),
+    /// The node is the root and has no parent.
+    Root,
+}
+
+impl From<Option<GrammarForm>> for ParentForm {
+    fn from(value: Option<GrammarForm>) -> Self {
+        match value {
+            Some(form) => Self::Present(form),
+            None => Self::Root,
+        }
+    }
+}
+
+impl From<ParentForm> for Option<GrammarForm> {
+    fn from(value: ParentForm) -> Self {
+        match value {
+            ParentForm::Present(form) => Some(form),
+            ParentForm::Root => None,
+        }
+    }
+}
+
+/// Concrete grammar node index located by a query, or absent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum GrammarNode {
+    /// Index of the matched child node.
+    Present(Index),
+    /// No matching child node exists.
+    Absent,
+}
+
+impl From<Option<Index>> for GrammarNode {
+    fn from(value: Option<Index>) -> Self {
+        match value {
+            Some(index) => Self::Present(index),
+            None => Self::Absent,
+        }
+    }
+}
+
+impl From<GrammarNode> for Option<Index> {
+    fn from(value: GrammarNode) -> Self {
+        match value {
+            GrammarNode::Present(index) => Some(index),
+            GrammarNode::Absent => None,
+        }
+    }
+}
+
+/// End byte offset of an empty label statement, or absent when the node is not an empty label.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LabelEnd {
+    /// End byte offset assigned to the empty label statement.
+    Present(ByteIndex),
+    /// Node is not an empty label.
+    Absent,
+}
+
+impl From<Option<ByteIndex>> for LabelEnd {
+    fn from(value: Option<ByteIndex>) -> Self {
+        match value {
+            Some(index) => Self::Present(index),
+            None => Self::Absent,
+        }
+    }
+}
+
+impl From<LabelEnd> for Option<ByteIndex> {
+    fn from(value: LabelEnd) -> Self {
+        match value {
+            LabelEnd::Present(index) => Some(index),
+            LabelEnd::Absent => None,
+        }
+    }
+}
+
 /// The library's tree of a file: its nodes in the order the library visits them, the first the root, and the text they span.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Concrete<'a> {
     /// The nodes.
-    pub nodes: Vec<Raw>,
+    pub nodes: RawNodes,
     /// The text the nodes span.
     pub text: GoText<'a>,
 }

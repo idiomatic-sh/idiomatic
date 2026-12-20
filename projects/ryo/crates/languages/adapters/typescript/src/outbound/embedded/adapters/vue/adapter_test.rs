@@ -76,7 +76,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 fn subject(ask: Input) -> Value {
     let (Ask::Found(text) | Ask::Aligned(text)) = ask;
-    let mut blocks = Vec::new();
+    let mut blocks = crate::outbound::embedded::types::ScriptStretches::default();
     super::factory::new(QuietKit).blocks(Markup(text), &mut blocks);
     match ask {
         Ask::Found(_) => Box::leak(

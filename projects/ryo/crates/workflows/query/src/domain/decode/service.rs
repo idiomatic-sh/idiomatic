@@ -174,10 +174,10 @@ where
         emit: &PlanEmit,
         shape: &Shape,
         words: &AnswerWords,
-    ) -> Vec<EmittedRow> {
+    ) -> super::types::DecodedEmittedRows {
         let row_total = usize::from(self.table.rows());
         if row_total == 0_usize {
-            return Vec::new();
+            return super::types::DecodedEmittedRows::default();
         }
         let cols = shape.as_ref();
         let payload_width = cols.len();
@@ -246,7 +246,7 @@ where
             });
         }
 
-        emitted
+        super::types::DecodedEmittedRows(emitted)
     }
 
     fn decode_rows_answer(
@@ -259,7 +259,7 @@ where
         partial: &[PartialRead],
     ) -> DecodedAnswer {
         DecodedAnswer {
-            rows: self.decode_answers(rule, emit, shape, words),
+            rows: self.decode_answers(rule, emit, shape, words).0,
             skipped: Vec::new(),
             unknowns: partial
                 .iter()
@@ -345,7 +345,7 @@ where
 
     fn project_rows(
         &self,
-        query_headings: &[Vec<ColumnName>],
+        query_headings: &[super::types::QueryColumnHeadings],
         emitted: &[EmittedRow],
         limit: RowLimit,
         plurality: QueryPlurality,

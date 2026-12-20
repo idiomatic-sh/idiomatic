@@ -10,7 +10,7 @@ use ryo_query::inbound::use_cases::query::errors::QueryError as CoreQueryError;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
 use ryo_query::inbound::use_cases::query::types::{
     BatchQueryRequest, FailedPort, QueryBatchReport, QueryBuildIdentity, QueryCacheKeepOutcome,
-    QueryCacheSnapshot, QueryKeptScope, QueryReport as CoreQueryReport, RunReport as CoreRunReport,
+    QueryCacheSnapshot, QueryReport as CoreQueryReport, RunReport as CoreRunReport,
     RunRequest as CoreRunRequest, SessionReportOutput,
 };
 use ryo_relations::description::types::{HostColumnName, HostKind, HostRelationName, LanguageName};
@@ -27,14 +27,14 @@ impl QueryUseCase for NoDispatch {
 
     fn query_batch(
         &self,
-        _: Vec<BatchQueryRequest>,
-    ) -> Vec<Result<CoreQueryReport, CoreQueryError>> {
+        _: ryo_query::inbound::use_cases::query::types::BatchQueryRequests,
+    ) -> ryo_query::inbound::use_cases::query::types::BatchQueryOutcomes {
         panic!("an empty batch should never reach the workflow")
     }
 
     fn query_batch_with_tally(
         &self,
-        _: Vec<BatchQueryRequest>,
+        _: ryo_query::inbound::use_cases::query::types::BatchQueryRequests,
     ) -> QueryBatchReport<CoreQueryError> {
         panic!("an empty batch should never reach the workflow")
     }
@@ -55,7 +55,10 @@ impl QueryUseCase for NoDispatch {
         panic!("cache_read unused by lint entry test")
     }
 
-    fn cache_keep(&self, _: Vec<QueryKeptScope>) -> Result<QueryCacheKeepOutcome, CoreQueryError> {
+    fn cache_keep(
+        &self,
+        _: ryo_query::inbound::use_cases::query::types::QueryKeptScopes,
+    ) -> Result<QueryCacheKeepOutcome, CoreQueryError> {
         panic!("cache_keep unused by lint entry test")
     }
 

@@ -1,8 +1,8 @@
 //! Implementation of `FileView`: reading a walked TOML file's syntax and decoded tokens.
 use super::interface::{FileViewReadServicePort, FileViewServicePort};
 use super::types::{
-    DecodedSlice, Decodings, Modelled, ParserScratch, TextSlice, TomlFile, TomlScratch, TomlSyntax,
-    ViewPorts, WrittenSlice,
+    DecodedSlice, DecodedToken, Decodings, Modelled, ParserScratch, TextSlice, TomlFile,
+    TomlScratch, TomlSyntax, ViewPorts, WrittenSlice,
 };
 use crate::domain::key_slots::types::KeyText;
 use crate::domain::syntax::types as syntax_types;
@@ -64,8 +64,10 @@ where
         KeyText(if self.kind(tree, at) == Kind::Token(Token::UnquotedKey) {
             self.written(tree, at).0
         } else {
-            self.decoded(tree, at)
-                .map_or_else(|| self.written(tree, at).0, |slice| slice.0)
+            match self.decoded(tree, at) {
+                DecodedToken::Recorded(slice) => slice.0,
+                DecodedToken::Unrecorded => self.written(tree, at).0,
+            }
         })
     }
 
@@ -94,15 +96,19 @@ where
         self.between(syntax, span.start, span.end)
     }
 
-    fn decoded<'f>(&self, syntax: &TomlSyntax<'f>, at: Position) -> Option<DecodedSlice<'f>> {
+    fn decoded<'f>(&self, syntax: &TomlSyntax<'f>, at: Position) -> DecodedToken<'f> {
         let span = Element::from((syntax.table, at)).span;
-        let slice = *syntax.decodings.places.get(&span)?;
+        let Some(&slice) = syntax.decodings.places.get(&span) else {
+            return DecodedToken::Unrecorded;
+        };
         syntax
             .decodings
             .text
             .0
             .get(usize::from(slice.start)..usize::from(slice.end))
-            .map(DecodedSlice)
+            .map_or(DecodedToken::Unrecorded, |text| {
+                DecodedToken::Recorded(DecodedSlice(text))
+            })
     }
 
     fn span_at(&self, syntax: &TomlSyntax<'_>, at: Position) -> ByteSpan {

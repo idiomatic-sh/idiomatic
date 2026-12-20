@@ -1,5 +1,7 @@
 //! The `node` concept's interface.
-use super::types::{Numbered, SyntaxFile, TypedIndex, WalkedAstView};
+use super::types::{
+    FoundNode, NodePosition, Numbered, SyntaxFile, TypedIndex, TypedNodes, WalkedAstView,
+};
 use crate::domain::labels::types::Field;
 use crate::domain::model_lexical::types::{EmbeddedSite, TypedTree};
 use crate::domain::model_names::interface::NameBatchServicePort;
@@ -39,42 +41,41 @@ pub(crate) trait NodeServicePort: NodeIndexServicePort {
     type Recorder: Instruments;
     /// Access the worker recorder without cloning it for individual rows.
     fn instruments(&self) -> &Self::Recorder;
-    /// The id the walk gave a typed node; none for a node the walk did not open.
+    /// The id the walk gave a typed node; absent for a node the walk did not open.
     #[must_use = "returns a value that should be used by the caller"]
-    fn id_of<'t>(&self, node: impl Into<AnyNodeRef<'t>>) -> Option<Position>;
+    fn id_of<'t>(&self, node: impl Into<AnyNodeRef<'t>>) -> NodePosition;
 
     /// The id the table gave the node at `place`: the place itself in the file's own tree, counted from its segment's root in an
     /// embedded segment.
     #[must_use = "returns a value that should be used by the caller"]
     fn table_id(&self, segments: &[EmbeddedSite], place: Position) -> Position;
 
-    /// The place of the node the table gave the id `id`: what `table_id` is undone by. None for a token and for an id past the
+    /// The place of the node the table gave the id `id`: what `table_id` is undone by. Absent for a token and for an id past the
     /// nodes.
     #[must_use = "returns a value that should be used by the caller"]
-    fn place_of_id(&self, tree: TypedTree<'_, '_>, id: Position) -> Option<Position>;
+    fn place_of_id(&self, tree: TypedTree<'_, '_>, id: Position) -> NodePosition;
 
-    /// The id a key cell names in the file `file`: none for a cell that is no element's id of this file (the node of another
+    /// The id a key cell names in the file `file`: absent for a cell that is no element's id of this file (the node of another
     /// file, a number, a word). The id may still be past the file's elements: no row is written for it.
     #[must_use = "returns a value that should be used by the caller"]
-    fn keyed_id(&self, file: FileId, key: CellWord) -> Option<Position>;
+    fn keyed_id(&self, file: FileId, key: CellWord) -> NodePosition;
 
-    /// The node of the file a key cell names, by its place: none for a cell that is no node of this file (another file's node, a
+    /// The node of the file a key cell names, by its place: absent for a cell that is no node of this file (another file's node, a
     /// token, an id past the nodes).
     #[must_use = "returns a value that should be used by the caller"]
-    fn keyed_place(&self, file: FileId, tree: TypedTree<'_, '_>, key: CellWord)
-    -> Option<Position>;
+    fn keyed_place(&self, file: FileId, tree: TypedTree<'_, '_>, key: CellWord) -> NodePosition;
 
-    /// The syntax node of the file's own tree a key cell names: none for a cell that is no node of this file's own tree.
+    /// The syntax node of the file's own tree a key cell names: absent for a cell that is no node of this file's own tree.
     #[must_use = "returns a value that should be used by the caller"]
-    fn keyed_node(&self, file: &SyntaxFile<'_>, key: CellWord) -> Option<Position>;
+    fn keyed_node(&self, file: &SyntaxFile<'_>, key: CellWord) -> NodePosition;
 
     /// The id after the last element of the file's own tree: its nodes, then its tokens. The embedded segments follow.
     #[must_use = "returns a value that should be used by the caller"]
     fn own_end(&self, file: &SyntaxFile<'_>) -> Position;
 
-    /// The typed node of a syntax node id; none for a token and for an id the file does not have.
+    /// The typed node of a syntax node id; absent for a token and for an id the file does not have.
     #[must_use = "returns a value that should be used by the caller"]
-    fn node_at<'f>(&self, file: &SyntaxFile<'f>, id: Position) -> Option<AnyNodeRef<'f>>;
+    fn node_at<'f>(&self, file: &SyntaxFile<'f>, id: Position) -> FoundNode<'f>;
 
     /// The syntax nodes of the file, in id order.
     #[cfg(test)]
@@ -92,7 +93,7 @@ pub(crate) trait NodeServicePort: NodeIndexServicePort {
 
     /// A semantic fact uses the public ID even when its typed node lives after a
     /// physical token segment in the table.
-    fn semantic_node<'f>(&self, file: &SyntaxFile<'f>, id: Position) -> Option<AnyNodeRef<'f>>;
+    fn semantic_node<'f>(&self, file: &SyntaxFile<'f>, id: Position) -> FoundNode<'f>;
 
     /// Iterates every semantic node of `kind` across the file's own tree and embedded segments.
     fn semantic_nodes_of_kind<'f>(
@@ -137,10 +138,10 @@ pub(crate) trait NodeServicePort: NodeIndexServicePort {
     where
         Self: 'a;
     /// Appends every pre-order typed node of `module` to `nodes` using the same traversal as `Walker`.
-    fn collect_mod_nodes<'t>(&self, module: &'t Mod, nodes: &mut Vec<AnyNodeRef<'t>>);
+    fn collect_mod_nodes<'t>(&self, module: &'t Mod, nodes: &mut TypedNodes<'t>);
 
     /// Appends every pre-order typed node of `exprs` to `nodes` using the same traversal as `Walker`.
-    fn collect_expr_nodes<'t>(&self, exprs: &'t [ModExpression], nodes: &mut Vec<AnyNodeRef<'t>>);
+    fn collect_expr_nodes<'t>(&self, exprs: &'t [ModExpression], nodes: &mut TypedNodes<'t>);
 
     /// Materializes `TypedIndex` in exact `Walker` pre-order from `ast`.
     #[must_use = "returns the materialized typed node index"]

@@ -69,12 +69,12 @@ impl<D: InternServicePort, I: Instruments> WordProjectionServicePort
     fn group(
         &self,
         bindings: &[ScanBinding],
-        groups: &BTreeMap<GroupKey, PreparedGroup>,
+        groups: &crate::file_visit::types::PreparedGroups,
         file: &ScanFile<'_>,
-    ) -> BTreeMap<GroupKey, Vec<GroupRuleEntry>> {
+    ) -> super::types::GroupedRuleEntries {
         self.instruments
             .measure(ScanPoint::ScanGroupEntries.into(), || {
-                group_entries_for_file(bindings, groups, file)
+                super::types::GroupedRuleEntries(group_entries_for_file(bindings, groups, file))
             })
     }
 

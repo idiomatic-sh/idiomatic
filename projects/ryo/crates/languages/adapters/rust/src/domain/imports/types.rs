@@ -38,6 +38,33 @@ pub(crate) struct Import {
     pub target: Symbol,
 }
 
+/// Result of resolving one leaf of a `use` tree.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LeafImport {
+    /// The leaf binds and imports this target.
+    Bound(Import),
+    /// The leaf names nothing.
+    Absent,
+}
+
+impl From<Option<Import>> for LeafImport {
+    fn from(value: Option<Import>) -> Self {
+        match value {
+            Some(import) => Self::Bound(import),
+            None => Self::Absent,
+        }
+    }
+}
+
+impl From<LeafImport> for Option<Import> {
+    fn from(value: LeafImport) -> Self {
+        match value {
+            LeafImport::Bound(import) => Some(import),
+            LeafImport::Absent => None,
+        }
+    }
+}
+
 /// Operations for joining the segments of one import path.
 pub(crate) struct ImportSpelling<N, A> {
     /// Assemble the spelling in the file symbol table.

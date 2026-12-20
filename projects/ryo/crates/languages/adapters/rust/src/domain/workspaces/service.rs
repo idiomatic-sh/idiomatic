@@ -5,12 +5,14 @@ use super::errors::WorkspacesError;
 use super::interface::WorkspacesServicePort;
 use super::types::{
     Exclusion, Globbing, Looking, Reason, SegmentMatch, WorkspaceConfiguration, WorkspaceMembers,
+    WorkspaceRoot,
 };
 use crate::domain::dependencies::interface::ReadDeclarationsServicePort as ReadDeclarations;
 use crate::domain::dependencies::types::Shared;
 use crate::domain::paths::interface::PathsServicePort as Paths;
 use crate::domain::paths::types::{
-    Entry, EntryKind, EntryName, Lying, Matching, Relative, RepoPath, Section, Settlement,
+    DirectoryEntries, Entry, EntryKind, EntryName, KnownAnswer, Lying, Matching, Relative,
+    RepoPath, RepoPathList, Section, Settlement,
 };
 use crate::domain::rust_targets::types::{Manifest, Pattern, WorkspaceSection};
 use ryo_language::Instruments;
@@ -45,10 +47,11 @@ impl<P: Paths, D: ReadDeclarations, I: Instruments> WorkspacesService<P, D, I> {
         looking: &mut Looking,
         directory: &RepoPath,
     ) -> impl Iterator<Item = Entry> + use<P, D, I> {
-        self.paths
-            .told(&mut looking.directories, directory)
-            .into_iter()
-            .flatten()
+        let entries = match self.paths.told(&mut looking.directories, directory) {
+            KnownAnswer::Known(DirectoryEntries(entries)) => entries,
+            KnownAnswer::Unknown => Vec::new(),
+        };
+        entries.into_iter()
     }
 
     /// Whether `name` matches `pattern`, as it was told, or why `pattern` is invalid.
@@ -58,15 +61,14 @@ impl<P: Paths, D: ReadDeclarations, I: Instruments> WorkspacesService<P, D, I> {
         pattern: &Pattern,
         name: &EntryName,
     ) -> Result<Matching, Reason> {
-        self.paths
-            .told(
-                &mut looking.matches,
-                &SegmentMatch {
-                    pattern: pattern.clone(),
-                    name: name.clone(),
-                },
-            )
-            .unwrap_or(Ok(Matching::Differs))
+        Option::from(self.paths.told(
+            &mut looking.matches,
+            &SegmentMatch {
+                pattern: pattern.clone(),
+                name: name.clone(),
+            },
+        ))
+        .unwrap_or(Ok(Matching::Differs))
     }
 
     /// Whether the text has a pattern's characters.
@@ -95,7 +97,9 @@ impl<P: Paths, D: ReadDeclarations, I: Instruments> WorkspacesService<P, D, I> {
                 }
                 validated = true;
                 if self.matching_of(looking, part, &entry.name)? == Matching::Matches {
-                    next.extend(self.paths.join(parent, &Relative(entry.name.0.clone())));
+                    next.extend(Option::from(
+                        self.paths.join(parent, &Relative(entry.name.0.clone())),
+                    ));
                 }
             }
         }
@@ -123,7 +127,9 @@ impl<P: Paths, D: ReadDeclarations, I: Instruments> WorkspacesService<P, D, I> {
             } else {
                 found
                     .iter()
-                    .filter_map(|parent| self.paths.join(parent, &Relative(part.0.clone())))
+                    .filter_map(|parent| {
+                        Option::from(self.paths.join(parent, &Relative(part.0.clone())))
+                    })
                     .collect()
             };
         }
@@ -135,8 +141,7 @@ impl<P: Paths, D: ReadDeclarations, I: Instruments> WorkspacesServicePort
     for WorkspacesService<P, D, I>
 {
     fn load(&self, looking: &mut Looking, path: &RepoPath) -> Result<Manifest, Reason> {
-        self.paths
-            .told(&mut looking.manifests, path)
+        Option::from(self.paths.told(&mut looking.manifests, path))
             .unwrap_or_else(|| Err(Reason(PENDING.into())))
     }
 
@@ -145,27 +150,31 @@ impl<P: Paths, D: ReadDeclarations, I: Instruments> WorkspacesServicePort
         looking: &mut Looking,
         directory: &RepoPath,
     ) -> impl Iterator<Item = WorkspaceConfiguration> + use<P, D, I> {
-        self.paths
-            .told(&mut looking.configurations, directory)
-            .into_iter()
-            .flatten()
+        let configurations = match self.paths.told(&mut looking.configurations, directory) {
+            KnownAnswer::Known(configurations) => configurations,
+            KnownAnswer::Unknown => Vec::new(),
+        };
+        configurations.into_iter()
     }
 
-    fn root_of(&self, looking: &mut Looking, path: &RepoPath) -> Option<RepoPath> {
+    fn root_of(&self, looking: &mut Looking, path: &RepoPath) -> WorkspaceRoot {
         // A manifest that cannot be read is refused where the packages are read; here it names no workspace.
         let Ok(manifest) = self.load(looking, path) else {
-            return None;
+            return WorkspaceRoot::Absent;
         };
         if matches!(manifest.workspace, Section::Present(_)) {
-            return Some(path.clone());
+            return WorkspaceRoot::Found(path.clone());
         }
         if let Section::Present(package) = &manifest.package
             && let Section::Present(named) = &package.workspace
         {
-            return self
-                .paths
-                .join(&self.paths.directory_of(path), &Relative(named.0.clone()))
-                .map(|directory| self.paths.manifest_in(&directory));
+            return WorkspaceRoot::from(
+                Option::from(
+                    self.paths
+                        .join(&self.paths.directory_of(path), &Relative(named.0.clone())),
+                )
+                .map(|directory| self.paths.manifest_in(&directory)),
+            );
         }
         let mut directory = self.paths.directory_of(path);
         while !directory.is_empty() {
@@ -175,10 +184,10 @@ impl<P: Paths, D: ReadDeclarations, I: Instruments> WorkspacesServicePort
                 .load(looking, &candidate)
                 .is_ok_and(|each| matches!(each.workspace, Section::Present(_)))
             {
-                return Some(candidate);
+                return WorkspaceRoot::Found(candidate);
             }
         }
-        None
+        WorkspaceRoot::Absent
     }
 
     fn excluded(
@@ -190,13 +199,13 @@ impl<P: Paths, D: ReadDeclarations, I: Instruments> WorkspacesServicePort
         let left_out = workspace
             .exclude
             .iter()
-            .filter_map(|each| self.paths.join(root, &Relative(each.0.clone())))
+            .filter_map(|each| Option::from(self.paths.join(root, &Relative(each.0.clone()))))
             .any(|each| self.paths.within(path, &each) == Lying::Within);
         let named = workspace
             .members
             .iter()
             .filter(|each| Self::is_pattern(each) == Globbing::Plain)
-            .filter_map(|each| self.paths.join(root, &Relative(each.0.clone())))
+            .filter_map(|each| Option::from(self.paths.join(root, &Relative(each.0.clone()))))
             .any(|each| self.paths.within(path, &each) == Lying::Within);
         if left_out && !named {
             Exclusion::Excluded
@@ -248,8 +257,7 @@ impl<P: Paths, D: ReadDeclarations, I: Instruments> WorkspacesServicePort
                     }
                 }
                 Globbing::Plain => members.extend(
-                    self.paths
-                        .join(&directory, &Relative(pattern.0.clone()))
+                    Option::from(self.paths.join(&directory, &Relative(pattern.0.clone())))
                         .map(|found| self.paths.manifest_in(&found)),
                 ),
             }
@@ -311,7 +319,7 @@ impl<P: Paths, D: ReadDeclarations, I: Instruments> WorkspacesServicePort
             Settlement::Wanting
         }
     }
-    fn candidates(&self, supplied: &[ManifestFile]) -> Vec<RepoPath> {
+    fn candidates(&self, supplied: &[ManifestFile]) -> RepoPathList {
         self.instruments.measure(
             PointName::from(concat!(
                 module_path!(),
@@ -319,13 +327,16 @@ impl<P: Paths, D: ReadDeclarations, I: Instruments> WorkspacesServicePort
                 stringify!(WorkspaceInputs.candidates)
             )),
             || {
-                supplied
-                    .iter()
-                    .map(|manifest| RepoPath(manifest.path.as_ref().into()))
-                    .filter(|path| {
-                        *self.paths.name_of(path).0 == *crate::domain::paths::constants::MANIFEST
-                    })
-                    .collect()
+                RepoPathList(
+                    supplied
+                        .iter()
+                        .map(|manifest| RepoPath(manifest.path.as_ref().into()))
+                        .filter(|path| {
+                            *self.paths.name_of(path).0
+                                == *crate::domain::paths::constants::MANIFEST
+                        })
+                        .collect(),
+                )
             },
         )
     }

@@ -2,8 +2,7 @@
 use super::types::ExtentBounds;
 use super::types::{
     CatalogFillMeta, CatalogSnapshot, EngineFillRequest, EngineFillResult, FillWordState,
-    GroupTableCopy, NamedReadBuffers, NamedReadContext, NamedReadResult, PackedHostTable,
-    WordTranslationCache,
+    GroupTableCopy, NamedReadBuffers, NamedReadContext, NamedReadResult, WordTranslationCache,
 };
 use crate::host_tables::interface::HostTablesServicePort;
 use crate::host_tables::types::HostValue;
@@ -22,7 +21,6 @@ use ryo_table::table::types::{CellKind, CellWord, Count};
 use ryo_table::table::types::{ReservedWords, WordMap};
 use ryo_table::table_fill::interface::TableFillServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
-use std::collections::BTreeMap;
 
 /// Worker-level policy for table fills and translation.
 pub trait FileRelationsServicePort {
@@ -120,7 +118,7 @@ pub trait SharedHostServicePort<S: Tables> {
         &mut self,
         referenced: &[HostSource],
         words: &mut Dictionary,
-    ) -> BTreeMap<HostSource, Result<PackedHostTable<S::Packed>, FileRefusal>>;
+    ) -> super::types::SharedHostTableMap<S::Packed>;
 }
 #[cfg(test)]
 /// Bind the selected resources for jobhost operations.
@@ -131,7 +129,7 @@ pub trait JobHostServicePort<S: Tables> {
         &mut self,
         referenced: &[HostSource],
         words: &mut Dictionary,
-    ) -> BTreeMap<HostSource, Result<S::Table, FileRefusal>>;
+    ) -> super::types::JobHostTableMap<S::Table>;
 }
 /// Bind the selected resources for groupcopy operations.
 pub trait GroupCopyServicePort<S: Tables> {

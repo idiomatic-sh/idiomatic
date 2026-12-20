@@ -49,3 +49,30 @@ pub(crate) struct Note {
     /// The imports.
     pub imports: Vec<ImportNote>,
 }
+
+/// Decoded note slot for one file in project-level linking and namespace resolution.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum FileNote {
+    /// Decoded note recorded for the file.
+    Recorded(Note),
+    /// No note was recorded for the file.
+    Absent,
+}
+
+impl From<Option<Note>> for FileNote {
+    fn from(value: Option<Note>) -> Self {
+        match value {
+            Some(note) => Self::Recorded(note),
+            None => Self::Absent,
+        }
+    }
+}
+
+impl From<FileNote> for Option<Note> {
+    fn from(value: FileNote) -> Self {
+        match value {
+            FileNote::Recorded(note) => Some(note),
+            FileNote::Absent => None,
+        }
+    }
+}

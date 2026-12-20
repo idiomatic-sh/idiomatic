@@ -11,7 +11,7 @@ use crate::scan::types::{
     EnabledRule, EnabledRules, FileLanguage, RequestPlace, SelectionNumber, SyntaxGate,
 };
 use instrumentation::Off;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashSet;
 use ryo_operators::operator_catalog::types::OperatorCall;
 use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
 use ryo_operators::prepare::interface::PrepareServicePort as _;
@@ -314,7 +314,7 @@ fn check(service: &impl DemandServicePort) {
         vocabularies: Box::new([]),
         paths: &[],
         catalog: crate::scan::concepts::catalog_snapshot::service_test::snapshot(),
-        groups: BTreeMap::new(),
+        groups: crate::file_visit::types::PreparedGroups::default(),
         target_languages: FxHashSet::default(),
         cut_bindings: FxHashSet::default(),
         open_counters: OpenCounters::default(),
@@ -325,8 +325,8 @@ fn check(service: &impl DemandServicePort) {
         rows: RowKeeping::OnePerKey,
         request: RequestPlace::from(0_u32),
     }];
-    let mut cached = FxHashMap::default();
-    let refusals = BTreeMap::new();
+    let mut cached = super::types::FileDemandCache::default();
+    let refusals = super::types::HostRefusals::default();
     let rules = EnabledRules {
         selection: SelectionNumber::from(0_u32),
         rules: &enabled,

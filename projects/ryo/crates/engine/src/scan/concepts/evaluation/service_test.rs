@@ -922,7 +922,10 @@ fn carry_failure_is_isolated_across_groups_via_evaluate_file_body() {
             vocabularies: Box::new([]),
             paths: &[],
             catalog: catalog_snapshot::service_test::snapshot(),
-            groups: BTreeMap::from([(key0, empty_group()), (key1, empty_group())]),
+            groups: crate::file_visit::types::PreparedGroups(BTreeMap::from([
+                (key0, empty_group()),
+                (key1, empty_group()),
+            ])),
             target_languages: FxHashSet::default(),
             cut_bindings: FxHashSet::default(),
             open_counters: OpenCounters::default(),
@@ -1011,7 +1014,7 @@ fn project_tables_are_keyed_per_group_and_propagate_errors() {
         vocabularies: Box::new([]),
         paths: &[],
         catalog: catalog_snapshot::service_test::snapshot(),
-        groups,
+        groups: crate::file_visit::types::PreparedGroups(groups),
         target_languages: FxHashSet::default(),
         cut_bindings: FxHashSet::default(),
         open_counters: OpenCounters::default(),
@@ -1113,7 +1116,7 @@ fn scoped_lazy_fill_failure_preserves_unrelated_syntax_rejected_and_certified_ru
         vocabularies: Box::new([]),
         paths: &[],
         catalog: catalog_snapshot::service_test::snapshot(),
-        groups,
+        groups: crate::file_visit::types::PreparedGroups(groups),
         target_languages: FxHashSet::default(),
         cut_bindings: FxHashSet::default(),
         open_counters: OpenCounters::default(),
@@ -1362,7 +1365,7 @@ fn make_two_load_frozen<'p>(
         vocabularies: Box::new([]),
         paths,
         catalog: catalog_snapshot::service_test::snapshot(),
-        groups,
+        groups: crate::file_visit::types::PreparedGroups(groups),
         target_languages: FxHashSet::default(),
         cut_bindings: FxHashSet::default(),
         open_counters: OpenCounters::default(),
@@ -1625,7 +1628,10 @@ impl<D: InternServicePort, W: TableFill> CatalogFillServicePort
 impl<D: InternServicePort, W: TableFill> NamedFillServicePort
     for Output<'_, CountingFacts<D>, &mut [&mut W]>
 {
-    fn named(self, request: NamedRequest<'_, '_>) -> Vec<Result<FileRows, WalkError>> {
+    fn named(
+        self,
+        request: NamedRequest<'_, '_>,
+    ) -> ryo_language::connection::concepts::facts::types::NamedFillOutcomes {
         let out = self.1;
         self.0.named_calls += 1_usize;
         let sym = self
@@ -1637,7 +1643,14 @@ impl<D: InternServicePort, W: TableFill> NamedFillServicePort
             c0.push(CellWord::from(u64::from(u32::from(sym))));
             sink.column(c0);
         }
-        vec![Ok(FileRows::Complete); request.relations.len()]
+        ryo_language::connection::concepts::facts::types::NamedFillOutcomes(vec![
+            Ok(
+                FileRows::Complete
+            );
+            request
+                .relations
+                .len()
+        ])
     }
 }
 

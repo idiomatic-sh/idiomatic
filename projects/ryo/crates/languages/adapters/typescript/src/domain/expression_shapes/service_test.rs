@@ -80,9 +80,8 @@ fn subject(service: &impl ExpressionShapesServicePort, (): ()) -> bool {
         classes: &shapes.classes,
         completeness: KeyCompleteness::Whole,
     };
-    service
-        .words(&file, Position::from(0_u32), &mut sink, &mut key_buf)
-        .is_some()
+    service.words(&file, Position::from(0_u32), &mut sink, &mut key_buf)
+        == super::types::ShapeWordsOutcome::Emitted
         && key_buf.completeness == KeyCompleteness::Whole
 }
 
@@ -132,7 +131,7 @@ where
     };
     assert_eq!(
         service.words(&input, 1_u32.into(), &mut sink, &mut key),
-        Some(())
+        super::types::ShapeWordsOutcome::Emitted
     );
     let mut expression_shape_out = fixture::rows([]);
     let expression_shape_expected = fixture::rows([ExpressionShapeRow {

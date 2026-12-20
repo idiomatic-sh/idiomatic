@@ -13,7 +13,6 @@ use ryo_language::connection::concepts::facts::interface::{
 use ryo_language::connection::errors::WalkError;
 use ryo_language::connection::types::FactAnswer;
 use ryo_language::connection::types::FileCompleteness;
-use ryo_language::connection::types::FileRows;
 use ryo_language::connection::types::FillCompleteness;
 use ryo_language::connection::types::NamedRequest;
 use ryo_operators::operator_catalog::errors::RenderContext;
@@ -122,8 +121,11 @@ impl CatalogFillServicePort for TestDestination {
 }
 
 impl NamedFillServicePort for TestDestination {
-    fn named(self, _request: NamedRequest<'_, '_>) -> Vec<Result<FileRows, WalkError>> {
-        Vec::new()
+    fn named(
+        self,
+        _request: NamedRequest<'_, '_>,
+    ) -> ryo_language::connection::concepts::facts::types::NamedFillOutcomes {
+        ryo_language::connection::concepts::facts::types::NamedFillOutcomes::default()
     }
 }
 

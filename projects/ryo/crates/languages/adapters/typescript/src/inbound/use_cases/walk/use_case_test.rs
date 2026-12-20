@@ -44,7 +44,6 @@ use ryo_language::Instruments;
 use ryo_language::InternServicePort as Dictionaries;
 use ryo_language::LookupServicePort as Lookup;
 use ryo_language::NameText;
-use ryo_language::Offset;
 use ryo_language::Relation;
 use ryo_language::Symbol;
 use ryo_language::TextBytes;
@@ -633,7 +632,11 @@ impl EmbeddedOutboundPort for InvalidHost {
         EmbeddedFake.claims(path)
     }
 
-    fn blocks(&self, text: Markup<'_>, out: &mut Vec<Stretch>) {
+    fn blocks(
+        &self,
+        text: Markup<'_>,
+        out: &mut crate::outbound::embedded::types::ScriptStretches,
+    ) {
         assert_eq!(text.0, "x;y;");
         out.clear();
         out.push(Stretch {
@@ -677,7 +680,7 @@ fn bad_range(start: usize, end: usize) -> Result<Outcome, WalkError> {
     });
     assert_eq!(visits.count, 0);
     scratch.reset_after_file();
-    assert_eq!(scratch.as_mut().blocks, []);
+    assert!(scratch.as_mut().blocks.is_empty());
     assert_eq!(scratch.as_mut().script.0, b"");
     result.map(|()| Outcome::Visits(visits.count))
 }
@@ -715,7 +718,7 @@ fn warm_host() -> Result<Outcome, WalkError> {
     let ranges = scratch.as_mut().blocks.as_ptr();
     let bytes = scratch.as_mut().script.0.as_ptr();
     scratch.reset_after_file();
-    assert_eq!(scratch.as_mut().blocks, []);
+    assert!(scratch.as_mut().blocks.is_empty());
     assert_eq!(scratch.as_mut().script.0, b"");
     read(b"<script>x;</script>", &mut scratch)?;
     assert_eq!(scratch.as_mut().script.0, b"        x;         ");
@@ -728,7 +731,7 @@ fn warm_host() -> Result<Outcome, WalkError> {
         Err(WalkError::Unsupported)
     );
     scratch.reset_after_file();
-    assert_eq!(scratch.as_mut().blocks, []);
+    assert!(scratch.as_mut().blocks.is_empty());
     assert_eq!(scratch.as_mut().script.0, b"");
     assert_eq!(scratch.as_mut().blocks.as_ptr(), ranges);
     assert_eq!(scratch.as_mut().script.0.as_ptr(), bytes);
@@ -853,7 +856,7 @@ where
         tree: &FileColumns,
         buffers: &mut Self::Projection,
         out: &mut FlowFacts,
-        semantics_out: Option<&mut SemanticFacts>,
+        semantics_out: crate::outbound::syntax::types::FlowSemanticsOutput<'_>,
     ) {
         match input.scope {
             FlowScope::GraphOnly => {
@@ -875,7 +878,7 @@ where
         text: ByteSlice<'_>,
         tree: &FileColumns,
         decoded: &TokenSpellings,
-        semantics: Option<&SemanticFacts>,
+        semantics: crate::outbound::syntax::types::PatternSemantics<'_>,
         out: &mut PatternFacts,
     ) {
         let _prev = self.counts.patterns.fetch_add(1_usize, Ordering::Relaxed);
@@ -1197,10 +1200,14 @@ where
     fn release_shapes(&self, shapes: &mut ShapeTable) {
         self.inner.release_shapes(shapes);
     }
-    fn release_lines(&self, lines: &mut Vec<Offset>) {
+    fn release_lines(&self, lines: &mut crate::domain::model::types::LineStarts) {
         self.inner.release_lines(lines);
     }
-    fn line_starts(&self, source: ByteSlice<'_>, starts: &mut Vec<Offset>) {
+    fn line_starts(
+        &self,
+        source: ByteSlice<'_>,
+        starts: &mut crate::domain::model::types::LineStarts,
+    ) {
         let _previous = self.counts.lines.fetch_add(1, Ordering::Relaxed);
         self.inner.line_starts(source, starts);
     }

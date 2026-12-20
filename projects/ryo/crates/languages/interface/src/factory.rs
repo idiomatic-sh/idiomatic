@@ -1,16 +1,24 @@
 //! Compose one language's project and worker construction policies.
-use crate::project::interface::ProjectServicePort;
+use crate::author::concepts::files::interface::FilesServicePort;
+use crate::author::concepts::project_context::interface::ProjectContextServicePort;
+use crate::author::types::ProjectDependencies;
+use crate::project::interface::{ProjectServicePort, WorkerRoles};
 
 use instrumentation::Instruments;
 
 /// Bind independently selected project and worker inputs to the registration kit.
-pub fn new<I, P, W>(
+pub fn new<I, F, C, P, R, W>(
     instruments: I,
     project: P,
     worker: W,
-) -> impl ProjectServicePort<I, Project = P, Worker = W>
+) -> impl ProjectServicePort<I, Files = F, Context = C, Project = P, Worker = W>
 where
     I: Instruments,
+    F: FilesServicePort + Send + Sync + 'static,
+    C: ProjectContextServicePort + Send + Sync + 'static,
+    P: Fn() -> ProjectDependencies<F, C>,
+    R: WorkerRoles,
+    W: Fn(I) -> R,
 {
     crate::project::factory::new(instruments, project, worker)
 }

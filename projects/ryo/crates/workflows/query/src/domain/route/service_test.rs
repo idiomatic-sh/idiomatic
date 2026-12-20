@@ -180,7 +180,7 @@ fn request_hosts_fills_file_number_and_text_columns() {
     let mut path_index = BTreeMap::new();
     let _prev = path_index.insert(FilePath::from("x.txt".to_owned()), FileId::from(4_u32));
     let hosts = route.build_request_hosts(
-        vec![HostRelation {
+        crate::domain::route::types::HostRelations(vec![HostRelation {
             name: HostRelationName::from("meta".to_owned()),
             columns: vec![
                 HostedColumn {
@@ -212,8 +212,8 @@ fn request_hosts_fills_file_number_and_text_columns() {
                     ],
                 },
             ],
-        }],
-        path_index,
+        }]),
+        crate::domain::route::types::FilePathIndex(path_index),
     );
     assert_eq!(hosts.shapes().len(), 1_usize, "one host shape built");
 

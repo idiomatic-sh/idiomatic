@@ -1,7 +1,7 @@
 //! Classification over caller-selected retained buffers.
 use crate::author::concepts::keys::interface::KeysServicePort;
 use crate::author::concepts::keys::types::{
-    KeyBatch, KeyStep, RetainedKeyIndex, StructuralKeySlot,
+    KeyBatch, KeyStep, RetainedKeyIndex, StructuralKeySlot, StructuralKeySlots,
 };
 use instrumentation::Instruments;
 use ryo_table::table::types::{Count, Position};
@@ -28,7 +28,7 @@ pub trait KeyClassesServicePort {
         + From<(
             &'a Self,
             &'a mut RetainedKeyIndex<Position, Word>,
-            &'a mut Vec<StructuralKeySlot>,
+            &'a mut StructuralKeySlots,
             Builder,
         )>
     where

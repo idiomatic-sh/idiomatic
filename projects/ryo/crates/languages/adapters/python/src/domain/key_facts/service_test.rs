@@ -104,15 +104,16 @@ fn subject(input: Input) -> Result<Value, Failure> {
         assert_eq!(state, KeyTableState::Whole);
         for numbered in crate::fixtures::contracts::nodes().typed_nodes(file) {
             if let AnyNodeRef::StmtExpr(statement) = numbered.node {
-                let class = crate::fixtures::contracts::nodes()
-                    .id_of(&*statement.value)
-                    .and_then(|id| {
-                        index
-                            .classes
-                            .get(usize::try_from(u32::from(id)).unwrap_or(usize::MAX))
-                            .copied()
-                            .flatten()
-                    });
+                let class = Option::<Position>::from(
+                    crate::fixtures::contracts::nodes().id_of(&*statement.value),
+                )
+                .and_then(|id| {
+                    index
+                        .classes
+                        .get(usize::try_from(u32::from(id)).unwrap_or(usize::MAX))
+                        .copied()
+                        .flatten()
+                });
                 shown.push(class.map_or_else(
                     || "-".to_owned(),
                     |found| {
@@ -207,7 +208,7 @@ impl<N: ConstantNumbersServicePort> ConstantNumbersServicePort for ObservedNumbe
         self.inner.float_key(value)
     }
 
-    fn negate(&self, value: RealKey) -> Option<RealKey> {
+    fn negate(&self, value: RealKey) -> crate::domain::constant_numbers::types::NegatedKey {
         self.inner.negate(value)
     }
 

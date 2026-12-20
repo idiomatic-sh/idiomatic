@@ -50,3 +50,21 @@ pub(crate) struct TokenAt {
     /// Its kind.
     pub token: Token,
 }
+
+/// Reusable stack of unmatched opening delimiters.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct OpenerStack(pub Vec<Opener>);
+
+impl std::ops::Deref for OpenerStack {
+    type Target = Vec<Opener>;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for OpenerStack {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}

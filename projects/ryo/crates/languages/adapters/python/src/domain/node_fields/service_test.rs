@@ -4,7 +4,7 @@ use super::interface::NodeFieldsServicePort;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::labels::types::Field;
-use crate::domain::node::types::{ChildField, Placed};
+use crate::domain::node::types::{ChildField, ChildFields, Placed};
 use crate::fixtures::contract::QuietKit;
 use ruff_python_ast::{AnyNodeRef, ModModule};
 
@@ -62,7 +62,7 @@ fn subject((source, target): Input) -> Result<Value, Failure> {
         Subject::Module => AnyNodeRef::ModModule(parsed.syntax()),
         Subject::Statement => AnyNodeRef::from(parsed.syntax().body.first().ok_or(())?),
     };
-    let mut fields = Vec::new();
+    let mut fields = ChildFields::default();
     super::factory::new(
         QuietKit,
         crate::domain::expression_fields::factory::new(QuietKit),
@@ -95,19 +95,19 @@ fn check(service: &impl NodeFieldsServicePort) {
     let parsed = ruff_python_parser::parse_module("pass").expect("one statement");
     let module = parsed.syntax();
     let expected = statement(module);
-    let mut body = Vec::new();
-    assert_ne!(body, expected);
+    let mut body = ChildFields::default();
+    assert_ne!(body.0, expected);
     service.module_body(module, &mut body);
-    assert_eq!(body, expected);
+    assert_eq!(body.0, expected);
     let placed = Placed {
         node: AnyNodeRef::ModModule(module),
         field: Field::Body,
         parent: None,
     };
-    let mut fields = Vec::new();
-    assert_ne!(fields, expected);
+    let mut fields = ChildFields::default();
+    assert_ne!(fields.0, expected);
     service.child_fields(placed, &mut fields);
-    assert_eq!(fields, expected);
+    assert_eq!(fields.0, expected);
 }
 
 #[test]

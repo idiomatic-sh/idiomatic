@@ -1,6 +1,6 @@
 //! Unit cases for `WalkedValuesService`.
 use super::interface::WalkedValuesServicePort;
-use super::types::DocumentEntry;
+use super::types::{DecodedSymbol, DocumentEntry, StringLiteralCandidate, ValuePosition};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::file_view::interface::{FileViewReadServicePort as _, FileViewServicePort};
@@ -110,7 +110,7 @@ fn subject((token, raw, decoded): Input) -> Value {
         decodings: &decodings,
     };
     let values = super::factory::new(QuietKit, view);
-    let pos = Some(Position::from(1_u32));
+    let pos = ValuePosition::At(Position::from(1_u32));
     (
         i64::from(values.integer(&syntax, pos)),
         i64::from(values.radix(&syntax, pos)),
@@ -176,17 +176,31 @@ where
     );
     assert_eq!(
         service.decoded_name(syntax, &mut words, string),
-        Some(Symbol::from(2_u32))
+        DecodedSymbol::Interned(Symbol::from(2_u32))
     );
     assert_eq!(
-        service.said(syntax, &mut words, Some(string)),
+        service.said(syntax, &mut words, ValuePosition::At(string)),
         Symbol::from(2_u32)
     );
-    assert_eq!(service.boolean(syntax, Some(string)), Flag::Lowered);
-    assert_eq!(service.integer(syntax, Some(string)), Integer::from(0_i64));
-    assert_eq!(service.radix(syntax, Some(string)), Integer::from(0_i64));
     assert_eq!(
-        service.decoded_as(syntax, &mut words, Some(string), ValueKind::String),
+        service.boolean(syntax, ValuePosition::At(string)),
+        Flag::Lowered
+    );
+    assert_eq!(
+        service.integer(syntax, ValuePosition::At(string)),
+        Integer::from(0_i64)
+    );
+    assert_eq!(
+        service.radix(syntax, ValuePosition::At(string)),
+        Integer::from(0_i64)
+    );
+    assert_eq!(
+        service.decoded_as(
+            syntax,
+            &mut words,
+            ValuePosition::At(string),
+            ValueKind::String
+        ),
         Symbol::from(2_u32)
     );
     assert_eq!(
@@ -210,7 +224,7 @@ where
         service
             .string_literal_rows(*syntax, &mut words)
             .collect::<Vec<_>>(),
-        [Some(literal)]
+        [StringLiteralCandidate::Row(literal)]
     );
 }
 

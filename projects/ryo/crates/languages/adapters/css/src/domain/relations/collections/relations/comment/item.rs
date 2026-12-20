@@ -2,7 +2,7 @@
 
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::interface::FileViewServicePort;
-use crate::domain::file_view::types::CssFile;
+use crate::domain::file_view::types::{CssFile, DecodedToken};
 use crate::domain::syntax::types::{Kind, kind_bits};
 use ryo_language::Comment;
 use ryo_language::CommentRow;
@@ -28,7 +28,7 @@ ryo_language::fills! {
     file<'f>(CssFile<'f>) |file, words, rows, _kit, owner| {
         let syntax = file.syntax;
         for &id in &syntax.table[kind_bits(Kind::Extra(Extra::Comment))] {
-            let Some(text) = owner.view.decoded(&syntax, id) else {
+            let DecodedToken::Recorded(text) = owner.view.decoded(&syntax, id) else {
                 continue;
             };
             rows.write(CommentRow {

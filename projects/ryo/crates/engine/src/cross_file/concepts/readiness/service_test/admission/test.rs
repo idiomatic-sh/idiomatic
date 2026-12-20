@@ -29,7 +29,11 @@ fn check(svc: &impl ReadinessServicePort) {
     }];
     assert_eq!(
         svc.resolve_admitted_paths(&ok_files, &inv, &nums),
-        Ok(vec![FileId::from(20_u32)])
+        Ok(
+            crate::cross_file::concepts::readiness::types::AdmittedFileIds(vec![FileId::from(
+                20_u32
+            )])
+        )
     );
 
     let missing = [RequestFile::Absent {

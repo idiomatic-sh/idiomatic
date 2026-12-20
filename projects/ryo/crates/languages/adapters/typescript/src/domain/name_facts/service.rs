@@ -93,8 +93,7 @@ where
             .syntax
             .children(tree, quasi)
             .find(|child| self.syntax.kind(tree, *child) == Kind::Token(Token::Template))?;
-        self.syntax
-            .decoded_of(tree, token)
+        Option::from(self.syntax.decoded_of(tree, token))
             .map(|value| self.syntax.derived(symbols, value))
     }
 }
@@ -141,7 +140,7 @@ where
         at: Position,
     ) -> Symbol {
         if self.syntax.kind(tree, at) == Kind::Node(Node::Literal)
-            && let Some(value) = self.string(tree, symbols, at)
+            && let super::types::FoundString::Present(value) = self.string(tree, symbols, at)
         {
             return value;
         }
@@ -154,8 +153,12 @@ where
         match token {
             None => self.written(tree, symbols, at),
             Some(token) => match self.syntax.decoded_of(tree, token) {
-                None => self.syntax.spelling(tree, symbols, token),
-                Some(value) => self.syntax.derived(symbols, value),
+                crate::domain::syntax_reading::types::DecodedText::Absent => {
+                    self.syntax.spelling(tree, symbols, token)
+                }
+                crate::domain::syntax_reading::types::DecodedText::Decoded(value) => {
+                    self.syntax.derived(symbols, value)
+                }
             },
         }
     }
@@ -165,20 +168,24 @@ where
         tree: &TypeScriptFile<'_>,
         symbols: &mut WordSink<'_>,
         at: Position,
-    ) -> Option<Symbol> {
+    ) -> super::types::FoundString {
         if self.syntax.kind(tree, at) == Kind::Node(Node::TemplateLiteral) {
-            return self.template(tree, symbols, at);
+            return self.template(tree, symbols, at).into();
         }
-        let token = self.syntax.children(tree, at).find(|child| {
+        let Some(token) = self.syntax.children(tree, at).find(|child| {
             matches!(
                 self.syntax.kind(tree, *child),
                 Kind::Token(Token::String | Token::JsxText)
             )
-        })?;
-        Some(self.syntax.decoded_of(tree, token).map_or_else(
-            || self.unknown(),
-            |value| self.syntax.derived(symbols, value),
-        ))
+        }) else {
+            return super::types::FoundString::Absent;
+        };
+        super::types::FoundString::Present(
+            Option::from(self.syntax.decoded_of(tree, token)).map_or_else(
+                || self.unknown(),
+                |value| self.syntax.derived(symbols, value),
+            ),
+        )
     }
 
     fn comment_content<'a>(&self, raw: NameText<'a>) -> NameText<'a> {
@@ -200,24 +207,28 @@ where
         tree: &TypeScriptFile<'_>,
         at: Position,
         spelling: TokenSpelling<'_>,
-    ) -> Option<Position> {
+    ) -> super::types::FoundToken {
         self.syntax
             .children(tree, at)
             .find(|child| self.text(tree, *child).0 == spelling.0)
+            .into()
     }
 
     fn name_before(
         &self,
         tree: &TypeScriptFile<'_>,
         at: Position,
-        before: Option<Position>,
-    ) -> Option<Position> {
-        self.nodes(tree, at).find(|child| {
-            self.syntax.kind(tree, *child) == Kind::Node(Node::Identifier)
-                && before.is_none_or(|limit| {
-                    self.syntax.start_of(tree, *child) < self.syntax.start_of(tree, limit)
-                })
-        })
+        before: super::types::FoundToken,
+    ) -> super::types::FoundIdentifier {
+        let before = Option::from(before);
+        self.nodes(tree, at)
+            .find(|child| {
+                self.syntax.kind(tree, *child) == Kind::Node(Node::Identifier)
+                    && before.is_none_or(|limit| {
+                        self.syntax.start_of(tree, *child) < self.syntax.start_of(tree, limit)
+                    })
+            })
+            .into()
     }
 
     fn target(
@@ -240,7 +251,10 @@ where
             element_kind,
             Kind::Node(Node::MemberExpression | Node::TSQualifiedName)
         ) {
-            if self.token(tree, at, TokenSpelling(OPEN_COMPUTED)).is_some() {
+            if matches!(
+                self.token(tree, at, TokenSpelling(OPEN_COMPUTED)),
+                super::types::FoundToken::Present(_)
+            ) {
                 return self.unknown();
             }
             let mut parts = self.nodes(tree, at);
@@ -295,8 +309,7 @@ where
             )
         );
         callable.then_some(at).into_iter().flat_map(move |at| {
-            let open = self
-                .token(tree, at, TokenSpelling(OPEN_PARAMETERS))
+            let open = Option::from(self.token(tree, at, TokenSpelling(OPEN_PARAMETERS)))
                 .map(|child| self.syntax.end_of(tree, child));
             let mut depth = 0_i32;
             let close = self
@@ -407,16 +420,16 @@ where
                 Node::FunctionDeclaration | Node::FunctionExpression | Node::TSDeclareFunction
             )
         ) {
-            self.name_before(
+            Option::from(self.name_before(
                 tree,
                 at,
                 self.token(tree, at, TokenSpelling(OPEN_PARAMETERS)),
-            )
+            ))
         } else if matches!(
             element_kind,
             Kind::Node(Node::ClassDeclaration | Node::ClassExpression)
         ) {
-            self.name_before(tree, at, self.token(tree, at, TokenSpelling(EXTENDS)))
+            Option::from(self.name_before(tree, at, self.token(tree, at, TokenSpelling(EXTENDS))))
         } else if matches!(
             element_kind,
             Kind::Node(
@@ -426,8 +439,10 @@ where
                     | Node::TSPropertySignature
                     | Node::TSMethodSignature
             )
-        ) && self.token(tree, at, TokenSpelling(OPEN_COMPUTED)).is_some()
-        {
+        ) && matches!(
+            self.token(tree, at, TokenSpelling(OPEN_COMPUTED)),
+            super::types::FoundToken::Present(_)
+        ) {
             None
         } else {
             children.next()
@@ -531,9 +546,10 @@ where
         }
         if parent_kind == Kind::Node(Node::Property)
             && self.nodes(tree, enclosing).last() != Some(at)
-            && self
-                .token(tree, enclosing, TokenSpelling(OPEN_COMPUTED))
-                .is_none()
+            && matches!(
+                self.token(tree, enclosing, TokenSpelling(OPEN_COMPUTED)),
+                super::types::FoundToken::Absent
+            )
         {
             return NameReference::Binding;
         }
@@ -578,15 +594,19 @@ where
         NameReference::Use
     }
 
-    fn assignment(&self, tree: &TypeScriptFile<'_>, at: Position) -> Option<Assignment> {
+    fn assignment(&self, tree: &TypeScriptFile<'_>, at: Position) -> super::types::FoundAssignment {
         let mut children = self.nodes(tree, at);
-        let binding = children.next()?;
-        let value = children.last()?;
+        let Some(binding) = children.next() else {
+            return super::types::FoundAssignment::Absent;
+        };
+        let Some(value) = children.last() else {
+            return super::types::FoundAssignment::Absent;
+        };
         let has_string = self
             .syntax
             .children(tree, value)
             .any(|child| self.syntax.kind(tree, child) == Kind::Token(Token::String));
-        has_string.then_some(Assignment { binding, value })
+        has_string.then_some(Assignment { binding, value }).into()
     }
 
     fn bases<'a>(
@@ -595,8 +615,7 @@ where
         at: Position,
     ) -> impl Iterator<Item = Position> + 'a {
         let interface = self.syntax.kind(tree, at) == Kind::Node(Node::TSInterfaceDeclaration);
-        let extends = self
-            .token(tree, at, TokenSpelling(EXTENDS))
+        let extends = Option::from(self.token(tree, at, TokenSpelling(EXTENDS)))
             .map(|child| self.syntax.end_of(tree, child));
         self.nodes(tree, at).filter(move |child| {
             if interface {

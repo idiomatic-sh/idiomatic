@@ -1,6 +1,6 @@
 //! The types of the `cssparser` adapter: plain data, public fields and derives, with no constructor and no inherent impl.
 
-use crate::domain::file_view::types::{TextBuffer, TextIndex, TextRange};
+use crate::domain::file_view::types::{TextBuffer, TextIndex, TextRange, TextRanges};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{Field, Kind};
 use ryo_language::{Count, NameText, Offset, ReportText};
@@ -180,7 +180,7 @@ pub(crate) struct CssparserScratch {
     /// Reusable joined directory + path scratch buffer.
     pub(crate) joined_text: TextBuffer,
     /// Reusable path segment index ranges for target normalization.
-    pub(crate) path_parts: Vec<TextRange>,
+    pub(crate) path_parts: TextRanges,
     /// Buffered operations inside the currently open declaration.
     pub(crate) held_ops: Vec<HeldOp>,
     /// Decoded token text buffer for buffered declarations.

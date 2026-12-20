@@ -179,7 +179,7 @@ where
         &self,
         cache: &FileFactCache<S>,
         demanded: &[Relation],
-        partials: &mut Vec<PartialRead>,
+        partials: &mut crate::completeness::types::RulePartials,
     ) -> Presence
     where
         S: Tables,

@@ -147,8 +147,8 @@ where
 {
     let mut result = None;
     crate::fixtures::with_file("if True:\n    pass\n", &mut |syntax| {
-        let mut regions = Vec::new();
-        let mut open = Vec::new();
+        let mut regions = crate::domain::layout_facts::types::IndentationRegions::default();
+        let mut open = crate::domain::layout_facts::types::IndentationRegions::default();
         let mut words = Dictionaries::layer(
             &ryo_provider_fixtures::dictionaries(QuietKit),
             &FrozenDictionary::default(),
@@ -198,8 +198,8 @@ where
     let mut file = fixture.file();
     let mut words = crate::fixtures::contracts::projection_words();
     let mut sink = ColumnSink::default();
-    let mut regions = Vec::new();
-    let mut open = Vec::new();
+    let mut regions = crate::domain::layout_facts::types::IndentationRegions::default();
+    let mut open = crate::domain::layout_facts::types::IndentationRegions::default();
     assert_eq!(
         S::Projection::from((service, &mut sink)).fill(&file, &mut regions, &mut open, &mut words),
         FileRows::Complete

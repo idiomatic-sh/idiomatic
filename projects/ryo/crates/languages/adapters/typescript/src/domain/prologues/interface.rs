@@ -1,4 +1,5 @@
 //! Contract for reading directive prologues in TypeScript files and function bodies.
+use super::types::PrologueDirective;
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::syntax_reading::types::WordSink;
 use ryo_language::Dictionary;
@@ -25,7 +26,7 @@ pub(crate) trait ProloguesServicePort: Clone + Send + Sync + 'static {
         tree: &TypeScriptFile<'_>,
         symbols: &mut WordSink<'_>,
         at: Position,
-    ) -> Option<Symbol>;
+    ) -> PrologueDirective;
 
     /// Empty argument symbol for a prologue directive.
     fn argument(&self, symbols: &mut WordSink<'_>) -> Symbol;

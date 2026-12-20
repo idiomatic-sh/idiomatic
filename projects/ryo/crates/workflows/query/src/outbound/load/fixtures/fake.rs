@@ -68,7 +68,7 @@ impl LoadFake {
 }
 
 impl LoadOutboundPort for LoadFake {
-    fn load(&self, groups: LoadGroups<'_>) -> Vec<LoadedRules> {
+    fn load(&self, groups: LoadGroups<'_>) -> super::super::types::LoadedRuleGroups {
         let mut count = self
             .groups_loaded
             .lock()
@@ -83,7 +83,7 @@ impl LoadOutboundPort for LoadFake {
             out.push(entry);
         }
         drop(queue);
-        out
+        super::super::types::LoadedRuleGroups(out)
     }
 }
 

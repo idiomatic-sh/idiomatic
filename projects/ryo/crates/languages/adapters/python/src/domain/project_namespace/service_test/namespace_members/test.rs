@@ -194,14 +194,30 @@ fn check(service: &impl ProjectNamespaceServicePort) {
     let file = FileId::from(1);
     let roots = [fixtures::root(1, "pkg")];
     assert_eq!(
-        service.imported_roots_of(file, &note),
+        service.imported_roots_of(file, &note).0,
         BTreeSet::from(roots.clone())
     );
-    assert_eq!(service.imported_roots(&[None, Some(note)]), roots);
+    assert_eq!(
+        service
+            .imported_roots(&[
+                crate::domain::fact_notes::types::FileNote::Absent,
+                crate::domain::fact_notes::types::FileNote::Recorded(note),
+            ])
+            .0,
+        roots
+    );
     let search = [fixtures::path("src")];
     assert_eq!(
-        fixtures::bound(service, |_: &FilePath, _| Some(EntryPresence::Absent))
-            .candidates(Some(&search), &roots),
+        fixtures::bound(service, |_: &FilePath, _| {
+            crate::domain::project_namespace::types::ObservedPresence::Observed(
+                EntryPresence::Absent,
+            )
+        })
+        .candidates(
+            crate::domain::project_namespace::types::SearchRoots::Declared(&search),
+            &roots
+        )
+        .0,
         ["src/pkg", "src/pkg.py", "src/pkg.pyi"].map(fixtures::path)
     );
     let expected = NamespaceMemberships {
@@ -216,11 +232,15 @@ fn check(service: &impl ProjectNamespaceServicePort) {
     };
     assert_eq!(
         fixtures::bound(service, |path: &FilePath, shape: EntryShape| {
-            Some(EntryPresence::from(
-                shape == EntryShape::File && path.as_ref() == "src/pkg.pyi",
-            ))
+            crate::domain::project_namespace::types::ObservedPresence::Observed(
+                EntryPresence::from(shape == EntryShape::File && path.as_ref() == "src/pkg.pyi"),
+            )
         })
-        .memberships(Some(&search), &roots, vec![FileId::from(0)]),
+        .memberships(
+            crate::domain::project_namespace::types::SearchRoots::Declared(&search),
+            &roots,
+            crate::domain::project_namespace::types::IncompleteNoteFiles(vec![FileId::from(0)]),
+        ),
         expected
     );
 }

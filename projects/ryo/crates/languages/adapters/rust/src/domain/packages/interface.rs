@@ -1,11 +1,10 @@
 //! Read Cargo package ownership and workspace membership.
 use super::errors::PackagesError;
 use super::types::Packages as PackagesData;
-use crate::domain::paths::types::{RepoPath, Settlement};
+use crate::domain::paths::types::{RepoPath, RepoPathList, RepoPathSet, Settlement};
 use crate::domain::rust_targets::types::Manifest;
 use crate::domain::workspaces::types::Looking;
 use ryo_language::connection::concepts::manifest::types::ManifestFile;
-use std::collections::BTreeSet;
 
 /// Read Cargo packages with the selected project policies.
 pub(crate) trait PackagesServicePort {
@@ -22,9 +21,9 @@ pub(crate) trait PackagesServicePort {
         manifest: &Manifest,
     ) -> Result<RepoPath, PackagesError>;
     /// Gather manifest paths for package members, dependencies and target roots.
-    fn named_manifests(&self, packages: &PackagesData) -> BTreeSet<RepoPath>;
+    fn named_manifests(&self, packages: &PackagesData) -> RepoPathSet;
     /// Select supplied Cargo manifests in the caller's order.
-    fn candidates(&self, supplied: &[ManifestFile]) -> Vec<RepoPath>;
+    fn candidates(&self, supplied: &[ManifestFile]) -> RepoPathList;
 
     /// Whether discovery can finish without further repository reads.
     fn settled(&self, looking: &Looking) -> Settlement;

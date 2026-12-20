@@ -1,7 +1,7 @@
 //! Match workspace globs against relative directories. Within one path component, `*` matches
 //! any run of characters and `?` matches one character. A `**` component matches zero or more components.
 use super::interface::PatternsServicePort;
-use super::types::{PackageMembership, WorkspaceEntry};
+use super::types::{PackageMembership, PackageMemberships, WorkspaceEntry};
 use crate::domain::patterns::constants::{ANY_ONE, ANY_PARTS, ANY_RUN, HERE, SEPARATOR};
 use crate::domain::patterns::types::{Directory, Matching, Pattern, PatternPart};
 use ryo_language::Instruments;
@@ -101,7 +101,7 @@ impl<I: Instruments> PatternsServicePort for PatternsService<I> {
     fn members_of<'a, M>(
         &self,
         packages: impl Iterator<Item = WorkspaceEntry<'a, M>> + Clone,
-    ) -> Vec<PackageMembership<M>>
+    ) -> PackageMemberships<M>
     where
         M: Eq + Clone + 'a,
     {
@@ -138,7 +138,7 @@ impl<I: Instruments> PatternsServicePort for PatternsService<I> {
             }
         }
         self.instruments.leave(mark, &[]);
-        found
+        PackageMemberships(found)
     }
 }
 

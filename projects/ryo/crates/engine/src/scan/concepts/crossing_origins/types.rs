@@ -1,5 +1,6 @@
 //! Types for cross-file carry streams, cut frontiers, project table reads, and crossing numbering.
 use crate::scan::types::{CarriedBlock, CarriedInput};
+use core::ops::{Deref, DerefMut};
 use rustc_hash::FxHashMap;
 use ryo_operators::steps::types::PlanNodeId;
 use ryo_plan::lower::types::BindingNumber;
@@ -7,6 +8,88 @@ use ryo_plan::partition::types::KeyBytes;
 use ryo_relations::catalog::types::NodeExtent;
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::{CellWord, Count, Position, RowCount};
+
+/// Ordered syntax-tree node positions returned by crossing origin and filter queries.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NodePositions(pub Vec<Position>);
+
+impl Deref for NodePositions {
+    type Target = Vec<Position>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl DerefMut for NodePositions {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl AsRef<[Position]> for NodePositions {
+    fn as_ref(&self) -> &[Position] {
+        &self.0
+    }
+}
+
+impl From<Vec<Position>> for NodePositions {
+    fn from(value: Vec<Position>) -> Self {
+        Self(value)
+    }
+}
+
+impl From<NodePositions> for Vec<Position> {
+    fn from(value: NodePositions) -> Self {
+        value.0
+    }
+}
+
+impl FromIterator<Position> for NodePositions {
+    fn from_iter<T>(iter: T) -> Self
+    where
+        T: IntoIterator<Item = Position>,
+    {
+        Self(iter.into_iter().collect())
+    }
+}
+
+impl IntoIterator for NodePositions {
+    type Item = Position;
+    type IntoIter = std::vec::IntoIter<Position>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a NodePositions {
+    type Item = &'a Position;
+    type IntoIter = core::slice::Iter<'a, Position>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
+impl PartialEq<Vec<Position>> for NodePositions {
+    fn eq(&self, other: &Vec<Position>) -> bool {
+        self.0 == *other
+    }
+}
+
+impl PartialEq<[Position]> for NodePositions {
+    fn eq(&self, other: &[Position]) -> bool {
+        self.0.as_slice() == other
+    }
+}
+
+impl<const N: usize> PartialEq<[Position; N]> for NodePositions {
+    fn eq(&self, other: &[Position; N]) -> bool {
+        self.0.as_slice() == other.as_slice()
+    }
+}
 
 /// Deduplicated crossing projection number assigned within one worker and target.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]

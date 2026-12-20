@@ -84,13 +84,13 @@ fn check(service: &impl SiblingsServicePort) {
     assert_eq!(service.nodes_after(&tree, second), Count::from(1_usize));
     assert_eq!(
         service.previous(&tree, second),
-        Some(Kind::Token(Token::Comma))
+        super::types::PreviousSibling::Present(Kind::Token(Token::Comma))
     );
     assert_eq!(service.first(&tree, first), Standing::Edge);
     assert_eq!(service.last(&tree, int), Standing::Edge);
     assert_eq!(
         service.opening(&tree, node(Node::FieldList, 0)),
-        Some(Token::Lparen)
+        super::types::OpeningToken::Present(Token::Lparen)
     );
     assert_eq!(service.name_or_type(&tree, second), DeclarationPart::Name);
     assert_eq!(service.name_or_type(&tree, int), DeclarationPart::Type);

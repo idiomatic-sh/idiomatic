@@ -26,8 +26,9 @@ impl<I: Instruments> BuffersService<I> {
     }
 }
 impl<I: Instruments> BuffersServicePort for BuffersService<I> {
+    type Instruments = I;
     type Storage<P: Send + 'static> = BuffersService<Self, TypeScriptBuffers<P>, fn(&mut P)>;
-    fn instruments(&self) -> &impl Instruments {
+    fn instruments(&self) -> &Self::Instruments {
         &self.policy
     }
 }

@@ -1,8 +1,8 @@
 //! Write validated project rows into worker tables and per-file slices.
+use super::types::{CollectedPartials, PackedProjectTables};
 use crate::cross_file::concepts::population::types::PopulationCatalog;
-use crate::cross_file::concepts::population::types::RelationFileSlice;
+use crate::cross_file::concepts::population::types::RelationFileSlices;
 use crate::cross_file::concepts::population::types::{VisitContext, VisitReadRequest};
-use crate::cross_file::types::CollectedPartial;
 use crate::project_tables::types::ProjectFileRead;
 use ryo_language::connection::concepts::file_project::interface::FileProjectServicePort as FileProject;
 use ryo_language::project::concepts::linked::interface::LinkedServicePort;
@@ -26,7 +26,6 @@ use ryo_table::table::types::CellKind;
 use ryo_table::table::types::Count;
 use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
-use std::collections::BTreeMap;
 
 /// Bind each destination to its selected spelling and schema providers.
 pub trait ProjectWritingServicePort: Send + Sync + Clone {
@@ -104,7 +103,7 @@ pub trait ProjectTablesWriterServicePort<S: Tables> {
         symbols: &Symbols,
         paths: &[FilePath],
         words: &mut Dictionary,
-        partials_out: &mut Vec<CollectedPartial>,
+        partials_out: &mut CollectedPartials,
     ) -> Result<(), FileRefusal>;
     /// Prepare empty relation writers.
     fn open(&mut self, wanted: &[Relation]);
@@ -118,7 +117,7 @@ pub trait ProjectTablesWriterServicePort<S: Tables> {
     fn pack_relations(
         self,
         wanted: &[Relation],
-    ) -> Result<BTreeMap<Relation, S::Packed>, FileRefusal>;
+    ) -> Result<PackedProjectTables<S::Packed>, FileRefusal>;
     /// Slice the finished relations by the unique file column.
     ///
     /// # Errors
@@ -127,5 +126,5 @@ pub trait ProjectTablesWriterServicePort<S: Tables> {
         self,
         kept: &[Relation],
         all_paths: &[FilePath],
-    ) -> Result<Vec<RelationFileSlice<S::Packed>>, SliceFailure>;
+    ) -> Result<RelationFileSlices<S::Packed>, SliceFailure>;
 }

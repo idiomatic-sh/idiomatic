@@ -4,7 +4,7 @@ use super::constants::{
     SEPARATOR, SLASH,
 };
 use super::interface::BasesServicePort;
-use super::types::{Base, BasePath, LinkTarget, RelativePathShape, Targeting, Whose};
+use super::types::{Base, BaseHref, BasePath, LinkTarget, RelativePathShape, Targeting, Whose};
 use ryo_language::Instruments;
 use ryo_language::NameText;
 use ryo_language::PointName;
@@ -61,16 +61,18 @@ impl<I: Instruments, T: Targets, B: Targets> BasesServicePort for BasesService<I
         LinkTarget::Resolved(target)
     }
 
-    fn based<'a>(&self, file: SourcePath<'a>, href: Option<WrittenTarget<'_>>) -> Targeting<'a> {
+    fn based<'a>(&self, file: SourcePath<'a>, href: BaseHref<'_>) -> Targeting<'a> {
         let mark = self.instruments.enter(PointName::from(concat!(
             module_path!(),
             stringify!(::),
             stringify!(BasesService.based)
         )));
         let base = match href {
-            None => Base::Absent,
-            Some(target) if self.base.reach_of(target) == TargetReach::Outside => Base::Outside,
-            Some(target) => {
+            BaseHref::Absent => Base::Absent,
+            BaseHref::Declared(target) if self.base.reach_of(target) == TargetReach::Outside => {
+                Base::Outside
+            }
+            BaseHref::Declared(target) => {
                 // The URL without its query and fragment: they are not part of the directory the base names.
                 let raw = <&str>::from(target.0);
                 let before_fragment = raw.split_once(FRAGMENT).map_or(raw, |(path, _)| path);

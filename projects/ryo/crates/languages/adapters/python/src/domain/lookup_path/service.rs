@@ -78,7 +78,9 @@ impl<
         ) {
             return &[];
         }
-        let Some(node) = self.source.lexical.node_at(read.tree, owner) else {
+        let crate::domain::node::types::FoundNode::Present(node) =
+            self.source.lexical.node_at(read.tree, owner)
+        else {
             return &[];
         };
         let declared = if let AnyNodeRef::StmtFunctionDef(function) = node {
@@ -145,13 +147,14 @@ impl<
     ) {
         for parameter in parameters {
             let id = self.source.source.lexical.id_of(parameter);
-            if self
-                .source
-                .source
-                .definitions
-                .definition_of(&read.model.definitions, id)
-                .is_some_and(|found| found.name == each.name)
-            {
+            if matches!(
+                self.source
+                    .source
+                    .definitions
+                    .definition_of(&read.model.definitions, id),
+                crate::domain::model_definitions::types::FoundDefinition::Defined(found)
+                    if found.name == each.name
+            ) {
                 (self.consumer)(id, depth);
             }
         }
@@ -185,7 +188,7 @@ impl<
                 && defaulted != Some(above)
                 && !matches!(
                     self.source.source.lexical.node_at(tree, child),
-                    Some(AnyNodeRef::Decorator(_))
+                    crate::domain::node::types::FoundNode::Present(AnyNodeRef::Decorator(_))
                 )
             {
                 own = Integer::from(1);
@@ -226,7 +229,9 @@ impl<
                         .source
                         .declarations
                         .redirect_of(lexical, scope, each.name)
-                        == Some(ScopeRedirect::Global)
+                        == crate::domain::model_lexical::types::RedirectTarget::Redirected(
+                            ScopeRedirect::Global,
+                        )
                 {
                     (self.consumer)(MODULE, depth);
                     return;
@@ -239,7 +244,7 @@ impl<
                     .source
                     .declarations
                     .redirect_of(lexical, scope, each.name)
-                    .is_none()
+                    == crate::domain::model_lexical::types::RedirectTarget::Unredirected
             {
                 return;
             }

@@ -1,10 +1,10 @@
 //! The syntax tree, request and typed model for one file.
 use crate::author::concepts::symbol_table::types::Symbols;
+use crate::author::concepts::token_words::types::TokenWordBuffer;
 use crate::author::types::Bytes;
 use crate::connection::types::{NoteRequest, WalkRequest, WordRequest};
 
 use instrumentation::CountAmount;
-use ryo_relations::terms::types::Symbol;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_tree::tree_read::types::FileColumns;
 
@@ -25,7 +25,7 @@ pub struct NumberedVisitState<'a> {
     /// Per-element spelling demand for this file.
     pub words_request: WordRequest,
     /// Reusable token words for syntax screening.
-    pub words: &'a mut Vec<Symbol>,
+    pub words: &'a mut TokenWordBuffer,
     /// Catalog fills and rendering use this dictionary.
     pub fact_words: &'a mut Dictionary,
     /// Named relations have an independent dictionary.

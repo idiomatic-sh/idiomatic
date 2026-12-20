@@ -166,8 +166,8 @@ where
         rule: RuleOrdinal,
         plan: &PreparedProgram,
         root: PlanNodeId,
-        carried_nodes: &FxHashSet<PlanNodeId>,
-    ) -> Vec<NodeReuseCandidate> {
+        carried_nodes: &crate::cross_file::concepts::framing::types::CarriedNodeSet,
+    ) -> super::types::ReusableNodes {
         let mut demanded = Vec::new();
         let mut visited = FxHashSet::default();
         let mut stack = vec![(root, false)];
@@ -192,7 +192,7 @@ where
 
         let fs_file_name: &str = self.catalog.name(FilesystemFile::RELATION).into();
         let Ok(bases) = ProgramBasesView::from((programs, rule)).0 else {
-            return Vec::new();
+            return super::types::ReusableNodes::default();
         };
         let mut base_by_node: FxHashMap<PlanNodeId, &str> = FxHashMap::default();
         for base in bases {
@@ -225,7 +225,7 @@ where
                 reusable.push(NodeReuseCandidate { node, deps: mask });
             }
         }
-        reusable
+        super::types::ReusableNodes(reusable)
     }
 }
 

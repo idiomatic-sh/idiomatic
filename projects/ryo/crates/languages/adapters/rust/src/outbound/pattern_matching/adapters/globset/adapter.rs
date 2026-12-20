@@ -4,6 +4,7 @@ use crate::domain::paths::types::{EntryName, Matching};
 use crate::domain::rust_targets::types::Pattern;
 use crate::outbound::pattern_matching::errors::PatternMatchingError;
 use crate::outbound::pattern_matching::interface::PatternMatchingOutboundPort;
+use crate::outbound::pattern_matching::types::PatternMatches;
 use ryo_language::Instruments;
 use ryo_language::PointName;
 
@@ -49,7 +50,7 @@ impl<I: Instruments> PatternMatchingOutboundPort for PatternMatchingGlobsetAdapt
         &self,
         pattern: &Pattern,
         names: &[&EntryName],
-    ) -> Result<Vec<Matching>, PatternMatchingError> {
+    ) -> Result<PatternMatches, PatternMatchingError> {
         self.kit.measure(
             PointName::from(concat!(
                 module_path!(),
@@ -58,16 +59,18 @@ impl<I: Instruments> PatternMatchingOutboundPort for PatternMatchingGlobsetAdapt
             )),
             || {
                 let matcher = Matcher::try_from(&*pattern.0)?;
-                Ok(names
-                    .iter()
-                    .map(|name| {
-                        if matcher.compiled.is_match(&*name.0) {
-                            Matching::Matches
-                        } else {
-                            Matching::Differs
-                        }
-                    })
-                    .collect())
+                Ok(PatternMatches(
+                    names
+                        .iter()
+                        .map(|name| {
+                            if matcher.compiled.is_match(&*name.0) {
+                                Matching::Matches
+                            } else {
+                                Matching::Differs
+                            }
+                        })
+                        .collect(),
+                ))
             },
         )
     }

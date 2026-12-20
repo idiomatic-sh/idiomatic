@@ -5,7 +5,7 @@ use super::types::{NumberedVisitState, ParsedFile};
 use crate::author::concepts::symbol_table::interface::SymbolTableServicePort as _;
 use crate::author::concepts::symbol_table::types::{SymbolText, Symbols};
 use crate::author::concepts::token_words::interface::TokenWordsServicePort;
-use crate::author::concepts::token_words::types::TokenWordSpelling;
+use crate::author::concepts::token_words::types::{TokenWordBuffer, TokenWordSpelling};
 use crate::author::concepts::{symbol_table, token_words};
 use crate::author::types::{ByteSlice, Bytes, SourcePath, SyntaxCompleteness};
 use crate::author::types_test::fixture_terms as terms;
@@ -112,7 +112,7 @@ impl<T: TokenWordsServicePort> TokenWordsServicePort for Observe<'_, T> {
         symbols: &mut Symbols,
         source: ByteSlice<'_>,
         spellings: impl ExactSizeIterator<Item = TokenWordSpelling<'s>>,
-        words: &'out mut Vec<Symbol>,
+        words: &'out mut TokenWordBuffer,
     ) -> &'out [Symbol] {
         self.0.set(self.0.get() + 1);
         self.1.collect_words(symbols, source, spellings, words)
@@ -156,7 +156,7 @@ fn first_delivery(collector: &impl TokenWordsServicePort) {
     let mut state = NumberedVisitState {
         notes_request: NoteRequest::Wanted,
         words_request: WordRequest::Wanted,
-        words: &mut Vec::new(),
+        words: &mut TokenWordBuffer::default(),
         fact_words: &mut dictionaries.layer(&base),
         named_words: &mut dictionaries.layer(&base),
         notes: &mut Bytes::from(b"previous".to_vec()),
@@ -258,7 +258,7 @@ fn only_text_bearing_leaves_publish_spellings() {
     let mut state = NumberedVisitState {
         notes_request: NoteRequest::Wanted,
         words_request: WordRequest::Wanted,
-        words: &mut Vec::new(),
+        words: &mut TokenWordBuffer::default(),
         fact_words: &mut dictionaries.layer(&base),
         named_words: &mut dictionaries.layer(&base),
         notes: &mut Bytes::from(b"previous".to_vec()),

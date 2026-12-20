@@ -570,7 +570,7 @@ impl<R: FileRelationsServicePort, L, D, I: Instruments> FileCacheServicePort
         &self,
         cache: &FileFactCache<S>,
         relation: Relation,
-        out: &mut Vec<PartialRead>,
+        out: &mut crate::completeness::types::RulePartials,
     ) -> Presence
     where
         S: Tables,
@@ -1130,8 +1130,8 @@ where
     fn instruments(&self) -> &Self::Instruments {
         self.instruments
     }
-    fn take_demanded_catalog(&mut self) -> Vec<Relation> {
-        core::mem::take(self.demanded_catalog.get_mut())
+    fn take_demanded_catalog(&mut self) -> super::types::DemandedRelations {
+        super::types::DemandedRelations(core::mem::take(self.demanded_catalog.get_mut()))
     }
     fn fact_cache(&self) -> &FileFactCache<S> {
         self.cache

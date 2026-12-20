@@ -50,7 +50,6 @@ use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 use ryo_table::table_fill::interface::TableFillServicePort;
 use ryo_table::table_write::interface::TableWriteServicePort as _;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
-use std::collections::BTreeMap;
 
 #[cfg(test)]
 use super::interface::JobHostServicePort;
@@ -261,10 +260,9 @@ impl<
         &mut self,
         referenced: &[HostSource],
         words: &mut Dictionary,
-    ) -> BTreeMap<HostSource, Result<PackedHostTable<S::Packed>, FileRefusal>> {
+    ) -> super::types::SharedHostTableMap<S::Packed> {
         let store = &mut *self.store;
-        let mut results: BTreeMap<HostSource, Result<PackedHostTable<S::Packed>, FileRefusal>> =
-            BTreeMap::new();
+        let mut results = super::types::SharedHostTableMap::default();
         for &source in referenced {
             if results.contains_key(&source) {
                 continue;
@@ -351,9 +349,9 @@ impl<
         &mut self,
         referenced: &[HostSource],
         words: &mut Dictionary,
-    ) -> BTreeMap<HostSource, Result<S::Table, FileRefusal>> {
+    ) -> super::types::JobHostTableMap<S::Table> {
         let buffers = &mut *self.buffers;
-        let mut results: BTreeMap<HostSource, Result<S::Table, FileRefusal>> = BTreeMap::new();
+        let mut results = super::types::JobHostTableMap::default();
         for &source in referenced {
             if results.contains_key(&source) {
                 continue;

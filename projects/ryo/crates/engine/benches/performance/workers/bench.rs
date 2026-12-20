@@ -418,7 +418,10 @@ where
         ByteSlice::from(b"".as_slice()),
         NameText::from("target"),
     );
-    let (mut cache, mut out) = (Vec::new(), Vec::new());
+    let (mut cache, mut out) = (
+        screening_pass::types::PositionWordBuffer::default(),
+        screening_pass::types::PositionWordBuffer::default(),
+    );
     if ScreeningPassServicePort::project_position_words(
         &pass,
         &[sym],
@@ -464,7 +467,10 @@ where
         request: RequestPlace::from(1_u32),
         ..enabled
     };
-    let (mut queued, mut counters) = (Vec::new(), ScanCounters::default());
+    let (mut queued, mut counters) = (
+        outcomes::types::QueuedFrontiers::default(),
+        ScanCounters::default(),
+    );
     OutcomesServicePort::witness_empty_request(&outcomes, &enabled, &mut queued);
     let empty_partials = OutcomesServicePort::finish_cut_rule_frontier(
         &outcomes,
@@ -474,7 +480,7 @@ where
             language: FileLanguage::Unclaimed,
         },
         CutCarry::Empty,
-        Vec::new(),
+        completeness::types::RulePartials::default(),
         &mut queued,
         &mut counters,
     )

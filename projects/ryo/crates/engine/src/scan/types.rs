@@ -643,3 +643,80 @@ pub struct ScanResult {
     /// File-level status (`Err` only for reader non-delivery, walk failure, or project-table fault).
     pub status: Result<(), ScanError>,
 }
+
+/// Languages currently opened in a worker's scan scratch state (unit test inspection).
+#[cfg(test)]
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OpenedLanguages(pub Vec<FileLanguage>);
+
+#[cfg(test)]
+impl core::ops::Deref for OpenedLanguages {
+    type Target = Vec<FileLanguage>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+#[cfg(test)]
+impl core::ops::DerefMut for OpenedLanguages {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+#[cfg(test)]
+impl AsRef<[FileLanguage]> for OpenedLanguages {
+    fn as_ref(&self) -> &[FileLanguage] {
+        &self.0
+    }
+}
+
+#[cfg(test)]
+impl From<Vec<FileLanguage>> for OpenedLanguages {
+    fn from(value: Vec<FileLanguage>) -> Self {
+        Self(value)
+    }
+}
+
+#[cfg(test)]
+impl FromIterator<FileLanguage> for OpenedLanguages {
+    fn from_iter<T>(iter: T) -> Self
+    where
+        T: IntoIterator<Item = FileLanguage>,
+    {
+        Self(iter.into_iter().collect())
+    }
+}
+
+#[cfg(test)]
+impl IntoIterator for OpenedLanguages {
+    type Item = FileLanguage;
+    type IntoIter = std::vec::IntoIter<FileLanguage>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+#[cfg(test)]
+impl PartialEq<Vec<FileLanguage>> for OpenedLanguages {
+    fn eq(&self, other: &Vec<FileLanguage>) -> bool {
+        self.0 == *other
+    }
+}
+
+#[cfg(test)]
+impl PartialEq<[FileLanguage]> for OpenedLanguages {
+    fn eq(&self, other: &[FileLanguage]) -> bool {
+        self.0.as_slice() == other
+    }
+}
+
+#[cfg(test)]
+impl<const N: usize> PartialEq<[FileLanguage; N]> for OpenedLanguages {
+    fn eq(&self, other: &[FileLanguage; N]) -> bool {
+        self.0.as_slice() == other.as_slice()
+    }
+}

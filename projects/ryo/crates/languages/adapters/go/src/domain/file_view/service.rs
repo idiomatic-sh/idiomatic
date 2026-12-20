@@ -1,7 +1,7 @@
 //! Implementation of `FileViewServicePort`.
 
 use super::interface::FileViewServicePort;
-use super::types::{GoFile, GoFillScratch, SourceCoordinate, WalkWords, WalkedTree};
+use super::types::{GoFile, GoFillScratch, LineStarts, SourceCoordinate, WalkWords, WalkedTree};
 use crate::domain::language::types::GoFileKind;
 use ryo_language::ByteSpan;
 use ryo_language::Dictionary;
@@ -42,7 +42,7 @@ impl<I: Instruments, C: Fn(FileId, Position) -> NodeId> FileViewServicePort<I>
     fn source_location_rows<'a>(
         &'a self,
         tree: &'a WalkedTree<'_>,
-        starts: &'a mut Vec<Offset>,
+        starts: &'a mut LineStarts,
     ) -> impl Iterator<Item = SourceLocationRow> + 'a {
         // Keep the published replay point and include delivery of the last row.
         let measurement = self.instruments.span(PointName::from(concat!(

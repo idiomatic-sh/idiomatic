@@ -1,7 +1,9 @@
 //! Contract for the `declarations` domain concept.
 use super::types::Declaration;
-use super::types::Implementation;
+use super::types::FoundDeclaration;
+use super::types::ImplementationMatch;
 use super::types::IncompleteDeclaration;
+use super::types::NamedKind;
 use crate::domain::file_view::types::FileParts;
 use crate::domain::refinements::types::Declared;
 use crate::domain::syntax::types::Kind;
@@ -22,20 +24,16 @@ pub(crate) trait DeclarationsServicePort {
     fn declaration_kind(&self, declared: Declared) -> DeclarationKind;
 
     /// What a node that declares its own `NAME` declares.
-    fn named_kind(&self, node: Kind) -> Option<Declared>;
+    fn named_kind(&self, node: Kind) -> NamedKind;
 
     /// The name a leaf of a `use` tree binds, and what it declares: its `as` name, else its last
     /// segment, else, for `self`, the module the enclosing tree names. A glob binds no name of its
     /// own, a group is no leaf, and `as _` binds none.
-    fn imported(&self, tree: &Tree<'_>, node: Position) -> Option<Declaration>;
+    fn imported(&self, tree: &Tree<'_>, node: Position) -> FoundDeclaration;
 
     /// What the node at `at` declares, when it declares a name.
-    fn declaration(
-        &self,
-        tree: &Tree<'_>,
-        symbols: &mut Symbols,
-        at: Position,
-    ) -> Option<Declaration>;
+    fn declaration(&self, tree: &Tree<'_>, symbols: &mut Symbols, at: Position)
+    -> FoundDeclaration;
 
     /// The element a declaration is known by: a binding by where its name is, any other declaration by where it starts.
     fn identity(&self, declaration: &Declaration, at: Position) -> Position;
@@ -57,7 +55,7 @@ pub(crate) trait DeclarationsServicePort {
         tree: &Tree<'_>,
         symbols: &mut Symbols,
         at: Position,
-    ) -> Option<Implementation>;
+    ) -> ImplementationMatch;
     /// Declared names with refinements and lexical owners.
     fn defines_rows(
         &self,

@@ -1,7 +1,7 @@
 //! What the `scheduler` outbound port promises to the query workflow.
 
 use super::errors::SchedulerError;
-use super::types::{JobCount, JobNumber, Spread};
+use super::types::{JobCount, JobNumber, ScheduledJobs, Spread};
 
 /// Dispatches numbered job batches across configured workers and executes callbacks on the
 /// pool's owner thread.
@@ -41,7 +41,7 @@ pub(crate) trait SpreadRunServicePort<J, T> {
     ///
     /// Returns [`SchedulerError::Unavailable`] if the underlying pool failed to initialize, or
     /// [`SchedulerError::NoWorkers`] if no worker slot could execute the batch.
-    fn spread(self, jobs: Vec<J>) -> Result<Spread<T>, SchedulerError>;
+    fn spread(self, jobs: ScheduledJobs<J>) -> Result<Spread<T>, SchedulerError>;
 }
 
 /// Borrowed dispatch handle running one callback on the scheduler's designated owner thread.

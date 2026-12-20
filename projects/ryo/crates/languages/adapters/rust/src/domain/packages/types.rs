@@ -1,10 +1,10 @@
 //! The types of the `packages` concept: plain data, public fields and derives, with no constructor and no inherent impl.
-use crate::domain::dependencies::types::Dependency;
+use crate::domain::dependencies::types::{Dependency, PackageLibraries};
 use crate::domain::paths::types::RepoPath;
-use crate::domain::rust_targets::types::Library;
+use crate::domain::rust_targets::types::PackageTargetRoots;
 use crate::domain::workspaces::types::Reason;
 use ryo_language::FileId;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fmt::{Display, Formatter, Result as FmtResult};
 
 /// A package that belongs to a workspace, each by its manifest, relative to the repository root.
@@ -53,9 +53,9 @@ pub(crate) struct Packages {
     /// Each dependency on a package of the repository, in order.
     pub dependencies: Vec<Dependency>,
     /// The source file of every target Cargo declares for each package, by the directory of the package.
-    pub roots: BTreeMap<RepoPath, BTreeSet<RepoPath>>,
+    pub roots: PackageTargetRoots,
     /// The library of each package that has one, by the package's manifest.
-    pub libraries: BTreeMap<RepoPath, Library>,
+    pub libraries: PackageLibraries,
     /// The directories the workspaces write their outputs to: no package holds what lies in them.
     pub outputs: Vec<RepoPath>,
     /// The manifests that could not be read, with why: the others were read.

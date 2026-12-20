@@ -1,16 +1,13 @@
 //! The `module_context` concept's interface.
 
-use super::types::{Basenames, Markers, ModuleDecision};
+use super::types::{ExtractedBasenames, InventoryPaths, Markers, ModuleDecision, RelativePath};
 use ryo_language::author::types::ProjectInventoryCompleteness;
-use std::{
-    collections::BTreeSet,
-    path::{Path, PathBuf},
-};
+use std::path::Path;
 
 /// The `module_context` concept interface.
 pub(crate) trait ModuleContextServicePort {
     /// Raw names are separate from dotted qualified identity; no absolute path is exposed.
-    fn basenames<'a>(&self, file: &'a Path) -> Option<Basenames<'a>>;
+    fn basenames<'a>(&self, file: &'a Path) -> ExtractedBasenames<'a>;
 
     /// Resolve an absolute disk source using only supplied marker observations, bounded at `root`
     /// so markers above the repository root are never inspected.
@@ -23,7 +20,7 @@ pub(crate) trait ModuleContextServicePort {
     fn inventory(&self) -> Self::Inventory;
 
     /// A normalized absolute path expressed from the normalized absolute run root, as the `/`-separated text a file path is recorded in.
-    fn relative_to(&self, root: &Path, path: &Path) -> Option<PathBuf>;
+    fn relative_to(&self, root: &Path, path: &Path) -> RelativePath;
 }
 
 /// Resolve a single source in a supplied inventory without probing the filesystem.
@@ -33,7 +30,7 @@ pub(crate) trait InventoryContextServicePort {
     fn given(
         &self,
         file: &Path,
-        files: &BTreeSet<PathBuf>,
+        files: &InventoryPaths,
         completeness: ProjectInventoryCompleteness,
     ) -> ModuleDecision;
 }

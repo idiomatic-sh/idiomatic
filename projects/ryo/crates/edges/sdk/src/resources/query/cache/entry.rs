@@ -53,7 +53,7 @@ impl<Q: QueryUseCase> CacheEntryServicePort for CacheEntryService<Q> {
         let scopes = updates.to_query_scopes();
         let status = self.spec.build_status();
         self.workflow
-            .cache_keep(scopes)
+            .cache_keep(ryo_query::inbound::use_cases::query::types::QueryKeptScopes(scopes))
             .map(|_outcome| ())
             .map_err(|err| CacheError::from(err).for_build_status(status))
     }

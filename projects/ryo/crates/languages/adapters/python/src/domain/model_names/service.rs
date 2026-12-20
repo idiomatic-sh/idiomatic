@@ -4,11 +4,10 @@ use super::interface::{
     FindNameServicePort, InternNamesServicePort, ModelNamesServicePort, NameBatchServicePort,
 };
 use super::types::{
-    FactWords, FixedWords, KeyHasher, NameCode, NameEntry, NameHash, NameSlot, NameTable,
-    NameWords, TextPlace,
+    BuiltinVersion, FactWords, FixedWords, FoundName, KeyHasher, NameCode, NameEntry, NameHash,
+    NameSlot, NameSpelling, NameTable, NameWords, TextPlace,
 };
 use crate::domain::qualification::constants::BUILTINS;
-use crate::domain::qualification::types::Version;
 use crate::domain::unresolved_names::interface::UnresolvedNamesServicePort;
 use crate::domain::unresolved_names::types::Unresolved;
 use ryo_language::Dictionary;
@@ -104,19 +103,25 @@ fn grow(table: &mut NameTable) {
 impl<I: Instruments, D: Dictionaries, U: UnresolvedNamesServicePort + Clone + Send + Sync + 'static>
     ModelNamesServicePort for ModelNamesService<I, D, U>
 {
-    fn text_of<'a>(&self, table: &'a NameTable, code: NameCode) -> Option<NameText<'a>> {
+    fn text_of<'a>(&self, table: &'a NameTable, code: NameCode) -> NameSpelling<'a> {
         if code >= UNKNOWN_NAME {
-            return None;
+            return NameSpelling::Unnamed;
         }
-        table
-            .entries
-            .get(usize::from(code))
-            .map(|entry| entry_text(table, entry))
+        NameSpelling::from(
+            table
+                .entries
+                .get(usize::from(code))
+                .map(|entry| entry_text(table, entry)),
+        )
     }
 
-    fn builtin_of(&self, table: &NameTable, code: NameCode) -> Option<Version> {
-        let entry = table.entries.get(usize::from(code))?;
-        entry.builtin
+    fn builtin_of(&self, table: &NameTable, code: NameCode) -> BuiltinVersion {
+        BuiltinVersion::from(
+            table
+                .entries
+                .get(usize::from(code))
+                .and_then(|entry| entry.builtin),
+        )
     }
 
     fn clear_words(&self, known: &mut FactWords) {
@@ -190,7 +195,7 @@ impl<I: Instruments, D: Dictionaries, U: UnresolvedNamesServicePort + Clone + Se
         known: &mut NameWords,
         code: NameCode,
     ) -> Symbol {
-        let Some(text) = self.text_of(names, code) else {
+        let NameSpelling::Text(text) = self.text_of(names, code) else {
             return self.unknown(Unresolved::WildcardImport);
         };
         if let Some(Some(found)) = known.0.get(usize::from(code))
@@ -293,7 +298,7 @@ impl<I: Instruments, D: Dictionaries, U: UnresolvedNamesServicePort + Clone + Se
 impl<I: Instruments, D: Dictionaries, U: UnresolvedNamesServicePort + Clone + Send + Sync + 'static>
     FindNameServicePort for ModelNamesService<I, D, U>
 {
-    fn find(&self, table: &NameTable, text: NameText<'_>) -> Option<NameCode> {
-        found(table, text, hashed(text))
+    fn find(&self, table: &NameTable, text: NameText<'_>) -> FoundName {
+        FoundName::from(found(table, text, hashed(text)))
     }
 }

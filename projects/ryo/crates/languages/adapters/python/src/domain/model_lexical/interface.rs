@@ -1,6 +1,7 @@
 //! The `model_lexical` concept's interface.
-use super::types::{ImportOrigin, LexicalModel, NodeClass, ScopeForm, SyntaxForm, TypedTree};
+use super::types::{AliasOrigin, LexicalModel, NodeClass, ScopeOpening, SyntaxForm, TypedTree};
 use crate::domain::model_names::types::{NameCode, NameTable};
+use crate::domain::node::types::FoundNode;
 use ruff_python_ast::AnyNodeRef;
 use ryo_language::ByteSpan;
 use ryo_language::Count;
@@ -30,7 +31,7 @@ pub(crate) trait ModelLexicalServicePort: BuildLexicalServicePort {
 
     /// The parser's node of the id `at`.
     #[must_use = "returns a value that should be used by the caller"]
-    fn node_at<'a>(&self, tree: TypedTree<'_, 'a>, at: Position) -> Option<AnyNodeRef<'a>>;
+    fn node_at<'a>(&self, tree: TypedTree<'_, 'a>, at: Position) -> FoundNode<'a>;
 
     /// The entry of a per-node column for `at`; the column's default past its end.
     #[must_use = "returns a value that should be used by the caller"]
@@ -51,7 +52,7 @@ pub(crate) trait ModelLexicalServicePort: BuildLexicalServicePort {
 
     /// How a node of the class `class` opens a namespace, when it opens one.
     #[must_use = "returns a value that should be used by the caller"]
-    fn scope_form(&self, class: NodeClass) -> Option<ScopeForm>;
+    fn scope_form(&self, class: NodeClass) -> ScopeOpening;
 
     /// Whether a node of the class `class` is a statement, an expression or neither.
     #[must_use = "returns a value that should be used by the caller"]
@@ -65,7 +66,7 @@ pub(crate) trait ModelLexicalServicePort: BuildLexicalServicePort {
         tree: TypedTree<'_, '_>,
         at: Position,
         name: NameCode,
-        origin: Option<ImportOrigin>,
+        origin: AliasOrigin,
     );
 }
 

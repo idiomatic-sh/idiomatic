@@ -547,7 +547,7 @@ where
                 programs: &programs,
                 rule,
                 admitted_files: &admitted_files,
-                missing_ids: &missing_ids,
+                missing_ids: &super::types::MissingFiles(missing_ids),
                 inventory_state: InventoryPresence::NonEmpty,
                 population_slot: None,
                 population: None,

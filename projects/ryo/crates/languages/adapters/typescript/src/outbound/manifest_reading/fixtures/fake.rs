@@ -13,7 +13,6 @@ use crate::outbound::manifest_reading::types::ManifestRequest;
 use ryo_language::author::types::ManifestName;
 use ryo_language::author::types::ToolMessage;
 use ryo_language::connection::concepts::manifest::types::ManifestFile;
-use std::collections::BTreeMap;
 
 /// Manifest claimed by `ManifestReadingFake`.
 const CLAIMS: &[ManifestName] = &[ManifestName::literal(b"package.json")];
@@ -81,16 +80,20 @@ impl<P: ManifestPathsServicePort> ManifestPathsServicePort for Relocated<P> {
 /// Rewrite a catalog and its override key to make the selected policy observable.
 pub(crate) struct SelectedCatalog;
 impl CatalogEntriesServicePort for SelectedCatalog {
-    fn overridden(&self, _: Binding<'_>) -> Option<PackageName> {
-        Some(PackageName("selected".into()))
+    fn overridden(&self, _: Binding<'_>) -> crate::domain::catalogs::types::OverriddenPackage {
+        crate::domain::catalogs::types::OverriddenPackage::Named(PackageName("selected".into()))
     }
-    fn catalog<Name, Range>(&self, entries: BTreeMap<Name, Range>) -> Catalog
+    fn catalog<Name, Range>(
+        &self,
+        entries: crate::domain::catalogs::types::CatalogEntries<Name, Range>,
+    ) -> Catalog
     where
         Name: Into<Box<str>>,
         Range: Into<Box<str>>,
     {
         Catalog(
             entries
+                .0
                 .into_values()
                 .map(|range| (PackageName("selected".into()), Version(range.into())))
                 .collect(),

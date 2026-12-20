@@ -4,6 +4,7 @@ use crate::author::concepts::keys;
 use crate::author::concepts::keys::interface::KeysServicePort as _;
 use crate::author::concepts::keys::types::{
     KeyBatch, KeyState, KeyStep, KeyWordPush, RetainedKeyIndex, StructuralKeySlot,
+    StructuralKeySlots,
 };
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
 use ryo_table::table::types::{Count, Position};
@@ -53,7 +54,7 @@ fn reverse_key_pass_keeps_collisions_distinct_and_clears_skipped_scratch() {
     let worker = super::factory::new(probe.clone(), keys::factory::new(Off));
 
     let mut index = RetainedKeyIndex::default();
-    let mut classes = vec![StructuralKeySlot::Class(Position::from(88))];
+    let mut classes = StructuralKeySlots(vec![StructuralKeySlot::Class(Position::from(88))]);
     let mut visits = Vec::new();
     let answer = bind(&worker, &mut index, &mut classes, |at, index, assigned| {
         let raw = u32::from(at);
@@ -96,7 +97,7 @@ fn refused_key_pass_withholds_suffix_and_clears_on_the_next_empty_file() {
     let worker = super::factory::new(probe.clone(), keys::factory::new(Off));
 
     let mut index = RetainedKeyIndex::<Position, u32>::default();
-    let mut classes = Vec::new();
+    let mut classes = StructuralKeySlots::default();
     let result = bind(&worker, &mut index, &mut classes, |at, _, _| {
         if u32::from(at) == 0 {
             KeyStep::Refused
@@ -131,7 +132,7 @@ fn check(service: &mut impl ClassifyServicePort) {
 fn bind<'a, S, Word, B>(
     worker: &'a S,
     index: &'a mut RetainedKeyIndex<Position, Word>,
-    classes: &'a mut Vec<StructuralKeySlot>,
+    classes: &'a mut StructuralKeySlots,
     build: B,
 ) -> S::Session<'a, Word, B>
 where

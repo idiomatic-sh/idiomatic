@@ -50,11 +50,11 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(service: &impl ModelServicePort, scenario: Scenario) -> bool {
     match scenario {
         Scenario::IndexLines => {
-            let mut starts = vec![Offset::from(42_u32)];
+            let mut starts = super::types::LineStarts::from(vec![Offset::from(42_u32)]);
             service.line_starts(ByteSlice::from("é\r\na\rb\n".as_bytes()), &mut starts);
-            let correct = starts == [0_u32, 4, 6, 8].map(Offset::from);
+            let correct = starts.as_slice() == [0_u32, 4, 6, 8].map(Offset::from);
             service.line_starts(ByteSlice::from(&[][..]), &mut starts);
-            correct && starts == [Offset::from(0_u32)]
+            correct && starts.as_slice() == [Offset::from(0_u32)]
         }
         Scenario::ClearRetainsCapacity => {
             let mut indexes = ReadIndexes::default();
@@ -131,13 +131,13 @@ impl PartialEq<Empty> for ReadIndexes {
 
 /// Check each mutation against independent values after first seeding old state.
 fn check(service: &impl ModelServicePort) {
-    let mut lines = vec![Offset::from(99_u32)];
+    let mut lines = super::types::LineStarts::from(vec![Offset::from(99_u32)]);
     let offsets = [0_u32, 3, 5].map(Offset::from);
-    assert_ne!(lines, offsets);
+    assert_ne!(lines.as_slice(), offsets);
     service.line_starts(ByteSlice::from("a\r\nb\n".as_bytes()), &mut lines);
-    assert_eq!(lines, offsets);
+    assert_eq!(lines.as_slice(), offsets);
 
-    let empty = Vec::<Offset>::new();
+    let empty = super::types::LineStarts::default();
     assert_ne!(lines, empty);
     service.release_lines(&mut lines);
     assert_eq!(lines, empty);

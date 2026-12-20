@@ -25,7 +25,7 @@ use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServic
 use ryo_language::connection::types::{Coverage, Recognition};
 use ryo_language::project::concepts::linked::interface::LinkedServicePort as _;
 use ryo_operators::prepare::types::{RuleOrdinal, StepScope};
-use ryo_plan::lower::types::{BindingSlice, ContextObservation, DeclaredShape};
+use ryo_plan::lower::types::{BindingSlice, DeclaredShape};
 use ryo_plan::partition::types::RuleCut;
 use ryo_programs::load::types::{
     LayoutUse, LinkedLanguage, Parameter, ProgramAdmissionView, ProgramCoverageView,
@@ -191,7 +191,7 @@ where
     I: Instruments,
     L: LanguagePortServicePort,
 {
-    fn prepare_languages(&self) -> Vec<PreparedLanguage> {
+    fn prepare_languages(&self) -> super::types::PreparedLanguages {
         let connections = self.language.connections();
         let mut prepared = Vec::with_capacity(connections.len());
         for connection in connections {
@@ -290,7 +290,7 @@ where
                 offers,
             });
         }
-        prepared
+        super::types::PreparedLanguages(prepared)
     }
 
     fn file_language_for(
@@ -315,7 +315,7 @@ where
     fn build_screen_languages<'p>(
         &self,
         prepared_languages: &'p [PreparedLanguage],
-    ) -> Vec<ScreenLanguage<'p>> {
+    ) -> super::types::ScreenLanguages<'p> {
         self.language
             .connections()
             .iter()
@@ -352,8 +352,8 @@ where
     fn build_rule_packs(
         &self,
         specs: &[AdmittedRuleSpec],
-        observations: &[Vec<ContextObservation>],
-    ) -> Vec<OwnedRulePack> {
+        observations: &[crate::domain::admit::types::RuleObservations],
+    ) -> super::types::OwnedRulePacks {
         let mut packs: Vec<OwnedRulePack> = Vec::new();
         for (rule_idx, spec) in specs.iter().enumerate() {
             let catalog = <&QueryModuleCatalog>::from(&spec.query).clone();
@@ -367,7 +367,10 @@ where
                     value: self.admit.parameter_value_to_constant(value),
                 })
                 .collect();
-            let obs = observations.get(rule_idx).cloned().unwrap_or_default();
+            let obs = observations
+                .get(rule_idx)
+                .map(|entry| entry.0.clone())
+                .unwrap_or_default();
             let ordinal = RuleOrdinal::from(u32::try_from(rule_idx).unwrap_or(u32::MAX));
 
             if let Some(pack) = packs
@@ -390,10 +393,14 @@ where
                 });
             }
         }
-        packs
+        super::types::OwnedRulePacks(packs)
     }
 
-    fn slice_candidate_ordinals(&self, rule_count: Count, programs: &Programs) -> Vec<RuleOrdinal> {
+    fn slice_candidate_ordinals(
+        &self,
+        rule_count: Count,
+        programs: &Programs,
+    ) -> super::types::SliceCandidateOrdinals {
         let rules_len = usize::from(rule_count);
         let mut candidates = Vec::new();
         for idx in 0_usize..rules_len {
@@ -421,7 +428,7 @@ where
                 candidates.push(ordinal);
             }
         }
-        candidates
+        super::types::SliceCandidateOrdinals(candidates)
     }
 
     fn build_slot_plan_with_keeping(
@@ -514,9 +521,11 @@ where
         self.instruments.measure(RoutePoint::Plan.into(), || {
             let file_count = file_lengths.len();
             let mut route_files = Vec::with_capacity(file_count);
-            let mut selections: Vec<Vec<EnabledRule>> = Vec::new();
-            let mut selection_index: FxHashMap<Vec<EnabledRule>, SelectionNumber> =
-                FxHashMap::default();
+            let mut selections: Vec<super::types::EnabledRuleSelection> = Vec::new();
+            let mut selection_index: FxHashMap<
+                super::types::EnabledRuleSelection,
+                SelectionNumber,
+            > = FxHashMap::default();
             let mut selection_per_file: Vec<SelectionNumber> = Vec::with_capacity(file_count);
 
             for (file_idx, length) in file_lengths.iter().enumerate() {
@@ -557,19 +566,20 @@ where
                     length: length.0,
                     distinct_bindings: BindingCount::from(enabled.len()),
                 });
-                let sel_num = if let Some(&existing) = selection_index.get(&enabled) {
+                let enabled_sel = super::types::EnabledRuleSelection(enabled);
+                let sel_num = if let Some(&existing) = selection_index.get(&enabled_sel) {
                     existing
                 } else {
                     let next =
                         SelectionNumber::from(u32::try_from(selections.len()).unwrap_or(u32::MAX));
-                    let _old = selection_index.insert(enabled.clone(), next);
-                    selections.push(enabled);
+                    let _old = selection_index.insert(enabled_sel.clone(), next);
+                    selections.push(enabled_sel);
                     next
                 };
                 selection_per_file.push(sel_num);
             }
 
-            let mut shards = self.route.pack_shards(&route_files, policy.shard_budget);
+            let mut shards = self.route.pack_shards(&route_files, policy.shard_budget).0;
             self.stagger_shards(&mut shards, &route_files);
             RoutedShards {
                 selections,
@@ -583,9 +593,9 @@ where
         &self,
         present_languages: &[FileLanguage],
         selection_per_file: &[SelectionNumber],
-        selections: &[Vec<EnabledRule>],
+        selections: &[super::types::EnabledRuleSelection],
         notes: NotesRequirement,
-    ) -> Vec<OwnedScanTarget> {
+    ) -> super::types::OwnedScanTargets {
         debug_assert_eq!(
             present_languages.len(),
             selection_per_file.len(),

@@ -287,7 +287,7 @@ fn check_piggybacked_semantics() -> String {
             script.text,
             finalized,
             &scratch.walk.decoded,
-            Some(&standalone),
+            crate::outbound::syntax::types::PatternSemantics::Present(&standalone),
             &mut scratch.walk.patterns,
         );
         assert_eq!(
@@ -342,7 +342,7 @@ where
         finalized,
         scratch,
         &mut graph_flow,
-        Some(&mut graph_piggybacked),
+        crate::outbound::syntax::types::FlowSemanticsOutput::Collect(&mut graph_piggybacked),
     );
     assert_eq!(log.completed(), [graph, pass]);
     if !graph_flow.steps.is_empty() || !graph_flow.members.is_empty() {
@@ -360,7 +360,7 @@ where
         finalized,
         scratch,
         &mut full_flow,
-        Some(&mut piggybacked),
+        crate::outbound::syntax::types::FlowSemanticsOutput::Collect(&mut piggybacked),
     );
     assert_eq!(log.completed(), [graph, pass]);
     adapter.read_flow(
@@ -371,7 +371,7 @@ where
         finalized,
         scratch,
         &mut graph_flow,
-        None,
+        crate::outbound::syntax::types::FlowSemanticsOutput::Skip,
     );
     assert_eq!(log.completed(), [pass]);
     if *standalone != piggybacked
@@ -458,7 +458,7 @@ fn flow_uses_its_own_source_reader() {
         TreeRead::finished(file_writer).as_ref(),
         &mut scratch.projection,
         &mut FlowFacts::default(),
-        None,
+        crate::outbound::syntax::types::FlowSemanticsOutput::Skip,
     );
     assert_eq!(log.completed(), [PointName::from("language.source.prefix")]);
 }

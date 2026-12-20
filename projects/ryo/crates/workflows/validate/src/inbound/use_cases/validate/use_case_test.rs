@@ -544,7 +544,10 @@ impl ValidationLanguagesServicePort for FixedDeclarations {
         KindVocabularies(Vec::new())
     }
 
-    fn declarations(&self, mut explicit: Vec<NamedRelationSchema>) -> Vec<NamedRelationSchema> {
+    fn declarations(
+        &self,
+        mut explicit: crate::domain::validation_languages::types::NamedDeclarations,
+    ) -> crate::domain::validation_languages::types::NamedDeclarations {
         let schema = service_test::named_schema("inventory", &[("file", CellKind::File)]);
         if !explicit.iter().any(|item| item.name == schema.name) {
             explicit.push(schema);

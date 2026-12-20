@@ -101,7 +101,7 @@ impl ReplayCase<RecordingKit> for DiscardReplay {
             .cache_read()
             .map_err(|err| ReplayError::new(err.to_string()))?;
         let keep_outcome = verify_uc
-            .cache_keep(Vec::new())
+            .cache_keep(ryo_query::inbound::use_cases::query::types::QueryKeptScopes::default())
             .map_err(|err| ReplayError::new(err.to_string()))?;
         let same_answers = timed_report.rows == first_report.rows
             && timed_report.unread == first_report.unread

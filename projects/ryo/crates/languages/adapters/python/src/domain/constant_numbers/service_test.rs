@@ -73,8 +73,7 @@ fn subject(given: Input) -> &'static str {
         Given::Negated(floats) => floats
             .iter()
             .map(|each| {
-                numbers
-                    .negate(numbers.float_key(Binary64(*each)))
+                Option::from(numbers.negate(numbers.float_key(Binary64(*each))))
                     .map_or_else(|| "none".to_owned(), shown)
             })
             .collect(),
@@ -90,11 +89,11 @@ fn check(service: &impl ConstantNumbersServicePort) {
     assert_eq!(service.float_key(Binary64(0.5)), half);
     assert_eq!(
         service.negate(integer),
-        Some(RealKey::Integer(ExactInteger(-4)))
+        super::types::NegatedKey::Negated(RealKey::Integer(ExactInteger(-4)))
     );
     assert_eq!(
         service.negate(RealKey::Integer(ExactInteger(i128::MIN))),
-        None
+        super::types::NegatedKey::Overflow
     );
     assert_eq!(service.to_float(half), Binary64(0.5));
 }

@@ -262,8 +262,9 @@ impl<C: PackRelationsServicePort, V: CatalogServicePort + Send + Sync, I: Instru
         let mut original = true;
         for (index, relation) in canonical.all().iter().enumerate() {
             let ordinal = catalog.ordinal(*relation);
-            original &=
-                usize::from(ordinal) == index && catalog.relation_at(ordinal) == Some(*relation);
+            original &= usize::from(ordinal) == index
+                && catalog.relation_at(ordinal)
+                    == crate::domain::pack_cache::types::PackRelationLookup::Found(*relation);
             numbering_buf.hash_len(ordinal);
         }
         let numbering = if original { None } else { Some(numbering_buf) };

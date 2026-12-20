@@ -1,6 +1,7 @@
 //! Propagate uncertain answers over the worker's selected graph.
 use super::types::IncompleteRead;
 use super::types::NamedPartial;
+use super::types::RulePartials;
 use crate::scan::types::PartialRead;
 use ryo_operators::completeness::interface::CompletenessServicePort as Classifier;
 use ryo_operators::file_resources::interface::FileResourcesServicePort as Resources;
@@ -38,7 +39,7 @@ pub trait CompletenessServicePort: Classifier {
         binding_num: BindingNumber,
         layout_partials: &[PartialRead],
         named: impl Iterator<Item = NamedPartial<'a>>,
-    ) -> Vec<PartialRead>;
+    ) -> RulePartials;
 }
 
 /// Restrict a worker only for the lifetime of one prepared evaluation.

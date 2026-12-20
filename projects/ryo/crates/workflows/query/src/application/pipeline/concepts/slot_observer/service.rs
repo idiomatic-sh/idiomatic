@@ -289,8 +289,8 @@ where
         self.phase = phase;
     }
 
-    fn set_scanned_digests(&mut self, digests: BTreeMap<FileIndex, ContentDigest>) {
-        self.scanned_digests = digests;
+    fn set_scanned_digests(&mut self, digests: super::types::ScannedDigests) {
+        self.scanned_digests = digests.0;
     }
 
     fn record_entry(&self, path: &Path, state: ObservedEntryState) {
@@ -299,7 +299,7 @@ where
 
     fn finish_entries(
         &self,
-        worker_failures: &mut BTreeMap<FileIndex, HeldReadFailure>,
+        worker_failures: &mut super::types::WorkerReadFailures,
     ) -> FinishedObservations {
         let mut guard = self
             .observations

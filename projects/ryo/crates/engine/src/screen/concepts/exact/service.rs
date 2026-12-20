@@ -1163,7 +1163,7 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ColumnAnalysisServicePor
         node: PlanNodeId,
         input: InputNumber,
         column: ColumnNumber,
-        offers: &FxHashMap<Relation, TargetOffer>,
+        offers: &crate::screen::concepts::compile::types::TargetOffers,
     ) -> ColumnProvenance {
         self.trace_provenance(plan, node, input, column, offers)
     }
@@ -1177,7 +1177,7 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ColumnAnalysisServicePor
         input: InputNumber,
         test_column: ColumnNumber,
         domain_column: ColumnNumber,
-        offers: &FxHashMap<Relation, TargetOffer>,
+        offers: &crate::screen::concepts::compile::types::TargetOffers,
     ) -> DomainColumnAlignment {
         let Some(test_origin) =
             self.trace_tree_column_origin(plan, node, input, test_column, offers)
@@ -1223,8 +1223,8 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> RuleClausesServicePort
         &self,
         ctx: ClauseCollectionInput<'_>,
         node: PlanNodeId,
-        memo: &mut FxHashMap<PlanNodeId, CollectedClauses>,
-        active: &mut FxHashSet<PlanNodeId>,
+        memo: &mut super::types::ClauseCollectionMemo,
+        active: &mut super::types::ActivePlanNodes,
     ) -> CollectedClauses {
         self.collect_rule_clauses_with(ctx, node, memo, active)
     }

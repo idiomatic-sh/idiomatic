@@ -74,8 +74,7 @@ fn subject(service: &impl DecorationsServicePort, (): ()) -> String {
     );
     let mut sink = syntax.word_sink(&mut dict, &mut buf);
     let sym = service.arguments(&file, &mut sink, Position::from(0_u32));
-    syntax
-        .text_of(&sink, sym)
+    Option::<ryo_language::NameText<'_>>::from(syntax.text_of(&sink, sym))
         .map_or_else(String::new, |text| <&str>::from(text).to_owned())
 }
 

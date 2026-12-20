@@ -55,7 +55,10 @@ where
     T: Send,
     F: Fn(JobNumber, J) -> T + Sync,
 {
-    fn spread(self, jobs: Vec<J>) -> Result<Spread<T>, SchedulerError> {
+    fn spread(
+        self,
+        jobs: super::super::types::ScheduledJobs<J>,
+    ) -> Result<Spread<T>, SchedulerError> {
         if u32::from(self.fake.workers) == 0_u32 {
             return Err(SchedulerError::NoWorkers);
         }
@@ -122,7 +125,8 @@ where
         let active = workers.min(u32::from(limit));
         let share = JobCount::from(active);
         let slots = vec![share; usize::try_from(active).unwrap_or(0_usize)];
-        FakeSpreadWriter::from((self.fake, self.work)).spread(slots)
+        FakeSpreadWriter::from((self.fake, self.work))
+            .spread(super::super::types::ScheduledJobs(slots))
     }
 }
 
@@ -192,7 +196,10 @@ where
     T: Send,
     F: Fn(JobNumber, J) -> T + Sync,
 {
-    fn spread(self, _jobs: Vec<J>) -> Result<Spread<T>, SchedulerError> {
+    fn spread(
+        self,
+        _jobs: super::super::types::ScheduledJobs<J>,
+    ) -> Result<Spread<T>, SchedulerError> {
         drop(self.work);
         Err(self.fake.error.clone())
     }

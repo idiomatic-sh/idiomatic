@@ -361,7 +361,7 @@ pub struct WitnessProgram {
     /// Prepared root need for each registered target, indexed by [`RootIndex`].
     pub(crate) roots: Vec<NeedId>,
     /// Certified exact outputs sorted by [`RootIndex`].
-    pub(crate) exact: Vec<RootCertificate>,
+    pub(crate) exact: RootCertificates,
     /// Optional lazy neighbor edge per [`DomainId`].
     pub(crate) edges: Vec<Option<WitnessEdge>>,
     /// Whether each [`DomainId`] depends solely on syntax.
@@ -392,11 +392,115 @@ pub struct TargetOffer {
     pub absent: Presence,
 }
 
+/// Certified exact-output descriptors sorted and deduplicated by [`RootIndex`].
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RootCertificates(pub Vec<RootCertificate>);
+
+impl core::ops::Deref for RootCertificates {
+    type Target = Vec<RootCertificate>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl core::ops::DerefMut for RootCertificates {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl AsRef<[RootCertificate]> for RootCertificates {
+    fn as_ref(&self) -> &[RootCertificate] {
+        &self.0
+    }
+}
+
+impl From<Vec<RootCertificate>> for RootCertificates {
+    fn from(value: Vec<RootCertificate>) -> Self {
+        Self(value)
+    }
+}
+
+impl PartialEq<Vec<RootCertificate>> for RootCertificates {
+    fn eq(&self, other: &Vec<RootCertificate>) -> bool {
+        self.0 == *other
+    }
+}
+
+impl PartialEq<[RootCertificate]> for RootCertificates {
+    fn eq(&self, other: &[RootCertificate]) -> bool {
+        self.0.as_slice() == other
+    }
+}
+
+impl IntoIterator for RootCertificates {
+    type Item = RootCertificate;
+    type IntoIter = std::vec::IntoIter<RootCertificate>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a RootCertificates {
+    type Item = &'a RootCertificate;
+    type IntoIter = core::slice::Iter<'a, RootCertificate>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a mut RootCertificates {
+    type Item = &'a mut RootCertificate;
+    type IntoIter = core::slice::IterMut<'a, RootCertificate>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter_mut()
+    }
+}
+
+/// Offered availability, expansions, and absence per catalog relation.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TargetOffers(pub FxHashMap<Relation, TargetOffer>);
+
+impl core::ops::Deref for TargetOffers {
+    type Target = FxHashMap<Relation, TargetOffer>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl core::ops::DerefMut for TargetOffers {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl From<FxHashMap<Relation, TargetOffer>> for TargetOffers {
+    fn from(value: FxHashMap<Relation, TargetOffer>) -> Self {
+        Self(value)
+    }
+}
+
+impl FromIterator<(Relation, TargetOffer)> for TargetOffers {
+    fn from_iter<T>(iter: T) -> Self
+    where
+        T: IntoIterator<Item = (Relation, TargetOffer)>,
+    {
+        Self(iter.into_iter().collect())
+    }
+}
+
 /// Target relation-offer and vocabulary summary passed into the witness compiler.
 #[derive(Debug)]
 pub struct CompileTarget {
     /// Offered availability, expansions, and absence per catalog relation.
-    pub offers: FxHashMap<Relation, TargetOffer>,
+    pub offers: TargetOffers,
     /// Grammar kind names mapped to their `KindBits` codes for this target language.
     pub kinds: FxHashMap<PatternText, KindBits>,
     /// Grammar field names mapped to their `FieldCode`s for this target language.

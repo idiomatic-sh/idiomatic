@@ -346,12 +346,12 @@ impl<I: Instruments> PathGlobsOutboundPort for PathGlobsGlobsetAdapter<I> {
         paths: &SortedPaths,
         includes: &[&Self::Compiled],
         exclude: &Self::Compiled,
-        out: &mut Vec<GlobPathOrdinal>,
+        out: &mut crate::outbound::path_globs::types::SelectedGlobPaths,
     ) {
         let slice = paths.as_ref();
         let start = self.instruments.enter(PathGlobsPoint::Select.into());
         let paths_in = u64::try_from(slice.len()).unwrap_or(u64::MAX);
-        select_indices(slice, includes, exclude, out);
+        select_indices(slice, includes, exclude, &mut out.0);
         let selected_out = u64::try_from(out.len()).unwrap_or(u64::MAX);
         self.instruments
             .outcome(PathGlobsPoint::Select.into(), PathGlobsOutcome::Ok.into());

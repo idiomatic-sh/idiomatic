@@ -9,6 +9,9 @@ use ryo_language::author::concepts::symbol_table::types::SymbolText;
 use ryo_language::author::concepts::symbol_table::types::Symbols;
 use ryo_language::author::types::ByteSlice;
 
+/// A relation measurement scope holding mutable access to the split file view.
+pub(crate) trait RelationScopeServicePort<'a>: AsMut<FileParts<'a>> {}
+
 /// Operations over a walked Rust file view.
 pub(crate) trait FileViewServicePort {
     /// Release the per-file entries through the selected symbol table.
@@ -47,5 +50,8 @@ pub(crate) trait FileViewServicePort {
 
     /// Lend a split view to one relation and measure its lifetime through the last row.
     #[must_use = "hold the relation scope until the last row has been written"]
-    fn fill_relation<'a>(&'a self, file: &'a mut RustFile<'_>) -> impl AsMut<FileParts<'a>> + 'a;
+    fn fill_relation<'a>(
+        &'a self,
+        file: &'a mut RustFile<'_>,
+    ) -> impl RelationScopeServicePort<'a> + 'a;
 }

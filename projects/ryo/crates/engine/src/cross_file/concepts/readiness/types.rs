@@ -28,6 +28,122 @@ pub(crate) enum CutPresence {
     Split,
 }
 
+/// Ordered admitted file identifiers resolved against the sorted project inventory.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AdmittedFileIds(pub Vec<FileId>);
+
+impl core::ops::Deref for AdmittedFileIds {
+    type Target = Vec<FileId>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl core::ops::DerefMut for AdmittedFileIds {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl AsRef<[FileId]> for AdmittedFileIds {
+    fn as_ref(&self) -> &[FileId] {
+        &self.0
+    }
+}
+
+impl From<Vec<FileId>> for AdmittedFileIds {
+    fn from(value: Vec<FileId>) -> Self {
+        Self(value)
+    }
+}
+
+impl IntoIterator for AdmittedFileIds {
+    type Item = FileId;
+    type IntoIter = std::vec::IntoIter<FileId>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl PartialEq<Vec<FileId>> for AdmittedFileIds {
+    fn eq(&self, other: &Vec<FileId>) -> bool {
+        self.0 == *other
+    }
+}
+
+impl PartialEq<[FileId]> for AdmittedFileIds {
+    fn eq(&self, other: &[FileId]) -> bool {
+        self.0.as_slice() == other
+    }
+}
+
+impl<const N: usize> PartialEq<[FileId; N]> for AdmittedFileIds {
+    fn eq(&self, other: &[FileId; N]) -> bool {
+        self.0.as_slice() == other.as_slice()
+    }
+}
+
+/// Ordered source places located for each candidate row of a cross-file emit table.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CandidatePlaces(pub Vec<crate::answers::types::AnswerPlace>);
+
+impl core::ops::Deref for CandidatePlaces {
+    type Target = Vec<crate::answers::types::AnswerPlace>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl core::ops::DerefMut for CandidatePlaces {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl AsRef<[crate::answers::types::AnswerPlace]> for CandidatePlaces {
+    fn as_ref(&self) -> &[crate::answers::types::AnswerPlace] {
+        &self.0
+    }
+}
+
+impl From<Vec<crate::answers::types::AnswerPlace>> for CandidatePlaces {
+    fn from(value: Vec<crate::answers::types::AnswerPlace>) -> Self {
+        Self(value)
+    }
+}
+
+impl IntoIterator for CandidatePlaces {
+    type Item = crate::answers::types::AnswerPlace;
+    type IntoIter = std::vec::IntoIter<crate::answers::types::AnswerPlace>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl PartialEq<Vec<crate::answers::types::AnswerPlace>> for CandidatePlaces {
+    fn eq(&self, other: &Vec<crate::answers::types::AnswerPlace>) -> bool {
+        self.0 == *other
+    }
+}
+
+impl PartialEq<[crate::answers::types::AnswerPlace]> for CandidatePlaces {
+    fn eq(&self, other: &[crate::answers::types::AnswerPlace]) -> bool {
+        self.0.as_slice() == other
+    }
+}
+
+impl<const N: usize> PartialEq<[crate::answers::types::AnswerPlace; N]> for CandidatePlaces {
+    fn eq(&self, other: &[crate::answers::types::AnswerPlace; N]) -> bool {
+        self.0.as_slice() == other.as_slice()
+    }
+}
+
 /// Readiness outcome of inspecting a request's frontiers, project partials, and skipped files.
 #[derive(Debug)]
 pub enum ReadinessVerdict {

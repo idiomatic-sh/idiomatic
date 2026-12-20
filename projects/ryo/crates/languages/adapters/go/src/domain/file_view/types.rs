@@ -1,6 +1,7 @@
 //! Per-file Go views and reusable relation buffers.
 
 use crate::domain::language::types::GoFileKind;
+use core::ops::{Deref, DerefMut};
 use ryo_language::Dictionary;
 use ryo_language::FileColumns;
 use ryo_language::FileId;
@@ -12,11 +13,42 @@ use std::cell::RefCell;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct DottedBuffer(pub(crate) String);
 
+/// Reusable line-start offset buffer kept across files without heap churn.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct LineStarts(pub(crate) Vec<Offset>);
+
+impl Deref for LineStarts {
+    type Target = Vec<Offset>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl DerefMut for LineStarts {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl AsRef<[Offset]> for LineStarts {
+    fn as_ref(&self) -> &[Offset] {
+        &self.0
+    }
+}
+
+impl From<Vec<Offset>> for LineStarts {
+    fn from(value: Vec<Offset>) -> Self {
+        Self(value)
+    }
+}
+
 /// Reusable per-worker buffers kept across files for Go relation fills.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct GoFillScratch {
     /// Line-start offsets reused by `SourceLocationItem`.
-    pub(crate) line_starts: Vec<Offset>,
+    pub(crate) line_starts: LineStarts,
     /// Dotted-name assembly buffer reused by `Names::dotted`.
     pub(crate) dotted: DottedBuffer,
 }

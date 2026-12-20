@@ -107,8 +107,10 @@ where
         tree: &TypeScriptFile<'_>,
         symbols: &mut WordSink<'_>,
         at: Position,
-    ) -> Option<Symbol> {
-        let literal = self.literal_of(tree, at)?;
+    ) -> super::types::PrologueDirective {
+        let Some(literal) = self.literal_of(tree, at) else {
+            return super::types::PrologueDirective::Absent;
+        };
         let enclosing = self.syntax.parent(tree, at);
         let holds_prologue = match self.syntax.kind(tree, enclosing) {
             Kind::Node(Node::Program) => true,
@@ -123,7 +125,7 @@ where
             Kind::Node(_) | Kind::Token(_) | Kind::Extra(_) | Kind::Pattern(_) => false,
         };
         if !holds_prologue {
-            return None;
+            return super::types::PrologueDirective::Absent;
         }
         if !self
             .directive_names
@@ -131,9 +133,9 @@ where
             .take_while(|statement| *statement != at)
             .all(|statement| self.literal_of(tree, statement).is_some())
         {
-            return None;
+            return super::types::PrologueDirective::Absent;
         }
-        self.written(tree, symbols, literal)
+        self.written(tree, symbols, literal).into()
     }
 
     fn argument(&self, symbols: &mut WordSink<'_>) -> Symbol {
@@ -165,7 +167,9 @@ where
                 .views
                 .of_kinds(file, &[Kind::Node(Node::ExpressionStatement)])
             {
-                let Some(word) = reader.directive(file, &mut words, at) else {
+                let super::types::PrologueDirective::Present(word) =
+                    reader.directive(file, &mut words, at)
+                else {
                     continue;
                 };
                 rows.write(DirectiveRow {

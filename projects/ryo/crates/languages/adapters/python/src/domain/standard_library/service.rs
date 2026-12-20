@@ -145,7 +145,9 @@ impl<
             stringify!(StandardImportWriter.standard_library_import_rows)
         )));
         for Numbered { id, .. } in inputs.nodes.nodes_of_kind(syntax, Kind::Node(Node::Alias)) {
-            let Some(found) = inputs.names.imported(syntax, id, names) else {
+            let crate::domain::name_facts::types::ImportedNameMatch::Imported(found) =
+                inputs.names.imported(syntax, id, names)
+            else {
                 continue;
             };
             match worker.contains(target, ModulePath(<&str>::from(found.target))) {

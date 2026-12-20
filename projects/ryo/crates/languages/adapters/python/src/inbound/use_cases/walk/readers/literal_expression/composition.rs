@@ -58,9 +58,10 @@ where
                             TokenText::Decoded(text) => text,
                             TokenText::AsWritten => nodes.written(&syntax, *token),
                         };
-                        literals
-                            .raw_body(RawFormatToken(<&str>::from(spelling)))
-                            .is_none()
+                        matches!(
+                        literals.raw_body(RawFormatToken(<&str>::from(spelling))),
+                        crate::domain::literal_facts::types::RawFormatBodyMatch::NotOrdinaryString
+                    )
                     }) {
                     LiteralParseOutcome::Unavailable
                 } else if syntax.completeness.syntax != SyntaxCompleteness::Incomplete

@@ -1,5 +1,7 @@
 //! Contract for inspecting a walked JSON file's syntax tree, source text, and decoded strings.
-use super::types::{DecodedString, Decodings, ElementText, JsonFile, JsonScratch, JsonSyntax};
+use super::types::{
+    DecodedString, DecodedToken, Decodings, ElementText, JsonFile, JsonScratch, JsonSyntax,
+};
 use crate::domain::syntax::types::Kind;
 use ryo_language::ByteSpan;
 use ryo_language::Dictionary;
@@ -38,7 +40,7 @@ pub(crate) trait FileViewServicePort: Clone + Send + Sync + 'static {
     fn written<'f>(&self, syntax: &JsonSyntax<'f>, at: Position) -> ElementText<'f>;
 
     /// What the library decoded of the token `at`; nothing for a token it did not decode.
-    fn decoded<'f>(&self, syntax: &JsonSyntax<'f>, at: Position) -> Option<DecodedString<'f>>;
+    fn decoded<'f>(&self, syntax: &JsonSyntax<'f>, at: Position) -> DecodedToken<'f>;
 
     /// Where an element is, as a row's byte span.
     fn span_at(&self, syntax: &JsonSyntax<'_>, at: Position) -> ByteSpan;

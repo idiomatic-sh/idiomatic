@@ -1,6 +1,7 @@
 //! Read Go requirements and their mapping owners from the file tree.
 
 use super::interface::ModuleLinesServicePort;
+use super::types::FoundModuleMapping;
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::types::WalkedTree;
 use crate::domain::literals::interface::LiteralTextServicePort;
@@ -109,30 +110,29 @@ impl<I: Instruments, L: LiteralTextServicePort> ModuleLinesServicePort
     fn word_text<'a>(&self, tree: &WalkedTree<'a>, at: Position) -> Unquoted<'a> {
         let spelled = Text::from((tree.table, tree.source, at)).0;
         if spelled.starts_with(QUOTES) {
-            self.literals
-                .unquoted(LiteralText(spelled))
+            Option::from(self.literals.unquoted(LiteralText(spelled)))
                 .unwrap_or(Unquoted(Cow::Borrowed(spelled)))
         } else {
             Unquoted(Cow::Borrowed(spelled))
         }
     }
 
-    fn mapping_of(&self, tree: &WalkedTree<'_>, at: Position) -> Option<ModuleMapping> {
+    fn mapping_of(&self, tree: &WalkedTree<'_>, at: Position) -> FoundModuleMapping {
         let found = Kind::from((tree.table, at));
         if found == Kind::Extra(Extra::ModFile) {
-            Some(ModuleMapping {
+            FoundModuleMapping::Present(ModuleMapping {
                 kind: MappingKind::Implicit,
                 owner: at,
             })
         } else if found == Kind::Extra(Extra::ModLineBlock)
             && self.verb_of(tree, at) == Verb::Require
         {
-            Some(ModuleMapping {
+            FoundModuleMapping::Present(ModuleMapping {
                 kind: MappingKind::Standard,
                 owner: Element::from((tree.table, at)).parent,
             })
         } else {
-            None
+            FoundModuleMapping::Absent
         }
     }
 }

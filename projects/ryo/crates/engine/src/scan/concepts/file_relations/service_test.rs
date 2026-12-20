@@ -102,17 +102,22 @@ impl<T: TableFill> CatalogFillServicePort for TestOutput<'_, MockFacts, &mut T> 
     }
 }
 impl<T: TableFill> NamedFillServicePort for TestOutput<'_, MockFacts, &mut [&mut T]> {
-    fn named(self, _request: NamedRequest<'_, '_>) -> Vec<Result<FileRows, WalkError>> {
+    fn named(
+        self,
+        _request: NamedRequest<'_, '_>,
+    ) -> ryo_language::connection::concepts::facts::types::NamedFillOutcomes {
         let Self(source, out) = self;
         if source.wrong_count {
-            return Vec::new();
+            return ryo_language::connection::concepts::facts::types::NamedFillOutcomes::default();
         }
         for sink in out {
             let mut col = sink.take();
             col.push(CellWord::from(9_u64));
             sink.column(col);
         }
-        vec![Ok(FileRows::Complete)]
+        ryo_language::connection::concepts::facts::types::NamedFillOutcomes(vec![Ok(
+            FileRows::Complete,
+        )])
     }
 }
 impl FactSource for MockFacts {

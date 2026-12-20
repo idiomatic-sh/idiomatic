@@ -113,23 +113,25 @@ where
                 let holder = self.syntax.parent(tree, at);
                 let method = match self.syntax.kind(tree, holder) {
                     Kind::Node(Node::MethodDefinition | Node::TSAbstractMethodDefinition) => true,
-                    Kind::Node(Node::Property) => self
-                        .scope_names
-                        .token(tree, holder, TokenSpelling(PROPERTY_SEPARATOR))
-                        .is_none(),
+                    Kind::Node(Node::Property) => matches!(
+                        self.scope_names
+                            .token(tree, holder, TokenSpelling(PROPERTY_SEPARATOR)),
+                        crate::domain::name_facts::types::FoundToken::Absent
+                    ),
                     Kind::Node(_) | Kind::Token(_) | Kind::Extra(_) | Kind::Pattern(_) => false,
                 };
                 if !method {
                     return Declaredness::Expression;
                 }
                 let key = self.scope_names.nodes(tree, holder).next().filter(|key| {
-                    self.scope_names
-                        .token(tree, holder, TokenSpelling(OPEN_COMPUTED))
-                        .is_none()
-                        && matches!(
-                            self.syntax.kind(tree, *key),
-                            Kind::Node(Node::Identifier | Node::PrivateIdentifier)
-                        )
+                    matches!(
+                        self.scope_names
+                            .token(tree, holder, TokenSpelling(OPEN_COMPUTED)),
+                        crate::domain::name_facts::types::FoundToken::Absent
+                    ) && matches!(
+                        self.syntax.kind(tree, *key),
+                        Kind::Node(Node::Identifier | Node::PrivateIdentifier)
+                    )
                 });
                 Declaredness::Method(key)
             }
@@ -151,18 +153,18 @@ where
                 |key| self.scope_names.identifier(tree, symbols, key),
             ),
             Declaredness::Expression => self.scope_names.unknown(),
-            Declaredness::Function => self
-                .scope_names
-                .name_before(
+            Declaredness::Function => Option::from(
+                self.scope_names.name_before(
                     tree,
                     at,
                     self.scope_names
                         .token(tree, at, TokenSpelling(OPEN_PARAMETERS)),
-                )
-                .map_or_else(
-                    || self.scope_names.unknown(),
-                    |name| self.scope_names.identifier(tree, symbols, name),
                 ),
+            )
+            .map_or_else(
+                || self.scope_names.unknown(),
+                |name| self.scope_names.identifier(tree, symbols, name),
+            ),
         }
     }
     type ScopeRows<'a, Out: RowsServicePort<ScopeRow> + 'a>

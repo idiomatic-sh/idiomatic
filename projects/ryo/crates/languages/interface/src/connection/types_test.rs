@@ -37,7 +37,7 @@ use crate::project::concepts::linked::interface::LinkedServicePort as ProjectEng
 
 use ryo_operators::run::types::TextCarriage;
 use ryo_relations::{
-    catalog::types::{Expansions, OptionalCapability, Relation},
+    catalog::types::{Expansions, Relation},
     description::types::LanguageName,
     terms::types::{AbsenceCause, UnknownName},
 };
@@ -149,8 +149,10 @@ impl VisitServicePort for StubReader {
 struct StubWalk;
 impl WalkEngine for StubWalk {
     type Reader<'a> = StubReader;
-    fn capabilities(&self) -> Vec<OptionalCapability> {
-        Vec::new()
+    fn capabilities(
+        &self,
+    ) -> crate::connection::concepts::walk_engine::types::OptionalCapabilities {
+        crate::connection::concepts::walk_engine::types::OptionalCapabilities::default()
     }
     fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> {
         ParseConfigurationIdentity::from("")

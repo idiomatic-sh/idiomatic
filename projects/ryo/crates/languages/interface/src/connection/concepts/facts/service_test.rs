@@ -694,7 +694,7 @@ where
     F: FileFactsServicePort,
     T: TableFill,
 {
-    F::Named::from((facts, output)).named(request)
+    F::Named::from((facts, output)).named(request).0
 }
 
 fn bind_facts<'a, W, F>(factory: &'a F, worker: &'a W) -> F::Session<'a, W>

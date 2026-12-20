@@ -6,7 +6,6 @@ use crate::output::render::types::{
 };
 use instrumentation::Instruments;
 use std::io::{Error as IoError, ErrorKind, Result as IoResult};
-use tracing::subscriber::DefaultGuard;
 
 /// Renders answers as compact JSON documents, drawing progress into `slot`.
 #[derive(Clone, Debug)]
@@ -58,8 +57,10 @@ impl<I: Instruments, P: ProgressSlotServicePort, D: DestinationServicePort> Rend
         ProgressMode::Drawn
     }
 
-    fn install_progress(&self) -> Option<DefaultGuard> {
-        self.context.slot.install(self.progress_mode())
+    fn install_progress(&self) -> crate::output::render::types::ProgressGuard {
+        crate::output::render::types::ProgressGuard::from(
+            self.context.slot.install(self.progress_mode()),
+        )
     }
 
     fn document(&self) -> Document {

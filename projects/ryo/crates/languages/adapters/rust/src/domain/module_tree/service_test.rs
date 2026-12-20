@@ -8,7 +8,7 @@ use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::module_tree::interface::ModuleTreeServicePort;
 use crate::domain::module_tree::types::{Exposure, TestGate};
-use crate::domain::paths::types::{RepoPath, Section};
+use crate::domain::paths::types::{RepoPath, RepoPathSet, Section};
 use crate::domain::rust_targets::types::WrittenPath;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::project::RestrictedPaths;
@@ -236,7 +236,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 fn subject(made: Fixture) -> Value {
     let made = made();
-    let files: BTreeSet<RepoPath> = made
+    let files: RepoPathSet = made
         .files
         .iter()
         .map(|each| RepoPath((*each).into()))
@@ -295,7 +295,7 @@ fn check(service: &impl ModuleTreeServicePort) {
     let file = RepoPath("src/lib.rs".into());
     let owner = RepoPath("crate".into());
     let tree = service.tree(
-        &BTreeSet::from([file.clone()]),
+        &RepoPathSet(BTreeSet::from([file.clone()])),
         &owner,
         &file,
         ModuleSources {
@@ -323,7 +323,7 @@ fn directory_lookup_uses_the_module_workers_paths() -> Value {
     let ordinary = crate::domain::paths::factory::new(QuietKit);
     let root = RepoPath("p/src/lib.rs".into());
     let child = RepoPath("p/src/leaf.rs".into());
-    let files = BTreeSet::from([root.clone(), child.clone()]);
+    let files = RepoPathSet(BTreeSet::from([root.clone(), child.clone()]));
     let package = RepoPath("p".into());
     let known = facts(declares(&["leaf"]), Vec::new());
     let lookup = ModuleSources {

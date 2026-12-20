@@ -362,7 +362,7 @@ fn an_invalid_host_stays_claimed_but_yields_no_partial_script() -> Answer {
     let readers = crate::fixtures::contracts::real_worker(RootQuietInstruments);
     let mut recognized = 0_usize;
     let malformed = ByteSlice::from(b"<script>let a;</script>\xff".as_slice());
-    let mut blocks = Vec::new();
+    let mut blocks = crate::outbound::embedded::types::ScriptStretches::default();
     for path in ["view.vue", "view.svelte"] {
         let claimed = SourcePath::from(path);
         assert_eq!(
@@ -379,7 +379,7 @@ fn an_invalid_host_stays_claimed_but_yields_no_partial_script() -> Answer {
             readers.stretches(claimed, malformed, &mut blocks),
             Recognition::Reads
         );
-        assert_eq!(blocks, []);
+        assert!(blocks.is_empty());
     }
     assert_eq!(
         readers.stretches(SourcePath::from("file.ts"), malformed, &mut blocks),

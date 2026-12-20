@@ -2,6 +2,8 @@
 
 use ryo_language::Count;
 use ryo_language::Position;
+use std::collections::HashMap;
+use std::ops::{Deref, DerefMut};
 
 /// What a key names within its mapping, once the document has said it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,3 +71,22 @@ pub(crate) struct KeyId(pub u64);
 /// The text of a key of one file, decoded.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct KeyText<'a>(pub &'a str);
+
+/// Reusable mapping from hashed child keys to their first-seen position and target child.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ChildKeyMap(pub(crate) HashMap<ChildKey, NamedKey>);
+
+impl Deref for ChildKeyMap {
+    type Target = HashMap<ChildKey, NamedKey>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl DerefMut for ChildKeyMap {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}

@@ -2,13 +2,15 @@
 use super::constants::{DOT, EMPTY_DIR, EVERY_RULE, NAMESPACE, PARENT};
 use super::interface::WalkedTargetsServicePort;
 use crate::domain::file_view::interface::FileViewServicePort;
-use crate::domain::file_view::types::{Syntax, TextBuffer, TextIndex, TextRange};
+use crate::domain::file_view::types::{
+    DecodedToken, Syntax, TextBuffer, TextIndex, TextRange, TextRanges,
+};
 use crate::domain::nodes::interface::NodesServicePort;
-use crate::domain::nodes::types::{Category, Node};
+use crate::domain::nodes::types::{Category, Node, StringRowCandidate};
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::interface::TokensServicePort;
-use crate::domain::tokens::types::Token;
+use crate::domain::tokens::types::{Token, UrlRowCandidate};
 use ryo_language::Dictionary;
 use ryo_language::Flag;
 use ryo_language::Instruments;
@@ -139,7 +141,7 @@ impl<
             place = parent;
         }
         let excluded = self.keyword(syntax, place).is_some_and(|kw| {
-            self.view.decoded(syntax, kw).is_some()
+            matches!(self.view.decoded(syntax, kw), DecodedToken::Recorded(_))
                 || <&str>::from(self.view.written(syntax, kw)).eq_ignore_ascii_case(NAMESPACE)
         });
         if excluded { None } else { Some(at) }
@@ -148,10 +150,9 @@ impl<
     /// Mark the first string of an import as its specifier.
     fn specifier(&self, syntax: &Syntax<'_>, at: Position, rule: Position) -> Flag {
         let is_import = self.view.kind(syntax, rule) == Kind::Node(Node::AtRule)
-            && self
-                .keyword(syntax, rule)
-                .and_then(|kw| self.view.decoded(syntax, kw))
-                .is_some();
+            && self.keyword(syntax, rule).is_some_and(|kw| {
+                matches!(self.view.decoded(syntax, kw), DecodedToken::Recorded(_))
+            });
         let first = !is_import
             || !syntax.table[syntax_types::kind_bits(Kind::Token(Token::String))]
                 .iter()
@@ -183,7 +184,7 @@ where
         written: NameText<'_>,
         out: &mut TextBuffer,
         joined: &mut TextBuffer,
-        parts: &mut Vec<TextRange>,
+        parts: &mut TextRanges,
     ) {
         out.0.clear();
         let located_str: &str = located.into();
@@ -239,9 +240,13 @@ where
             Some((at, token))
         });
         let candidates = urls.chain(calls).map(move |(at, token)| {
-            let target = self.view.decoded(&syntax, token)?;
-            let url = self.reference(&syntax, at)?;
-            Some(ReferenceRow {
+            let DecodedToken::Recorded(target) = self.view.decoded(&syntax, token) else {
+                return UrlRowCandidate::Skip;
+            };
+            let Some(url) = self.reference(&syntax, at) else {
+                return UrlRowCandidate::Skip;
+            };
+            UrlRowCandidate::Row(ReferenceRow {
                 occurrence: self.view.node_cell(&syntax, url),
                 owner: self.view.node_cell(&syntax, self.owner(&syntax, url)),
                 target: self.view.word(words, target),
@@ -266,7 +271,9 @@ where
             .iter()
             .filter_map(move |&at| {
                 let token = self.keyword(&syntax, at)?;
-                let target = self.view.decoded(&syntax, token)?;
+                let DecodedToken::Recorded(target) = self.view.decoded(&syntax, token) else {
+                    return None;
+                };
                 Some(StaticImportRow {
                     occurrence: self.view.node_cell(&syntax, at),
                     owner: self.view.node_cell(&syntax, self.owner(&syntax, at)),
@@ -290,9 +297,11 @@ where
         ));
         let selected = &syntax.table[syntax_types::kind_bits(Kind::Token(Token::String))];
         let candidates = selected.iter().map(move |&id| {
-            let value = self.view.decoded(&syntax, id)?;
+            let DecodedToken::Recorded(value) = self.view.decoded(&syntax, id) else {
+                return StringRowCandidate::Skip;
+            };
             let rule = self.owner(&syntax, id);
-            Some(StringLiteralRow {
+            StringRowCandidate::Row(StringLiteralRow {
                 occurrence: self.view.node_cell(&syntax, id),
                 owner: self.view.node_cell(&syntax, rule),
                 value: self.view.word(words, value),

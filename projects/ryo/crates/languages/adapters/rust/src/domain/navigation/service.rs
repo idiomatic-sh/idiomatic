@@ -1,5 +1,7 @@
 //! Traverse a parsed file using the worker’s selected readers.
 use super::interface::NavigationServicePort;
+use super::types::FoundPosition;
+use super::types::FoundSymbol;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::SPACE;
 use crate::domain::syntax::types;
@@ -102,41 +104,47 @@ impl<I: Instruments, E: ElementReadsServicePort, N: NamesServicePort, S: SymbolT
         }
     }
 
-    fn child(&self, tree: &Tree<'_>, of: Position, wanted: Kind) -> Option<Position> {
-        self.elements
-            .children(tree.elements, of)
-            .find(|each| self.kind(tree, *each) == wanted)
+    fn child(&self, tree: &Tree<'_>, of: Position, wanted: Kind) -> FoundPosition {
+        FoundPosition::from(
+            self.elements
+                .children(tree.elements, of)
+                .find(|each| self.kind(tree, *each) == wanted),
+        )
     }
 
-    fn first_node(&self, tree: &Tree<'_>, of: Position) -> Option<Position> {
-        self.elements
-            .children(tree.elements, of)
-            .find(|each| self.is_token(tree, *each) == Leaf::Node)
+    fn first_node(&self, tree: &Tree<'_>, of: Position) -> FoundPosition {
+        FoundPosition::from(
+            self.elements
+                .children(tree.elements, of)
+                .find(|each| self.is_token(tree, *each) == Leaf::Node),
+        )
     }
 
-    fn first_body(&self, tree: &Tree<'_>, of: Position) -> Option<Position> {
-        self.elements.children(tree.elements, of).find(|each| {
+    fn first_body(&self, tree: &Tree<'_>, of: Position) -> FoundPosition {
+        FoundPosition::from(self.elements.children(tree.elements, of).find(|each| {
             (self.is_token(tree, *each) == Leaf::Node)
                 && self.kind(tree, *each) != Kind::Node(Node::Attr)
-        })
+        }))
     }
 
-    fn node_after(&self, tree: &Tree<'_>, of: Position, marker: Kind) -> Option<Position> {
+    fn node_after(&self, tree: &Tree<'_>, of: Position, marker: Kind) -> FoundPosition {
         let mut after = false;
         for each in self.elements.children(tree.elements, of) {
             if after && (self.is_token(tree, each) == Leaf::Node) {
-                return Some(each);
+                return FoundPosition::Found(each);
             }
             after |= (self.is_token(tree, each) == Leaf::Token) && self.kind(tree, each) == marker;
         }
-        None
+        FoundPosition::Absent
     }
 
-    fn name_text(&self, tree: &Tree<'_>, of: Position) -> Option<Symbol> {
-        self.elements
-            .children(tree.elements, of)
-            .find(|each| self.is_token(tree, *each) == Leaf::Token)
-            .map(|each| self.text(tree, each))
+    fn name_text(&self, tree: &Tree<'_>, of: Position) -> FoundSymbol {
+        FoundSymbol::from(
+            self.elements
+                .children(tree.elements, of)
+                .find(|each| self.is_token(tree, *each) == Leaf::Token)
+                .map(|each| self.text(tree, each)),
+        )
     }
 
     fn ancestors<'a>(
@@ -211,10 +219,9 @@ impl<I: Instruments, E: ElementReadsServicePort, N: NamesServicePort, S: SymbolT
     }
 
     fn has_child(&self, tree: &Tree<'_>, at: Position, wanted: Kind) -> Offspring {
-        if self.child(tree, at, wanted).is_some() {
-            Offspring::Has
-        } else {
-            Offspring::Lacks
+        match self.child(tree, at, wanted) {
+            FoundPosition::Found(_) => Offspring::Has,
+            FoundPosition::Absent => Offspring::Lacks,
         }
     }
 

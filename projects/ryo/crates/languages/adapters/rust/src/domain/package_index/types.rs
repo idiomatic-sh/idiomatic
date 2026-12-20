@@ -1,8 +1,7 @@
 //! The types of the `package_index` concept: plain data, public fields and derives, with no constructor and no inherent impl.
 
-use crate::domain::paths::types::RepoPath;
+use crate::domain::paths::types::{RepoPath, RepoPathSet};
 use crate::domain::rust_targets::types::Package;
-use std::collections::BTreeSet;
 
 /// The packages of the repository: for each, its directory and the root files of its crates, and the directories each reaches.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -41,7 +40,34 @@ pub(crate) enum ExtentReach {
 #[derive(Debug)]
 pub(crate) struct IndexedProject {
     /// Paths outside build output trees.
-    pub(crate) kept: BTreeSet<RepoPath>,
+    pub(crate) kept: RepoPathSet,
     /// Package roots and the directories each package owns.
     pub(crate) owners: Index,
+}
+
+/// Result of locating the package directory that owns a repository file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OwningPackage<'a> {
+    /// Owned by the package in this directory.
+    Owned(&'a RepoPath),
+    /// Outside every indexed package.
+    Outside,
+}
+
+impl<'a> From<Option<&'a RepoPath>> for OwningPackage<'a> {
+    fn from(value: Option<&'a RepoPath>) -> Self {
+        match value {
+            Some(path) => Self::Owned(path),
+            None => Self::Outside,
+        }
+    }
+}
+
+impl<'a> From<OwningPackage<'a>> for Option<&'a RepoPath> {
+    fn from(value: OwningPackage<'a>) -> Self {
+        match value {
+            OwningPackage::Owned(path) => Some(path),
+            OwningPackage::Outside => None,
+        }
+    }
 }

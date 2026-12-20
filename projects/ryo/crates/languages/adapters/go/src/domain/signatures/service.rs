@@ -72,10 +72,11 @@ impl<I: Instruments, R: SignatureLookupServicePort, N: GoNamesServicePort>
         field: Position,
     ) -> impl Iterator<Item = SignatureParam> + 'a {
         let list = Element::from((tree.table, field)).parent;
-        let listed = self
-            .signatures
-            .listing(tree, list)
-            .zip(self.signatures.callable(tree, list));
+        let listed = Option::<Listing>::from(self.signatures.listing(tree, list)).zip(Option::<
+            crate::domain::signature_lookup::types::Callable,
+        >::from(
+            self.signatures.callable(tree, list),
+        ));
         let declared = named(tree, field);
         let declared_len = usize::from(declared);
         let rows = match listed.map(|(listing, _)| listing) {
@@ -162,7 +163,7 @@ impl<I: Instruments, R: SignatureLookupServicePort, N: GoNamesServicePort> Signa
             .filter_map(move |&at| {
                 let _span = &measurement;
                 let identifier = self.signatures.signature(tree, at).name?;
-                let name = self.names.name_of(tree, words, identifier)?;
+                let name = Option::from(self.names.name_of(tree, words, identifier))?;
                 Some(FunctionRow {
                     id: self.names.node(tree, at),
                     name,

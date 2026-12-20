@@ -160,7 +160,7 @@ impl PathGlobsOutboundPort for PathGlobsFake {
         paths: &SortedPaths,
         includes: &[&Self::Compiled],
         exclude: &Self::Compiled,
-        out: &mut Vec<GlobPathOrdinal>,
+        out: &mut super::super::types::SelectedGlobPaths,
     ) {
         out.clear();
         for (index, path) in paths.as_ref().iter().enumerate() {

@@ -4,7 +4,7 @@ use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::module_context::interface::{
     InventoryContextServicePort, ModuleContextServicePort as _,
 };
-use crate::domain::module_context::types::{ModuleDecision, ModuleIdentity};
+use crate::domain::module_context::types::{InventoryPaths, ModuleDecision, ModuleIdentity};
 use crate::fixtures::contract as fixtures_contract;
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::module_context::interface::ModuleContextOutboundPort as _;
@@ -16,8 +16,7 @@ use ryo_language::author::types::Repository;
 use ryo_language::author::types::RootPath;
 use ryo_language::author::types::ToolMessage;
 use ryo_language::connection::errors::ProjectError;
-use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Which Given repository a row looks up.
@@ -125,7 +124,9 @@ fn disk_root_init_py() -> Result<Value, Failure> {
             &req,
             &ryo_language::author::types::FilePath::from("pkg".to_owned())
         ),
-        Some(crate::domain::project_namespace::types::EntryPresence::Present),
+        crate::domain::project_namespace::types::ObservedPresence::Observed(
+            crate::domain::project_namespace::types::EntryPresence::Present
+        ),
         "existing directory on disk must report Present"
     );
     assert_eq!(
@@ -133,7 +134,9 @@ fn disk_root_init_py() -> Result<Value, Failure> {
             &req,
             &ryo_language::author::types::FilePath::from("absent_dir".to_owned())
         ),
-        Some(crate::domain::project_namespace::types::EntryPresence::Absent),
+        crate::domain::project_namespace::types::ObservedPresence::Observed(
+            crate::domain::project_namespace::types::EntryPresence::Absent
+        ),
         "missing directory on disk must report Absent for REQ-LANGUAGES-8 child probe pruning"
     );
     Ok(contexts.rows.len())
@@ -239,7 +242,7 @@ impl<V: InventoryContextServicePort> InventoryContextServicePort for RecordingIn
     fn given(
         &self,
         file: &Path,
-        files: &BTreeSet<PathBuf>,
+        files: &InventoryPaths,
         completeness: ProjectInventoryCompleteness,
     ) -> ModuleDecision {
         let _previous = self.calls.fetch_add(1, Ordering::Relaxed);

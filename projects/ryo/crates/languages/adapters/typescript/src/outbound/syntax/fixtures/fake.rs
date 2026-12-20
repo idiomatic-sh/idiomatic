@@ -196,7 +196,7 @@ impl SyntaxOutboundPort for SyntaxFake {
         _tree: &FileColumns,
         _scratch: &mut Self::Projection,
         out: &mut FlowFacts,
-        semantics_out: Option<&mut SemanticFacts>,
+        semantics_out: crate::outbound::syntax::types::FlowSemanticsOutput<'_>,
     ) {
         match input.scope {
             FlowScope::GraphOnly => {
@@ -214,7 +214,7 @@ impl SyntaxOutboundPort for SyntaxFake {
                 out.members.clear();
             }
         }
-        if let Some(sem) = semantics_out {
+        if let crate::outbound::syntax::types::FlowSemanticsOutput::Collect(sem) = semantics_out {
             sem.references.clear();
             sem.redeclarations.clear();
             sem.diagnostics.clear();
@@ -226,7 +226,7 @@ impl SyntaxOutboundPort for SyntaxFake {
         _text: ByteSlice<'_>,
         _tree: &FileColumns,
         _decoded: &TokenSpellings,
-        _semantics: Option<&SemanticFacts>,
+        _semantics: crate::outbound::syntax::types::PatternSemantics<'_>,
         out: &mut PatternFacts,
     ) {
         out.carriers.clear();

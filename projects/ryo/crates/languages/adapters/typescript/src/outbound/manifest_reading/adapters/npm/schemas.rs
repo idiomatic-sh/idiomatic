@@ -138,7 +138,9 @@ impl<I, P: ManifestPathsServicePort, C: CatalogEntriesServicePort, R: Requiremen
             .chain(resolutions)
             .chain(pnpm.into_iter().flat_map(|settings| settings.overrides));
         for (key, spec) in written {
-            if let Some(name) = self.catalogs.overridden(Binding(&key.0)) {
+            if let crate::domain::catalogs::types::OverriddenPackage::Named(name) =
+                self.catalogs.overridden(Binding(&key.0))
+            {
                 let _: &mut Version = found.entry(name).or_insert(Version(spec.0.into()));
             }
         }

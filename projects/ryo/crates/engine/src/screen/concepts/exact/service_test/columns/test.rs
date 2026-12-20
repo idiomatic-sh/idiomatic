@@ -5,7 +5,6 @@ use crate::screen::concepts::exact::types::{
     ColumnProvenance, DomainColumnAlignment, Proof, SourceColumnInfo,
 };
 use instrumentation::Off;
-use rustc_hash::FxHashMap;
 use ryo_operators::prepare::types::BoundSource;
 use ryo_operators::prepare::types::InputNumber;
 use ryo_operators::prepare::types::TreeForm;
@@ -31,7 +30,7 @@ fn check(service: &impl ColumnAnalysisServicePort) {
     };
     let kind = ColumnNumber::from(1_u32);
     let input = InputNumber::from(0_usize);
-    let offers = FxHashMap::default();
+    let offers = crate::screen::concepts::compile::types::TargetOffers::default();
     assert_eq!(
         service.find_source_column(&plan, &source, &super::super::col("kind")),
         Proof::Proven(SourceColumnInfo {

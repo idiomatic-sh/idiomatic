@@ -283,7 +283,9 @@ impl<W: PackWireServicePort<Instruments = I>, C: PackRelationsServicePort, I: In
         let ordinal = self.catalog.ordinal(relation);
         let idx =
             u16::try_from(usize::from(ordinal)).map_err(|_err| PackFrameFault::InvalidOrdinal)?;
-        if self.catalog.relation_at(ordinal) != Some(relation) {
+        if self.catalog.relation_at(ordinal)
+            != crate::domain::pack_cache::types::PackRelationLookup::Found(relation)
+        {
             return Err(PackFrameFault::InvalidOrdinal);
         }
         self.wire.write_u16(encoded, WireU16(idx));
@@ -293,8 +295,7 @@ impl<W: PackWireServicePort<Instruments = I>, C: PackRelationsServicePort, I: In
     fn dec_relation(&self, unread: &mut WireBytes<'_>) -> Result<Relation, PackDecodeFault> {
         let idx = self.wire.read_u16(unread)?.0;
         let ordinal = Count::from(usize::from(idx));
-        self.catalog
-            .relation_at(ordinal)
+        Option::from(self.catalog.relation_at(ordinal))
             .filter(|relation| self.catalog.ordinal(*relation) == ordinal)
             .ok_or(PackDecodeFault::InvalidDomain)
     }

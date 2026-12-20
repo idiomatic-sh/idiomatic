@@ -1,14 +1,18 @@
 //! Pure data types for `.ryopack` cache key derivation, binary wire encoding, and checksummed framing.
 
 use super::constants::VERSION_BYTES;
+use ryo_operators::operands::types::OutputColumn;
 use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_operators::snapshot::schema::SnapshotWord;
 use ryo_plan::expansion::types::RuleRole;
 use ryo_plan::lower::schema::RuleId;
 use ryo_plan::lower::types::{ContextObservation, ContextTable};
 use ryo_programs::load::types::{LinkedLanguage, Parameter};
+use ryo_relations::catalog::types::Relation;
 use ryo_relations::description::types::HostedRelation;
 use ryo_ryoql::parse::types::RuleText;
 use ryo_ryoql::ryo_ql_syntax::schema::QueryModuleCatalog;
+use ryo_table::table::types::ColumnName;
 
 /// Binary build identity scoping precompiled `.ryopack` keys and frame headers.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -127,6 +131,49 @@ pub(crate) enum PackDecodeFault {
 /// One fixed-width version label in a rule-pack cache address.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct VersionLabel(pub(crate) [u8; VERSION_BYTES]);
+
+/// Decoded list of [`ColumnName`] values read from a `.ryopack` payload.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct DecodedColumns(pub(crate) Vec<ColumnName>);
+
+/// Decoded list of [`OutputColumn`] values read from a `.ryopack` payload.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct DecodedOutputColumns(pub(crate) Vec<OutputColumn>);
+
+/// Decoded list of [`SnapshotWord`] values read from a `.ryopack` payload.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct DecodedSnapshotWords(pub(crate) Vec<SnapshotWord>);
+
+/// Result of resolving a wire relation ordinal in a [`super::concepts::pack_relations::interface::PackRelationsServicePort`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum PackRelationLookup {
+    /// Wire ordinal resolved to a catalog relation.
+    Found(Relation),
+    /// Wire ordinal fell outside the catalog.
+    #[default]
+    Missing,
+}
+
+impl From<Option<Relation>> for PackRelationLookup {
+    fn from(value: Option<Relation>) -> Self {
+        match value {
+            Some(relation) => Self::Found(relation),
+            None => Self::Missing,
+        }
+    }
+}
+
+impl From<PackRelationLookup> for Option<Relation> {
+    fn from(value: PackRelationLookup) -> Self {
+        match value {
+            PackRelationLookup::Found(relation) => Some(relation),
+            PackRelationLookup::Missing => None,
+        }
+    }
+}
 
 /// Stable version labels shared by compatible roots. A byte-incompatible codec must
 /// choose a distinct label so its files never evict another format at the same key.

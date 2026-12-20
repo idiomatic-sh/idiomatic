@@ -61,3 +61,21 @@ pub(super) struct ExpressionTypesInputs<N, Voc> {
     /// Selected nodes.
     pub(super) nodes: N,
 }
+
+/// Reusable per-node table of inferred basic expression types.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct TypeResolutions(pub Vec<Resolution>);
+
+impl std::ops::Deref for TypeResolutions {
+    type Target = Vec<Resolution>;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for TypeResolutions {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}

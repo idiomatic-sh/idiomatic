@@ -25,7 +25,7 @@ use ryo_language::connection::types::{
 };
 use ryo_language::project::concepts::linked::interface::LinkedServicePort;
 use ryo_operators::run::types::TextCarriage;
-use ryo_relations::catalog::types::{Expansions, OptionalCapability, Relation};
+use ryo_relations::catalog::types::{Expansions, Relation};
 use ryo_relations::cells::types::FileId;
 use ryo_relations::terms::types::{AbsenceCause, UnknownName};
 use ryo_table::table::types::{Count, NameText};
@@ -63,8 +63,10 @@ pub(crate) struct StubWalk;
 impl WalkEngineServicePort for StubWalk {
     type Reader<'a> = StubReader;
 
-    fn capabilities(&self) -> Vec<OptionalCapability> {
-        Vec::new()
+    fn capabilities(
+        &self,
+    ) -> ryo_language::connection::concepts::walk_engine::types::OptionalCapabilities {
+        ryo_language::connection::concepts::walk_engine::types::OptionalCapabilities::default()
     }
 
     fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> {

@@ -146,7 +146,13 @@ fn bdd_query_run(world: &mut Behavior) -> Result<(), String> {
         QueryHeadingsSelection::from(EmptyHeadings),
         rec,
     );
-    world.query_results = uc.query_batch(world.query_requests.clone());
+    world.query_results = uc
+        .query_batch(
+            ryo_query::inbound::use_cases::query::types::BatchQueryRequests(
+                world.query_requests.clone(),
+            ),
+        )
+        .0;
     world.last_load_calls = loads.load(Ordering::SeqCst);
     world.last_scan_calls = scans.load(Ordering::SeqCst);
     Ok(())

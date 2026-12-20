@@ -1,9 +1,8 @@
 //! Resolve manifest declarations and the local libraries they name.
-use super::types::{DeclaredDependency, Dependency, Externs, Shared};
+use super::types::{DeclaredDependencies, Dependency, Externs, PackageLibraries, Shared};
 use crate::domain::conditions::types::PlatformCondition;
 use crate::domain::paths::types::{Asked, RepoPath};
-use crate::domain::rust_targets::types::{Library, Manifest, Platform};
-use std::collections::BTreeMap;
+use crate::domain::rust_targets::types::{Manifest, Platform};
 /// Resolve paths and aliases with the same project policies.
 pub(crate) trait DependenciesServicePort:
     BatchServicePort + ReadDeclarationsServicePort
@@ -13,11 +12,7 @@ pub(crate) trait DependenciesServicePort:
 /// Index reachable external crates.
 pub(crate) trait BatchServicePort {
     /// Group non-self library dependencies by the package and name that import them.
-    fn visit_externs(
-        &self,
-        dependencies: &[Dependency],
-        libraries: &BTreeMap<RepoPath, Library>,
-    ) -> Externs;
+    fn visit_externs(&self, dependencies: &[Dependency], libraries: &PackageLibraries) -> Externs;
 }
 
 /// Read declarations from a Cargo manifest.
@@ -29,5 +24,5 @@ pub(crate) trait ReadDeclarationsServicePort {
         manifest: &Manifest,
         shared: Shared<'_>,
         platforms: &mut Asked<Platform, PlatformCondition>,
-    ) -> Vec<DeclaredDependency>;
+    ) -> DeclaredDependencies;
 }

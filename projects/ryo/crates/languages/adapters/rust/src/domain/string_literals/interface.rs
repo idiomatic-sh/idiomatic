@@ -1,4 +1,5 @@
 //! Contract for locating string literal tokens in Rust syntax trees.
+use super::types::StringToken;
 use crate::domain::file_view::types::FileParts;
 use ryo_language::Dictionary;
 use ryo_language::Position;
@@ -16,5 +17,5 @@ pub(crate) trait StringLiteralsServicePort {
     ) -> impl Iterator<Item = StringLiteralRow>;
 
     /// Returns the string token position for a literal node or standalone attribute/ABI string token.
-    fn string_token(&self, tree: &Tree<'_>, at: Position) -> Option<Position>;
+    fn string_token(&self, tree: &Tree<'_>, at: Position) -> StringToken;
 }

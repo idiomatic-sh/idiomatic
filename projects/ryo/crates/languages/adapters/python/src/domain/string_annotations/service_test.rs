@@ -1,6 +1,6 @@
 //! The `string_annotations` service's cases: which strings of a source stand where the language reads a type expression.
 use super::interface::StringAnnotationsServicePort;
-use super::types::FormSource;
+use super::types::{FormSource, HostPositions};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::model_view::types::{Built, FormImports, QualifiedPath, SemanticModel};
@@ -110,9 +110,9 @@ fn subject(asked: Input) -> &'static str {
             })
             .collect::<Vec<_>>();
         // A reused output must lose the previous batch's host, even for an empty result.
-        let mut hosts = vec![Position::from(0_u32)];
+        let mut hosts = HostPositions(vec![Position::from(0_u32)]);
         annotations.type_strings(&mut source, &sites, &mut hosts);
-        for host in hosts {
+        for host in hosts.0 {
             shown.push(
                 <&str>::from(crate::fixtures::contracts::nodes().written(file, host)).to_owned(),
             );
@@ -140,7 +140,7 @@ fn check(service: &impl StringAnnotationsServicePort) {
         ),
         seed: AnnotationSeed::Annotation,
     };
-    let expected_hosts = vec![Position::from(6)];
+    let expected_hosts = HostPositions(vec![Position::from(6)]);
     let alias = Position::from(2);
     let mut imports = FormImports::default();
     let expected = FormImports {
@@ -162,7 +162,7 @@ fn check(service: &impl StringAnnotationsServicePort) {
         service.type_position(&mut source, site),
         crate::domain::semantic_syntax::types::TypeContext::Type
     );
-    let mut hosts = Vec::new();
+    let mut hosts = HostPositions::default();
     assert_ne!(hosts, expected_hosts);
     service.type_strings(&mut source, &[site], &mut hosts);
     assert_eq!(hosts, expected_hosts);

@@ -19,6 +19,15 @@ pub(crate) struct ElementText<'f>(pub(crate) &'f str);
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct DecodedString<'f>(pub(crate) &'f str);
 
+/// Whether the parser recorded a decoded string spelling for a JSON token.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DecodedToken<'f> {
+    /// Parser recorded a decoded string spelling for this token.
+    Recorded(DecodedString<'f>),
+    /// No decoded string spelling was recorded for this token.
+    Unrecorded,
+}
+
 /// Reusable contiguous UTF-8 buffer storing decoded token strings for one walked file.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct DecodedStringArena(pub(crate) String);

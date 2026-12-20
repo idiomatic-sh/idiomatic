@@ -33,7 +33,7 @@ pub(crate) fn check(adapter: &impl PathGlobsOutboundPort) {
         FilePath::from(String::from("src/lib.txt")),
     ]);
 
-    let mut out = vec![GlobPathOrdinal::from(99_u32)];
+    let mut out = super::super::types::SelectedGlobPaths(vec![GlobPathOrdinal::from(99_u32)]);
     adapter.select(&paths, &[&empty], &empty, &mut out);
     assert_eq!(
         out,

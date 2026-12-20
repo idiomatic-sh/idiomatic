@@ -1,9 +1,8 @@
 //! Lazily intern bottom-up parsed expression keys; shapes formatting and runtime value equality are separate.
 use super::interface::{ExpressionShapesProjectionServicePort, ExpressionShapesServicePort};
-use super::types::ExpressionShapesInputs;
-use super::types::ShapeMember;
+use super::types::{ExpressionShapeRowMatch, ExpressionShapesInputs, ShapeClasses, ShapeMember};
 use crate::domain::node::interface::NodeServicePort;
-use crate::domain::node::types::SyntaxFile;
+use crate::domain::node::types::{NodePosition, SyntaxFile};
 use crate::domain::nodes::types::Category;
 use crate::domain::syntax::types as syntax_types;
 use ryo_language::CellWord;
@@ -42,30 +41,37 @@ impl<I: Instruments, N: NodeServicePort> ExpressionShapesServicePort
         &self,
         file: &SyntaxFile<'_>,
         ShapeMember { id, class }: ShapeMember,
-    ) -> Option<ExpressionShapeRow> {
+    ) -> ExpressionShapeRowMatch {
         let expression =
             Category::from(syntax_types::kind_of(Element::from((file.table, id)).kind))
                 == Category::Expression;
-        expression.then(|| ExpressionShapeRow {
+        ExpressionShapeRowMatch::from(expression.then(|| ExpressionShapeRow {
             id: self.shapes.nodes.node_cell(file, id),
             shape: self.shapes.nodes.node_cell(file, class),
             file: file.file,
             span: self.shapes.nodes.span_at(file, id),
-        })
+        }))
     }
 
     fn keyed_shape(
         &self,
         file: &SyntaxFile<'_>,
         key: CellWord,
-        classes: &[Option<Position>],
-    ) -> Option<ExpressionShapeRow> {
-        let id = self.shapes.nodes.keyed_id(file.file, key)?;
-        let place = self.shapes.nodes.place_of_id(file.tree, id)?;
-        let class = classes
+        classes: ShapeClasses<'_>,
+    ) -> ExpressionShapeRowMatch {
+        let NodePosition::Present(id) = self.shapes.nodes.keyed_id(file.file, key) else {
+            return ExpressionShapeRowMatch::NotExpression;
+        };
+        let NodePosition::Present(place) = self.shapes.nodes.place_of_id(file.tree, id) else {
+            return ExpressionShapeRowMatch::NotExpression;
+        };
+        let Some(class) = classes
             .get(usize::from(self.shapes.nodes.index_of(place)))
             .copied()
-            .flatten()?;
+            .flatten()
+        else {
+            return ExpressionShapeRowMatch::NotExpression;
+        };
         self.shape_row(file, ShapeMember { id, class })
     }
 
@@ -97,7 +103,7 @@ impl<I: Instruments, N: NodeServicePort, Out> ExpressionShapesProjectionServiceP
         &mut Out,
     >
 {
-    fn expression_shape_rows(&mut self, syntax: &SyntaxFile<'_>, classes: &[Option<Position>])
+    fn expression_shape_rows(&mut self, syntax: &SyntaxFile<'_>, classes: ShapeClasses<'_>)
     where
         Out: Rows<ExpressionShapeRow>,
     {
@@ -111,8 +117,9 @@ impl<I: Instruments, N: NodeServicePort, Out> ExpressionShapesProjectionServiceP
                 syntax.tree.segments,
                 Position::from(u32::try_from(place).unwrap_or(u32::MAX)),
             );
-            if let Some(row) =
-                class.and_then(|class| self.shapes.shape_row(syntax, ShapeMember { id, class }))
+            if let Some(class) = *class
+                && let ExpressionShapeRowMatch::Row(row) =
+                    self.shapes.shape_row(syntax, ShapeMember { id, class })
             {
                 self.rows.write(row);
             }

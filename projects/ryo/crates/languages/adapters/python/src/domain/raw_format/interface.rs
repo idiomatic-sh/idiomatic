@@ -1,6 +1,5 @@
 //! The `raw_format` concept's interface.
-use super::types::RawSegment;
-use crate::domain::format_syntax::types::FormatParseResult;
+use super::types::{FormatParseSlot, RawSegmentItem};
 use crate::domain::model_names::types::FixedWords;
 use crate::domain::node::interface::NodeServicePort;
 use crate::domain::node::types::{SyntaxFile, Wholeness};
@@ -21,7 +20,7 @@ pub(crate) trait RawFormatServicePort {
     type Nodes: NodeServicePort;
 
     /// Whether every token of one literal produced a grammar answer.
-    fn segments_whole(&self, parses: &[Option<FormatParseResult>]) -> SyntaxCompleteness;
+    fn segments_whole(&self, parses: &[FormatParseSlot]) -> SyntaxCompleteness;
 
     /// Combine parser and lexer completeness for the source.
     fn source_whole(&self, completeness: Wholeness) -> SyntaxCompleteness;
@@ -42,7 +41,7 @@ pub(crate) trait RawFormatProjectionServicePort<Out> {
     /// Group fields by literal and preserve segment order and ordinal.
     fn field_rows(
         &mut self,
-        segments: impl Iterator<Item = Option<RawSegment>>,
+        segments: impl Iterator<Item = RawSegmentItem>,
         syntax: &SyntaxFile<'_>,
         words: &mut Dictionary,
         memo: &mut FixedWords,

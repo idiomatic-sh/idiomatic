@@ -1,6 +1,6 @@
 //! The `annotation_evaluation` concept's interface.
 
-use super::types::{AnnotationScratch, EvaluationRow, Target};
+use super::types::{AnnotationScratch, EvaluationRow, FutureAnnotationsFlag, Target};
 use crate::domain::node::interface::NodeIndexServicePort;
 use crate::domain::standard_library::types::TargetVersion;
 use ryo_language::FileColumns;
@@ -25,7 +25,7 @@ pub(crate) trait AnnotationEvaluationServicePort {
     /// Classifies annotation evaluation policy from the module's `__future__` annotations flag
     /// and configured Python target version.
     #[must_use = "returns a value that should be used by the caller"]
-    fn target(&self, future: Option<Flag>, version: TargetVersion) -> Target;
+    fn target(&self, future: FutureAnnotationsFlag, version: TargetVersion) -> Target;
 
     /// A traversal borrowing the current reader's own annotation storage.
     type Traversal<'a>: From<(&'a Self, &'a mut AnnotationScratch)> + AnnotationTraversalServicePort

@@ -2,7 +2,7 @@
 
 use crate::outbound::session_report::interface::SessionReportOutboundPort;
 use crate::outbound::session_report::types::{
-    RoundTally, SessionReportOutcome, SessionReportPoint, SessionReportText,
+    FormattedSessionReport, RoundTally, SessionReportOutcome, SessionReportPoint,
 };
 use instrumentation::Instruments;
 
@@ -32,7 +32,7 @@ impl<I: Instruments> SessionReportOutboundPort for SessionReportOffAdapter<I> {
         self.instruments.leave(start, &[]);
     }
 
-    fn report(&self) -> Option<SessionReportText> {
-        None
+    fn report(&self) -> FormattedSessionReport {
+        FormattedSessionReport::Silent
     }
 }

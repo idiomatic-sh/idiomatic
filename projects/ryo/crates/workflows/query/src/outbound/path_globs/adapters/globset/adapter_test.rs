@@ -81,7 +81,7 @@ fn literal_and_prefix_fast_paths_match_linear_scan() {
         (&[&["src/app/main.rs"], &["src/**/*.rs"]], &[]),
     ];
 
-    let mut actual = Vec::new();
+    let mut actual = crate::outbound::path_globs::types::SelectedGlobPaths::default();
     for &(include_groups, excludes) in cases {
         let compiled_includes: Vec<_> = include_groups
             .iter()
@@ -97,11 +97,11 @@ fn literal_and_prefix_fast_paths_match_linear_scan() {
         adapter.select(&paths, &include_refs, &compiled_exclude, &mut actual);
         let expected = reference_scan(paths.as_ref(), include_groups, excludes);
         assert_eq!(
-            SelectedFiles(actual.clone()),
+            SelectedFiles(actual.0.clone()),
             SelectedFiles(expected.clone()),
             "fast select disagreed with linear scan for includes={include_groups:?}, excludes={excludes:?}"
         );
-        assert_eq!(SelectionSet(actual.clone()).0, expected);
+        assert_eq!(SelectionSet(actual.0.clone()).0, expected);
     }
 
     let snapshot = recorder.snapshot().expect("balanced path_globs spans");

@@ -44,7 +44,8 @@ pub(crate) fn check(adapter: &impl CacheOutboundPort) {
         .build_identity()
         .expect("healthy cache adapter must resolve build_identity");
     assert!(
-        build.as_ref().is_none_or(|tag| !tag.as_ref().is_empty()),
+        Option::<crate::outbound::cache::types::BuildIdentity>::from(build)
+            .is_none_or(|tag| !tag.as_ref().is_empty()),
         "resolved build identity must be non-empty"
     );
     ryo_replay::report::contract_subject(module_path!(), adapter);

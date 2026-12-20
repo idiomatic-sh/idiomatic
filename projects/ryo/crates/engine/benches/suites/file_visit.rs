@@ -255,7 +255,7 @@ where
             lacking: Missing::Any,
         },
     );
-    let mut partials = Vec::new();
+    let mut partials = ryo_engine::completeness::types::RulePartials::default();
     file_lend::expect_replay(
         FileCacheServicePort::extend_partials_for(
             &inputs_svc,
@@ -667,7 +667,7 @@ where
         "failed to re-populate dirty state before CacheResetServicePort::reset",
     )?;
     CacheResetServicePort::reset(&mut reset, fact_cache, Count::from(snapshot.all.len()));
-    let mut after_partials = Vec::new();
+    let mut after_partials = ryo_engine::completeness::types::RulePartials::default();
     file_lend::expect_replay(
         Count::from(&*fact_cache) == Count::from(0_usize)
             && LazyFillState::from(&*fact_cache) == LazyFillState::Clean

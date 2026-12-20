@@ -2,7 +2,7 @@
 use crate::outbound::query_headings::errors::QueryHeadingsError;
 use crate::outbound::query_headings::interface::QueryHeadingsOutboundPort;
 use crate::outbound::query_headings::types::{
-    Heading, QueryHeadingsCount, QueryHeadingsOutcome, QueryHeadingsPoint,
+    QueryHeadings, QueryHeadingsCount, QueryHeadingsOutcome, QueryHeadingsPoint,
 };
 use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
@@ -26,7 +26,7 @@ impl<I> QueryHeadingsEmptyAdapter<I> {
 }
 
 impl<I: Instruments> QueryHeadingsOutboundPort for QueryHeadingsEmptyAdapter<I> {
-    fn headings(&self, query: &RyoQlQuery) -> Result<Vec<Heading>, QueryHeadingsError> {
+    fn headings(&self, query: &RyoQlQuery) -> Result<QueryHeadings, QueryHeadingsError> {
         let point = PointName::from(QueryHeadingsPoint::Resolve);
         let start = self.instruments.enter(point);
         if <&str>::from(QueryView::from(query)).trim().is_empty() {
@@ -42,6 +42,6 @@ impl<I: Instruments> QueryHeadingsOutboundPort for QueryHeadingsEmptyAdapter<I> 
             value: CountAmount::from(0_u64),
         }];
         self.instruments.leave(start, &counts);
-        Ok(Vec::new())
+        Ok(QueryHeadings::default())
     }
 }

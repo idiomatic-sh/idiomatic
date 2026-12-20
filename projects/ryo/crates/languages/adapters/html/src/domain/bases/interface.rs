@@ -1,6 +1,6 @@
 //! Contract for resolving HTML document URLs against `<base href>` or the file path.
 
-use super::types::{LinkTarget, Targeting, Whose};
+use super::types::{BaseHref, LinkTarget, Targeting, Whose};
 use ryo_language::author::concepts::targets::types::WrittenTarget;
 use ryo_language::author::types::SourcePath;
 
@@ -14,5 +14,5 @@ pub(crate) trait BasesServicePort {
         whose: Whose,
     ) -> LinkTarget<'a>;
     /// Computes the document's effective `Targeting` given `file` and optional first `<base href>`.
-    fn based<'a>(&self, file: SourcePath<'a>, href: Option<WrittenTarget<'_>>) -> Targeting<'a>;
+    fn based<'a>(&self, file: SourcePath<'a>, href: BaseHref<'_>) -> Targeting<'a>;
 }

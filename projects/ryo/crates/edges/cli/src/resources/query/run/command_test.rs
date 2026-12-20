@@ -33,9 +33,9 @@ use ryo_query::inbound::use_cases::query::errors::QueryError;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
 use ryo_query::inbound::use_cases::query::types::{
     BatchQueryRequest, MaxRows as RowLimit, MemorySelection, QueryBatchReport, QueryBuildIdentity,
-    QueryCacheKeepOutcome, QueryCacheSnapshot, QueryCell as Cell, QueryCorpus, QueryKeptScope,
-    QueryLanguage, QueryNumber as CellNumber, QueryProjectScope, QueryReport, QueryRoundTally,
-    QueryRule, QuerySlot as Slot, QueryTableRow as TabularRow, QueryWorkers as WorkerCount,
+    QueryCacheKeepOutcome, QueryCacheSnapshot, QueryCell as Cell, QueryCorpus, QueryLanguage,
+    QueryNumber as CellNumber, QueryProjectScope, QueryReport, QueryRoundTally, QueryRule,
+    QuerySlot as Slot, QueryTableRow as TabularRow, QueryWorkers as WorkerCount,
     RefusalAttribution, RuleApplicability, RulePathFilter, RunReport, RunRequest,
     SchedulerSelection, SessionReportOutput,
 };
@@ -58,7 +58,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tempfile::TempDir;
-use tracing::subscriber::DefaultGuard;
 
 /// What a row gives the command: either a command line or a focused seam/contract proof.
 enum CaseInput {
@@ -904,8 +903,8 @@ impl QueryUseCase for FakeRows {
 
     fn query_batch(
         &self,
-        requests: Vec<BatchQueryRequest>,
-    ) -> Vec<Result<QueryReport, QueryError>> {
+        requests: ryo_query::inbound::use_cases::query::types::BatchQueryRequests,
+    ) -> ryo_query::inbound::use_cases::query::types::BatchQueryOutcomes {
         requests
             .into_iter()
             .map(|request| self.query(request))
@@ -927,10 +926,10 @@ impl QueryUseCase for FakeRows {
 
     fn query_batch_with_tally(
         &self,
-        requests: Vec<BatchQueryRequest>,
+        requests: ryo_query::inbound::use_cases::query::types::BatchQueryRequests,
     ) -> QueryBatchReport<QueryError> {
         QueryBatchReport {
-            results: self.query_batch(requests),
+            results: self.query_batch(requests).0,
             round_tally: QueryRoundTally::default(),
         }
     }
@@ -943,7 +942,7 @@ impl QueryUseCase for FakeRows {
 
     fn cache_keep(
         &self,
-        _scopes: Vec<QueryKeptScope>,
+        _scopes: ryo_query::inbound::use_cases::query::types::QueryKeptScopes,
     ) -> Result<QueryCacheKeepOutcome, QueryError> {
         Err(QueryError::Execution {
             reason: "fake rows double handles rows() only".to_owned(),
@@ -1089,8 +1088,8 @@ impl RenderOutboundPort for CountingRender {
         ProgressMode::Silent
     }
 
-    fn install_progress(&self) -> Option<DefaultGuard> {
-        None
+    fn install_progress(&self) -> crate::output::render::types::ProgressGuard {
+        crate::output::render::types::ProgressGuard::Inactive
     }
 
     fn document(&self) -> Document {

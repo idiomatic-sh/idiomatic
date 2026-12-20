@@ -1,10 +1,37 @@
 //! The types of the `links` concept: plain data, public fields and derives, with no constructor and no inherent impl.
 
-use crate::domain::fact_notes::types::{ImportPath, ImportSpelling};
+use crate::domain::fact_notes::types::{ImportPath, ImportSpelling, Note};
 use crate::domain::modules::types::{GoModules, Located, Manifest, ManifestPath};
 use ryo_language::FileId;
 use ryo_language::Offset;
 use std::collections::BTreeMap;
+
+/// Decoded per-file import note passed into link resolution, or absent when no note exists.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum FileNote {
+    /// Decoded note for this file.
+    Present(Note),
+    /// No note is present for this file.
+    Absent,
+}
+
+impl From<Option<Note>> for FileNote {
+    fn from(value: Option<Note>) -> Self {
+        match value {
+            Some(note) => Self::Present(note),
+            None => Self::Absent,
+        }
+    }
+}
+
+impl From<FileNote> for Option<Note> {
+    fn from(value: FileNote) -> Self {
+        match value {
+            FileNote::Present(note) => Some(note),
+            FileNote::Absent => None,
+        }
+    }
+}
 /// An import written in one file that names the package another file is part of, by the files' numbers: an import of a package of
 /// several files is one link to each.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]

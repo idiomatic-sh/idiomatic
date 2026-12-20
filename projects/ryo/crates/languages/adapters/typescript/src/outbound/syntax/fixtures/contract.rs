@@ -169,7 +169,7 @@ where
         finalized,
         scratch,
         &mut buffers.flow,
-        None,
+        crate::outbound::syntax::types::FlowSemanticsOutput::Skip,
     );
     adapter.read_flow(
         FlowInput {
@@ -179,13 +179,13 @@ where
         finalized,
         scratch,
         &mut buffers.flow,
-        None,
+        crate::outbound::syntax::types::FlowSemanticsOutput::Skip,
     );
     adapter.read_patterns(
         script.text,
         finalized,
         &buffers.decoded,
-        Some(&buffers.semantics),
+        crate::outbound::syntax::types::PatternSemantics::Present(&buffers.semantics),
         &mut buffers.patterns,
     );
     adapter.release()(scratch);

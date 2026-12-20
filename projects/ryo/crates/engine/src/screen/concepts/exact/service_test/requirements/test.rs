@@ -12,7 +12,7 @@ use crate::screen::types::{
     ScreenTarget,
 };
 use instrumentation::Off;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 use ryo_language::connection::concepts::language_port::types::LanguageNumber;
 use ryo_language::connection::concepts::source_words::interface::SourceWordsServicePort;
 use ryo_language::connection::concepts::vocabulary::types::WordForm;
@@ -207,8 +207,8 @@ where
             .collect_rule_clauses(
                 context,
                 node,
-                &mut FxHashMap::default(),
-                &mut FxHashSet::default()
+                &mut super::super::super::types::ClauseCollectionMemo::default(),
+                &mut super::super::super::types::ActivePlanNodes::default(),
             )
             .words,
         expected

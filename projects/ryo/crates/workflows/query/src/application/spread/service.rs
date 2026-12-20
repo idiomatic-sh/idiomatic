@@ -4,7 +4,7 @@ use super::constants::MAX_CROSS_FILE_SHARDS;
 use super::interface::{SpreadDispatchServicePort, SpreadServicePort};
 use super::types::{ShardCap, SpreadCount, SpreadOutcome, SpreadPoint};
 use crate::outbound::scheduler::interface::{SchedulerOutboundPort, SpreadRunServicePort as _};
-use crate::outbound::scheduler::types::SelectedScheduler;
+use crate::outbound::scheduler::types::{ScheduledJobs, SelectedScheduler};
 use core::ops::Deref;
 use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
@@ -60,15 +60,15 @@ where
 }
 
 /// Borrowed per-invocation spread handle binding a [`SpreadService`] owner to a shard runner.
-pub(super) struct SpreadWriter<'a, S, R, I, F> {
+pub(super) struct SpreadWriter<'a, Service, F> {
     /// Owning spread service.
-    service: &'a SpreadService<S, R, I>,
+    service: &'a Service,
     /// Interleaved shard runner closure.
     run: F,
 }
 
-impl<'a, S, R, I, F> From<(&'a SpreadService<S, R, I>, F)> for SpreadWriter<'a, S, R, I, F> {
-    fn from((service, run): (&'a SpreadService<S, R, I>, F)) -> Self {
+impl<'a, Service, F> From<(&'a Service, F)> for SpreadWriter<'a, Service, F> {
+    fn from((service, run): (&'a Service, F)) -> Self {
         Self { service, run }
     }
 }
@@ -81,7 +81,7 @@ where
     I: Instruments,
 {
     type Session<'a, F>
-        = SpreadWriter<'a, S, R, I, F>
+        = SpreadWriter<'a, Self, F>
     where
         Self: 'a,
         F: Fn(ShardOrdinal, ShardCount) -> Result<JobAnswers<T::Answers>, CrossFileError>
@@ -101,7 +101,7 @@ where
     I: Instruments,
 {
     type Dispatch<'a, F>
-        = SpreadWriter<'a, S, R, I, F>
+        = SpreadWriter<'a, Self, F>
     where
         Self: 'a,
         F: Fn(ShardOrdinal, ShardCount) -> Result<JobAnswers<T::Answers>, CrossFileError>
@@ -123,7 +123,7 @@ where
     }
 }
 
-impl<S, R, T, I, F> DispatchServicePort<T> for SpreadWriter<'_, S, R, I, F>
+impl<S, R, T, I, F> DispatchServicePort<T> for SpreadWriter<'_, SpreadService<S, R, I>, F>
 where
     S: Deref<Target: SchedulerOutboundPort> + Send + Sync,
     R: Deref<Target: SchedulerOutboundPort> + Send + Sync,
@@ -165,7 +165,7 @@ where
     }
 }
 
-impl<S, R, T, I, F> SpreadDispatchServicePort<T> for SpreadWriter<'_, S, R, I, F>
+impl<S, R, T, I, F> SpreadDispatchServicePort<T> for SpreadWriter<'_, SpreadService<S, R, I>, F>
 where
     S: Deref<Target: SchedulerOutboundPort> + Send + Sync,
     R: Deref<Target: SchedulerOutboundPort> + Send + Sync,
@@ -174,7 +174,7 @@ where
     F: Fn(ShardOrdinal, ShardCount) -> Result<JobAnswers<T::Answers>, CrossFileError> + Sync,
 {
     fn dispatch(self, width: ShardCount) -> Result<JobAnswers<T::Answers>, CrossFileError> {
-        let ordinals: Vec<u32> = (0_u32..u32::from(width)).collect();
+        let ordinals = ScheduledJobs((0_u32..u32::from(width)).collect());
         let run = self.run;
         let shards = match &self.service.scheduler {
             SelectedScheduler::Sequential(sched) => {

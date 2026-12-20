@@ -71,7 +71,7 @@ ryo_language::fills! {
             if file.buffers.links.pairing == Pairing::Lost {
                 rows.partial(ryo_language::ReportText::from(TOKEN_LINK_INCOMPLETE), ryo_language::Missing::Any);
             }
-            let Some(id) = indexed else {
+            let crate::domain::node::types::NodePosition::Present(id) = indexed else {
                 return;
             };
             let (syntax, memo) = (file.syntax, &mut file.model.words.get_mut().fixed);
@@ -100,7 +100,7 @@ ryo_language::fills! {
             if file.buffers.links.pairing == Pairing::Lost {
                 rows.partial(ryo_language::ReportText::from(TOKEN_LINK_INCOMPLETE), ryo_language::Missing::Any);
             }
-            let Some(id) = indexed else {
+            let crate::domain::node::types::NodePosition::Present(id) = indexed else {
                 return;
             };
             let (syntax, memo) = (file.syntax, &mut file.model.words.get_mut().fixed);

@@ -60,7 +60,7 @@ fn check(service: &impl ModuleLinesServicePort) {
     let owner = Position::from(0_u32);
     let path = Position::from(4_u32);
     let text = Unquoted("example.com/m".into());
-    let expected = Some(ModuleMapping {
+    let expected = super::types::FoundModuleMapping::Present(ModuleMapping {
         kind: MappingKind::Implicit,
         owner,
     });
@@ -71,7 +71,10 @@ fn check(service: &impl ModuleLinesServicePort) {
         ordinal: Integer::from(0_i64),
     }];
     assert_eq!(service.mapping_of(&tree, owner), expected);
-    assert_eq!(service.mapping_of(&tree, path), None);
+    assert_eq!(
+        service.mapping_of(&tree, path),
+        super::types::FoundModuleMapping::Absent
+    );
     assert_eq!(service.word_text(&tree, path), text);
     assert_eq!(service.requirements(&tree).collect::<Vec<_>>(), lines);
 }

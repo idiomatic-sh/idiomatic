@@ -1,7 +1,8 @@
 //! Unit cases for `FileViewService`.
 use super::interface::{FileViewReadServicePort as _, FileViewServicePort};
 use super::types::{
-    DecodedArena, DecodedSlice, Decodings, TextSlice, TomlScratch, TomlSyntax, WrittenSlice,
+    DecodedArena, DecodedSlice, DecodedToken, Decodings, TextSlice, TomlScratch, TomlSyntax,
+    WrittenSlice,
 };
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
@@ -101,7 +102,7 @@ fn subject(scenario: Input) -> Value {
                 decodings: &decodings,
             };
             let pos = Position::from(1_u32);
-            service.decoded(&syntax, pos) == Some(DecodedSlice("a\nb"))
+            service.decoded(&syntax, pos) == DecodedToken::Recorded(DecodedSlice("a\nb"))
                 && service.written(&syntax, pos) == WrittenSlice("\"a\\nb\"")
                 && service.kind(&syntax, pos) == Kind::Token(Token::BasicString)
         }
@@ -192,7 +193,10 @@ where
         service.node_cell(syntax, token),
         ryo_language::NodeId::from(0x2_0000_0001_u64)
     );
-    assert_eq!(service.decoded(syntax, token), Some(DecodedSlice("a\nb")));
+    assert_eq!(
+        service.decoded(syntax, token),
+        DecodedToken::Recorded(DecodedSlice("a\nb"))
+    );
     let mut words = Dictionaries::layer(
         &ryo_provider_fixtures::dictionaries(storage),
         &FrozenDictionary::default(),

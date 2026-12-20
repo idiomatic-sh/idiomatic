@@ -52,9 +52,9 @@ impl PackRelationsServicePort for ExtraAlias {
         fixtures::catalog(Off).ordinal(relation)
     }
 
-    fn relation_at(&self, ordinal: Count) -> Option<Relation> {
+    fn relation_at(&self, ordinal: Count) -> crate::domain::pack_cache::types::PackRelationLookup {
         if ordinal == Count::from(usize::from(u16::MAX)) {
-            Some(Relation::SyntaxTree)
+            crate::domain::pack_cache::types::PackRelationLookup::Found(Relation::SyntaxTree)
         } else {
             fixtures::catalog(Off).relation_at(ordinal)
         }

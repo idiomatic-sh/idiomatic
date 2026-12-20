@@ -4,7 +4,7 @@ use super::constants::{HTML_WHITESPACE, LEXICAL_POINT, NOT_UTF8, SMALL_ATTR_LIMI
 use super::schemas;
 use super::types::{PropertyValue, RecordedToken, Recording, SourceLength};
 use crate::domain::bases::interface::BasesServicePort;
-use crate::domain::bases::types::{Targeting, Whose};
+use crate::domain::bases::types::{BaseHref, Targeting, Whose};
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::{BASE, EMPTY, HREF, TARGET_PROPERTY};
@@ -476,9 +476,10 @@ impl<Tree: TreeRead, I: Instruments, T: Trees, B: BasesServicePort> BoundSyntaxS
                     key: Property::DocumentMode,
                     value: NameText::from(document.mode.as_str()),
                 }]);
-                let targeting = worker
-                    .resolver
-                    .based(request.path, base_href(&document.children));
+                let targeting = worker.resolver.based(
+                    request.path,
+                    base_href(&document.children).map_or(BaseHref::Absent, BaseHref::Declared),
+                );
                 for item in &document.children {
                     self.child(item, &targeting);
                 }

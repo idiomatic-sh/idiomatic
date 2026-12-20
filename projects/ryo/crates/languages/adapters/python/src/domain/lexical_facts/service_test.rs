@@ -1,7 +1,10 @@
 //! Unit tests for the `lexical_facts` service.
 use super::interface::LexicalProjectionServicePort as _;
 use super::interface::{LexicalFactsServicePort, LexicalVocabulary};
-use super::types::{ProvenanceWords, ResolutionSource};
+use super::types::{
+    ProvenanceWords, QualifiedNameRowMatch, ReferenceRowMatch, ResolutionSource, ResolvesRowMatch,
+    ScopeRowMatch,
+};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::model_names::types::FactWords;
@@ -118,7 +121,7 @@ fn qualified_names_use_the_worker_recorder() {
 }
 
 /// A local reference carries no canonical import path.
-fn local_name(occurrence: NodeId, span: ByteSpan) -> (ProvenanceWords, Option<QualifiedNameRow>) {
+fn local_name(occurrence: NodeId, span: ByteSpan) -> (ProvenanceWords, QualifiedNameRowMatch) {
     let labels = ProvenanceWords {
         import: 1.into(),
         builtin: 2.into(),
@@ -126,7 +129,7 @@ fn local_name(occurrence: NodeId, span: ByteSpan) -> (ProvenanceWords, Option<Qu
         unresolved: 4.into(),
         ambiguous: 5.into(),
     };
-    let expected_name = Some(QualifiedNameRow {
+    let expected_name = QualifiedNameRowMatch::Row(QualifiedNameRow {
         id: occurrence,
         path: Terms::unknown_symbol(
             &ryo_provider_fixtures::terms(QuietKit),
@@ -200,14 +203,14 @@ fn check(service: &impl LexicalFactsServicePort) {
         end: Offset::from(13),
     };
     assert_eq!(service.span_at(read, at), span);
-    assert_eq!(service.scope_row(read, at), None);
+    assert_eq!(service.scope_row(read, at), ScopeRowMatch::NotScope);
     let mut path = QualifiedPath::default();
     assert_eq!(
         service.qualify(read.model, at, &mut path),
         super::types::NameProvenance::Local
     );
     let target = Symbol::from(0);
-    let expected_ref = Some(ReferenceRow {
+    let expected_ref = ReferenceRowMatch::Row(ReferenceRow {
         occurrence,
         owner: contracts::node(0),
         target,
@@ -224,7 +227,7 @@ fn check(service: &impl LexicalFactsServicePort) {
         expected_name
     );
     let mut known = FactWords::default();
-    let expected = Some(ResolvesRow {
+    let expected = ResolvesRowMatch::Row(ResolvesRow {
         occurrence,
         owner: contracts::node(0),
         definition: contracts::node(5),
@@ -324,11 +327,13 @@ fn single_resolution_works_before_the_resolution_pass() {
     assert_eq!(read.model.resolution.resolved, Vec::<Position>::new());
     assert_eq!(
         service.resolves_row(read, &mut words, &mut known, at, ResolutionSource::Built),
-        None
+        ResolvesRowMatch::Unresolved
     );
-    let row = service
-        .resolves_row(read, &mut words, &mut known, at, ResolutionSource::Single)
-        .expect("second definition");
+    let ResolvesRowMatch::Row(row) =
+        service.resolves_row(read, &mut words, &mut known, at, ResolutionSource::Single)
+    else {
+        panic!("second definition");
+    };
     assert_eq!(
         (row.occurrence, row.definition),
         (contracts::node(8), contracts::node(5))

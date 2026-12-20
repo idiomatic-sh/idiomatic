@@ -6,6 +6,7 @@ use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::extras::types::Extra;
 use crate::domain::fields::interface::FieldsServicePort;
 use crate::domain::navigation::interface::NavigationServicePort as _;
+use crate::domain::navigation::types::FoundPosition;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Typeness;
 use crate::domain::tokens::types::Token;
@@ -104,18 +105,22 @@ fn subject(question: Input) -> Result<Value, Failure> {
                 .count(),
         )),
         Question::Child(source, parent, wanted) => with_tree(source, |tree| {
-            Some(Answer::Found(
-                crate::fixtures::contracts::navigation(QuietKit)
-                    .child(tree, first(tree, parent)?, wanted)
-                    .is_some(),
-            ))
+            Some(Answer::Found(matches!(
+                crate::fixtures::contracts::navigation(QuietKit).child(
+                    tree,
+                    first(tree, parent)?,
+                    wanted
+                ),
+                FoundPosition::Found(_)
+            )))
         }),
         Question::TypeAfter(source, parent, marker) => with_tree(source, |tree| {
-            let annotation = crate::fixtures::contracts::navigation(QuietKit).node_after(
-                tree,
-                first(tree, parent)?,
-                marker,
-            )?;
+            let annotation =
+                Option::from(crate::fixtures::contracts::navigation(QuietKit).node_after(
+                    tree,
+                    first(tree, parent)?,
+                    marker,
+                ))?;
             Some(Answer::Type(
                 crate::fixtures::contracts::navigation(QuietKit).is_type(tree, annotation),
             ))

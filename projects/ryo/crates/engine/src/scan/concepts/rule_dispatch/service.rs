@@ -248,7 +248,7 @@ struct SplitFinishPacket<'r, 's, Start, A> {
     /// Active `RuleFrame` and `RuleCarry` spans.
     spans: FrameCarrySpans<Start>,
     /// Queued frontier stream receiving cut-rule carry payloads.
-    queued_frontiers: &'s mut Vec<QueuedFrontier>,
+    queued_frontiers: &'s mut crate::scan::concepts::outcomes::types::QueuedFrontiers,
     /// Scan counters updated by frontier emission.
     counters: &'s mut ScanCounters,
     /// File answers receiving the finished `RuleOutcome`.
@@ -561,7 +561,7 @@ where
         frame_start: I::Start,
         enabled: &EnabledRule,
         done: EmptyRuleOutcome,
-        queued_frontiers: &mut Vec<QueuedFrontier>,
+        queued_frontiers: &mut crate::scan::concepts::outcomes::types::QueuedFrontiers,
     ) where
         Publication: OutcomesServicePort,
     {
@@ -577,7 +577,7 @@ where
         &self,
         packet: SplitFinishPacket<'_, '_, I::Start, A>,
         carried: SplitCarryState,
-        partials: Vec<PartialRead>,
+        partials: crate::completeness::types::RulePartials,
     ) where
         Publication: OutcomesServicePort,
     {
@@ -599,7 +599,7 @@ where
             packet.queued_frontiers,
             packet.counters,
         ) {
-            Ok(partial) => RuleAnswer::Empty { partial },
+            Ok(partial) => RuleAnswer::Empty { partial: partial.0 },
             Err(refusal) => RuleAnswer::Refused(refusal),
         };
         push_rule_outcome(packet.findings, packet.enabled, answer);
@@ -940,7 +940,10 @@ where
     'f: 'a,
 {
     /// Collects initial partial reads from pre-filled project layouts and named relations.
-    fn collect_rule_partials(&self, resolved: &ResolvedRuleData<'_, '_>) -> Vec<PartialRead> {
+    fn collect_rule_partials(
+        &self,
+        resolved: &ResolvedRuleData<'_, '_>,
+    ) -> crate::completeness::types::RulePartials {
         let layout_partials = match resolved.layout {
             BindingLayout::Selected(layout_idx) => self
                 .loop_ctx
@@ -1097,7 +1100,7 @@ where
         self,
         resolved: &ResolvedRuleData<'a, '_>,
         target: LocalEmitTarget<'a>,
-        partials: Vec<PartialRead>,
+        partials: crate::completeness::types::RulePartials,
     ) -> OutcomeEvent {
         let this = self;
         let eval_ctx = this.node_eval_context(resolved);
@@ -1939,13 +1942,8 @@ where
                     self.state.reader_store,
                     &mut writes,
                 ))
-                .extract_filtered_node_ids(
-                    &table,
-                    rows,
-                    ancestor.cols.id,
-                    &[],
-                    limit,
-                )
+                .extract_filtered_node_ids(&table, rows, ancestor.cols.id, &[], limit)
+                .0
             }
             None => return self.finish_step_err(unbound_target_refusal(), carried),
         };
@@ -2145,6 +2143,7 @@ where
                             &mut writes,
                         ))
                         .extract_filtered_node_ids(&table, rows, column, &key_words, limit)
+                        .0
                     }
                     None => return self.finish_step_err(unbound_target_refusal(), carried),
                 };
@@ -2211,10 +2210,11 @@ where
                         current = Vec::new();
                     } else {
                         let limit = self.owner.origins().extent_limit(env.resolved.tree, extent);
-                        current =
-                            self.owner
-                                .origins()
-                                .ancestors_of(env.resolved.tree, &current, limit);
+                        current = self
+                            .owner
+                            .origins()
+                            .ancestors_of(env.resolved.tree, &current, limit)
+                            .0;
                     }
                 }
                 DemandFrame::Union { rest, mut acc } => {

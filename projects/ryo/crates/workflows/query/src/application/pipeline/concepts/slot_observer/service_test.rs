@@ -20,7 +20,7 @@ use ryo_language::author::types::{
     ProjectSearchScope, RootPath, SourcePath,
 };
 use ryo_language::connection::concepts::file_project::interface::FileProjectServicePort as _;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -90,10 +90,10 @@ where
         ObservedEntryState::File
     );
     obs.set_phase(SlotProjectPhase::Physical);
-    obs.set_scanned_digests(BTreeMap::new());
+    obs.set_scanned_digests(super::types::ScannedDigests::default());
     obs.record_entry(Path::new("a.txt"), ObservedEntryState::File);
     obs.record_entry(Path::new("a.txt"), ObservedEntryState::Missing);
-    let mut failures = BTreeMap::new();
+    let mut failures = super::types::WorkerReadFailures::default();
     let finished = obs.finish_entries(&mut failures);
     assert_eq!(
         finished.completeness,

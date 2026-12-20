@@ -1,6 +1,6 @@
 //! The `raw_format` service's cases: the body of a raw token.
 use super::interface::{RawFormatProjectionServicePort as _, RawFormatServicePort};
-use super::types::{RawFormatToken, RawSegment, SegmentOrdinal};
+use super::types::{FormatParseSlot, RawFormatToken, RawSegment, RawSegmentItem, SegmentOrdinal};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::literal_facts::interface::LiteralFactsServicePort as _;
@@ -57,9 +57,16 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(token: Input) -> Value {
-    crate::domain::literal_facts::factory::new(contracts::spelling(), contracts::nodes(), QuietKit)
-        .raw_body(RawFormatToken(token))
-        .map(|body| body.0)
+    match crate::domain::literal_facts::factory::new(
+        contracts::spelling(),
+        contracts::nodes(),
+        QuietKit,
+    )
+    .raw_body(RawFormatToken(token))
+    {
+        crate::domain::literal_facts::types::RawFormatBodyMatch::Body(body) => Some(body.0),
+        crate::domain::literal_facts::types::RawFormatBodyMatch::NotOrdinaryString => None,
+    }
 }
 
 /// The module, statement, expression and string literal occupy indices zero through three.
@@ -132,10 +139,10 @@ where
         ryo_language::author::types::SyntaxCompleteness::Incomplete
     );
     assert_eq!(
-        service.segments_whole(&[Some(contracts::positional_string())]),
+        service.segments_whole(&[FormatParseSlot::Parsed(contracts::positional_string())]),
         ryo_language::author::types::SyntaxCompleteness::Complete
     );
-    let segments = std::iter::once(Some(RawSegment {
+    let segments = std::iter::once(RawSegmentItem::Segment(RawSegment {
         id,
         token,
         ordinal: SegmentOrdinal(0),
@@ -159,7 +166,7 @@ where
 
         let mut rows = Projected::default();
         S::Projection::from((service, &mut rows)).field_rows(
-            std::iter::once(None),
+            std::iter::once(RawSegmentItem::Missing),
             file,
             &mut words,
             &mut memo,

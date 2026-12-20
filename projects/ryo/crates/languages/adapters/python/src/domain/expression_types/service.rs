@@ -125,7 +125,7 @@ impl<Voc: NameBatchServicePort, I: Instruments, N: NodeServicePort, Out>
     ) where
         Out: Rows<ExpressionTypeRow>,
     {
-        let Some(place) = self
+        let crate::domain::node::types::NodePosition::Present(place) = self
             .types
             .types
             .nodes

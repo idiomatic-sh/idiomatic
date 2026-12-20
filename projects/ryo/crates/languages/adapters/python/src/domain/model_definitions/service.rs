@@ -4,8 +4,8 @@ use super::interface::{
     BuildDefinitionsServicePort, DefinitionRulesServicePort, ModelDefinitionsServicePort,
 };
 use super::types::{
-    DefinitionCode, DefinitionModel, DefinitionRange, DefinitionWord, NameDefinition,
-    PlacedParameter, Routing,
+    BuiltDefinition, DefinitionCode, DefinitionModel, DefinitionRange, DefinitionWord,
+    FoundDefinition, NameDefinition, ParameterPlacement, PlacedParameter, Routing,
 };
 use crate::domain::model_declarations::interface::{
     BindingScopesServicePort, ModelDeclarationsServicePort,
@@ -17,7 +17,8 @@ use crate::domain::model_lexical::types::{
 };
 use crate::domain::model_names::constants::{NO_NAME, UNKNOWN_NAME};
 use crate::domain::model_names::interface::FindNameServicePort;
-use crate::domain::model_names::types::{NameCode, NameTable};
+use crate::domain::model_names::types::{FoundName, NameCode, NameTable};
+use crate::domain::node::types::FoundNode;
 use crate::domain::syntax::constants::DOT;
 use ruff_python_ast::{Alias, AnyNodeRef, Identifier, ParameterWithDefault};
 use ryo_language::ByteSpan;
@@ -91,20 +92,26 @@ impl<
         let mut around = self.declarations.function_around(model, scope);
         while around != MODULE {
             match self.declarations.redirect_of(model, around, name) {
-                Some(ScopeRedirect::Global) => return None,
-                None if self
-                    .definitions_of(definitions, around, name)
-                    .iter()
-                    .any(|code| {
-                        definitions
-                            .all
-                            .get(usize::from(*code))
-                            .is_some_and(|found| self.written_in(model, tree, found) == around)
-                    }) =>
+                crate::domain::model_lexical::types::RedirectTarget::Redirected(
+                    ScopeRedirect::Global,
+                ) => return None,
+                crate::domain::model_lexical::types::RedirectTarget::Unredirected
+                    if self
+                        .definitions_of(definitions, around, name)
+                        .iter()
+                        .any(|code| {
+                            definitions
+                                .all
+                                .get(usize::from(*code))
+                                .is_some_and(|found| self.written_in(model, tree, found) == around)
+                        }) =>
                 {
                     return Some(around);
                 }
-                Some(ScopeRedirect::Nonlocal) | None => {}
+                crate::domain::model_lexical::types::RedirectTarget::Redirected(
+                    ScopeRedirect::Nonlocal,
+                )
+                | crate::domain::model_lexical::types::RedirectTarget::Unredirected => {}
             }
             around = self.declarations.function_around(model, around);
         }
@@ -126,16 +133,15 @@ impl<
         Kit: Instruments,
     > = ModelDefinitionsService<Kit, Lex, B, Names>;
 
-    fn definition_of<'a>(
-        &self,
-        model: &'a DefinitionModel,
-        at: Position,
-    ) -> Option<&'a NameDefinition> {
-        let code = model
+    fn definition_of<'a>(&self, model: &'a DefinitionModel, at: Position) -> FoundDefinition<'a> {
+        let Some(code) = model
             .of_node
             .get(usize::from(self.lexical.index_of(at)))
-            .copied()?;
-        model.all.get(usize::from(code))
+            .copied()
+        else {
+            return FoundDefinition::Undefined;
+        };
+        FoundDefinition::from(model.all.get(usize::from(code)))
     }
 
     fn routed(
@@ -245,7 +251,7 @@ impl<
         lexical: &LexicalModel,
         tree: TypedTree<'_, '_>,
         at: Position,
-    ) -> Option<PlacedParameter> {
+    ) -> ParameterPlacement {
         let holder = self.lexical.parent_of(tree, at);
         let element =
             if self.lexical.entry(&lexical.class, holder) == NodeClass::ParameterWithDefault {
@@ -254,8 +260,10 @@ impl<
                 at
             };
         let parameters = self.lexical.parent_of(tree, element);
-        let Some(AnyNodeRef::Parameters(typed)) = self.lexical.node_at(tree, parameters) else {
-            return None;
+        let FoundNode::Present(AnyNodeRef::Parameters(typed)) =
+            self.lexical.node_at(tree, parameters)
+        else {
+            return ParameterPlacement::NotParameter;
         };
         let is = |parameter: &ParameterWithDefault| self.lexical.id_of(parameter) == element;
         let word = if typed.posonlyargs.iter().any(is) {
@@ -277,9 +285,9 @@ impl<
         {
             DefinitionWord::VarKeyword
         } else {
-            return None;
+            return ParameterPlacement::NotParameter;
         };
-        Some(PlacedParameter {
+        ParameterPlacement::Placed(PlacedParameter {
             word,
             callable: self.lexical.parent_of(tree, parameters),
         })
@@ -315,7 +323,7 @@ impl<
         tree: TypedTree<'_, '_>,
         at: Position,
         alias: &Alias,
-    ) -> Option<NameDefinition> {
+    ) -> BuiltDefinition {
         let from = self
             .lexical
             .entry(&lexical.class, self.lexical.parent_of(tree, at))
@@ -344,15 +352,18 @@ impl<
         } else {
             let head = written.split(DOT).next().unwrap_or_default();
             let length = u32::try_from(head.len()).unwrap_or(u32::MAX);
+            let FoundName::Code(code) = self.names.find(names, NameText::from(head)) else {
+                return BuiltDefinition::Undefined;
+            };
             (
-                self.names.find(names, NameText::from(head))?,
+                code,
                 ByteSpan {
                     start,
                     end: Offset::from(u32::from(start).saturating_add(length)),
                 },
             )
         };
-        Some(NameDefinition {
+        BuiltDefinition::Defined(NameDefinition {
             at,
             name,
             owner: self.declarations.binding_scope(lexical, tree, at, name),
@@ -369,42 +380,69 @@ impl<
         tree: TypedTree<'_, '_>,
         at: Position,
         node: AnyNodeRef<'_>,
-    ) -> Option<NameDefinition> {
+    ) -> BuiltDefinition {
         if let AnyNodeRef::PatternMatchAs(pattern) = node {
-            Some(self.named(
+            let Some(name) = pattern.name.as_ref() else {
+                return BuiltDefinition::Undefined;
+            };
+            BuiltDefinition::Defined(self.named(
                 lexical,
                 tree,
                 at,
-                pattern.name.as_ref()?,
+                name,
                 DeclarationKind::Variable,
                 DefinitionWord::Pattern,
             ))
         } else if let AnyNodeRef::PatternMatchStar(pattern) = node {
-            Some(self.named(
+            let Some(name) = pattern.name.as_ref() else {
+                return BuiltDefinition::Undefined;
+            };
+            BuiltDefinition::Defined(self.named(
                 lexical,
                 tree,
                 at,
-                pattern.name.as_ref()?,
+                name,
                 DeclarationKind::Variable,
                 DefinitionWord::Pattern,
             ))
         } else if let AnyNodeRef::PatternMatchMapping(pattern) = node {
-            Some(self.named(
+            let Some(rest) = pattern.rest.as_ref() else {
+                return BuiltDefinition::Undefined;
+            };
+            BuiltDefinition::Defined(self.named(
                 lexical,
                 tree,
                 at,
-                pattern.rest.as_ref()?,
+                rest,
                 DeclarationKind::Variable,
                 DefinitionWord::Pattern,
             ))
         } else if let AnyNodeRef::TypeParamTypeVar(typed) = node {
-            Some(self.type_parameter(lexical, tree, at, &typed.name, DefinitionWord::TypeVar))
+            BuiltDefinition::Defined(self.type_parameter(
+                lexical,
+                tree,
+                at,
+                &typed.name,
+                DefinitionWord::TypeVar,
+            ))
         } else if let AnyNodeRef::TypeParamTypeVarTuple(typed) = node {
-            Some(self.type_parameter(lexical, tree, at, &typed.name, DefinitionWord::TypeVarTuple))
+            BuiltDefinition::Defined(self.type_parameter(
+                lexical,
+                tree,
+                at,
+                &typed.name,
+                DefinitionWord::TypeVarTuple,
+            ))
         } else if let AnyNodeRef::TypeParamParamSpec(typed) = node {
-            Some(self.type_parameter(lexical, tree, at, &typed.name, DefinitionWord::ParamSpec))
+            BuiltDefinition::Defined(self.type_parameter(
+                lexical,
+                tree,
+                at,
+                &typed.name,
+                DefinitionWord::ParamSpec,
+            ))
         } else {
-            None
+            BuiltDefinition::Undefined
         }
     }
 
@@ -415,8 +453,10 @@ impl<
         names: &NameTable,
         tree: TypedTree<'_, '_>,
         at: Position,
-    ) -> Option<NameDefinition> {
-        let node = self.lexical.node_at(tree, at)?;
+    ) -> BuiltDefinition {
+        let FoundNode::Present(node) = self.lexical.node_at(tree, at) else {
+            return BuiltDefinition::Undefined;
+        };
         if let AnyNodeRef::StmtFunctionDef(function) = node {
             let method = self
                 .lexical
@@ -428,9 +468,9 @@ impl<
                 (false, true) => (DeclarationKind::Function, DefinitionWord::AsyncFunction),
                 (false, false) => (DeclarationKind::Function, DefinitionWord::Function),
             };
-            Some(self.named(lexical, tree, at, &function.name, kind, word))
+            BuiltDefinition::Defined(self.named(lexical, tree, at, &function.name, kind, word))
         } else if let AnyNodeRef::StmtClassDef(class) = node {
-            Some(self.named(
+            BuiltDefinition::Defined(self.named(
                 lexical,
                 tree,
                 at,
@@ -439,11 +479,14 @@ impl<
                 DefinitionWord::Class,
             ))
         } else if let AnyNodeRef::ExceptHandlerExceptHandler(handler) = node {
-            Some(self.named(
+            let Some(name) = handler.name.as_ref() else {
+                return BuiltDefinition::Undefined;
+            };
+            BuiltDefinition::Defined(self.named(
                 lexical,
                 tree,
                 at,
-                handler.name.as_ref()?,
+                name,
                 DeclarationKind::Variable,
                 DefinitionWord::Exception,
             ))
@@ -451,7 +494,7 @@ impl<
             self.imported(lexical, names, tree, at, alias)
         } else if matches!(node, AnyNodeRef::ExprName(_)) {
             if self.lexical.entry(&lexical.usage, at) != NameUse::Store {
-                return None;
+                return BuiltDefinition::Undefined;
             }
             let name = self.lexical.name_of(lexical, at);
             let parent = self.lexical.parent_of(tree, at);
@@ -462,7 +505,7 @@ impl<
             } else {
                 (DeclarationKind::Variable, DefinitionWord::Variable)
             };
-            Some(NameDefinition {
+            BuiltDefinition::Defined(NameDefinition {
                 at,
                 name,
                 owner: self.declarations.binding_scope(lexical, tree, at, name),
@@ -471,9 +514,13 @@ impl<
                 named: self.lexical.span_of(tree, at),
             })
         } else if let AnyNodeRef::Parameter(parameter) = node {
-            let PlacedParameter { word, callable } = self.placed(lexical, tree, at)?;
+            let ParameterPlacement::Placed(PlacedParameter { word, callable }) =
+                self.placed(lexical, tree, at)
+            else {
+                return BuiltDefinition::Undefined;
+            };
             let place = self.lexical.id_of(&parameter.name);
-            Some(NameDefinition {
+            BuiltDefinition::Defined(NameDefinition {
                 at,
                 name: self.lexical.name_of(lexical, place),
                 owner: callable,
@@ -512,7 +559,7 @@ impl<
         let count = lexical.class.len();
         model.of_node.resize(count, NO_DEFINITION);
         for at in &lexical.binders {
-            if let Some(found) = self.definition(lexical, names, tree, *at) {
+            if let BuiltDefinition::Defined(found) = self.definition(lexical, names, tree, *at) {
                 let code = DefinitionCode(u32::try_from(model.all.len()).unwrap_or(u32::MAX));
                 if let Some(slot) = model
                     .of_node

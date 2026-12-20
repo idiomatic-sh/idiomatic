@@ -392,7 +392,7 @@ fn evaluate_enabled_rule_records_initial_refusal_and_never_drops_slots() {
         vocabularies: Box::new([]),
         paths: &[],
         catalog: catalog_snapshot::service_test::snapshot(),
-        groups: BTreeMap::new(),
+        groups: crate::file_visit::types::PreparedGroups::default(),
         target_languages: FxHashSet::default(),
         cut_bindings,
         open_counters: OpenCounters::default(),
@@ -594,7 +594,7 @@ fn external_replacement_drives_scoped_dispatch_turn_contract() {
         vocabularies: Box::new([]),
         paths: &[],
         catalog: catalog_snapshot::service_test::snapshot(),
-        groups: BTreeMap::new(),
+        groups: crate::file_visit::types::PreparedGroups::default(),
         target_languages: FxHashSet::default(),
         cut_bindings: FxHashSet::default(),
         open_counters: OpenCounters::default(),
@@ -720,7 +720,7 @@ impl NodeEvalServicePort<TestStore> for RefusingWorker<'_> {
     fn evaluate_cut_step(
         self,
         node: PlanNodeId,
-        partials: &mut Vec<PartialRead>,
+        partials: &mut crate::completeness::types::RulePartials,
     ) -> Result<CutStep<<TestStore as PackTablesServicePort>::Table>, FileRefusal> {
         assert_eq!(node, PlanNodeId::from(0_u32));
         assert_eq!(partials.len(), 0);
@@ -730,7 +730,7 @@ impl NodeEvalServicePort<TestStore> for RefusingWorker<'_> {
     fn evaluate_local_emit(
         self,
         target: LocalEmitTarget<'_>,
-        partials: Vec<PartialRead>,
+        partials: crate::completeness::types::RulePartials,
     ) -> Result<RuleAnswer<<TestStore as Tables>::Answers>, FileRefusal> {
         assert_eq!(target.emit_desc.node, PlanNodeId::from(0_u32));
         assert_eq!(partials, []);
@@ -890,7 +890,7 @@ fn dispatch_turns(
         vocabularies: Box::new([]),
         paths: &[SourcePath::from("a.src")],
         catalog: catalog_snapshot::service_test::snapshot(),
-        groups: BTreeMap::from([(key, group)]),
+        groups: crate::file_visit::types::PreparedGroups(BTreeMap::from([(key, group)])),
         target_languages: FxHashSet::default(),
         cut_bindings: [BindingPlace(Count::from(1_usize))].into_iter().collect(),
         open_counters: OpenCounters::default(),
@@ -979,7 +979,7 @@ where
     D: RuleDispatchServicePort<TestStore>,
 {
     let mut lent: LentFileLoan<'_, NoFactSource> = LentFileLoan::Absent;
-    let mut frontiers = Vec::new();
+    let mut frontiers = outcomes::types::QueuedFrontiers::default();
     let mut findings = FileAnswers::default();
     let mut counters = ScanCounters::default();
     let mut state = RuleDispatchState {
@@ -1016,7 +1016,7 @@ where
         D::Turn::from((dispatch, loop_ctx, &mut lent, &mut state, &mut locate))
             .evaluate_enabled_rule(Count::from(idx), enabled);
     }
-    (findings, counters, frontiers)
+    (findings, counters, frontiers.0)
 }
 
 fn check_dispatch(calls: Arc<AtomicU32>, nodes: impl RuleEvalServicePort<TestStore, Off>) {

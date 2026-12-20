@@ -4,7 +4,7 @@
 //! words is one space.
 use super::interface::WalkedProseServicePort;
 use crate::domain::file_view::interface::FileViewServicePort;
-use crate::domain::file_view::types::{MarkdownSyntax, RowText, SectionedFile};
+use crate::domain::file_view::types::{DecodedText, MarkdownSyntax, RowText, SectionedFile};
 use crate::domain::inline_prose::interface::InlineProseServicePort;
 use crate::domain::labels::interface::LabelsServicePort;
 use crate::domain::labels::types::{Defined, HtmlSpan, HtmlText, LabelText};
@@ -223,13 +223,13 @@ impl<
     fn code_text(&self, syntax: &MarkdownSyntax<'_>, at: Position, out: &mut RowText) {
         out.0.clear();
         if self.view.kind(syntax, at) == Kind::Node(Node::InlineCode) {
-            if let Some(text) = self.view.decoded(syntax, at) {
+            if let DecodedText::Recorded(text) = self.view.decoded(syntax, at) {
                 out.0.push_str(<&str>::from(text));
             }
         } else {
             for child in self.view.children(syntax, at) {
                 if self.view.kind(syntax, child) == Kind::Token(Token::CodeFlowValue)
-                    && let Some(text) = self.view.decoded(syntax, child)
+                    && let DecodedText::Recorded(text) = self.view.decoded(syntax, child)
                 {
                     out.0.push_str(<&str>::from(text));
                 }

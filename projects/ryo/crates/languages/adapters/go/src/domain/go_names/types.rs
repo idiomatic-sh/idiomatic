@@ -1,5 +1,34 @@
 //! The types of the `names` concept: plain data, public fields and derives, with no constructor and no inherent impl.
 
+use ryo_language::Symbol;
+
+/// Interned Go symbol when a syntax node yields a static name, or absent otherwise.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ResolvedSymbol {
+    /// Interned static symbol derived from the syntax node.
+    Present(Symbol),
+    /// The syntax node does not yield a static symbol.
+    Absent,
+}
+
+impl From<Option<Symbol>> for ResolvedSymbol {
+    fn from(value: Option<Symbol>) -> Self {
+        match value {
+            Some(symbol) => Self::Present(symbol),
+            None => Self::Absent,
+        }
+    }
+}
+
+impl From<ResolvedSymbol> for Option<Symbol> {
+    fn from(value: ResolvedSymbol) -> Self {
+        match value {
+            ResolvedSymbol::Present(symbol) => Some(symbol),
+            ResolvedSymbol::Absent => None,
+        }
+    }
+}
+
 /// Why a name cannot be resolved statically: each has the number it has in `UNKNOWN_REASONS`, within the language's range, 32 to 47.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, strum::EnumIter, strum::IntoStaticStr)]
 #[strum(serialize_all = "kebab-case")]

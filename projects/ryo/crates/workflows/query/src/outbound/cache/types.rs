@@ -199,6 +199,34 @@ impl Display for BuildIdentity {
     }
 }
 
+/// Optional binary build identity scoping a cache store.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) enum BuildIdentityLookup {
+    /// Store is scoped by a resolved binary build identity.
+    Present(BuildIdentity),
+    /// Store is unscoped (e.g. in-memory or discard cache).
+    #[default]
+    Absent,
+}
+
+impl From<Option<BuildIdentity>> for BuildIdentityLookup {
+    fn from(value: Option<BuildIdentity>) -> Self {
+        match value {
+            Some(identity) => Self::Present(identity),
+            None => Self::Absent,
+        }
+    }
+}
+
+impl From<BuildIdentityLookup> for Option<BuildIdentity> {
+    fn from(value: BuildIdentityLookup) -> Self {
+        match value {
+            BuildIdentityLookup::Present(identity) => Some(identity),
+            BuildIdentityLookup::Absent => None,
+        }
+    }
+}
+
 /// How the file cache adapter obtains its binary build identity.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum CacheBuild {

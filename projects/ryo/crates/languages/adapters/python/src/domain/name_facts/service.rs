@@ -1,16 +1,17 @@
 //! The `name_facts` service: free functions over the names the parser's nodes write. The dotted name of an expression, what an import binds and names, what a decorator and a class base name, the name an argument hands on, and
 //! how a parameter takes its argument.
 use super::interface::{CallArgumentServicePort, NameFactsServicePort, NameSyntaxServicePort};
-use super::types::NameFactsInputs;
-use super::types::{Decoration, ImportedName};
+use super::types::{
+    ClassBaseOutcome, Decoration, DecorationMatch, ImportedName, ImportedNameMatch,
+    NameFactsInputs, ParameterPlace, ParameterPlaceMatch, PassedName, Refinement,
+};
 use crate::domain::model::types::TextBuffer;
 use crate::domain::model_names::interface::NameBatchServicePort;
 use crate::domain::name_facts::constants::{
     KEYWORD_ONLY, POSITIONAL_ONLY, POSITIONAL_OR_KEYWORD, VAR_KEYWORD, VAR_POSITIONAL,
 };
-use crate::domain::name_facts::types::{ParameterPlace, Refinement};
 use crate::domain::node::interface::NodeServicePort;
-use crate::domain::node::types::{Numbered, SyntaxFile};
+use crate::domain::node::types::{FoundNode, NodePosition, Numbered, SyntaxFile};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::EVERYTHING;
 use crate::domain::syntax::types::Kind;
@@ -65,10 +66,10 @@ impl<I, Source, O> NameSyntaxServicePort for NameFactsService<I, Source, O> {
         }
     }
 
-    fn base(&self, expression: &Expr, dotted_name: &mut TextBuffer) -> Option<Unresolved> {
+    fn base(&self, expression: &Expr, dotted_name: &mut TextBuffer) -> ClassBaseOutcome {
         dotted_name.0.clear();
         let named = if matches!(expression, Expr::Starred(_)) {
-            return Some(Unresolved::StarBase);
+            return ClassBaseOutcome::Unresolved(Unresolved::StarBase);
         } else if let Expr::Subscript(subscript) = expression {
             if matches!(&*subscript.slice, Expr::NumberLiteral(_)) {
                 Dottedness::Other
@@ -79,23 +80,23 @@ impl<I, Source, O> NameSyntaxServicePort for NameFactsService<I, Source, O> {
             self.dotted(expression, dotted_name)
         };
         match named {
-            Dottedness::Dotted => None,
+            Dottedness::Dotted => ClassBaseOutcome::Resolved,
             Dottedness::Other => {
                 dotted_name.0.clear();
-                Some(Unresolved::DynamicBase)
+                ClassBaseOutcome::Unresolved(Unresolved::DynamicBase)
             }
         }
     }
 
-    fn passed<'a>(&self, argument: &'a Expr) -> Option<NameText<'a>> {
+    fn passed<'a>(&self, argument: &'a Expr) -> PassedName<'a> {
         let mut current = argument;
         while let Expr::Starred(starred) = current {
             current = &starred.value;
         }
         if let Expr::Name(name) = current {
-            Some(NameText::from(name.id.as_str()))
+            PassedName::Named(NameText::from(name.id.as_str()))
         } else {
-            None
+            PassedName::NotSimpleName
         }
     }
 }
@@ -130,17 +131,18 @@ impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort> NameFactsSer
         file: &SyntaxFile<'_>,
         id: Position,
         names: &'b mut TextBuffer,
-    ) -> Option<ImportedName<'b>> {
-        let AnyNodeRef::Alias(alias) = self.arguments.nodes.node_at(file, id)? else {
-            return None;
+    ) -> ImportedNameMatch<'b> {
+        let FoundNode::Present(AnyNodeRef::Alias(alias)) = self.arguments.nodes.node_at(file, id)
+        else {
+            return ImportedNameMatch::NotImportAlias;
         };
         let from = match self
             .arguments
             .nodes
             .node_at(file, Element::from((file.table, id)).parent)
         {
-            Some(AnyNodeRef::StmtImportFrom(statement)) => Some(statement),
-            Some(_) | None => None,
+            FoundNode::Present(AnyNodeRef::StmtImportFrom(statement)) => Some(statement),
+            FoundNode::Present(_) | FoundNode::Absent => None,
         };
         let wildcard = alias.name.as_str() == EVERYTHING;
         names.0.clear();
@@ -170,8 +172,10 @@ impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort> NameFactsSer
         if !wildcard {
             names.0.push_str(alias.name.as_str());
         }
-        let (binding, target) = names.0.split_at_checked(split)?;
-        Some(ImportedName {
+        let Some((binding, target)) = names.0.split_at_checked(split) else {
+            return ImportedNameMatch::NotImportAlias;
+        };
+        ImportedNameMatch::Imported(ImportedName {
             binding: (!wildcard).then_some(NameText::from(binding)),
             target: NameText::from(target),
         })
@@ -182,9 +186,11 @@ impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort> NameFactsSer
         file: &SyntaxFile<'_>,
         id: Position,
         names: &'b mut TextBuffer,
-    ) -> Option<Decoration<'b>> {
-        let AnyNodeRef::Decorator(decorator) = self.arguments.nodes.node_at(file, id)? else {
-            return None;
+    ) -> DecorationMatch<'b> {
+        let FoundNode::Present(AnyNodeRef::Decorator(decorator)) =
+            self.arguments.nodes.node_at(file, id)
+        else {
+            return DecorationMatch::NotDecorator;
         };
         names.0.clear();
         let called = if let Expr::Call(call) = &decorator.expression {
@@ -208,30 +214,36 @@ impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort> NameFactsSer
                 ));
             }
         }
-        let (name, arguments) = names.0.split_at_checked(split)?;
-        Some(Decoration {
+        let Some((name, arguments)) = names.0.split_at_checked(split) else {
+            return DecorationMatch::NotDecorator;
+        };
+        DecorationMatch::Decorated(Decoration {
             target: known.then_some(NameText::from(name)),
             arguments: NameText::from(arguments),
         })
     }
 
-    fn parameter_place(&self, file: &SyntaxFile<'_>, id: Position) -> Option<ParameterPlace> {
+    fn parameter_place(&self, file: &SyntaxFile<'_>, id: Position) -> ParameterPlaceMatch {
         let mut holder = Element::from((file.table, id)).parent;
         if matches!(
             self.arguments.nodes.node_at(file, holder),
-            Some(AnyNodeRef::ParameterWithDefault(_))
+            FoundNode::Present(AnyNodeRef::ParameterWithDefault(_))
         ) {
             holder = Element::from((file.table, holder)).parent;
         }
-        let AnyNodeRef::Parameters(parameters) = self.arguments.nodes.node_at(file, holder)? else {
-            return None;
+        let FoundNode::Present(AnyNodeRef::Parameters(parameters)) =
+            self.arguments.nodes.node_at(file, holder)
+        else {
+            return ParameterPlaceMatch::NotParameter;
         };
         let callable = Element::from((file.table, holder)).parent;
-        let is = |parameter: &Parameter| self.arguments.nodes.id_of(parameter) == Some(id);
+        let is = |parameter: &Parameter| {
+            self.arguments.nodes.id_of(parameter) == NodePosition::Present(id)
+        };
         let mut ordinal = 0_i64;
         for each in &parameters.posonlyargs {
             if is(&each.parameter) {
-                return Some(place(
+                return ParameterPlaceMatch::Placed(place(
                     ParameterKind::Positional,
                     Refinement(POSITIONAL_ONLY),
                     Integer::from(ordinal),
@@ -243,7 +255,7 @@ impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort> NameFactsSer
         for each in &parameters.args {
             if is(&each.parameter) {
                 let kind = ParameterKind::PositionalOrKeyword;
-                return Some(place(
+                return ParameterPlaceMatch::Placed(place(
                     kind,
                     Refinement(POSITIONAL_OR_KEYWORD),
                     Integer::from(ordinal),
@@ -255,7 +267,7 @@ impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort> NameFactsSer
         if let Some(each) = &parameters.vararg {
             if is(each) {
                 let kind = ParameterKind::VariadicPositional;
-                return Some(place(
+                return ParameterPlaceMatch::Placed(place(
                     kind,
                     Refinement(VAR_POSITIONAL),
                     Integer::from(ordinal),
@@ -266,7 +278,7 @@ impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort> NameFactsSer
         }
         for each in &parameters.kwonlyargs {
             if is(&each.parameter) {
-                return Some(place(
+                return ParameterPlaceMatch::Placed(place(
                     ParameterKind::KeywordOnly,
                     Refinement(KEYWORD_ONLY),
                     Integer::from(ordinal),
@@ -275,18 +287,20 @@ impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort> NameFactsSer
             }
             ordinal += 1;
         }
-        parameters
-            .kwarg
-            .as_deref()
-            .filter(|each| is(each))
-            .map(|_| {
-                place(
-                    ParameterKind::VariadicKeyword,
-                    Refinement(VAR_KEYWORD),
-                    Integer::from(ordinal),
-                    callable,
-                )
-            })
+        ParameterPlaceMatch::from(
+            parameters
+                .kwarg
+                .as_deref()
+                .filter(|each| is(each))
+                .map(|_| {
+                    place(
+                        ParameterKind::VariadicKeyword,
+                        Refinement(VAR_KEYWORD),
+                        Integer::from(ordinal),
+                        callable,
+                    )
+                }),
+        )
     }
 
     fn decorator_ordinal(&self, file: &SyntaxFile<'_>, id: Position) -> Integer {
@@ -295,13 +309,15 @@ impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort> NameFactsSer
             .nodes
             .node_at(file, Element::from((file.table, id)).parent)
         {
-            Some(AnyNodeRef::StmtFunctionDef(function)) => function.decorator_list.as_slice(),
-            Some(AnyNodeRef::StmtClassDef(class)) => class.decorator_list.as_slice(),
-            Some(_) | None => &[],
+            FoundNode::Present(AnyNodeRef::StmtFunctionDef(function)) => {
+                function.decorator_list.as_slice()
+            }
+            FoundNode::Present(AnyNodeRef::StmtClassDef(class)) => class.decorator_list.as_slice(),
+            FoundNode::Present(_) | FoundNode::Absent => &[],
         };
         let ordinal = decorators
             .iter()
-            .position(|each| self.arguments.nodes.id_of(each) == Some(id))
+            .position(|each| self.arguments.nodes.id_of(each) == NodePosition::Present(id))
             .unwrap_or(0);
         Integer::from(i64::try_from(ordinal).unwrap_or(i64::MAX))
     }
@@ -353,7 +369,7 @@ impl<I: Instruments, G: NodeServicePort, V: NameBatchServicePort, O: Rows<CallAr
                     ArgOrKeyword::Arg(expression) => expression,
                     ArgOrKeyword::Keyword(keyword) => &keyword.value,
                 };
-                let Some(place) = inputs.nodes.id_of(expression) else {
+                let NodePosition::Present(place) = inputs.nodes.id_of(expression) else {
                     continue;
                 };
                 let at = inputs.nodes.table_id(syntax.tree.segments, place);
@@ -361,9 +377,10 @@ impl<I: Instruments, G: NodeServicePort, V: NameBatchServicePort, O: Rows<CallAr
                     call: inputs.nodes.node_cell(syntax, id),
                     position: Integer::from(i64::try_from(position).unwrap_or(i64::MAX)),
                     expression: inputs.nodes.node_cell(syntax, at),
-                    passes: self
-                        .passed(expression)
-                        .map_or(Symbol::NO_SYMBOL, |name| inputs.spelling.word(words, name)),
+                    passes: match self.passed(expression) {
+                        PassedName::Named(name) => inputs.spelling.word(words, name),
+                        PassedName::NotSimpleName => Symbol::NO_SYMBOL,
+                    },
                     file: syntax.file,
                     span: inputs.nodes.span_at(syntax, at),
                 });

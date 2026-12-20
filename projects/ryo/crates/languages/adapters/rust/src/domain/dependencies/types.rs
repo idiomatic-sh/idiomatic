@@ -1,22 +1,19 @@
 //! The types of the `dependencies` concept: plain data, public fields and derives, with no constructor and no inherent impl.
 
 use crate::domain::module_tree::types::ModuleSegment;
-use crate::domain::rust_targets::types::Replacement;
+use crate::domain::rust_targets::types::{
+    BindingName, Checkout, Inheritance, Library, PackageName, Patch, Replacement, Version,
+    WorkspaceDependency,
+};
 use ryo_language::DependencyKind;
 use ryo_language::DependencyOrigin;
 use ryo_language::Optionality;
 use std::collections::BTreeMap;
+use std::ops::{Deref, DerefMut};
 
 use crate::domain::conditions::types::PlatformCondition;
 use crate::domain::paths::types::RepoPath;
 use crate::domain::paths::types::Section;
-use crate::domain::rust_targets::types::BindingName;
-use crate::domain::rust_targets::types::Checkout;
-use crate::domain::rust_targets::types::Inheritance;
-use crate::domain::rust_targets::types::PackageName;
-use crate::domain::rust_targets::types::Patch;
-use crate::domain::rust_targets::types::Version;
-use crate::domain::rust_targets::types::WorkspaceDependency;
 
 /// A dependency a package declares, on a package of the repository or outside it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -108,4 +105,63 @@ pub(crate) struct ExternCrate {
 pub(crate) struct Externs {
     /// The libraries, by the depending package's directory, then by name: one entry per kind the name is depended on as.
     pub by_package: BTreeMap<RepoPath, BTreeMap<ModuleSegment, Vec<ExternCrate>>>,
+}
+
+/// Library targets indexed by owning package manifest path.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct PackageLibraries(pub(crate) BTreeMap<RepoPath, Library>);
+
+impl Deref for PackageLibraries {
+    type Target = BTreeMap<RepoPath, Library>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl DerefMut for PackageLibraries {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl From<BTreeMap<RepoPath, Library>> for PackageLibraries {
+    fn from(value: BTreeMap<RepoPath, Library>) -> Self {
+        Self(value)
+    }
+}
+
+/// Declared dependencies read from one Cargo manifest.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct DeclaredDependencies(pub(crate) Vec<DeclaredDependency>);
+
+impl Deref for DeclaredDependencies {
+    type Target = Vec<DeclaredDependency>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl DerefMut for DeclaredDependencies {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl IntoIterator for DeclaredDependencies {
+    type Item = DeclaredDependency;
+    type IntoIter = std::vec::IntoIter<DeclaredDependency>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl From<Vec<DeclaredDependency>> for DeclaredDependencies {
+    fn from(value: Vec<DeclaredDependency>) -> Self {
+        Self(value)
+    }
 }

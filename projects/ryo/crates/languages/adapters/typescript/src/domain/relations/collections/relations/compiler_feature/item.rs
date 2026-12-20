@@ -45,7 +45,9 @@ ryo_language::fills! {
         let mut words = owner.syntax.word_sink(words, &mut word_buf);
         for at in owner.views.of_kinds(file, &[Kind::Node(Node::Program)]) {
             // The adapter writes the flag on every `Program` it reads.
-            let Some(flag) = owner.syntax.property_of(file, at, TYPESCRIPT_SYNTAX_FLAG) else {
+            let crate::domain::syntax_reading::types::ElementProperty::Recorded(flag) =
+                owner.syntax.property_of(file, at, TYPESCRIPT_SYNTAX_FLAG)
+            else {
                 continue;
             };
             rows.write(Row {

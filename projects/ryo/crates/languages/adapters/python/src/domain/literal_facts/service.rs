@@ -1,16 +1,17 @@
 //! The `literal_facts` service: value readers and batch writers over the literals of the parser's tree. Every answer comes from the parser's own
 //! decoded payload except when inspecting a token envelope or comparing a float with its written digits.
 use super::interface::{LiteralFactsServicePort, LiteralProjectionServicePort};
-use super::types::LiteralInputs;
-use super::types::{LiteralPiece, StringValue};
+use super::types::{
+    BytesHexOutcome, LiteralInputs, LiteralPiece, LiteralPropertiesMatch, Properties,
+    RawFormatBodyMatch, StringValue, StringValueMatch, TokenPositions,
+};
 use crate::domain::fact_notes::constants::LOADERS;
 use crate::domain::literal_facts::constants::{NULL, STRING};
-use crate::domain::literal_facts::types::Properties;
 use crate::domain::model::types::TextBuffer;
 use crate::domain::model_names::interface::NameBatchServicePort;
 use crate::domain::model_names::types::FixedWords;
 use crate::domain::node::interface::NodeServicePort;
-use crate::domain::node::types::{Numbered, SyntaxFile};
+use crate::domain::node::types::{FoundNode, NodePosition, Numbered, SyntaxFile};
 use crate::domain::nodes::types::Node;
 use crate::domain::raw_format::types::{RawFormatBody, RawFormatToken};
 use crate::domain::syntax::constants::{
@@ -114,11 +115,11 @@ impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort> LiteralFacts
     where
         Self: 'a,
         Out: 'a;
-    fn properties(&self, node: AnyNodeRef<'_>) -> Option<Properties> {
+    fn properties(&self, node: AnyNodeRef<'_>) -> LiteralPropertiesMatch {
         let (no, yes) = (Flag::Lowered, Flag::Raised);
         if let AnyNodeRef::ExprStringLiteral(literal) = node {
             let empty = literal.value.iter().all(|part| part.value.is_empty());
-            Some(known(
+            LiteralPropertiesMatch::Properties(known(
                 NameText::from(STRING),
                 no,
                 if empty { yes } else { no },
@@ -126,27 +127,27 @@ impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort> LiteralFacts
             ))
         } else if let AnyNodeRef::ExprBytesLiteral(literal) = node {
             let empty = literal.value.iter().all(|part| part.value.is_empty());
-            Some(known(
+            LiteralPropertiesMatch::Properties(known(
                 NameText::from(BYTES_SCALAR),
                 no,
                 if empty { yes } else { no },
                 no,
             ))
         } else if let AnyNodeRef::ExprNumberLiteral(literal) = node {
-            match &literal.value {
-                Number::Int(value) => Some(known(
+            LiteralPropertiesMatch::Properties(match &literal.value {
+                Number::Int(value) => known(
                     NameText::from(INTEGER_SCALAR),
                     if value.as_u64() == Some(0) { yes } else { no },
                     no,
                     no,
-                )),
-                Number::Float(value) => Some(known(
+                ),
+                Number::Float(value) => known(
                     NameText::from(FLOAT_SCALAR),
                     zero(FloatBits::from(value.to_bits())),
                     no,
                     no,
-                )),
-                Number::Complex { real, imag } => Some(known(
+                ),
+                Number::Complex { real, imag } => known(
                     NameText::from(COMPLEX_SCALAR),
                     both(
                         zero(FloatBits::from(real.to_bits())),
@@ -154,21 +155,21 @@ impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort> LiteralFacts
                     ),
                     no,
                     no,
-                )),
-            }
+                ),
+            })
         } else if let AnyNodeRef::ExprBooleanLiteral(literal) = node {
-            Some(known(
+            LiteralPropertiesMatch::Properties(known(
                 NameText::from(BOOLEAN_SCALAR),
                 no,
                 no,
                 if literal.value { yes } else { no },
             ))
         } else if matches!(node, AnyNodeRef::ExprNoneLiteral(_)) {
-            Some(known(NameText::from(NULL), no, no, no))
+            LiteralPropertiesMatch::Properties(known(NameText::from(NULL), no, no, no))
         } else if matches!(node, AnyNodeRef::ExprEllipsisLiteral(_)) {
-            Some(known(NameText::from(ELLIPSIS_SCALAR), no, no, no))
+            LiteralPropertiesMatch::Properties(known(NameText::from(ELLIPSIS_SCALAR), no, no, no))
         } else {
-            None
+            LiteralPropertiesMatch::NotPrimitiveLiteral
         }
     }
 
@@ -176,16 +177,16 @@ impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort> LiteralFacts
         &self,
         node: AnyNodeRef<'b>,
         buffer: &'b mut TextBuffer,
-    ) -> Option<StringValue<'b>> {
+    ) -> StringValueMatch<'b> {
         buffer.0.clear();
         if let AnyNodeRef::ExprStringLiteral(literal) = node {
             if literal.value.is_implicit_concatenated() {
                 for part in &literal.value {
                     buffer.0.push_str(&part.value);
                 }
-                Some(StringValue::Known(NameText::from(buffer.0.as_str())))
+                StringValueMatch::Value(StringValue::Known(NameText::from(buffer.0.as_str())))
             } else {
-                Some(StringValue::Known(NameText::from(literal.value.to_str())))
+                StringValueMatch::Value(StringValue::Known(NameText::from(literal.value.to_str())))
             }
         } else if let AnyNodeRef::ExprFString(string) = node {
             for part in &string.value {
@@ -197,19 +198,19 @@ impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort> LiteralFacts
                     FStringPartRef::FString(formatted) => joined(&formatted.elements, buffer),
                 };
                 if part_is == Interpolation::Interpolates {
-                    return Some(StringValue::Interpolated);
+                    return StringValueMatch::Value(StringValue::Interpolated);
                 }
             }
-            Some(StringValue::Known(NameText::from(buffer.0.as_str())))
+            StringValueMatch::Value(StringValue::Known(NameText::from(buffer.0.as_str())))
         } else if let AnyNodeRef::ExprTString(string) = node {
             for part in &string.value {
                 if joined(&part.elements, buffer) == Interpolation::Interpolates {
-                    return Some(StringValue::Interpolated);
+                    return StringValueMatch::Value(StringValue::Interpolated);
                 }
             }
-            Some(StringValue::Known(NameText::from(buffer.0.as_str())))
+            StringValueMatch::Value(StringValue::Known(NameText::from(buffer.0.as_str())))
         } else {
-            None
+            StringValueMatch::NotString
         }
     }
 
@@ -217,9 +218,9 @@ impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort> LiteralFacts
         &self,
         node: AnyNodeRef<'b>,
         buffer: &'b mut TextBuffer,
-    ) -> Option<StringValue<'b>> {
+    ) -> StringValueMatch<'b> {
         let AnyNodeRef::InterpolatedStringFormatSpec(spec) = node else {
-            return None;
+            return StringValueMatch::NotString;
         };
         buffer.0.clear();
         // Every literal piece is read before the answer: a spec that interpolates anywhere holds no text a file states.
@@ -232,31 +233,35 @@ impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort> LiteralFacts
                 }
             }
         }
-        Some(match interpolates {
+        StringValueMatch::Value(match interpolates {
             Interpolation::Interpolates => StringValue::Interpolated,
             Interpolation::Static => StringValue::Known(NameText::from(buffer.0.as_str())),
         })
     }
 
-    fn bytes_hex(&self, node: AnyNodeRef<'_>, hex: &mut TextBuffer) -> Option<()> {
+    fn bytes_hex(&self, node: AnyNodeRef<'_>, hex: &mut TextBuffer) -> BytesHexOutcome {
         let AnyNodeRef::ExprBytesLiteral(literal) = node else {
-            return None;
+            return BytesHexOutcome::NotBytesLiteral;
         };
         hex.0.clear();
         for byte in literal.value.bytes() {
             if write!(hex.0, "{byte:02x}").is_err() {
-                return None;
+                return BytesHexOutcome::NotBytesLiteral;
             }
         }
-        Some(())
+        BytesHexOutcome::Written
     }
-    fn raw_body<'a>(&self, RawFormatToken(token): RawFormatToken<'a>) -> Option<RawFormatBody<'a>> {
+    fn raw_body<'a>(&self, RawFormatToken(token): RawFormatToken<'a>) -> RawFormatBodyMatch<'a> {
         let bytes = token.as_bytes();
         let prefix = usize::from(matches!(bytes.first(), Some(b'r' | b'R' | b'u' | b'U')));
-        let quoted = token.get(prefix..)?;
-        let quote = *quoted.as_bytes().first()?;
+        let Some(quoted) = token.get(prefix..) else {
+            return RawFormatBodyMatch::NotOrdinaryString;
+        };
+        let Some(&quote) = quoted.as_bytes().first() else {
+            return RawFormatBodyMatch::NotOrdinaryString;
+        };
         if !matches!(quote, b'\'' | b'"') {
-            return None;
+            return RawFormatBodyMatch::NotOrdinaryString;
         }
         let width = if quoted
             .as_bytes()
@@ -267,31 +272,32 @@ impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort> LiteralFacts
         } else {
             1
         };
-        let end = quoted.len().checked_sub(width)?;
+        let Some(end) = quoted.len().checked_sub(width) else {
+            return RawFormatBodyMatch::NotOrdinaryString;
+        };
         if end < width
             || !quoted
                 .as_bytes()
-                .get(end..)?
-                .iter()
-                .all(|byte| *byte == quote)
+                .get(end..)
+                .is_some_and(|tail| tail.iter().all(|byte| *byte == quote))
         {
-            return None;
+            return RawFormatBodyMatch::NotOrdinaryString;
         }
-        quoted.get(width..end).map(RawFormatBody)
+        RawFormatBodyMatch::from(quoted.get(width..end).map(RawFormatBody))
     }
 
     fn string_tokens(
         &self,
         file: &SyntaxFile<'_>,
         node: AnyNodeRef<'_>,
-        tokens: &mut Vec<Position>,
+        tokens: &mut TokenPositions,
     ) {
         tokens.clear();
         let AnyNodeRef::ExprStringLiteral(literal) = node else {
             return;
         };
         for part in &literal.value {
-            let Some(part_id) = self.worker.syntax.id_of(part) else {
+            let NodePosition::Present(part_id) = self.worker.syntax.id_of(part) else {
                 continue;
             };
             tokens.extend(
@@ -312,12 +318,14 @@ impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort> LiteralFacts
 
     fn specifier(&self, file: &SyntaxFile<'_>, id: Position) -> Flag {
         let arguments = Element::from((file.table, id)).parent;
-        let Some(AnyNodeRef::Arguments(typed)) = self.worker.syntax.semantic_node(file, arguments)
+        let FoundNode::Present(AnyNodeRef::Arguments(typed)) =
+            self.worker.syntax.semantic_node(file, arguments)
         else {
             return Flag::Lowered;
         };
         let call = Element::from((file.table, arguments)).parent;
-        let Some(AnyNodeRef::ExprCall(calling)) = self.worker.syntax.semantic_node(file, call)
+        let FoundNode::Present(AnyNodeRef::ExprCall(calling)) =
+            self.worker.syntax.semantic_node(file, call)
         else {
             return Flag::Lowered;
         };
@@ -325,14 +333,11 @@ impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort> LiteralFacts
             .iter_source_order()
             .next()
             .and_then(|argument| match argument {
-                ArgOrKeyword::Arg(expression) => self.worker.syntax.id_of(expression),
-                ArgOrKeyword::Keyword(keyword) => self.worker.syntax.id_of(keyword),
+                ArgOrKeyword::Arg(expression) => Option::from(self.worker.syntax.id_of(expression)),
+                ArgOrKeyword::Keyword(keyword) => Option::from(self.worker.syntax.id_of(keyword)),
             });
-        let loads = self
-            .worker
-            .syntax
-            .id_of(calling.func.as_ref())
-            .is_some_and(|callee| {
+        let loads =
+            Option::from(self.worker.syntax.id_of(calling.func.as_ref())).is_some_and(|callee| {
                 LOADERS.contains(&<&str>::from(self.worker.syntax.written(
                     file,
                     self.worker.syntax.table_id(file.tree.segments, callee),
@@ -360,7 +365,7 @@ impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort> LiteralFacts
             };
             let plain = plain.into_iter().filter_map(move |literal| {
                 Some(LiteralPiece {
-                    id: self.worker.syntax.id_of(literal)?,
+                    id: Option::from(self.worker.syntax.id_of(literal))?,
                     value: NameText::from(literal.value.as_ref()),
                 })
             });
@@ -373,7 +378,7 @@ impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort> LiteralFacts
                             return None;
                         };
                         Some(LiteralPiece {
-                            id: self.worker.syntax.id_of(literal)?,
+                            id: Option::from(self.worker.syntax.id_of(literal))?,
                             value: NameText::from(literal.value.as_ref()),
                         })
                     }),
@@ -415,7 +420,7 @@ impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort, Out>
             .syntax
             .nodes_of_kind(syntax, Kind::Node(Node::Constant))
         {
-            if self.worker.bytes_hex(node, hex).is_some() {
+            if self.worker.bytes_hex(node, hex) == BytesHexOutcome::Written {
                 self.rows.write(BytesLiteralRow {
                     occurrence: inputs.syntax.node_cell(syntax, id),
                     owner: inputs.syntax.node_cell(
@@ -457,19 +462,19 @@ impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort, Out>
                 .semantic_nodes_of_kind(syntax, Kind::Node(kind))
             {
                 let value = match self.worker.string_value(node, joined) {
-                    Some(StringValue::Known(text)) => inputs.vocabulary.word(words, text),
-                    Some(StringValue::Interpolated) => {
+                    StringValueMatch::Value(StringValue::Known(text)) => {
+                        inputs.vocabulary.word(words, text)
+                    }
+                    StringValueMatch::Value(StringValue::Interpolated) => {
                         inputs.vocabulary.unknown(Unresolved::InterpolatedString)
                     }
-                    None => continue,
+                    StringValueMatch::NotString => continue,
                 };
                 self.rows.write(StringLiteralRow {
                     occurrence: inputs.syntax.node_cell(syntax, id),
                     owner: inputs.syntax.node_cell(
                         syntax,
-                        inputs
-                            .syntax
-                            .place_of_id(tree, id)
+                        Option::from(inputs.syntax.place_of_id(tree, id))
                             .and_then(|place| owned.get(usize::from(inputs.syntax.index_of(place))))
                             .map_or(crate::domain::model_lexical::constants::MODULE, |&scope| {
                                 inputs.syntax.table_id(tree.segments, scope)
@@ -527,11 +532,11 @@ impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort, Out>
         let tree = syntax.tree;
         let kind = syntax_types::kind_bits(Kind::Node(Node::Constant));
         for &id in &(syntax.table)[kind] {
-            let Some(place) = inputs.syntax.place_of_id(tree, id) else {
+            let NodePosition::Present(place) = inputs.syntax.place_of_id(tree, id) else {
                 continue;
             };
             if let Some(node) = tree.nodes.get(usize::from(inputs.syntax.index_of(place)))
-                && let Some(found) = self.worker.properties(*node)
+                && let LiteralPropertiesMatch::Properties(found) = self.worker.properties(*node)
             {
                 self.rows.write(LiteralPropertiesRow {
                     id: inputs.syntax.node_cell(syntax, id),

@@ -1,6 +1,6 @@
 //! Intern a complete ordered batch on one worker.
 use super::interface::TokenWordsServicePort;
-use super::types::TokenWordSpelling;
+use super::types::{TokenWordBuffer, TokenWordSpelling};
 use crate::author::concepts::symbol_table::interface::SymbolTableServicePort;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::ByteSlice;
@@ -35,7 +35,7 @@ impl<S: SymbolTableServicePort + Clone, I: Instruments> TokenWordsServicePort
         symbols: &mut Symbols,
         source: ByteSlice<'_>,
         spellings: impl ExactSizeIterator<Item = TokenWordSpelling<'s>>,
-        words: &'out mut Vec<Symbol>,
+        words: &'out mut TokenWordBuffer,
     ) -> &'out [Symbol] {
         let start = self
             .instruments

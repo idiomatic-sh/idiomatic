@@ -157,3 +157,40 @@ pub enum StructuralKeySlot {
     /// Representative of an interned key.
     Class(Position),
 }
+
+/// Reusable per-file buffer holding position-indexed structural key classifications.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StructuralKeySlots(pub Vec<StructuralKeySlot>);
+
+impl core::ops::Deref for StructuralKeySlots {
+    type Target = Vec<StructuralKeySlot>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl core::ops::DerefMut for StructuralKeySlots {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl AsRef<[StructuralKeySlot]> for StructuralKeySlots {
+    fn as_ref(&self) -> &[StructuralKeySlot] {
+        &self.0
+    }
+}
+
+impl From<Vec<StructuralKeySlot>> for StructuralKeySlots {
+    fn from(value: Vec<StructuralKeySlot>) -> Self {
+        Self(value)
+    }
+}
+
+impl<const N: usize> PartialEq<[StructuralKeySlot; N]> for StructuralKeySlots {
+    fn eq(&self, other: &[StructuralKeySlot; N]) -> bool {
+        self.0.as_slice() == other.as_slice()
+    }
+}

@@ -125,7 +125,7 @@ fn subject(input: Input) -> Result<Value, Failure> {
                 crate::domain::node::factory::new(ryo_provider_fixtures::cells(QuietKit), QuietKit),
                 QuietKit,
             )
-            .target(future, version),
+            .target(super::types::FutureAnnotationsFlag::from(future), version),
         )),
         Input::Traverse => check_node_index().map(Value::Annotation),
     }
@@ -158,7 +158,7 @@ fn check(service: &impl AnnotationEvaluationServicePort) {
     assert_eq!(service.has_annotation(file.table), Flag::Raised);
     assert_eq!(
         service.target(
-            Some(Flag::Lowered),
+            super::types::FutureAnnotationsFlag::Reported(Flag::Lowered),
             TargetVersion {
                 major: PythonMajor(3),
                 minor: PythonMinor(13)

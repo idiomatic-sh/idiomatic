@@ -3,6 +3,7 @@ use super::constants::{
     QUERY_HEADINGS_HEADINGS_COUNT, QUERY_HEADINGS_REFUSED_OUTCOME, QUERY_HEADINGS_RESOLVE_POINT,
     QUERY_HEADINGS_RESOLVED_OUTCOME,
 };
+use core::ops::{Deref, DerefMut};
 use instrumentation::{CountName, OutcomeName, PointName};
 use std::fmt::{Display, Formatter, Result as FmtResult};
 
@@ -31,6 +32,70 @@ impl AsRef<str> for Heading {
 impl Display for Heading {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.write_str(&self.0)
+    }
+}
+
+/// Ordered projection column headings returned by [`super::interface::QueryHeadingsOutboundPort::headings`].
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, Hash, PartialEq, Eq)]
+pub(crate) struct QueryHeadings(pub Vec<Heading>);
+
+impl Deref for QueryHeadings {
+    type Target = Vec<Heading>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl DerefMut for QueryHeadings {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl From<Vec<Heading>> for QueryHeadings {
+    fn from(value: Vec<Heading>) -> Self {
+        Self(value)
+    }
+}
+
+impl From<QueryHeadings> for Vec<Heading> {
+    fn from(value: QueryHeadings) -> Self {
+        value.0
+    }
+}
+
+impl FromIterator<Heading> for QueryHeadings {
+    fn from_iter<T>(iter: T) -> Self
+    where
+        T: IntoIterator<Item = Heading>,
+    {
+        Self(iter.into_iter().collect())
+    }
+}
+
+impl IntoIterator for QueryHeadings {
+    type Item = Heading;
+    type IntoIter = std::vec::IntoIter<Heading>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a QueryHeadings {
+    type Item = &'a Heading;
+    type IntoIter = core::slice::Iter<'a, Heading>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
+impl PartialEq<Vec<Heading>> for QueryHeadings {
+    fn eq(&self, other: &Vec<Heading>) -> bool {
+        self.0 == *other
     }
 }
 

@@ -58,7 +58,12 @@ where
             return Field::None;
         };
         match child {
-            Kind::Token(_) if self.placing.operator_of(family) == Some(at) => Field::Operator,
+            Kind::Token(_)
+                if self.placing.operator_of(family)
+                    == crate::domain::field_placing::types::OperatorChild::Present(at) =>
+            {
+                Field::Operator
+            }
             Kind::Token(_) | Kind::Extra(_) | Kind::Pattern(_) => Field::None,
             Kind::Node(Node::Decorator) => Field::Decorators,
             Kind::Node(Node::TSTypeAnnotation)

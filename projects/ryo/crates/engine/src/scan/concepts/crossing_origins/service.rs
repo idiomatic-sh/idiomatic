@@ -233,7 +233,7 @@ where
         column: ColumnNumber,
         key_words: &[KeyWordTest],
         limit: Position,
-    ) -> Vec<Position> {
+    ) -> super::types::NodePositions {
         let limit_raw = u32::from(limit);
         let reader = self.reader_store.read(table);
         let mut out = Vec::new();
@@ -251,7 +251,7 @@ where
                 out.push(Position::from(node_u32));
             }
         }
-        out
+        super::types::NodePositions(out)
     }
 
     fn filter_crossing_table(
@@ -441,7 +441,7 @@ where
         tree: &FileColumns,
         seeds: &[Position],
         limit: Position,
-    ) -> Vec<Position> {
+    ) -> super::types::NodePositions {
         let limit_raw = u32::from(limit);
         let mut seen: FxHashSet<Position> = FxHashSet::default();
         let mut pending: Vec<Position> = seeds
@@ -457,7 +457,7 @@ where
         }
         let mut out: Vec<Position> = seen.into_iter().collect();
         out.sort_unstable();
-        out
+        super::types::NodePositions(out)
     }
 
     type Tables<'a, W, S>

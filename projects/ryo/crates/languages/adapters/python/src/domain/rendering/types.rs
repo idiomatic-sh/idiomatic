@@ -36,3 +36,30 @@ impl From<&RenderContext> for RenderRead {
         }
     }
 }
+
+/// Outcome of rendering an expression in a requested Python syntax role.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum RenderMatch {
+    /// The expression was rendered cleanly for the requested role.
+    Rendered(RenderedText),
+    /// The tree does not prove a valid rendering in the requested role.
+    Unproven,
+}
+
+impl From<Option<RenderedText>> for RenderMatch {
+    fn from(value: Option<RenderedText>) -> Self {
+        match value {
+            Some(text) => Self::Rendered(text),
+            None => Self::Unproven,
+        }
+    }
+}
+
+impl From<RenderMatch> for Option<RenderedText> {
+    fn from(value: RenderMatch) -> Self {
+        match value {
+            RenderMatch::Rendered(text) => Some(text),
+            RenderMatch::Unproven => None,
+        }
+    }
+}

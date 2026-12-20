@@ -1,10 +1,10 @@
 //! Contract for the `literals` domain concept.
 
-use super::types::{DecodedString, StringOccurrence, Unquoted, Written};
+use super::types::{DecodedString, StringOccurrence, UnquotedLiteral, Written};
 /// Operations for decoding Go string literals.
 pub(crate) trait LiteralTextServicePort {
-    /// Decodes a Go interpreted or raw string literal; returns `None` if it is not valid UTF-8.
-    fn unquoted<'a>(&self, literal: Written<'a>) -> Option<Unquoted<'a>>;
+    /// Decodes a Go interpreted or raw string literal; returns `Invalid` if it is not valid UTF-8.
+    fn unquoted<'a>(&self, literal: Written<'a>) -> UnquotedLiteral<'a>;
 }
 
 /// Decodes a stream without retaining the unquoted values.

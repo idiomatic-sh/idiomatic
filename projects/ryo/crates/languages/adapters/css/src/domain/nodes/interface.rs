@@ -1,5 +1,5 @@
 //! CSS nodes classified during parsing and projection.
-use super::types::{Category, Node};
+use super::types::{Category, Node, StringRowCandidate};
 use ryo_language::StringLiteralRow;
 
 /// Rules of the CSS nodes vocabulary.
@@ -11,6 +11,6 @@ pub(crate) trait NodesServicePort: Send + Sync + 'static {
     /// Charge exhaustion once, even if the caller polls the stream again.
     fn emit_owned_string_rows(
         &self,
-        candidates: impl Iterator<Item = Option<StringLiteralRow>>,
+        candidates: impl Iterator<Item = StringRowCandidate>,
     ) -> impl Iterator<Item = StringLiteralRow>;
 }

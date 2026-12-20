@@ -128,7 +128,12 @@ fn check(service: &impl ConstraintsServicePort) {
     let start = Offset::from(0_u32);
     let end = Offset::from(17_u32);
     out.enter(Kind::Node(Node::File), start);
-    out.emit_token(Kind::Token(Token::Comment), start, end, None);
+    out.emit_token(
+        Kind::Token(Token::Comment),
+        start,
+        end,
+        crate::domain::modfile::types::DecodedToken::Raw,
+    );
     out.leave(Offset::from(18_u32));
     let invalid = reading::walked(TreeRead::finished(builder).as_ref(), bytes);
     let at = reading::position(&invalid, Kind::Token(Token::Comment), 0);

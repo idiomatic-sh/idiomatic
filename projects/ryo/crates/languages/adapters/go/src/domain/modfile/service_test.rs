@@ -77,13 +77,13 @@ impl Output for Capture {
         kind: Kind,
         start: Offset,
         end: Offset,
-        decoded: Option<NameText<'_>>,
+        decoded: super::types::DecodedToken<'_>,
     ) {
         self.0.push(Event::Token(
             kind,
             start,
             end,
-            decoded.map(|name| <&str>::from(name).to_owned()),
+            Option::<NameText<'_>>::from(decoded).map(|name| <&str>::from(name).to_owned()),
         ));
     }
     fn leave(&mut self, end: Offset) {
@@ -123,13 +123,19 @@ fn succeeds() {
     let out = &mut *builder;
     let word = Kind::Extra(Extra::ModWord);
     out.enter(Kind::Extra(Extra::ModFile), Offset::from(0_u32));
-    Output::emit_token(out, word, Offset::from(0_u32), Offset::from(6_u32), None);
+    Output::emit_token(
+        out,
+        word,
+        Offset::from(0_u32),
+        Offset::from(6_u32),
+        super::types::DecodedToken::Raw,
+    );
     Output::emit_token(
         out,
         word,
         Offset::from(6_u32),
         Offset::from(12_u32),
-        Some(NameText::from("path")),
+        super::types::DecodedToken::Decoded(NameText::from("path")),
     );
     out.leave(Offset::from(12_u32));
     let built = TreeRead::finished(builder);

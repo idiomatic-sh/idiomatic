@@ -1,7 +1,6 @@
 //! What the `embedded` port asks of the outside: the blocks of typescript a file of another format carries.
 
-use super::types::Markup;
-use crate::domain::syntax::types::Stretch;
+use super::types::{Markup, ScriptStretches};
 use ryo_language::author::types::SourcePath;
 use ryo_language::connection::types::Recognition;
 
@@ -12,5 +11,5 @@ pub(crate) trait EmbeddedOutboundPort: Send + Sync {
 
     /// Replace `out` with non-overlapping script byte ranges of `text` in file order.
     /// Reuse existing storage when the ranges fit the available capacity.
-    fn blocks(&self, text: Markup<'_>, out: &mut Vec<Stretch>);
+    fn blocks(&self, text: Markup<'_>, out: &mut ScriptStretches);
 }

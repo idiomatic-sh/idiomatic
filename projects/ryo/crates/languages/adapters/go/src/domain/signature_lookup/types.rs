@@ -46,6 +46,60 @@ pub(crate) struct Callable {
     pub callable: Position,
 }
 
+/// Classification of a `FieldList` node, or absent when its parent does not list fields.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FieldListing {
+    /// Field list plays this role in its parent.
+    Present(Listing),
+    /// Field list has no recognized parent role.
+    Absent,
+}
+
+impl From<Option<Listing>> for FieldListing {
+    fn from(value: Option<Listing>) -> Self {
+        match value {
+            Some(listing) => Self::Present(listing),
+            None => Self::Absent,
+        }
+    }
+}
+
+impl From<FieldListing> for Option<Listing> {
+    fn from(value: FieldListing) -> Self {
+        match value {
+            FieldListing::Present(listing) => Some(listing),
+            FieldListing::Absent => None,
+        }
+    }
+}
+
+/// Callable node owning a receiver, parameter, or result `FieldList`, or absent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OwningCallable {
+    /// Owning callable node.
+    Present(Callable),
+    /// The field list does not belong to a callable.
+    Absent,
+}
+
+impl From<Option<Callable>> for OwningCallable {
+    fn from(value: Option<Callable>) -> Self {
+        match value {
+            Some(callable) => Self::Present(callable),
+            None => Self::Absent,
+        }
+    }
+}
+
+impl From<OwningCallable> for Option<Callable> {
+    fn from(value: OwningCallable) -> Self {
+        match value {
+            OwningCallable::Present(callable) => Some(callable),
+            OwningCallable::Absent => None,
+        }
+    }
+}
+
 /// What a parameter is in Go's own words, the `refinement` of its row: `variadic`, `result`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct SignatureRefinement(pub &'static str);

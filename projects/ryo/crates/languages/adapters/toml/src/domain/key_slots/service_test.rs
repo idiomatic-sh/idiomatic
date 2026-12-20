@@ -1,6 +1,8 @@
 //! Unit cases for `KeySlotsService`.
 use super::interface::KeySlotsServicePort;
-use super::types::{Child, ChildKey, KeyDigestKind, KeyId, KeyProbe, KeySlot, KeyText, NamedKey};
+use super::types::{
+    Child, ChildKey, ChildKeyMap, KeyDigestKind, KeyId, KeyProbe, KeySlot, KeyText, NamedKey,
+};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::fixtures::contract::QuietKit;
@@ -53,7 +55,7 @@ fn subject(scenario: Input) -> Value {
     let slots = super::factory::new(QuietKit);
     match scenario {
         Scenario::ClearsSlots => {
-            let mut map = HashMap::new();
+            let mut map = ChildKeyMap::default();
             for index in 1_u32..=3 {
                 let part = Position::from(index);
                 let key = ChildKey {
@@ -75,7 +77,7 @@ fn subject(scenario: Input) -> Value {
             first == second && first != other
         }
         Scenario::PreservesFirstPosition => {
-            let mut map: HashMap<ChildKey, NamedKey> = HashMap::new();
+            let mut map = ChildKeyMap::default();
             let key = ChildKey {
                 owner: Position::from(0_u32),
                 key: slots.hashed(KeyDigestKind::Standard, KeyText("a")),
@@ -115,26 +117,26 @@ fn check(service: &impl KeySlotsServicePort) {
         key: id,
         probe: KeyProbe(0),
     };
-    let mut map = HashMap::from([(
+    let mut map = ChildKeyMap(HashMap::from([(
         key,
         NamedKey {
             at: first,
             child: Child::Table(first),
         },
-    )]);
-    let expected = HashMap::from([(
+    )]));
+    let expected = ChildKeyMap(HashMap::from([(
         key,
         NamedKey {
             at: first,
             child: Child::Value,
         },
-    )]);
+    )]));
     let slot = KeySlot { key, child: None };
     let replacement = Position::from(8_u32);
     assert_ne!(map, expected);
     service.put(&mut map, slot, replacement, Child::Value);
     assert_eq!(map, expected);
-    let empty = HashMap::new();
+    let empty = ChildKeyMap::default();
     assert_ne!(map, empty);
     service.clear(&mut map);
     assert_eq!(map, empty);

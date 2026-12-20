@@ -3,7 +3,7 @@
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::paths::interface::PathsServicePort as _;
-use crate::domain::paths::types::{Height, Placement, RepoPath};
+use crate::domain::paths::types::{Height, Placement, RepoPath, SectionPresence};
 use crate::domain::rust_targets::types::WrittenPath;
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::repository::errors::RepositoryError;
@@ -63,14 +63,20 @@ fn subject(scenario: Input) -> Value {
     );
     match scenario {
         Scenario::Binary => Answer::Text(
-            crate::domain::paths::factory::new(QuietKit)
+            match crate::domain::paths::factory::new(QuietKit)
                 .present(adapter.text(&RepoPath("binary".into())))
-                .map(|text| &*Box::leak(text.0)),
+            {
+                SectionPresence::Present(text) => Some(&*Box::leak(text.0)),
+                SectionPresence::Absent => None,
+            },
         ),
         Scenario::Missing => Answer::Text(
-            crate::domain::paths::factory::new(QuietKit)
+            match crate::domain::paths::factory::new(QuietKit)
                 .present(adapter.text(&RepoPath("missing".into())))
-                .map(|text| &*Box::leak(text.0)),
+            {
+                SectionPresence::Present(text) => Some(&*Box::leak(text.0)),
+                SectionPresence::Absent => None,
+            },
         ),
         Scenario::NoDirectory => {
             let listed: Vec<&'static str> = adapter
@@ -165,8 +171,10 @@ fn factory_uses_the_callers_recorder(point: &PointProbe) -> Box<str> {
     let answer = point
         .verify_once(|| adapter.text(&RepoPath("marker".into())))
         .expect("one measured text");
-    crate::domain::paths::factory::new(QuietKit)
-        .present(answer)
-        .expect("marker in selected root")
-        .0
+    let SectionPresence::Present(text) =
+        crate::domain::paths::factory::new(QuietKit).present(answer)
+    else {
+        panic!("marker in selected root");
+    };
+    text.0
 }

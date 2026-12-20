@@ -1,12 +1,11 @@
 //! Ordered language registrations.
+use super::types::SkippedDirectories;
 use crate::author::types::SourcePath;
-use crate::connection::concepts::vocabulary::types::SkippedDirectory;
 use crate::connection::concepts::walk_engine::interface::WalkEngineServicePort;
 use crate::connection::types::LanguageConnection;
 use crate::connection::types::Recognition;
 use crate::project::concepts::linked::interface::LinkedServicePort;
-use ryo_relations::description::types::{KindVocabularies, LanguageName};
-use std::collections::BTreeMap;
+use ryo_relations::description::types::KindVocabularies;
 
 /// Query the registrations chosen by the owner.
 pub trait LanguagesServicePort: Send + Sync {
@@ -19,7 +18,7 @@ pub trait LanguagesServicePort: Send + Sync {
     /// Test a path against the registered languages.
     fn reads(&self, path: SourcePath<'_>) -> Recognition;
     /// Collect owners for each skipped directory.
-    fn skipped(&self) -> BTreeMap<SkippedDirectory, Vec<&LanguageName>>;
+    fn skipped(&self) -> SkippedDirectories<'_>;
     /// Export indexed vocabulary slots in registration order.
     fn collect(&self) -> KindVocabularies;
 }

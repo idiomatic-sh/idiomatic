@@ -310,7 +310,7 @@ fn locate_answer_rows_resolves_span_and_node_columns() {
                 emit_desc: &emit_desc,
                 rows: RowKeeping::EveryRow,
             },
-            Vec::new(),
+            crate::completeness::types::RulePartials::default(),
         )
         .expect("local emit ok");
     let RuleAnswer::Rows { rows, .. } = answer else {
@@ -648,7 +648,7 @@ fn missing_claimed_provider_discovers_partial_during_antijoin_and_discards_compl
             let mut locator = tree_svc.locate();
             let mut locate =
                 |span, source: FileBytes<'_>| locate_test_span(&mut locator, source.into(), span);
-            let mut partials = Vec::new();
+            let mut partials = crate::completeness::types::RulePartials::default();
             assert_eq!(Count::from(&worker.fact_cache), Count::from(0_usize));
             let rows = match node_eval(&eval, &ctx, worker, &mut lent, &mut locate)
                 .evaluate_cut_step(node, &mut partials)
@@ -711,11 +711,11 @@ fn replacing_the_policy_changes_withholding_but_preserves_partial_base_discovery
                 test_file_inputs(Off),
                 Off,
             );
-            let mut partials = vec![PartialRead {
+            let mut partials = crate::completeness::types::RulePartials(vec![PartialRead {
                 relation: PartialRelation::Named(RelationName::from("right_rel".to_owned())),
                 cause: PartialCause::from("right partial".to_owned()),
                 lacking: Missing::Any,
-            }];
+            }]);
             let plan = BoundPlanView::from(&ctx.group.bound).0;
             let reads = eval.build_incomplete_reads_for_test(
                 plan,
@@ -775,7 +775,7 @@ fn b6_antijoin_over_partial_right_read_withholds_uncertain_findings() {
             let mut lent: LentFileLoan<'_, RefusingFile> = LentFileLoan::Absent;
 
             // 1) Complete right input: Antijoin produces 1 row.
-            let mut no_partials = Vec::new();
+            let mut no_partials = crate::completeness::types::RulePartials::default();
             let mut locator = tree_svc.locate();
             let mut locate =
                 |span, source: FileBytes<'_>| locate_test_span(&mut locator, source.into(), span);
@@ -790,11 +790,11 @@ fn b6_antijoin_over_partial_right_read_withholds_uncertain_findings() {
             assert_eq!(no_partials, []);
 
             // 2) Partial right input: restrict_uncertain runs in restricted frame and withholds the row!
-            let mut with_partial = vec![PartialRead {
+            let mut with_partial = crate::completeness::types::RulePartials(vec![PartialRead {
                 relation: PartialRelation::Named(right_name),
                 cause: PartialCause::from("right partial".to_owned()),
                 lacking: Missing::Any,
-            }];
+            }]);
             let restricted_rows =
                 match node_eval(&eval_svc, &eval_ctx, worker_group, &mut lent, &mut locate)
                     .evaluate_cut_step(anti_node, &mut with_partial)
@@ -835,7 +835,10 @@ fn b6_antijoin_over_partial_right_read_withholds_uncertain_findings() {
             };
             worker_group.buffers.ended();
             let err = node_eval(&eval_svc, &err_ctx, worker_group, &mut lent, &mut locate)
-                .evaluate_cut_step(anti_node, &mut Vec::new())
+                .evaluate_cut_step(
+                    anti_node,
+                    &mut crate::completeness::types::RulePartials::default(),
+                )
                 .map(|_| ())
                 .expect_err("expected typed provider refusal");
             assert_eq!(err, expected);
@@ -876,7 +879,7 @@ fn no_emit_table_records_its_outcome_without_starting_another_clock() {
                         emit_desc: &emit_desc,
                         rows: RowKeeping::EveryRow,
                     },
-                    Vec::new(),
+                    crate::completeness::types::RulePartials::default(),
                 )
                 .expect("empty antijoin emit returns empty answer");
             assert!(matches!(answer, RuleAnswer::Empty { .. }));

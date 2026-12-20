@@ -1,11 +1,11 @@
 //! Normalize existing parser-owned payloads; never parse Python source spelling again.
 use super::interface::NumericLiteralsServicePort;
-use super::types::NumberFacts;
+use super::types::{NumberFacts, ParsedNumber};
 use crate::domain::model::types::TextBuffer;
 use crate::domain::model_names::interface::NameBatchServicePort;
 use crate::domain::model_names::types::FixedWords;
 use crate::domain::node::interface::NodeServicePort;
-use crate::domain::node::types::{Numbered, SyntaxFile};
+use crate::domain::node::types::{FoundNode, Numbered, SyntaxFile};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::{FLOAT_SCALAR, INTEGER_SCALAR};
 use crate::domain::syntax::types::Kind;
@@ -124,20 +124,19 @@ impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort, D: Decoded>
 impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort, D: Decoded>
     NumericLiteralsServicePort for NumericLiteralsService<I, G, Voc, D>
 {
-    fn number(
-        &self,
-        file: &SyntaxFile<'_>,
-        id: Position,
-        value: &mut TextBuffer,
-    ) -> Option<NumberFacts> {
-        let AnyNodeRef::ExprNumberLiteral(literal) = self.nodes.semantic_node(file, id)? else {
-            return None;
+    fn number(&self, file: &SyntaxFile<'_>, id: Position, value: &mut TextBuffer) -> ParsedNumber {
+        let FoundNode::Present(AnyNodeRef::ExprNumberLiteral(literal)) =
+            self.nodes.semantic_node(file, id)
+        else {
+            return ParsedNumber::NotScalarNumber;
         };
         value.0.clear();
         match &literal.value {
             Number::Int(integer) => {
-                Self::integer_text(integer, value)?;
-                Some(NumberFacts {
+                if Self::integer_text(integer, value).is_none() {
+                    return ParsedNumber::NotScalarNumber;
+                }
+                ParsedNumber::Number(NumberFacts {
                     kind: NameText::from(INTEGER_SCALAR),
                     exact: Flag::Raised,
                 })
@@ -148,12 +147,12 @@ impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort, D: Decoded>
                 value
                     .0
                     .push_str(<&str>::from(self.decoded.binary64_text(bits, &mut buffer)));
-                Some(NumberFacts {
+                ParsedNumber::Number(NumberFacts {
                     kind: NameText::from(FLOAT_SCALAR),
                     exact: self.exact(self.nodes.written(file, id), bits),
                 })
             }
-            Number::Complex { .. } => None,
+            Number::Complex { .. } => ParsedNumber::NotScalarNumber,
         }
     }
 
@@ -174,7 +173,9 @@ impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort, D: Decoded>
             .nodes
             .semantic_nodes_of_kind(syntax, Kind::Node(Node::Constant))
             .filter_map(move |Numbered { id, .. }| {
-                let found = self.number(syntax, id, value)?;
+                let ParsedNumber::Number(found) = self.number(syntax, id, value) else {
+                    return None;
+                };
                 Some(NumericLiteralRow {
                     id: self.nodes.node_cell(syntax, id),
                     kind: self.spelling.fixed_word(words, memo, found.kind),

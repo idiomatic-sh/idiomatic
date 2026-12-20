@@ -1,5 +1,5 @@
 //! Contract for binding definitions, resolution lookups, and execution phases in TypeScript trees.
-use super::types::Definition;
+use super::types::{Definition, ReferenceContext, ResolvedDeclaration};
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::model::types::{BindingIndex, BoundName};
 use crate::domain::syntax_reading::types::WordSink;
@@ -36,7 +36,7 @@ pub(crate) trait BindingsServicePort: Clone + Send + Sync + 'static {
         tree: &TypeScriptFile<'_>,
         index: &BindingIndex,
         at: Position,
-    ) -> Option<Position>;
+    ) -> ResolvedDeclaration;
 
     /// Context word symbol (`value`, `type`, `write`, `read-write`) for reference `at`.
     fn context(
@@ -44,7 +44,7 @@ pub(crate) trait BindingsServicePort: Clone + Send + Sync + 'static {
         tree: &TypeScriptFile<'_>,
         symbols: &mut WordSink<'_>,
         at: Position,
-    ) -> Option<Symbol>;
+    ) -> ReferenceContext;
 
     /// Binding state symbol (`unique-declaration`, `alternative-declarations`, `builtin`, `unbound`).
     fn state(

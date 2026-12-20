@@ -1,9 +1,94 @@
 //! Plain data types for file overlays and shard routing.
+use crate::domain::admit::types::HostRelation;
 use core::fmt::{Display, Formatter, Result as FmtResult};
+use core::ops::{Deref, DerefMut};
 use instrumentation::PointName;
 use ryo_engine::scan::types::ExecutablePermission;
 use ryo_language::author::types::FilePath;
+use ryo_relations::cells::types::FileId;
 use std::collections::BTreeMap;
+
+/// Deterministic weighted shards returned by [`super::interface::RouteServicePort::pack_shards`].
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct PackedShards(pub Vec<Shard>);
+
+impl Deref for PackedShards {
+    type Target = Vec<Shard>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl DerefMut for PackedShards {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl From<Vec<Shard>> for PackedShards {
+    fn from(value: Vec<Shard>) -> Self {
+        Self(value)
+    }
+}
+
+impl From<PackedShards> for Vec<Shard> {
+    fn from(value: PackedShards) -> Self {
+        value.0
+    }
+}
+
+/// Caller-supplied host relations passed to [`super::interface::RouteServicePort::build_request_hosts`].
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct HostRelations(pub Vec<HostRelation>);
+
+impl Deref for HostRelations {
+    type Target = Vec<HostRelation>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl From<Vec<HostRelation>> for HostRelations {
+    fn from(value: Vec<HostRelation>) -> Self {
+        Self(value)
+    }
+}
+
+impl From<HostRelations> for Vec<HostRelation> {
+    fn from(value: HostRelations) -> Self {
+        value.0
+    }
+}
+
+/// Mapping from canonical repository file paths to assigned [`FileId`]s passed to
+/// [`super::interface::RouteServicePort::build_request_hosts`].
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct FilePathIndex(pub BTreeMap<FilePath, FileId>);
+
+impl Deref for FilePathIndex {
+    type Target = BTreeMap<FilePath, FileId>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl From<BTreeMap<FilePath, FileId>> for FilePathIndex {
+    fn from(value: BTreeMap<FilePath, FileId>) -> Self {
+        Self(value)
+    }
+}
+
+impl From<FilePathIndex> for BTreeMap<FilePath, FileId> {
+    fn from(value: FilePathIndex) -> Self {
+        value.0
+    }
+}
 
 /// Owned UTF-8 source text supplied in memory for a case or overlay file.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]

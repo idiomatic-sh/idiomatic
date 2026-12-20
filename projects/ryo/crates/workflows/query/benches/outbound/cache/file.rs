@@ -101,14 +101,16 @@ impl ReplayCase<RecordingKit> for FileReplay {
             })
             .collect();
         let cold_reports: Vec<QueryReport> = cold_uc
-            .query_batch(requests.clone())
+            .query_batch(
+                ryo_query::inbound::use_cases::query::types::BatchQueryRequests(requests.clone()),
+            )
             .into_iter()
             .collect::<Result<Vec<_>, _>>()
             .map_err(|err| ReplayError::new(err.to_string()))?;
         let (warm_uc, warm_scans) =
             fixtures::build_replay_use_case(ReplayProgramsLoad::new(), config, None, Off);
         let warm_reports: Vec<QueryReport> = warm_uc
-            .query_batch(requests)
+            .query_batch(ryo_query::inbound::use_cases::query::types::BatchQueryRequests(requests))
             .into_iter()
             .collect::<Result<Vec<_>, _>>()
             .map_err(|err| ReplayError::new(err.to_string()))?;
@@ -120,7 +122,11 @@ impl ReplayCase<RecordingKit> for FileReplay {
             .cache_read()
             .map_err(|err| ReplayError::new(err.to_string()))?;
         let keep_outcome = warm_uc
-            .cache_keep(snapshot.scopes.clone())
+            .cache_keep(
+                ryo_query::inbound::use_cases::query::types::QueryKeptScopes(
+                    snapshot.scopes.clone(),
+                ),
+            )
             .map_err(|err| ReplayError::new(err.to_string()))?;
         let answers_equal = cold_reports.len() == warm_reports.len()
             && cold_reports.iter().zip(&warm_reports).all(|(cold, warm)| {

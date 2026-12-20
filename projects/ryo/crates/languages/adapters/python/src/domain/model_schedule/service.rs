@@ -188,7 +188,9 @@ impl<I: Instruments, L: ModelLexicalServicePort, D: ModelDefinitionsServicePort>
         at: Position,
         phase: Position,
     ) {
-        let Some(node) = self.lexical.node_at(source.tree, at) else {
+        let crate::domain::node::types::FoundNode::Present(node) =
+            self.lexical.node_at(source.tree, at)
+        else {
             return;
         };
         push(model, at, phase, BindingAction::BeginAlternatives);
@@ -232,7 +234,9 @@ impl<I: Instruments, L: ModelLexicalServicePort, D: ModelDefinitionsServicePort>
         at: Position,
         phase: Position,
     ) {
-        let Some(node) = self.lexical.node_at(source.tree, at) else {
+        let crate::domain::node::types::FoundNode::Present(node) =
+            self.lexical.node_at(source.tree, at)
+        else {
             return;
         };
         let body = if let AnyNodeRef::StmtFunctionDef(function) = node {
@@ -320,10 +324,10 @@ impl<I: Instruments, L: ModelLexicalServicePort, D: ModelDefinitionsServicePort>
             if let Some(caught) = &handler.type_ {
                 self.walk_expression(model, source, caught, phase);
             }
-            let named = self
-                .definitions
-                .definition_of(source.definitions, at)
-                .is_some();
+            let named = matches!(
+                self.definitions.definition_of(source.definitions, at),
+                crate::domain::model_definitions::types::FoundDefinition::Defined(_)
+            );
             if named {
                 push(model, at, phase, BindingAction::Bind);
             }
@@ -468,7 +472,9 @@ impl<I: Instruments, L: ModelLexicalServicePort, D: ModelDefinitionsServicePort>
         at: Position,
         phase: Position,
     ) {
-        let Some(node) = self.lexical.node_at(source.tree, at) else {
+        let crate::domain::node::types::FoundNode::Present(node) =
+            self.lexical.node_at(source.tree, at)
+        else {
             return;
         };
         self.record(model, at, phase);
@@ -489,11 +495,10 @@ impl<I: Instruments, L: ModelLexicalServicePort, D: ModelDefinitionsServicePort>
             return;
         }
         self.walk_children(model, source, at, phase);
-        if self
-            .definitions
-            .definition_of(source.definitions, at)
-            .is_some()
-        {
+        if matches!(
+            self.definitions.definition_of(source.definitions, at),
+            crate::domain::model_definitions::types::FoundDefinition::Defined(_)
+        ) {
             push(model, at, phase, BindingAction::Bind);
         }
     }
@@ -512,7 +517,9 @@ impl<I: Instruments, L: ModelLexicalServicePort, D: ModelDefinitionsServicePort>
             BindingPhaseKind::Type => return self.walk(model, source, task.root, task.root),
             BindingPhaseKind::Callable => {}
         }
-        let Some(node) = self.lexical.node_at(source.tree, task.root) else {
+        let crate::domain::node::types::FoundNode::Present(node) =
+            self.lexical.node_at(source.tree, task.root)
+        else {
             return;
         };
         if let AnyNodeRef::StmtFunctionDef(function) = node {

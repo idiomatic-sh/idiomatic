@@ -1,5 +1,5 @@
 //! Contract for the `imports` domain concept.
-use super::types::Import;
+use super::types::LeafImport;
 use crate::domain::file_view::types::FileParts;
 use ryo_language::Dictionary;
 use ryo_language::Position;
@@ -24,5 +24,5 @@ pub(crate) trait ImportsServicePort {
     ) -> impl Iterator<Item = Position> + 'a;
 
     /// What the leaf at `leaf` brings in: the name it binds and the path it imports; nothing for a leaf that names nothing.
-    fn import_of(&self, tree: &Tree<'_>, symbols: &mut Symbols, leaf: Position) -> Option<Import>;
+    fn import_of(&self, tree: &Tree<'_>, symbols: &mut Symbols, leaf: Position) -> LeafImport;
 }

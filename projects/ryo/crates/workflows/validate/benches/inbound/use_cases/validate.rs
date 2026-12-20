@@ -35,7 +35,7 @@ use ryo_language::connection::types::{
 use ryo_language::project::concepts::linked::interface::LinkedServicePort;
 use ryo_operators::run::types::TextCarriage;
 use ryo_plan::lower::interface::LowerServicePort;
-use ryo_relations::catalog::types::{Expansions, NameRef, OptionalCapability, Relation};
+use ryo_relations::catalog::types::{Expansions, NameRef, Relation};
 use ryo_relations::cells::types::FileId;
 use ryo_relations::description::types::{
     KindVocabularies, KindVocabulary, KindWord, LanguageName, RelationName,
@@ -138,8 +138,10 @@ pub(crate) struct CorpusWalk {
 
 impl WalkEngineServicePort for CorpusWalk {
     type Reader<'a> = CorpusReader;
-    fn capabilities(&self) -> Vec<OptionalCapability> {
-        Vec::new()
+    fn capabilities(
+        &self,
+    ) -> ryo_language::connection::concepts::walk_engine::types::OptionalCapabilities {
+        ryo_language::connection::concepts::walk_engine::types::OptionalCapabilities::default()
     }
 
     fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> {

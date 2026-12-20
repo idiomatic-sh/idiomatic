@@ -3,10 +3,10 @@
 use super::constants::{GO, ROOT, SEPARATOR, TEST, UNREAD_CAUSE, UNRESOLVED_CAUSE};
 use super::interface::LinksServicePort;
 use super::types::{
-    Doubt, GoFileIndex, ImportOutcome, Layout, Linked, Owner, PackageImportLink, Rest, Root,
-    UnlinkedFile,
+    Doubt, FileNote, GoFileIndex, ImportOutcome, Layout, Linked, Owner, PackageImportLink, Rest,
+    Root, UnlinkedFile,
 };
-use crate::domain::fact_notes::types::{ImportPath, Note};
+use crate::domain::fact_notes::types::ImportPath;
 use crate::domain::modules::constants::MODULE_FILE;
 use crate::domain::modules::interface::ModulesServicePort;
 use crate::domain::modules::types::{Cause, Directory, GoModules, Located, Manifest};
@@ -162,7 +162,7 @@ impl<I: Instruments, M: ModulesServicePort> LinksServicePort for LinksService<I,
             })
     }
 
-    fn linked(&self, files: &[FilePath], notes: &[Option<Note>], modules: GoModules) -> Linked {
+    fn linked(&self, files: &[FilePath], notes: &[FileNote], modules: GoModules) -> Linked {
         let start = self.instruments.enter(PointName::from(concat!(
             module_path!(),
             stringify!(::),
@@ -172,7 +172,7 @@ impl<I: Instruments, M: ModulesServicePort> LinksServicePort for LinksService<I,
         {
             let layout = self.layout_of(files, &modules);
             for (place, (file, note)) in files.iter().zip(notes).enumerate() {
-                let Some(note) = note else {
+                let FileNote::Present(note) = note else {
                     continue;
                 };
                 let source = self.file_id(GoFileIndex(place));

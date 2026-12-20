@@ -79,7 +79,11 @@ impl<I: Instruments> EmbeddedOutboundPort for EmbeddedVueAdapter<I> {
         result
     }
 
-    fn blocks(&self, text: Markup<'_>, out: &mut Vec<Stretch>) {
+    fn blocks(
+        &self,
+        text: Markup<'_>,
+        out: &mut crate::outbound::embedded::types::ScriptStretches,
+    ) {
         let mark = self.instruments.enter(PointName::from(concat!(
             module_path!(),
             stringify!(::),

@@ -11,7 +11,6 @@ use super::concepts::last_reader::types::{
 use super::concepts::population::interface::PopulationLayoutServicePort;
 use super::concepts::population::types::{
     PopulationBuild, PopulationCatalog, PopulationParts, PopulationStaging, ProjectSourceParts,
-    RuleProjectRelations,
 };
 use super::concepts::{
     carry, evaluate, framing, joined, last_reader, packing, population, project_collect,
@@ -341,14 +340,14 @@ impl<T: PopulationServicePort> PopulationServicePort for RecordingBuilder<T> {
         &self,
         programs: &Programs,
         selected: &[RuleOrdinal],
-    ) -> Vec<RuleProjectRelations> {
+    ) -> population::types::SelectedProjectRelations {
         self.inner.selected_project_relations(programs, selected)
     }
 
     fn finish_population(
         &self,
         inputs: &ProjectInputs<'_>,
-        reach: FxHashMap<RuleOrdinal, ProjectReach>,
+        reach: population::types::RuleReachMap,
         build: PopulationStaging<Self::Packed>,
         catalog: PopulationCatalog,
     ) -> Self::Population {

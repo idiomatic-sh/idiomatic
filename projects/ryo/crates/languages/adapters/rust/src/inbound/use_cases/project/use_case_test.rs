@@ -6,7 +6,7 @@ use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Matched, Word};
 use crate::domain::link_state::interface::LinkStateServicePort as LinkState;
 use crate::domain::packages::types::{Located, Packages};
-use crate::domain::paths::types::RepoPath;
+use crate::domain::paths::types::RepoPathSet;
 use crate::fixtures::contract::{Collect, Reading};
 use crate::fixtures::project::{
     A_ALONE, A_DEPENDS_ON_B, A_DEPENDS_ON_PATCHED_B, REFUSED, TWO_MEMBERS, Wrote,
@@ -30,7 +30,6 @@ use ryo_language::connection::concepts::manifest::types::ManifestFile;
 use ryo_language::connection::concepts::manifest::types::ProjectRequest;
 use ryo_language::connection::errors::ProjectError;
 use ryo_language::project::concepts::provider::interface::ProviderServicePort as _;
-use std::collections::BTreeSet;
 
 /// What a row gives the contract: what its port would report, and the manifests of the repository.
 #[derive(Clone, Copy)]
@@ -620,7 +619,7 @@ fn verify_project_demands(input: &PreparedCase) -> Result<(), Failure> {
 /// Start manifest numbers outside the small fixture's inventory so the selected worker is observable.
 struct OffsetListing;
 impl LinkState for OffsetListing {
-    fn located_of(&self, _: &[FilePath], names: BTreeSet<RepoPath>, packages: Packages) -> Located {
+    fn located_of(&self, _: &[FilePath], names: RepoPathSet, packages: Packages) -> Located {
         let listed = names
             .into_iter()
             .zip((9_000_u32..).map(FileId::from))

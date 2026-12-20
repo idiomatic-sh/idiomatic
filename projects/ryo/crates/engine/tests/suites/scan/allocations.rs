@@ -41,7 +41,7 @@ use ryo_language::connection::concepts::facts::interface::{
 };
 use ryo_language::connection::errors::WalkError;
 use ryo_language::connection::types::{
-    FactAnswer, FileCompleteness, FileRows, FillCompleteness, FillExtent, NamedRequest,
+    FactAnswer, FileCompleteness, FillCompleteness, FillExtent, NamedRequest,
 };
 use ryo_language::{RenderOutcome, RenderRequest};
 use ryo_operators::compare::types::Comparator;
@@ -306,8 +306,11 @@ impl LanguageCatalogFill for UnusedFill {
     }
 }
 impl NamedFillServicePort for UnusedFill {
-    fn named(self, _: NamedRequest<'_, '_>) -> Vec<Result<FileRows, WalkError>> {
-        Vec::new()
+    fn named(
+        self,
+        _: NamedRequest<'_, '_>,
+    ) -> ryo_language::connection::concepts::facts::types::NamedFillOutcomes {
+        ryo_language::connection::concepts::facts::types::NamedFillOutcomes::default()
     }
 }
 impl FileFactsServicePort for UnusedFacts {

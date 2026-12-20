@@ -18,8 +18,8 @@ use ryo_query::inbound::use_cases::query::errors::QueryError;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
 use ryo_query::inbound::use_cases::query::types::{
     BatchQueryRequest, FailedPort, ProjectRepository, QueryBatchReport, QueryBuildIdentity,
-    QueryCacheKeepOutcome, QueryCacheSnapshot, QueryCorpus, QueryDiagnostic, QueryKeptScope,
-    QueryNumber, QueryReport, QueryRoundTally, RunReport, RunRequest, SessionReportOutput,
+    QueryCacheKeepOutcome, QueryCacheSnapshot, QueryCorpus, QueryDiagnostic, QueryNumber,
+    QueryReport, QueryRoundTally, RunReport, RunRequest, SessionReportOutput,
 };
 use ryo_relations::description::types::{LanguageName, RelationName};
 use ryo_ryoql::check::types::NamedRelationSchema;
@@ -319,7 +319,9 @@ where
         batch: Vec<BatchQueryRequest>,
     ) -> QueryBatchReport<QueryError> {
         match lane {
-            DispatchLane::Given => self.given.query_batch_with_tally(batch),
+            DispatchLane::Given => self.given.query_batch_with_tally(
+                ryo_query::inbound::use_cases::query::types::BatchQueryRequests(batch),
+            ),
             DispatchLane::EmptyDiskRoot => {
                 let count = batch.len();
                 let count_num = QueryNumber(i64::try_from(count).unwrap_or(i64::MAX));
@@ -344,10 +346,14 @@ where
                     },
                 }
             }
-            DispatchLane::DefaultDisk => self.default_disk.query_batch_with_tally(batch),
+            DispatchLane::DefaultDisk => self.default_disk.query_batch_with_tally(
+                ryo_query::inbound::use_cases::query::types::BatchQueryRequests(batch),
+            ),
             DispatchLane::SkippedDisk(skip_path) => {
                 let entry = self.workflow_for_skip(skip_path);
-                entry.query_batch_with_tally(batch)
+                entry.query_batch_with_tally(
+                    ryo_query::inbound::use_cases::query::types::BatchQueryRequests(batch),
+                )
             }
         }
     }
@@ -409,28 +415,33 @@ where
     R: ReportEntryServicePort,
 {
     fn query(&self, request: BatchQueryRequest) -> Result<QueryReport, QueryError> {
-        self.query_batch_with_tally(vec![request])
-            .results
-            .into_iter()
-            .next()
-            .unwrap_or_else(|| {
-                Err(QueryError::Execution {
-                    reason: String::from(MISSING_ANSWER_MESSAGE),
-                })
+        self.query_batch_with_tally(
+            ryo_query::inbound::use_cases::query::types::BatchQueryRequests(vec![request]),
+        )
+        .results
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| {
+            Err(QueryError::Execution {
+                reason: String::from(MISSING_ANSWER_MESSAGE),
             })
+        })
     }
 
     fn query_batch(
         &self,
-        requests: Vec<BatchQueryRequest>,
-    ) -> Vec<Result<QueryReport, QueryError>> {
-        self.query_batch_with_tally(requests).results
+        requests: ryo_query::inbound::use_cases::query::types::BatchQueryRequests,
+    ) -> ryo_query::inbound::use_cases::query::types::BatchQueryOutcomes {
+        ryo_query::inbound::use_cases::query::types::BatchQueryOutcomes(
+            self.query_batch_with_tally(requests).results,
+        )
     }
 
     fn query_batch_with_tally(
         &self,
-        mut requests: Vec<BatchQueryRequest>,
+        requests: ryo_query::inbound::use_cases::query::types::BatchQueryRequests,
     ) -> QueryBatchReport<QueryError> {
+        let mut requests = requests.0;
         if requests.is_empty() {
             return QueryBatchReport {
                 results: Vec::new(),
@@ -532,7 +543,10 @@ where
         self.default_disk.cache_read()
     }
 
-    fn cache_keep(&self, scopes: Vec<QueryKeptScope>) -> Result<QueryCacheKeepOutcome, QueryError> {
+    fn cache_keep(
+        &self,
+        scopes: ryo_query::inbound::use_cases::query::types::QueryKeptScopes,
+    ) -> Result<QueryCacheKeepOutcome, QueryError> {
         self.default_disk.cache_keep(scopes)
     }
 

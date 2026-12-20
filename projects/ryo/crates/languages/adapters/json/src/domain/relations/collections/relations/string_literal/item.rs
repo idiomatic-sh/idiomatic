@@ -2,7 +2,7 @@
 //! in its place. The name of a member is a key, not a string literal: `entry` reads it.
 
 use crate::domain::file_view::interface::FileViewServicePort;
-use crate::domain::file_view::types::{ElementText, JsonFile};
+use crate::domain::file_view::types::{DecodedToken, ElementText, JsonFile};
 use crate::domain::syntax::constants::UNDECODED;
 use crate::domain::syntax::types::{Keyness, Kind};
 use crate::domain::tokens::types::Token;
@@ -45,7 +45,7 @@ ryo_language::fills! {
                 continue;
             }
             match owner.view.decoded(&syntax, id) {
-                Some(value) => rows.write(Row {
+                DecodedToken::Recorded(value) => rows.write(Row {
                     occurrence: owner.view.node_cell(&syntax, id),
                     owner: owner.view.node_cell(&syntax, owner.view.parent(&syntax, id)),
                     value: owner.view.word(words, ElementText(value.0)),
@@ -53,7 +53,7 @@ ryo_language::fills! {
                     span: owner.view.span_at(&syntax, id),
                     import: Flag::Lowered,
                 }),
-                None => rows.partial(ReportText::from(UNDECODED), Missing::Any),
+                DecodedToken::Unrecorded => rows.partial(ReportText::from(UNDECODED), Missing::Any),
             }
         }
     }

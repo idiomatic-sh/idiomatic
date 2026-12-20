@@ -3,7 +3,9 @@ use super::interface::AnnotatesRowsServicePort as _;
 use super::interface::InheritsRowsServicePort as _;
 use super::interface::NameFactsServicePort;
 use super::interface::ParameterRowsServicePort as _;
-use super::types::{NameReference, TokenSpelling};
+use super::types::{
+    FoundAssignment, FoundIdentifier, FoundString, FoundToken, NameReference, TokenSpelling,
+};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::model::types::WordBuffer;
@@ -107,18 +109,16 @@ where
         service.identifier(&input, &mut sink, parameter),
         1_u32.into()
     );
-    assert_eq!(service.string(&input, &mut sink, name), None);
+    assert_eq!(service.string(&input, &mut sink, name), FoundString::Absent);
     assert_eq!(
         service.comment_content("//test".into()),
         NameText::from("test")
     );
+    let paren = FoundToken::Present(9_u32.into());
+    assert_eq!(service.token(&input, function, TokenSpelling("(")), paren);
     assert_eq!(
-        service.token(&input, function, TokenSpelling("(")),
-        Some(9_u32.into())
-    );
-    assert_eq!(
-        service.name_before(&input, function, Some(9_u32.into())),
-        Some(name)
+        service.name_before(&input, function, paren),
+        FoundIdentifier::Present(name)
     );
     assert_eq!(service.target(&input, &mut sink, base), 4_u32.into());
     assert_eq!(
@@ -142,7 +142,10 @@ where
         DeclarationKind::Function
     );
     assert_eq!(service.referenced(&input, name), NameReference::Binding);
-    assert_eq!(service.assignment(&input, function), None);
+    assert_eq!(
+        service.assignment(&input, function),
+        FoundAssignment::Absent
+    );
     assert_eq!(service.bases(&input, class).collect::<Vec<_>>(), [base]);
     let mut parameter_out = fixture::rows([]);
     let parameter_expected = fixture::rows([ParameterRow {

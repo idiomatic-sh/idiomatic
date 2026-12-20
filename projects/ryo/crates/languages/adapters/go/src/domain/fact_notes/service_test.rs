@@ -53,7 +53,7 @@ fn check(service: &impl FactNotesServicePort) {
         Kind::Token(Token::String),
         Offset::from(0_u32),
         Offset::from(8_u32),
-        None,
+        crate::domain::modfile::types::DecodedToken::Raw,
     );
     out.leave(Offset::from(8_u32));
     out.leave(Offset::from(8_u32));
@@ -84,8 +84,12 @@ fn check(service: &impl FactNotesServicePort) {
 struct MissingToken;
 
 impl StringTokenServicePort for MissingToken {
-    fn string_token(&self, _tree: &WalkedTree<'_>, _at: Position) -> Option<Position> {
-        None
+    fn string_token(
+        &self,
+        _tree: &WalkedTree<'_>,
+        _at: Position,
+    ) -> crate::domain::string_token::types::FoundStringToken {
+        crate::domain::string_token::types::FoundStringToken::Absent
     }
 }
 

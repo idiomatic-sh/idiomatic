@@ -131,7 +131,7 @@ pub(super) fn named<F>(
 where
     F: FileFactsServicePort,
 {
-    F::Named::from((facts, sinks)).named(request)
+    F::Named::from((facts, sinks)).named(request).0
 }
 
 include!("../../src/fixtures/reading.rs");

@@ -1,5 +1,5 @@
 //! Contract for reading a walked CSS file's syntax tree, decoded tokens, spans, and words.
-use super::types::{CssFile, CssScratch, Decodings, Syntax};
+use super::types::{CssFile, CssScratch, DecodedToken, Decodings, Syntax};
 use crate::domain::syntax::types::Kind;
 use ryo_language::ByteSpan;
 use ryo_language::Dictionary;
@@ -39,7 +39,7 @@ pub(crate) trait FileViewServicePort: Send + Sync + 'static {
     fn written<'f>(&self, syntax: &Syntax<'f>, at: Position) -> NameText<'f>;
 
     /// Returns what the parser decoded of the token at `at`, if recorded.
-    fn decoded<'f>(&self, syntax: &Syntax<'f>, at: Position) -> Option<NameText<'f>>;
+    fn decoded<'f>(&self, syntax: &Syntax<'f>, at: Position) -> DecodedToken<'f>;
 
     /// Returns the byte span of `at`.
     fn span_at(&self, syntax: &Syntax<'_>, at: Position) -> ByteSpan;

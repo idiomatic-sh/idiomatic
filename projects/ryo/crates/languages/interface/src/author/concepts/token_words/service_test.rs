@@ -1,6 +1,6 @@
 //! Exercise collection using both the production and observing policies.
 use super::interface::TokenWordsServicePort;
-use super::types::TokenWordSpelling;
+use super::types::{TokenWordBuffer, TokenWordSpelling};
 use crate::author::concepts::symbol_table::interface::SymbolTableServicePort;
 use crate::author::concepts::symbol_table::types::{PlaceLookup, SymbolText, Symbols};
 use crate::author::types::ByteSlice;
@@ -100,7 +100,7 @@ fn check(worker: &impl TokenWordsServicePort) {
         Offset::from(0),
         Offset::from(5),
     );
-    let mut words = vec![first; 8];
+    let mut words = TokenWordBuffer(vec![first; 8]);
     let buffer = words.as_ptr();
     let spellings = [
         Some(NameText::from("second")),

@@ -1,5 +1,5 @@
 //! Implementation of `FileViewServicePort`: splitting a walked Rust file view, iterating positions, and converting cells.
-use super::interface::FileViewServicePort;
+use super::interface::{FileViewServicePort, RelationScopeServicePort};
 use super::types::RelationScope;
 use super::types::{FileParts, RustFile, VisitScope};
 use ryo_language::Dictionary;
@@ -42,6 +42,8 @@ impl<D: Dictionaries, I: Instruments, E, S> FileViewService<I, E, S, D> {
         }
     }
 }
+
+impl<'a, Span> RelationScopeServicePort<'a> for RelationScope<'a, Span> {}
 
 impl<D: Dictionaries, I: Instruments, E: ElementReads, S: SymbolTable> FileViewServicePort
     for FileViewService<I, E, S, D>
@@ -108,7 +110,10 @@ impl<D: Dictionaries, I: Instruments, E: ElementReads, S: SymbolTable> FileViewS
         }
     }
 
-    fn fill_relation<'a>(&'a self, file: &'a mut RustFile<'_>) -> impl AsMut<FileParts<'a>> + 'a {
+    fn fill_relation<'a>(
+        &'a self,
+        file: &'a mut RustFile<'_>,
+    ) -> impl RelationScopeServicePort<'a> + 'a {
         let start = self.instruments.span(PointName::from(concat!(
             module_path!(),
             stringify!(::),

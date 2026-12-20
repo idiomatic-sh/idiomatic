@@ -1,5 +1,6 @@
 //! Declaration kinds and the decimal names assigned to positional tuple fields.
 use super::interface::DeclarationsServicePort;
+use super::types::FoundDeclaration;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::navigation::interface::NavigationServicePort as _;
@@ -191,9 +192,10 @@ fn tuple_field_names(service: &impl DeclarationsServicePort) {
     });
     let names = fields
         .map(|at| {
-            let field = service
-                .declaration(&tree, &mut symbols, at)
-                .expect("tuple field");
+            let FoundDeclaration::Declared(field) = service.declaration(&tree, &mut symbols, at)
+            else {
+                panic!("tuple field");
+            };
             let SymbolText::Text(text) =
                 crate::lib_test::wiring::table(QuietKit).text_of(&symbols, tree.source, field.name)
             else {

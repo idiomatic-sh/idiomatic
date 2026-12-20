@@ -31,7 +31,7 @@ use crate::connection::types::{
 use crate::project::concepts::linked::interface::LinkedServicePort as ProjectEngine;
 use instrumentation::Off;
 use ryo_operators::run::types::TextCarriage;
-use ryo_relations::catalog::types::{Expansions, OptionalCapability, Relation};
+use ryo_relations::catalog::types::{Expansions, Relation};
 use ryo_relations::cells::types::FileId;
 use ryo_relations::description::types::LanguageName;
 use ryo_relations::terms::types::{AbsenceCause, UnknownName};
@@ -68,8 +68,10 @@ impl VisitServicePort for EmptyReader {
 
 impl WalkEngine for ExtWalk {
     type Reader<'a> = EmptyReader;
-    fn capabilities(&self) -> Vec<OptionalCapability> {
-        Vec::new()
+    fn capabilities(
+        &self,
+    ) -> crate::connection::concepts::walk_engine::types::OptionalCapabilities {
+        crate::connection::concepts::walk_engine::types::OptionalCapabilities::default()
     }
     fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> {
         ParseConfigurationIdentity::from("")

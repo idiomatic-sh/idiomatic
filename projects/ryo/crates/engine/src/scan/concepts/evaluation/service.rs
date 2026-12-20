@@ -405,7 +405,7 @@ struct EvalPhaseRuntime<Table> {
     /// Monotonic block counter across carried groups.
     next_block: CarriedBlock,
     /// Pending frontiers flushed after carry.
-    queued_frontiers: Vec<QueuedFrontier>,
+    queued_frontiers: crate::scan::concepts::outcomes::types::QueuedFrontiers,
     /// Rule indices certified via the fast path during this file evaluation.
     certified_rules: FxHashSet<Count>,
     /// Per-group dense release cursors updated across canonical rule turns.
@@ -840,7 +840,7 @@ fn empty_eval_phase_state<Table>(first_finding_idx: Count) -> EvalPhaseState<Tab
             project_err: None,
             group_batches: BTreeMap::new(),
             next_block: CarriedBlock::from(0_u32),
-            queued_frontiers: Vec::new(),
+            queued_frontiers: crate::scan::concepts::outcomes::types::QueuedFrontiers::default(),
             certified_rules: FxHashSet::default(),
             next_unreleased: Vec::new(),
         },

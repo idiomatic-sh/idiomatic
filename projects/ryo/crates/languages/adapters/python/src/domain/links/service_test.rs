@@ -5,7 +5,7 @@ use super::types::{ImportOutcome, Link, Linked, UnlinkedImport, WrittenImport};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::fact_notes::types::{
-    DottedPath, ImportForm, ImportNote, ImportSpelling, Level, Note,
+    DottedPath, FileNote, ImportForm, ImportNote, ImportSpelling, Level, Note,
 };
 use crate::domain::packages::types::{
     Declared, ManifestPath, Naming, Package, PackageName, PackageSet,
@@ -151,8 +151,8 @@ fn subject((path, form, level, dotted): Input) -> Value {
     let source = FILES
         .binary_search(&path)
         .expect("fixture lists the importing file");
-    let mut notes = vec![None; files.len()];
-    notes[source] = Some(Note {
+    let mut notes = vec![FileNote::Absent; files.len()];
+    notes[source] = FileNote::Recorded(Note {
         imports: vec![ImportNote {
             form,
             level: Level(level),
@@ -188,7 +188,7 @@ fn succeeds() {
     let resolver = super::factory::new(QuietKit);
     let found = resolver.linked(
         &files,
-        &[None, Some(Note::default())],
+        &[FileNote::Absent, FileNote::Recorded(Note::default())],
         PackageSet::default(),
     );
     assert_eq!(found.analyzed, [FileId::from(1_u32)]);
@@ -200,7 +200,7 @@ fn succeeds() {
 fn check(service: &impl LinksServicePort) {
     let files = ["app.py", "lib.py"].map(|path| FilePath::from(path.to_owned()));
     let notes = [
-        Some(Note {
+        FileNote::Recorded(Note {
             imports: vec![
                 ImportNote {
                     form: ImportForm::Module,
@@ -220,7 +220,7 @@ fn check(service: &impl LinksServicePort) {
                 },
             ],
         }),
-        None,
+        FileNote::Absent,
     ];
     let expected = Linked {
         outcomes: vec![

@@ -77,7 +77,7 @@ fn subject(service: &impl FieldPlacingServicePort, scenario: Scenario) -> bool {
                 ends: &ends,
                 source: NameText::from("(x)/*c*/+y"),
             };
-            service.operator_of(&family) == Some(ChildIndex(4))
+            service.operator_of(&family) == super::types::OperatorChild::Present(ChildIndex(4))
         }
 
         Scenario::Settings => {
@@ -158,5 +158,8 @@ fn check(service: &impl FieldPlacingServicePort) {
         service.by_marker(&family, right, &[plus], Field::None),
         Field::Right
     );
-    assert_eq!(service.operator_of(&family), Some(ChildIndex(1)));
+    assert_eq!(
+        service.operator_of(&family),
+        super::types::OperatorChild::Present(ChildIndex(1))
+    );
 }

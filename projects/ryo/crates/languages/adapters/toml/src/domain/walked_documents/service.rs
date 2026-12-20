@@ -9,10 +9,10 @@ use crate::domain::documents::interface::DocumentsServicePort;
 use crate::domain::documents::types::{DocumentStep, Header, Keyness};
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::interface::FileViewServicePort;
-use crate::domain::file_view::types::{Modelled, ModelledFile, TomlFile, TomlSyntax};
+use crate::domain::file_view::types::{DecodedToken, Modelled, ModelledFile, TomlFile, TomlSyntax};
 use crate::domain::key_slots::interface::KeySlotsServicePort;
 use crate::domain::key_slots::types::{
-    Child, ChildKey, KeyDigestKind, KeyProbe, KeySlot, NamedKey,
+    Child, ChildKey, ChildKeyMap, KeyDigestKind, KeyProbe, KeySlot,
 };
 use crate::domain::model::interface::ModelServicePort;
 use crate::domain::model::types::{ElementFact, EntryFact, MappingFact, Readability, TomlModel};
@@ -26,7 +26,6 @@ use ryo_language::MappingKind;
 use ryo_language::PointName;
 use ryo_language::Position;
 use ryo_language::ValueKind;
-use std::collections::HashMap;
 
 /// Worker operations for walked documents.
 #[derive(Clone, Debug)]
@@ -185,7 +184,9 @@ where
         // Refused strings retain their token and spelling. Only a successful
         // decode records a slice, including the zero-length slice for "".
         let readability = match (found, value) {
-            (ValueKind::String, Some(at)) if self.view.decoded(tree, at).is_none() => {
+            (ValueKind::String, Some(at))
+                if matches!(self.view.decoded(tree, at), DecodedToken::Unrecorded) =>
+            {
                 Readability::Unreadable
             }
             _ => Readability::Readable,
@@ -359,7 +360,7 @@ where
     fn find_slot(
         &self,
         tree: &TomlSyntax<'_>,
-        children: &HashMap<ChildKey, NamedKey>,
+        children: &ChildKeyMap,
         how: KeyDigestKind,
         owner: Position,
         part: Position,

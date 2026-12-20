@@ -172,12 +172,15 @@ impl<I: Instruments, S: SiblingsServicePort> RolesService<I, S> {
         {
             return AstField::Recv;
         }
-        if self.siblings.opening(tree, at) == Some(Token::Lbrack) {
+        if self.siblings.opening(tree, at)
+            == crate::domain::siblings::types::OpeningToken::Present(Token::Lbrack)
+        {
             return AstField::TypeParams;
         }
         let unbracketed = |each: &Position| {
             Kind::from((tree.table, *each)) == Kind::Node(Node::FieldList)
-                && self.siblings.opening(tree, *each) != Some(Token::Lbrack)
+                && self.siblings.opening(tree, *each)
+                    != crate::domain::siblings::types::OpeningToken::Present(Token::Lbrack)
         };
         let lists = self
             .siblings

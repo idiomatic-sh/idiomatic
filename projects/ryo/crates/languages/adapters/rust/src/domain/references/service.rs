@@ -6,12 +6,17 @@ use super::constants::NO_ARGUMENTS;
 use super::constants::OPENERS;
 use super::constants::SEPARATOR;
 use super::interface::ReferencesServicePort;
+use super::types::AttributeTarget;
+use super::types::CallTarget;
 use super::types::Called;
+use super::types::PathName;
 use super::types::Usage;
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::FileParts;
 use crate::domain::file_view::types::VisitScope;
 use crate::domain::navigation::interface::NavigationServicePort;
+use crate::domain::navigation::types::FoundPosition;
+use crate::domain::navigation::types::FoundSymbol;
 use crate::domain::nodes::types::Node;
 use crate::domain::scopes::interface::ScopesServicePort;
 use crate::domain::scopes::types::Namelessness;
@@ -139,11 +144,13 @@ impl<
                 }
             })
     }
-    fn name(&self, tree: &Tree<'_>, symbols: &mut Symbols, path: Position) -> Option<Symbol> {
+    fn name(&self, tree: &Tree<'_>, symbols: &mut Symbols, path: Position) -> PathName {
         let mut parts = self.segments(tree, path).peekable();
-        let first = parts.next()?;
+        let Some(first) = parts.next() else {
+            return PathName::Absent;
+        };
         if parts.peek().is_none() {
-            return Some(first);
+            return PathName::Named(first);
         }
         let from = self.names.begin_name(symbols);
         self.names.push_name(symbols, tree.source, first);
@@ -151,25 +158,32 @@ impl<
             self.names.push_text(symbols, NameText::from(SEPARATOR));
             self.names.push_name(symbols, tree.source, part);
         }
-        Some(self.names.end_name(symbols, tree.source, from))
+        PathName::Named(self.names.end_name(symbols, tree.source, from))
     }
-    fn called(&self, tree: &Tree<'_>, symbols: &mut Symbols, at: Position) -> Option<Called> {
+    fn called(&self, tree: &Tree<'_>, symbols: &mut Symbols, at: Position) -> CallTarget {
         if self.navigation.kind(tree, at) == Kind::Node(Node::CallExpr) {
-            let callee = self
-                .navigation
-                .first_body(tree, at)
-                .filter(|each| self.navigation.kind(tree, *each) == Kind::Node(Node::PathExpr))?;
-            let target = self
-                .navigation
-                .child(tree, callee, Kind::Node(Node::Path))
-                .and_then(|path| self.name(tree, symbols, path))?;
-            Some(Called { callee, target })
+            let Some(callee) = Option::from(self.navigation.first_body(tree, at))
+                .filter(|each| self.navigation.kind(tree, *each) == Kind::Node(Node::PathExpr))
+            else {
+                return CallTarget::Absent;
+            };
+            let Some(target) =
+                Option::from(self.navigation.child(tree, callee, Kind::Node(Node::Path)))
+                    .and_then(|path| Option::from(self.name(tree, symbols, path)))
+            else {
+                return CallTarget::Absent;
+            };
+            CallTarget::Target(Called { callee, target })
         } else {
-            let callee = self.navigation.child(tree, at, Kind::Node(Node::NameRef))?;
-            Some(Called {
-                callee,
-                target: self.navigation.name_text(tree, callee)?,
-            })
+            let FoundPosition::Found(callee) =
+                self.navigation.child(tree, at, Kind::Node(Node::NameRef))
+            else {
+                return CallTarget::Absent;
+            };
+            let FoundSymbol::Found(target) = self.navigation.name_text(tree, callee) else {
+                return CallTarget::Absent;
+            };
+            CallTarget::Target(Called { callee, target })
         }
     }
     fn attribute_target(
@@ -177,22 +191,31 @@ impl<
         tree: &Tree<'_>,
         symbols: &mut Symbols,
         attribute: Position,
-    ) -> Option<Symbol> {
-        let meta = self.navigation.first_node(tree, attribute)?;
+    ) -> AttributeTarget {
+        let FoundPosition::Found(meta) = self.navigation.first_node(tree, attribute) else {
+            return AttributeTarget::Absent;
+        };
         match self.navigation.kind(tree, meta) {
-            Kind::Node(Node::CfgMeta) => Some(self.view.intern_derived(
+            Kind::Node(Node::CfgMeta) => AttributeTarget::Target(self.view.intern_derived(
                 symbols,
                 tree.source,
                 NameText::from(CFG),
             )),
-            Kind::Node(Node::CfgAttrMeta) => Some(self.view.intern_derived(
+            Kind::Node(Node::CfgAttrMeta) => AttributeTarget::Target(self.view.intern_derived(
                 symbols,
                 tree.source,
                 NameText::from(CFG_ATTR),
             )),
             Kind::Node(_) | Kind::Token(_) | Kind::Extra(_) => {
-                let path = self.navigation.child(tree, meta, Kind::Node(Node::Path))?;
-                self.name(tree, symbols, path)
+                let FoundPosition::Found(path) =
+                    self.navigation.child(tree, meta, Kind::Node(Node::Path))
+                else {
+                    return AttributeTarget::Absent;
+                };
+                match self.name(tree, symbols, path) {
+                    PathName::Named(symbol) => AttributeTarget::Target(symbol),
+                    PathName::Absent => AttributeTarget::Absent,
+                }
             }
         }
     }
@@ -202,23 +225,25 @@ impl<
         symbols: &mut Symbols,
         attribute: Position,
     ) -> Symbol {
-        let arguments = self
-            .navigation
-            .first_node(tree, attribute)
-            .and_then(|meta| {
+        let arguments =
+            Option::from(self.navigation.first_node(tree, attribute)).and_then(|meta| {
                 if self.navigation.kind(tree, meta) == Kind::Node(Node::KeyValueMeta) {
-                    let value = self
-                        .navigation
-                        .node_after(tree, meta, Kind::Token(Token::Eq))?;
+                    let value = Option::from(self.navigation.node_after(
+                        tree,
+                        meta,
+                        Kind::Token(Token::Eq),
+                    ))?;
                     return Some((
                         self.navigation.start(tree, value),
                         self.navigation.end(tree, value),
                     ));
                 }
-                let delimited = self
-                    .navigation
-                    .child(tree, meta, Kind::Node(Node::TokenTree))
-                    .unwrap_or(meta);
+                let delimited = Option::from(self.navigation.child(
+                    tree,
+                    meta,
+                    Kind::Node(Node::TokenTree),
+                ))
+                .unwrap_or(meta);
                 let mut tokens = self
                     .elements
                     .children(tree.elements, delimited)
@@ -250,7 +275,8 @@ impl<
         loop {
             match self.navigation.kind(tree, current) {
                 Kind::Node(Node::PathExpr) => {
-                    let Some(path) = self.navigation.child(tree, current, Kind::Node(Node::Path))
+                    let FoundPosition::Found(path) =
+                        self.navigation.child(tree, current, Kind::Node(Node::Path))
                     else {
                         return Symbol::NO_SYMBOL;
                     };
@@ -262,17 +288,18 @@ impl<
                 }
                 Kind::Node(Node::RefExpr | Node::ParenExpr) => {}
                 Kind::Node(Node::PrefixExpr)
-                    if self
-                        .navigation
-                        .child(tree, current, Kind::Token(Token::Star))
-                        .is_some() => {}
+                    if matches!(
+                        self.navigation
+                            .child(tree, current, Kind::Token(Token::Star)),
+                        FoundPosition::Found(_)
+                    ) => {}
                 Kind::Node(_) | Kind::Token(_) | Kind::Extra(_) => {
                     return Symbol::NO_SYMBOL;
                 }
             }
             match self.navigation.first_body(tree, current) {
-                Some(inner) => current = inner,
-                None => return Symbol::NO_SYMBOL,
+                FoundPosition::Found(inner) => current = inner,
+                FoundPosition::Absent => return Symbol::NO_SYMBOL,
             }
         }
     }
@@ -298,7 +325,9 @@ impl<
                 if self.is_written_use(&tree, at) != Usage::Written {
                     return None;
                 }
-                let target = self.name(&tree, symbols, at)?;
+                let PathName::Named(target) = self.name(&tree, symbols, at) else {
+                    return None;
+                };
                 let owner = self.scopes.owner(&tree, at);
                 Some(ReferenceRow {
                     occurrence: self.cells.node_id(tree.file, at),
@@ -334,7 +363,9 @@ impl<
                 if !wanted.contains(&self.elements.kind_at(tree.elements, at)) {
                     return None;
                 }
-                let call = self.called(&tree, symbols, at)?;
+                let CallTarget::Target(call) = self.called(&tree, symbols, at) else {
+                    return None;
+                };
                 let owner = self.scopes.owner(&tree, at);
                 Some(StaticCallRow {
                     occurrence: self.cells.node_id(tree.file, call.callee),
@@ -391,21 +422,20 @@ impl<
                     });
                 }
                 let at = calls.next()?;
-                let Some(call) = self.called(&tree, symbols, at) else {
+                let CallTarget::Target(call) = self.called(&tree, symbols, at) else {
                     continue;
                 };
-                let receiver = self.navigation.first_body(&tree, at).filter(|_| {
+                let receiver = Option::from(self.navigation.first_body(&tree, at)).filter(|_| {
                     self.navigation.kind(&tree, at) == Kind::Node(Node::MethodCallExpr)
                 });
-                let arguments = self
-                    .navigation
-                    .child(&tree, at, Kind::Node(Node::ArgList))
-                    .into_iter()
-                    .flat_map(move |list| self.elements.children(tree.elements, list))
-                    .filter(move |each| {
-                        self.navigation.is_token(&tree, *each) == Leaf::Node
-                            && self.navigation.kind(&tree, *each) != Kind::Node(Node::Attr)
-                    });
+                let arguments =
+                    Option::from(self.navigation.child(&tree, at, Kind::Node(Node::ArgList)))
+                        .into_iter()
+                        .flat_map(move |list| self.elements.children(tree.elements, list))
+                        .filter(move |each| {
+                            self.navigation.is_token(&tree, *each) == Leaf::Node
+                                && self.navigation.kind(&tree, *each) != Kind::Node(Node::Attr)
+                        });
                 pending = Some(
                     receiver
                         .into_iter()
@@ -439,7 +469,10 @@ impl<
                 if self.scopes.is_nameless_function(&tree, declaration) != Namelessness::Named {
                     return None;
                 }
-                let target = self.attribute_target(&tree, symbols, at)?;
+                let AttributeTarget::Target(target) = self.attribute_target(&tree, symbols, at)
+                else {
+                    return None;
+                };
                 let before = self
                     .elements
                     .children(tree.elements, declaration)

@@ -46,7 +46,9 @@ ryo_language::fills! {
                 Kind::Node(Node::AssignmentExpression),
             ],
         ) {
-            let Some(assigned) = owner.names.assignment(file, at) else {
+            let crate::domain::name_facts::types::FoundAssignment::Present(assigned) =
+                owner.names.assignment(file, at)
+            else {
                 continue;
             };
             rows.write(Row {

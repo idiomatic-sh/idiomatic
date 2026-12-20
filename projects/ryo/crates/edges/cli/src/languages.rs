@@ -47,6 +47,7 @@ use ryo_language::connection::concepts::vocabulary::types::{
 use ryo_language::connection::concepts::walk_engine::interface::{
     NumberedReaderServicePort, WalkEngineServicePort,
 };
+use ryo_language::connection::concepts::walk_engine::types::OptionalCapabilities;
 use ryo_language::connection::errors::{ProjectError, WalkError};
 use ryo_language::connection::interface::ConnectionServicePort as _;
 use ryo_language::connection::types::LanguageConnection;
@@ -58,8 +59,7 @@ use ryo_language::project::types::TextRoles;
 use ryo_language::walk::concepts::registrar;
 use ryo_language::{
     CatalogServicePort, CellsServicePort, DescriptionServicePort, Expansions, FileId,
-    InternServicePort, OptionalCapability, Relation, TermsServicePort, TextCarriage,
-    TreesServicePort, UnknownName,
+    InternServicePort, Relation, TermsServicePort, TextCarriage, TreesServicePort, UnknownName,
 };
 use ryo_table::table::types::{Count, NameText};
 use ryo_tree::tree_read::types::KindBits;
@@ -129,7 +129,7 @@ macro_rules! define_cli_languages {
         impl<$($lang: WalkEngineServicePort),+> WalkEngineServicePort
             for CliWalkService<$($lang),+>
         {
-            fn capabilities(&self) -> Vec<OptionalCapability> {
+            fn capabilities(&self) -> OptionalCapabilities {
                 match self {
                     $(Self::$lang(inner) => inner.capabilities(),)+
                 }

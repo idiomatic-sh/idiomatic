@@ -1,7 +1,7 @@
 //! The `literals` service's cases: a string literal is the text it stands for, as `strconv.Unquote` reads it.
 
 use super::interface::{LiteralTextServicePort as _, LiteralsServicePort};
-use super::types::{DecodedString, StringOccurrence, Unquoted, Written};
+use super::types::{DecodedString, StringOccurrence, Unquoted, UnquotedLiteral, Written};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::fixtures::contract::QuietKit;
@@ -53,9 +53,10 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(literal: Input) -> Value {
-    super::factory::new(QuietKit)
-        .unquoted(Written(literal))
-        .map(|text| &*Box::leak(text.0.into_owned().into_boxed_str()))
+    match super::factory::new(QuietKit).unquoted(Written(literal)) {
+        UnquotedLiteral::Valid(text) => Some(&*Box::leak(text.0.into_owned().into_boxed_str())),
+        UnquotedLiteral::Invalid => None,
+    }
 }
 
 fn check(service: &impl LiteralsServicePort) {
@@ -63,9 +64,12 @@ fn check(service: &impl LiteralsServicePort) {
     let next = Position::from(13_u32);
     let text = Written(r#""a\x62""#);
     let invalid = Written(r#""\xff""#);
-    let value = Some(Unquoted("ab".into()));
-    assert_eq!(service.unquoted(text), value);
-    assert_eq!(service.unquoted(invalid), None);
+    let value = Unquoted("ab".into());
+    assert_eq!(
+        service.unquoted(text),
+        UnquotedLiteral::Valid(value.clone())
+    );
+    assert_eq!(service.unquoted(invalid), UnquotedLiteral::Invalid);
     let stream = [
         StringOccurrence {
             at: first,
@@ -79,7 +83,7 @@ fn check(service: &impl LiteralsServicePort) {
     let expected = [
         DecodedString {
             at: first,
-            text: value,
+            text: Some(value),
         },
         DecodedString {
             at: next,

@@ -600,7 +600,7 @@ impl<P: Classifier> CompletenessServicePort for Selected<P> {
         binding_num: BindingNumber,
         layout_partials: &[PartialRead],
         named: impl Iterator<Item = NamedPartial<'a>>,
-    ) -> Vec<PartialRead> {
+    ) -> super::types::RulePartials {
         super::factory::new(Off).collect_rule_partials(bound, binding_num, layout_partials, named)
     }
 }

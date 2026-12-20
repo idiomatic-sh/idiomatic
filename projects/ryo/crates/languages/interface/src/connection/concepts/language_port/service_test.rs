@@ -45,7 +45,7 @@ use instrumentation::recording::Recorder;
 use ryo_operators::run::types::TextCarriage;
 use ryo_relations::catalog::schema::WorkspaceMemberRow;
 use ryo_relations::{
-    catalog::types::{Expansions, OptionalCapability, Relation},
+    catalog::types::{Expansions, Relation},
     cells::types::FileId,
     description::types::LanguageName,
     row_writer::types::{Missing, ReportText},
@@ -89,7 +89,9 @@ struct StubWalk(&'static [UnknownName]);
 impl WalkEngine for StubWalk {
     type Reader<'a> = NoopReader;
     compact_methods! {
-        fn capabilities(&self) -> Vec<OptionalCapability> { Vec::new() }
+        fn capabilities(&self) -> crate::connection::concepts::walk_engine::types::OptionalCapabilities {
+            crate::connection::concepts::walk_engine::types::OptionalCapabilities::default()
+        }
         fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> { ParseConfigurationIdentity::from("") }
         fn coverage(&self, _: Relation) -> Coverage { Coverage::Absent(AbsenceCause::NoSuchConstruct) }
         fn includes_expansions(&self, _: Relation) -> Expansions { Expansions::Excluded }

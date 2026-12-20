@@ -12,12 +12,13 @@ use ryo_language::connection::concepts::vocabulary::types::{
 use ryo_language::connection::concepts::walk_engine::interface::{
     NumberedReaderServicePort, WalkEngineServicePort,
 };
+use ryo_language::connection::concepts::walk_engine::types::OptionalCapabilities;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::connection::types::{
     Coverage, FileRelation, ProjectUse, Recognition, RenderSupport, VisitRequest,
 };
 use ryo_operators::run::types::TextCarriage;
-use ryo_relations::catalog::types::{Expansions, OptionalCapability, Relation};
+use ryo_relations::catalog::types::{Expansions, Relation};
 use ryo_relations::cells::interface::CellsServicePort as Cells;
 use ryo_relations::terms::types::UnknownName;
 use ryo_table::table::types::{Count, NameText};
@@ -51,7 +52,7 @@ impl<A: WalkEngineServicePort, B: WalkEngineServicePort> WalkEngineServicePort f
         }
     }
     forward! {
-        capabilities()->Vec<OptionalCapability>;
+        capabilities()->OptionalCapabilities;
         configuration_identity()->ParseConfigurationIdentity<'_>;
         coverage(relation:Relation)->Coverage;
         includes_expansions(relation:Relation)->Expansions;

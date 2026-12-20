@@ -594,7 +594,9 @@ fn run_unknown_language_scenario() -> Result<OutcomeSummary, QueryError> {
     let mut bad_req = fixtures::single_rule_request(vec![("a.txt", "hi")]);
     bad_req.language = QueryLanguage::Named(LanguageName::from("unknown".to_owned()));
     let good_req = fixtures::single_rule_request(vec![("b.txt", "ok")]);
-    let mut results = harness.use_case.query_batch(vec![good_req, bad_req]);
+    let mut results = harness
+        .use_case
+        .query_batch(super::types::BatchQueryRequests(vec![good_req, bad_req]));
     let _good = results.remove(0_usize)?;
     let bad = results.remove(0_usize)?;
     Ok(OutcomeSummary {
@@ -765,7 +767,7 @@ fn run_refused_disk_requests_scenario() -> Result<OutcomeSummary, QueryError> {
     let broken = full_disk_query_request(root, "broken", fixtures::broken_query());
     let mut unknown = full_disk_query_request(root, "unknown", fixtures::line_count_query());
     unknown.language = QueryLanguage::Named(LanguageName::from("unknown".to_owned()));
-    let answers = uc.query_batch(vec![broken, unknown]);
+    let answers = uc.query_batch(super::types::BatchQueryRequests(vec![broken, unknown]));
     assert!(
         matches!(
             answers.as_slice(),
@@ -1828,7 +1830,7 @@ fn run_fixed_budget_probe_error_scenario() -> OutcomeSummary {
             .query(query_req.clone())
             .expect_err("query fails even on warm cache")
     ));
-    let batch = broken_uc.query_batch(vec![query_req]);
+    let batch = broken_uc.query_batch(super::types::BatchQueryRequests(vec![query_req]));
     assert_eq!(batch.len(), 1_usize);
     assert!(matches!(batch.first(), Some(Err(err)) if is_mem_io(err)));
     OutcomeSummary {
@@ -2190,7 +2192,7 @@ fn run_dynamic_disk_multi_root_scenario() -> Result<OutcomeSummary, QueryError> 
 
     let req_a = full_disk_query_request(dir_a.path(), "r1", fixtures::line_count_query());
     let req_b = full_disk_query_request(dir_b.path(), "r1", fixtures::line_count_query());
-    let batch = uc.query_batch(vec![req_a, req_b]);
+    let batch = uc.query_batch(super::types::BatchQueryRequests(vec![req_a, req_b]));
     let report_a = batch[0].as_ref().expect("root A query succeeds");
     let report_b = batch[1].as_ref().expect("root B query succeeds");
     assert_eq!(report_a.rows.len(), 1_usize);
@@ -2275,7 +2277,7 @@ fn run_persistent_cache_round_trip_scenario() -> Result<OutcomeSummary, QueryErr
         payload: Bytes::from(b"persisted-payload".to_vec()),
     };
     assert_eq!(
-        writer.cache_keep(vec![scope.clone()])?,
+        writer.cache_keep(super::types::QueryKeptScopes(vec![scope.clone()]))?,
         QueryCacheKeepOutcome::Kept
     );
 
@@ -2322,7 +2324,7 @@ fn run_persistent_cache_round_trip_scenario() -> Result<OutcomeSummary, QueryErr
         QueryHeadingsSelection::Empty,
     );
     assert!(matches!(
-        unwritable.cache_keep(vec![scope]),
+        unwritable.cache_keep(super::types::QueryKeptScopes(vec![scope])),
         Err(QueryError::Io {
             what: FailedPort::Cache,
             ..
@@ -2341,7 +2343,7 @@ fn run_persistent_cache_round_trip_scenario() -> Result<OutcomeSummary, QueryErr
         QueryBuildIdentity::Unscoped
     );
     assert_eq!(
-        discard.cache_keep(Vec::new())?,
+        discard.cache_keep(super::types::QueryKeptScopes(Vec::new()))?,
         QueryCacheKeepOutcome::Discarded
     );
     assert_eq!(
@@ -2425,7 +2427,9 @@ fn run_typed_round_tally_and_node_counters_scenario() -> OutcomeSummary {
     let events = Events::default();
     let mut batch_slot = None;
     events.observe(|| {
-        batch_slot = Some(uc.query_batch_with_tally(vec![ok_req, bad_req]));
+        batch_slot = Some(
+            uc.query_batch_with_tally(super::types::BatchQueryRequests(vec![ok_req, bad_req])),
+        );
     });
     let batch = batch_slot.expect("observed batch result");
     assert!(

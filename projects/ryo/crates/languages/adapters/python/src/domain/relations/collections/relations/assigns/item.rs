@@ -74,8 +74,9 @@ ryo_language::fills! {
                     let Some(&value) = expressions.get(value) else {
                         continue;
                     };
-                    let known = owner.nodes.place_of_id(file.syntax.tree, value)
-                        .and_then(|place| file.syntax.tree.nodes.get(usize::from(owner.nodes.index_of(place))).copied()).and_then(|node| owner.literals.string_value(node, joined))
+                    let known = Option::from(owner.nodes.place_of_id(file.syntax.tree, value))
+                        .and_then(|place| file.syntax.tree.nodes.get(usize::from(owner.nodes.index_of(place))).copied())
+                        .and_then(|node| Option::from(owner.literals.string_value(node, joined)))
                         .is_some_and(|text| matches!(text, StringValue::Known(_)));
                     if !known {
                         continue;
@@ -84,7 +85,7 @@ ryo_language::fills! {
                         let tree = file.syntax.tree;
                         let mut scope = owner.nodes.scope_id(&file.syntax, scope_of, id);
                         loop {
-                            let place = owner.nodes.place_of_id(tree, scope);
+                            let place = Option::from(owner.nodes.place_of_id(tree, scope));
                             let node = place.and_then(|place| {
                                 tree.nodes
                                     .get(usize::from(owner.nodes.index_of(place)))

@@ -653,7 +653,7 @@ where
     F: FileFactsServicePort,
     T: TableFill,
 {
-    F::Named::from((facts, output)).named(request)
+    F::Named::from((facts, output)).named(request).0
 }
 
 /// Register a checked pair of engines for the selected identity.

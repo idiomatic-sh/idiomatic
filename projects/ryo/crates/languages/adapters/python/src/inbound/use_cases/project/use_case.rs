@@ -1,6 +1,6 @@
 //! The `project` use case implementing `ProviderServicePort`.
 use crate::domain::dependencies::interface::DependenciesServicePort;
-use crate::domain::fact_notes::types::Note;
+use crate::domain::fact_notes::types::FileNote;
 use crate::domain::links::interface::LinksServicePort;
 use crate::domain::links::types::Linked;
 use crate::domain::manifests::collections::manifests::analyzed_source::item::AnalyzedSourceItem;
@@ -15,14 +15,15 @@ use crate::domain::manifests::interface::{LinksDemand, ManifestsServicePort};
 use crate::domain::merging::interface::MergingServicePort;
 use crate::domain::packages::interface::PackagesServicePort;
 use crate::domain::packages::types::{
-    FileValidation, ManifestPath, ManifestValidations, MetadataDemand, Package, PackageSet,
-    PythonManifestRefusal, Reason as Said,
+    FileValidation, ManifestPath, ManifestValidations, MetadataDemand, Package, PackageList,
+    PackageSet, PythonManifestRefusal, Reason as Said,
 };
 use crate::domain::project_namespace::interface::{
     NamespaceQueriesServicePort as _, ProjectNamespaceServicePort,
 };
 use crate::domain::project_namespace::types::{
-    EntryKind, EntryPresence, EntryShape, MembershipState, NamespaceMemberships,
+    EntryKind, EntryPresence, EntryShape, IncompleteNoteFiles, MembershipState,
+    NamespaceMemberships, ObservedPresence, SearchRoots,
 };
 use crate::outbound::manifest_reading::types::{ManifestRead, ManifestReadings, RequestedMetadata};
 use crate::outbound::module_context::interface::ModuleContextOutboundPort;
@@ -129,7 +130,7 @@ where
     fn observations<'a>(
         &'a self,
         observed: &'a ObservedEntries,
-    ) -> impl Fn(&FilePath, EntryShape) -> Option<EntryPresence> + 'a {
+    ) -> impl Fn(&FilePath, EntryShape) -> ObservedPresence + 'a {
         move |path, shape| self.observed_presence(observed, path, shape)
     }
 
@@ -137,40 +138,40 @@ where
     fn directory_lookup<'a>(
         &'a self,
         request: &'a ProjectRequest<'_>,
-    ) -> impl Fn(&FilePath, EntryShape) -> Option<EntryPresence> + 'a {
+    ) -> impl Fn(&FilePath, EntryShape) -> ObservedPresence + 'a {
         move |path, _| self.known_directory(request, path)
     }
 
-    /// Interprets an observed entry state as an `EntryPresence` for the requested `shape`.
+    /// Interprets an observed entry state as an `ObservedPresence` for the requested `shape`.
     fn observed_presence(
         &self,
         observed: &ObservedEntries,
         path: &FilePath,
         shape: EntryShape,
-    ) -> Option<EntryPresence> {
+    ) -> ObservedPresence {
         let state = self.ports.project_context.state(observed, path);
         match state {
-            ObservedEntryState::Unknown => None,
-            ObservedEntryState::File => Some(EntryPresence::from(shape == EntryShape::File)),
-            ObservedEntryState::Directory => {
-                Some(EntryPresence::from(shape == EntryShape::Directory))
+            ObservedEntryState::Unknown => ObservedPresence::Unobserved,
+            ObservedEntryState::File => {
+                ObservedPresence::Observed(EntryPresence::from(shape == EntryShape::File))
             }
-            ObservedEntryState::Other | ObservedEntryState::Missing => Some(EntryPresence::Absent),
+            ObservedEntryState::Directory => {
+                ObservedPresence::Observed(EntryPresence::from(shape == EntryShape::Directory))
+            }
+            ObservedEntryState::Other | ObservedEntryState::Missing => {
+                ObservedPresence::Observed(EntryPresence::Absent)
+            }
         }
     }
 
     /// Determines whether `path` is provably an existing or absent directory from observed entries,
     /// host-supplied Given inventory, or Disk metadata so `candidates()` can prune child probes under
     /// `Absent` parents (REQ-LANGUAGES-8) while preserving full probing under `Unknown` parents.
-    fn known_directory(
-        &self,
-        request: &ProjectRequest<'_>,
-        path: &FilePath,
-    ) -> Option<EntryPresence> {
-        if let Some(observed) =
+    fn known_directory(&self, request: &ProjectRequest<'_>, path: &FilePath) -> ObservedPresence {
+        if let observed @ ObservedPresence::Observed(_) =
             self.observed_presence(request.observed_entries, path, EntryShape::Directory)
         {
-            return Some(observed);
+            return observed;
         }
         match request.repository {
             Repository::Given => {
@@ -178,40 +179,44 @@ where
                 for entry in &request.given_inventory.entries {
                     if &entry.path == path {
                         if matched.is_some() {
-                            return None;
+                            return ObservedPresence::Unobserved;
                         }
                         matched = Some(entry.state);
                     }
                 }
                 if let Some(state) = matched {
                     return match state {
-                        ObservedEntryState::Directory => Some(EntryPresence::Present),
+                        ObservedEntryState::Directory => {
+                            ObservedPresence::Observed(EntryPresence::Present)
+                        }
                         ObservedEntryState::File
                         | ObservedEntryState::Other
-                        | ObservedEntryState::Missing => Some(EntryPresence::Absent),
-                        ObservedEntryState::Unknown => None,
+                        | ObservedEntryState::Missing => {
+                            ObservedPresence::Observed(EntryPresence::Absent)
+                        }
+                        ObservedEntryState::Unknown => ObservedPresence::Unobserved,
                     };
                 }
                 match request.given_inventory.completeness {
                     ProjectInventoryCompleteness::CompleteWithinDeclaredScope => {
-                        Some(EntryPresence::Absent)
+                        ObservedPresence::Observed(EntryPresence::Absent)
                     }
-                    ProjectInventoryCompleteness::Partial => None,
+                    ProjectInventoryCompleteness::Partial => ObservedPresence::Unobserved,
                 }
             }
             Repository::Disk => self.ports.module_context.directory_presence(request, path),
         }
     }
 
-    /// Decodes each serialized per-file note payload into `out`, keeping `None` for undecodable entries.
-    fn decode_notes(&self, raw: &[ByteSlice<'_>], out: &mut Vec<Option<Note>>) {
+    /// Decodes each serialized per-file note payload into `out`, keeping `FileNote::Absent` for undecodable entries.
+    fn decode_notes(&self, raw: &[ByteSlice<'_>], out: &mut Vec<FileNote>) {
         out.clear();
         out.reserve(raw.len());
         for &bytes in raw {
             if let Ok(note) = self.ports.notes.note_in(bytes) {
-                out.push(Some(note));
+                out.push(FileNote::Recorded(note));
             } else {
-                out.push(None);
+                out.push(FileNote::Absent);
             }
         }
     }
@@ -219,19 +224,19 @@ where
     /// Decodes per-file notes and computes project namespace memberships across search roots.
     fn resolve_namespace_memberships(&self, request: &ProjectRequest<'_>) -> NamespaceMemberships {
         let mut incomplete_notes = Vec::new();
-        let notes: Vec<Option<Note>> = request
+        let notes: Vec<FileNote> = request
             .notes
             .iter()
             .enumerate()
             .map(|(number, &bytes)| {
                 if let Ok(note) = self.ports.notes.note_in(bytes) {
-                    Some(note)
+                    FileNote::Recorded(note)
                 } else {
                     if !<&[u8]>::from(bytes).is_empty() {
                         incomplete_notes
                             .push(FileId::from(u32::try_from(number).unwrap_or(u32::MAX)));
                     }
-                    None
+                    FileNote::Absent
                 }
             })
             .collect();
@@ -240,7 +245,11 @@ where
             let observe = self.observations(request.observed_entries);
             self.ports.namespace.session()(observe)
         }
-        .memberships(search_roots(request.search_scope), &roots, incomplete_notes)
+        .memberships(
+            search_roots(request.search_scope),
+            &roots,
+            IncompleteNoteFiles(incomplete_notes),
+        )
     }
 
     /// Reads requested manifests across all configured adapters, emitting `python.project.manifest`.
@@ -279,7 +288,7 @@ where
         ReadPackages {
             linked: Linked {
                 packages: PackageSet {
-                    packages: self.ports.merging.merged(found),
+                    packages: self.ports.merging.merged(PackageList(found)).0,
                     refused,
                 },
                 manifest_validation: validation,
@@ -290,11 +299,11 @@ where
     }
 }
 
-/// Extracts explicit search roots from `scope`, or `None` when undeclared.
-fn search_roots(scope: &ProjectSearchScope) -> Option<&[FilePath]> {
+/// Extracts explicit search roots from `scope`, or `Undeclared` when undeclared.
+fn search_roots(scope: &ProjectSearchScope) -> SearchRoots<'_> {
     match scope {
-        ProjectSearchScope::Undeclared => None,
-        ProjectSearchScope::Declared(roots) => Some(roots.as_slice()),
+        ProjectSearchScope::Undeclared => SearchRoots::Undeclared,
+        ProjectSearchScope::Declared(roots) => SearchRoots::Declared(roots.as_slice()),
     }
 }
 
@@ -365,7 +374,7 @@ where
         let found = self.ports.namespace.session()(self.observations(observed)).memberships(
             search_roots(request.search_scope),
             &roots,
-            incomplete,
+            IncompleteNoteFiles(incomplete),
         );
         for incomplete_file in &found.incomplete_notes {
             Rows::<ProjectNamespaceMembershipRow>::partial_at(

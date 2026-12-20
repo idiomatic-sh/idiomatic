@@ -47,7 +47,7 @@ const CLAIMS: &[Case<Input, Recognition, Failure>] = &[Case {
 /// Run the contract over `adapter`, which claims files ending in `own`.
 pub(crate) fn check(adapter: &impl EmbeddedOutboundPort, own: Input) {
     cases::run(BLOCKS, Word::Succeeds, |text| {
-        let mut blocks = Vec::new();
+        let mut blocks = super::super::types::ScriptStretches::default();
         adapter.blocks(Markup(text), &mut blocks);
         Ok((
             blocks.len(),
@@ -63,7 +63,7 @@ pub(crate) fn check(adapter: &impl EmbeddedOutboundPort, own: Input) {
         Recognition::Reads,
         "the adapter claims a file with its own ending"
     );
-    let mut typed = Vec::new();
+    let mut typed = super::super::types::ScriptStretches::default();
     adapter.blocks(Markup(r#"<script lang="ts">a</script>"#), &mut typed);
     assert_eq!(
         typed.first().map(|block| block.written),
@@ -79,7 +79,7 @@ pub(crate) fn check(adapter: &impl EmbeddedOutboundPort, own: Input) {
     assert_eq!(usize::from(block.end), 12);
     assert_eq!(block.written, Written::Script);
     adapter.blocks(Markup(""), &mut typed);
-    assert_eq!(typed, []);
+    assert!(typed.is_empty());
     assert_eq!(typed.as_ptr(), storage);
     ryo_replay::report::contract_subject(module_path!(), adapter);
 }

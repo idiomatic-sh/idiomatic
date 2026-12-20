@@ -79,5 +79,5 @@ fn factory_uses_the_callers_recorder(point: &PointProbe) -> Vec<Matching> {
             )
         })
         .expect("one measured match_batch");
-    answer.expect("valid glob")
+    answer.expect("valid glob").0
 }

@@ -169,11 +169,17 @@ where
         std::iter::from_fn(move || {
             for Numbered { id, node } in candidates.by_ref() {
                 let value = match literals.format_spec_value(node, joined) {
-                    Some(spec) => spec,
-                    None => match literals.string_value(node, joined) {
-                        Some(text) => text,
-                        None => continue,
-                    },
+                    crate::domain::literal_facts::types::StringValueMatch::Value(spec) => spec,
+                    crate::domain::literal_facts::types::StringValueMatch::NotString => {
+                        match literals.string_value(node, joined) {
+                            crate::domain::literal_facts::types::StringValueMatch::Value(text) => {
+                                text
+                            }
+                            crate::domain::literal_facts::types::StringValueMatch::NotString => {
+                                continue;
+                            }
+                        }
+                    }
                 };
                 return Some(match value {
                     StringValue::Known(text) => BraceOutcome {

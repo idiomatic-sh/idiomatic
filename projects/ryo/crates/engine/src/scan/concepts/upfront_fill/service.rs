@@ -257,8 +257,13 @@ impl<W: FileInputsServicePort, I: Instruments> UpfrontFillServicePort for Upfron
         group: &PreparedGroup,
         binding_nums: &[BindingNumber],
         verdicts: &[Verdict],
-    ) -> Vec<Relation> {
-        collect_upfront_relations(catalog, group, binding_nums, verdicts)
+    ) -> super::types::UpfrontRelations {
+        super::types::UpfrontRelations(collect_upfront_relations(
+            catalog,
+            group,
+            binding_nums,
+            verdicts,
+        ))
     }
     type Sync<'a, 's, S, R>
         = GroupSyncWriter<'a, 's, Self, S, R>
@@ -482,7 +487,7 @@ impl<W: FileInputsServicePort, I: Instruments, S: Tables, R: RunServicePort<S>> 
                     .unwrap_or(&empty_shape);
                 let src_absent = absent_word(prepared_groups, peer_key);
                 if RelationCoverage::from((&peer.fact_cache, rel)) == RelationCoverage::Partial {
-                    let mut rel_partials = Vec::new();
+                    let mut rel_partials = crate::completeness::types::RulePartials::default();
                     let _added = self.policy.words().extend_partials_for(
                         &peer.fact_cache,
                         rel,

@@ -223,7 +223,7 @@ where
                 &mut packages.refused,
             );
         }
-        packages.entries = self.ports.packages.assembled(facts);
+        packages.entries = self.ports.packages.assembled(facts.into()).0;
         let unresolved = self.ports.catalogs.resolved(&mut packages);
         packages.refused.extend(unresolved);
         packages
@@ -237,9 +237,9 @@ where
             let mut notes = Vec::with_capacity(request.notes.len());
             for &bytes in request.notes {
                 if let Ok(note) = self.ports.notes.note_in(bytes) {
-                    notes.push(Some(note));
+                    notes.push(crate::domain::links::types::FileNote::Present(note));
                 } else {
-                    notes.push(None);
+                    notes.push(crate::domain::links::types::FileNote::Absent);
                 }
             }
             self.ports.links.linked(request.files, &notes, packages)

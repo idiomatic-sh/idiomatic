@@ -177,12 +177,12 @@ where
 
 /// While emitting, the service writes through the scoped column callback.
 /// Its output slot retains only the first partial report.
-impl<R: RelationsItem, S, Push: FnMut(R::Row)> Rows<R::Row>
+impl<Row, R: RelationsItem<Row = Row>, S, Push: FnMut(Row)> Rows<Row>
     for ColumnWriter<'_, S, R, Option<PartialRows>, Push>
 where
     CatalogMembership: From<[R; 0]>,
 {
-    fn write(&mut self, row: R::Row) {
+    fn write(&mut self, row: Row) {
         (self.producer)(row);
     }
     fn partial(&mut self, report: ReportText<'_>, missing: Missing) {

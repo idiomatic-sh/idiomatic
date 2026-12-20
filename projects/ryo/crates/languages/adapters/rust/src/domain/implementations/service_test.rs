@@ -1,5 +1,6 @@
 //! Unit tests for the `implementations` domain service.
 use super::interface::ImplementationsServicePort;
+use super::types::{ImplHeader, UniqueDeclaration};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::navigation::interface::NavigationServicePort as _;
@@ -92,7 +93,9 @@ fn subject(service: &impl ImplementationsServicePort, scenario: Input) -> Value 
                         == Kind::Node(Node::Name)
                 })
                 .and_then(|pos| {
-                    crate::fixtures::contracts::navigation(QuietKit).name_text(&tree, pos)
+                    Option::from(
+                        crate::fixtures::contracts::navigation(QuietKit).name_text(&tree, pos),
+                    )
                 })
             else {
                 return "missing name";
@@ -112,9 +115,9 @@ fn subject(service: &impl ImplementationsServicePort, scenario: Input) -> Value 
                 "unexpected index builds"
             } else if first != next {
                 "changed"
-            } else if first == Some(at) {
+            } else if first == UniqueDeclaration::Unique(at) {
                 "single"
-            } else if first.is_none() {
+            } else if first == UniqueDeclaration::Absent {
                 "ambiguous"
             } else {
                 "wrong position"
@@ -142,13 +145,17 @@ fn subject(service: &impl ImplementationsServicePort, scenario: Input) -> Value 
             };
             let found = ryo_language::author::concepts::element_reads::factory::new(QuietKit)
                 .positions(&elements)
-                .find(|at| crate::fixtures::contracts::navigation(QuietKit).kind(&tree, *at) == Kind::Node(Node::Impl))
-                .and_then(|at| service.implemented(&tree, &mut symbols, at))
-                .is_some_and(|header| {
-                    matches!(
-                        crate::lib_test::wiring::table(QuietKit).text_of(&symbols, tree.source, header.name),
+                .find(|at| {
+                    crate::fixtures::contracts::navigation(QuietKit).kind(&tree, *at)
+                        == Kind::Node(Node::Impl)
+                })
+                .is_some_and(|at| match service.implemented(&tree, &mut symbols, at) {
+                    ImplHeader::Found(header) => matches!(
+                        crate::lib_test::wiring::table(QuietKit)
+                            .text_of(&symbols, tree.source, header.name),
                         SymbolText::Text(name) if !<&str>::from(name).is_empty()
-                    )
+                    ),
+                    ImplHeader::Absent => false,
                 });
             if found { "nonempty" } else { "empty" }
         }

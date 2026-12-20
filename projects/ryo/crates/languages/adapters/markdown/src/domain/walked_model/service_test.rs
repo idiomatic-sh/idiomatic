@@ -3,7 +3,7 @@ use super::interface::WalkedModelServicePort;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::file_view::types::{
-    JoinedTarget, MarkdownFile, MarkdownScratch, MarkdownSyntax, Modelled, RowText,
+    JoinedTarget, MarkdownFile, MarkdownScratch, MarkdownSyntax, Modelled, RowText, TextSlices,
 };
 use crate::domain::labels::types::Defined;
 use crate::domain::model::interface::ModelServicePort as _;
@@ -71,7 +71,7 @@ fn subject(text: Input) -> Value {
         sections: &mut sections,
         text: &mut RowText::default(),
         target_joined: &mut JoinedTarget::default(),
-        target_parts: &mut Vec::new(),
+        target_parts: &mut TextSlices::default(),
     };
     assert_eq!(file.modelled, Modelled::Waiting);
     point

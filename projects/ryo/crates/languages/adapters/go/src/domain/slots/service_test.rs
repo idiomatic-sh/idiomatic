@@ -51,7 +51,7 @@ fn subject(parent_kind: Input) -> Value {
         Kind::Token(Token::Ident),
         Offset::from(0_u32),
         Offset::from(1_u32),
-        None,
+        crate::domain::modfile::types::DecodedToken::Raw,
     );
     out.leave(Offset::from(1_u32));
     out.leave(Offset::from(1_u32));

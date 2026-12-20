@@ -3,11 +3,7 @@
 use super::types::WalkParts;
 
 /// A registration retains typed constructors so each reader owns a fresh worker.
-pub trait BoundWalkServicePort {
-    /// Caller-selected roles.
-    type Roles;
-    /// Provider-private constructors.
-    type Constructors;
+pub trait BoundWalkServicePort<Roles, Constructors> {
     /// Produce fresh inputs for one language reader.
-    fn parts(&self) -> WalkParts<Self::Roles, Self::Constructors>;
+    fn parts(&self) -> WalkParts<Roles, Constructors>;
 }

@@ -1,6 +1,6 @@
 //! Contract for the `names` domain concept.
 
-use super::types::{Blankness, Dottedness, Unresolved};
+use super::types::{Blankness, Dottedness, ResolvedSymbol, Unresolved};
 use crate::domain::file_view::types::{WalkWords, WalkedTree};
 use ryo_language::CallArgumentRow;
 use ryo_language::Flag;
@@ -25,7 +25,7 @@ pub(crate) trait GoNamesServicePort {
         tree: &WalkedTree<'_>,
         symbols: &WalkWords<'_>,
         at: Position,
-    ) -> Option<Symbol>;
+    ) -> ResolvedSymbol;
     /// Returns the local binding name of an `ImportSpec`.
     fn import_binding(
         &self,
@@ -39,7 +39,7 @@ pub(crate) trait GoNamesServicePort {
         tree: &WalkedTree<'_>,
         symbols: &WalkWords<'_>,
         ident: Position,
-    ) -> Option<Symbol>;
+    ) -> ResolvedSymbol;
     /// Classifies whether `ident` is the blank identifier `_`.
     fn blankness(&self, tree: &WalkedTree<'_>, ident: Position) -> Blankness;
     /// Returns the field name induced by an embedded struct field type.
@@ -48,14 +48,14 @@ pub(crate) trait GoNamesServicePort {
         tree: &WalkedTree<'_>,
         symbols: &WalkWords<'_>,
         at: Position,
-    ) -> Option<Symbol>;
+    ) -> ResolvedSymbol;
     /// Returns the base dotted type name stripping pointers, parens, and type arguments.
     fn base_of(
         &self,
         tree: &WalkedTree<'_>,
         symbols: &WalkWords<'_>,
         at: Position,
-    ) -> Option<Symbol>;
+    ) -> ResolvedSymbol;
     /// Strips comment delimiters and interns the inner comment text.
     fn comment_text(&self, tree: &WalkedTree<'_>, symbols: &WalkWords<'_>, at: Position) -> Symbol;
     /// Returns `Flag::Raised` if the comment at `at` is a Go doc comment.

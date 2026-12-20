@@ -1,9 +1,7 @@
 //! Contract for binary wire encoding and decoding of [`ProgramsSnapshot`].
 
-use super::super::super::constants::VERSION_BYTES;
 use super::super::pack_wire::types::{WireBytes, WireOwnedBytes};
-use crate::domain::pack_cache::types::PackDecodeFault;
-use crate::domain::pack_cache::types::PackFrameFault;
+use crate::domain::pack_cache::types::{PackDecodeFault, PackFrameFault, VersionLabel};
 use instrumentation::Instruments;
 use ryo_programs::load::types::Programs;
 use ryo_programs::program_snapshot::types::ProgramsSnapshot;
@@ -14,7 +12,7 @@ pub(crate) trait ProgramCodecServicePort: Send + Sync {
     type Instruments: Instruments;
 
     /// Stable identifier for this binary payload layout.
-    const PAYLOAD_VERSION: [u8; VERSION_BYTES];
+    const PAYLOAD_VERSION: VersionLabel;
 
     /// Encode a refusal-free group and release the snapshot before framing.
     ///

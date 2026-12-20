@@ -2,7 +2,7 @@
 
 use super::super::errors::QueryHeadingsError;
 use super::super::interface::QueryHeadingsOutboundPort;
-use super::super::types::Heading;
+use super::super::types::{Heading, QueryHeadings};
 use ryo_ryoql::ryo_ql_syntax::schema::RyoQlQuery;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -39,11 +39,11 @@ impl QueryHeadingsFake {
 }
 
 impl QueryHeadingsOutboundPort for QueryHeadingsFake {
-    fn headings(&self, _query: &RyoQlQuery) -> Result<Vec<Heading>, QueryHeadingsError> {
+    fn headings(&self, _query: &RyoQlQuery) -> Result<QueryHeadings, QueryHeadingsError> {
         let mut count = self.calls.lock().unwrap_or_else(PoisonError::into_inner);
         *count += 1_usize;
         drop(count);
-        self.answer.clone()
+        self.answer.clone().map(QueryHeadings)
     }
 }
 

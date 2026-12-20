@@ -227,8 +227,8 @@ where
         symbols: &Symbols,
         request: WordProjectionRequest<'_>,
         dict: &mut Dictionary,
-        cache: &mut Vec<TextId>,
-        out: &mut Vec<TextId>,
+        cache: &mut super::types::PositionWordBuffer,
+        out: &mut super::types::PositionWordBuffer,
     ) -> NonAsciiBareWord {
         /// Maximum dense `Symbol` index cached in `cache` before falling back to direct lookup.
         const MAX_CACHED_SYMBOL: usize = 65_536;
@@ -380,7 +380,7 @@ where
             value: Some(PreparedPassGroups {
                 results,
                 language_name,
-                by_group,
+                by_group: by_group.0,
             }),
         }
     }

@@ -339,13 +339,17 @@ fn check(service: &impl CatalogsServicePort) {
     let mut packages = PackageSet::default();
     assert_eq!(service.resolved(&mut packages).len(), 0);
     assert_eq!(
-        service
-            .overridden(Binding("**/lib"))
-            .as_ref()
-            .map(|name| name.0.as_ref()),
+        Option::<crate::domain::packages::types::PackageName>::from(
+            service.overridden(Binding("**/lib"))
+        )
+        .as_ref()
+        .map(|name| name.0.as_ref()),
         Some("lib")
     );
-    assert!(service.overridden(Binding("lib/*")).is_none());
+    assert_eq!(
+        service.overridden(Binding("lib/*")),
+        super::types::OverriddenPackage::Other
+    );
 }
 
 /// Classify a declared version separately from workspace membership.

@@ -130,8 +130,8 @@ where
         table: &S::Table,
         shape: &Shape,
         emit: &BoundEmit,
-        file_sources: &FxHashMap<FileId, FileSource<'_>>,
-    ) -> Result<Vec<AnswerPlace>, FileRefusal> {
+        file_sources: &crate::cross_file::concepts::framing::types::FileSourceMap<'_>,
+    ) -> Result<super::types::CandidatePlaces, FileRefusal> {
         let Self {
             owner,
             store,
@@ -208,9 +208,9 @@ where
                 }
                 places.push(answer_loc);
             }
-            Ok(places)
+            Ok(super::types::CandidatePlaces(places))
         })();
-        let rows_len = located.as_ref().map_or(0_usize, Vec::len);
+        let rows_len = located.as_ref().map_or(0_usize, |places| places.len());
         kit.leave(
             loc_start,
             &[MeasurementCount {
@@ -458,7 +458,7 @@ where
         files: &[RequestFile<'_>],
         inventory: &[FilePath],
         inventory_numbers: &[FileId],
-    ) -> Result<Vec<FileId>, FileRefusal> {
+    ) -> Result<super::types::AdmittedFileIds, FileRefusal> {
         let mut admitted = Vec::with_capacity(files.len());
         let mut seen = BTreeSet::new();
         for file in files {
@@ -476,14 +476,14 @@ where
             }
             admitted.push(num);
         }
-        Ok(admitted)
+        Ok(super::types::AdmittedFileIds(admitted))
     }
 
     fn validate_closed_plan(
         &self,
         plan: &PreparedProgram,
         root: PlanNodeId,
-        carried_nodes: &FxHashSet<PlanNodeId>,
+        carried_nodes: &crate::cross_file::concepts::framing::types::CarriedNodeSet,
         incomplete: &[IncompleteRead],
     ) -> Result<(), FileRefusal> {
         let mut demanded = Vec::new();

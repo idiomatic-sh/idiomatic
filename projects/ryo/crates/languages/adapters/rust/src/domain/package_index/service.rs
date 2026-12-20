@@ -1,15 +1,16 @@
 //! The packages of a repository as extents of directories: which package holds a file, and which files belong to a package at all.
 use super::interface::PackageIndexServicePort;
-use super::types::{ExtentReach, Index, IndexedProject, ListIndex, PackageDirectory};
+use super::types::{
+    ExtentReach, Index, IndexedProject, ListIndex, OwningPackage, PackageDirectory,
+};
 use crate::domain::paths::interface::PathsServicePort as Paths;
-use crate::domain::paths::types::{Lying, RepoPath};
+use crate::domain::paths::types::{Lying, RepoPath, RepoPathSet};
 use crate::domain::rust_targets::interface::BatchServicePort as Batch;
-use crate::domain::rust_targets::types::Package;
+use crate::domain::rust_targets::types::{Package, PackageTargetRoots};
 use ryo_language::Count;
 use ryo_language::Instruments;
 use ryo_language::PointName;
 use ryo_language::author::types::FilePath;
-use std::collections::{BTreeMap, BTreeSet};
 
 /// How many directories deep a path is.
 fn depth(path: &RepoPath) -> Count {
@@ -38,20 +39,22 @@ impl<I: Instruments, P: Paths, T: Batch> PackageIndexService<I, P, T> {
     }
 }
 impl<I: Instruments, P: Paths, T: Batch> PackageIndexServicePort for PackageIndexService<I, P, T> {
-    fn package_of<'a>(&self, index: &'a Index, file: &RepoPath) -> Option<&'a RepoPath> {
-        index
-            .extents
-            .iter()
-            .filter(|extent| self.paths.within(file, &extent.directory) == Lying::Within)
-            .max_by_key(|extent| (depth(&extent.directory), extent.reach))
-            .and_then(|extent| index.directories.get(extent.package.0))
-            .map(|package| &package.directory)
+    fn package_of<'a>(&self, index: &'a Index, file: &RepoPath) -> OwningPackage<'a> {
+        OwningPackage::from(
+            index
+                .extents
+                .iter()
+                .filter(|extent| self.paths.within(file, &extent.directory) == Lying::Within)
+                .max_by_key(|extent| (depth(&extent.directory), extent.reach))
+                .and_then(|extent| index.directories.get(extent.package.0))
+                .map(|package| &package.directory),
+        )
     }
     fn build(
         &self,
         files: &[FilePath],
         outputs: &[RepoPath],
-        roots: &BTreeMap<RepoPath, BTreeSet<RepoPath>>,
+        roots: &PackageTargetRoots,
     ) -> IndexedProject {
         // Retain the historical measurement identity of the index build.
         let start = self.instruments.enter(PointName::from(concat!(
@@ -59,7 +62,7 @@ impl<I: Instruments, P: Paths, T: Batch> PackageIndexServicePort for PackageInde
             stringify!(::),
             stringify!(PackageIndexBuilder.build)
         )));
-        let kept = files
+        let kept: RepoPathSet = files
             .iter()
             .map(|file| RepoPath(file.as_ref().into()))
             .filter(|file| {
@@ -68,7 +71,7 @@ impl<I: Instruments, P: Paths, T: Batch> PackageIndexServicePort for PackageInde
                     .any(|each| !each.is_empty() && self.paths.within(file, each) == Lying::Within)
             })
             .collect();
-        let directories = self.targets.visit_roots(&kept, roots);
+        let directories = self.targets.visit_roots(&kept, roots).0;
         let mut owners = Index {
             directories,
             extents: Vec::new(),

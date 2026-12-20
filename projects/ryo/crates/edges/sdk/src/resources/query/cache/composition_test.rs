@@ -726,14 +726,14 @@ impl QueryUseCase for FakeCacheWorkflow {
 
     fn query_batch(
         &self,
-        _: Vec<BatchQueryRequest>,
-    ) -> Vec<Result<CoreQueryReport, CoreQueryError>> {
+        _: ryo_query::inbound::use_cases::query::types::BatchQueryRequests,
+    ) -> ryo_query::inbound::use_cases::query::types::BatchQueryOutcomes {
         panic!("query_batch unused by cache composition test")
     }
 
     fn query_batch_with_tally(
         &self,
-        _: Vec<BatchQueryRequest>,
+        _: ryo_query::inbound::use_cases::query::types::BatchQueryRequests,
     ) -> QueryBatchReport<CoreQueryError> {
         panic!("query_batch_with_tally unused by cache composition test")
     }
@@ -767,12 +767,12 @@ impl QueryUseCase for FakeCacheWorkflow {
 
     fn cache_keep(
         &self,
-        scopes: Vec<QueryKeptScope>,
+        scopes: ryo_query::inbound::use_cases::query::types::QueryKeptScopes,
     ) -> Result<QueryCacheKeepOutcome, CoreQueryError> {
         match self.persistence {
             QueryCachePersistence::Discard => Ok(QueryCacheKeepOutcome::Discarded),
             QueryCachePersistence::Active => {
-                *self.scopes.lock().unwrap_or_else(PoisonError::into_inner) = scopes;
+                *self.scopes.lock().unwrap_or_else(PoisonError::into_inner) = scopes.0;
                 Ok(QueryCacheKeepOutcome::Kept)
             }
         }

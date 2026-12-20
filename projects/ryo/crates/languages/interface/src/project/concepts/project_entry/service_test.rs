@@ -41,9 +41,11 @@ struct MemberEntry {
     include: bool,
 }
 
+struct MemberEntries(Vec<MemberEntry>);
+
 crate::reads! {
-    FilteredMembers => WorkspaceMember, manifests(Vec<MemberEntry>) |input, _symbols|
-    model entries: &[MemberEntry] = (Some(input.derived.as_slice())) {
+    FilteredMembers => WorkspaceMember, manifests(MemberEntries) |input, _symbols|
+    model entries: &[MemberEntry] = (Some(input.derived.0.as_slice())) {
         each (entries.iter()) as entry {
             require entry.include;
             row {
@@ -77,7 +79,7 @@ fn reads_macro_filters_rows_and_emits_partials() {
         notes: &[],
         wanted: &[],
     };
-    let derived = vec![
+    let derived = MemberEntries(vec![
         MemberEntry {
             workspace: FileId::from(1_u32),
             package: FileId::from(2_u32),
@@ -88,7 +90,7 @@ fn reads_macro_filters_rows_and_emits_partials() {
             package: FileId::from(3_u32),
             include: true,
         },
-    ];
+    ]);
     let input = ManifestInput {
         request: &request,
         derived: &derived,
@@ -124,9 +126,11 @@ fn reads_macro_filters_rows_and_emits_partials() {
 
 struct StreamingMembers;
 
+struct StreamCounter(AtomicUsize);
+
 crate::reads! {
-    StreamingMembers => WorkspaceMember, manifests(AtomicUsize) |input, _symbols|
-    model delivered: &AtomicUsize = (Some(input.derived)) {
+    StreamingMembers => WorkspaceMember, manifests(StreamCounter) |input, _symbols|
+    model delivered: &AtomicUsize = (Some(&input.derived.0)) {
         row { workspace: value(FileId::from(1_u32)), package: value(FileId::from(2_u32)), }
         require delivered.load(Ordering::Relaxed) == 1;
         partial "incomplete" => Missing::Any;
@@ -157,7 +161,7 @@ impl Rows<WorkspaceMemberRow> for BorrowedSink<'_> {
 
 #[test]
 fn reader_delivers_each_write_to_a_borrowed_sink_before_continuing() {
-    let delivered = AtomicUsize::new(0);
+    let delivered = StreamCounter(AtomicUsize::new(0));
     let input = ManifestInput {
         derived: &delivered,
         request: &ProjectRequest {
@@ -178,9 +182,9 @@ fn reader_delivers_each_write_to_a_borrowed_sink_before_continuing() {
         &crate::connection::concepts::manifest::factory::new(Off, author_fixture::table()),
         &input,
         &mut Symbols::default(),
-        ManifestSink::from(&mut BorrowedSink(&delivered)),
+        ManifestSink::from(&mut BorrowedSink(&delivered.0)),
     );
-    assert_eq!(delivered.load(Ordering::Relaxed), 3);
+    assert_eq!(delivered.0.load(Ordering::Relaxed), 3);
 }
 
 #[test]

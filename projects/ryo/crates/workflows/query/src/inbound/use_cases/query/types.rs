@@ -9,6 +9,7 @@ use super::constants::{
     POINT_ROWS_MEMORY, POINT_ROWS_REPORT, POINT_ROWS_REQUEST, RULE_ID_SEPARATOR,
     UNSPANNED_REFUSAL_DISPLAY,
 };
+use super::errors::QueryError;
 use crate::application::pipeline::constants::{PORT_CACHE, PORT_CORPUS, PORT_MEMORY};
 use crate::application::pipeline::types::{
     CaseSource, Corpus, CorpusQueryRequest, NamedQuery, PipelineReport, Port, UnclaimedPolicy,
@@ -38,6 +39,7 @@ use crate::outbound::path_globs::types::Glob;
 use crate::outbound::refusal::types::Refusal;
 use crate::outbound::session_report::types::RoundTally;
 use core::fmt::{Debug, Display, Formatter, Result as FmtResult};
+use core::ops::{Deref, DerefMut};
 use instrumentation::{CountName, OutcomeName, PointName};
 use ryo_engine::answers::types::RowKeeping;
 use ryo_engine::completeness::types::CompletenessParts;
@@ -1207,6 +1209,182 @@ pub struct QueryKeptScope {
     pub payload: Bytes,
 }
 
+/// Ordered batch of [`BatchQueryRequest`] items passed to
+/// [`super::interface::QueryUseCase::query_batch`] and
+/// [`super::interface::QueryUseCase::query_batch_with_tally`].
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BatchQueryRequests(pub Vec<BatchQueryRequest>);
+
+impl Deref for BatchQueryRequests {
+    type Target = Vec<BatchQueryRequest>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl DerefMut for BatchQueryRequests {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl From<Vec<BatchQueryRequest>> for BatchQueryRequests {
+    fn from(value: Vec<BatchQueryRequest>) -> Self {
+        Self(value)
+    }
+}
+
+impl From<BatchQueryRequests> for Vec<BatchQueryRequest> {
+    fn from(value: BatchQueryRequests) -> Self {
+        value.0
+    }
+}
+
+impl FromIterator<BatchQueryRequest> for BatchQueryRequests {
+    fn from_iter<T>(iter: T) -> Self
+    where
+        T: IntoIterator<Item = BatchQueryRequest>,
+    {
+        Self(iter.into_iter().collect())
+    }
+}
+
+impl IntoIterator for BatchQueryRequests {
+    type Item = BatchQueryRequest;
+    type IntoIter = std::vec::IntoIter<BatchQueryRequest>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a BatchQueryRequests {
+    type Item = &'a BatchQueryRequest;
+    type IntoIter = core::slice::Iter<'a, BatchQueryRequest>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
+/// Ordered per-slot outcomes returned by [`super::interface::QueryUseCase::query_batch`].
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BatchQueryOutcomes(pub Vec<Result<QueryReport, QueryError>>);
+
+impl Deref for BatchQueryOutcomes {
+    type Target = Vec<Result<QueryReport, QueryError>>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl DerefMut for BatchQueryOutcomes {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl From<Vec<Result<QueryReport, QueryError>>> for BatchQueryOutcomes {
+    fn from(value: Vec<Result<QueryReport, QueryError>>) -> Self {
+        Self(value)
+    }
+}
+
+impl From<BatchQueryOutcomes> for Vec<Result<QueryReport, QueryError>> {
+    fn from(value: BatchQueryOutcomes) -> Self {
+        value.0
+    }
+}
+
+impl FromIterator<Result<QueryReport, QueryError>> for BatchQueryOutcomes {
+    fn from_iter<T>(iter: T) -> Self
+    where
+        T: IntoIterator<Item = Result<QueryReport, QueryError>>,
+    {
+        Self(iter.into_iter().collect())
+    }
+}
+
+impl IntoIterator for BatchQueryOutcomes {
+    type Item = Result<QueryReport, QueryError>;
+    type IntoIter = std::vec::IntoIter<Result<QueryReport, QueryError>>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a BatchQueryOutcomes {
+    type Item = &'a Result<QueryReport, QueryError>;
+    type IntoIter = core::slice::Iter<'a, Result<QueryReport, QueryError>>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
+/// Persisted findings scopes passed to [`super::interface::QueryUseCase::cache_keep`].
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct QueryKeptScopes(pub Vec<QueryKeptScope>);
+
+impl Deref for QueryKeptScopes {
+    type Target = Vec<QueryKeptScope>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl DerefMut for QueryKeptScopes {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl From<Vec<QueryKeptScope>> for QueryKeptScopes {
+    fn from(value: Vec<QueryKeptScope>) -> Self {
+        Self(value)
+    }
+}
+
+impl From<QueryKeptScopes> for Vec<QueryKeptScope> {
+    fn from(value: QueryKeptScopes) -> Self {
+        value.0
+    }
+}
+
+impl FromIterator<QueryKeptScope> for QueryKeptScopes {
+    fn from_iter<T>(iter: T) -> Self
+    where
+        T: IntoIterator<Item = QueryKeptScope>,
+    {
+        Self(iter.into_iter().collect())
+    }
+}
+
+impl IntoIterator for QueryKeptScopes {
+    type Item = QueryKeptScope;
+    type IntoIter = std::vec::IntoIter<QueryKeptScope>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a QueryKeptScopes {
+    type Item = &'a QueryKeptScope;
+    type IntoIter = core::slice::Iter<'a, QueryKeptScope>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
 /// Whether the bound findings cache retains entries or discards every write.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum QueryCachePersistence {
@@ -1320,7 +1498,7 @@ pub struct QueryBatchReport<E> {
 /// Internal validated rows request prepared before memory checks and pipeline execution.
 pub(super) struct PlannedRowsRequest {
     /// Resolved headings per query in input order.
-    pub(super) heading_names: Vec<Vec<ColumnName>>,
+    pub(super) heading_names: Vec<crate::domain::decode::types::QueryColumnHeadings>,
     /// Zero-padded sequential rule identifiers in input order.
     pub(super) rule_ids: Vec<RuleId>,
     /// Prepared internal pipeline request.

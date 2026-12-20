@@ -65,14 +65,19 @@ where
     where
         Self: 'a;
 
-    fn plain_type_name(&self, tree: &TypeScriptFile<'_>, at: Position) -> Option<Position> {
+    fn plain_type_name(
+        &self,
+        tree: &TypeScriptFile<'_>,
+        at: Position,
+    ) -> super::types::PlainTypeName {
         if self.syntax.kind(tree, at) != Kind::Node(Node::TSTypeReference) {
-            return None;
+            return super::types::PlainTypeName::Absent;
         }
         self.names
             .nodes(tree, at)
             .next()
             .filter(|name| self.syntax.kind(tree, *name) == Kind::Node(Node::Identifier))
+            .into()
     }
 
     fn holder(&self, tree: &TypeScriptFile<'_>, at: Position) -> NodeId {
@@ -123,7 +128,9 @@ where
                 .views
                 .of_kinds(file, &[Kind::Node(Node::TSTypeReference)])
             {
-                let Some(written) = reader.plain_type_name(file, at) else {
+                let super::types::PlainTypeName::Present(written) =
+                    reader.plain_type_name(file, at)
+                else {
                     continue;
                 };
                 let name = reader.names.identifier(file, &mut words, written);
@@ -132,7 +139,9 @@ where
                     bindings.indexed(file, &mut index);
                 }
                 let index = file.model.bindings.borrow();
-                let Some(definition) = bindings.declaration(file, &index, written) else {
+                let crate::domain::bindings::types::ResolvedDeclaration::Present(definition) =
+                    bindings.declaration(file, &index, written)
+                else {
                     continue;
                 };
                 rows.write(ResolvesRow {
