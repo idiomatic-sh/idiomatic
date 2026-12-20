@@ -4,44 +4,56 @@ query = '''
 let arena = select path from "filesystem.file" where matches(path, "(^|/)crates/languages/adapters/typescript/src/outbound/syntax/adapters/oxc_parser/arena[.]rs$");
 let files = extend(from=arena, values={"name":"oxc_parser/arena.rs"});
 let definitions = select file as path, name from "defines" where glob_any(name, "{FlatArena,collect_flow,ensure_elements,hydrate_segment,ScriptReadServicePort,AnalysisRequest}");
-let imports = select file, target from "static-import";
-let references = select file, target from "reference";
+let all-imports = select occurrence as id, file, binding, target from "static-import";
+let imports = select id, file, target from all-imports;
+let references = select occurrence as id, file, target from "reference" where matches(target, "::");
 let paths = union(left=imports, right=references);
 let direct = extend(from=paths, values={"prefix":""});
-let all-imports = select occurrence as id, file, binding, target from "static-import";
-let bare-edges = select l.id as src, r.id as dst from all-imports as l join all-imports as r on l.file = r.file and r.target = l.binding;
+let module-scopes = select id from "syntax-tree" where glob_any(kind, "{source-file,item-list}");
+let blocks = select id from "syntax-tree" where kind = "stmt-list";
+let scopes = union(left=module-scopes, right=blocks);
+let bindings = axis(from=all-imports, relation="syntax-child", direction=nearest-ancestor, domain=scopes);
+let unqualified = select id, file, target from paths where not glob_any(target, "super::*");
+let in-blocks = axis(from=unqualified, relation="syntax-child", direction=ancestor, domain=blocks);
+let in-module = axis(from=unqualified, relation="syntax-child", direction=nearest-ancestor, domain=module-scopes);
+let local-paths = union(left=in-blocks, right=in-module);
+let super-paths = select id, file, target from paths where glob_any(target, "super::*");
+let origins = axis(from=super-paths, relation="syntax-child", direction=nearest-ancestor, domain=module-scopes);
+let parents = axis(from=module-scopes, relation="syntax-child", direction=nearest-ancestor, domain=module-scopes);
+let parent-paths = select p.id as id, p.file as file, p.target as target, m.related as related from origins as p join parents as m on p.related = m.id;
+let scoped = union(left=local-paths, right=parent-paths);
+let names = replace(from=scoped, text="target", pattern="^super::|::.*$", replacement="", output="head");
+let bound = select b.id as src, p.id as dst, p.file as file, p.target as target from names as p join bindings as b on p.related = b.related and p.head = b.binding;
+let members = replace(from=bound, text="target", pattern="^(super::)?[^:]+", replacement="", output="suffix");
+let edges = select m.src as src, m.dst as dst, m.suffix as suffix from members as m join all-imports as i on m.dst = i.id;
+let bare-edges = select src, dst from edges where suffix = "";
 let alias-reach = closure(edges=bare-edges, source="src", destination="dst");
-let ra-direct = select id, file, binding from all-imports where matches(target, "^(::)?ra_ap_syntax$");
-let ra-dst = select r.dst as id from alias-reach as r join ra-direct as d on r.src = d.id;
-let ra-chained = select i.id as id, i.file as file, i.binding as binding from all-imports as i join ra-dst as d on i.id = d.id;
+let ra-direct = select id from all-imports where matches(target, "^(::)?ra_ap_syntax$");
+let ra-chained = select r.dst as id from alias-reach as r join ra-direct as d on r.src = d.id;
 let ra-bindings = union(left=ra-direct, right=ra-chained);
 let ra-mods = extend(from=ra-bindings, values={"target":"ra_ap_syntax"});
-let std-direct = select id, file, binding from all-imports where matches(target, "^(::)?std$");
-let std-dst = select r.dst as id from alias-reach as r join std-direct as d on r.src = d.id;
-let std-chained = select i.id as id, i.file as file, i.binding as binding from all-imports as i join std-dst as d on i.id = d.id;
+let std-direct = select id from all-imports where matches(target, "^(::)?std$");
+let std-chained = select r.dst as id from alias-reach as r join std-direct as d on r.src = d.id;
 let std-bindings = union(left=std-direct, right=std-chained);
 let std-mods = extend(from=std-bindings, values={"target":"std"});
-let thread-direct = select id, file, binding from all-imports where matches(target, "^(::)?std::thread$");
-let thread-via-std = select i.id as id, i.file as file, i.binding as binding from all-imports as i join std-bindings as s on i.file = s.file where i.target = concat(s.binding, "::thread");
+let thread-direct = select id from all-imports where matches(target, "^(::)?std::thread$");
+let thread-via-std = select e.dst as id from edges as e join std-bindings as s on e.src = s.id where e.suffix = "::thread";
 let thread-base = union(left=thread-direct, right=thread-via-std);
-let thread-dst = select r.dst as id from alias-reach as r join thread-base as d on r.src = d.id;
-let thread-chained = select i.id as id, i.file as file, i.binding as binding from all-imports as i join thread-dst as d on i.id = d.id;
+let thread-chained = select r.dst as id from alias-reach as r join thread-base as d on r.src = d.id;
 let thread-bindings = union(left=thread-base, right=thread-chained);
 let thread-mods = extend(from=thread-bindings, values={"target":"std::thread"});
-let sync-direct = select id, file, binding from all-imports where matches(target, "^(::)?std::sync$");
-let sync-via-std = select i.id as id, i.file as file, i.binding as binding from all-imports as i join std-bindings as s on i.file = s.file where i.target = concat(s.binding, "::sync");
+let sync-direct = select id from all-imports where matches(target, "^(::)?std::sync$");
+let sync-via-std = select e.dst as id from edges as e join std-bindings as s on e.src = s.id where e.suffix = "::sync";
 let sync-base = union(left=sync-direct, right=sync-via-std);
-let sync-dst = select r.dst as id from alias-reach as r join sync-base as d on r.src = d.id;
-let sync-chained = select i.id as id, i.file as file, i.binding as binding from all-imports as i join sync-dst as d on i.id = d.id;
+let sync-chained = select r.dst as id from alias-reach as r join sync-base as d on r.src = d.id;
 let sync-bindings = union(left=sync-base, right=sync-chained);
 let sync-mods = extend(from=sync-bindings, values={"target":"std::sync"});
 let mods-a = union(left=ra-mods, right=std-mods);
 let mods-b = union(left=thread-mods, right=sync-mods);
 let modules = union(left=mods-a, right=mods-b);
-let qualified = select p.file as file, p.target as target, m.target as prefix from paths as p join modules as m on p.file = m.file where starts_with(p.target, concat(m.binding, "::"));
-let members = replace(from=qualified, text="target", pattern="^[^:]+", replacement="", output="suffix");
+let qualified = select p.file as file, p.target as target, m.target as prefix, p.suffix as suffix from members as p join modules as m on p.src = m.id;
 let written = select file, target, prefix, target as suffix from direct;
-let candidates = union(left=written, right=members);
+let candidates = union(left=written, right=qualified);
 let retired = select file as path, target as name from candidates where
     (matches(file, "(^|/)crates/languages/adapters/rust/src/") and matches(concat(prefix, suffix), "^(::)?ra_ap_syntax::Parse(::|$)")) or
     (matches(file, "(^|/)crates/languages/adapters/typescript/src/") and matches(concat(prefix, suffix), "^(::)?std::(thread::scope|sync::mpsc)(::|$)"));
@@ -127,3 +139,28 @@ then.findings = [
   { path = "crates/languages/adapters/typescript/src/other.rs" },
   { path = "crates/languages/adapters/typescript/src/chained.rs" },
 ]
+
+[[scenarios]]
+id = "enclosing-imports"
+scenario = "Functions can use enclosing aliases, including a parent module's alias through super."
+given.files.'crates/languages/adapters/typescript/src/walk.rs' = "use std::thread as t; fn walk() { t::scope(run); }"
+given.files.'crates/languages/adapters/typescript/src/inner.rs' = "use std::thread as t; mod inner { fn f() { super::t::scope(run); } }"
+given.files.'crates/languages/adapters/typescript/src/chain.rs' = "mod a { use std::thread as t; use t as worker; fn f() { worker::scope(run); } }"
+given.files.'crates/languages/adapters/typescript/src/parent.rs' = "use std as s; mod inner { use super::s::sync as bus; fn f() { bus::mpsc::channel(); } }"
+given.files.'crates/languages/adapters/typescript/src/blocks.rs' = "fn f() { use std::thread as t; { t::scope(run); } }"
+then.findings = [
+  { path = "crates/languages/adapters/typescript/src/walk.rs" },
+  { path = "crates/languages/adapters/typescript/src/inner.rs" },
+  { path = "crates/languages/adapters/typescript/src/chain.rs" },
+  { path = "crates/languages/adapters/typescript/src/parent.rs" },
+  { path = "crates/languages/adapters/typescript/src/blocks.rs" },
+]
+
+[[scenarios]]
+id = "disjoint-imports"
+scenario = "Imports in sibling modules or blocks cannot supply a path or an intermediate alias."
+given.files.'crates/languages/adapters/typescript/src/walk.rs' = "mod a { use std::thread as t; } mod b { mod t { pub fn scope() {} } fn f() { t::scope(); } }"
+given.files.'crates/languages/adapters/typescript/src/chain.rs' = "mod a { use std::thread as t; } mod b { mod t { pub fn scope() {} } use t as worker; fn f() { worker::scope(); } }"
+given.files.'crates/languages/adapters/typescript/src/worker.rs' = "mod a { use std as s; } mod b { mod s { pub mod thread { pub fn scope() {} } } use s::thread; fn f() { thread::scope(); } }"
+given.files.'crates/languages/adapters/typescript/src/blocks.rs' = "fn f() { { use std::thread as t; } { mod t { pub fn scope() {} } t::scope(); } }"
+then.findings = []
