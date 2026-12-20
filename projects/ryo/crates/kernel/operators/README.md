@@ -6,6 +6,12 @@ Ryo uses this catalog of relational operators to resolve query names, check outp
 
 ```rust
 use ryo_operators::operator_catalog::concepts::operator_bindings;
+use ryo_operators::compare::concepts::scalar_vm::interface::{RegisterMachineServicePort as _, ScalarVmServicePort};
+use ryo_operators::compare::types::{AnswerBank, Scalar, SourceColumns};
+use ryo_operators::kernels::concepts::flat_eval::interface::{FlatCompilerServicePort as _, FlatEvalServicePort};
+use ryo_operators::operator_catalog::errors::OperatorFault;
+use ryo_table::column_read::interface::ColumnReadServicePort;
+use ryo_table::table::types::RowNumber;
 use operator_bindings::interface::OperatorBindingsServicePort as _;
 use operator_bindings::types::SelectedRecipe;
 use ryo_operators::operands::types::{ConstantRow, StepInputs};
@@ -68,6 +74,21 @@ assert_eq!(
     compare.holds(&test, b"lib.rs".as_slice().into()),
     PredicateOutcome::Holds
 );
+
+// Bind one set of scan columns for both compilation and execution.
+fn check_rows<C: ColumnReadServicePort, F: FlatEvalServicePort>(
+    flat: &F,
+    vm: &mut impl ScalarVmServicePort,
+    answers: &mut AnswerBank,
+    columns: &[SourceColumns<C>],
+    predicate: &Scalar,
+    rows: &[RowNumber],
+) -> Result<PredicateOutcome, OperatorFault> {
+    let compiler = F::Compiler::from((flat, columns));
+    let code = compiler.compile_value(predicate);
+    let mut machine = vm.row_machine(answers)(columns);
+    machine.execute_program(&code, rows).map(PredicateOutcome::from)
+}
 
 let kit = instrumentation::Off;
 let indexes = ryo_table::row_lookup::factory::new(kit, IndexSpare::default());

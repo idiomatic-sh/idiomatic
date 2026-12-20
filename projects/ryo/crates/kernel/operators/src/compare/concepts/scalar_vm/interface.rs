@@ -1,6 +1,6 @@
 //! Execute bound register programs with the caller's worker policy.
 use crate::compare::schema::{FileDecision, ScalarCell};
-use crate::compare::types::{AnswerBank, Scalar};
+use crate::compare::types::{AnswerBank, Scalar, SourceColumns};
 use crate::kernels::concepts::flat_eval::schema::ScalarProgram;
 use crate::operands::types::FileDomain;
 use crate::operator_catalog::errors::OperatorFault;
@@ -10,13 +10,18 @@ use ryo_table::table::types::{CellWord, RowNumber};
 
 /// Bind the worker's cache once per scan.
 pub trait ScalarVmServicePort: ScalarMatchServicePort {
-    /// The worker's execution policy, borrowed for one scan.
-    type Machine<'a>: RegisterMachineServicePort + 'a
+    /// Bind the same source columns as the compiler and reuse registers for one scan.
+    type Machine<'a, C: ColumnRead + 'a>: RegisterMachineServicePort + 'a
     where
         Self: 'a;
 
-    /// Reuse registers and match results across programs and rows.
-    fn row_machine<'a>(&'a mut self, answers: &'a mut AnswerBank) -> Self::Machine<'a>;
+    /// Construct the machine once per scan with the worker's answer bank.
+    fn row_machine<'a, C>(
+        &'a mut self,
+        answers: &'a mut AnswerBank,
+    ) -> impl FnOnce(&'a [SourceColumns<C>]) -> Self::Machine<'a, C>
+    where
+        C: ColumnRead + 'a;
     /// Compile with the file word in every column position.
     ///
     /// # Errors
@@ -37,11 +42,9 @@ pub trait RegisterMachineServicePort {
     ///
     /// # Errors
     /// Propagates the first reached fault without evaluating skipped operands.
-    fn execute_program<C>(
+    fn execute_program(
         &mut self,
-        code: &ScalarProgram<'_, C>,
+        code: &ScalarProgram<'_>,
         rows: &[RowNumber],
-    ) -> Result<ScalarCell, OperatorFault>
-    where
-        C: ColumnRead;
+    ) -> Result<ScalarCell, OperatorFault>;
 }

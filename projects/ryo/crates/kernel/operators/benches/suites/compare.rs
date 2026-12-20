@@ -22,7 +22,10 @@ use op::compare::concepts::{glob_matching, glob_pattern};
 use op::compare::schema::FileDecision;
 use op::compare::types::SourceColumns;
 use op::compare::types::{AnswerBank, AnswerScope, Scalar};
-use op::kernels::concepts::flat_eval::schema::ScalarProgram;
+use op::kernels::concepts::flat_eval;
+use op::kernels::concepts::flat_eval::interface::{
+    FlatCompilerServicePort as _, FlatEvalServicePort,
+};
 use op::match_binding::interface::MatchBindingServicePort;
 use op::operands::types::FileDomain;
 use op::scalar_match::interface::ScalarMatchServicePort as _;
@@ -46,6 +49,7 @@ use ryo_replay::{
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextCount};
+use ryo_table::column_read::interface::ColumnReadServicePort;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, CellWord, ColumnName, ShapeColumn};
 use ryo_tree::tree_read::interface::TreeReadServicePort;
@@ -736,15 +740,16 @@ impl<W: InternServicePort, C: CompareServicePort + EvaluationBindingServicePort 
     }
     fn run((service, context, cells): &mut Self::Prepared) -> Self::Output<'_> {
         let columns: &[SourceColumns<TestCursor<'_>>] = &[];
+        let flat = flat_eval::factory::new(Off);
+        let compiler = compiler(&flat, columns);
         let mut answers = AnswerBank::default();
         cells
             .iter()
             .map(|(name, term)| {
                 let mut evaluator = service.evaluation()(context);
                 let file = 1_u64.into();
-                let value = evaluator
-                    .row_machine(&mut answers)
-                    .execute_program(&ScalarProgram::from((term, columns)), &[])?;
+                let value = evaluator.row_machine(&mut answers)(columns)
+                    .execute_program(&compiler.compile_value(term), &[])?;
                 let holds = PredicateOutcome::from(value) == PredicateOutcome::Holds;
                 let accepted = matches!(
                     evaluator.file_rejection(term, file, FileDomain::General),
@@ -763,4 +768,16 @@ impl<W: InternServicePort, C: CompareServicePort + EvaluationBindingServicePort 
     {
         <CompareReplay as ReplayCase<RecordingKit, C>>::verify(expected, actual, checks);
     }
+}
+
+/// Borrow the same open columns as the scan for the duration of a replay.
+pub(super) fn compiler<'a, W, C>(
+    worker: &'a W,
+    columns: &'a [SourceColumns<C>],
+) -> W::Compiler<'a, C>
+where
+    W: FlatEvalServicePort,
+    C: ColumnReadServicePort,
+{
+    W::Compiler::from((worker, columns))
 }

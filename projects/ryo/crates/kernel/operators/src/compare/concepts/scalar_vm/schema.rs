@@ -3,11 +3,24 @@ use crate::compare::schema::{
     CellOrder, DynamicPatternScope, DynamicPatternSlot, DynamicPatternState, MembershipHit,
     ScalarCell,
 };
-use crate::compare::types::{AnswerBank, Comparator, DynamicPatternKey, Scalar, SymbolSet};
+use crate::compare::types::{
+    AnswerBank, Comparator, DynamicPatternKey, Function, Scalar, SymbolSet,
+};
 use crate::operands::types::FileDomain;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::{TextBytes, TextCount, TextId};
 use ryo_table::table::types::CellKind;
+
+/// Execution position and register contents for a scalar program.
+#[derive(Clone, Default)]
+pub(super) struct Registers {
+    /// Next instruction to execute.
+    pub(super) pc: usize,
+    /// Typed storage grown to the largest executed operand.
+    pub(super) cells: Vec<ScalarCell>,
+    /// Nested function selections awaiting their operands.
+    pub(super) calls: Vec<Function>,
+}
 
 /// The narrowest input that supplies every column referenced by an expression.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -80,7 +80,7 @@ impl<'scan, 'cols: 'read, 'read: 'scan, S, E, F, P>
     BandAttempt<&BandInputs<'scan, 'read, 'cols, S, P>, &mut BandOutput<E, F>>
 where
     S: TableRead + 'cols,
-    P: FlatCompilerServicePort<'read, S::Cursor<'cols>>,
+    P: FlatCompilerServicePort<'read>,
     E: RegisterMachineServicePort + 'scan,
     F: FnMut([RowNumber; 2], &mut E) -> Result<(), OperatorFault> + 'scan,
 {
@@ -158,7 +158,7 @@ where
         input: &PartnerChoiceInput<'a, '_>,
         effective_partner_len: Count,
         filtered: Option<Vec<RowNumber>>,
-        checks: ScalarProgram<'a, S::Cursor<'cols>>,
+        checks: ScalarProgram<'a>,
     ) -> Option<ChosenPartner<'a, S::Cursor<'cols>>>
     where
         'scan: 'a,

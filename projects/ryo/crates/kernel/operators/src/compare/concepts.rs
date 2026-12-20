@@ -8,6 +8,7 @@ pub mod glob_matching;
 /// Pattern data for prepared comparisons.
 pub mod glob_pattern;
 
+pub(crate) mod register_execution;
 pub(crate) mod scalar_dispatch;
 pub(crate) mod scalar_literals;
 pub(crate) mod scalar_values;

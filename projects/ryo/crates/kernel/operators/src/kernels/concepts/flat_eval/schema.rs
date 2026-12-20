@@ -2,13 +2,13 @@
 use crate::compare::schema::ScalarCell;
 use crate::compare::types::{
     AnswerScope, BoundComparison, Comparator, Function, LiteralText, Membership, PredicateOutcome,
-    RegexReason, Scalar, SourceColumns, SymbolSet,
+    RegexReason, Scalar, SymbolSet,
 };
 use crate::operator_catalog::collections::operators::select::types::{Candidates, Selection};
 use crate::steps::types::SourceOrdinal;
 use core::ops::{Deref, DerefMut};
 use ryo_table::table::schema::ColumnNumber;
-use ryo_table::table::types::{CellKind, CellWord, Count};
+use ryo_table::table::types::{CellKind, CellWord, Count, RowNumber};
 
 /// Inline capacity for stack-resident compiled checks and projections before spilling to `Vec`.
 pub const INLINE_FLAT: usize = 16;
@@ -30,26 +30,32 @@ pub enum EmptySymbols {
     },
 }
 
-/// Pre-resolved column accessor hoisting direct contiguous slices outside hot row loops.
-#[derive(Debug)]
-pub(crate) enum FlatCol<'a, C> {
-    /// Contiguous cell slice requiring no per-cell cursor dispatch.
+/// Direct data or the address of a column in the active scan.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum FlatCol<'a> {
+    /// Borrowed once at compile time, indexed directly in the row loop.
     Slice(&'a [CellWord]),
-    /// Bound cursor for translated, packed, or empty columns.
-    Cursor(&'a C),
+    /// Packed or translated data read by the scan's bound column service.
+    Translated(usize),
 }
-
-impl<C> Clone for FlatCol<'_, C> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<C> Copy for FlatCol<'_, C> {}
 
 /// Cell register index. Operands occupy consecutive slots starting at the destination.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Register(pub(crate) usize);
+
+/// A translated read reached by the interpreter.
+pub(crate) struct ColumnRequest {
+    /// Input table in scan order.
+    pub(crate) source: SourceOrdinal,
+    /// Column within that table.
+    pub(crate) column: usize,
+    /// Selected row in the input table.
+    pub(crate) row: RowNumber,
+    /// Result register.
+    pub(crate) dst: Register,
+    /// Declared type of the result.
+    pub(crate) kind: CellKind,
+}
 
 /// Absolute instruction offset, including the one-past-end return address.
 #[derive(Clone, Copy, Debug)]
@@ -64,13 +70,13 @@ pub(crate) enum ComparisonInputs {
     Values,
 }
 
-/// The program borrows immutable literals and cursors, never expression nodes.
-#[derive(Debug)]
-pub(crate) enum Op<'a, C> {
+/// The program borrows immutable literals and contiguous slices, never expression nodes.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Op<'a> {
     /// Store a typed constant.
     Load(ScalarCell),
-    /// Read the current source row via a pre-bound cursor.
-    Read(SourceOrdinal, FlatCol<'a, C>, CellKind),
+    /// Read the current source row from the specified column.
+    Read(SourceOrdinal, FlatCol<'a>, CellKind),
     /// Fault only if execution reaches an unresolved column.
     Missing,
     /// Compare adjacent registers in their original domains.
@@ -95,41 +101,28 @@ pub(crate) enum Op<'a, C> {
     Reject(&'a LiteralText, &'a RegexReason),
 }
 
-impl<C> Clone for Op<'_, C> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-impl<C> Copy for Op<'_, C> {}
-
 /// One bound scalar instruction.
-#[derive(Debug)]
-pub struct Instruction<'a, C> {
+#[derive(Clone, Copy, Debug)]
+pub struct Instruction<'a> {
     /// First operand and result slot.
     pub(crate) dst: Register,
     /// Operation on the current register window.
-    pub(crate) op: Op<'a, C>,
+    pub(crate) op: Op<'a>,
 }
-impl<C> Clone for Instruction<'_, C> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-impl<C> Copy for Instruction<'_, C> {}
 
 /// Output programs in authored order.
 #[derive(Debug)]
-pub struct ProjectionPrograms<'a, C>(pub(super) Vec<ScalarProgram<'a, C>>);
+pub struct ProjectionPrograms<'a>(pub(super) Vec<ScalarProgram<'a>>);
 
-impl<'a, C> Deref for ProjectionPrograms<'a, C> {
-    type Target = [ScalarProgram<'a, C>];
+impl<'a> Deref for ProjectionPrograms<'a> {
+    type Target = [ScalarProgram<'a>];
 
     fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 
-impl<C> DerefMut for ProjectionPrograms<'_, C> {
+impl DerefMut for ProjectionPrograms<'_> {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.0
     }
@@ -137,16 +130,16 @@ impl<C> DerefMut for ProjectionPrograms<'_, C> {
 
 /// Stack-inline list of compiled `Instruction`s avoiding heap allocation for `<= INLINE_FLAT` checks.
 #[derive(Debug)]
-pub struct ScalarProgram<'a, C> {
+pub struct ScalarProgram<'a> {
     /// Fixed-capacity inline check slots (active when `wide` is empty).
-    pub(super) slots: [Instruction<'a, C>; INLINE_FLAT],
+    pub(super) slots: [Instruction<'a>; INLINE_FLAT],
     /// Number of populated leading entries in `slots` (`0..=INLINE_FLAT`).
     pub(super) len: Count,
     /// Heap spill buffer used only when more than `INLINE_FLAT` checks are present.
-    pub(super) wide: Vec<Instruction<'a, C>>,
+    pub(super) wide: Vec<Instruction<'a>>,
 }
 
-impl<C> Default for ScalarProgram<'_, C> {
+impl Default for ScalarProgram<'_> {
     #[inline]
     fn default() -> Self {
         Self {
@@ -162,8 +155,8 @@ impl<C> Default for ScalarProgram<'_, C> {
     }
 }
 
-impl<'a, C> Deref for ScalarProgram<'a, C> {
-    type Target = [Instruction<'a, C>];
+impl<'a> Deref for ScalarProgram<'a> {
+    type Target = [Instruction<'a>];
 
     #[inline]
     fn deref(&self) -> &Self::Target {
@@ -221,23 +214,20 @@ impl<'a> From<(&'a Selection, Count, Option<ColumnNumber>, EmptySymbols)> for Se
     }
 }
 
-/// Column bindings for the same compiler in file and row scopes.
-pub(crate) enum FlatBinder<'a, C> {
-    /// Borrow open readers in source order.
-    Rows(&'a [SourceColumns<C>]),
-    /// Substitute the file word for every column.
+/// File terms substitute the open file word and prepare calls after their arguments.
+#[derive(Clone, Copy)]
+pub(super) enum ColumnBindingScope {
+    /// Read columns at the current row.
+    Rows,
+    /// Replace columns with this file word.
     File(CellWord),
 }
 
-/// File programs have no row cursors.
-#[derive(Clone, Copy)]
-pub(crate) enum FileColumnReader {}
-
 /// Prepared candidate scan choice and residual compiled checks for a non-band select.
 #[derive(Debug)]
-pub struct SelectScanPlan<'a, C> {
+pub struct SelectScanPlan<'a> {
     /// Effective candidate scan (falls back to `Candidates::All` when already bucketed).
     pub candidates: &'a Candidates,
     /// Compiled residual predicate checks (stack-inline up to `INLINE_FLAT`).
-    pub checks: ScalarProgram<'a, C>,
+    pub checks: ScalarProgram<'a>,
 }

@@ -1,9 +1,8 @@
 //! Compile flattened `Scalar` predicates and projections into tight zero-recursion inner loops.
 use super::interface::{FlatCompilerServicePort, FlatEvalServicePort};
 use super::schema::{
-    BranchTarget, ComparisonInputs, EmptySymbols, FileColumnReader, FlatBinder, FlatCol,
-    Instruction, Op, ProjectionPrograms, Register, ScalarProgram, ScanExtent, ScanFilter,
-    SelectScanPlan,
+    BranchTarget, ColumnBindingScope, ComparisonInputs, EmptySymbols, FlatCol, Instruction, Op,
+    ProjectionPrograms, Register, ScalarProgram, ScanExtent, ScanFilter, SelectScanPlan,
 };
 use crate::compare::schema::ScalarCell;
 use crate::compare::types::{Comparator, Membership, PredicateOutcome, Scalar, SourceColumns};
@@ -13,7 +12,7 @@ use crate::operator_catalog::concepts::select_execution::schema::{
 };
 use instrumentation::{Instruments, MeasurementCount};
 use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
-use ryo_table::table::types::{CellKind, CellWord, DirectSlice, RowNumber};
+use ryo_table::table::types::{CellKind, CellWord, DirectSlice};
 use ryo_tree::tree_read::types::Presence;
 
 /// Native flat compilation policy for one worker.
@@ -116,12 +115,12 @@ fn touches_empty_symbol(expr: &Scalar, empty: EmptySymbols) -> Presence {
     }
 }
 
-impl<'a, I: Instruments, C: ColumnRead> FlatCompilerServicePort<'a, C>
+impl<'a, I: Instruments, C: ColumnRead> FlatCompilerServicePort<'a>
     for FlatEvalService<&'a I, &'a [SourceColumns<C>]>
 {
     /// Choose effective candidates and compile residual checks, stripping constraints already
     /// guaranteed by `select_bucket` or `open_candidates`.
-    fn plan_select_scan<'expr>(&self, filter: ScanFilter<'expr>) -> SelectScanPlan<'expr, C>
+    fn plan_select_scan<'expr>(&self, filter: ScanFilter<'expr>) -> SelectScanPlan<'expr>
     where
         'a: 'expr,
     {
@@ -184,27 +183,30 @@ impl<'a, I: Instruments, C: ColumnRead> FlatCompilerServicePort<'a, C>
     }
 
     /// Compile a slice of `Scalar` conjuncts into a single branch-target program.
-    fn compile_checks<'expr>(&self, preds: &[&'expr Scalar]) -> ScalarProgram<'expr, C>
+    fn compile_checks<'expr>(&self, preds: &[&'expr Scalar]) -> ScalarProgram<'expr>
     where
         'a: 'expr,
     {
-        let binder = FlatBinder::Rows(self.columns);
         let mut out = ScalarProgram::default();
 
         for &pred in preds {
-            out.conjunct(&binder, pred);
+            out.conjunct(pred);
         }
+        self.bind_columns(&mut out);
         out
     }
 
-    fn compile_value<'expr>(&self, term: &'expr Scalar) -> ScalarProgram<'expr, C>
+    fn compile_value<'expr>(&self, term: &'expr Scalar) -> ScalarProgram<'expr>
     where
         'a: 'expr,
     {
-        ScalarProgram::from((term, self.columns))
+        let mut code = ScalarProgram::default();
+        code.lower(ColumnBindingScope::Rows, term, Register(0));
+        self.bind_columns(&mut code);
+        code
     }
     /// Compile the output list in authored order.
-    fn compile_projections<'expr>(&self, source: &'expr [Scalar]) -> ProjectionPrograms<'expr, C>
+    fn compile_projections<'expr>(&self, source: &'expr [Scalar]) -> ProjectionPrograms<'expr>
     where
         'a: 'expr,
     {
@@ -223,34 +225,48 @@ impl<'a, I: Instruments, C: ColumnRead> FlatCompilerServicePort<'a, C>
     }
 }
 
-impl ColumnRead for FileColumnReader {
-    fn at(&self, row: RowNumber) -> CellWord {
-        match (row, *self) {}
-    }
-    fn direct_slice(&self) -> DirectSlice<'_> {
-        match *self {}
+impl<'a, I, C: ColumnRead> FlatEvalService<&I, &'a [SourceColumns<C>]> {
+    /// Resolve direct storage once. Translated reads keep only their scan coordinates.
+    fn bind_columns<'expr>(&self, code: &mut ScalarProgram<'expr>)
+    where
+        'a: 'expr,
+    {
+        let len = code.len();
+        let instructions = if code.wide.is_empty() {
+            code.slots.as_mut_slice()
+        } else {
+            code.wide.as_mut_slice()
+        };
+        for instruction in instructions.iter_mut().take(len) {
+            let Op::Read(src, FlatCol::Translated(col), kind) = instruction.op else {
+                continue;
+            };
+            let cursor = self
+                .columns
+                .get(usize::from(src))
+                .and_then(|source| source.as_ref().get(col));
+            instruction.op = match cursor {
+                None => Op::Missing,
+                Some(reader) => match reader.direct_slice() {
+                    DirectSlice::Contiguous(slice) => Op::Read(src, FlatCol::Slice(slice), kind),
+                    DirectSlice::Translated => continue,
+                },
+            };
+        }
     }
 }
 
-impl<'a, C: ColumnRead> From<(&'a Scalar, &'a [SourceColumns<C>])> for ScalarProgram<'a, C> {
-    fn from((term, columns): (&'a Scalar, &'a [SourceColumns<C>])) -> Self {
-        let mut code = ScalarProgram::default();
-        code.lower(&FlatBinder::Rows(columns), term, Register(0));
-        code
-    }
-}
-
-impl<'a> From<(&'a Scalar, CellWord)> for ScalarProgram<'a, FileColumnReader> {
+impl<'a> From<(&'a Scalar, CellWord)> for ScalarProgram<'a> {
     fn from((term, file): (&'a Scalar, CellWord)) -> Self {
         let mut code = ScalarProgram::default();
-        code.lower(&FlatBinder::File(file), term, Register(0));
+        code.lower(ColumnBindingScope::File(file), term, Register(0));
         code
     }
 }
 
-impl<'a, C: ColumnRead> ScalarProgram<'a, C> {
+impl<'a> ScalarProgram<'a> {
     /// Append an instruction, spilling the inline buffer once.
-    fn emit(&mut self, dst: Register, op: Op<'a, C>) {
+    fn emit(&mut self, dst: Register, op: Op<'a>) {
         let instr = Instruction { dst, op };
         if self.wide.is_empty() {
             let used = usize::from(self.len);
@@ -283,7 +299,7 @@ impl<'a, C: ColumnRead> ScalarProgram<'a, C> {
     }
 
     /// Join another condition in authored order.
-    fn conjunct(&mut self, binder: &FlatBinder<'a, C>, term: &'a Scalar) {
+    fn conjunct(&mut self, term: &'a Scalar) {
         if let Scalar::Value(kind, word) = term
             && PredicateOutcome::from(ScalarCell(*kind, *word)) == PredicateOutcome::Holds
         {
@@ -292,35 +308,21 @@ impl<'a, C: ColumnRead> ScalarProgram<'a, C> {
         if !self.is_empty() {
             self.emit(Register(0), Op::Require);
         }
-        self.lower(binder, term, Register(0));
+        self.lower(ColumnBindingScope::Rows, term, Register(0));
     }
 
     /// Lower left to right. Each subtree uses registers at or above its destination.
     /// Siblings can reuse all temporaries except the result.
-    fn lower(&mut self, binder: &FlatBinder<'a, C>, term: &'a Scalar, dst: Register) {
+    fn lower(&mut self, binder: ColumnBindingScope, term: &'a Scalar, dst: Register) {
         let next = Register(dst.0 + 1);
         let op = match term {
             Scalar::Value(kind, word) => Op::Load(ScalarCell(*kind, *word)),
             Scalar::Column(src, col, kind) => match binder {
-                FlatBinder::File(file) => Op::Load(ScalarCell(*kind, *file)),
-                FlatBinder::Rows(columns) => {
-                    let cursor = columns.get(usize::from(*src)).and_then(|source| {
-                        source
-                            .as_ref()
-                            .get(usize::try_from(u32::from(*col)).unwrap_or(usize::MAX))
-                    });
-                    match cursor {
-                        None => Op::Missing,
-                        Some(reader) => Op::Read(
-                            *src,
-                            match reader.direct_slice() {
-                                DirectSlice::Contiguous(slice) => FlatCol::Slice(slice),
-                                DirectSlice::Translated => FlatCol::Cursor(reader),
-                            },
-                            *kind,
-                        ),
-                    }
-                }
+                ColumnBindingScope::File(file) => Op::Load(ScalarCell(*kind, file)),
+                ColumnBindingScope::Rows => match usize::try_from(u32::from(*col)) {
+                    Ok(index) => Op::Read(*src, FlatCol::Translated(index), *kind),
+                    Err(_) => Op::Missing,
+                },
             },
             Scalar::Compare(op, left, right) => {
                 let inputs = if matches!(
@@ -385,13 +387,13 @@ impl<'a, C: ColumnRead> ScalarProgram<'a, C> {
             Scalar::Call(function, args) => {
                 // Row binding precedes operand evaluation. File binding follows it.
                 let count = args.len().into();
-                if matches!(binder, FlatBinder::Rows(_)) {
+                if matches!(binder, ColumnBindingScope::Rows) {
                     self.emit(dst, Op::Prepare(*function, count));
                 }
                 for (offset, arg) in args.iter().enumerate() {
                     self.lower(binder, arg, Register(dst.0 + offset));
                 }
-                if matches!(binder, FlatBinder::File(_)) {
+                if matches!(binder, ColumnBindingScope::File(_)) {
                     self.emit(dst, Op::Prepare(*function, count));
                 }
                 Op::Call(*function, count)

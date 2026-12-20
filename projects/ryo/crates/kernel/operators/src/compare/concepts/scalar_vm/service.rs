@@ -1,8 +1,9 @@
 //! Evaluate worker cells with a borrowed file dictionary and the selected scalar dispatch.
 use super::interface::{RegisterMachineServicePort, ScalarVmServicePort};
-use super::schema::{EqualCells, EvaluationScope, OrderedComparison, SymbolSetMatch};
+use super::schema::{EqualCells, EvaluationScope, OrderedComparison, Registers, SymbolSetMatch};
 use crate::compare::collections::functions::interface::{FunctionKind, PredicateMode};
 use crate::compare::concepts::expression_binding::interface::ExpressionBindingServicePort;
+use crate::compare::concepts::register_execution::interface::RegisterExecutionServicePort;
 use crate::compare::concepts::scalar_dispatch::interface::ScalarDispatchServicePort as _;
 use crate::compare::concepts::scalar_values::interface::ScalarValuesServicePort;
 use crate::compare::concepts::scalar_vm::schema::OrderedScalar;
@@ -17,9 +18,11 @@ use crate::compare::schema::{
 use crate::compare::types::{
     AnswerBank, AnswerScope, BoundComparison, BoundPredicate, Comparator, DynamicPatternKey,
     FileVerdict, Function, Membership, PageBits, PageSlab, PageSlot, PredicateOutcome, Scalar,
-    SymbolSet, TestedPage,
+    SourceColumns, SymbolSet, TestedPage,
 };
-use crate::kernels::concepts::flat_eval::schema::{ComparisonInputs, FlatCol, Op, ScalarProgram};
+use crate::kernels::concepts::flat_eval::schema::{
+    ColumnRequest, ComparisonInputs, FlatCol, Op, Register, ScalarProgram,
+};
 use crate::observation::interface::ObservationServicePort;
 use crate::operands::types::FileDomain;
 use crate::operator_catalog::concepts::select_execution::schema::{Conjuncts, Fallibility};
@@ -30,46 +33,44 @@ use crate::scalar_selection::interface::ScalarSelectionServicePort;
 use instrumentation::Instruments;
 use ryo_symbols::lookup::types::{TextBytes, TextId};
 use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
-use ryo_table::table::types::{CellKind, CellWord, RowNumber};
+use ryo_table::table::types::{CellKind, CellWord, Count, RowNumber};
 use std::borrow::Cow;
 use std::cmp::Ordering;
+use std::mem;
 use std::num::NonZeroU32;
+use std::ops::ControlFlow;
 
 mod cache;
 
 /// Reused across every program in one scan.
-pub(super) struct RegisterMachineService<'a, S> {
+pub(super) struct RegisterMachineService<'a, S, C> {
+    /// Readers in the same source order used by the compiler.
+    inputs: &'a [SourceColumns<C>],
     /// Bound dictionary, dispatch policy and instrument kit.
     session: &'a mut S,
-    /// Scope of reusable match answers.
-    cache: AnswerCache<'a>,
-    /// Typed register storage, grown to the largest executed operand.
-    cells: Vec<ScalarCell>,
-    /// Nested function selections awaiting their operands.
-    calls: Vec<Function>,
+    /// Worker answers for this scan.
+    answers: &'a mut AnswerBank,
 }
 
-impl<'a, S> RegisterMachineService<'a, S> {
-    /// Record the opening of each row scan. File-only programs have no row scan.
-    pub(super) fn new<I>(kit: &I, session: &'a mut S, cache: AnswerCache<'a>) -> Self
+impl<'a, S, C> RegisterMachineService<'a, S, C> {
+    /// Borrow the worker and its open inputs once at the scan boundary.
+    pub(super) fn new<I>(
+        kit: &I,
+        session: &'a mut S,
+        inputs: &'a [SourceColumns<C>],
+        answers: &'a mut AnswerBank,
+    ) -> Self
     where
         I: Instruments,
     {
-        let rows = matches!(cache, AnswerCache::Enabled(_));
-        let open = || Self {
-            session,
-            cache,
-            cells: Vec::new(),
-            calls: Vec::new(),
-        };
-        if rows {
-            kit.measure_leaf(
-                concat!(module_path!(), stringify!(::), stringify!(row_machine)).into(),
-                open,
-            )
-        } else {
-            open()
-        }
+        kit.measure_leaf(
+            concat!(module_path!(), stringify!(::), stringify!(row_machine)).into(),
+            || Self {
+                inputs,
+                session,
+                answers,
+            },
+        )
     }
 }
 
@@ -84,6 +85,8 @@ pub(super) struct ScalarVmService<I, F, B = (), W = ()> {
     binder: B,
     /// File dictionary during file evaluation or its borrowed row scan.
     state: W,
+    /// Reused by the active evaluator for all its row and file programs.
+    registers: Registers,
 }
 impl<I: Instruments, F: ScalarSelectionServicePort> ScalarVmService<I, F> {
     /// Bind the policy and recording implementation before opening the first file.
@@ -93,6 +96,11 @@ impl<I: Instruments, F: ScalarSelectionServicePort> ScalarVmService<I, F> {
             items,
             binder: (),
             state: (),
+            registers: Registers {
+                pc: 0,
+                cells: Vec::new(),
+                calls: Vec::new(),
+            },
         }
     }
 }
@@ -148,6 +156,7 @@ impl<'a, I, F, B, W> From<((&'a I, &'a F), &'a mut W, &'a B)>
             items,
             binder,
             state: words,
+            registers: Registers::default(),
         }
     }
 }
@@ -159,17 +168,28 @@ impl<
     W: ScalarWordsServicePort,
 > ScalarVmServicePort for ScalarVmService<&I, &F, &B, &mut W>
 {
-    type Machine<'a>
-        = RegisterMachineService<'a, Self>
+    type Machine<'a, C: ColumnRead + 'a>
+        = RegisterMachineService<'a, Self, C>
     where
         Self: 'a;
 
-    fn row_machine<'a>(&'a mut self, answers: &'a mut AnswerBank) -> Self::Machine<'a> {
-        Self::Machine::new(self.kit, self, AnswerCache::Enabled(answers))
+    fn row_machine<'a, C>(
+        &'a mut self,
+        answers: &'a mut AnswerBank,
+    ) -> impl FnOnce(&'a [SourceColumns<C>]) -> Self::Machine<'a, C>
+    where
+        C: ColumnRead + 'a,
+    {
+        move |inputs| Self::Machine::new(self.kit, self, inputs, answers)
     }
+
     fn run_file(&mut self, term: &Scalar, file: CellWord) -> Result<ScalarCell, OperatorFault> {
         let program = ScalarProgram::from((term, file));
-        Self::Machine::new(self.kit, self, AnswerCache::Disabled).execute_program(&program, &[])
+        self.start_program();
+        match self.run(&program, &[], AnswerCache::Disabled)? {
+            ControlFlow::Break(value) => Ok(value),
+            ControlFlow::Continue(_) => Err(OperatorFault::MissingInput),
+        }
     }
     /// File-constant conjuncts use the file's path word in every file column position when the
     /// step's `file_domain` guarantees every `CellKind::File` cell equals `file` (`SingleFileClean`).
@@ -579,30 +599,119 @@ impl<
     F: ScalarSelectionServicePort,
     B: ExpressionBindingServicePort,
     W: ScalarWordsServicePort,
-> RegisterMachineServicePort for RegisterMachineService<'_, ScalarVmService<&I, &F, &B, &mut W>>
+    C: ColumnRead,
+> RegisterMachineServicePort
+    for RegisterMachineService<'_, ScalarVmService<&I, &F, &B, &mut W>, C>
 {
-    fn execute_program<C>(
+    fn execute_program(
         &mut self,
-        code: &ScalarProgram<'_, C>,
+        code: &ScalarProgram<'_>,
         rows: &[RowNumber],
-    ) -> Result<ScalarCell, OperatorFault>
-    where
-        C: ColumnRead,
-    {
-        // A fault may have interrupted a call between Prepare and Call.
-        self.calls.clear();
-        let mut pc = 0;
-        let cells = &mut self.cells;
-        let session = &mut *self.session;
-        while let Some(instr) = code.get(pc) {
-            pc += 1;
+    ) -> Result<ScalarCell, OperatorFault> {
+        self.session.start_program();
+        loop {
+            let request = match self
+                .session
+                .run(code, rows, AnswerCache::Enabled(self.answers))?
+            {
+                ControlFlow::Break(value) => return Ok(value),
+                ControlFlow::Continue(request) => request,
+            };
+            let reader = self
+                .inputs
+                .get(usize::from(request.source))
+                .and_then(|source| source.as_ref().get(request.column))
+                .ok_or(OperatorFault::MissingInput)?;
+            self.session.store(
+                request.dst,
+                ScalarCell(request.kind, reader.at(request.row)),
+            )?;
+        }
+    }
+}
+
+impl<
+    I: Instruments,
+    F: ScalarSelectionServicePort,
+    B: ExpressionBindingServicePort,
+    W: ScalarWordsServicePort,
+> RegisterExecutionServicePort for ScalarVmService<&I, &F, &B, &mut W>
+{
+    /// A fault can leave a pending call between Prepare and Call.
+    fn start_program(&mut self) {
+        self.registers.calls.clear();
+        self.registers.pc = 0;
+    }
+
+    fn store(&mut self, dst: Register, value: ScalarCell) -> Result<(), OperatorFault> {
+        *self
+            .registers
+            .cells
+            .get_mut(dst.0)
+            .ok_or(OperatorFault::WrongBinding)? = value;
+        Ok(())
+    }
+
+    /// Dispatch without copying operands. Return the register buffer even on a fault.
+    fn call(
+        &mut self,
+        function: Function,
+        dst: Register,
+        count: Count,
+        cache: &mut AnswerCache<'_>,
+    ) -> Result<ScalarCell, OperatorFault> {
+        let selected = self
+            .registers
+            .calls
+            .pop()
+            .ok_or(OperatorFault::WrongBinding)?;
+        // The scalar can mutate the dictionary while borrowing its argument window.
+        let cells = mem::take(&mut self.registers.cells);
+        let result = cells
+            .get(dst.0..)
+            .and_then(|tail| tail.get(..usize::from(count)))
+            .ok_or(OperatorFault::WrongBinding)
+            .and_then(
+                |values| match (PredicateMode::from(selected), cache, values) {
+                    (
+                        PredicateMode::Pattern | PredicateMode::Patterns,
+                        AnswerCache::Enabled(bank),
+                        [subject, pattern],
+                    ) => self.evaluate_dynamic_pattern(function, *subject, *pattern, bank),
+                    _ => self.invoke(function, selected, values),
+                },
+            );
+        self.registers.cells = cells;
+        result
+    }
+
+    /// Validate arity at the binding point specified by the program.
+    fn prepare_call(&mut self, function: Function, count: Count) -> Result<(), OperatorFault> {
+        let selected = self.scalar_function(function)?;
+        if FunctionKind::from(selected) == FunctionKind::Predicate && usize::from(count) != 2 {
+            return Err(OperatorFault::WrongBinding);
+        }
+        self.registers.calls.push(selected);
+        Ok(())
+    }
+
+    /// Execute directly until completion or a translated column needs its scan reader.
+    fn run(
+        &mut self,
+        code: &ScalarProgram<'_>,
+        rows: &[RowNumber],
+        mut cache: AnswerCache<'_>,
+    ) -> Result<ControlFlow<ScalarCell, ColumnRequest>, OperatorFault> {
+        while let Some(instr) = code.get(self.registers.pc) {
+            self.registers.pc += 1;
+            let cells = &mut self.registers.cells;
             let dst = instr.dst.0;
             if cells.len() <= dst {
                 cells.resize(dst + 1, ScalarCell::from(false));
             }
             let window = cells.get(dst..).ok_or(OperatorFault::WrongBinding)?;
             let value = *window.first().ok_or(OperatorFault::WrongBinding)?;
-            let right = || window.get(1).copied().ok_or(OperatorFault::WrongBinding);
+            let right = window.get(1).copied();
             let result = match instr.op {
                 Op::Load(cell) => cell,
                 Op::Read(source, column, kind) => {
@@ -610,7 +719,15 @@ impl<
                         .get(usize::from(source))
                         .ok_or(OperatorFault::MissingInput)?;
                     let word = match column {
-                        FlatCol::Cursor(reader) => reader.at(row),
+                        FlatCol::Translated(column) => {
+                            return Ok(ControlFlow::Continue(ColumnRequest {
+                                source,
+                                column,
+                                row,
+                                dst: instr.dst,
+                                kind,
+                            }));
+                        }
                         FlatCol::Slice(words) => words
                             .get(usize::try_from(u32::from(row)).unwrap_or(usize::MAX))
                             .copied()
@@ -619,33 +736,35 @@ impl<
                     ScalarCell(kind, word)
                 }
                 Op::Missing => return Err(OperatorFault::MissingInput),
-                Op::Compare(op, inputs) => session.compare_cells(op, inputs, value, right()?),
+                Op::Compare(op, inputs) => {
+                    self.compare_cells(op, inputs, value, right.ok_or(OperatorFault::WrongBinding)?)
+                }
                 Op::Truth(expected) => ScalarCell::from(PredicateOutcome::from(value) == expected),
                 Op::Branch(outcome, target) => {
                     if PredicateOutcome::from(value) == outcome {
-                        pc = target.0;
+                        self.registers.pc = target.0;
                     }
                     ScalarCell::from(PredicateOutcome::from(value))
                 }
                 Op::Require => {
                     if PredicateOutcome::from(value) == PredicateOutcome::Fails {
-                        return Ok(ScalarCell::from(false));
+                        return Ok(ControlFlow::Break(ScalarCell::from(false)));
                     }
                     continue;
                 }
                 Op::Match(mode, target) => {
-                    if session.order_cells(value, right()?) != CellOrder::Ordered(Ordering::Equal) {
+                    if self.order_cells(value, right.ok_or(OperatorFault::WrongBinding)?)
+                        != CellOrder::Ordered(Ordering::Equal)
+                    {
                         continue;
                     }
-                    pc = target.0;
+                    self.registers.pc = target.0;
                     ScalarCell::from(mode == Membership::Inside)
                 }
-                Op::Set(kind, set, mode) => session.evaluate_member_set(value, kind, set, mode),
-                Op::Test(test, scope) => match &mut self.cache {
-                    AnswerCache::Disabled => {
-                        ScalarCell::from(session.matched(value.0, value.1, test))
-                    }
-                    AnswerCache::Enabled(bank) => session.test_scalar(test, value, scope, bank),
+                Op::Set(kind, set, mode) => self.evaluate_member_set(value, kind, set, mode),
+                Op::Test(test, scope) => match &mut cache {
+                    AnswerCache::Disabled => ScalarCell::from(self.matched(value.0, value.1, test)),
+                    AnswerCache::Enabled(bank) => self.test_scalar(test, value, scope, bank),
                 },
                 Op::Reject(pattern, reason) => {
                     return Err(OperatorFault::InvalidPattern(Box::new(
@@ -656,38 +775,21 @@ impl<
                     )));
                 }
                 Op::Prepare(function, count) => {
-                    let selected = session.scalar_function(function)?;
-                    if FunctionKind::from(selected) == FunctionKind::Predicate
-                        && usize::from(count) != 2
-                    {
-                        return Err(OperatorFault::WrongBinding);
-                    }
-                    self.calls.push(selected);
+                    self.prepare_call(function, count)?;
                     continue;
                 }
-                Op::Call(function, count) => {
-                    let selected = self.calls.pop().ok_or(OperatorFault::WrongBinding)?;
-                    let values = window
-                        .get(..usize::from(count))
-                        .ok_or(OperatorFault::WrongBinding)?;
-                    match (PredicateMode::from(selected), &mut self.cache, values) {
-                        (
-                            PredicateMode::Pattern | PredicateMode::Patterns,
-                            AnswerCache::Enabled(bank),
-                            [subject, pattern],
-                        ) => {
-                            session.evaluate_dynamic_pattern(function, *subject, *pattern, bank)?
-                        }
-                        _ => session.invoke(function, selected, values)?,
-                    }
-                }
+                Op::Call(function, count) => self.call(function, instr.dst, count, &mut cache)?,
             };
-            *cells.get_mut(dst).ok_or(OperatorFault::WrongBinding)? = result;
+            self.store(instr.dst, result)?;
         }
-        Ok(if code.is_empty() {
+        Ok(ControlFlow::Break(if code.is_empty() {
             ScalarCell::from(true)
         } else {
-            *cells.first().ok_or(OperatorFault::WrongBinding)?
-        })
+            *self
+                .registers
+                .cells
+                .first()
+                .ok_or(OperatorFault::WrongBinding)?
+        }))
     }
 }

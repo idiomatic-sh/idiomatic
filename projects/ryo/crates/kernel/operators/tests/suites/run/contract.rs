@@ -18,6 +18,7 @@ use ops::compare::concepts::scalar_words::interface::ScalarWordsServicePort;
 use ops::compare::schema::FileDecision;
 use ops::compare::schema::ScalarCell;
 use ops::compare::types::AnswerBank;
+use ops::compare::types::SourceColumns;
 use ops::compare::types::{BoundComparison, PredicateOutcome, Scalar};
 use ops::kernels::concepts::flat_eval::schema::ScalarProgram;
 use ops::match_binding::interface::MatchBindingServicePort as _;
@@ -971,25 +972,28 @@ impl<E> ScalarMatchServicePort for AcceptPredicates<E> {
     }
 }
 impl RegisterMachineServicePort for AcceptPredicates<()> {
-    fn execute_program<C>(
+    fn execute_program(
         &mut self,
-        _code: &ScalarProgram<'_, C>,
+        _code: &ScalarProgram<'_>,
         _rows: &[RowNumber],
-    ) -> Result<ScalarCell, OperatorFault>
-    where
-        C: ColumnReadServicePort,
-    {
+    ) -> Result<ScalarCell, OperatorFault> {
         Ok(ScalarCell::from(true))
     }
 }
 impl<E: ScalarVmServicePort> ScalarVmServicePort for AcceptPredicates<E> {
-    type Machine<'a>
+    type Machine<'a, C: ColumnReadServicePort + 'a>
         = AcceptPredicates<()>
     where
         Self: 'a;
 
-    fn row_machine<'a>(&'a mut self, _answers: &'a mut AnswerBank) -> Self::Machine<'a> {
-        AcceptPredicates(())
+    fn row_machine<'a, C>(
+        &'a mut self,
+        _answers: &'a mut AnswerBank,
+    ) -> impl FnOnce(&'a [SourceColumns<C>]) -> Self::Machine<'a, C>
+    where
+        C: ColumnReadServicePort + 'a,
+    {
+        |_| AcceptPredicates(())
     }
     fn run_file(&mut self, term: &Scalar, file: CellWord) -> Result<ScalarCell, OperatorFault> {
         self.0.run_file(term, file)
