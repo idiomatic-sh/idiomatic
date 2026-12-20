@@ -50,8 +50,7 @@ const PUBLIC_NIGHTLY_REPOS: [(&str, &str, &str); 3] = [
 /// Deserialized summary emitted by one isolated `e2e-shootout` child invocation.
 #[derive(Debug, Deserialize)]
 pub struct ChildSummary {
-    #[serde(default)]
-    pub effective_workers: Option<usize>,
+    pub effective_workers: usize,
     pub rules_loaded: usize,
     pub files_listed: usize,
     pub wall_ms: f64,
@@ -400,7 +399,7 @@ pub fn parse_summary(stdout: &str, label: &str) -> Result<ChildSummary, String> 
         if trimmed.starts_with('{') {
             let summary = serde_json::from_str::<ChildSummary>(trimmed)
                 .map_err(|err| format!("{label}: malformed JSON summary: {err}"))?;
-            if summary.effective_workers == Some(0) {
+            if summary.effective_workers == 0 {
                 return Err(format!("{label}: effective_workers must be >= 1"));
             }
             for (field, digest) in [
@@ -1672,7 +1671,7 @@ fn evaluate_target(
             ));
         }
 
-        let cold_workers = p_cold.effective_workers.unwrap_or(workers);
+        let cold_workers = p_cold.effective_workers;
         rows.push(GateRow {
             target: name.to_owned(),
             pass: format!("cold {workers}w"),
@@ -1792,7 +1791,7 @@ fn evaluate_target(
             } else {
                 "FAIL"
             }),
-            effective_workers: p_warm.effective_workers,
+            effective_workers: Some(p_warm.effective_workers),
             sha256_all: Some(p_warm.sha256_all),
             sha256_unsorted: p_warm.sha256_unsorted,
             unknowns: Some(p_warm.unknowns),
@@ -2042,7 +2041,7 @@ fn evaluate_target(
                 rss_mb: inc_rss_mb,
                 rss_budget_mb: inc_rss_budget,
                 det: String::from(if inc_ok { det_label } else { "FAIL" }),
-                effective_workers: p_inc.effective_workers,
+                effective_workers: Some(p_inc.effective_workers),
                 sha256_all: Some(p_inc.sha256_all),
                 sha256_unsorted: p_inc.sha256_unsorted,
                 unknowns: Some(p_inc.unknowns),
@@ -2161,7 +2160,7 @@ fn evaluate_target(
                 } else {
                     String::from("FAIL")
                 },
-                effective_workers: p_1w.effective_workers.or(Some(1)),
+                effective_workers: Some(p_1w.effective_workers),
                 sha256_all: Some(p_1w.sha256_all),
                 sha256_unsorted: digest_1w,
                 unknowns: Some(p_1w.unknowns),
@@ -3322,6 +3321,7 @@ mod tests {
 
     fn child_summary(stream: &str) -> serde_json::Value {
         serde_json::json!({
+            "effective_workers": 10,
             "rules_loaded": 1, "files_listed": 1, "rows_emitted": 2,
             "wall_ms": 1.0, "cpu_ms": 1.0, "peak_rss_mb": 1.0,
             "sha256_all": format!("{:x}", Sha256::digest(PUBLICATION)),
