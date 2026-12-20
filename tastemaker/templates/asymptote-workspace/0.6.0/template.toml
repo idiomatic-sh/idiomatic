@@ -105,6 +105,27 @@ groups = ["repository-check"]
 run = ["python3", "ci/scripts/checks/junit_run.py", "pytest", "--quiet", "ci"]
 output = "junit"
 timeout-seconds = 1800
+
+[[tools]]
+id = "global-tool-dependencies"
+groups = ["tool-audit"]
+# Native Rust transitive dependency, Cargo.lock checksum, 40-char Git rev, .cargo/config override, and symlink audit for tools/.
+run = ["cargo", "run", "--locked", "--manifest-path", "projects/ryo/Cargo.toml", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "tool-deps", "--fetch"]
+timeout-seconds = 1800
+
+[[tools]]
+id = "instrumentation-package"
+groups = ["tool-audit"]
+# This nightly check uses Linux `bwrap` and upstream `cargo-public-api 0.52.0` ships no Linux prebuilt archive,
+# so `--allow-nightly-build` caches a locked build in `~/.cargo/bin` strictly outside PR CI.
+run = ["python3", "tools/perf/instrumentation/interface/checks/isolated.py", "--allow-nightly-build"]
+timeout-seconds = 1800
+
+[[tools]]
+id = "instrumentation-off"
+groups = ["tool-audit"]
+run = ["python3", "tools/perf/instrumentation/interface/checks/off.py"]
+timeout-seconds = 900
 '''
 
 [given]
@@ -218,6 +239,27 @@ groups = ["repository-check"]
 run = ["python3", "ci/scripts/checks/junit_run.py", "pytest", "--quiet", "ci"]
 output = "junit"
 timeout-seconds = 1800
+
+[[tools]]
+id = "global-tool-dependencies"
+groups = ["tool-audit"]
+# Native Rust transitive dependency, Cargo.lock checksum, 40-char Git rev, .cargo/config override, and symlink audit for tools/.
+run = ["cargo", "run", "--locked", "--manifest-path", "projects/ryo/Cargo.toml", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "tool-deps", "--fetch"]
+timeout-seconds = 1800
+
+[[tools]]
+id = "instrumentation-package"
+groups = ["tool-audit"]
+# This nightly check uses Linux `bwrap` and upstream `cargo-public-api 0.52.0` ships no Linux prebuilt archive,
+# so `--allow-nightly-build` caches a locked build in `~/.cargo/bin` strictly outside PR CI.
+run = ["python3", "tools/perf/instrumentation/interface/checks/isolated.py", "--allow-nightly-build"]
+timeout-seconds = 1800
+
+[[tools]]
+id = "instrumentation-off"
+groups = ["tool-audit"]
+run = ["python3", "tools/perf/instrumentation/interface/checks/off.py"]
+timeout-seconds = 900
 '''
 
 [[scenarios]]
@@ -334,6 +376,27 @@ groups = ["repository-check"]
 run = ["python3", "ci/scripts/checks/junit_run.py", "pytest", "--quiet", "ci"]
 output = "junit"
 timeout-seconds = 1800
+
+[[tools]]
+id = "global-tool-dependencies"
+groups = ["tool-audit"]
+# Native Rust transitive dependency, Cargo.lock checksum, 40-char Git rev, .cargo/config override, and symlink audit for tools/.
+run = ["cargo", "run", "--locked", "--manifest-path", "projects/ryo/Cargo.toml", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "tool-deps", "--fetch"]
+timeout-seconds = 1800
+
+[[tools]]
+id = "instrumentation-package"
+groups = ["tool-audit"]
+# This nightly check uses Linux `bwrap` and upstream `cargo-public-api 0.52.0` ships no Linux prebuilt archive,
+# so `--allow-nightly-build` caches a locked build in `~/.cargo/bin` strictly outside PR CI.
+run = ["python3", "tools/perf/instrumentation/interface/checks/isolated.py", "--allow-nightly-build"]
+timeout-seconds = 1800
+
+[[tools]]
+id = "instrumentation-off"
+groups = ["tool-audit"]
+run = ["python3", "tools/perf/instrumentation/interface/checks/off.py"]
+timeout-seconds = 900
 '''
 then.findings = [
   { rule = 'asymptote-workspace#template', path = 'asymptote.toml' },
@@ -439,6 +502,27 @@ groups = ["repository-check"]
 run = ["python3", "ci/scripts/checks/junit_run.py", "pytest", "--quiet", "ci"]
 output = "junit"
 timeout-seconds = 1800
+
+[[tools]]
+id = "global-tool-dependencies"
+groups = ["tool-audit"]
+# Native Rust transitive dependency, Cargo.lock checksum, 40-char Git rev, .cargo/config override, and symlink audit for tools/.
+run = ["cargo", "run", "--locked", "--manifest-path", "projects/ryo/Cargo.toml", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "tool-deps", "--fetch"]
+timeout-seconds = 1800
+
+[[tools]]
+id = "instrumentation-package"
+groups = ["tool-audit"]
+# This nightly check uses Linux `bwrap` and upstream `cargo-public-api 0.52.0` ships no Linux prebuilt archive,
+# so `--allow-nightly-build` caches a locked build in `~/.cargo/bin` strictly outside PR CI.
+run = ["python3", "tools/perf/instrumentation/interface/checks/isolated.py", "--allow-nightly-build"]
+timeout-seconds = 1800
+
+[[tools]]
+id = "instrumentation-off"
+groups = ["tool-audit"]
+run = ["python3", "tools/perf/instrumentation/interface/checks/off.py"]
+timeout-seconds = 900
 '''
 then.findings = [
   { rule = 'asymptote-workspace#template', path = 'asymptote.toml' },
@@ -549,6 +633,27 @@ groups = ["repository-check"]
 run = ["python3", "ci/scripts/checks/junit_run.py", "pytest", "--quiet", "ci"]
 output = "junit"
 timeout-seconds = 1800
+
+[[tools]]
+id = "global-tool-dependencies"
+groups = ["tool-audit"]
+# Native Rust transitive dependency, Cargo.lock checksum, 40-char Git rev, .cargo/config override, and symlink audit for tools/.
+run = ["cargo", "run", "--locked", "--manifest-path", "projects/ryo/Cargo.toml", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "tool-deps", "--fetch"]
+timeout-seconds = 1800
+
+[[tools]]
+id = "instrumentation-package"
+groups = ["tool-audit"]
+# This nightly check uses Linux `bwrap` and upstream `cargo-public-api 0.52.0` ships no Linux prebuilt archive,
+# so `--allow-nightly-build` caches a locked build in `~/.cargo/bin` strictly outside PR CI.
+run = ["python3", "tools/perf/instrumentation/interface/checks/isolated.py", "--allow-nightly-build"]
+timeout-seconds = 1800
+
+[[tools]]
+id = "instrumentation-off"
+groups = ["tool-audit"]
+run = ["python3", "tools/perf/instrumentation/interface/checks/off.py"]
+timeout-seconds = 900
 '''
 then.findings = [
   { rule = 'asymptote-workspace#template', path = 'asymptote.toml' },
@@ -660,6 +765,27 @@ groups = ["repository-check"]
 run = ["python3", "ci/scripts/checks/junit_run.py", "pytest", "--quiet", "ci"]
 output = "junit"
 timeout-seconds = 1800
+
+[[tools]]
+id = "global-tool-dependencies"
+groups = ["tool-audit"]
+# Native Rust transitive dependency, Cargo.lock checksum, 40-char Git rev, .cargo/config override, and symlink audit for tools/.
+run = ["cargo", "run", "--locked", "--manifest-path", "projects/ryo/Cargo.toml", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "tool-deps", "--fetch"]
+timeout-seconds = 1800
+
+[[tools]]
+id = "instrumentation-package"
+groups = ["tool-audit"]
+# This nightly check uses Linux `bwrap` and upstream `cargo-public-api 0.52.0` ships no Linux prebuilt archive,
+# so `--allow-nightly-build` caches a locked build in `~/.cargo/bin` strictly outside PR CI.
+run = ["python3", "tools/perf/instrumentation/interface/checks/isolated.py", "--allow-nightly-build"]
+timeout-seconds = 1800
+
+[[tools]]
+id = "instrumentation-off"
+groups = ["tool-audit"]
+run = ["python3", "tools/perf/instrumentation/interface/checks/off.py"]
+timeout-seconds = 900
 '''
 then.findings = [
   { rule = 'asymptote-workspace#template', path = 'asymptote.toml' },
@@ -768,6 +894,27 @@ groups = ["repository-check"]
 run = ["python3", "ci/scripts/checks/junit_run.py", "pytest", "--quiet", "ci"]
 output = "junit"
 timeout-seconds = 1800
+
+[[tools]]
+id = "global-tool-dependencies"
+groups = ["tool-audit"]
+# Native Rust transitive dependency, Cargo.lock checksum, 40-char Git rev, .cargo/config override, and symlink audit for tools/.
+run = ["cargo", "run", "--locked", "--manifest-path", "projects/ryo/Cargo.toml", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "tool-deps", "--fetch"]
+timeout-seconds = 1800
+
+[[tools]]
+id = "instrumentation-package"
+groups = ["tool-audit"]
+# This nightly check uses Linux `bwrap` and upstream `cargo-public-api 0.52.0` ships no Linux prebuilt archive,
+# so `--allow-nightly-build` caches a locked build in `~/.cargo/bin` strictly outside PR CI.
+run = ["python3", "tools/perf/instrumentation/interface/checks/isolated.py", "--allow-nightly-build"]
+timeout-seconds = 1800
+
+[[tools]]
+id = "instrumentation-off"
+groups = ["tool-audit"]
+run = ["python3", "tools/perf/instrumentation/interface/checks/off.py"]
+timeout-seconds = 900
 '''
 then.findings = [
   { rule = 'asymptote-workspace#template', path = 'asymptote.toml' },
@@ -874,6 +1021,27 @@ groups = ["repository-check"]
 run = ["python3", "ci/scripts/checks/junit_run.py", "pytest", "--quiet", "ci"]
 output = "junit"
 timeout-seconds = 1800
+
+[[tools]]
+id = "global-tool-dependencies"
+groups = ["tool-audit"]
+# Native Rust transitive dependency, Cargo.lock checksum, 40-char Git rev, .cargo/config override, and symlink audit for tools/.
+run = ["cargo", "run", "--locked", "--manifest-path", "projects/ryo/Cargo.toml", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "tool-deps", "--fetch"]
+timeout-seconds = 1800
+
+[[tools]]
+id = "instrumentation-package"
+groups = ["tool-audit"]
+# This nightly check uses Linux `bwrap` and upstream `cargo-public-api 0.52.0` ships no Linux prebuilt archive,
+# so `--allow-nightly-build` caches a locked build in `~/.cargo/bin` strictly outside PR CI.
+run = ["python3", "tools/perf/instrumentation/interface/checks/isolated.py", "--allow-nightly-build"]
+timeout-seconds = 1800
+
+[[tools]]
+id = "instrumentation-off"
+groups = ["tool-audit"]
+run = ["python3", "tools/perf/instrumentation/interface/checks/off.py"]
+timeout-seconds = 900
 '''
 then.findings = [
   { rule = 'asymptote-workspace#template', path = 'asymptote.toml' },
@@ -980,6 +1148,27 @@ groups = ["repository-check"]
 run = ["python3", "ci/scripts/checks/junit_run.py", "pytest", "--quiet", "ci"]
 output = "junit"
 timeout-seconds = 1800
+
+[[tools]]
+id = "global-tool-dependencies"
+groups = ["tool-audit"]
+# Native Rust transitive dependency, Cargo.lock checksum, 40-char Git rev, .cargo/config override, and symlink audit for tools/.
+run = ["cargo", "run", "--locked", "--manifest-path", "projects/ryo/Cargo.toml", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "tool-deps", "--fetch"]
+timeout-seconds = 1800
+
+[[tools]]
+id = "instrumentation-package"
+groups = ["tool-audit"]
+# This nightly check uses Linux `bwrap` and upstream `cargo-public-api 0.52.0` ships no Linux prebuilt archive,
+# so `--allow-nightly-build` caches a locked build in `~/.cargo/bin` strictly outside PR CI.
+run = ["python3", "tools/perf/instrumentation/interface/checks/isolated.py", "--allow-nightly-build"]
+timeout-seconds = 1800
+
+[[tools]]
+id = "instrumentation-off"
+groups = ["tool-audit"]
+run = ["python3", "tools/perf/instrumentation/interface/checks/off.py"]
+timeout-seconds = 900
 '''
 then.findings = [
   { rule = 'asymptote-workspace#template', path = 'asymptote.toml' },
@@ -1089,6 +1278,27 @@ groups = ["repository-check"]
 run = ["python3", "ci/scripts/checks/junit_run.py", "pytest", "--quiet", "ci"]
 output = "junit"
 timeout-seconds = 1800
+
+[[tools]]
+id = "global-tool-dependencies"
+groups = ["tool-audit"]
+# Native Rust transitive dependency, Cargo.lock checksum, 40-char Git rev, .cargo/config override, and symlink audit for tools/.
+run = ["cargo", "run", "--locked", "--manifest-path", "projects/ryo/Cargo.toml", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "tool-deps", "--fetch"]
+timeout-seconds = 1800
+
+[[tools]]
+id = "instrumentation-package"
+groups = ["tool-audit"]
+# This nightly check uses Linux `bwrap` and upstream `cargo-public-api 0.52.0` ships no Linux prebuilt archive,
+# so `--allow-nightly-build` caches a locked build in `~/.cargo/bin` strictly outside PR CI.
+run = ["python3", "tools/perf/instrumentation/interface/checks/isolated.py", "--allow-nightly-build"]
+timeout-seconds = 1800
+
+[[tools]]
+id = "instrumentation-off"
+groups = ["tool-audit"]
+run = ["python3", "tools/perf/instrumentation/interface/checks/off.py"]
+timeout-seconds = 900
 '''
 then.findings = [
   { rule = 'asymptote-workspace#template', path = 'asymptote.toml' },
@@ -1195,6 +1405,27 @@ groups = ["repository-check"]
 run = ["python3", "ci/scripts/checks/junit_run.py", "pytest", "--quiet", "ci"]
 output = "junit"
 timeout-seconds = 1800
+
+[[tools]]
+id = "global-tool-dependencies"
+groups = ["tool-audit"]
+# Native Rust transitive dependency, Cargo.lock checksum, 40-char Git rev, .cargo/config override, and symlink audit for tools/.
+run = ["cargo", "run", "--locked", "--manifest-path", "projects/ryo/Cargo.toml", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "tool-deps", "--fetch"]
+timeout-seconds = 1800
+
+[[tools]]
+id = "instrumentation-package"
+groups = ["tool-audit"]
+# This nightly check uses Linux `bwrap` and upstream `cargo-public-api 0.52.0` ships no Linux prebuilt archive,
+# so `--allow-nightly-build` caches a locked build in `~/.cargo/bin` strictly outside PR CI.
+run = ["python3", "tools/perf/instrumentation/interface/checks/isolated.py", "--allow-nightly-build"]
+timeout-seconds = 1800
+
+[[tools]]
+id = "instrumentation-off"
+groups = ["tool-audit"]
+run = ["python3", "tools/perf/instrumentation/interface/checks/off.py"]
+timeout-seconds = 900
 '''
 then.findings = [
   { rule = 'asymptote-workspace#template', path = 'asymptote.toml' },
@@ -1299,6 +1530,27 @@ groups = ["repository-check"]
 run = ["python3", "ci/scripts/checks/junit_run.py", "pytest", "--quiet", "ci"]
 output = "junit"
 timeout-seconds = 1800
+
+[[tools]]
+id = "global-tool-dependencies"
+groups = ["tool-audit"]
+# Native Rust transitive dependency, Cargo.lock checksum, 40-char Git rev, .cargo/config override, and symlink audit for tools/.
+run = ["cargo", "run", "--locked", "--manifest-path", "projects/ryo/Cargo.toml", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "tool-deps", "--fetch"]
+timeout-seconds = 1800
+
+[[tools]]
+id = "instrumentation-package"
+groups = ["tool-audit"]
+# This nightly check uses Linux `bwrap` and upstream `cargo-public-api 0.52.0` ships no Linux prebuilt archive,
+# so `--allow-nightly-build` caches a locked build in `~/.cargo/bin` strictly outside PR CI.
+run = ["python3", "tools/perf/instrumentation/interface/checks/isolated.py", "--allow-nightly-build"]
+timeout-seconds = 1800
+
+[[tools]]
+id = "instrumentation-off"
+groups = ["tool-audit"]
+run = ["python3", "tools/perf/instrumentation/interface/checks/off.py"]
+timeout-seconds = 900
 '''
 then.findings = [
   { rule = 'asymptote-workspace#template', path = 'asymptote.toml' },
@@ -1405,9 +1657,29 @@ groups = ["pull-request"]
 # store (check.yml's pull-request job) and it checks the live event every time. A run with no event has no message to check.
 run = ["bash", "-c", "uv run ci/scripts/checks/commitizen.py \"${GITHUB_EVENT_PATH:-}\""]
 timeout-seconds = 300
+
+[[tools]]
+id = "global-tool-dependencies"
+groups = ["tool-audit"]
+# Native Rust transitive dependency, Cargo.lock checksum, 40-char Git rev, .cargo/config override, and symlink audit for tools/.
+run = ["cargo", "run", "--locked", "--manifest-path", "projects/ryo/Cargo.toml", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "tool-deps", "--fetch"]
+timeout-seconds = 1800
+
+[[tools]]
+id = "instrumentation-package"
+groups = ["tool-audit"]
+# This nightly check uses Linux `bwrap` and upstream `cargo-public-api 0.52.0` ships no Linux prebuilt archive,
+# so `--allow-nightly-build` caches a locked build in `~/.cargo/bin` strictly outside PR CI.
+run = ["python3", "tools/perf/instrumentation/interface/checks/isolated.py", "--allow-nightly-build"]
+timeout-seconds = 1800
+
+[[tools]]
+id = "instrumentation-off"
+groups = ["tool-audit"]
+run = ["python3", "tools/perf/instrumentation/interface/checks/off.py"]
+timeout-seconds = 900
 '''
 then.findings = [
-  { rule = 'asymptote-workspace#template', path = 'asymptote.toml' },
   { rule = 'asymptote-workspace#template', path = 'asymptote.toml' },
   { rule = 'asymptote-workspace#template', path = 'asymptote.toml' },
   { rule = 'asymptote-workspace#template', path = 'asymptote.toml' },
@@ -1524,6 +1796,27 @@ groups = ["repository-check"]
 run = ["python3", "ci/scripts/checks/junit_run.py", "pytest", "--quiet", "ci"]
 output = "junit"
 timeout-seconds = 1800
+
+[[tools]]
+id = "global-tool-dependencies"
+groups = ["tool-audit"]
+# Native Rust transitive dependency, Cargo.lock checksum, 40-char Git rev, .cargo/config override, and symlink audit for tools/.
+run = ["cargo", "run", "--locked", "--manifest-path", "projects/ryo/Cargo.toml", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "tool-deps", "--fetch"]
+timeout-seconds = 1800
+
+[[tools]]
+id = "instrumentation-package"
+groups = ["tool-audit"]
+# This nightly check uses Linux `bwrap` and upstream `cargo-public-api 0.52.0` ships no Linux prebuilt archive,
+# so `--allow-nightly-build` caches a locked build in `~/.cargo/bin` strictly outside PR CI.
+run = ["python3", "tools/perf/instrumentation/interface/checks/isolated.py", "--allow-nightly-build"]
+timeout-seconds = 1800
+
+[[tools]]
+id = "instrumentation-off"
+groups = ["tool-audit"]
+run = ["python3", "tools/perf/instrumentation/interface/checks/off.py"]
+timeout-seconds = 900
 '''
 then.findings = [
   { rule = 'asymptote-workspace#template', path = 'asymptote.toml' },
@@ -1637,6 +1930,27 @@ groups = ["repository-check"]
 run = ["python3", "ci/scripts/checks/junit_run.py", "pytest", "--quiet", "ci"]
 output = "junit"
 timeout-seconds = 1800
+
+[[tools]]
+id = "global-tool-dependencies"
+groups = ["tool-audit"]
+# Native Rust transitive dependency, Cargo.lock checksum, 40-char Git rev, .cargo/config override, and symlink audit for tools/.
+run = ["cargo", "run", "--locked", "--manifest-path", "projects/ryo/Cargo.toml", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "tool-deps", "--fetch"]
+timeout-seconds = 1800
+
+[[tools]]
+id = "instrumentation-package"
+groups = ["tool-audit"]
+# This nightly check uses Linux `bwrap` and upstream `cargo-public-api 0.52.0` ships no Linux prebuilt archive,
+# so `--allow-nightly-build` caches a locked build in `~/.cargo/bin` strictly outside PR CI.
+run = ["python3", "tools/perf/instrumentation/interface/checks/isolated.py", "--allow-nightly-build"]
+timeout-seconds = 1800
+
+[[tools]]
+id = "instrumentation-off"
+groups = ["tool-audit"]
+run = ["python3", "tools/perf/instrumentation/interface/checks/off.py"]
+timeout-seconds = 900
 '''
 then.findings = [
   { rule = 'asymptote-workspace#template', path = 'asymptote.toml' },
