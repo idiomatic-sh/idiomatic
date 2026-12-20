@@ -387,8 +387,10 @@ impl<U: QueryUseCase> QueryUseCase for RepositoryRowsUseCaseImpl<U> {
         // Dispatch the valid requests together and restore refused slots in caller order.
         let total = requests.len();
         let mut refused = BTreeMap::new();
+        let mut refused_rules = 0_usize;
         for (index, request) in requests.0.iter_mut().enumerate() {
             if let Err(reason) = connections::prepare_request(request) {
+                refused_rules = refused_rules.saturating_add(request.rules.len());
                 let _previous = refused.insert(index, reason);
             }
         }
@@ -408,10 +410,11 @@ impl<U: QueryUseCase> QueryUseCase for RepositoryRowsUseCaseImpl<U> {
             (report.results, report.round_tally)
         };
         let mut answers = answers.into_iter();
-        round_tally.calls.0 = round_tally.calls.0.saturating_add(1);
-        round_tally.failed_calls.0 = round_tally.failed_calls.0.saturating_add(1);
         let count = i64::try_from(refused.len()).unwrap_or(i64::MAX);
-        round_tally.requests.0 = round_tally.requests.0.saturating_add(count);
+        let rules = i64::try_from(refused_rules).unwrap_or(i64::MAX);
+        round_tally.calls.0 = round_tally.calls.0.saturating_add(count);
+        round_tally.failed_calls.0 = round_tally.failed_calls.0.saturating_add(count);
+        round_tally.requests.0 = round_tally.requests.0.saturating_add(rules);
         round_tally.refused.0 = round_tally.refused.0.saturating_add(count);
         let results = (0..total)
             .map(|index| {

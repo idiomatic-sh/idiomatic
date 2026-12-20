@@ -1259,13 +1259,25 @@ fn invalid_parent_steps_are_refused_per_disk_slot_only() {
             executable: ExecutablePermission::default(),
         }],
     );
-    let linter = Linter::new(
+    let mut multi_rule_invalid = disk(&invalid);
+    let extra_rule = multi_rule_invalid
+        .rules
+        .values()
+        .next()
+        .cloned()
+        .expect("rule");
+    let _prev = multi_rule_invalid
+        .rules
+        .insert(rule_id("fns_two").expect("id"), extra_rule);
+    let session = ReportAdapter::check_session_line();
+    let linter = Linter::instrumented(
         fixtures::demo_registrations(DemoWalk::default()).expect("demo"),
         WorkerPool::current_thread(InstrumentsOff),
         CacheAdapter::off(),
+        session.clone(),
     );
     let answers = linter.lint(vec![
-        disk(&invalid),
+        multi_rule_invalid,
         given,
         disk(&nested),
         disk(&valid),
@@ -1289,6 +1301,17 @@ fn invalid_parent_steps_are_refused_per_disk_slot_only() {
         1
     );
     assert_eq!(answers[3].as_ref().expect("existing parent").rows.len(), 1);
+    let mut rendered = SessionReportBytes::default();
+    session.write(&mut rendered).expect("write session lines");
+    let text = String::from_utf8(rendered.0).expect("utf8");
+    assert!(
+        text.contains("calls=5") && text.contains("requests=6") && text.contains("failed_calls=3"),
+        "expected exact per-slot and per-rule refusal counters in CHECK_SESSION, got:\n{text}"
+    );
+    assert!(
+        text.contains("UNANSWERED\t3\t"),
+        "expected 3 refusal reason occurrences in CHECK_SESSION, got:\n{text}"
+    );
 
     let runner = Runner::new(
         fixtures::demo_registrations(DemoWalk::default()).expect("demo"),
@@ -1351,13 +1374,27 @@ fn invalid_roots_are_refused_with_typed_errors() {
     {
         #[cfg(unix)]
         let non_utf8 = PathBuf::from(OsStr::from_bytes(b"/tmp/ryo-\xff-invalid"));
+        #[cfg(unix)]
+        let non_utf8_dotdot =
+            PathBuf::from(OsStr::from_bytes(b"/tmp/ryo-\xff-invalid/../existing"));
         // An unpaired surrogate is valid in a Windows path but cannot be represented as UTF-8.
         #[cfg(windows)]
         let non_utf8 = PathBuf::from(OsString::from_wide(&[0xd800]));
-        let utf8_ans = linter.lint(vec![walked_request(&non_utf8, id, query)]);
+        #[cfg(windows)]
+        let non_utf8_dotdot = PathBuf::from(OsString::from_wide(&[0xd800])).join("..\\existing");
+        let utf8_ans = linter.lint(vec![
+            walked_request(&non_utf8, id.clone(), query.clone()),
+            walked_request(&non_utf8_dotdot, id, query),
+        ]);
         assert!(
-            matches!(utf8_ans.as_slice(), [Err(QueryError::PathNotText { .. })]),
-            "non-UTF-8 root must fail with PathNotText: {utf8_ans:?}"
+            matches!(
+                utf8_ans.as_slice(),
+                [
+                    Err(QueryError::PathNotText { .. }),
+                    Err(QueryError::PathNotText { .. })
+                ]
+            ),
+            "non-UTF-8 roots (including with missing parent '..') must fail with PathNotText: {utf8_ans:?}"
         );
     }
 }

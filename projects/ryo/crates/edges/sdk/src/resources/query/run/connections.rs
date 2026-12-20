@@ -68,6 +68,9 @@ impl QueryRunConnections {
                 }
             }
         };
+        if path.to_str().is_none() {
+            return Ok(None);
+        }
         // Check the original prefixes before joining. A verbatim Windows base can
         // normalize parent steps during the join itself.
         for prefix in path.ancestors() {
@@ -80,9 +83,6 @@ impl QueryRunConnections {
                     IoError::from(ErrorKind::NotFound).to_string(),
                 ));
             }
-        }
-        if path.to_str().is_none() {
-            return Ok(None);
         }
         let Some(absolute) = cache_types::resolve_absolute(base, path) else {
             return Ok(None);
@@ -112,7 +112,7 @@ pub(crate) fn prepare_root(path: &mut PathBuf) -> Result<Option<RootPath>, Query
 pub(crate) fn prepare_request(
     request: &mut BatchQueryRequest,
 ) -> Result<Option<RootPath>, QueryDiagnostic> {
-    if matches!(request.corpus, QueryCorpus::Given(_)) {
+    if matches!(request.corpus, QueryCorpus::Given(_)) || request.root.to_str().is_none() {
         return Ok(None);
     }
     let key = prepare_root(&mut request.root)?;

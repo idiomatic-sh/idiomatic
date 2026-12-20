@@ -2348,3 +2348,118 @@ fn run_two_tokens(sources: &[&str]) -> Result<RunReport, RunError> {
         limit: RowLimit::default(),
     })
 }
+
+struct EchoValidBatch;
+
+impl QueryUseCase for EchoValidBatch {
+    fn query(&self, _: BatchQueryRequest) -> Result<CoreQueryReport, CoreQueryError> {
+        panic!("query unused by batch tally test")
+    }
+    fn query_batch(&self, _: BatchQueryRequests) -> BatchQueryOutcomes<CoreQueryError> {
+        panic!("query_batch unused by batch tally test")
+    }
+    fn query_batch_with_tally(
+        &self,
+        requests: BatchQueryRequests,
+    ) -> QueryBatchReport<CoreQueryError> {
+        use ryo_query::inbound::use_cases::query::types::QueryNumber;
+        let calls = i64::try_from(requests.len()).expect("calls");
+        let rules: usize = requests.iter().map(|req| req.rules.len()).sum();
+        let rules = i64::try_from(rules).expect("rules");
+        QueryBatchReport {
+            results: vec![Ok(CoreQueryReport::default()); requests.len()],
+            round_tally: QueryRoundTally {
+                calls: QueryNumber(calls),
+                requests: QueryNumber(rules),
+                ..QueryRoundTally::default()
+            },
+        }
+    }
+    fn rows(&self, _: CoreRunRequest) -> Result<CoreRunReport, CoreQueryError> {
+        panic!("rows unused by batch tally test")
+    }
+    fn check_budget(&self) -> Result<BudgetCheck, CoreQueryError> {
+        panic!("check_budget unused by batch tally test")
+    }
+    fn session_report(&self) -> SessionReportOutput {
+        SessionReportOutput::Absent
+    }
+    fn cache_read(&self) -> Result<QueryCacheSnapshot, CoreQueryError> {
+        panic!("cache_read unused by batch tally test")
+    }
+    fn cache_keep(&self, _: QueryKeptScopes) -> Result<QueryCacheKeepOutcome, CoreQueryError> {
+        panic!("cache_keep unused by batch tally test")
+    }
+    fn cache_build_identity(&self) -> Result<QueryBuildIdentity, CoreQueryError> {
+        panic!("cache_build_identity unused by batch tally test")
+    }
+    fn verify_scheduler(&self) -> Result<(), CoreQueryError> {
+        panic!("verify_scheduler unused by batch tally test")
+    }
+}
+
+#[test]
+fn repository_rows_batch_tally_counts_each_refused_slot_and_all_submitted_rules() {
+    use ryo_plan::lower::schema::RuleId as CoreRuleId;
+    use ryo_query::inbound::use_cases::query::types::{
+        DiskListing, QueryCorpus, QueryDiagnostic, QueryLanguage, QueryNumber, QueryProjectScope,
+        QueryRule, RuleApplicability, RulePathFilter,
+    };
+    use ryo_ryoql::ryo_ql_syntax::schema::RyoQlQuery as CoreQuery;
+    use std::collections::BTreeMap;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let existing = dir.path().join("existing");
+    fs::create_dir_all(&existing).expect("create existing");
+    let invalid = dir.path().join("missing/../existing");
+    let make_req = |root: PathBuf, rule_names: &[&str]| {
+        let mut rules = BTreeMap::new();
+        for name in rule_names {
+            let _old = rules.insert(
+                CoreRuleId::from(RuleId::try_from(*name).expect("id")),
+                QueryRule {
+                    observations: Vec::new(),
+                    query: CoreQuery::from(
+                        RyoQlQuery::try_from("let f = source(); emit f subject file key(file);")
+                            .expect("query"),
+                    ),
+                    applicability: RuleApplicability::default(),
+                    parameters: BTreeMap::new(),
+                    path_filter: RulePathFilter::default(),
+                },
+            );
+        }
+        BatchQueryRequest {
+            root,
+            corpus: QueryCorpus::Disk(DiskListing::Walked),
+            overlay: Vec::new(),
+            rules,
+            file_globs: Vec::new(),
+            host_tables: Vec::new(),
+            language: QueryLanguage::Recognized,
+            project: QueryProjectScope::default(),
+        }
+    };
+
+    let wrapper = super::types::RepositoryRowsUseCaseImpl {
+        inner: Ok(EchoValidBatch),
+    };
+    let report = wrapper.query_batch_with_tally(BatchQueryRequests(vec![
+        make_req(invalid.clone(), &["r1", "r2"]),
+        make_req(existing, &["r3"]),
+        make_req(invalid, &["r4"]),
+    ]));
+    let missing = std::io::Error::from(std::io::ErrorKind::NotFound).to_string();
+    assert!(matches!(report.results.as_slice(), [Err(_), Ok(_), Err(_)]));
+    assert_eq!(report.round_tally.calls, QueryNumber(3));
+    assert_eq!(report.round_tally.requests, QueryNumber(4));
+    assert_eq!(report.round_tally.failed_calls, QueryNumber(2));
+    assert_eq!(report.round_tally.refused, QueryNumber(2));
+    assert_eq!(
+        report
+            .round_tally
+            .reasons
+            .get(&QueryDiagnostic::from(missing)),
+        Some(&QueryNumber(2))
+    );
+}

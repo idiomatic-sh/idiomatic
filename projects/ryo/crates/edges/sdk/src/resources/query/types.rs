@@ -316,15 +316,19 @@ where
             DispatchLane::Given => self.given.query_batch_with_tally(BatchQueryRequests(batch)),
             DispatchLane::RefusedDisk(reason) => {
                 let count = batch.len();
+                let input_rules = batch
+                    .iter()
+                    .fold(0_usize, |acc, req| acc.saturating_add(req.rules.len()));
                 let count_num = QueryNumber(i64::try_from(count).unwrap_or(i64::MAX));
+                let rules_num = QueryNumber(i64::try_from(input_rules).unwrap_or(i64::MAX));
                 let mut reasons = BTreeMap::new();
                 let _old = reasons.insert(reason.clone(), count_num);
                 QueryBatchReport {
                     results: vec![Err(connections::corpus_error(reason.clone())); count],
                     round_tally: QueryRoundTally {
-                        calls: QueryNumber(1_i64),
-                        requests: count_num,
-                        failed_calls: QueryNumber(1_i64),
+                        calls: count_num,
+                        requests: rules_num,
+                        failed_calls: count_num,
                         refused: count_num,
                         reasons,
                         ..QueryRoundTally::default()
