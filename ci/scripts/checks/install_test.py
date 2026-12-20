@@ -352,6 +352,11 @@ def test_profiles_install_only_their_declared_subsets() -> None:
     assert pr_lint.crates == frozenset({"idiomatic-sh-asymptote", "idiomatic-sh-tastemaker", "cargo-deny"})
     assert not pr_lint.archives and not pr_lint.python_tools and not pr_lint.node_tools and not pr_lint.gh_extensions and not pr_lint.nightly
 
+    pr_dylint = install.PROFILES["pr-dylint"]
+    assert pr_dylint.crates == frozenset({"idiomatic-sh-asymptote", "cargo-dylint", "dylint-link"})
+    assert not pr_dylint.archives and not pr_dylint.python_tools and not pr_dylint.node_tools and not pr_dylint.gh_extensions and not pr_dylint.nightly
+    assert {c.name for c in install.selected_crates(pr_dylint)} == {"idiomatic-sh-asymptote", "cargo-dylint", "dylint-link"}
+
     pr_rust = install.PROFILES["pr-rust"]
     assert pr_rust.crates == frozenset(
         {"idiomatic-sh-asymptote", "idiomatic-sh-tastemaker", "cargo-nextest", "cargo-deny", "clippy-sarif"}

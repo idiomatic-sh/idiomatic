@@ -1591,16 +1591,18 @@ impl crate::outbound::tools::interface::ToolsPort for BatchProbeFake {
     fn run_batch(
         &self,
         batch: &crate::outbound::tools::types::Batch,
-    ) -> Vec<crate::outbound::tools::types::Completion> {
+    ) -> crate::outbound::tools::types::Completions {
         self.batches
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .push(batch.clone());
-        batch
-            .invocations
-            .iter()
-            .map(|item| self.run(&item.invocation))
-            .collect()
+        crate::outbound::tools::types::Completions(
+            batch
+                .invocations
+                .iter()
+                .map(|item| self.run(&item.invocation))
+                .collect(),
+        )
     }
 }
 

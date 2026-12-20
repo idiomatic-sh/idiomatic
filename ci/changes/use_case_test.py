@@ -140,6 +140,7 @@ def test_a_change_to_root_only_documents_runs_no_products() -> None:
     plan = pull_request("README.md", "LICENSE", "_typos.toml")
     assert plan.products == ()
     assert plan.clippy_products == ()
+    assert plan.dylint_products == ()
     assert plan.crates == ()
     assert plan.perf_products == ()
     assert plan.skips == DECIDED
@@ -156,9 +157,10 @@ def test_a_change_inside_ryo_closes_over_affected_crates_only() -> None:
     cli_only = pull_request("projects/ryo/crates/edges/cli/src/main.rs", "projects/ryo/CHANGELOG.md")
     assert cli_only.products == ("ryo",)
     assert cli_only.clippy_products == ()
+    assert cli_only.dylint_products == ()
     assert cli_only.crates == (CrateTarget("ryo", "cli"),)
     assert cli_only.perf_products == ("ryo",)
-    assert cli_only.skips == ("check-clippy",)
+    assert cli_only.skips == ("check-clippy", "check-dylint")
 
     table_change = pull_request("projects/ryo/crates/kernel/table/interface/src/lib.rs")
     assert table_change.crates == (
@@ -201,19 +203,21 @@ def test_a_lockfile_edit_triggers_only_lock_owning_crates() -> None:
     plan = pull_request("projects/ryo/.asymptote/operations/abc.lock")
     assert plan.products == ("ryo",)
     assert plan.crates == (CrateTarget("ryo", "engine"),)
-    assert plan.skips == ("check-clippy",)
+    assert plan.skips == ("check-clippy", "check-dylint")
 
 
 def test_a_change_under_ryo_e2e_gate_runs_only_ryo_and_closes_over_readers() -> None:
     plan = pull_request("tools/perf/e2e-gate/runner/src/gate.rs", "tools/perf/e2e-gate/runner/src/main.rs")
     assert plan.products == ("ryo",)
     assert plan.clippy_products == ()
+    assert plan.dylint_products == ()
     assert plan.crates == ()
     assert plan.perf_products == ("ryo",)
-    assert plan.skips == ("check-clippy", "crate")
+    assert plan.skips == ("check-clippy", "check-dylint", "crate")
     closed = pull_request("tools/perf/e2e-gate/runner/src/gate.rs", built={"tastemaker": {"ryo"}})
     assert closed.products == ("ryo", "tastemaker")
     assert closed.clippy_products == ("tastemaker",)
+    assert closed.dylint_products == ("tastemaker",)
     assert closed.crates == (CrateTarget("tastemaker", "core"), CrateTarget("tastemaker", "cli"))
     assert closed.perf_products == ("ryo",)
     assert closed.skips == ()
@@ -223,6 +227,7 @@ def test_a_change_inside_asymptote_runs_only_asymptote() -> None:
     plan = pull_request("projects/asymptote/tastemaker.lock")
     assert plan.products == ("asymptote",)
     assert plan.clippy_products == ("asymptote",)
+    assert plan.dylint_products == ("asymptote",)
     assert plan.crates == (CrateTarget("asymptote", "core"), CrateTarget("asymptote", "cli"))
     assert plan.perf_products == ()
     assert plan.skips == ("check-perf",)
@@ -269,6 +274,7 @@ def test_a_shared_path_checks_every_product_and_crate(path: str) -> None:
     plan = pull_request(path)
     assert plan.products == ("ryo", "tastemaker", "asymptote")
     assert plan.clippy_products == ("tastemaker", "asymptote")
+    assert plan.dylint_products == ("tastemaker", "asymptote")
     assert plan.crates == (
         CrateTarget("ryo", "table"),
         CrateTarget("ryo", "engine"),
@@ -301,21 +307,24 @@ def test_a_push_checks_every_product_and_a_hand_run_the_one_it_names() -> None:
     pushed = job().run(Request("push", ""))
     assert pushed.products == ("ryo", "tastemaker", "asymptote")
     assert pushed.clippy_products == ("tastemaker", "asymptote")
+    assert pushed.dylint_products == ("tastemaker", "asymptote")
     assert len(pushed.crates) == 7
     assert pushed.perf_products == ("ryo",)
     assert pushed.skips == ()
     handed = job().run(Request("workflow_dispatch", "asymptote"))
     assert handed.products == ("asymptote",)
     assert handed.clippy_products == ("asymptote",)
+    assert handed.dylint_products == ("asymptote",)
     assert handed.crates == (CrateTarget("asymptote", "core"), CrateTarget("asymptote", "cli"))
     assert handed.perf_products == ()
     assert handed.skips == ("check-perf",)
     handed_ryo = job().run(Request("workflow_dispatch", "ryo"))
     assert handed_ryo.products == ("ryo",)
     assert handed_ryo.clippy_products == ()
+    assert handed_ryo.dylint_products == ()
     assert handed_ryo.crates == (CrateTarget("ryo", "table"), CrateTarget("ryo", "engine"), CrateTarget("ryo", "cli"))
     assert handed_ryo.perf_products == ("ryo",)
-    assert handed_ryo.skips == ("check-clippy",)
+    assert handed_ryo.skips == ("check-clippy", "check-dylint")
     with pytest.raises(Refused) as refused:
         job().run(Request("workflow_dispatch", ""))
     assert str(refused.value) == "'' is not a product: ryo, tastemaker, asymptote"
@@ -329,7 +338,8 @@ def test_a_stacked_pull_request_forwards_its_base_ref_to_diff() -> None:
     plan = UseCase(diff, FakeBuilds(), FakeManifest()).run(Request("pull_request", "", "perf/wave-a-engine-cpu-rss"))
     assert plan.products == ("ryo",)
     assert plan.clippy_products == ()
+    assert plan.dylint_products == ()
     assert plan.crates == (CrateTarget("ryo", "engine"), CrateTarget("ryo", "cli"))
     assert plan.perf_products == ("ryo",)
-    assert plan.skips == ("check-clippy",)
+    assert plan.skips == ("check-clippy", "check-dylint")
     assert diff.seen_bases == ["perf/wave-a-engine-cpu-rss"]

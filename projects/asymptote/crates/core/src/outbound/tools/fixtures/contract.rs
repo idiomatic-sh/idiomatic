@@ -114,17 +114,17 @@ pub fn check(adapter: &impl ToolsPort, directory: &ProductRoot) {
     };
     let completions = adapter.run_batch(&batch);
     assert_eq!(
-        completions.len(),
+        completions.0.len(),
         2,
         "run_batch returns one completion per invocation"
     );
     assert_eq!(
-        completions.first().map(|item| &item.ending),
+        completions.0.first().map(|item| &item.ending),
         Some(&Ending::Exited(ExitCode(0))),
         "first batched invocation succeeds in manifest order"
     );
     assert_eq!(
-        completions.get(1).map(|item| &item.ending),
+        completions.0.get(1).map(|item| &item.ending),
         Some(&Ending::Exited(ExitCode(1))),
         "second batched invocation reports its exit code in manifest order"
     );

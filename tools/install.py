@@ -9,6 +9,7 @@
     uv run --script tools/install.py --profile pull-request --no-build
     uv run --script tools/install.py --profile root --no-build
     uv run --script tools/install.py --profile pr-lint --no-build
+    uv run --script tools/install.py --profile pr-dylint --no-build
     uv run --script tools/install.py --profile pr-rust --no-build
     uv run --script tools/install.py --profile full --no-build
 
@@ -202,6 +203,20 @@ PROFILES: dict[str, Profile] = {
                 "idiomatic-sh-asymptote",
                 "idiomatic-sh-tastemaker",
                 "cargo-deny",
+            }
+        ),
+        archives=frozenset(),
+        python_tools=frozenset(),
+        node_tools=False,
+        gh_extensions=False,
+        nightly=False,
+    ),
+    "pr-dylint": Profile(
+        crates=frozenset(
+            {
+                "idiomatic-sh-asymptote",
+                "cargo-dylint",
+                "dylint-link",
             }
         ),
         archives=frozenset(),
@@ -679,15 +694,20 @@ def parse(argv: list[str]) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+def dylint_crates(root: Path = ROOT) -> list[Crate]:
+    """The dylint crates pinned to the `dylint_linting` version of `tools/lints/Cargo.toml`."""
+    dylint = dylint_version(root)
+    # `release-dylint` runs on Linux x64.
+    windows = {"x86_64-pc-windows-msvc": "no Windows archive in its release"}
+    return [Crate("cargo-dylint", dylint, unavailable=windows), Crate("dylint-link", dylint, unavailable=windows)]
+
+
 def selected_crates(profile: Profile, root: Path = ROOT) -> list[Crate]:
     """The Rust crates `profile` installs."""
+    all_list = [*ROOT_CRATES, *declared_crates(root), *dylint_crates(root)]
     if profile.crates is None:
-        crates = [*ROOT_CRATES, *declared_crates(root)]
-        dylint = dylint_version(root)
-        # `release-dylint` runs on Linux x64.
-        windows = {"x86_64-pc-windows-msvc": "no Windows archive in its release"}
-        return [*crates, Crate("cargo-dylint", dylint, unavailable=windows), Crate("dylint-link", dylint, unavailable=windows)]
-    all_crates = {crate.name: crate for crate in [*ROOT_CRATES, *declared_crates(root)]}
+        return all_list
+    all_crates = {crate.name: crate for crate in all_list}
     return [all_crates[name] for name in sorted(profile.crates)]
 
 

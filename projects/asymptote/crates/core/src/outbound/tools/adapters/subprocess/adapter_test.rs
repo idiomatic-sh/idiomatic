@@ -345,6 +345,7 @@ fn run_probe(jobs: u32, items: &[(&'static str, Isolation, ProbeSpec)]) -> (Vec<
     );
     (
         completions
+            .0
             .into_iter()
             .map(|res| res.stdout.0.to_string())
             .collect(),

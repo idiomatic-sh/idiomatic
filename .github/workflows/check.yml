@@ -3,6 +3,7 @@
 # graph plus `SHARED` fan-out). Job granularity is at the crate unless obligated to run at the project level:
 # - `check-lint` (`lint`: workspace `cargo-fmt`, cross-crate `tastemaker`, workspace `cargo-deny`; no Rust build/mold/Node/Go)
 # - `check-clippy` (`pr-clippy`/`clippy` for products holding workspace SARIF clippy locks: `tastemaker`, `asymptote`)
+# - `check-dylint` (`release-dylint`: cached custom `tools/lints` boundary/construction lints per touched `DYLINT_PRODUCTS` product)
 # - `crate` (one runner per affected crate running `--groups "crate/$CRATE"`, colocating `<crate>/clippy`, `<crate>/test`,
 #   `<crate>/doc`, `<crate>/replay`, `operator-baseline`, and `memory-allocation` on one warm target dir per crate)
 # - `check-perf` (project-level `check-e2e-gate` on PR and `check-e2e-gate` + `component-timings` on main for `ryo`).
@@ -34,6 +35,7 @@ jobs:
     outputs:
       products: ${{ steps.changes.outputs.products }}
       clippy_products: ${{ steps.changes.outputs.clippy_products }}
+      dylint_products: ${{ steps.changes.outputs.dylint_products }}
       crates: ${{ steps.changes.outputs.crates }}
       perf_products: ${{ steps.changes.outputs.perf_products }}
       skips: ${{ steps.changes.outputs.skips }}
@@ -199,6 +201,95 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
           PRODUCT: ${{ matrix.product }}
         run: asymptote check --format github --timings=tree --root "projects/$PRODUCT" --groups ${{ github.event_name == 'pull_request' && 'pr-clippy --diff "origin/${BASE_REF:-main}"' || 'clippy' }}
+  check-dylint:
+    name: check-dylint (${{ matrix.product }})
+    needs: changes
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !contains(fromJSON(needs.changes.outputs.skips), 'check-dylint')
+    strategy:
+      fail-fast: false
+      matrix:
+        product: ${{ fromJSON(needs.changes.outputs.dylint_products) }}
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: rui314/setup-mold@10ca16bf91dc22e05ebdc935cad9c75ea248f621 # v1
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12.16"
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        with:
+          version: "0.13.8"
+      - run: rustup toolchain install
+      - id: cargo_bin_cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/bin
+            ~/.cargo/.crates.toml
+            ~/.cargo/.crates2.json
+          key: cargo-bin-pr-dylint-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml', 'tools/lints/Cargo.toml') }}
+      - run: uv run --script tools/install.py --profile pr-dylint --no-build
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - if: github.ref == 'refs/heads/main' && matrix.product == 'asymptote' && steps.cargo_bin_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/bin
+            ~/.cargo/.crates.toml
+            ~/.cargo/.crates2.json
+          key: cargo-bin-pr-dylint-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml', 'tools/lints/Cargo.toml') }}
+      - name: Cache dylint driver and lint library (main)
+        if: github.ref == 'refs/heads/main' && matrix.product == 'asymptote'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.dylint_drivers
+            ~/.cargo/git/db
+            ~/.cargo/git/checkouts
+            target/dylint/libraries
+          key: dylint-lib-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/lints/rust-toolchain.toml') }}-${{ hashFiles('tools/lints/Cargo.lock', 'tools/lints/Cargo.toml', 'tools/lints/src/**', 'tools/lints/.cargo/config.toml', '.cargo/config.toml') }}
+          restore-keys: |
+            dylint-lib-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/lints/rust-toolchain.toml') }}-
+      - name: Restore dylint driver and lint library cache
+        if: github.ref != 'refs/heads/main' || matrix.product != 'asymptote'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.dylint_drivers
+            ~/.cargo/git/db
+            ~/.cargo/git/checkouts
+            target/dylint/libraries
+          key: dylint-lib-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/lints/rust-toolchain.toml') }}-${{ hashFiles('tools/lints/Cargo.lock', 'tools/lints/Cargo.toml', 'tools/lints/src/**', 'tools/lints/.cargo/config.toml', '.cargo/config.toml') }}
+          restore-keys: |
+            dylint-lib-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/lints/rust-toolchain.toml') }}-
+      - name: Cache dylint target (main)
+        if: github.ref == 'refs/heads/main'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target/dylint/target
+          key: dylint-target-${{ runner.os }}-${{ runner.arch }}-${{ matrix.product }}-${{ hashFiles('tools/lints/rust-toolchain.toml') }}-${{ hashFiles(format('projects/{0}/Cargo.lock', matrix.product), 'tools/lints/Cargo.lock', 'tools/lints/Cargo.toml', 'tools/lints/src/**', '.cargo/config.toml') }}
+          restore-keys: |
+            dylint-target-${{ runner.os }}-${{ runner.arch }}-${{ matrix.product }}-${{ hashFiles('tools/lints/rust-toolchain.toml') }}-
+      - name: Restore dylint target cache
+        if: github.ref != 'refs/heads/main'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target/dylint/target
+          key: dylint-target-${{ runner.os }}-${{ runner.arch }}-${{ matrix.product }}-${{ hashFiles('tools/lints/rust-toolchain.toml') }}-${{ hashFiles(format('projects/{0}/Cargo.lock', matrix.product), 'tools/lints/Cargo.lock', 'tools/lints/Cargo.toml', 'tools/lints/src/**', '.cargo/config.toml') }}
+          restore-keys: |
+            dylint-target-${{ runner.os }}-${{ runner.arch }}-${{ matrix.product }}-${{ hashFiles('tools/lints/rust-toolchain.toml') }}-
+      - env:
+          PRODUCT: ${{ matrix.product }}
+        run: asymptote check --format github --timings=tree --root "projects/$PRODUCT" --groups release-dylint
   crate:
     name: crate (${{ matrix.product }}/${{ matrix.crate }})
     needs: changes
@@ -318,7 +409,7 @@ jobs:
           PRODUCT: ${{ matrix.product }}
         run: asymptote check --format github --timings=tree --root "projects/$PRODUCT" --groups ${{ github.event_name == 'pull_request' && 'pr-perf --diff "origin/${BASE_REF:-main}"' || 'pr-perf-main' }}
   gate:
-    needs: [changes, pull-request, root, check-lint, check-clippy, crate, check-perf]
+    needs: [changes, pull-request, root, check-lint, check-clippy, check-dylint, crate, check-perf]
     if: always()
     runs-on: ubuntu-26.04
     steps:

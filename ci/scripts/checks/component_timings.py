@@ -24,6 +24,27 @@ TIMING_PROTOCOL = 1
 CLOCKS = ("wall_ns", "thread_cpu_ns")
 PAIRS = 5
 REPO_ROOT = Path(__file__).resolve().parents[3]
+# Paths whose edits can change ryo component timing binaries, captures, or measurement logic,
+# including all Cargo and rustup configuration ancestors resolved from `projects/ryo`.
+TIMING_INPUTS = (
+    "projects/ryo/crates",
+    "projects/ryo/tools",
+    "projects/ryo/Cargo.toml",
+    "projects/ryo/Cargo.lock",
+    "projects/ryo/.cargo",
+    "projects/ryo/rust-toolchain.toml",
+    "projects/ryo/rust-toolchain",
+    "projects/.cargo",
+    "projects/rust-toolchain.toml",
+    "projects/rust-toolchain",
+    "tools/perf/instrumentation",
+    "tools/perf/runners/profiler",
+    "tools/perf/runners/replay",
+    ".cargo",
+    "rust-toolchain.toml",
+    "rust-toolchain",
+    "ci/scripts/checks/component_timings.py",
+)
 _VERIFIER_BINARIES: dict[tuple[Path, Path | None], str] = {}
 
 
@@ -827,6 +848,28 @@ def base_revision():
     return "HEAD^"
 
 
+def has_timing_input_changes(root: Path, revision: str) -> bool:
+    """Whether any ryo component timing input changed between `revision` and the working tree."""
+    commit = subprocess.check_output(
+        ["git", "rev-parse", "--verify", "--end-of-options", f"{revision}^{{commit}}"],
+        cwd=root,
+        text=True,
+    ).strip()
+    diff = subprocess.check_output(
+        ["git", "diff", "--name-only", commit, "--", *TIMING_INPUTS],
+        cwd=root,
+        text=True,
+    ).strip()
+    if diff:
+        return True
+    untracked = subprocess.check_output(
+        ["git", "status", "--porcelain", "--untracked-files=normal", "--", *TIMING_INPUTS],
+        cwd=root,
+        text=True,
+    ).strip()
+    return bool(untracked)
+
+
 @contextmanager
 def checkout(root, revision):
     commit = subprocess.check_output(
@@ -876,7 +919,15 @@ def main():
     ).resolve()
     if args.reference:
         return run(args.reference.resolve(), root, target, args.package, args.case)
-    with checkout(root, args.base or base_revision()) as reference:
+    revision = args.base or base_revision()
+    if (
+        not args.package
+        and not args.case
+        and not has_timing_input_changes(root, revision)
+    ):
+        print(f"SKIP: no ryo component timing inputs changed since {revision}.")
+        return 0
+    with checkout(root, revision) as reference:
         return run(reference, root, target, args.package, args.case)
 
 

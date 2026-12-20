@@ -349,7 +349,7 @@ impl CheckUseCase for CheckUseCaseImpl {
         let mut read = BTreeMap::new();
         let scanned: Vec<Scanned> = tools
             .iter()
-            .zip(self.ports.tools.run_batch(&batch))
+            .zip(self.ports.tools.run_batch(&batch).0)
             .map(|(tool, completion)| self.interpret(&root, tool, completion, &mut read))
             .collect();
         let violations: Vec<Violation> = scanned

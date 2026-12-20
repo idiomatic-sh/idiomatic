@@ -5,6 +5,9 @@ use std::time::Duration;
 /// Why an empty command could not start.
 pub(super) const EMPTY: &str = "the command is empty";
 
+/// Why a batch slot never recorded a completion.
+pub(super) const INCOMPLETE_BATCH_SLOT: &str = "batch slot did not complete";
+
 /// How often a running child is looked at.
 pub(super) const POLL: Duration = Duration::from_millis(10);
 

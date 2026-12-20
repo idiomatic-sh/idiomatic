@@ -19,9 +19,10 @@ def test_a_pull_request_s_products_and_skips_are_printed(capsys, monkeypatch) ->
     assert printed.splitlines() == [
         "products=[]",
         "clippy_products=[]",
+        "dylint_products=[]",
         "crates=[]",
         "perf_products=[]",
-        'skips=["check-lint","check-clippy","crate","check-perf"]',
+        'skips=["check-lint","check-clippy","check-dylint","crate","check-perf"]',
     ]
 
 
@@ -33,9 +34,10 @@ def test_a_ryo_only_pull_request_selects_only_affected_ryo_crates(capsys, monkey
     assert printed.splitlines() == [
         'products=["ryo"]',
         "clippy_products=[]",
+        "dylint_products=[]",
         'crates=[{"product":"ryo","crate":"engine"},{"product":"ryo","crate":"cli"}]',
         'perf_products=["ryo"]',
-        'skips=["check-clippy"]',
+        'skips=["check-clippy","check-dylint"]',
     ]
 
 
@@ -48,6 +50,7 @@ def test_on_github_actions_they_are_the_step_s_outputs(tmp_path, monkeypatch) ->
         "before=1",
         'products=["tastemaker"]',
         'clippy_products=["tastemaker"]',
+        'dylint_products=["tastemaker"]',
         'crates=[{"product":"tastemaker","crate":"core"},{"product":"tastemaker","crate":"cli"}]',
         "perf_products=[]",
         'skips=["check-perf"]',
