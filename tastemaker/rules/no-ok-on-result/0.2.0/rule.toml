@@ -46,13 +46,17 @@ let modules = select id from nodes where kind = "source-file" or kind = "module"
 let blocks = select id from nodes where kind = "stmt-list";
 let bindings = select occurrence as id, binding, path from imports;
 let owners = axis(from=bindings, relation="syntax-child", direction=nearest-ancestor, domain=scopes-with-imports);
-let owner-modules = axis(from=bindings, relation="syntax-child", direction=nearest-ancestor, domain=modules);
-let import-links = select related as scope, binding, path from owner-modules;
+let own-links = select related as scope, binding, path from owners;
+let block-modules = axis(from=blocks, relation="syntax-child", direction=nearest-ancestor, domain=modules);
+let inherited-from-module = select b.id as scope, o.binding as binding, o.path as path from block-modules as b join owners as o on b.related = o.related;
+let block-ancestors = axis(from=blocks, relation="syntax-child", direction=ancestor, domain=blocks);
+let inherited-from-block = select b.id as scope, o.binding as binding, o.path as path from block-ancestors as b join owners as o on b.related = o.related;
+let inherited-links = union(left=inherited-from-module, right=inherited-from-block);
+let import-links = union(left=own-links, right=inherited-links);
 let import-chains = closure(edges=import-links, source="binding", destination="path", keys=["scope"]);
 let result-imports = select scope, binding from import-chains where glob_any(path, "{Result,*::Result}");
-let variant-imports = select * from bindings where glob_any(path, "*::{Ok,Err}");
-let import-modules = axis(from=variant-imports, relation="syntax-child", direction=nearest-ancestor, domain=modules);
-let via-result = select i.id as id, i.binding as binding, i.path as target from import-modules as i join result-imports as r on i.related = r.scope where i.path = concat(r.binding,"::Ok") or i.path = concat(r.binding,"::Err");
+let variant-owners = select * from owners where glob_any(path, "*::{Ok,Err}");
+let via-result = select i.id as id, i.binding as binding, i.path as target from variant-owners as i join result-imports as r on i.related = r.scope where i.path = concat(r.binding,"::Ok") or i.path = concat(r.binding,"::Err");
 let expanded = replace(from=via-result, text="target", pattern="^[^:]+::", replacement="Result::", output="path");
 let variants = select e.id as id, e.binding as binding, e.path as path, o.related as related from expanded as e join owners as o on e.id = o.id;
 let import-owners = union(left=owners, right=variants);
@@ -698,3 +702,24 @@ fn propagate(r: R<u8, ()>) -> R<u8, u8> {
 }
 '''
 then.findings = [{ path = "src/code.rs", line = 5 }]
+
+[[scenarios]]
+id = "local-alias-isolation"
+scenario = "A function-local Result alias never leaks into module scope or sibling functions."
+given.files.'src/code.rs' = '''
+enum Local { Ok(u8), Err }
+use Local::Ok as LocalOk;
+fn other() {
+    use std::result::Result as Local;
+    let _: Local<(), ()> = Ok(());
+}
+fn read_module(v: Local) -> u8 {
+    let LocalOk(x) = v else { return 0 };
+    x
+}
+fn read_sibling(v: Local) -> u8 {
+    use Local::Ok as SiblingOk;
+    let SiblingOk(x) = v else { return 0 };
+    x
+}
+'''
