@@ -72,3 +72,9 @@ operation = "fill.decorates"
 point = "relations.cells.encode-row"
 calls = 10
 counts = {}
+
+[[points]]
+operation = "fill.decorates"
+point = "tree.text.property"
+calls = 9
+counts = {}

@@ -11,6 +11,7 @@ use oxc_ast::AstKind;
 use oxc_ast_visit::{Visit, walk};
 use oxc_parser::config::TokensParserConfig;
 use oxc_parser::{ParseOptions, Parser};
+use oxc_semantic::SemanticBuilder;
 use oxc_span::SourceType;
 use ryo_language::Demand;
 use ryo_language::connection::concepts::facts::interface::FileFactsServicePort;
@@ -52,7 +53,7 @@ const WARMUP_RUNS: usize = 3;
 /// Number of traversals per measured window.
 const WINDOW_RUNS: usize = 20;
 
-/// Discard visitor used as the parser-only reference sink in `paired_allocation_comparison`.
+/// Discard visitor used as the reference sink in `paired_allocation_comparison`.
 #[derive(Default)]
 struct DiscardVisitor {
     /// Count of AST nodes visited so traversal cannot be optimized away.
@@ -208,19 +209,11 @@ struct ProbeFile<'a> {
     measure: bool,
 }
 
-/// Returns whether `rel` triggers a lazy `oxc_semantic`, CFG, or regex-pattern pass on first fill.
+/// Pattern extraction runs only on the first request for a pattern relation.
 const fn uses_lazy_pass(rel: Relation) -> bool {
     matches!(
         rel,
-        Relation::BindingRead
-            | Relation::BindingUse
-            | Relation::Resolves
-            | Relation::SyntaxError
-            | Relation::FlowBlock
-            | Relation::FlowEdge
-            | Relation::FlowMember
-            | Relation::FlowStep
-            | Relation::PatternSyntax
+        Relation::PatternSyntax
             | Relation::PatternChild
             | Relation::PatternParse
             | Relation::SourceLocation
@@ -494,11 +487,44 @@ fn a_fill_crosses_once_per_column_and_never_per_row(
     Ok(())
 }
 
-/// Compares Oxc parser + semantic + AST traversal allocations against `ryo_typescript` walk
+/// Run the native Oxc operations required by this visit with a discard visitor.
+fn reference_visit(text: &str, name: &str, words: WordRequest) {
+    let allocator = Allocator::default();
+    let parser = Parser::new(&allocator, text, SourceType::ts()).with_options(ParseOptions {
+        preserve_parens: false,
+        ..ParseOptions::default()
+    });
+    let parsed = match words {
+        WordRequest::NodesOnly => parser.parse(),
+        WordRequest::Wanted | WordRequest::Unwanted => {
+            parser.with_config(TokensParserConfig).parse()
+        }
+    };
+    if words != WordRequest::NodesOnly {
+        let analysis = SemanticBuilder::new()
+            .with_check_syntax_error(true)
+            .with_build_nodes(true)
+            .with_cfg(true)
+            .build(&parsed.program);
+        assert!(
+            analysis.semantic.cfg().is_some(),
+            "reference must include full control flow"
+        );
+    }
+    let mut discard = DiscardVisitor::default();
+    walk::walk_program(&mut discard, &parsed.program);
+    assert!(
+        discard.elements > 0,
+        "parser reference traversal visited 0 elements for {name}"
+    );
+}
+
+/// Compare each visit against its Oxc work (parser, traversal and, for full visits, CFG)
 /// over paired warm-ups and measurement windows on `tests/fixtures/allocation/*.ts`.
 fn paired_allocation_comparison(
     linked: &LanguageConnection<impl WalkEngineServicePort, impl LinkedServicePort>,
     samples: &[(String, Vec<u8>)],
+    words: WordRequest,
 ) -> Result<(), String> {
     let walk = linked.as_ref().walk.as_ref();
     let mut reader = walk.open();
@@ -517,7 +543,7 @@ fn paired_allocation_comparison(
             },
             naming: LanguageNaming::Detected,
             notes: NoteRequest::Unwanted,
-            words: WordRequest::Unwanted,
+            words,
         };
 
         let mut run_walk = || -> Result<(), String> {
@@ -532,22 +558,7 @@ fn paired_allocation_comparison(
             Ok(())
         };
 
-        let run_parser = || {
-            let allocator = Allocator::default();
-            let parsed = Parser::new(&allocator, text, SourceType::ts())
-                .with_options(ParseOptions {
-                    preserve_parens: false,
-                    ..ParseOptions::default()
-                })
-                .with_config(TokensParserConfig)
-                .parse();
-            let mut discard = DiscardVisitor::default();
-            walk::walk_program(&mut discard, &parsed.program);
-            assert!(
-                discard.elements > 0,
-                "parser reference traversal visited 0 elements for {name}"
-            );
-        };
+        let run_parser = || reference_visit(text, name, words);
 
         for _ in 0..WARMUP_RUNS {
             run_walk()?;
@@ -659,9 +670,7 @@ fn assert_leak_free_and_linear(
     );
 }
 
-/// Maximum permitted syntax-only peak heap multiplier over a ~276 KB TypeScript module
-/// (measured ~80.83x after Wave C2b-1 diagnostics-only `oxc_semantic`, compact flat arena,
-/// and drop-before-write; pinned at 100x with ~24% headroom, down from 350x).
+/// Maximum permitted syntax-only peak heap multiplier over a ~276 KB TypeScript module.
 const PARSE_MEMORY_MAX_MULTIPLIER: u32 = 100;
 
 /// Enforces the uniform syntax-only parse-memory multiplier contract on a ~250 KB TypeScript file.
@@ -808,7 +817,9 @@ pub(super) fn check_allocations(manifest_dir: &str) -> Result<(), String> {
     {
         let linked = contract::provider(QuietKit)
             .map_err(|err| format!("ryo_typescript::factory::new failed: {err}"))?;
-        paired_allocation_comparison(&linked, &samples)?;
+        for words in [WordRequest::NodesOnly, WordRequest::Unwanted] {
+            paired_allocation_comparison(&linked, &samples, words)?;
+        }
     }
     drop(profiler);
     check_parse_memory_budget()?;

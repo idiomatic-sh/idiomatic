@@ -15,26 +15,26 @@ sha256 = "edb2769b80af5d94bde2c633d3744e3e27176919823530726d0ae5a950788f69"
 [components]
 "fields.type_parameter" = "src/domain/field_holding/service.rs"
 "fields.operator_of" = "src/domain/field_placing/service.rs"
-"oxc.write_tree" = "src/outbound/syntax/adapters/oxc_parser/passes/writer.rs"
+"oxc.classify" = "src/outbound/syntax/adapters/oxc_parser/passes/writer.rs"
 
 [operations]
 "fields.type_parameter" = 1
 "fields.operator_of" = 1
-"oxc.write_tree" = 1
+"oxc.classify" = 1
 
 [expected_outputs]
 "fields.type_parameter" = ["decoded-rows"]
 "fields.operator_of" = ["decoded-rows"]
-"oxc.write_tree" = ["decoded-rows"]
+"oxc.classify" = ["decoded-rows"]
 
 [entry_clocks]
 "fields.type_parameter" = "ryo_typescript::domain::field_holding::service::FieldHoldingService.type_parameter"
 "fields.operator_of" = "ryo_typescript::domain::field_placing::service::OperatorFinder.operator_of"
-"oxc.write_tree" = "ryo_typescript::outbound::syntax::adapters::oxc_parser::passes::writer::SyntaxOxcWriterReader.write_tree"
+"oxc.classify" = "ryo_typescript::outbound::syntax::adapters::oxc_parser::passes::writer::SyntaxOxcWriterReader.classify"
 
 [[points]]
-operation = "oxc.write_tree"
-point = "ryo_typescript::outbound::syntax::adapters::oxc_parser::passes::writer::SyntaxOxcWriterReader.write_tree"
+operation = "oxc.classify"
+point = "ryo_typescript::outbound::syntax::adapters::oxc_parser::passes::writer::SyntaxOxcWriterReader.classify"
 calls = 1
 counts = {}
 

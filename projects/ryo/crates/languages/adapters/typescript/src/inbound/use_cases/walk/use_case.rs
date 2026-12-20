@@ -8,17 +8,13 @@ use crate::domain::buffers::types::TypeScriptBuffers;
 use crate::domain::extras::types::Extra;
 use crate::domain::fact_notes::interface::FactNotesServicePort;
 use crate::domain::file_view::interface::FileViewServicePort;
-use crate::domain::file_view::types::FlowSemanticsOutput;
-use crate::domain::file_view::types::PatternSemantics;
 use crate::domain::file_view::types::{
-    FlowInput, FlowScope, ParserScratch, PassState, ScriptInput, TypeScriptFile,
-    TypeScriptWalkState,
+    ParserScratch, PassState, TypeScriptFile, TypeScriptWalkState,
 };
 use crate::domain::language::constants::{COUNT_ELEMENTS, SKIPS, UNKNOWN_REASONS};
 use crate::domain::model::interface::ModelServicePort;
 use crate::domain::model::types::ReadIndexes;
 use crate::domain::nodes::types::Node;
-use crate::domain::patterns::types::CarrierPresence;
 use crate::domain::syntax::constants::NO_CONFIGURATION;
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::ScriptStretches;
@@ -475,21 +471,13 @@ where
             let mut file = TypeScriptWalkState {
                 table,
                 source: request.source,
-                script: ScriptInput {
-                    text: script_bytes,
-                    dialect,
-                },
+                script: script_bytes,
                 file: request.file,
                 model: &mut scratch.model,
-                decoded: &scratch.parser.walk.decoded,
-                semantics_buf: &mut scratch.parser.walk.semantics,
-                semantics_ready: PassState::Unloaded,
-                flow_buf: &mut scratch.parser.walk.flow,
-                flow_graph_ready: PassState::Unloaded,
-                flow_nodes_ready: PassState::Unloaded,
+                semantics_buf: &scratch.parser.walk.semantics,
+                flow_buf: &scratch.parser.walk.flow,
                 patterns_buf: &mut scratch.parser.walk.patterns,
                 patterns_ready: PassState::Unloaded,
-                syntax_scratch: &mut scratch.parser.projection,
             };
             self.visit.visit(ParsedFile {
                 tree: table,
@@ -506,28 +494,15 @@ where
 
 /// Which lazy passes a relation requires before borrowing `TypeScriptFile`.
 #[derive(Clone, Copy)]
-enum LazyView {
+enum FileView {
     /// Syntax-only view without running any lazy pass.
     Syntax,
     /// Requires `oxc_semantic` binding and diagnostic facts.
     Semantics,
-    /// Requires CFG blocks and edges, piggybacking semantics when unloaded.
-    FlowGraph,
-    /// Requires CFG steps and memberships, piggybacking graph and semantics when unloaded.
-    FlowNodes,
-    /// Requires regex pattern facts, triggering semantics only for `RegExp(...)` calls.
+    /// Control-flow facts.
+    Flow,
+    /// Regular-expression carriers and syntax.
     Patterns,
-    /// Triggers regex pattern facts only when the file carries regexes.
-    SourceLocation,
-}
-
-/// Which control-flow pass granularity a relation requests from `ensure_flow`.
-#[derive(Clone, Copy)]
-enum FlowNeed {
-    /// Blocks and edges only (`flow-block`, `flow-edge`).
-    Graph,
-    /// Node-positioned steps and memberships (`flow-step`, `flow-member`).
-    Nodes,
 }
 
 impl<S, E, H, N, I, L, F, R, K, T, M, Q>
@@ -540,7 +515,7 @@ where
     I: Instruments,
 {
     /// Extracts and encodes per-file project notes when requested by the engine.
-    fn write_notes(&self, state: &mut TypeScriptWalkState<'_, S::Projection>, out: &mut Bytes) {
+    fn write_notes(&self, state: &mut TypeScriptWalkState<'_>, out: &mut Bytes) {
         let note = self.ports.notes.facts.noted(&TypeScriptFile {
             table: state.table,
             source: state.source,
@@ -549,124 +524,33 @@ where
             semantics: None,
             flow: None,
             patterns: None,
-            decoded: state.decoded,
         });
         self.ports.notes.codec.write(&note, out);
-    }
-
-    /// Lazily populates `state.semantics_buf` via `with_cfg(false)`.
-    fn ensure_semantics(&self, state: &mut TypeScriptWalkState<'_, S::Projection>) {
-        if state.semantics_ready == PassState::Unloaded {
-            self.ports.syntax.read_semantics(
-                state.script,
-                state.table,
-                state.syntax_scratch,
-                state.semantics_buf,
-            );
-            state.semantics_ready = PassState::Loaded;
-        }
-    }
-
-    /// Lazily populates `state.patterns_buf` at most once per file.
-    fn ensure_patterns(&self, state: &mut TypeScriptWalkState<'_, S::Projection>) {
-        if state.patterns_ready == PassState::Unloaded {
-            let readable = self.ports.syntax.readable(state.script.text);
-            if CarrierPresence::from((state.table, readable, state.decoded))
-                == CarrierPresence::Present
-            {
-                self.ensure_semantics(state);
-            }
-            let semantics = if state.semantics_ready == PassState::Loaded {
-                PatternSemantics::Present(&*state.semantics_buf)
-            } else {
-                PatternSemantics::Absent
-            };
-            self.ports.syntax.read_patterns(
-                state.script.text,
-                state.table,
-                state.decoded,
-                semantics,
-                state.patterns_buf,
-            );
-            state.patterns_ready = PassState::Loaded;
-        }
-    }
-
-    /// Lazily populates `state.flow_buf` for `need`, piggybacking semantics when unloaded.
-    fn ensure_flow(&self, state: &mut TypeScriptWalkState<'_, S::Projection>, need: FlowNeed) {
-        let scope = match need {
-            FlowNeed::Graph if state.flow_graph_ready == PassState::Unloaded => {
-                FlowScope::GraphOnly
-            }
-            FlowNeed::Nodes if state.flow_nodes_ready == PassState::Unloaded => {
-                if state.flow_graph_ready == PassState::Unloaded {
-                    FlowScope::Full
-                } else {
-                    FlowScope::NodesOnly
-                }
-            }
-            FlowNeed::Graph | FlowNeed::Nodes => return,
-        };
-        let piggyback = state.semantics_ready == PassState::Unloaded;
-        self.ports.syntax.read_flow(
-            FlowInput {
-                script: state.script,
-                scope,
-            },
-            state.table,
-            state.syntax_scratch,
-            state.flow_buf,
-            if piggyback {
-                FlowSemanticsOutput::Collect(&mut *state.semantics_buf)
-            } else {
-                FlowSemanticsOutput::Skip
-            },
-        );
-        if matches!(scope, FlowScope::GraphOnly | FlowScope::Full) {
-            state.flow_graph_ready = PassState::Loaded;
-        }
-        if matches!(scope, FlowScope::NodesOnly | FlowScope::Full) {
-            state.flow_nodes_ready = PassState::Loaded;
-        }
-        if piggyback {
-            state.semantics_ready = PassState::Loaded;
-        }
     }
 
     /// Runs any unloaded lazy passes required by `view` and borrows a `TypeScriptFile`.
     fn open_view<'v>(
         &self,
-        state: &'v mut TypeScriptWalkState<'_, S::Projection>,
-        view: LazyView,
+        state: &'v mut TypeScriptWalkState<'_>,
+        view: FileView,
     ) -> TypeScriptFile<'v> {
-        match view {
-            LazyView::Syntax => {}
-            LazyView::Semantics => self.ensure_semantics(state),
-            LazyView::FlowGraph => self.ensure_flow(state, FlowNeed::Graph),
-            LazyView::FlowNodes => self.ensure_flow(state, FlowNeed::Nodes),
-            LazyView::Patterns => self.ensure_patterns(state),
-            LazyView::SourceLocation => {
-                let readable = self.ports.syntax.readable(state.script.text);
-                if CarrierPresence::from((state.table, state.script.text, readable, state.decoded))
-                    == CarrierPresence::Present
-                {
-                    self.ensure_patterns(state);
-                }
-            }
+        if matches!(view, FileView::Patterns) && state.patterns_ready == PassState::Unloaded {
+            self.ports.syntax.read_patterns(
+                state.script,
+                state.table,
+                state.semantics_buf,
+                state.patterns_buf,
+            );
+            state.patterns_ready = PassState::Loaded;
         }
         TypeScriptFile {
             table: state.table,
             source: state.source,
             file: state.file,
             model: state.model,
-            semantics: matches!(view, LazyView::Semantics).then_some(&*state.semantics_buf),
-            flow: matches!(view, LazyView::FlowGraph | LazyView::FlowNodes)
-                .then_some(&*state.flow_buf),
-            patterns: (matches!(view, LazyView::Patterns)
-                || (matches!(view, LazyView::SourceLocation)
-                    && state.patterns_ready == PassState::Loaded))
-                .then_some(&*state.patterns_buf),
-            decoded: state.decoded,
+            semantics: matches!(view, FileView::Semantics).then_some(state.semantics_buf),
+            flow: matches!(view, FileView::Flow).then_some(state.flow_buf),
+            patterns: matches!(view, FileView::Patterns).then_some(&*state.patterns_buf),
         }
     }
 }
@@ -682,7 +566,7 @@ macro_rules! forward {
                 demand: &Demand,
                 rows: &mut impl RowsServicePort<<ryo_language::$relation as RelationsItem>::Row>,
             ) -> Fill {
-                let mut view = self.open_view(file, LazyView::$with);
+                let mut view = self.open_view(file, FileView::$with);
                 self.ports.fills.$module(&mut view, words, demand, rows)
             }
         )*
@@ -727,7 +611,7 @@ where
         &self.ports.instruments
     }
     type File<'f>
-        = TypeScriptWalkState<'f, S::Projection>
+        = TypeScriptWalkState<'f>
     where
         Self: 'f;
 

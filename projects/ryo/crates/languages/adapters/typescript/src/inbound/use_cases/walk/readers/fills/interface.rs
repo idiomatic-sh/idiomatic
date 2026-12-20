@@ -40,14 +40,14 @@ macro_rules! each_reader {
             binding_read: BindingRead => Semantics;
             binding_use: BindingUse => Semantics;
             syntax_error: SyntaxError => Semantics;
-            flow_block: FlowBlock => FlowGraph;
-            flow_edge: FlowEdge => FlowGraph;
-            flow_member: FlowMember => FlowNodes;
-            flow_step: FlowStep => FlowNodes;
+            flow_block: FlowBlock => Flow;
+            flow_edge: FlowEdge => Flow;
+            flow_member: FlowMember => Flow;
+            flow_step: FlowStep => Flow;
             pattern_syntax: PatternSyntax => Patterns;
             pattern_child: PatternChild => Patterns;
             pattern_parse: PatternParse => Patterns;
-            source_location: SourceLocation => SourceLocation;
+            source_location: SourceLocation => Patterns;
         }
     };
 }

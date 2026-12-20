@@ -44,3 +44,9 @@ operation = "fill.reference"
 point = "relations.cells.encode-row"
 calls = 10
 counts = {}
+
+[[points]]
+operation = "fill.reference"
+point = "tree.text.property"
+calls = 11
+counts = {}

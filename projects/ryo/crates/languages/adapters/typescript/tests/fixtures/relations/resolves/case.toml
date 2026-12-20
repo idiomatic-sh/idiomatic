@@ -62,3 +62,9 @@ operation = "fill.resolves"
 point = "relations.cells.encode-row"
 calls = 4
 counts = {}
+
+[[points]]
+operation = "fill.resolves"
+point = "tree.text.property"
+calls = 6
+counts = {}

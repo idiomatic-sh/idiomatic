@@ -2,9 +2,7 @@
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::types::FlowSemanticsOutput;
-use crate::domain::file_view::types::PatternSemantics;
-use crate::domain::file_view::types::{FlowInput, FlowScope, ParserScratch, ScriptInput};
+use crate::domain::file_view::types::ParserScratch;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::{Dialect, Kind, PatternNode};
@@ -31,6 +29,7 @@ use ryo_language::connection::types::FieldRequest;
 use ryo_language::connection::types::WalkRequest;
 use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort as _;
 use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort;
+use ryo_language::{TokenDemand, TokenState};
 use strum::EnumCount as _;
 
 /// Requests use the same native path rules as the walk.
@@ -120,10 +119,6 @@ pub(crate) fn check<S>(adapter: &S)
 where
     S: SyntaxOutboundPort + SyntaxReadServicePort<QuietKit, Scratch = ParserScratch<S::Projection>>,
 {
-    assert_eq!(
-        <&str>::from(adapter.readable(ByteSlice::from(&b"ok\xff"[..]))),
-        "ok"
-    );
     let words = adapter.source_words();
     let SourceWords::Declared { .. } = words else {
         panic!("syntax adapter must declare source_words identifier test");
@@ -157,37 +152,10 @@ where
         walk: buffers,
         projection: scratch,
     } = &mut scratch;
-    let script = ScriptInput {
-        text: ByteSlice::from(sample.as_bytes()),
-        dialect: Dialect::TypeScript,
-    };
-    assert_eq!(<&str>::from(adapter.readable(script.text)), sample);
-    adapter.read_semantics(script, finalized, scratch, &mut buffers.semantics);
-    adapter.read_flow(
-        FlowInput {
-            script,
-            scope: FlowScope::GraphOnly,
-        },
-        finalized,
-        scratch,
-        &mut buffers.flow,
-        FlowSemanticsOutput::Skip,
-    );
-    adapter.read_flow(
-        FlowInput {
-            script,
-            scope: FlowScope::NodesOnly,
-        },
-        finalized,
-        scratch,
-        &mut buffers.flow,
-        FlowSemanticsOutput::Skip,
-    );
     adapter.read_patterns(
-        script.text,
+        sample.as_bytes().into(),
         finalized,
-        &buffers.decoded,
-        PatternSemantics::Present(&buffers.semantics),
+        &buffers.semantics,
         &mut buffers.patterns,
     );
     adapter.release()(scratch);
@@ -224,25 +192,34 @@ where
             0,
         ),
     ] {
-        let output = TreeRead::writer(&mut tree, kinds);
-        read(
-            adapter,
-            &mut *output,
-            &mut scratch,
-            &request(source, "sample.ts"),
-        )
-        .expect("recover invalid source");
-        let table = TreeRead::finished(output).as_ref();
-        assert_eq!(FileSummary::from(table).acceptance, acceptance);
-        assert_eq!(usize::from(FileSummary::from(table).errors), errors);
-        assert_eq!(usize::from(FileSummary::from(table).elements), 2);
-        for (index, kind) in [(0_u32, Kind::Node(Node::Program)), (1_u32, child)] {
-            let at = Position::from(index);
-            assert_eq!(syntax_types::kind_of(Element::from((table, at)).kind), kind);
-            assert_eq!(Element::from((table, at)).parent, Position::from(0_u32));
-            let span = Element::from((table, at)).span;
-            assert_eq!(u32::from(span.start), 0);
-            assert_eq!(usize::try_from(u32::from(span.end)), Ok(source.len()));
+        for demand in [TokenDemand::NodesOnly, TokenDemand::WithTokens] {
+            let output = tree.projected_writer(kinds, demand, source.len().into());
+            read(
+                adapter,
+                &mut *output,
+                &mut scratch,
+                &request(source, "sample.ts"),
+            )
+            .expect("recover invalid source");
+            let state = output.token_state();
+            let table = TreeRead::finished(output).as_ref();
+            assert_eq!(FileSummary::from(table).acceptance, acceptance);
+            assert_eq!(usize::from(FileSummary::from(table).errors), errors);
+            if demand == TokenDemand::NodesOnly {
+                assert_eq!(state, TokenState::Deferred);
+                assert_eq!(usize::from(FileSummary::from(table).elements), 1);
+                continue;
+            }
+            assert_eq!(state, TokenState::Materialized);
+            assert_eq!(usize::from(FileSummary::from(table).elements), 2);
+            for (index, kind) in [(0_u32, Kind::Node(Node::Program)), (1_u32, child)] {
+                let at = Position::from(index);
+                assert_eq!(syntax_types::kind_of(Element::from((table, at)).kind), kind);
+                assert_eq!(Element::from((table, at)).parent, Position::from(0_u32));
+                let span = Element::from((table, at)).span;
+                assert_eq!(u32::from(span.start), 0);
+                assert_eq!(usize::try_from(u32::from(span.end)), Ok(source.len()));
+            }
         }
     }
 }

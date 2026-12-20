@@ -1,17 +1,6 @@
-//! The control flow of the adapter: the blocks, edges and steps of the graph `oxc_semantic` builds with its `cfg` feature, and the
-//! block each node is evaluated in, drafted by the parser's node ids before the semantic pass is dropped and kept in the table by
-//! element position once the projection has written every element.
-use super::super::constants::NO_INDEX;
-use super::super::types::{
-    DraftStep, FlatArena, FlowDraft, NodeIndex, OxcBuffers, PieceHandle, PieceRef,
-    WrittenNodePosition,
-};
+//! Project the live Oxc CFG onto positions assigned during the syntax walk.
 use super::SyntaxOxcPassReader;
-use super::arena;
-use crate::domain::file_view::types::{
-    FlowFacts, FlowInput, FlowScope, RedeclarationFact, ReferenceFact, SemanticFacts, SiblingHandle,
-};
-use crate::domain::syntax::types::Kind;
+use crate::domain::file_view::types::FlowFacts;
 use oxc_ast::AstKind;
 use oxc_cfg::graph::visit::{Control, DfsEvent, EdgeRef as _};
 use oxc_cfg::graph::{Direction, visit};
@@ -20,8 +9,7 @@ use oxc_cfg::{
     InstructionKind, IterationInstructionKind, LabeledInstruction, ReturnInstructionKind,
 };
 use oxc_semantic::{AstNodes, Semantic};
-use ryo_language::FileColumns;
-use ryo_language::FileSummary;
+
 use ryo_language::Flag;
 use ryo_language::Instruments;
 use ryo_language::PointName;
@@ -35,13 +23,12 @@ use ryo_language::author::concepts::flow::types::FlowMemberFact;
 use ryo_language::author::concepts::flow::types::FlowStepFact;
 use ryo_language::author::concepts::flow::types::FlowStepKind;
 use ryo_language::author::concepts::flow::types::StepOrdinal;
-use std::cmp::Reverse;
 
 /// Populates CFG blocks and edges directly onto `out` without node-position remapping or
 /// intermediate draft buffering. `live` is the reach of control once a loop whose test is the
 /// literal `true` exits only through a break, as oxlint's walk finds it with oxc's
 /// `is_infinite_loop_start`.
-fn collect_flow_graph(semantic: &Semantic<'_>, out: &mut FlowFacts) {
+fn graph_facts(semantic: &Semantic<'_>, out: &mut FlowFacts) {
     out.blocks.clear();
     out.edges.clear();
     let Some(cfg) = semantic.cfg() else {
@@ -94,36 +81,6 @@ fn collect_flow_graph(semantic: &Semantic<'_>, out: &mut FlowFacts) {
                 .unwrap_or(EdgeOrdinal::from(0_u32)),
         }
     }));
-}
-
-/// Drafts node-keyed CFG steps and per-node block memberships by parser `NodeId` prior to
-/// `FileColumns` position translation.
-pub(in super::super) fn draft_flow_nodes(semantic: &Semantic<'_>, draft: &mut FlowDraft) {
-    let Some(cfg) = semantic.cfg() else {
-        return;
-    };
-    let graph = cfg.graph();
-    for block in graph.node_indices() {
-        let instructions = cfg.basic_block(block).instructions();
-        for (ordinal, instruction) in instructions.iter().enumerate() {
-            if let (Some(kind), Some(node)) = (step_kind(instruction.kind), instruction.node_id) {
-                draft.cfg_steps.push(DraftStep {
-                    step: FlowStepFact {
-                        block: number(block),
-                        ordinal: StepOrdinal::from(u32::try_from(ordinal).unwrap_or(u32::MAX)),
-                        kind,
-                        node: Position::from(0_u32),
-                    },
-                    node,
-                });
-            }
-        }
-    }
-    let nodes = semantic.nodes();
-    draft.node_blocks.reserve(nodes.len());
-    draft
-        .node_blocks
-        .extend(nodes.iter().map(|node| number(nodes.cfg_id(node.id()))));
 }
 
 /// Whether control reaches each block, by block index, from oxc's own mark `reachable`: lowered where it is, and for every block after a loop
@@ -260,183 +217,59 @@ fn number(block: BlockNodeId) -> BlockNumber {
     BlockNumber::from(u32::try_from(block.index()).unwrap_or(u32::MAX))
 }
 
-/// Outcome of translating lazy CFG node positions against the finalized `FileColumns`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in super::super) enum FlowFinalize {
-    /// Every node mapped onto its exact `FileColumns` preorder position.
-    Mapped,
-    /// Node count diverged; caller must fall back to standalone semantics if needed.
-    Diverged,
-}
-
-/// Assigns `FileColumns` preorder positions from `buffers.arena`, releases arena buffers, remaps
-/// drafted flow/semantic records onto `out` / `semantics_target`, and clears lazy buffers.
-pub(in super::super) fn finalize_flow_positions(
-    input: FlowInput<'_>,
-    tree: &FileColumns,
-    root: NodeIndex,
-    buffers: &mut OxcBuffers,
-    out: &mut FlowFacts,
-    semantics_target: Option<&mut SemanticFacts>,
-) -> FlowFinalize {
-    buffers.flow_positions.0.clear();
-    buffers.flow_positions.0.resize(
-        buffers.flow_draft.node_blocks.len(),
-        WrittenNodePosition(NO_INDEX),
-    );
-    buffers.flow_sibling.clear();
-    let mut next_node = Position::from(0_u32);
-    assign_flow_positions(
-        &buffers.arena,
-        arena::node_handle(root),
-        &mut buffers.flow_sibling,
-        &mut next_node,
-        &mut buffers.flow_positions.0,
-    );
-    arena::clear_and_shrink_arena_scratch(buffers);
-    let walked_nodes = usize::try_from(u32::from(next_node)).unwrap_or(usize::MAX);
-    let expected_nodes = usize::from(FileSummary::from(tree).nodes);
-    debug_assert_eq!(
-        walked_nodes, expected_nodes,
-        "lazy CFG projection node count diverged from FileColumns node_count"
-    );
-    if walked_nodes != expected_nodes {
-        if input.scope == FlowScope::Full {
-            out.blocks.clear();
-            out.edges.clear();
-        }
-        arena::clear_and_shrink_lazy_scratch(buffers);
-        return FlowFinalize::Diverged;
-    }
-    remap_flow_and_semantics(
-        &buffers.flow_positions.0,
-        &buffers.flow_draft,
-        out,
-        semantics_target,
-    );
-    arena::clear_and_shrink_lazy_scratch(buffers);
-    FlowFinalize::Mapped
-}
-
-/// Assigns exact `FileColumns` preorder node positions onto `positions[sem_id]` by walking `arena` in
-/// the identical `(span.start, Reverse(span.end))` child order used by `SyntaxOxcWriterReader`.
-fn assign_flow_positions(
-    arena: &FlatArena,
-    handle: PieceHandle,
-    sibling_buf: &mut Vec<SiblingHandle>,
-    next_node: &mut Position,
-    positions: &mut [WrittenNodePosition],
-) {
-    let Some(PieceRef::Node(node_idx)) = arena::piece_ref(handle) else {
-        return;
-    };
-    let Some(&node) = arena::node_at(arena, node_idx) else {
-        return;
-    };
-    if !matches!(node.kind, Kind::Node(_)) {
-        return;
-    }
-    let current = u32::from(*next_node);
-    if let Some(sem_id) = arena::semantic_id_of(arena, node_idx)
-        && let Some(slot) = positions.get_mut(usize::try_from(sem_id.0).unwrap_or(usize::MAX))
-    {
-        *slot = WrittenNodePosition(current);
-    }
-    *next_node = Position::from(current.saturating_add(1_u32));
-    let base = sibling_buf.len();
-    let mut cur = node.first_child;
-    while cur.0 != NO_INDEX {
-        sibling_buf.push(SiblingHandle(cur.0));
-        cur = arena::next_sibling(arena, cur);
-    }
-    if let Some(slice) = sibling_buf.get_mut(base..) {
-        slice.sort_by_key(|&raw| {
-            let span = arena::span_of(arena, PieceHandle(raw.0));
-            (span.start, Reverse(span.end))
-        });
-    }
-    let count = sibling_buf.len().saturating_sub(base);
-    for idx in 0..count {
-        if let Some(&raw) = sibling_buf.get(base + idx) {
-            assign_flow_positions(arena, PieceHandle(raw.0), sibling_buf, next_node, positions);
-        }
-    }
-    sibling_buf.truncate(base);
-}
-
-/// Remaps drafted node-keyed CFG steps, memberships, and semantic facts onto finalized `FileColumns`
-/// positions (`out.blocks` and `out.edges` are written directly during graph collection).
-fn remap_flow_and_semantics(
-    positions: &[WrittenNodePosition],
-    draft: &FlowDraft,
-    out: &mut FlowFacts,
-    semantics_target: Option<&mut SemanticFacts>,
-) {
-    out.steps.reserve(draft.cfg_steps.len());
-    for drafted in &draft.cfg_steps {
-        if let Some(&pos) = positions.get(drafted.node.index())
-            && pos.0 != NO_INDEX
-        {
-            out.steps.push(FlowStepFact {
-                node: Position::from(pos.0),
-                ..drafted.step
-            });
-        }
-    }
-    out.members.reserve(draft.node_blocks.len());
-    for (&pos, block) in positions.iter().zip(&draft.node_blocks) {
-        if pos.0 != NO_INDEX {
-            out.members.push(FlowMemberFact {
-                node: Position::from(pos.0),
-                block: *block,
-            });
-        }
-    }
-    if let Some(sem_out) = semantics_target {
-        sem_out.references.reserve(draft.references.len());
-        for drafted in &draft.references {
-            if let Some(&pos) = positions.get(drafted.node.index())
-                && pos.0 != NO_INDEX
-            {
-                sem_out.references.push(ReferenceFact {
-                    at: Position::from(pos.0),
-                    declaration: drafted.declaration,
-                    flags: drafted.flags,
-                });
-            }
-        }
-        sem_out.redeclarations.reserve(draft.redeclarations.len());
-        for drafted in &draft.redeclarations {
-            if let Some(&pos) = positions.get(drafted.node.index())
-                && pos.0 != NO_INDEX
-            {
-                sem_out.redeclarations.push(RedeclarationFact {
-                    at: Position::from(pos.0),
-                    first: drafted.first,
-                });
-            }
-        }
-        sem_out.references.sort_unstable_by_key(|entry| entry.at);
-        sem_out
-            .redeclarations
-            .sort_unstable_by_key(|entry| entry.at);
-    }
-}
-
-/// Project blocks and edges from an existing CFG. The enclosing `read_flow` clock includes parsing and CFG construction.
+/// Project graph facts against the writer's absolute node ids.
 pub(in super::super) trait OxcGraphCollectionServicePort {
-    /// Project a completed control-flow graph into blocks and edges.
-    fn project_graph(&self, semantic: &Semantic<'_>, out: &mut FlowFacts);
+    /// Populate all CFG relations without another parse.
+    fn project_graph(
+        &self,
+        semantic: &Semantic<'_>,
+        positions: &[Option<Position>],
+        out: &mut FlowFacts,
+    );
 }
 
-impl<I: Instruments, T> OxcGraphCollectionServicePort for SyntaxOxcPassReader<'_, I, T> {
-    fn project_graph(&self, semantic: &Semantic<'_>, out: &mut FlowFacts) {
+impl<I: Instruments, T, L> OxcGraphCollectionServicePort for SyntaxOxcPassReader<'_, I, T, L> {
+    /// Use Oxc block order and the positions assigned by the writer.
+    fn project_graph(
+        &self,
+        semantic: &Semantic<'_>,
+        positions: &[Option<Position>],
+        out: &mut FlowFacts,
+    ) {
         let mark = self.instruments.enter(PointName::from(concat!(
             module_path!(),
-            stringify!(::),
+            "::",
             stringify!(SyntaxOxcPassReader.project_graph)
         )));
-        collect_flow_graph(semantic, out);
+        graph_facts(semantic, out);
+        if let Some(cfg) = semantic.cfg() {
+            for block in cfg.graph().node_indices() {
+                for (ordinal, instruction) in
+                    cfg.basic_block(block).instructions().iter().enumerate()
+                {
+                    if let (Some(kind), Some(id)) =
+                        (step_kind(instruction.kind), instruction.node_id)
+                        && let Some(&Some(node)) = positions.get(id.index())
+                    {
+                        out.steps.push(FlowStepFact {
+                            block: number(block),
+                            ordinal: StepOrdinal::from(u32::try_from(ordinal).unwrap_or(u32::MAX)),
+                            kind,
+                            node,
+                        });
+                    }
+                }
+            }
+        }
+        let nodes = semantic.nodes();
+        for (native, position) in nodes.iter().zip(positions) {
+            if let Some(node) = *position {
+                out.members.push(FlowMemberFact {
+                    node,
+                    block: number(nodes.cfg_id(native.id())),
+                });
+            }
+        }
         self.instruments.leave(mark, &[]);
     }
 }

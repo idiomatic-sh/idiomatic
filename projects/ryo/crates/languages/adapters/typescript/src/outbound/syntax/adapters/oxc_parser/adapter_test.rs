@@ -3,19 +3,24 @@ use super::types::OxcBuffers;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::types::FlowSemanticsOutput;
-use crate::domain::file_view::types::PatternSemantics;
-use crate::domain::file_view::types::{
-    FlowFacts, FlowInput, FlowScope, ParserScratch, ScriptInput, SemanticFacts,
-};
+use crate::domain::fields::types::Field;
+use crate::domain::file_view::types::ParserScratch;
 use crate::domain::nodes::types::Node;
+use crate::domain::syntax::constants::COOKED_VALUE;
 use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::Kind;
 use crate::domain::syntax::types::{Dialect, PatternNode};
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
+use crate::outbound::syntax::fixtures::contract;
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use ryo_language::Count;
-use ryo_language::FileColumns;
+use ryo_language::author::types::{ByteSlice, ValidatedSource};
+use ryo_language::{
+    FieldCode, Position, PropertyText, TokenState, TokenText, TreeEventsServicePort as _,
+    TreeReportsServicePort as _,
+};
+
 use ryo_language::FileSummary;
 use ryo_language::Instruments;
 use ryo_language::MeasurementCount;
@@ -24,7 +29,6 @@ use ryo_language::PointName;
 use ryo_language::TokenDemand;
 use ryo_language::TreeReadServicePort as TreeRead;
 use ryo_language::TreesServicePort as FileTrees;
-use ryo_language::author::types::ByteSlice;
 
 use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort;
 use ryo_replay::PointProbe;
@@ -41,10 +45,10 @@ enum Input {
     PinnedStandard,
     /// Negative control: comparing a mismatched root reports a difference.
     WrongTreeIsADifference,
-    /// Pure syntax walk skips `oxc_semantic`, while lazy `read_semantics` reports early errors.
-    SemanticEarlyErrorDeferredToLazyPass,
-    /// Standalone `read_semantics` and piggybacked `read_flow(..., Some)` produce identical facts.
-    PiggybackedSemanticsMatchesStandalone,
+    /// Only the semantic facts report early errors.
+    SemanticErrorSeparateFromSyntax,
+    /// Flow and bindings use the same numbered node positions.
+    LiveSemanticPositions,
 }
 
 /// Adapter test input.
@@ -75,15 +79,15 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Value(String::new()),
     },
     Case {
-        name: CaseName("semantic_early_error_deferred_to_lazy_pass"),
+        name: CaseName("semantic_error_separate_from_syntax"),
         word: Word::Succeeds,
-        input: || Input::SemanticEarlyErrorDeferredToLazyPass,
+        input: || Input::SemanticErrorSeparateFromSyntax,
         expect: Expect::Value(String::new()),
     },
     Case {
-        name: CaseName("piggybacked_semantics_matches_standalone"),
+        name: CaseName("live_semantic_positions"),
         word: Word::Succeeds,
-        input: || Input::PiggybackedSemanticsMatchesStandalone,
+        input: || Input::LiveSemanticPositions,
         expect: Expect::Value(String::new()),
     },
 ];
@@ -118,12 +122,12 @@ fn subject(ask: Input) -> Value {
         ryo_language::author::concepts::decoded::factory::new(QuietKit),
         crate::fixtures::contracts::numbered_fields(QuietKit),
         crate::lib_test::wiring::source(QuietKit),
-        crate::lib_test::wiring::source(QuietKit),
+        ryo_provider_fixtures::trees(QuietKit).lookup().clone(),
     );
     let standard = Path::new(env!("CARGO_MANIFEST_DIR")).join(STANDARD);
     match ask {
         Input::EmptyRoot => {
-            let elements = crate::outbound::syntax::fixtures::contract::elements_of(&adapter, "");
+            let elements = contract::elements_of(&adapter, "");
             let first = elements
                 .first()
                 .map(|(kind, _)| <&str>::from(syntax_types::kind_name(*kind)));
@@ -144,8 +148,7 @@ fn subject(ask: Input) -> Value {
                 Ok(text) => text,
                 Err(error) => return format!("missing {}: {error}", source_path.display()),
             };
-            let elements =
-                crate::outbound::syntax::fixtures::contract::elements_of(&adapter, &source);
+            let elements = contract::elements_of(&adapter, &source);
             let root = elements
                 .first()
                 .map_or("", |(kind, _)| <&str>::from(syntax_types::kind_name(*kind)));
@@ -158,21 +161,18 @@ fn subject(ask: Input) -> Value {
                 "negative control failed to report difference".to_owned()
             }
         }
-        Input::SemanticEarlyErrorDeferredToLazyPass => {
+        Input::SemanticErrorSeparateFromSyntax => {
             let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
             let kind_count =
                 Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT);
             let file_writer = TreeRead::writer(&mut tree, kind_count);
             let mut scratch = ParserScratch::default();
             let source = "let dup = 1;\nlet dup = 2;\n";
-            let walked = crate::outbound::syntax::fixtures::contract::read(
+            let walked = contract::read(
                 &adapter,
                 &mut *file_writer,
                 &mut scratch,
-                &crate::outbound::syntax::fixtures::contract::request(
-                    source.as_bytes(),
-                    "sample.ts",
-                ),
+                &contract::request(source.as_bytes(), "sample.ts"),
             );
             if let Err(err) = walked {
                 return format!("walk failed unexpectedly: {err:?}");
@@ -182,23 +182,13 @@ fn subject(ask: Input) -> Value {
             if parse_errors != 0_usize {
                 return format!("syntax-only read unexpectedly ran oxc_semantic ({parse_errors})");
             }
-            let mut semantics = SemanticFacts::default();
-            adapter.read_semantics(
-                ScriptInput {
-                    text: ByteSlice::from(source.as_bytes()),
-                    dialect: Dialect::TypeScript,
-                },
-                finalized,
-                &mut scratch.projection,
-                &mut semantics,
-            );
-            if semantics.diagnostics.is_empty() {
-                "lazy read_semantics missed oxc_semantic duplicate-let early error".to_owned()
+            if scratch.walk.semantics.diagnostics.is_empty() {
+                "missing duplicate-let early error".to_owned()
             } else {
                 String::new()
             }
         }
-        Input::PiggybackedSemanticsMatchesStandalone => check_piggybacked_semantics(),
+        Input::LiveSemanticPositions => check_live_positions(),
     }
 }
 
@@ -226,10 +216,8 @@ impl OxcPassLog {
     }
 }
 
-/// Verifies standalone `read_semantics`, `GraphOnly` + `NodesOnly`, and `Full` produce identical
-/// semantics and control-flow facts across TypeScript, TSX, and JavaScript samples (including
-/// redeclarations, shadowing, shorthand properties, exports, parameter properties, JSX, and loops).
-fn check_piggybacked_semantics() -> String {
+/// Check semantic positions across TS, TSX and JavaScript.
+fn check_live_positions() -> String {
     let log = OxcPassLog::default();
     let adapter = recording_adapter(&log);
     let samples = [
@@ -254,154 +242,61 @@ fn check_piggybacked_semantics() -> String {
         let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(log.clone()));
         let file_writer = TreeRead::writer(&mut tree, kind_count);
         let mut scratch = ParserScratch::default();
-        if let Err(err) = crate::outbound::syntax::fixtures::contract::read(
+        if let Err(err) = contract::read(
             &adapter,
             &mut *file_writer,
             &mut scratch,
-            &crate::outbound::syntax::fixtures::contract::request(source.as_bytes(), path),
+            &contract::request(source.as_bytes(), path),
         ) {
             return format!("walk failed unexpectedly for {dialect:?}: {err:?}");
         }
-        assert_read_passes(&log);
-        let finalized = TreeRead::finished(file_writer).as_ref();
-        assert_eq!(
-            log.completed(),
-            [
-                PointName::from("tree.numbering.postings"),
-                PointName::from("tree.write.present"),
-            ]
-        );
-        let mut standalone = SemanticFacts::default();
-        let script = ScriptInput {
-            text: ByteSlice::from(source.as_bytes()),
-            dialect,
-        };
-        adapter.read_semantics(script, finalized, &mut scratch.projection, &mut standalone);
-        assert_eq!(
-            log.completed(),
-            [
-                PointName::from("language.source.prefix"),
-                PointName::from(
-                    "ryo_typescript::outbound::syntax::adapters::oxc_parser::passes::semantics::SyntaxOxcPassReader.semantic_facts"
-                )
-            ]
-        );
-        adapter.read_patterns(
-            script.text,
-            finalized,
-            &scratch.walk.decoded,
-            PatternSemantics::Present(&standalone),
-            &mut scratch.walk.patterns,
-        );
-        assert_eq!(
-            log.completed(),
-            [
-                PointName::from("language.source.prefix"),
-                PointName::from(
-                    "ryo_typescript::outbound::syntax::adapters::oxc_parser::passes::patterns::SyntaxOxcPassReader.pattern_facts"
-                )
-            ]
-        );
-        if let Err(error) = check_flow_passes(
-            &adapter,
-            &log,
-            script,
-            finalized,
-            &mut scratch.projection,
-            &standalone,
-        ) {
-            return error;
+        let read = file_writer.finished();
+        let points = log.completed();
+        for pass in [
+            ".read",
+            ".write_nodes",
+            ".analyze",
+            ".project_tokens",
+            ".semantic_facts",
+            ".project_graph",
+            ".classify",
+        ] {
+            assert_eq!(
+                points
+                    .iter()
+                    .filter(|point| <&str>::from(**point).ends_with(pass))
+                    .count(),
+                1
+            );
+        }
+        let flow = &scratch.walk.flow;
+        assert!(!flow.blocks.is_empty() && !flow.members.is_empty() && !flow.steps.is_empty());
+        assert_ne!(scratch.walk.semantics.references.len(), 0);
+        for reference in &scratch.walk.semantics.references {
+            assert!(
+                flow.members
+                    .iter()
+                    .any(|member| member.node == reference.at)
+            );
+            assert!(matches!(
+                syntax_types::kind_of(read.kind_of(reference.at)),
+                Kind::Node(Node::Identifier | Node::JSXIdentifier)
+            ));
         }
     }
     String::new()
 }
 
-/// Compare graph-only, full and nodes-only work with the standalone semantic pass.
-fn check_flow_passes<S>(
-    adapter: &S,
-    log: &OxcPassLog,
-    script: ScriptInput<'_>,
-    finalized: &FileColumns,
-    scratch: &mut S::Projection,
-    standalone: &SemanticFacts,
-) -> Result<(), String>
-where
-    S: SyntaxOutboundPort,
-{
-    let dialect = script.dialect;
-    let pass = PointName::from(
-        "ryo_typescript::outbound::syntax::adapters::oxc_parser::adapter::SyntaxOxcParserAdapter.read_flow",
-    );
-    let graph = PointName::from(
-        "ryo_typescript::outbound::syntax::adapters::oxc_parser::passes::flow::SyntaxOxcPassReader.project_graph",
-    );
-    let mut graph_flow = FlowFacts::default();
-    let mut graph_piggybacked = SemanticFacts::default();
-    adapter.read_flow(
-        FlowInput {
-            script,
-            scope: FlowScope::GraphOnly,
-        },
-        finalized,
-        scratch,
-        &mut graph_flow,
-        FlowSemanticsOutput::Collect(&mut graph_piggybacked),
-    );
-    assert_eq!(log.completed(), [graph, pass]);
-    if !graph_flow.steps.is_empty() || !graph_flow.members.is_empty() {
-        return Err(format!(
-            "GraphOnly unexpectedly populated steps or members for {dialect:?}"
-        ));
-    }
-    let mut full_flow = FlowFacts::default();
-    let mut piggybacked = SemanticFacts::default();
-    adapter.read_flow(
-        FlowInput {
-            script,
-            scope: FlowScope::Full,
-        },
-        finalized,
-        scratch,
-        &mut full_flow,
-        FlowSemanticsOutput::Collect(&mut piggybacked),
-    );
-    assert_eq!(log.completed(), [graph, pass]);
-    adapter.read_flow(
-        FlowInput {
-            script,
-            scope: FlowScope::NodesOnly,
-        },
-        finalized,
-        scratch,
-        &mut graph_flow,
-        FlowSemanticsOutput::Skip,
-    );
-    assert_eq!(log.completed(), [pass]);
-    if *standalone != piggybacked
-        || *standalone != graph_piggybacked
-        || graph_flow != full_flow
-        || full_flow.blocks.is_empty()
-        || full_flow.steps.is_empty()
-        || full_flow.members.is_empty()
-    {
-        return Err(format!(
-            "semantics or split flow diverged for {dialect:?}: standalone={standalone:?} graph={graph_piggybacked:?} full={piggybacked:?}"
-        ));
-    }
-    Ok(())
-}
-
 #[test]
 fn succeeds() {
-    flow_uses_its_own_source_reader();
     let adapter = super::factory::new(
         QuietKit,
         ryo_language::author::concepts::decoded::factory::new(QuietKit),
         crate::fixtures::contracts::numbered_fields(QuietKit),
         crate::lib_test::wiring::source(QuietKit),
-        crate::lib_test::wiring::source(QuietKit),
+        ryo_provider_fixtures::trees(QuietKit).lookup().clone(),
     );
-    crate::outbound::syntax::fixtures::contract::check(&adapter);
+    contract::check(&adapter);
     let log = OxcPassLog::default();
     let formatter =
         "ryo_language::author::concepts::decoded::service::Binary64Writer.binary64_text";
@@ -411,59 +306,17 @@ fn succeeds() {
         ryo_language::author::concepts::decoded::factory::new(point.worker().at_point(formatter)),
         crate::fixtures::contracts::numbered_fields(QuietKit),
         crate::lib_test::wiring::source(log.clone()),
-        crate::lib_test::wiring::source(QuietKit),
+        ryo_provider_fixtures::trees(QuietKit).lookup().clone(),
     );
     let sample = "const café = 1;";
     assert_eq!(
         point
-            .verify_once(|| crate::outbound::syntax::fixtures::contract::elements_of(
-                &measured, sample
-            ))
+            .verify_once(|| contract::elements_of(&measured, sample))
             .expect("the selected decoder formats the one numeric literal"),
-        crate::outbound::syntax::fixtures::contract::elements_of(&adapter, sample)
+        contract::elements_of(&adapter, sample)
     );
-    assert_eq!(log.completed(), [PointName::from("language.source.prefix")]);
-    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
-}
-
-/// Invert the two reader selections to check the flow read independently.
-fn flow_uses_its_own_source_reader() {
-    let log = OxcPassLog::default();
-    let adapter = super::factory::new(
-        QuietKit,
-        ryo_language::author::concepts::decoded::factory::new(QuietKit),
-        crate::fixtures::contracts::numbered_fields(QuietKit),
-        crate::lib_test::wiring::source(QuietKit),
-        crate::lib_test::wiring::source(log.clone()),
-    );
-    let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
-    let kind_count = Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT);
-    let file_writer = TreeRead::writer(&mut tree, kind_count);
-    let mut scratch = ParserScratch::default();
-    let source = b"const n = 1;";
-    crate::outbound::syntax::fixtures::contract::read(
-        &adapter,
-        &mut *file_writer,
-        &mut scratch,
-        &crate::outbound::syntax::fixtures::contract::request(source, "sample.ts"),
-    )
-    .expect("parse valid TypeScript");
     assert_eq!(log.completed(), Vec::<PointName>::new());
-
-    adapter.read_flow(
-        FlowInput {
-            script: ScriptInput {
-                text: ByteSlice::from(source.as_slice()),
-                dialect: Dialect::TypeScript,
-            },
-            scope: FlowScope::GraphOnly,
-        },
-        TreeRead::finished(file_writer).as_ref(),
-        &mut scratch.projection,
-        &mut FlowFacts::default(),
-        FlowSemanticsOutput::Skip,
-    );
-    assert_eq!(log.completed(), [PointName::from("language.source.prefix")]);
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
 
 /// Bind the source reader and parser passes to the same recorder.
@@ -477,31 +330,8 @@ fn recording_adapter(
         ryo_language::author::concepts::decoded::factory::new(log.clone()),
         crate::fixtures::contracts::numbered_fields(log.clone()),
         reader,
-        crate::lib_test::wiring::source(QuietKit),
+        ryo_provider_fixtures::trees(QuietKit).lookup().clone(),
     )
-}
-
-/// Check that a single read runs every required parser pass exactly once.
-fn assert_read_passes(log: &OxcPassLog) {
-    assert_eq!(
-        log.completed(),
-        [
-            PointName::from("tree.trees.empty"),
-            PointName::from("language.source.prefix"),
-            PointName::from(
-                "ryo_typescript::outbound::syntax::adapters::oxc_parser::passes::arena::SyntaxOxcPassReader.build_arena"
-            ),
-            PointName::from(
-                "ryo_typescript::outbound::syntax::adapters::oxc_parser::passes::projection::SyntaxOxcWriterReader.attach_leaves"
-            ),
-            PointName::from(
-                "ryo_typescript::outbound::syntax::adapters::oxc_parser::passes::writer::SyntaxOxcWriterReader.write_tree"
-            ),
-            PointName::from(
-                "ryo_typescript::outbound::syntax::adapters::oxc_parser::adapter::SyntaxOxcParserAdapter.read"
-            ),
-        ]
-    );
 }
 
 #[test]
@@ -518,11 +348,11 @@ fn nodes_only_omits_leaf_collection_and_keeps_node_ids() {
             demand,
             source.len().into(),
         );
-        crate::outbound::syntax::fixtures::contract::read(
+        contract::read(
             &adapter,
             writer,
             &mut scratch,
-            &crate::outbound::syntax::fixtures::contract::request(source, "sample.ts"),
+            &contract::request(source, "sample.ts"),
         )
         .expect("parse valid TypeScript");
         let read = writer.finished();
@@ -532,7 +362,7 @@ fn nodes_only_omits_leaf_collection_and_keeps_node_ids() {
             assert!(
                 !log.completed()
                     .iter()
-                    .any(|point| <&str>::from(*point).ends_with(".attach_leaves"))
+                    .any(|point| <&str>::from(*point).ends_with(".project_tokens"))
             );
             prefix.extend_from_slice(kinds);
         } else {
@@ -541,4 +371,115 @@ fn nodes_only_omits_leaf_collection_and_keeps_node_ids() {
             assert!(kinds.starts_with(&prefix));
         }
     }
+}
+
+#[test]
+fn mixed_children_have_exact_positions_and_fields() {
+    let adapter = recording_adapter(&OxcPassLog::default());
+    let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
+    let mut scratch = adapter.scratch();
+    let source = b"a + b;";
+    let kinds = Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT);
+    let writer = tree.projected_writer(kinds, TokenDemand::WithTokens, source.len().into());
+    contract::read(
+        &adapter,
+        writer,
+        &mut scratch,
+        &contract::request(source, "a.ts"),
+    )
+    .expect("expression");
+    assert_eq!(writer.token_state(), TokenState::Materialized);
+    let read = writer.finished();
+    assert_eq!(usize::from(read.node_count()), 5);
+    assert_eq!(usize::from(read.element_count()), 11);
+    assert_eq!(
+        read.children_of(2.into()),
+        &[3.into(), 6.into(), 7.into(), 8.into(), 4.into()]
+    );
+    assert_eq!(read.field_of(3.into()), FieldCode::from(Field::Left));
+    assert_eq!(read.field_of(4.into()), FieldCode::from(Field::Right));
+    for (index, (kind, parent, ordinal, field)) in [
+        (Kind::Token(Token::Identifier), 3, 0, Field::None),
+        (Kind::Extra(Extra::Whitespace), 2, 1, Field::None),
+        (Kind::Token(Token::Punctuator), 2, 2, Field::Operator),
+        (Kind::Extra(Extra::Whitespace), 2, 3, Field::None),
+        (Kind::Token(Token::Identifier), 4, 0, Field::None),
+        (Kind::Token(Token::Punctuator), 1, 1, Field::None),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let start = u32::try_from(index).expect("small fixture");
+        let at = Position::from(5 + start);
+        assert_eq!(syntax_types::kind_of(read.kind_of(at)), kind);
+        assert_eq!(read.parent_of(at), parent.into());
+        assert_eq!(read.ordinal_of(at), ordinal.into());
+        assert_eq!(read.field_of(at), FieldCode::from(field));
+        assert_eq!(
+            read.span_of(at),
+            crate::fixtures::contracts::span(start, start + 1)
+        );
+        assert_eq!(read.decoded_of(at), TokenText::AsWritten);
+    }
+}
+
+#[test]
+fn interrupted_write_and_malformed_suffix_do_not_leak_into_the_next_file() {
+    let adapter = recording_adapter(&OxcPassLog::default());
+    let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
+    let mut scratch = adapter.scratch();
+    let kinds = Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT);
+    let stale = tree.projected_writer(kinds, TokenDemand::WithTokens, 20.into());
+    stale.defer_tokens();
+    stale.enter_node(0.into(), 0.into(), 0.into());
+    let prefix = "\u{feff}const café = '\\x61';";
+    let mut bytes = prefix.as_bytes().to_vec();
+    bytes.extend_from_slice(b"\xf0\x9fBAD\xff");
+    let checked = ValidatedSource::from(ByteSlice::from(bytes.as_slice()));
+    let mut request = contract::request(&bytes, "a.ts");
+    request.source = (&checked).into();
+    for demand in [TokenDemand::WithTokens, TokenDemand::NodesOnly] {
+        let writer = tree.projected_writer(kinds, demand, bytes.len().into());
+        contract::read(&adapter, writer, &mut scratch, &request).expect("recover prefix");
+        let read = writer.finished();
+        let mut errors = read.diagnostics();
+        assert_eq!(errors.len(), 1);
+        let error = errors.next().expect("UTF-8 diagnostic");
+        assert_eq!(<&str>::from(error.message), super::constants::NOT_UTF8);
+        assert_eq!(usize::try_from(u32::from(error.start)), Ok(prefix.len()));
+        assert_eq!(usize::try_from(u32::from(error.end)), Ok(bytes.len()));
+        assert_eq!(read.span_of(0.into()).end, error.end);
+        if demand == TokenDemand::NodesOnly {
+            assert_eq!(read.element_count(), read.node_count());
+            assert_eq!(read.token_state(), TokenState::Deferred);
+            assert_eq!(scratch.walk.flow.members.len(), 0);
+        } else {
+            let last = Position::from(
+                u32::try_from(usize::from(read.element_count()) - 1).expect("suffix position"),
+            );
+            assert_eq!(
+                syntax_types::kind_of(read.kind_of(last)),
+                Kind::Extra(Extra::Error)
+            );
+            assert_eq!(read.span_of(last).start, error.start);
+            assert_eq!(read.span_of(last).end, error.end);
+            assert_eq!(
+                read.property_of(4.into(), COOKED_VALUE),
+                PropertyText::Recorded("a".into())
+            );
+        }
+    }
+    let writer = tree.projected_writer(kinds, TokenDemand::WithTokens, 0.into());
+    contract::read(
+        &adapter,
+        writer,
+        &mut scratch,
+        &contract::request(b"", "b.ts"),
+    )
+    .expect("empty program");
+    let read = writer.finished();
+    assert_eq!(read.token_state(), TokenState::Materialized);
+    assert_eq!(usize::from(read.element_count()), 1);
+    assert_eq!(read.diagnostics().len(), 0);
+    assert_eq!(scratch.walk.semantics.references.len(), 0);
 }

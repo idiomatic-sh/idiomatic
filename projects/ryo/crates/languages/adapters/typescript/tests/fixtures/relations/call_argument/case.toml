@@ -56,3 +56,9 @@ operation = "fill.call_argument"
 point = "relations.cells.encode-row"
 calls = 7
 counts = {}
+
+[[points]]
+operation = "fill.call_argument"
+point = "tree.text.property"
+calls = 4
+counts = {}

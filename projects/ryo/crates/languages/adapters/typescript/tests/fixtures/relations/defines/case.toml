@@ -38,3 +38,9 @@ operation = "fill.defines"
 point = "relations.cells.encode-row"
 calls = 33
 counts = {}
+
+[[points]]
+operation = "fill.defines"
+point = "tree.text.property"
+calls = 32
+counts = {}

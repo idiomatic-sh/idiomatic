@@ -2,9 +2,7 @@
 use super::contract::{QuietKit, RelationProbe};
 use crate::domain::catalogs::interface::CatalogsServicePort;
 use crate::domain::file_view::interface::FileViewServicePort;
-use crate::domain::file_view::types::{
-    ReferenceFact, SemanticFacts, TokenSpellings, TypeScriptFile,
-};
+use crate::domain::file_view::types::{ReferenceFact, SemanticFacts, TypeScriptFile};
 use crate::domain::links::types::Linked;
 use crate::domain::model::types::{ReadIndexes, WordBuffer};
 use crate::domain::name_facts::interface::NameFactsServicePort;
@@ -253,6 +251,8 @@ pub(crate) enum Element<'a> {
     Branch(Node, u32, u32, &'a [Self]),
     /// Terminal with a source interval.
     Leaf(Token, u32, u32),
+    /// Terminal carrying its parser spelling.
+    Decoded(Token, u32, u32, &'a str),
 }
 
 /// Tree and scratch backing a single service contract.
@@ -260,8 +260,6 @@ pub(crate) struct SyntaxSample<T> {
     source: &'static [u8],
     table: T,
     indexes: ReadIndexes,
-    /// The parser's decoded spellings, indexed by token ordinal.
-    pub(crate) decoded: TokenSpellings,
 }
 
 impl<T: TreeRead> SyntaxSample<T> {
@@ -271,7 +269,6 @@ impl<T: TreeRead> SyntaxSample<T> {
             source: self.source.into(),
             table: self.table.as_ref(),
             model: &mut self.indexes,
-            decoded: &self.decoded,
             file: 0_u32.into(),
             patterns: None,
             semantics: None,
@@ -298,6 +295,18 @@ pub(crate) fn sample(
                 }
                 writer.leave_node((*end).into());
             }
+            Element::Decoded(token, start, end, text) => {
+                writer.node_property(
+                    crate::domain::syntax::constants::COOKED_VALUE,
+                    (*text).into(),
+                );
+                writer.token(
+                    syntax_types::kind_bits(Kind::Token(*token)),
+                    0.into(),
+                    (*start).into(),
+                    (*end).into(),
+                );
+            }
             Element::Leaf(token, start, end) => writer.token(
                 syntax_types::kind_bits(Kind::Token(*token)),
                 0.into(),
@@ -322,7 +331,6 @@ pub(crate) fn sample(
         source,
         table,
         indexes: ReadIndexes::default(),
-        decoded: TokenSpellings::default(),
     }
 }
 

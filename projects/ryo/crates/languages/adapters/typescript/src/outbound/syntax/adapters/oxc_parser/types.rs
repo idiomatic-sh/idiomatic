@@ -1,162 +1,61 @@
-//! The compact flat projection arena while Oxc's typed visitor projects its nodes, with zero borrows on the parser allocator.
-use crate::domain::file_view::types::SiblingHandle;
-use crate::domain::syntax::types::Kind;
-use crate::domain::tokens::types::Token;
+//! Worker storage and visit-local Oxc coordinates.
+use crate::domain::nodes::types::Node;
 use core::fmt::{Debug, Formatter, Result as FmtResult};
 use oxc_allocator::Allocator;
-use oxc_semantic::NodeId;
+
 use oxc_span::Span;
-use ryo_language::Count;
-use ryo_language::NameText;
-use ryo_language::Offset;
-use ryo_language::Position;
-use ryo_language::PropertyId;
-use ryo_language::author::concepts::decoded::types::FloatBits;
-use ryo_language::author::concepts::flow::types::BlockNumber;
-use ryo_language::author::concepts::flow::types::FlowStepFact;
+use ryo_language::{NameText, Position};
 
-/// Whether `ArenaState` records Oxc semantic `NodeId` mappings alongside projected nodes.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) enum TrackNodes {
-    /// Do not record semantic `NodeId` mappings (pure syntax walk).
-    #[default]
-    No,
-    /// Record semantic `NodeId` mappings for lazy CFG position translation.
-    Yes,
-}
-
-/// Whether `ArenaState` collects decoded token values and scalar node properties.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) enum CollectDecoded {
-    /// Skip decoded token spellings and scalar properties (lazy CFG node mapping).
-    #[default]
-    No,
-    /// Collect decoded token spellings and scalar properties (syntax walk).
-    Yes,
-}
-
-/// Identifier start offset paired with its finalized `FileColumns` position.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct IdentPlace {
-    /// Source byte start offset of the identifier.
-    pub start: Offset,
-    /// Element position in `FileColumns`.
-    pub at: Position,
-}
-
-/// Tagged handle pointing into `FlatArena::nodes` (high bit 0) or `FlatArena::leaves` (high bit 1), or `NO_INDEX` when absent.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct PieceHandle(pub u32);
-
-/// Index of one AST node inside `FlatArena::nodes`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct NodeIndex(pub u32);
-
-/// Index of one leaf inside `FlatArena::leaves`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct LeafIndex(pub u32);
-
-/// Index of one property entry inside `FlatArena::properties` (`NO_INDEX` when absent).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct PropIndex(pub u32);
-
-/// Index of one decoded spelling slice inside `FlatArena::decoded_ranges` (`NO_INDEX` when spelling comes from source).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct DecodedIndex(pub u32);
-
-/// Oxc semantic `NodeId` index recorded for control-flow translation (`NO_INDEX` when absent).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct SemanticNodeIndex(pub u32);
-
-/// Preorder position written for one Oxc semantic node (`NO_INDEX` when absent).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct WrittenNodePosition(pub u32);
-
-/// Flat UTF-8 pool holding decoded token spellings, quoted pattern flags, and `BigInt` literals.
-#[derive(Debug, Default)]
-pub(crate) struct TextPool(pub String);
-
-/// Byte range inside `TextPool`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct TextRange(pub Span);
-
-/// Decoded target of a non-absent `PieceHandle`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum PieceRef {
-    /// Refers to an AST node in `FlatArena::nodes`.
-    Node(NodeIndex),
-    /// Refers to a leaf in `FlatArena::leaves`.
-    Leaf(LeafIndex),
-}
-
-/// Whether a `JSXAttribute` node holds a matching `Literal` AST child.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum LiteralMatch {
-    /// No matching `Literal` child exists.
-    Absent,
-    /// A matching `Literal` child exists at the token's exact span.
-    Present,
-}
-
-/// Head and tail handles of an intrusive linked list of child pieces.
+/// Lexical interpretation of the bytes between a node's children.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct ChildRange {
-    /// First child in the list (`NO_INDEX` when empty).
-    pub first: PieceHandle,
-    /// Last child in the list (`NO_INDEX` when empty).
-    pub last: PieceHandle,
+pub(super) enum Context {
+    /// Use the parser category.
+    Ordinary,
+    /// A name may use a reserved word.
+    Identifier,
+    /// Element and attribute names.
+    JsxName,
+    /// Quoted attribute contents.
+    JsxString,
+    /// The import options keyword.
+    ImportOptions,
 }
 
-/// Result of partitioning a parameter's children into decorator and non-decorator lists.
+/// A contiguous interval of source owned by one node, independent of the token count.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct DecoratorSplit {
-    /// Linked list of `Decorator` children.
-    pub decorators: ChildRange,
-    /// Linked list of all remaining children.
-    pub others: ChildRange,
+pub(super) struct Ownership {
+    /// Exclusive byte boundary.
+    pub(super) end: u32,
+    /// Absolute position assigned on entry.
+    pub(super) parent: Position,
+    /// Node siblings preceding this interval.
+    pub(super) preceding_nodes: u32,
+    /// Grammar treatment of contained tokens.
+    pub(super) context: Context,
 }
 
-/// Standard kind and source span of one child piece.
+/// Active ancestor during the visitor callbacks.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct ChildSpan {
-    /// Standard kind of the piece.
-    pub kind: Kind,
-    /// Source byte range of the piece.
-    pub span: Span,
+pub(super) struct OpenNode {
+    /// Normalized grammar node.
+    pub(super) kind: Node,
+    /// Open interval and sibling count.
+    pub(super) owner: Ownership,
 }
 
-/// Initial capacity hints derived before projecting into `FlatArena`.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct ArenaCapacity {
-    /// Initial `FlatArena::nodes` capacity reservation.
-    pub nodes: Count,
-    /// Number of lexed tokens reported by `oxc_parser` (`0` when `CollectDecoded::No`).
-    pub tokens: Count,
-    /// Byte length of the readable UTF-8 source text (`0` when `CollectDecoded::No`).
-    pub source_bytes: Count,
-}
-
-/// Reusable per-worker buffers owned by `SyntaxOxcParserAdapter` across file walks.
+/// Parser allocations retained by one worker.
 #[derive(Default)]
 pub(crate) struct OxcBuffers {
-    /// Reusable Oxc AST bump allocator kept across normal files and released when oversized.
-    pub allocator: Allocator,
-    /// Flat projection arena reused across files.
-    pub arena: FlatArena,
-    /// Parser-decoded values reused across files.
-    pub decoded: Vec<OxcDecoded>,
-    /// Temporary leaf records reused across files.
-    pub raw_leaves: Vec<RawLeaf>,
-    /// Stably sorted identifier table reused during lazy `oxc_semantic` mapping.
-    pub sorted_idents: Vec<IdentPlace>,
-    /// Open-node stack reused during lazy CFG position translation.
-    pub flow_open: Vec<SiblingHandle>,
-    /// Sibling sort stack reused during lazy CFG position translation.
-    pub flow_sibling: Vec<SiblingHandle>,
-    /// Draft CFG and semantic records reused across lazy `oxc_semantic` passes.
-    pub flow_draft: FlowDraft,
-    /// Semantic `NodeId -> FileColumns Position` table reused across lazy CFG passes.
-    pub flow_positions: NodePositions,
+    /// Parser storage retained between normal files.
+    pub(super) allocator: Allocator,
+    /// Unclosed ancestors, in root order.
+    pub(super) open: Vec<OpenNode>,
+    /// Consecutive ranges between child nodes in source order.
+    pub(super) owners: Vec<Ownership>,
+    /// Numbered position of each visible Oxc semantic node.
+    pub(super) positions: Vec<Option<Position>>,
+    /// Token siblings already projected for each parent.
+    pub(super) token_counts: Vec<u32>,
 }
 
 impl Debug for OxcBuffers {
@@ -166,113 +65,9 @@ impl Debug for OxcBuffers {
                 super::constants::DEBUG_FIELD_ALLOCATOR_CAPACITY,
                 &self.allocator.capacity(),
             )
-            .field(super::constants::DEBUG_FIELD_ARENA, &self.arena)
             .finish_non_exhaustive()
     }
 }
-
-/// One AST node in the flat projection arena, using intrusive singly-linked child and property lists.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct FlatNode {
-    /// Its standard kind (`Kind::Node(_)` or `Kind::Extra(Extra::Error)` for transparent wrappers).
-    pub kind: Kind,
-    /// Source byte range.
-    pub span: Span,
-    /// First child piece handle (`NO_INDEX` when childless).
-    pub first_child: PieceHandle,
-    /// Last child piece handle (`NO_INDEX` when childless).
-    pub last_child: PieceHandle,
-    /// Next sibling piece handle in its parent's child list (`NO_INDEX` when last).
-    pub next_sibling: PieceHandle,
-    /// Head index into `FlatArena::properties` (`NO_INDEX` when the node has no properties).
-    pub first_prop: PropIndex,
-}
-
-/// One token, comment, hashbang, or whitespace/error gap in the flat projection arena.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct FlatLeaf {
-    /// Its standard kind (`Kind::Token(_)` or `Kind::Extra(_)`).
-    pub kind: Kind,
-    /// Source byte range.
-    pub span: Span,
-    /// Index into `FlatArena::decoded_ranges` (`NO_INDEX` when spelling comes straight from source).
-    pub decoded: DecodedIndex,
-    /// Next sibling piece handle in its parent's child list (`NO_INDEX` when last).
-    pub next_sibling: PieceHandle,
-}
-
-/// Owned scalar property value stored in `FlatArena::properties` without borrowing the parser arena.
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum PropValue {
-    /// Static text value (flags, numeric kind).
-    Static(NameText<'static>),
-    /// IEEE-754 binary64 bit pattern formatted directly when writing the tree.
-    Float(FloatBits),
-    /// Byte range inside `FlatArena::text_pool`.
-    Pooled(TextRange),
-}
-
-/// One scalar property linked from a `FlatNode`.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct FlatProp {
-    /// The property identifier.
-    pub id: PropertyId,
-    /// Its owned value.
-    pub value: PropValue,
-    /// Next property index on the same node (`NO_INDEX` when last).
-    pub next: PropIndex,
-}
-
-/// Temporary leaf record collected from `parsed.tokens`, hashbang, and comments before attaching into the tree.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct RawLeaf {
-    /// Its standard kind.
-    pub kind: Kind,
-    /// Source byte range.
-    pub span: Span,
-    /// Index into `FlatArena::decoded_ranges` (`NO_INDEX` when spelling comes from source).
-    pub decoded: DecodedIndex,
-}
-
-/// Compact owned arena storing the projected tree so the parser allocator can drop before `FileColumns` writing.
-#[derive(Debug, Default)]
-pub(crate) struct FlatArena {
-    /// All projected AST nodes, indexed by `NodeIndex`.
-    pub nodes: Vec<FlatNode>,
-    /// All attached token, comment, hashbang, and gap leaves.
-    pub leaves: Vec<FlatLeaf>,
-    /// Intrusively linked scalar properties attached to AST nodes.
-    pub properties: Vec<FlatProp>,
-    /// Flat UTF-8 pool holding decoded token spellings and `BigInt` literals.
-    pub text_pool: TextPool,
-    /// Byte slices into `text_pool`, indexed by `DecodedIndex`.
-    pub decoded_ranges: Vec<TextRange>,
-    /// Optional Oxc semantic `NodeId` index parallel to `nodes` (empty when `TrackNodes::No`).
-    pub node_ids: Vec<SemanticNodeIndex>,
-}
-
-/// Borrowed reusable handle buffers lent from `WalkBuffers` during AST projection.
-pub(super) struct ScratchHandles<'buf> {
-    /// Stack of open AST nodes currently being visited.
-    pub open: &'buf mut Vec<SiblingHandle>,
-    /// Reusable buffer for sorting children during `attach` and tracking cursors during `attach_leaves`.
-    pub sibling: &'buf mut Vec<SiblingHandle>,
-}
-
-/// The decoded value at an exact parser source range, referencing `FlatArena::decoded_ranges`.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct OxcDecoded {
-    /// Source byte range.
-    pub span: Span,
-    /// Index into `FlatArena::decoded_ranges`.
-    pub range: DecodedIndex,
-    /// The token kind in the standard's names.
-    pub token_kind: Token,
-}
-
-/// Stack depth before entering a node with a typed normalization callback.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct VisitDepth(pub usize);
 
 /// Whether a `RegExp(...)` constructor call resolves to the global binding or a shadowed local.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -321,56 +116,10 @@ pub(super) enum PatternReach {
 pub(super) enum PatternFlags<'a> {
     /// After the closing slash of a literal, at this extent.
     Bare(Span),
-    /// As a string literal at this extent, with decoded text borrowed from `TokenSpellings`.
+    /// As a string literal at this extent, with decoded text borrowed from `FileColumns`.
     Quoted(Span, NameText<'a>),
     /// Not at all: the call takes no second argument.
     Absent,
     /// As an argument the source does not settle.
     Unknown,
 }
-
-/// Draft identifier reference keyed by parser `NodeId` prior to `FileColumns` position translation.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct DraftReference {
-    /// Parser semantic node id of the `IdentifierReference`.
-    pub node: NodeId,
-    /// Declaration start offset resolved by `oxc_semantic::Scoping`, if bound.
-    pub declaration: Option<Offset>,
-    /// Reference read/write/type flags spelling.
-    pub flags: NameText<'static>,
-}
-
-/// Draft binding redeclaration keyed by parser `NodeId` prior to `FileColumns` position translation.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct DraftRedeclaration {
-    /// Parser semantic node id of the redeclaring `BindingIdentifier`.
-    pub node: NodeId,
-    /// Byte start offset of the symbol's first declaration.
-    pub first: Offset,
-}
-
-/// Node-keyed control-flow and semantic drafts awaiting `NodeId -> FileColumns Position` translation.
-#[derive(Debug, Default)]
-pub(crate) struct FlowDraft {
-    /// Every step with a node: its block, place and kind, and the node's id.
-    pub cfg_steps: Vec<DraftStep>,
-    /// Every node's block, by node id.
-    pub node_blocks: Vec<BlockNumber>,
-    /// Draft semantic references when piggybacking semantics alongside node-positioned CFG.
-    pub references: Vec<DraftReference>,
-    /// Draft semantic redeclarations when piggybacking semantics alongside node-positioned CFG.
-    pub redeclarations: Vec<DraftRedeclaration>,
-}
-
-/// A step with a node, by the node's id.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct DraftStep {
-    /// The step, its node not yet placed.
-    pub step: FlowStepFact,
-    /// The parser's id of its node.
-    pub node: NodeId,
-}
-
-/// The written tree position (`WrittenNodePosition`, or `NO_INDEX` if absent) of each parser semantic node, indexed by `NodeId::index()`.
-#[derive(Debug, Default)]
-pub(crate) struct NodePositions(pub Vec<WrittenNodePosition>);

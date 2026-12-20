@@ -4,9 +4,7 @@ use super::types::{ImportNote, ImportSpelling, Note, Specifier};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::types::{
-    DecodedEntry, TokenOrdinal, TokenSpellings, TokenTextPool, TypeScriptFile,
-};
+use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::model::types::{ReadIndexes, WordBuffer};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types as syntax_types;
@@ -169,6 +167,7 @@ fn check(service: &impl FactNotesServicePort) {
         field,
         Offset::from(7_u32),
     );
+    builder.node_property(crate::domain::syntax::constants::COOKED_VALUE, "./a".into());
     builder.token(
         syntax_types::kind_bits(Kind::Token(Token::String)),
         field,
@@ -177,14 +176,6 @@ fn check(service: &impl FactNotesServicePort) {
     );
     builder.leave_node(Offset::from(12_u32));
     builder.leave_node(Offset::from(13_u32));
-    let decoded = TokenSpellings {
-        texts: TokenTextPool("./a".into()),
-        places: vec![DecodedEntry {
-            token: TokenOrdinal(0),
-            start: Offset::from(0_u32),
-            end: Offset::from(3_u32),
-        }],
-    };
     let file = TypeScriptFile {
         table: TreeRead::finished(builder).as_ref(),
         source: ByteSlice::from(&b"import './a';"[..]),
@@ -193,7 +184,6 @@ fn check(service: &impl FactNotesServicePort) {
         semantics: None,
         flow: None,
         patterns: None,
-        decoded: &decoded,
     };
     let expected = Note {
         imports: vec![ImportNote {

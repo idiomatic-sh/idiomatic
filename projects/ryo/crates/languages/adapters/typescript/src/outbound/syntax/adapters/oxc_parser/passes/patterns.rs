@@ -10,7 +10,7 @@ use super::super::types::{Carrier, PatternFlags, PatternForm, PatternOrigin, Pat
 use super::SyntaxOxcPassReader;
 use crate::domain::file_view::types::{
     CarrierFacts, PatternElementFact, PatternFacts, PatternFlagStatus, PatternFlagText,
-    PatternNesting, PatternParentKind, PatternRefusal, SemanticFacts, TokenOrdinal, TokenSpellings,
+    PatternNesting, PatternParentKind, PatternRefusal, SemanticFacts,
 };
 use crate::domain::nodes::types::Node;
 use crate::domain::patterns::constants::REGEXP_CONSTRUCTOR;
@@ -27,7 +27,6 @@ use ryo_language::ByteSpan;
 use ryo_language::ChildOrdinal;
 use ryo_language::Element;
 use ryo_language::FileColumns;
-use ryo_language::FileSummary;
 use ryo_language::Instruments;
 use ryo_language::Integer;
 use ryo_language::NameText;
@@ -37,6 +36,7 @@ use ryo_language::Position;
 use ryo_language::author::concepts::source_trees::interface::SourceTreesServicePort as Trees;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::author::types::ToolMessage;
+use ryo_language::{PropertyText, TreeLookupServicePort as Lookup};
 
 /// Parent context threaded through recursive flattening of a parsed regular-expression AST.
 #[derive(Clone, Copy)]
@@ -355,39 +355,26 @@ fn walk_character_class(
     }
 }
 
-/// Decodes the token at `token_pos` from `decoded`, if present.
+/// Read the semantic property associated with a source-backed terminal.
 fn decoded_token<'a>(
-    tree: &FileColumns,
-    decoded: &'a TokenSpellings,
-    token_pos: Position,
+    tree: &'a FileColumns,
+    lookup: &impl Lookup,
+    at: Position,
 ) -> Option<NameText<'a>> {
-    let Ok(index) = usize::try_from(u32::from(token_pos)) else {
-        return None;
-    };
-    let ordinal = index.checked_sub(usize::from(FileSummary::from(tree).nodes))?;
-    let Ok(ordinal_u32) = u32::try_from(ordinal) else {
-        return None;
-    };
-    let Ok(found) = decoded
-        .places
-        .binary_search_by_key(&TokenOrdinal(ordinal_u32), |entry| entry.token)
-    else {
-        return None;
-    };
-    let entry = *decoded.places.get(found)?;
-    let Ok(from) = usize::try_from(u32::from(entry.start)) else {
-        return None;
-    };
-    let Ok(to) = usize::try_from(u32::from(entry.end)) else {
-        return None;
-    };
-    decoded.texts.0.get(from..to).map(NameText::from)
+    match lookup.property_of(
+        tree,
+        Element::from((tree, at)).parent,
+        crate::domain::syntax::constants::COOKED_VALUE,
+    ) {
+        PropertyText::Recorded(text) => Some(text),
+        PropertyText::Unrecorded => None,
+    }
 }
 
 /// Decoded value of a `Node::Literal` string literal at `at`, if it is a quoted string literal.
 fn string_literal_value<'a>(
-    tree: &FileColumns,
-    decoded: &'a TokenSpellings,
+    tree: &'a FileColumns,
+    lookup: &impl Lookup,
     at: Position,
 ) -> Option<NameText<'a>> {
     if syntax_types::kind_of(Element::from((tree, at)).kind) != Kind::Node(Node::Literal) {
@@ -400,14 +387,14 @@ fn string_literal_value<'a>(
         .find(|&child| {
             syntax_types::kind_of(Element::from((tree, child)).kind) == Kind::Token(Token::String)
         })?;
-    decoded_token(tree, decoded, token)
+    decoded_token(tree, lookup, token)
 }
 
 /// Identifier name of a `Node::Identifier` at `at` (preferring decoded spelling over raw slice).
 fn identifier_name<'a>(
-    tree: &FileColumns,
+    tree: &'a FileColumns,
     source: NameText<'a>,
-    decoded: &'a TokenSpellings,
+    lookup: &impl Lookup,
     at: Position,
 ) -> Option<NameText<'a>> {
     if syntax_types::kind_of(Element::from((tree, at)).kind) != Kind::Node(Node::Identifier) {
@@ -423,7 +410,7 @@ fn identifier_name<'a>(
                 Kind::Token(Token::Identifier | Token::Keyword)
             )
         })
-        && let Some(text) = decoded_token(tree, decoded, tok)
+        && let Some(text) = decoded_token(tree, lookup, tok)
     {
         return Some(text);
     }
@@ -482,10 +469,10 @@ fn collect_literal_carriers<'a>(
 
 /// Collects `RegExp(...)` and `new RegExp(...)` constructor carriers from `tree`.
 fn collect_constructor_carriers<'a>(
-    tree: &FileColumns,
+    tree: &'a FileColumns,
     source: NameText<'a>,
-    decoded: &'a TokenSpellings,
-    semantics: Option<&SemanticFacts>,
+    lookup: &impl Lookup,
+    semantics: &SemanticFacts,
     out: &mut Vec<Carrier<'a>>,
 ) {
     let call_ids = &tree[syntax_types::kind_bits(Kind::Node(Node::CallExpression))];
@@ -505,7 +492,7 @@ fn collect_constructor_carriers<'a>(
         let Some(callee) = ast_children.next() else {
             continue;
         };
-        if identifier_name(tree, source, decoded, callee)
+        if identifier_name(tree, source, lookup, callee)
             .is_none_or(|name| <&str>::from(name) != REGEXP_CONSTRUCTOR)
         {
             continue;
@@ -520,24 +507,18 @@ fn collect_constructor_carriers<'a>(
         let second_arg = args.next();
         let flags = match second_arg {
             None => PatternFlags::Absent,
-            Some(pos) => match string_literal_value(tree, decoded, pos) {
+            Some(pos) => match string_literal_value(tree, lookup, pos) {
                 Some(text) => PatternFlags::Quoted(oxc_span_of(tree, pos), text),
                 None => PatternFlags::Unknown,
             },
         };
-        if string_literal_value(tree, decoded, first_arg).is_some() {
-            let global = semantics.is_some_and(|sem| {
-                match sem
-                    .references
-                    .binary_search_by_key(&callee, |entry| entry.at)
-                {
-                    Ok(idx) => sem
-                        .references
-                        .get(idx)
-                        .is_some_and(|entry| entry.declaration.is_none()),
-                    Err(_) => false,
-                }
-            });
+        if string_literal_value(tree, lookup, first_arg).is_some() {
+            let global = semantics
+                .references
+                .binary_search_by_key(&callee, |entry| entry.at)
+                .ok()
+                .and_then(|index| semantics.references.get(index))
+                .is_some_and(|entry| entry.declaration.is_none());
             let origin = if global {
                 PatternOrigin::Global
             } else {
@@ -651,15 +632,15 @@ fn parse_carrier<'a>(
 fn collect_patterns(
     source: NameText<'_>,
     tree: &FileColumns,
-    decoded: &TokenSpellings,
-    semantics: Option<&SemanticFacts>,
+    lookup: &impl Lookup,
+    semantics: &SemanticFacts,
     out: &mut PatternFacts,
 ) {
     out.carriers.clear();
     out.elements.clear();
     let mut carriers = Vec::new();
     collect_literal_carriers(tree, source, &mut carriers);
-    collect_constructor_carriers(tree, source, decoded, semantics, &mut carriers);
+    collect_constructor_carriers(tree, source, lookup, semantics, &mut carriers);
     if carriers.is_empty() {
         return;
     }
@@ -749,19 +730,21 @@ pub(in super::super) trait PatternCollectionServicePort {
         &self,
         bytes: ByteSlice<'_>,
         tree: &FileColumns,
-        decoded: &TokenSpellings,
-        semantics: Option<&SemanticFacts>,
+
+        semantics: &SemanticFacts,
         out: &mut PatternFacts,
     );
 }
 
-impl<I: Instruments, T: Trees> PatternCollectionServicePort for SyntaxOxcPassReader<'_, I, T> {
+impl<I: Instruments, T: Trees, L: Lookup> PatternCollectionServicePort
+    for SyntaxOxcPassReader<'_, I, T, L>
+{
     fn pattern_facts(
         &self,
         bytes: ByteSlice<'_>,
         tree: &FileColumns,
-        decoded: &TokenSpellings,
-        semantics: Option<&SemanticFacts>,
+
+        semantics: &SemanticFacts,
         out: &mut PatternFacts,
     ) {
         let mark = self.instruments.enter(PointName::from(concat!(
@@ -772,7 +755,7 @@ impl<I: Instruments, T: Trees> PatternCollectionServicePort for SyntaxOxcPassRea
         collect_patterns(
             self.source.readable_text(bytes).0,
             tree,
-            decoded,
+            self.lookup,
             semantics,
             out,
         );

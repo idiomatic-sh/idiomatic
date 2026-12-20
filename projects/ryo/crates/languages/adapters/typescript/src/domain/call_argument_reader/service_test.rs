@@ -4,7 +4,7 @@ use super::interface::CallArgumentRowsServicePort as _;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::types::{TokenSpellings, TypeScriptFile};
+use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::model::types::{ReadIndexes, WordBuffer};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types as syntax_types;
@@ -52,7 +52,6 @@ fn subject(service: &impl CallArgumentReaderServicePort, (): ()) -> usize {
     builder.leave_node(Offset::from(0_u32));
     let table = TreeRead::finished(builder).as_ref();
     let mut model = ReadIndexes::default();
-    let decoded = TokenSpellings::default();
     let file = TypeScriptFile {
         table,
         source: ByteSlice::from(&[][..]),
@@ -61,7 +60,6 @@ fn subject(service: &impl CallArgumentReaderServicePort, (): ()) -> usize {
         semantics: None,
         flow: None,
         patterns: None,
-        decoded: &decoded,
     };
     let mut dict = Dictionaries::layer(
         &ryo_provider_fixtures::dictionaries(QuietKit),

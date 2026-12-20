@@ -1,48 +1,26 @@
-//! Read TypeScript with Oxc: syntax-only `FileColumns` projection during `walk()`, plus independent
-//! lazy `oxc_semantic` binding, CFG, and regex-pattern passes invoked only on demand.
+//! Project the live Oxc program into the supplied numbered writer.
 use super::constants::{
-    IMPORT_META, NEW_TARGET, NO_INDEX, NOT_UTF8, TYPESCRIPT_SOURCE_WORD_COLUMNS,
+    ALLOCATOR_RETAIN_BYTES, ARENA_RETAIN_ITEMS, NOT_UTF8, TYPESCRIPT_SOURCE_WORD_COLUMNS,
 };
-use super::passes::arena;
-use super::passes::arena::SyntaxArenaServicePort as _;
-use super::passes::flow;
-use super::passes::flow::{FlowFinalize, OxcGraphCollectionServicePort as _};
+use super::passes::flow::OxcGraphCollectionServicePort as _;
 use super::passes::patterns::PatternCollectionServicePort as _;
-use super::passes::projection;
-use super::passes::projection::LeafProjectionServicePort as _;
-use super::passes::semantics;
-use super::passes::semantics::SemanticAnalysisServicePort as _;
-use super::passes::writer::TreeProjectionServicePort as _;
-use super::passes::{ArenaState, SyntaxOxcWriterReader};
+use super::passes::projection::TokenProjectionServicePort as _;
+use super::passes::semantics::SemanticFactsServicePort as _;
+use super::passes::writer::SiblingFieldsServicePort as _;
+use super::passes::{SyntaxOxcPassReader, SyntaxOxcWriterReader};
 use super::schemas;
-use super::types::{
-    CollectDecoded, NodeIndex, OxcBuffers, PropIndex, PropValue, ScratchHandles, SemanticNodeIndex,
-    TrackNodes,
-};
-use crate::domain::extras::types::Extra;
-use crate::domain::file_view::types::FlowSemanticsOutput;
-use crate::domain::file_view::types::PatternSemantics;
-use crate::domain::file_view::types::{
-    FlowFacts, FlowInput, FlowScope, ParserScratch, PatternFacts, ScriptInput, SemanticFacts,
-    SiblingHandle, TokenSpellings,
-};
-use crate::domain::nodes::types::Node;
+use super::types::OxcBuffers;
+use crate::domain::file_view::types::{ParserScratch, PatternFacts, SemanticFacts};
 use crate::domain::numbered_fields::interface::NumberedFieldsServicePort;
-use crate::domain::syntax::constants::{LOWERED_FLAG, RAISED_FLAG, TYPESCRIPT_SYNTAX_FLAG};
-use crate::domain::syntax::types::{Dialect, Kind, ScriptPath};
+
+use crate::domain::syntax::types::{Dialect, ScriptPath};
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
-use oxc_ast::AstKind;
-use oxc_ast::ast::{
-    ArrowFunctionExpression, FormalParameter, FormalParameterRest, ImportMeta, JSXAttribute,
-    JSXClosingElement, JSXMemberExpression, JSXNamespacedName, JSXOpeningElement, NewTarget,
-    TSGlobalDeclaration, VariableDeclarator,
-};
-use oxc_ast_visit::{Visit, walk};
+use oxc_allocator::Allocator;
+use oxc_ast_visit::Visit as _;
 use oxc_parser::config::TokensParserConfig;
 use oxc_parser::{Parser, ParserReturn};
 use oxc_semantic::SemanticBuilder;
-use oxc_span::{GetSpan as _, SourceType, Span};
-use ryo_language::Count;
+use oxc_span::Span;
 use ryo_language::FileColumns;
 use ryo_language::Instruments;
 use ryo_language::NameText;
@@ -60,6 +38,7 @@ use ryo_language::connection::errors::WalkError;
 use ryo_language::connection::types::WalkRequest;
 use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort as BoundSyntaxServicePort;
 use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort;
+use ryo_language::{TreeLookupServicePort as Lookup, author::types::ValidatedSource};
 
 /// The Oxc syntax adapter.
 #[derive(Debug)]
@@ -70,10 +49,10 @@ pub(super) struct SyntaxOxcParserAdapter<I, T, F, R, D> {
     pub(super) roles: R,
     /// The instrument kit supplied by the language composition root.
     pub(super) instruments: I,
-    /// Reads the valid UTF-8 prefix for the initial parse.
+    /// Supplies the script text for regular-expression parsing.
     pub(super) source: T,
-    /// Reads the same bytes when a lazy control-flow pass requests them.
-    pub(super) flow_source: F,
+    /// Reads canonical decoded spellings for pattern carriers.
+    pub(super) lookup: F,
 }
 
 /// Unit ECMAScript identifier classifier exposed through `SyntaxOutboundPort::source_words`.
@@ -87,169 +66,12 @@ fn classify_identifiers(texts: &[NameText<'_>], out: &mut [WordForm]) {
     }
 }
 
-impl<'a> Visit<'a> for ArenaState<'_> {
-    fn enter_node(&mut self, kind: AstKind<'a>) {
-        if self.collect_decoded == CollectDecoded::Yes {
-            self.collect_decoded_for_node(kind);
-        }
-        let first_prop = if self.collect_decoded == CollectDecoded::Yes {
-            projection::node_properties(self.arena, kind)
-        } else {
-            PropIndex(NO_INDEX)
-        };
-        let sem_node_id = if self.track_nodes == TrackNodes::Yes {
-            SemanticNodeIndex(u32::try_from(kind.node_id().index()).unwrap_or(NO_INDEX))
-        } else {
-            SemanticNodeIndex(NO_INDEX)
-        };
-        let index = arena::alloc_node(
-            self.arena,
-            self.track_nodes,
-            schemas::node_kind(kind).map_or(Kind::Extra(Extra::Error), Kind::Node),
-            kind.span(),
-            first_prop,
-            sem_node_id,
-        );
-        self.open.push(SiblingHandle(index.0));
-    }
-
-    fn visit_jsx_attribute(&mut self, it: &JSXAttribute<'a>) {
-        let previous = self.defer();
-        walk::walk_jsx_attribute(self, it);
-        if let Some(piece) = self.finish(previous) {
-            projection::jsx_names(self.arena, self.track_nodes, piece);
-            self.attach(piece);
-        }
-    }
-    fn visit_jsx_opening_element(&mut self, it: &JSXOpeningElement<'a>) {
-        let previous = self.defer();
-        walk::walk_jsx_opening_element(self, it);
-        if let Some(piece) = self.finish(previous) {
-            projection::jsx_names(self.arena, self.track_nodes, piece);
-            self.attach(piece);
-        }
-    }
-    fn visit_jsx_closing_element(&mut self, it: &JSXClosingElement<'a>) {
-        let previous = self.defer();
-        walk::walk_jsx_closing_element(self, it);
-        if let Some(piece) = self.finish(previous) {
-            projection::jsx_names(self.arena, self.track_nodes, piece);
-            self.attach(piece);
-        }
-    }
-    fn visit_jsx_member_expression(&mut self, it: &JSXMemberExpression<'a>) {
-        let previous = self.defer();
-        walk::walk_jsx_member_expression(self, it);
-        if let Some(piece) = self.finish(previous) {
-            projection::jsx_names(self.arena, self.track_nodes, piece);
-            self.attach(piece);
-        }
-    }
-    fn visit_jsx_namespaced_name(&mut self, it: &JSXNamespacedName<'a>) {
-        let previous = self.defer();
-        walk::walk_jsx_namespaced_name(self, it);
-        if let Some(piece) = self.finish(previous) {
-            projection::jsx_names(self.arena, self.track_nodes, piece);
-            self.attach(piece);
-        }
-    }
-    fn visit_import_meta(&mut self, it: &ImportMeta) {
-        let words = self.meta_words(it.span, IMPORT_META.map(NameText::from));
-        let previous = self.defer();
-        walk::walk_import_meta(self, it);
-        if let Some(piece) = self.finish(previous) {
-            for word in words {
-                arena::append_child(self.arena, piece, arena::node_handle(word));
-            }
-            self.attach(piece);
-        }
-    }
-    fn visit_new_target(&mut self, it: &NewTarget) {
-        let words = self.meta_words(it.span, NEW_TARGET.map(NameText::from));
-        let previous = self.defer();
-        walk::walk_new_target(self, it);
-        if let Some(piece) = self.finish(previous) {
-            for word in words {
-                arena::append_child(self.arena, piece, arena::node_handle(word));
-            }
-            self.attach(piece);
-        }
-    }
-    fn visit_ts_global_declaration(&mut self, it: &TSGlobalDeclaration<'a>) {
-        let previous = self.defer();
-        walk::walk_ts_global_declaration(self, it);
-        if let Some(piece) = self.finish(previous) {
-            let global = arena::alloc_node(
-                self.arena,
-                self.track_nodes,
-                Kind::Node(Node::Identifier),
-                it.global_span,
-                PropIndex(NO_INDEX),
-                SemanticNodeIndex(NO_INDEX),
-            );
-            arena::append_child(self.arena, piece, arena::node_handle(global));
-            self.attach(piece);
-        }
-    }
-    fn visit_variable_declarator(&mut self, it: &VariableDeclarator<'a>) {
-        let previous = self.defer();
-        walk::walk_variable_declarator(self, it);
-        if let Some(piece) = self.finish(previous) {
-            projection::annotate(self.arena, piece);
-            self.attach(piece);
-        }
-    }
-    fn visit_formal_parameter(&mut self, it: &FormalParameter<'a>) {
-        let previous = self.defer();
-        walk::walk_formal_parameter(self, it);
-        if let Some(piece) = self.finish(previous) {
-            projection::parameter(self.arena, self.track_nodes, piece, it);
-            self.attach(piece);
-        }
-    }
-    fn visit_formal_parameter_rest(&mut self, it: &FormalParameterRest<'a>) {
-        let previous = self.defer();
-        walk::walk_formal_parameter_rest(self, it);
-        if let Some(piece) = self.finish(previous) {
-            projection::annotate(self.arena, piece);
-            if let Some(node) = arena::node_at_mut(self.arena, piece) {
-                node.kind = Kind::Extra(Extra::Error);
-            }
-            self.attach(piece);
-        }
-    }
-    fn visit_arrow_function_expression(&mut self, it: &ArrowFunctionExpression<'a>) {
-        if it.expression {
-            let previous = self.defer();
-            walk::walk_arrow_function_expression(self, it);
-            if let Some(piece) = self.finish(previous) {
-                projection::expression_body(self.arena, self.track_nodes, piece);
-                self.attach(piece);
-            }
-        } else {
-            walk::walk_arrow_function_expression(self, it);
-        }
-    }
-    fn leave_node(&mut self, _node: AstKind<'a>) {
-        if self
-            .deferred
-            .as_ref()
-            .is_some_and(|depth| self.open.len() == depth.0 + 1_usize)
-        {
-            return;
-        }
-        if let Some(piece) = self.open.pop() {
-            self.attach(NodeIndex(piece.0));
-        }
-    }
-}
-
 impl<
     I: Instruments,
     D: Decoded + Send + Sync + 'static,
     R: NumberedFieldsServicePort<Instruments = I>,
     T: Trees + Send + Sync + 'static,
-    F: Trees + Send + Sync + 'static,
+    F: Lookup,
 > SyntaxReadServicePort<I> for SyntaxOxcParserAdapter<I, T, F, R, D>
 {
     type Scratch = ParserScratch<OxcBuffers>;
@@ -325,7 +147,7 @@ impl<
     D: Decoded + Send + Sync + 'static,
     R: NumberedFieldsServicePort<Instruments = I>,
     T: Trees + Send + Sync + 'static,
-    F: Trees + Send + Sync + 'static,
+    F: Lookup,
 > BoundSyntaxServicePort for SyntaxOxcParserReader<'_, Tree, I, T, F, R, D>
 {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
@@ -338,92 +160,144 @@ impl<
             stringify!(::),
             stringify!(SyntaxOxcParserAdapter.read)
         )));
-        let mut writer = <Self as WriterSession>::Writer::from((
-            &self.parser.instruments,
-            &self.parser.source,
-            &self.parser.roles,
-            &self.parser.decoder,
-            &mut *self.builder,
-            &mut self.buffers.walk,
-        ));
-        writer.clear();
-        writer.project(
-            ScriptInput {
-                text: request.source,
-                dialect,
-            },
-            &mut self.buffers.projection,
+
+        let writer = &mut *self.builder;
+        let demand = writer.token_demand();
+        writer.defer_tokens();
+        let source = ValidatedSource::from(request.source);
+        let prefix = <&str>::from(&source);
+        let length = u32::try_from(<&[u8]>::from(request.source).len()).unwrap_or(u32::MAX);
+        let source_type = schemas::source_type_of(dialect);
+        let projection = &mut self.buffers.projection;
+        release(projection);
+        let allocator = std::mem::take(&mut projection.allocator);
+        let parser =
+            Parser::new(&allocator, prefix, source_type).with_options(schemas::parse_options());
+        let parsed = match demand {
+            TokenDemand::NodesOnly => parser.parse(),
+            TokenDemand::WithTokens => parser.with_config(TokensParserConfig).parse(),
+        };
+        let semantic = (demand == TokenDemand::WithTokens).then(|| {
+            let analysis_mark = self.parser.instruments.enter(PointName::from(concat!(
+                module_path!(),
+                "::",
+                stringify!(SyntaxOxcParserAdapter.analyze)
+            )));
+            let analysis = SemanticBuilder::new()
+                .with_check_syntax_error(true)
+                .with_build_nodes(true)
+                .with_cfg(true)
+                .build(&parsed.program);
+            self.parser.instruments.leave(analysis_mark, &[]);
+            analysis
+        });
+        if let Some(semantic) = &semantic {
+            projection
+                .positions
+                .resize(semantic.semantic.nodes().len(), None);
+        }
+        let mut walk = SyntaxOxcWriterReader {
+            instruments: &self.parser.instruments,
+            roles: &self.parser.roles,
+            decoder: &self.parser.decoder,
+            builder: writer,
+            buffers: &mut self.buffers.walk,
+            projection,
+            prefix,
+            length,
+            demand,
+            cursor: 0,
+            binding: None,
+            hold: None,
+        };
+        walk.clear();
+        walk.report_parser_diagnostics(
+            &parsed,
+            u32::try_from(prefix.len()).unwrap_or(u32::MAX).into(),
+            length.into(),
         );
+        let nodes = self.parser.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            "::",
+            stringify!(SyntaxOxcParserAdapter.write_nodes)
+        )));
+        walk.visit_program(&parsed.program);
+        self.parser.instruments.leave(nodes, &[]);
+        if let Some(semantic) = &semantic {
+            let pass = SyntaxOxcPassReader {
+                instruments: &self.parser.instruments,
+                source: &self.parser.source,
+                lookup: &self.parser.lookup,
+            };
+            pass.semantic_facts(
+                semantic,
+                &walk.projection.positions,
+                &mut walk.buffers.semantics,
+            );
+            pass.project_graph(
+                &semantic.semantic,
+                &walk.projection.positions,
+                &mut walk.buffers.flow,
+            );
+        }
+        drop(semantic);
+        if demand == TokenDemand::WithTokens {
+            walk.projection.positions.clear();
+            walk.projection.positions.shrink_to(ARENA_RETAIN_ITEMS);
+            walk.project_tokens(&parsed);
+        }
+        walk.classify(prefix.into());
+        drop(parsed);
+        projection.allocator = allocator;
+        release(projection);
         self.parser.instruments.leave(mark, &[]);
         Ok(())
     }
 }
 
+/// Clear visit data and cap retained parser allocations.
+fn release(buffers: &mut OxcBuffers) {
+    if buffers.allocator.capacity() > ALLOCATOR_RETAIN_BYTES {
+        buffers.allocator = Allocator::default();
+    } else {
+        buffers.allocator.reset();
+    }
+    buffers.open.clear();
+    buffers.open.shrink_to(ARENA_RETAIN_ITEMS);
+    buffers.owners.clear();
+    buffers.owners.shrink_to(ARENA_RETAIN_ITEMS);
+    buffers.positions.clear();
+    buffers.positions.shrink_to(ARENA_RETAIN_ITEMS);
+    buffers.token_counts.clear();
+    buffers.token_counts.shrink_to(ARENA_RETAIN_ITEMS);
+}
 impl<
     I: Instruments,
     D: Decoded + Send + Sync + 'static,
     R: NumberedFieldsServicePort<Instruments = I>,
     T: Trees + Send + Sync + 'static,
-    F: Trees + Send + Sync + 'static,
+    F: Lookup,
 > SyntaxOutboundPort for SyntaxOxcParserAdapter<I, T, F, R, D>
 {
     type Projection = OxcBuffers;
     type Script<'a, Tree: TreeRead> = SyntaxOxcParserReader<'a, Tree, I, T, F, R, D>;
     fn release(&self) -> fn(&mut Self::Projection) {
-        arena::release
+        release
     }
-    fn readable<'a>(&self, script: ByteSlice<'a>) -> NameText<'a> {
-        self.source.readable_text(script).0
-    }
-
-    fn read_semantics(
-        &self,
-        script: ScriptInput<'_>,
-        tree: &FileColumns,
-        buffers: &mut Self::Projection,
-        out: &mut SemanticFacts,
-    ) {
-        <Self as ParserSession>::Pass::from((&self.instruments, &self.source))
-            .semantic_facts(script, tree, buffers, out);
-    }
-
-    fn read_flow(
-        &self,
-        input: FlowInput<'_>,
-        tree: &FileColumns,
-        buffers: &mut Self::Projection,
-        out: &mut FlowFacts,
-        semantics_out: FlowSemanticsOutput<'_>,
-    ) {
-        let mark = self.instruments.enter(PointName::from(concat!(
-            module_path!(),
-            stringify!(::),
-            stringify!(SyntaxOxcParserAdapter.read_flow)
-        )));
-        let semantics_out = match semantics_out {
-            FlowSemanticsOutput::Collect(facts) => Some(facts),
-            FlowSemanticsOutput::Skip => None,
-        };
-        self.collect_flow(input, tree, buffers, out, semantics_out);
-        self.instruments.leave(mark, &[]);
-    }
-
     fn read_patterns(
         &self,
         text: ByteSlice<'_>,
         tree: &FileColumns,
-        decoded: &TokenSpellings,
-        semantics: PatternSemantics<'_>,
+        semantics: &SemanticFacts,
         out: &mut PatternFacts,
     ) {
-        let semantics = match semantics {
-            PatternSemantics::Present(facts) => Some(facts),
-            PatternSemantics::Absent => None,
-        };
-        <Self as ParserSession>::Pass::from((&self.instruments, &self.source))
-            .pattern_facts(text, tree, decoded, semantics, out);
+        SyntaxOxcPassReader {
+            instruments: &self.instruments,
+            source: &self.source,
+            lookup: &self.lookup,
+        }
+        .pattern_facts(text, tree, semantics, out);
     }
-
     fn source_words(&self) -> SourceWords {
         SourceWords::Declared {
             columns: TYPESCRIPT_SOURCE_WORD_COLUMNS,
@@ -435,129 +309,20 @@ impl<
     }
 }
 
-impl<I: Instruments, R: NumberedFieldsServicePort<Instruments = I>, T: Trees, F: Trees, D: Decoded>
-    SyntaxOxcParserAdapter<I, T, F, R, D>
-{
-    /// Bind all Oxc passes to the kit supplied by the composition root.
-    pub(super) const fn new(
-        instruments: I,
-        decoder: D,
-        roles: R,
-        source: T,
-        flow_source: F,
-    ) -> Self {
-        Self {
-            decoder,
-            roles,
-            instruments,
-            source,
-            flow_source,
-        }
+impl<I, R, D, Tree: TreeRead> SyntaxOxcWriterReader<'_, '_, I, R, D, Tree> {
+    /// Discard facts of the previous file before publishing new ones.
+    fn clear(&mut self) {
+        let buffers = &mut *self.buffers;
+        buffers.semantics.references.clear();
+        buffers.semantics.redeclarations.clear();
+        buffers.semantics.diagnostics.clear();
+        buffers.flow.blocks.clear();
+        buffers.flow.edges.clear();
+        buffers.flow.steps.clear();
+        buffers.flow.members.clear();
+        buffers.patterns.carriers.clear();
+        buffers.patterns.elements.clear();
     }
-
-    /// Lazily computes `oxc_semantic` CFG facts at `input.scope` (`GraphOnly` skips the second `FlatArena`).
-    fn collect_flow(
-        &self,
-        input: FlowInput<'_>,
-        tree: &FileColumns,
-        buffers: &mut OxcBuffers,
-        out: &mut FlowFacts,
-        semantics_out: Option<&mut SemanticFacts>,
-    ) {
-        let readable = self.flow_source.readable_text(input.script.text).0;
-        let allocator = arena::take_allocator(buffers);
-        let parsed = Parser::new(
-            &allocator,
-            <&str>::from(readable),
-            schemas::source_type_of(input.script.dialect),
-        )
-        .with_options(schemas::parse_options())
-        .parse();
-        let semantic = SemanticBuilder::new()
-            .with_check_syntax_error(semantics_out.is_some())
-            .with_build_nodes(true)
-            .with_cfg(true)
-            .build(&parsed.program);
-        match input.scope {
-            FlowScope::GraphOnly => {
-                let pass = <Self as ParserSession>::Pass::from((&self.instruments, &self.source));
-                pass.project_graph(&semantic.semantic, out);
-                let populated_semantics = if let Some(sem_out) = semantics_out {
-                    pass.populate_semantics(
-                        readable,
-                        &parsed.program,
-                        &semantic,
-                        tree,
-                        &mut buffers.sorted_idents,
-                        sem_out,
-                    );
-                    true
-                } else {
-                    false
-                };
-                drop(semantic);
-                drop(parsed);
-                arena::return_allocator(buffers, allocator);
-                if populated_semantics {
-                    arena::clear_and_shrink_sorted_idents(buffers);
-                }
-                return;
-            }
-            FlowScope::Full => {
-                <Self as ParserSession>::Pass::from((&self.instruments, &self.source))
-                    .project_graph(&semantic.semantic, out);
-            }
-            FlowScope::NodesOnly => {}
-        }
-        out.steps.clear();
-        out.members.clear();
-        buffers.flow_draft.cfg_steps.clear();
-        buffers.flow_draft.node_blocks.clear();
-        buffers.flow_draft.references.clear();
-        buffers.flow_draft.redeclarations.clear();
-        let mut semantics_target = semantics_out;
-        if let Some(sem_out) = semantics_target.as_deref_mut() {
-            semantics::draft_semantics_from_nodes(
-                readable,
-                &semantic,
-                &mut buffers.flow_draft,
-                sem_out,
-            );
-        }
-        flow::draft_flow_nodes(&semantic.semantic, &mut buffers.flow_draft);
-        let node_count = Count::from(semantic.semantic.nodes().len());
-        drop(semantic);
-        let root = <Self as ParserSession>::Pass::from((&self.instruments, &self.source))
-            .project_flow_root(&parsed.program, node_count, buffers);
-        drop(parsed);
-        arena::return_allocator(buffers, allocator);
-        if flow::finalize_flow_positions(
-            input,
-            tree,
-            root,
-            buffers,
-            out,
-            semantics_target.as_deref_mut(),
-        ) == FlowFinalize::Diverged
-            && let Some(sem_out) = semantics_target
-        {
-            <Self as ParserSession>::Pass::from((&self.instruments, &self.source)).semantic_facts(
-                input.script,
-                tree,
-                buffers,
-                sem_out,
-            );
-        }
-    }
-}
-impl<
-    I: Instruments,
-    T: Trees,
-    R: NumberedFieldsServicePort<Instruments = I>,
-    D: Decoded,
-    Tree: TreeRead,
-> SyntaxOxcWriterReader<'_, I, T, R, D, Tree>
-{
     /// Reports syntax acceptance and all parser and non-UTF-8 diagnostics onto `out`.
     fn report_parser_diagnostics(
         &mut self,
@@ -566,11 +331,13 @@ impl<
         length: Offset,
     ) {
         let readable_bytes = u32::from(readable);
-        self.accept(if parsed.diagnostics.is_empty() && readable == length {
-            SyntaxAcceptance::Accepted
-        } else {
-            SyntaxAcceptance::Rejected
-        });
+        self.builder.set_syntax_acceptance(
+            if parsed.diagnostics.is_empty() && readable == length {
+                SyntaxAcceptance::Accepted
+            } else {
+                SyntaxAcceptance::Rejected
+            },
+        );
         for diagnostic in &parsed.diagnostics {
             let span = diagnostic
                 .labels
@@ -580,103 +347,11 @@ impl<
                     Span::new(label.offset(), label.offset().saturating_add(label.len()))
                 });
             let message = diagnostic.to_string();
-            self.diagnose(
-                NameText::from(message.as_str()),
-                Offset::from(span.start),
-                Offset::from(span.end),
-            );
+            self.builder
+                .diagnose(span.start.into(), span.end.into(), message.as_str().into());
         }
         if readable < length {
-            self.diagnose(NameText::from(NOT_UTF8), readable, length);
+            self.builder.diagnose(readable, length, NOT_UTF8.into());
         }
     }
-
-    /// Reads TypeScript text into reused `buffers`, drops parser memory before emitting tree events,
-    /// and shrinks oversized buffers allocations back to soft caps before returning.
-    fn project(&mut self, script: ScriptInput<'_>, buffers: &mut OxcBuffers) {
-        let source = self.source.readable_text(script.text).0;
-        let source_str = <&str>::from(source);
-        let source_type = schemas::source_type_of(script.dialect);
-        let readable = Offset::from(u32::try_from(source_str.len()).unwrap_or(u32::MAX));
-        let length =
-            Offset::from(u32::try_from(<&[u8]>::from(script.text).len()).unwrap_or(u32::MAX));
-        let root = {
-            let allocator = arena::take_allocator(buffers);
-            let parser = Parser::new(&allocator, source_str, source_type)
-                .with_options(schemas::parse_options());
-            let parsed = match self.builder.token_demand() {
-                TokenDemand::NodesOnly => parser.parse(),
-                TokenDemand::WithTokens => parser.with_config(TokensParserConfig).parse(),
-            };
-            self.report_parser_diagnostics(&parsed, readable, length);
-            let root = self.project_program(&parsed, source, source_type, length, buffers);
-            drop(parsed);
-            arena::return_allocator(buffers, allocator);
-            root
-        };
-        arena::clear_and_shrink_leaf_scratch(buffers);
-        self.write_tree(&buffers.arena, root, source);
-        arena::clear_and_shrink_arena_scratch(buffers);
-    }
-
-    /// Projects an already-parsed Oxc `ParserReturn` into reused `buffers.arena` and attaches leaves.
-    fn project_program(
-        &mut self,
-        parsed: &ParserReturn<'_>,
-        source: NameText<'_>,
-        source_type: SourceType,
-        length: Offset,
-        buffers: &mut OxcBuffers,
-    ) -> NodeIndex {
-        let decoded = match self.builder.token_demand() {
-            TokenDemand::NodesOnly => CollectDecoded::No,
-            TokenDemand::WithTokens => CollectDecoded::Yes,
-        };
-        let root = <Self as ParserSession>::Pass::from((self.instruments, self.source))
-            .build_arena(
-                decoded,
-                parsed,
-                source,
-                buffers,
-                ScratchHandles {
-                    open: &mut self.buffers.open_nodes,
-                    sibling: &mut self.buffers.sibling_pieces,
-                },
-            );
-        let root_prop_head = arena::node_at(&buffers.arena, root)
-            .map_or(PropIndex(NO_INDEX), |node| node.first_prop);
-        let flag_prop = arena::push_prop(
-            &mut buffers.arena,
-            root_prop_head,
-            TYPESCRIPT_SYNTAX_FLAG,
-            PropValue::Static(NameText::from(if source_type.is_typescript() {
-                RAISED_FLAG
-            } else {
-                LOWERED_FLAG
-            })),
-        );
-        if let Some(root_node) = arena::node_at_mut(&mut buffers.arena, root) {
-            root_node.span = Span::new(0_u32, u32::from(length));
-            root_node.first_prop = flag_prop;
-        }
-        if decoded == CollectDecoded::Yes {
-            self.attach_leaves(parsed, source, length, root, buffers);
-        }
-        root
-    }
-}
-
-/// A parser pass borrows the input policy and current observer without a second worker.
-pub(super) trait ParserSession {
-    /// Borrowed traversals for a file.
-    type Pass<'a>
-    where
-        Self: 'a;
-}
-/// A numbered writer borrows one tree from its reader.
-pub(super) trait WriterSession {
-    /// The output and traversal state share the request lifetime.
-    type Writer<'a>
-    where
-        Self: 'a;
 }

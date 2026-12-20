@@ -61,7 +61,7 @@ counts = {}
 [[points]]
 operation = "fill.expression_shape"
 point = "tree.text.property"
-calls = 39
+calls = 45
 counts = {}
 
 [[points]]

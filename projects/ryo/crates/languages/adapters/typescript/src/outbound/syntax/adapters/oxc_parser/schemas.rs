@@ -358,8 +358,7 @@ pub(super) fn token_kind(kind: Lexeme) -> Result<Token, Lexeme> {
 #[path = "schemas_test.rs"]
 mod tests;
 
-/// Shared `oxc_parser::ParseOptions` used across the syntax walk and lazy semantic/CFG passes so
-/// AST node structure and preorder positions stay 1-to-1 identical.
+/// Omit wrapper parentheses from the numbered grammar.
 pub(super) fn parse_options() -> ParseOptions {
     ParseOptions {
         preserve_parens: false,
