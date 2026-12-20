@@ -179,9 +179,11 @@ impl From<InodeNumber> for u64 {
 }
 
 /// Exact native POSIX permission mode bits.
+#[cfg(any(unix, test))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct PermissionBits(pub u32);
 
+#[cfg(any(unix, test))]
 impl From<u32> for PermissionBits {
     #[inline]
     fn from(value: u32) -> Self {
@@ -189,6 +191,7 @@ impl From<u32> for PermissionBits {
     }
 }
 
+#[cfg(any(unix, test))]
 impl From<PermissionBits> for u32 {
     #[inline]
     fn from(value: PermissionBits) -> Self {
@@ -200,6 +203,7 @@ impl From<PermissionBits> for u32 {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum DiskMode {
     /// All POSIX mode bits from the disk metadata.
+    #[cfg(any(unix, test))]
     Posix(PermissionBits),
     /// The host supplies no POSIX mode bits.
     #[cfg(not(unix))]

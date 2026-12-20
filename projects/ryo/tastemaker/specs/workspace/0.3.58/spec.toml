@@ -28,7 +28,7 @@ specs = [
   { spec = "idiomatic.arch/distribution@0.5.0", include = ["distribution"], params = { command = "ryo", product = "ryo", organization = "idiomatic_sh", languages = "linked", cli = "crates/edges/cli" }, description = "Validate the packages and launchers shipped with the product." },
   { spec = "idiomatic.arch/compile-fail-suite@0.1.1", include = ["crates/languages/interface"], params = { min-fail = 8, min-pass = 1 }, description = "Keep the language interface compile-time guarantees and a valid caller." },
   { spec = "idiomatic.arch/compile-fail-suite@0.1.1", include = ["crates/kernel/relations"], params = { min-fail = 1, min-pass = 0 }, description = "Require the rejected relation construction case." },
-  { spec = "idiomatic.arch/rust-product@0.2.3", include = ["."], params = { product = "ryo", version = "0.3.0", cli = "crates/edges/cli" }, description = "Shared Rust product root files (Cargo.toml, Cargo.lock, clippy, deny, mutants, nextest, release-plz, tastemaker.lock, README, asymptote)." },
+  { spec = "idiomatic.arch/rust-product@0.2.3", include = ["."], params = { product = "ryo", version = "0.3.1", cli = "crates/edges/cli" }, description = "Shared Rust product root files (Cargo.toml, Cargo.lock, clippy, deny, mutants, nextest, release-plz, tastemaker.lock, README, asymptote)." },
   { spec = "idiomatic.arch/idiomatic-rust@0.3.20", include = ["."], params = { domain-packages = ["crates/kernel/*/Cargo.toml", "crates/kernel/*/interface/Cargo.toml", "crates/engine/Cargo.toml", "crates/languages/interface/Cargo.toml"], vocabulary-constructors = ["point_literal", "count_literal", "outcome_literal"], vocabulary-targets = ["PointName", "CountName", "OutcomeName"], entry-root = "crates/edges/sdk/src/resources", concrete-collaborators = ["idiomatic_instrumentation::Off", "instrumentation::Off"], apart = "crates/languages/adapters", cli = "crates/edges/cli", libraries = ["blake3::*", "sysinfo::*", "rayon::*", "postcard::*"] }, description = "Workspace-wide idiomatic Rust architectural, boundary, and quality rules." },
   { spec = "idiomatic.arch/idiomatic-project@0.4.1", include = ["."], params = { allowed-test-targets = ["allocation", "allocations", "bdd", "check", "command_line", "command_tree", "compile_fail", "conformance", "contracts", "fit", "growth", "numbered", "points", "readme", "routes", "smoke"], replay-corpora = [{ corpus = "dagster" }, { corpus = "django" }, { corpus = "ruff" }, { corpus = "vscode" }], cli = "crates/edges/cli" }, description = "Workspace-wide project hygiene, file length, Cargo workspace, test-only feature, and test layout rules." },
 ]
@@ -135,7 +135,7 @@ members = [
 files.'tools/provider-fixtures/Cargo.toml' = '''
 [package]
 name = "idiomatic-sh-ryo-provider-fixtures"
-version = "0.3.0"
+version = "0.3.1"
 edition = "2024"
 '''
 files.'tools/provider-fixtures/src/lib.rs' = ''
@@ -1067,14 +1067,14 @@ given.files.'tools/provider-fixtures/Cargo.toml' = '''
 [package]
 name = "idiomatic-sh-ryo-provider-fixtures"
 edition = "2024"
-version = "0.3.0"
+version = "0.3.1"
 [dependencies]
 idiomatic-sh-ryo-table = { path = "../../crates/kernel/table/interface" }
 '''
 given.files.'crates/languages/adapters/rust/Cargo.toml' = '''
 [package]
 name = "idiomatic-sh-ryo-rust"
-version = "0.3.0"
+version = "0.3.1"
 [dev-dependencies]
 ryo_provider_fixtures = { package = "idiomatic-sh-ryo-provider-fixtures", path = "../../../../tools/provider-fixtures" }
 '''
@@ -1086,14 +1086,14 @@ scenario = "Neither a binary nor a build script can rely on the development fixt
 given.files.'crates/edges/cli/Cargo.toml' = '''
 [package]
 name = "idiomatic-sh-ryo-cli"
-version = "0.3.0"
+version = "0.3.1"
 [dependencies]
 helpers = { package = "idiomatic-sh-ryo-provider-fixtures", path = "../../../tools/provider-fixtures" }
 '''
 given.files.'crates/languages/adapters/rust/Cargo.toml' = '''
 [package]
 name = "idiomatic-sh-ryo-rust"
-version = "0.3.0"
+version = "0.3.1"
 [build-dependencies]
 helpers = { package = "idiomatic-sh-ryo-provider-fixtures", path = "../../../../tools/provider-fixtures" }
 '''

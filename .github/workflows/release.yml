@@ -27,6 +27,8 @@ on:
         default: false
 permissions:
   contents: read
+env:
+  NEXTEST_PROFILE: ci
 jobs:
   tag:
     if: github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success'
