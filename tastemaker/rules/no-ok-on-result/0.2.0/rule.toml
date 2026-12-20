@@ -43,7 +43,11 @@ let qualified-ok = select p.id as id from result-patterns as p join constructors
 let bare = select * from constructors where name = "Ok";
 let scopes-with-imports = select id from nodes where glob_any(kind, "{source-file,module,stmt-list}");
 let bindings = select occurrence as id, binding, path from imports;
-let import-owners = axis(from=bindings, relation="syntax-child", direction=nearest-ancestor, domain=scopes-with-imports);
+let via-result = select i.occurrence as id, i.binding as binding, i.path as target from imports as i join results as r on i.file = r.file where i.path = concat(r.binding,"::Ok") or i.path = concat(r.binding,"::Err");
+let expanded = replace(from=via-result, text="target", pattern="^[^:]+::", replacement="Result::", output="path");
+let variants = select id, binding, path from expanded;
+let all-bindings = union(left=bindings, right=variants);
+let import-owners = axis(from=all-bindings, relation="syntax-child", direction=nearest-ancestor, domain=scopes-with-imports);
 let modules = select id from nodes where kind = "source-file" or kind = "module";
 let blocks = select id from nodes where kind = "stmt-list";
 let module = axis(from=constructors, relation="syntax-child", direction=nearest-ancestor, domain=modules);
@@ -111,8 +115,12 @@ let original = select i.block as block, p.name as name from inputs as i join pat
 let returned = select v.id as id, v.block as block, p.name as name from outputs as v join path-values as p on v.expr = p.expr;
 let identical = select r.id as id, r.block as block, r.name as name from returned as r join original as o on r.block = o.block and r.name = o.name;
 let variables = select id, name, span from "defines" where kind = "variable";
-let locals = axis(from=variables, relation="syntax-child", direction=nearest-ancestor, domain=blocks);
-let handler-locals = axis(from=variables, relation="syntax-child", direction=nearest-ancestor, domain=handlers);
+let equals = select e.parent as id, t.span as span from "syntax-child" as e join "syntax-tree" as t on e.child = t.id where e.field = "op" and t.kind = "eq";
+let writes = select e.parent as id, p.name as name from path-values as p join "syntax-child" as e on p.expr = e.child where e.field = "lhs";
+let assignments = select w.id as id, w.name as name, e.span as span from writes as w join equals as e on w.id = e.id;
+let changes = union(left=variables, right=assignments);
+let locals = axis(from=changes, relation="syntax-child", direction=nearest-ancestor, domain=blocks);
+let handler-locals = axis(from=changes, relation="syntax-child", direction=nearest-ancestor, domain=handlers);
 let local-scopes = select l.related as scope, l.name as name, l.span as span, h.related as block from locals as l join handler-locals as h on l.id = h.id;
 let declarations = span-bounds(from=local-scopes, span="span", start-output="start", end-output="end");
 let locations = select i.id as id, i.name as name, i.block as block, t.span as span from identical as i join "syntax-tree" as t on i.id = t.id;
@@ -556,3 +564,43 @@ then.findings = [
   { path = "src/code.rs", line = 2 },
   { path = "src/code.rs", line = 7 },
 ]
+
+[[scenarios]]
+id = "aliased-constructors"
+scenario = "Constructor imports through a renamed Result distinguish silent fallback from explicit failure."
+given.files.'src/code.rs' = '''
+use std::result::Result as R;
+use R::{Ok as Success, Err as Failure};
+fn fallback(r: R<u8, ()>) -> Option<u8> {
+    let Success(v) = r else { return None };
+    Some(v)
+}
+fn propagate(r: R<u8, ()>) -> R<u8, ()> {
+    let Ok(v) = r else { return Failure(()) };
+    Success(v)
+}
+'''
+then.findings = [{ path = "src/code.rs", line = 4 }]
+
+[[scenarios]]
+id = "reassigned-result"
+scenario = "Returning a replacement value loses the original error. Assigning to another binding leaves it intact."
+given.files.'src/code.rs' = '''
+fn fallback(mut r: Result<u8, ()>) -> Result<u8, ()> {
+    let Ok(v) = r else {
+        r = Ok(0);
+        return r;
+    };
+    Ok(v)
+}
+fn propagate(r: Result<u8, ()>) -> Result<u8, ()> {
+    let other;
+    let Ok(v) = r else {
+        other = Ok::<u8, ()>(0);
+        assert!(other.is_ok());
+        return r;
+    };
+    Ok(v)
+}
+'''
+then.findings = [{ path = "src/code.rs", line = 2 }]

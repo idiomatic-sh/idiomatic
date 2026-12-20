@@ -8,3 +8,6 @@ updates and `Self::default()` because the reset site must account for retained c
 Inspect explicit mutable borrows under parentheses and `Pin`. Resolve qualified aliases through the
 imports used by implementation and alias types. Check the method body locally before applying the
 struct's field shape. Only tuple structs can use a constructor call as a complete replacement.
+
+Resolve method-local imports before accepting a tuple constructor. An unqualified impl can use
+the struct's own module path for a complete replacement.

@@ -14,3 +14,6 @@ explicit translation or matching the particular error that represents absence.
 Follow chains of type aliases. Check record patterns, nested failure handlers and `if let` with an
 else block. A new binding can shadow the original result. Recognize renamed error constructors
 and error propagation through `context`, `map` and `and_then`.
+
+Follow imports of both constructors through a Result alias. Check for reassignment in the failure
+block before treating a return of the original name as error propagation.

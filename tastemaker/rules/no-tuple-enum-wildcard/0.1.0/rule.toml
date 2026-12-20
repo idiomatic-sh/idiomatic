@@ -23,14 +23,22 @@ let nested = axis(from=roots, relation="syntax-child", direction=descendant, dom
 let children = select site, arm, related as id from nested;
 let all-pats = union(left=roots, right=children);
 let parts = select p.site as site, p.arm as arm, p.id as id, t.kind as kind from all-pats as p join nodes as t on p.id = t.id;
-let tests = select arm from parts where not glob_any(kind, "{wildcard-pat,rest-pat,ident-pat,tuple-pat,paren-pat,ref-pat}");
-let identifiers = select p.site as id, p.arm as arm, e.child as name from parts as p join "syntax-child" as e on p.id = e.parent where p.kind = "ident-pat" and e.field = "name";
+let wildcards = select id from parts where kind = "wildcard-pat";
+let containers-of-wildcards = axis(from=wildcards, relation="syntax-child", direction=nearest-ancestor, domain=non-parens);
+let open-choices = select d.id as id from disjunctions as d join containers-of-wildcards as w on d.id = w.related;
+let covered = axis(from=open-choices, relation="syntax-child", direction=descendant, domain=pattern-nodes);
+let redundant = select related as id from covered;
+let ignored = union(left=open-choices, right=redundant);
+let tests = select id from parts where not glob_any(kind, "{wildcard-pat,rest-pat,ident-pat,tuple-pat,paren-pat,ref-pat}");
+let identifiers = select p.site as id, p.id as pat, e.child as name from parts as p join "syntax-child" as e on p.id = e.parent where p.kind = "ident-pat" and e.field = "name";
 let tokens = select e.parent as name, t.text as target, t.file as file from "syntax-child" as e join "syntax-tree" as t on e.child = t.id where t.kind = "ident";
-let bare = select i.id as id, i.arm as arm, t.file as file, t.target as target from identifiers as i join tokens as t on i.name = t.name;
-let constants = select arm from bare where matches(target, "^(r#)?[A-Z]");
-let imported-names = select b.arm as arm from bare as b join "static-import" as u on b.file = u.file and b.target = u.binding;
+let bare = select i.id as id, i.pat as pat, t.file as file, t.target as target from identifiers as i join tokens as t on i.name = t.name;
+let constants = select pat as id from bare where matches(target, "^(r#)?[A-Z]");
+let imported-names = select b.pat as id from bare as b join "static-import" as u on b.file = u.file and b.target = u.binding;
 let named = union(left=constants, right=imported-names);
-let constrained = union(left=tests, right=named);
+let restrictions = union(left=tests, right=named);
+let required = antijoin(left=restrictions, right=ignored, left-on=["id"], right-on=["id"]);
+let constrained = select p.arm as arm from parts as p join required as r on p.id = r.id;
 let guards = select parent as arm from "syntax-child" where field = "guard";
 let open = antijoin(left=options, right=constrained, left-on=["id"], right-on=["arm"]);
 let fields = select a.id as tuple, a.arm as arm, e.child as id, e.ordinal as pos from alternatives as a join "syntax-child" as e on a.id = e.parent where e.field = "fields";
@@ -605,4 +613,28 @@ pub fn run(s: &State, b: bool) {
 then.findings = [
   { path = "src/lib.rs", line = 3 },
   { path = "src/lib.rs", line = 4 },
+]
+
+[[scenarios]]
+id = "field-alternatives"
+scenario = "A wildcard alternative opens its field. Other fields and guards can still restrict the arm."
+given.files.'src/lib.rs' = '''
+#[derive(Clone, Copy)] pub enum State { Idle, Busy }
+pub fn run(s: State, n: u8) {
+    use State::Busy;
+    match (s, n) { (State::Idle, _) => (), (_, 1 | _) => () }
+    match (s, n) { (State::Idle | _, _) => () }
+    match (s, n) { (Busy | _, _) => () }
+    match (s, n) { (State::Idle, 1 | _) => (), (State::Busy, _) => () }
+    match (s, n) {
+        (_, 1 | _) if n < 3 => (),
+        (_, 4 | 5) => (),
+        (State::Idle, _) | (State::Busy, _) => (),
+    }
+}
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 4 },
+  { path = "src/lib.rs", line = 5 },
+  { path = "src/lib.rs", line = 6 },
 ]
