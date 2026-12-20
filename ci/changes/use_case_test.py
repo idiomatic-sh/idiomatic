@@ -15,12 +15,12 @@ DEFAULT_GRAPHS: dict[str, WorkspaceCrates] = {
         members={
             "idiomatic-sh-ryo-table": "projects/ryo/crates/kernel/table/interface",
             "idiomatic-sh-ryo-engine": "projects/ryo/crates/engine",
-            "idiomatic-sh-ryo": "projects/ryo/crates/edges/cli",
+            "idiomatic-sh-ryo-sdk": "projects/ryo/crates/edges/sdk",
         },
         rdeps={
             "idiomatic-sh-ryo-table": frozenset({"idiomatic-sh-ryo-engine"}),
-            "idiomatic-sh-ryo-engine": frozenset({"idiomatic-sh-ryo"}),
-            "idiomatic-sh-ryo": frozenset(),
+            "idiomatic-sh-ryo-engine": frozenset({"idiomatic-sh-ryo-sdk"}),
+            "idiomatic-sh-ryo-sdk": frozenset(),
         },
     ),
     "tastemaker": WorkspaceCrates(
@@ -49,7 +49,7 @@ DEFAULT_CRATES: dict[str, tuple[tuple[str, str], ...]] = {
     "ryo": (
         ("table", "idiomatic-sh-ryo-table"),
         ("engine", "idiomatic-sh-ryo-engine"),
-        ("cli", "idiomatic-sh-ryo"),
+        ("sdk", "idiomatic-sh-ryo-sdk"),
     ),
     "tastemaker": (
         ("core", "idiomatic-sh-tastemaker-core"),
@@ -162,29 +162,29 @@ def test_a_change_to_root_only_documents_runs_no_products() -> None:
 def test_root_only_ci_paths_skip_product_jobs_and_preserve_crate_scope(path: str) -> None:
     assert not shared(path)
     assert pull_request(path) == Plan(products=(), crates=(), perf_products=(), skips=DECIDED)
-    cli = "projects/ryo/crates/edges/cli/src/main.rs"
-    assert pull_request(path, cli) == pull_request(cli)
+    sdk = "projects/ryo/crates/edges/sdk/src/lib.rs"
+    assert pull_request(path, sdk) == pull_request(sdk)
 
 
 def test_agent_instructions_are_root_documents_and_preserve_product_changes() -> None:
     instructions = ("AGENTS.md", "CLAUDE.md")
     assert pull_request(*instructions) == pull_request("README.md")
-    product = "projects/ryo/crates/edges/cli/src/main.rs"
+    product = "projects/ryo/crates/edges/sdk/src/lib.rs"
     assert pull_request(*instructions, product) == pull_request(product)
 
 
 def test_a_change_inside_ryo_closes_over_affected_crates_only() -> None:
-    cli_only = pull_request("projects/ryo/crates/edges/cli/src/main.rs", "projects/ryo/CHANGELOG.md")
-    assert cli_only.products == ("ryo",)
-    assert cli_only.crates == (CrateTarget("ryo", "cli"),)
-    assert cli_only.perf_products == ("ryo",)
-    assert cli_only.skips == ()
+    sdk_only = pull_request("projects/ryo/crates/edges/sdk/src/lib.rs", "projects/ryo/CHANGELOG.md")
+    assert sdk_only.products == ("ryo",)
+    assert sdk_only.crates == (CrateTarget("ryo", "sdk"),)
+    assert sdk_only.perf_products == ("ryo",)
+    assert sdk_only.skips == ()
 
     table_change = pull_request("projects/ryo/crates/kernel/table/interface/src/lib.rs")
     assert table_change.crates == (
         CrateTarget("ryo", "table"),
         CrateTarget("ryo", "engine"),
-        CrateTarget("ryo", "cli"),
+        CrateTarget("ryo", "sdk"),
     )
 
 
@@ -196,13 +196,13 @@ def test_a_product_readme_edit_fails_closed_to_run_readme_tests() -> None:
 
 def test_simultaneous_edit_to_product_and_reader_runs_all_reader_crates() -> None:
     plan = pull_request(
-        "projects/ryo/crates/edges/cli/src/main.rs",
+        "projects/ryo/crates/edges/sdk/src/lib.rs",
         "projects/tastemaker/cli/src/main.rs",
         built={"tastemaker": {"ryo"}},
     )
     assert plan.products == ("ryo", "tastemaker")
     assert plan.crates == (
-        CrateTarget("ryo", "cli"),
+        CrateTarget("ryo", "sdk"),
         CrateTarget("tastemaker", "core"),
         CrateTarget("tastemaker", "cli"),
     )
@@ -213,7 +213,7 @@ def test_a_workspace_config_edit_fails_closed_to_all_product_crates() -> None:
     assert plan.crates == (
         CrateTarget("ryo", "table"),
         CrateTarget("ryo", "engine"),
-        CrateTarget("ryo", "cli"),
+        CrateTarget("ryo", "sdk"),
     )
 
 
@@ -261,7 +261,7 @@ def test_contributor_skills_run_only_repository_checks_and_leave_other_paths_alo
 def test_the_readers_are_closed_over_local_builds_and_manifest_targets() -> None:
     built = {"tastemaker": {"ryo"}}
     named = {"asymptote": {"tastemaker"}}
-    assert pull_request("projects/ryo/crates/edges/cli/src/main.rs", built=built, named=named).products == ("ryo", "tastemaker", "asymptote")
+    assert pull_request("projects/ryo/crates/edges/sdk/src/lib.rs", built=built, named=named).products == ("ryo", "tastemaker", "asymptote")
     assert pull_request("projects/tastemaker/cli/src/main.rs", built=built, named=named).products == ("tastemaker", "asymptote")
     assert pull_request("projects/asymptote/cli/src/main.rs", built=built, named=named).products == ("asymptote",)
 
@@ -299,7 +299,7 @@ def test_a_shared_path_checks_every_product_and_crate(path: str) -> None:
     assert plan.crates == (
         CrateTarget("ryo", "table"),
         CrateTarget("ryo", "engine"),
-        CrateTarget("ryo", "cli"),
+        CrateTarget("ryo", "sdk"),
         CrateTarget("tastemaker", "core"),
         CrateTarget("tastemaker", "cli"),
         CrateTarget("asymptote", "core"),
@@ -321,7 +321,7 @@ def test_a_shared_path_checks_every_product_and_crate(path: str) -> None:
 )
 def test_a_path_no_list_names_is_refused_not_guessed(path: str, refusal: str) -> None:
     with pytest.raises(Refused) as refused:
-        pull_request("projects/ryo/crates/edges/cli/src/main.rs", path)
+        pull_request("projects/ryo/crates/edges/sdk/src/lib.rs", path)
     assert str(refused.value) == refusal
 
 
@@ -335,7 +335,7 @@ def test_a_hand_run_checks_only_the_named_product_and_pushes_are_refused() -> No
     assert handed.skips == ("check-perf",)
     handed_ryo = job().run(Request("workflow_dispatch", "ryo"))
     assert handed_ryo.products == ("ryo",)
-    assert handed_ryo.crates == (CrateTarget("ryo", "table"), CrateTarget("ryo", "engine"), CrateTarget("ryo", "cli"))
+    assert handed_ryo.crates == (CrateTarget("ryo", "table"), CrateTarget("ryo", "engine"), CrateTarget("ryo", "sdk"))
     assert handed_ryo.perf_products == ("ryo",)
     assert handed_ryo.skips == ()
     with pytest.raises(Refused) as refused:
@@ -350,7 +350,7 @@ def test_a_stacked_pull_request_forwards_its_base_ref_to_diff() -> None:
     diff = FakeDiff(("projects/ryo/crates/engine/src/lib.rs",))
     plan = UseCase(diff, FakeBuilds(), FakeManifest(), FakeGroups({})).run(Request("pull_request", "", "perf/wave-a-engine-cpu-rss"))
     assert plan.products == ("ryo",)
-    assert plan.crates == (CrateTarget("ryo", "engine"), CrateTarget("ryo", "cli"))
+    assert plan.crates == (CrateTarget("ryo", "engine"), CrateTarget("ryo", "sdk"))
     assert plan.perf_products == ("ryo",)
     assert plan.skips == ()
     assert diff.seen_bases == ["perf/wave-a-engine-cpu-rss"]
@@ -412,10 +412,10 @@ def test_shared_definitions_lint_every_product_and_run_all_tastemaker_checks(pat
 
 
 def test_shared_definitions_keep_full_tastemaker_checks_alongside_narrow_crate_changes():
-    plan = pull_request("tastemaker/rules.toml", "projects/tastemaker/cli/src/main.rs", "projects/ryo/crates/edges/cli/src/main.rs")
+    plan = pull_request("tastemaker/rules.toml", "projects/tastemaker/cli/src/main.rs", "projects/ryo/crates/edges/sdk/src/lib.rs")
     assert plan.products == ("ryo", "tastemaker")
     assert plan.lint_only == ("asymptote",)
-    assert plan.crates == (CrateTarget("ryo", "cli"), CrateTarget("tastemaker", "core"), CrateTarget("tastemaker", "cli"))
+    assert plan.crates == (CrateTarget("ryo", "sdk"), CrateTarget("tastemaker", "core"), CrateTarget("tastemaker", "cli"))
 
 
 def test_only_an_api_package_adds_the_macos_group():
@@ -427,13 +427,13 @@ def test_only_an_api_package_adds_the_macos_group():
         "product": "ryo", "msrv": "1.97", "packages": "",
     }]
     assert selection.release_test_rows(plan) == [
-        {"product": "ryo", "suite": suite} for suite in ("linux-check", "smoke", "memory", "python-release")
+        {"product": "ryo", "suite": suite} for suite in ("linux-check", "memory", "python-release")
     ]
 
 
 def test_memory_is_deduplicated_only_within_the_owning_product():
     selection = job("projects/tastemaker/crates/core/src/lib.rs", "projects/asymptote/cli/src/main.rs")
-    selection.groups = FakeGroups({"tastemaker": {"memory", "crate/core"}, "asymptote": {"memory", "crate/core"}})
+    selection.groups = FakeGroups({"tastemaker": {"memory", "crate/core", "smoke"}, "asymptote": {"memory", "crate/core", "smoke"}})
     plan = selection.run(Request("pull_request", ""))
     assert plan.crates == (
         CrateTarget("tastemaker", "core"),
@@ -450,7 +450,7 @@ def test_memory_is_deduplicated_only_within_the_owning_product():
 
 
 @pytest.mark.parametrize(("api", "macos"), [
-    ("idiomatic-sh-ryo", "cross-os,api"),
+    ("idiomatic-sh-ryo-sdk", "cross-os,api"),
     ("idiomatic-sh-ryo-engine", "cross-os,api"),
     ("idiomatic-sh-ryo-table", "cross-os"),
 ])
@@ -458,7 +458,7 @@ def test_macos_api_follows_the_reverse_dependency_closure(api, macos):
     selection = job("projects/ryo/crates/engine/src/lib.rs")
     selection.groups = FakeGroups({"ryo": set()}, api_packages={"ryo": api})
     row, = selection.workspace_rows(selection.run(Request("pull_request", "")))
-    assert row["packages"] == "idiomatic-sh-ryo-engine,idiomatic-sh-ryo"
+    assert row["packages"] == "idiomatic-sh-ryo-engine,idiomatic-sh-ryo-sdk"
     rows = selection.crate_rows(selection.run(Request("pull_request", "")))
     assert [item["package"] for item in rows] == row["packages"].split(",")
     assert [item["first"] for item in rows] == [True, False]
@@ -486,12 +486,12 @@ def test_workspace_inputs_and_empty_or_complete_selections_keep_workspace_checks
 
 def test_package_scope_is_per_product_and_readers_keep_workspace_checks():
     selection = job(
-        "projects/ryo/crates/edges/cli/src/main.rs",
+        "projects/ryo/crates/edges/sdk/src/lib.rs",
         "projects/asymptote/cli/src/main.rs",
         built={"tastemaker": {"ryo"}},
     )
     selection.groups = FakeGroups({product: set() for product in DEFAULT_CRATES})
     rows = selection.workspace_rows(selection.run(Request("pull_request", "")))
     assert {row["product"]: row["packages"] for row in rows} == {
-        "ryo": "idiomatic-sh-ryo", "tastemaker": "", "asymptote": "idiomatic-sh-asymptote",
+        "ryo": "idiomatic-sh-ryo-sdk", "tastemaker": "", "asymptote": "idiomatic-sh-asymptote",
     }

@@ -19,7 +19,7 @@ Where a version is declared:
 
 - a Rust tool more than one product runs, or that no product declares, once, in `ROOT_CRATES` below; our own tools are installed at
   the version the root's own file names (`tastemaker = "x.y.z"` in `tastemaker.toml`, `asymptote = "x.y.z"` in `asymptote.toml`), the
-  line the tool checks itself against on every run; `ryo` at the version written beside it below. Each is pinned apart from its
+  line the tool checks itself against on every run. Each is pinned apart from its
   product's workspace version, so a change that bumps a product still installs the release before it. Locally (without `--no-build`),
   a tool whose declared version is the version its own crate has in this tree and that crates.io does not hold yet is built from that
   crate (`cargo install --locked --path`). With `--no-build` (enabled in CI), compiling any tool from source is hard-banned.
@@ -137,7 +137,6 @@ class Profile:
 ROOT_CRATES = [
     Crate("idiomatic-sh-tastemaker", pinned("tastemaker"), bins=("tm",)),
     Crate("idiomatic-sh-asymptote", pinned("asymptote"), bins=("asymptote",)),
-    Crate("idiomatic-sh-ryo", "0.2.4", bins=("ryo",)),
     Crate("cargo-deny", "0.20.2"),
     Crate("cargo-nextest", "0.9.146"),
     Crate("cargo-hack", "0.6.45"),

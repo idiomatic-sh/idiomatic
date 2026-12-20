@@ -1,0 +1,26 @@
+description = "Prove caller-selected provider wiring at the SDK boundary."
+why = "The SDK accepts individual and grouped language connections. The external contract suite exercises both paths."
+closed = false
+rules = [
+  { rule = "registry-proof", include = ["tests/contracts/main.rs"], description = "Exercise both registration methods from an active contract test." },
+]
+
+[given]
+files.'tastemaker.toml' = '''
+workspace = { name = "fixture", dependencies = [{ package = "idiomatic.ryo.language", path = "../../.." }] }
+closed = false
+specs = [{ spec = "idiomatic.ryo.language/linked-providers", include = ["sdk"] }]
+'''
+
+[[scenarios]]
+id = "registered"
+scenario = "The SDK contract exercises both registration paths."
+given.files.'sdk/tests/contracts/main.rs' = '#[test] fn exercise() { let result = registry.with_provider(one).with_connections(more); assert!(result.is_ok()); }'
+then.only = ["registry-proof"]
+
+[[scenarios]]
+id = "missing-batch"
+scenario = "Testing a single provider leaves grouped connections unproved."
+given.files.'sdk/tests/contracts/main.rs' = '#[test] fn exercise() { let result = registry.with_provider(one); assert!(result.is_ok()); }'
+then.only = ["registry-proof"]
+then.findings = [{ rule = "registry-proof", path = "sdk/tests/contracts/main.rs" }]

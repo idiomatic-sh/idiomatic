@@ -292,7 +292,9 @@ class UseCase:
         """Run independent Linux suites in parallel, leaving crate-owned memory proofs on their shards."""
         rows = []
         for product in plan.products:
-            suites = ["linux-check", "smoke"]
+            suites = ["linux-check"]
+            if self.groups.tools(product, "smoke"):
+                suites.append("smoke")
             memory = set(self.groups.tools(product, "memory"))
             for item in plan.crates:
                 if not memory:

@@ -41,7 +41,7 @@ class Product:
     license: str
     repository: str
     publishable: bool
-    command: str
+    command: str | None
     targets: tuple[str, ...]
 
 
@@ -93,7 +93,8 @@ class UseCase:
                 raise Refused("publish one verified product per tag")
             product = products[0]
             expected = tag(product.name, product.version)
-            if request.ref != f"refs/tags/{expected}" or product.package != f"idiomatic-sh-{product.name}":
+            suffix = "-sdk" if product.command is None else ""
+            if request.ref != f"refs/tags/{expected}" or product.package != f"idiomatic-sh-{product.name}{suffix}":
                 raise Refused(f"publishing requires the manifest tag {expected}")
             try:
                 verified = self.verification.products("HEAD")
@@ -105,6 +106,8 @@ class UseCase:
         built: list[tuple[Registry, Product, Artifact]] = []
         for name, registry in self.registries.items():
             for product in products:
+                if product.command is None and name != "cargo":
+                    continue
                 directory = request.scratch / name / product.name
                 artifacts = [
                     artifact

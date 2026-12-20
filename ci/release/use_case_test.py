@@ -195,3 +195,18 @@ def test_malformed_gate_evidence_stops_before_any_registry_call():
     with pytest.raises(Refused, match="invalid verification evidence"):
         UseCase(Malformed(), FakeManifest(("alpha",)), registries(journal)).run(request(dry_run=False))
     assert journal.calls == []
+
+
+def test_library_only_builds_and_publishes_cargo() -> None:
+    class LibraryManifest(FakeManifest):
+        def read(self, product: str) -> Product:
+            return Product(product, f"idiomatic-sh-{product}-sdk", "0.1.0", "MIT", "", True, None, ())
+
+    journal = Journal()
+    job = UseCase(FakeVerification(), LibraryManifest(("alpha",)), registries(journal))
+    assert job.run(request(dry_run=False)) == 0
+    assert journal.calls == [
+        ("build", "cargo", "alpha", SHARED),
+        ("publish", "cargo", "alpha", SHARED, True),
+        ("publish", "cargo", "alpha", SHARED, False),
+    ]

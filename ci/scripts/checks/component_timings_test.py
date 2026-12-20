@@ -439,6 +439,7 @@ def test_gate_exit_for_stable_and_slower_verified_processes(
             "later": ({}, tmp_path, {"probe": {path: CAPTURE}}),
         }
 
+    monkeypatch.setattr(timings, "workspace_members", lambda _: {})
     monkeypatch.setattr(timings, "inventory", inventory)
     monkeypatch.setattr(timings, "reference_verifier", lambda _: stub_verifier)
 
@@ -496,6 +497,7 @@ def test_surviving_outer_clock_does_not_hide_a_removed_inner_point(
         path = FIXTURE if before else destination
         return {"pkg": ({}, tmp_path, {"probe": {path: case}})}
 
+    monkeypatch.setattr(timings, "workspace_members", lambda _: {})
     monkeypatch.setattr(timings, "inventory", inventory)
     monkeypatch.setattr(timings, "build_binary", lambda *_: "binary")
     monkeypatch.setattr(timings, "reference_verifier", lambda *_: object())
@@ -529,6 +531,7 @@ def test_a_priceable_sibling_cannot_mask_loss_of_an_existing_workload(
             cases["probe"][FIXTURE] = replace(CAPTURE, single_point="outer")
         return packages
 
+    monkeypatch.setattr(timings, "workspace_members", lambda _: {})
     monkeypatch.setattr(timings, "inventory", inventory)
     monkeypatch.setattr(timings, "build_binary", lambda *_: "binary")
     monkeypatch.setattr(
@@ -555,6 +558,7 @@ def test_first_capture_can_establish_a_baseline(tmp_path, monkeypatch):
             return {}
         return {"pkg": ({}, tmp_path, {"probe": {FIXTURE: CAPTURE}})}
 
+    monkeypatch.setattr(timings, "workspace_members", lambda _: {})
     monkeypatch.setattr(timings, "inventory", inventory)
     assert timings.run(tmp_path / "base", tmp_path / "head", tmp_path, None, None) == 0
 
@@ -629,6 +633,7 @@ def test_selecting_one_case_does_not_disable_output_coverage(tmp_path, monkeypat
     def missing(*_):
         raise ValueError("missing expected outputs")
 
+    monkeypatch.setattr(timings, "workspace_members", lambda _: {})
     monkeypatch.setattr(timings, "verify_output_coverage", missing)
     with pytest.raises(ValueError, match="missing expected outputs"):
         timings.run(tmp_path / "base", tmp_path / "head", tmp_path, "pkg", "probe")
@@ -787,14 +792,13 @@ def test_moved_component_compares_the_original_and_extracted_binaries(
         write_component(root, "original", "local/one", "local")
         write_component(root, "extracted", "existing/one", "existing")
 
-    def packages(root, selected):
-        return [
-            ({"name": path.name}, path)
+    def members(root):
+        return {
+            path.name: ({"name": path.name}, path)
             for path in sorted((root / "crates").iterdir())
-            if selected is None or selected == path.name
-        ]
+        }
 
-    monkeypatch.setattr(timings, "packages", packages)
+    monkeypatch.setattr(timings, "workspace_members", members)
     monkeypatch.setattr(timings, "reference_verifier", lambda _: stub_verifier)
     builds = Counter()
 
@@ -880,12 +884,14 @@ def test_unregistered_source_or_destination_cannot_skip_moved_work(
     for root, name in [(base, "original"), (head, "extracted")]:
         write_component(root / "projects/ryo", name, "one")
 
-    def packages(root, selected):
-        for path in (root / "crates").iterdir():
-            if path.name != missing:
-                yield {"name": path.name}, path
+    def members(root):
+        return {
+            path.name: ({"name": path.name}, path)
+            for path in (root / "crates").iterdir()
+            if path.name != missing
+        }
 
-    monkeypatch.setattr(timings, "packages", packages)
+    monkeypatch.setattr(timings, "workspace_members", members)
     with pytest.raises(ValueError, match=f"{missing}/probe: missing timing owner"):
         timings.run(base, head, tmp_path, "extracted", "probe")
 
@@ -1040,8 +1046,8 @@ def test_extended_answers_price_both_original_receipts(
     }
     monkeypatch.setattr(
         timings,
-        "packages",
-        lambda root, _: [({"name": "library"}, root / "crates/library")],
+        "workspace_members",
+        lambda root: {"library": ({"name": "library"}, root / "crates/library")},
     )
     monkeypatch.setattr(timings, "reference_verifier", lambda _: stub_verifier)
     monkeypatch.setattr(
@@ -1230,3 +1236,55 @@ def test_main_skips_only_unfiltered_invocations_when_no_timing_inputs_changed(
     monkeypatch.setattr(timings, "run", lambda *args: 42)
     assert timings.main() == 42
     assert called == ["abc123"]
+
+
+@pytest.mark.parametrize("retained", ["directory", "relocated", "unregistered", None])
+def test_only_a_completely_removed_workspace_member_retires(
+    tmp_path, monkeypatch, retained
+):
+    base, head = tmp_path / "base", tmp_path / "head"
+    write_component(base, "archive", "first", "compress")
+    write_component(base, "archive", "second", "decode")
+    original = "crates/storage/codec"
+    (base / "crates/storage").mkdir()
+    (base / "crates/archive").rename(base / original)
+    for root in (base, head):
+        write_component(root, "index", "lookup")
+    if retained == "directory":
+        (head / original).mkdir(parents=True)
+
+    def metadata(command, cwd, **_):
+        assert command[:2] == ["cargo", "metadata"]
+        paths = {"index": "crates/index"}
+        if cwd == base:
+            paths["archive"] = original
+        elif retained == "relocated":
+            paths["archive"] = "tools/new-location"
+        members = list(paths)
+        if retained == "unregistered" and cwd == base:
+            members.remove("archive")
+        return json.dumps({
+            "workspace_members": members,
+            "packages": [
+                {"id": name, "name": name, "manifest_path": str(cwd / path / "Cargo.toml")}
+                for name, path in paths.items()
+            ],
+        })
+
+    monkeypatch.setattr(timings.subprocess, "check_output", metadata)
+    roots = (base, head)
+    members = tuple(timings.workspace_members(root) for root in roots)
+    retired = timings.retired_members(*roots, *members)
+    if retained:
+        assert not retired
+        with pytest.raises(ValueError, match="archive/compress.*removed expected outputs"):
+            timings.verify_output_coverage(*roots, retired)
+        return
+
+    assert retired == {"archive"}
+    moves = timings.verify_output_coverage(*roots, retired)
+    old, new = timings.paired_inventory(roots, members, None, None, moves, retired)
+    assert old.keys() == new.keys() == {("index", "index")}
+    (head / "crates/index/tests/fixtures/lookup/case.toml").unlink()
+    with pytest.raises(ValueError, match="index/probe.*removed expected outputs"):
+        timings.verify_output_coverage(*roots, retired)

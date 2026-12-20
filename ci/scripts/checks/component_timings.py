@@ -193,18 +193,19 @@ def default_inventory_loader(target_dir: Path | None = None):
     return rust_inventory(REPO_ROOT, target_dir)
 
 
-def packages(root, selected):
+def workspace_members(root):
     metadata = subprocess.check_output(
         ["cargo", "metadata", "--locked", "--no-deps", "--format-version", "1"],
         cwd=root,
         text=True,
     )
-    for package in json.loads(metadata)["packages"]:
-        directory = Path(package["manifest_path"]).parent
-        if directory.is_relative_to(root / "crates") and (
-            selected is None or selected == package["name"]
-        ):
-            yield package, directory
+    data = json.loads(metadata)
+    members = set(data["workspace_members"])
+    return {
+        package["name"]: (package, Path(package["manifest_path"]).parent)
+        for package in data["packages"]
+        if package["id"] in members
+    }
 
 
 def captures(directory, selected=None):
@@ -515,12 +516,16 @@ def compare(label, sample, names, report_failure=print):
     return False
 
 
-def inventory(root, package_name, operation):
+def inventory(root, members, package_name, operation):
     found = {}
-    for package, directory in packages(root, package_name):
+    for name, (package, directory) in members.items():
+        if not directory.is_relative_to(root / "crates"):
+            continue
+        if package_name is not None and package_name != name:
+            continue
         cases = captures(directory, operation)
         if cases:
-            found[package["name"]] = (package, directory, cases)
+            found[name] = (package, directory, cases)
     return found
 
 
@@ -677,12 +682,25 @@ def ownership_moves(before, after):
     return moves
 
 
-def verify_output_coverage(reference, candidate):
+def retired_members(reference, candidate, before, after):
+    """A removed member must be absent by name and by its original workspace path."""
+    return {
+        name
+        for name, (_, directory) in before.items()
+        if name not in after
+        and directory.is_relative_to(reference)
+        and not (candidate / directory.relative_to(reference)).exists()
+    }
+
+
+def verify_output_coverage(reference, candidate, retired=frozenset()):
     """Detect removed checks on existing workloads, independent of fixture paths."""
     previous, before = output_contracts(reference)
     current, after = output_contracts(candidate)
     moves = ownership_moves(before, after)
     for (package, operation, inputs), required in previous.items():
+        if operation not in after and package in retired:
+            continue
         target = moves[operation][1] if operation in moves else package
         if missing := required - current[target, operation, inputs]:
             raise ValueError(
@@ -691,7 +709,7 @@ def verify_output_coverage(reference, candidate):
     return moves
 
 
-def paired_inventory(roots, package_name, selected, moves):
+def paired_inventory(roots, members, package_name, selected, moves, retired):
     """Group operations by their two actual binaries, including either end of a move."""
     moves = {
         operation: pair
@@ -702,9 +720,12 @@ def paired_inventory(roots, package_name, selected, moves):
 
     def grouped(root, arm):
         groups = {}
-        found = inventory(root, None if moves else package_name, selected)
+        found = inventory(root, members[arm], None if moves else package_name, selected)
         for name, (package, directory, cases) in found.items():
             for operation, fixtures in cases.items():
+                if arm == 0 and operation not in moves and name in retired:
+                    print(f"RETIRED member {name}/{operation}")
+                    continue
                 pair = moves.get(operation, (name, name))
                 if moves and package_name is not None and package_name not in pair:
                     continue
@@ -722,8 +743,10 @@ def paired_inventory(roots, package_name, selected, moves):
 
 def run(reference, candidate, target, package_name, selected):
     roots = (reference / "projects/ryo", candidate / "projects/ryo")
-    moves = verify_output_coverage(*roots)
-    old, new = paired_inventory(roots, package_name, selected, moves)
+    members = tuple(workspace_members(root) for root in roots)
+    retired = retired_members(*roots, *members)
+    moves = verify_output_coverage(*roots, retired)
+    old, new = paired_inventory(roots, members, package_name, selected, moves, retired)
     if not new:
         raise ValueError("no candidate component captures registered for the selection")
     if not old:

@@ -1,0 +1,96 @@
+description = "A product's README, starting with: the product, what it is for in one line, how to install it for each language, in a table, and how to use it."
+why = "Gives every product the same README: its purpose, how to install it for each language, in a table, and how to use it."
+content = '''
+# {{ product | capitalize }}
+
+What {{ product }} is for, in one line.
+
+## Install
+
+| Language | Command |
+| --- | --- |
+| rust | `{% if delivery == "library" %}cargo add idiomatic-sh-{{ product }}-sdk{% else %}cargo install --locked {{ product }}{% endif %}` |
+
+## Usage
+'''
+
+[params]
+delivery = { type = { one-of = ["command", "library"] }, description = "Whether the product ships a command or only libraries." }
+product = { type = "identifier", description = "The product name." }
+
+[given]
+file = 'demo/README.md'
+params = { delivery = "command", product = 'demo' }
+
+[[scenarios]]
+id = 'product-one-line-purpose-install-console-example'
+scenario = 'The product, a one-line purpose, its install and a console example pass.'
+given.files.'demo/README.md' = '''
+# Demo
+
+Greets whoever runs it.
+
+## Install
+
+| Language | Command |
+| --- | --- |
+| rust | `cargo install --locked demo` |
+
+## Usage
+
+```console
+$ demo greeting show
+Hello!
+```
+'''
+
+[[scenarios]]
+id = "library"
+scenario = "A library documents adding the SDK as a dependency."
+given.params = { delivery = "library", product = "demo" }
+given.files.'demo/README.md' = '''
+# Demo
+
+What demo is for, in one line.
+
+## Install
+
+| Language | Command |
+| --- | --- |
+| rust | `cargo add idiomatic-sh-demo-sdk` |
+
+## Usage
+'''
+
+[[scenarios]]
+id = 'file-missing'
+scenario = 'The file is missing.'
+then.findings = [
+  { rule = 'product-readme#count', path = 'tastemaker.toml' },
+]
+
+[[scenarios]]
+id = 'extra-section'
+scenario = 'More sections after the template pass.'
+given.files.'demo/README.md' = '''
+# Demo
+
+Greets whoever runs it.
+
+## Install
+
+| Language | Command |
+| --- | --- |
+| rust | `cargo install --locked demo` |
+
+## Usage
+
+```console
+$ demo greeting show
+Hello!
+```
+
+## Contributing
+
+Send a patch.
+'''

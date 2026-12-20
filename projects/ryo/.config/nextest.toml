@@ -2,8 +2,7 @@
 # Run them with `cargo test --all-features --benches --test '*bdd'`.
 [profile.default]
 default-filter = "not kind(bench) and not binary(/bdd$|^distribution$/)"
-# A test that runs on with no end fails instead of stalling the run: reported slow every two minutes, ended after thirty (the
-# longest test, the cli blocks suite, has taken thirteen).
+# A test that runs on with no end fails instead of stalling the run: reported slow every two minutes, ended after thirty.
 slow-timeout = { period = "120s", terminate-after = 15 }
 
 # The CI profile (check.yml sets NEXTEST_PROFILE=ci): every test runs, so one red does not hide the rest of a machine's reds.

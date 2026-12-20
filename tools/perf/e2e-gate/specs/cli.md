@@ -307,43 +307,4 @@ The single-file example compiled with warnings denied and passed the caller asse
 
 ## Ryo provider registration
 
-The generic command spec owns the command, its unit cases and its composition test. If the domain needs a connection, its connection test is mandatory too. The [Ryo CLI spec](../../../../projects/ryo/tastemaker/specs/cli-crate) adds a build script, the registry module and a test of the linked providers. Only the build script writes `src/languages.rs`. Cargo packages reuse the generated file.
-
-The current registry discovers each adapter from its Cargo manifest. It binds the selected file classifier and observation context to each project reader. A provider that declares `src/settings.rs` also receives its typed default settings in the last factory argument. The registry generator has no list of language names.
-
-```rust
-use ryo_language::ProjectInputsServicePort as _;
-
-let registered = LanguageRegistry::new(
-    kit,
-    |kit| ryo_language::factory::new(kit).files(),
-    |kit| ryo_language::factory::new(kit).context(),
-).connect()?;
-```
-
-The substitution test runs both the native classifier and a classifier that recognizes a single custom manifest through every discovered provider. It checks the custom path and a second path that must remain source.
-
-### Target worker selection
-
-The edge supplies named inputs. The generated code takes care of the generic parameters and calls each discovered provider once. Adding another directory requires an entry in Cargo dependencies and a value for its field at the call site. There is no separate provider list in TM.
-
-```rust
-let providers = languages::Providers {
-    ryo_falcon: (falcon(), Dict),
-    ryo_wren: (ChooseSyntax(wren()), Dict),
-};
-let connections = languages::register(kit.clone(), &mut registrar, providers)?;
-```
-
-The example substitutes one syntax service. When a provider declares settings, supply the typed value as the third element of its tuple. The generated call forwards that value after the registrar. The fixed grammar in this example takes four arguments.
-
-```rust
-ryo_wren::factory::new(
-    kit.clone(),
-    providers.ryo_wren.0,
-    providers.ryo_wren.1,
-    registrar,
-)?
-```
-
-The local two-provider proof compiled the generated registry with warnings denied. Both configurations returned `[[10, 12, 10], [19, 21, 19]]`. Recorder counts distinguished the substitution. Rust rejected the wrong dictionary instrument type and a private import. The build rejected a third provider missing from Cargo dependencies, linked it after the declaration and refused to overwrite an authored file. This used stand-in providers. A second generated registry combined a fixed grammar and a configured grammar. Swapping the settings file between providers moved the fifth argument with it. With warnings denied, the configured factory received the selected value and Rust rejected a bare integer in its place. The production CLI selects typed defaults until its worker migration.
+Applications that use Ryo select the language crates they need. Register one connection with `LanguageRegistrations::with_provider` or a group with `with_connections`. The [SDK contract suite](../../../../projects/ryo/crates/edges/sdk/tests/contracts/main.rs) checks registration order, duplicate names and lint results. The [linked providers spec](../../../../projects/ryo/crates/languages/interface/tastemaker/specs/linked-providers) requires an active test covering both paths.

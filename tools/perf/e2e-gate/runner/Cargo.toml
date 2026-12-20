@@ -22,7 +22,7 @@ ryo_typescript = { package = "idiomatic-sh-ryo-typescript", path = "../../../../
 ryo_ryoql = { package = "idiomatic-sh-ryo-ryoql", path = "../../../../projects/ryo/crates/kernel/ryoql" }
 ryo_query = { package = "idiomatic-sh-ryo-query", path = "../../../../projects/ryo/crates/workflows/query" }
 instrumentation = { package = "idiomatic-instrumentation", path = "../../instrumentation/interface" }
-tikv-jemallocator = { version = "0.6", default-features = false, features = ["background_threads_runtime_support"], optional = true }
+tikv-jemallocator = { version = "=0.6.1", default-features = false, features = ["background_threads_runtime_support"], optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 toml = "1"

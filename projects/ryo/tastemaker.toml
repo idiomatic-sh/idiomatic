@@ -8,7 +8,7 @@ members = [
   "crates/kernel/*/adapters/*",
   "crates/engine",
   "crates/workflows/*",
-  "crates/edges/*",
+  "crates/edges/sdk",
   "crates/languages/interface",
   "crates/languages/adapters/*",
   "crates/languages/adapters/*/src",
@@ -60,13 +60,8 @@ spec = "idiomatic.ryo.language/language-crate"
 include = ["crates/languages/adapters/{lang}"]
 
 [[specs]]
-spec = "idiomatic.arch/cli-crate"
-params = { product = "ryo", library = "ryo_cli", probe = "`query run` of a comment query over one `smoke.rs`", languages = "linked", writes = [], markdown = "offered" }
-include = ["crates/edges/cli"]
-
-[[specs]]
 spec = "idiomatic.ryo.language/linked-providers"
-include = ["crates/edges/cli"]
+include = ["crates/edges/sdk"]
 
 [[specs]]
 spec = "idiomatic.arch/sdk-crate"
