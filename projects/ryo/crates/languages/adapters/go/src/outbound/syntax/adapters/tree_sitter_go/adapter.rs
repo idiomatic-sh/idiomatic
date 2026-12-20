@@ -15,8 +15,11 @@ use super::types::{Base, Container, Said, SourcePiece, TokenRun, TreeSitterBuffe
 use super::writer;
 use crate::domain::buffers::interface::BuffersServicePort;
 use crate::domain::extras::types::Extra;
+use crate::domain::file_view::types::{NodeLexemes, WalkedTree};
 use crate::domain::grammar::interface::GrammarAssemblyServicePort;
 use crate::domain::grammar::types::{ByteIndex, GoText};
+use crate::domain::roles::interface::RolesServicePort;
+use ryo_language::connection::types::FieldRequest;
 
 use crate::domain::nodes::types::Node;
 use crate::domain::pieces::interface::PieceOrderingServicePort;
@@ -39,13 +42,15 @@ use ryo_language::{
     ByteSpan, ChildOrdinal, Count, FieldCode, Position, TokenDemand, TokenProjection, TokenText,
 };
 /// The `tree_sitter_go` syntax adapter.
-pub(super) struct SyntaxTreeSitterGoAdapter<I, T, G, S, A, Q> {
+pub(super) struct SyntaxTreeSitterGoAdapter<I, T, G, S, A, K, Q> {
     /// Creates reusable parser state before reading a file.
     scratch: Q,
     /// The instrument kit supplied by the language composition root.
     instruments: I,
     /// Reads the valid UTF-8 prefix of the file.
     source: T,
+    /// Resolves fields while native lexical boundaries are live.
+    roles: K,
     /// Links the parser records in source order.
     grammar: G,
     /// Concrete-to-Go syntax discovery.
@@ -54,7 +59,7 @@ pub(super) struct SyntaxTreeSitterGoAdapter<I, T, G, S, A, Q> {
     order: A,
 }
 
-impl<I, T, G, S, A, Q> SyntaxTreeSitterGoAdapter<I, T, G, S, A, Q> {
+impl<I, T, G, S, A, K, Q> SyntaxTreeSitterGoAdapter<I, T, G, S, A, K, Q> {
     /// Bind the parser inputs selected by the provider.
     pub(super) const fn new(
         instruments: I,
@@ -62,12 +67,14 @@ impl<I, T, G, S, A, Q> SyntaxTreeSitterGoAdapter<I, T, G, S, A, Q> {
         grammar: G,
         shapes: S,
         order: A,
+        roles: K,
         scratch: Q,
     ) -> Self {
         Self {
             scratch,
             instruments,
             source,
+            roles,
             grammar,
             shapes,
             order,
@@ -124,18 +131,21 @@ fn reset(buffers: &mut TreeSitterBuffers) {
         Count::from(RETAINED_PIECE_CAP),
     );
     clear_and_shrink_vec(&mut buffers.pending, Count::from(SOFT_CAP_PENDING));
+    clear_and_shrink_vec(&mut buffers.ranges, Count::from(SOFT_CAP_STACK));
     clear_and_shrink_vec(&mut buffers.runs, Count::from(SOFT_CAP_STACK));
     clear_and_shrink_vec(&mut buffers.counts, Count::from(SOFT_CAP_STACK));
     clear_and_shrink_vec(&mut buffers.open_write, Count::from(SOFT_CAP_STACK));
 }
 
-impl<I, T, G, S, A, Q> SyntaxReadServicePort<I> for SyntaxTreeSitterGoAdapter<I, T, G, S, A, Q>
+impl<I, T, G, S, A, K, Q> SyntaxReadServicePort<I>
+    for SyntaxTreeSitterGoAdapter<I, T, G, S, A, K, Q>
 where
     I: Instruments,
     Q: BuffersServicePort,
     T: Trees + Send + Sync + 'static,
     G: GrammarAssemblyServicePort + Send + Sync + 'static,
     S: TreeShapesServicePort + Send + Sync + 'static,
+    K: RolesServicePort + Send + Sync + 'static,
     A: PieceOrderingServicePort + Send + Sync + 'static,
 {
     type Scratch = Q::Storage<TreeSitterBuffers>;
@@ -144,29 +154,29 @@ where
         Q::Storage::from((self.scratch.clone(), TreeSitterBuffers::default(), clear))
     }
 
-    type Reader<'a, Tree: TreeRead> = SyntaxTreeSitterGoReader<'a, Tree, I, T, G, S, A, Q>;
+    type Reader<'a, Tree: TreeRead> = SyntaxTreeSitterGoReader<'a, Tree, I, T, G, S, A, K, Q>;
 }
 
 /// The writer and parser scratch are borrowed only for this visit.
-pub(super) struct SyntaxTreeSitterGoReader<'a, Tree, I, T, G, S, A, Q: BuffersServicePort> {
+pub(super) struct SyntaxTreeSitterGoReader<'a, Tree, I, T, G, S, A, K, Q: BuffersServicePort> {
     /// Parser and collaborators selected by the provider.
-    worker: &'a SyntaxTreeSitterGoAdapter<I, T, G, S, A, Q>,
+    worker: &'a SyntaxTreeSitterGoAdapter<I, T, G, S, A, K, Q>,
     /// Engine output for this file.
     writer: &'a mut Tree,
     /// Reusable parser and traversal buffers.
     scratch: &'a mut Q::Storage<TreeSitterBuffers>,
 }
 
-impl<'a, Tree, I, T, G, S, A, Q: BuffersServicePort>
+impl<'a, Tree, I, T, G, S, A, K, Q: BuffersServicePort>
     From<(
-        &'a SyntaxTreeSitterGoAdapter<I, T, G, S, A, Q>,
+        &'a SyntaxTreeSitterGoAdapter<I, T, G, S, A, K, Q>,
         &'a mut Tree,
         &'a mut Q::Storage<TreeSitterBuffers>,
-    )> for SyntaxTreeSitterGoReader<'a, Tree, I, T, G, S, A, Q>
+    )> for SyntaxTreeSitterGoReader<'a, Tree, I, T, G, S, A, K, Q>
 {
     fn from(
         (worker, writer, scratch): (
-            &'a SyntaxTreeSitterGoAdapter<I, T, G, S, A, Q>,
+            &'a SyntaxTreeSitterGoAdapter<I, T, G, S, A, K, Q>,
             &'a mut Tree,
             &'a mut Q::Storage<TreeSitterBuffers>,
         ),
@@ -179,8 +189,8 @@ impl<'a, Tree, I, T, G, S, A, Q: BuffersServicePort>
     }
 }
 
-impl<Tree: TreeRead, I, T, G, S, A, Q: BuffersServicePort>
-    SyntaxTreeSitterGoReader<'_, Tree, I, T, G, S, A, Q>
+impl<Tree: TreeRead, I, T, G, S, A, K, Q: BuffersServicePort>
+    SyntaxTreeSitterGoReader<'_, Tree, I, T, G, S, A, K, Q>
 {
     /// Group consecutive lexical children without copying the scanner's tokens.
     fn interval(&mut self, cursor: &mut WriteCursor<'_>, end: Offset, first: Count, after: Count) {
@@ -224,6 +234,11 @@ impl<Tree: TreeRead, I, T, G, S, A, Q: BuffersServicePort>
             if let Some(&frame) = self.scratch.as_mut().open_write.last() {
                 self.interval(cursor, frame.end, next, next);
                 self.writer.leave_node(cursor.end);
+                if let Ok(index) = usize::try_from(u32::from(frame.id))
+                    && let Some(range) = self.scratch.as_mut().ranges.get_mut(index)
+                {
+                    range.end = usize::from(next);
+                }
                 let _: Option<Container> = self.scratch.as_mut().open_write.pop();
             }
         }
@@ -242,14 +257,16 @@ impl<Tree: TreeRead, I, T, G, S, A, Q: BuffersServicePort>
             FieldCode::from(0_u16),
             Offset::from(0_u32),
         );
-        let buffers = self.scratch.as_mut();
-        buffers.open_write.clear();
-        buffers.runs.clear();
-        buffers.open_write.push(Container {
-            id: Position::from(0_u32),
-            end: length,
-            children: ChildOrdinal::from(0),
-        });
+        {
+            let buffers = self.scratch.as_mut();
+            buffers.open_write.clear();
+            buffers.runs.clear();
+            buffers.open_write.push(Container {
+                id: Position::from(0_u32),
+                end: length,
+                children: ChildOrdinal::from(0),
+            });
+        }
         let (mut next_node, mut next_lexeme) = (0_usize, 0_usize);
         loop {
             let pieces = &self.scratch.as_mut().pieces;
@@ -271,7 +288,11 @@ impl<Tree: TreeRead, I, T, G, S, A, Q: BuffersServicePort>
             self.interval(cursor, start, next, next);
             self.close_nodes(cursor, start, next);
             if let Some(each) = node {
-                let stack = &mut self.scratch.as_mut().open_write;
+                let buffers = self.scratch.as_mut();
+                if !buffers.ranges.is_empty() {
+                    buffers.ranges.push(next_lexeme..next_lexeme);
+                }
+                let stack = &mut buffers.open_write;
                 if let Some(parent) = stack.last_mut() {
                     parent.children =
                         ChildOrdinal::from(u32::from(parent.children).saturating_add(1));
@@ -404,14 +425,15 @@ impl<Tree: TreeRead, I, T, G, S, A, Q: BuffersServicePort>
     }
 }
 
-impl<Tree: TreeRead, I, T, G, S, A, Q> BoundSyntaxServicePort
-    for SyntaxTreeSitterGoReader<'_, Tree, I, T, G, S, A, Q>
+impl<Tree: TreeRead, I, T, G, S, A, K, Q> BoundSyntaxServicePort
+    for SyntaxTreeSitterGoReader<'_, Tree, I, T, G, S, A, K, Q>
 where
     I: Instruments,
     Q: BuffersServicePort,
     T: Trees,
     G: GrammarAssemblyServicePort,
     S: TreeShapesServicePort,
+    K: RolesServicePort,
     A: PieceOrderingServicePort,
 {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
@@ -465,9 +487,34 @@ where
             readable: Count::from(readable.len()),
             bytes: text,
         };
+        let native_fields =
+            demand == TokenDemand::NodesOnly && request.fields == FieldRequest::Wanted;
+        {
+            let buffers = self.scratch.as_mut();
+            buffers.ranges.clear();
+            if native_fields {
+                buffers.ranges.push(0..buffers.pieces.lexemes.len());
+            }
+        }
         self.write_tree(&mut cursor, base);
         if demand == TokenDemand::WithTokens {
             self.project(cursor, base);
+        }
+        if request.fields == FieldRequest::Wanted {
+            let buffers = self.scratch.as_mut();
+            let mut fields = self.writer.take_fields();
+            let tree = WalkedTree {
+                table: self.writer.as_ref(),
+                source: text,
+                file: request.file,
+                lexical: native_fields.then_some(NodeLexemes {
+                    tokens: &buffers.pieces.lexemes,
+                    ranges: &buffers.ranges,
+                }),
+            };
+            let _classified = self.worker.roles.classify(&tree, &mut fields.0);
+            self.writer.publish_fields(fields);
+            clear_and_shrink_vec(&mut buffers.ranges, Count::from(SOFT_CAP_STACK));
         }
         {
             let scratch = self.scratch.as_mut();

@@ -232,8 +232,35 @@ fn project_tree_relation(relation: TreeRelation, view: &TreeView<'_>) -> Vec<Vec
             ]);
         }
     }
+    check_physical_order(relation, view, &rows);
     rows.sort();
     rows
+}
+
+/// Check each fixture's unique logical row ids before the content comparison sorts them.
+fn check_physical_order(relation: TreeRelation, view: &TreeView<'_>, rows: &[Vec<Cell>]) {
+    // DFS ids in physical row order at 815b9c384. The child relation omits the root.
+    let expected: &[u32] = match relation {
+        TreeRelation::SyntaxTree
+            if view.source == include_bytes!("../fixtures/relations/syntax_tree/input.md") =>
+        {
+            &[0, 1, 2, 4, 9, 3, 5, 6, 7, 8, 10, 11, 12, 13]
+        }
+        TreeRelation::SyntaxChild
+            if view.source == include_bytes!("../fixtures/relations/syntax_child/input.md") =>
+        {
+            &[1, 2, 7, 8, 12, 3, 4, 5, 6, 9, 10, 11, 13, 14, 15]
+        }
+        TreeRelation::SyntaxTree
+        | TreeRelation::SyntaxChild
+        | TreeRelation::SemanticSyntax
+        | TreeRelation::SemanticChild => return,
+    };
+    let column = usize::from(matches!(relation, TreeRelation::SyntaxChild));
+    assert_eq!(rows.len(), expected.len(), "{}", view.shown);
+    for (row, &id) in rows.iter().zip(expected) {
+        assert_eq!(row.get(column), Some(&Cell::Node(id)), "{}", view.shown);
+    }
 }
 
 /// Walks one fixture file and returns its decoded rows for `relation` using DFS pre-order node ids,

@@ -210,7 +210,8 @@ where
     abandoned.diagnose(Offset::from(0_u32), Offset::from(1_u32), "abandoned".into());
     let sample = b"package p\n".as_slice();
     let bad = b"package q\n\xffz".as_slice();
-    for bytes in [sample, bad, b"", sample] {
+    let edge = b"\xef\xbb\xbfpackage p\nfunc f() { x := 1; @ }\n\xffz".as_slice();
+    for bytes in [sample, bad, edge, b"", sample] {
         let source = ValidatedSource::from(ByteSlice::from(bytes));
         let request = WalkRequest {
             path: SourcePath::from("fixture.go"),
@@ -259,7 +260,7 @@ where
                         && usize::try_from(u32::from(*to)) == Ok(bytes.len())
                 })
             });
-            assert_eq!(malformed_tail, bytes == bad);
+            assert_eq!(malformed_tail, bytes == bad || bytes == edge);
             if demand == TokenDemand::NodesOnly {
                 assert_eq!(view.token_state(), TokenState::Deferred);
                 assert_eq!(elements, nodes);

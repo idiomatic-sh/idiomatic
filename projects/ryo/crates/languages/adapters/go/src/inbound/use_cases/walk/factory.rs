@@ -116,7 +116,7 @@ where
         BindBuffers,
         ReadersFactory,
     )>,
-    ParserFactory: FnOnce(I, Q, Source, Grammar, Shapes, Pieces) -> S,
+    ParserFactory: FnOnce(I, Q, Source, Grammar, Shapes, Pieces, K) -> S,
     LanguageFactory: FnOnce(I) -> L,
     SyntaxFactory: FnOnce(I, Cells, Lookup, K, fn(&K) -> FieldNames) -> Y,
     FillsFactory: FnOnce(I, Items) -> R,
@@ -239,7 +239,7 @@ where
         statements,
     );
     WalkProviderService::new(WalkPorts {
-        fields,
+        fields: fields.clone(),
         language: language(kit()),
         modfile: modfile(kit()),
         vocabulary,
@@ -252,6 +252,7 @@ where
             grammar,
             shapes,
             pieces,
+            fields,
         ),
         fills: fills(kit(), items),
         notes: WalkNotes {

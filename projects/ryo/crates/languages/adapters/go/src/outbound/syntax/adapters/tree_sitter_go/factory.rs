@@ -4,6 +4,7 @@ use super::adapter::SyntaxTreeSitterGoAdapter;
 use crate::domain::buffers::interface::BuffersServicePort;
 use crate::domain::grammar::interface::GrammarAssemblyServicePort;
 use crate::domain::pieces::interface::PieceOrderingServicePort;
+use crate::domain::roles::interface::RolesServicePort;
 use crate::domain::tree_shapes::interface::TreeShapesServicePort;
 use ryo_language::Instruments;
 use ryo_language::author::concepts::source_trees::interface::SourceTreesServicePort as Trees;
@@ -18,10 +19,11 @@ pub(crate) fn new<I, Q>(
     grammar: impl GrammarAssemblyServicePort + Send + Sync + 'static,
     shapes: impl TreeShapesServicePort + Send + Sync + 'static,
     order: impl PieceOrderingServicePort + Send + Sync + 'static,
+    roles: impl RolesServicePort + Send + Sync + 'static,
 ) -> impl SyntaxReadServicePort<I, Scratch: WalkScratch>
 where
     I: Instruments,
     Q: BuffersServicePort,
 {
-    SyntaxTreeSitterGoAdapter::new(instruments, source, grammar, shapes, order, scratch)
+    SyntaxTreeSitterGoAdapter::new(instruments, source, grammar, shapes, order, roles, scratch)
 }

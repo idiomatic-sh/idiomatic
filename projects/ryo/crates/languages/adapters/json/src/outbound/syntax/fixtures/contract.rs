@@ -246,7 +246,8 @@ where
     abandoned.diagnose(Offset::from(0_u32), Offset::from(1_u32), "abandoned".into());
     let sample = br#"{"\u0061":[1]}"#.as_slice();
     let bad = b"[1,]\xffz".as_slice();
-    for bytes in [sample, bad, b"", sample] {
+    let edge = br#"{"a":}"#.as_slice();
+    for bytes in [sample, bad, edge, b"", sample] {
         let source = ValidatedSource::from(ByteSlice::from(bytes));
         let request = WalkRequest {
             path: SourcePath::from("fixture.json"),
@@ -319,6 +320,8 @@ where
             }
             if bytes == sample {
                 check_slots(view, nodes, elements);
+            }
+            if bytes == sample || bytes == edge {
                 assert_eq!(scratch.decodings.text.0, "a");
             } else {
                 assert_eq!(scratch.decodings.text.0, "");

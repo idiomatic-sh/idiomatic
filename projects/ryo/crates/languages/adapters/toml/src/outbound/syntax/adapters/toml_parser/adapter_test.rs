@@ -5,10 +5,12 @@ use super::constants::{SOFT_CAP_PARSER_STACK, SOFT_CAP_PARSER_TEXT_BYTES};
 use super::factory;
 use super::fixtures::walk;
 use crate::cases::{self, Case, CaseName, Expect, Word};
+use crate::domain::buffers::interface::BuffersServicePort as _;
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::factory as views;
 use crate::domain::file_view::interface::FileViewReadServicePort;
 use crate::domain::file_view::interface::FileViewServicePort;
+use crate::domain::file_view::types::WorkerScratch;
 use crate::domain::file_view::types::{
     DecodedSlice, DecodedToken, Decodings, TomlFile, TomlScratch, TomlSyntax, WrittenSlice,
 };
@@ -19,6 +21,7 @@ use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::{Leafness, QuietKit, Walked};
 use crate::fixtures::contracts;
 use crate::lib_test::wiring;
+use crate::outbound::syntax::fixtures::contract;
 use ryo_language::ByteSpan;
 use ryo_language::Count;
 use ryo_language::Dictionary;
@@ -39,8 +42,10 @@ use ryo_language::TreesServicePort as _;
 use ryo_language::author::concepts::source_trees::interface::SourceTreesServicePort as Trees;
 use ryo_language::connection::types::WalkRequest;
 use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort as _;
+use ryo_language::walk::concepts::walk_provider::interface::WalkScratchServicePort as _;
 use std::borrow::Cow;
 use std::fs;
+use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::{
     Arc,
@@ -370,7 +375,7 @@ fn differences(mine: &Shape, theirs: &Shape, path: &str) -> Option<String> {
 /// What differs between the tree of `bytes` and the standard's `dump`. A file the standard refuses has no tree to differ from: ours
 /// must say it is refused, with a piece of text it could not read or a diagnostic.
 fn against(bytes: &[u8], dump: &str) -> Option<String> {
-    let tree = crate::outbound::syntax::fixtures::contract::tree_of(
+    let tree = contract::tree_of(
         &contracts::build_syntax(
             QuietKit,
             views::new(
@@ -435,7 +440,7 @@ fn subject(given: Input) -> Result<Value, Failure> {
     match given {
         Input::Shape(text, reading) => shape_check(text, reading),
         Input::Diagnostics(bytes) => {
-            let tree = crate::outbound::syntax::fixtures::contract::tree_of(
+            let tree = contract::tree_of(
                 &contracts::build_syntax(
                     QuietKit,
                     views::new(
@@ -451,7 +456,7 @@ fn subject(given: Input) -> Result<Value, Failure> {
             ))
         }
         Input::Tree(text) => {
-            let shown = crate::outbound::syntax::fixtures::contract::elements_of(
+            let shown = contract::elements_of(
                 &contracts::build_syntax(
                     QuietKit,
                     views::new(
@@ -665,10 +670,10 @@ fn parse_with(
     let mut tree = ryo_provider_fixtures::trees(parser.clone()).empty();
     let sink = TreeRead::writer(&mut tree, Count::from(64_usize));
     let mut scratch = adapter.scratch();
-    crate::outbound::syntax::fixtures::contract::read(
+    contract::read(
         &adapter,
         &mut *sink,
-        &crate::outbound::syntax::fixtures::contract::request(b"[package]\nname = \"demo\"\n"),
+        &contract::request(b"[package]\nname = \"demo\"\n"),
         &mut scratch,
     );
     assert_eq!(scratch.decodings.text.0, "demo");
@@ -698,10 +703,10 @@ fn check_adapter_buffer_caps() {
     scratch.adapter.decode_buf.0.push_str("kept");
     let mut tree = ryo_provider_fixtures::trees(QuietKit).empty();
     let sink = TreeRead::writer(&mut tree, Count::from(64_usize));
-    crate::outbound::syntax::fixtures::contract::read(
+    contract::read(
         &adapter,
         &mut *sink,
-        &crate::outbound::syntax::fixtures::contract::request(b"a = 1.5\n"),
+        &contract::request(b"a = 1.5\n"),
         &mut scratch,
     );
     let _finished = TreeRead::finished(sink).as_ref();
@@ -723,7 +728,7 @@ fn check_depth_boundaries() {
         ),
     );
     let dotted = format!("{}'leaf' = true", "part.".repeat(82));
-    let items = crate::outbound::syntax::fixtures::contract::elements_of(&adapter, &dotted);
+    let items = contract::elements_of(&adapter, &dotted);
     assert_eq!(
         items
             .iter()
@@ -743,11 +748,11 @@ fn check_depth_boundaries() {
     }
     assert_eq!(dots, 82);
     let malformed = format!("{}last stray.name\nnext = 2", "part.".repeat(81));
-    let recovered = crate::outbound::syntax::fixtures::contract::elements_of(&adapter, &malformed);
+    let recovered = contract::elements_of(&adapter, &malformed);
     assert!(recovered.contains(&(Kind::Extra(Extra::Error), "stray".to_owned())));
     assert!(recovered.contains(&(Kind::Token(Token::UnquotedKey), "next".to_owned())));
     let nested = format!("v = {}1{}\ntail = 2", "{k=".repeat(81), "}".repeat(81));
-    let tables = crate::outbound::syntax::fixtures::contract::elements_of(&adapter, &nested);
+    let tables = contract::elements_of(&adapter, &nested);
     assert_eq!(
         tables
             .iter()
@@ -759,7 +764,7 @@ fn check_depth_boundaries() {
 }
 
 fn projects_only_requested_tokens_across_files() {
-    crate::outbound::syntax::fixtures::contract::check_projection(&contracts::build_syntax(
+    contract::check_projection(&contracts::build_syntax(
         QuietKit,
         views::new(
             QuietKit,
@@ -775,7 +780,7 @@ fn succeeds() {
     check_adapter_buffer_caps();
     check_depth_boundaries();
     check_source_reader();
-    crate::outbound::syntax::fixtures::contract::check(&contracts::build_syntax(
+    contract::check(&contracts::build_syntax(
         QuietKit,
         views::new(
             QuietKit,
@@ -810,7 +815,7 @@ fn tree_piece(tree: &FileColumns, at: Position) -> Walked {
 
 /// The adapter's tree of `text`.
 fn adapter_tree(text: &str) -> Walked {
-    let tree = crate::outbound::syntax::fixtures::contract::tree_of(
+    let tree = contract::tree_of(
         &contracts::build_syntax(
             QuietKit,
             views::new(
@@ -882,4 +887,53 @@ fn shape_check(text: &str, reading: ShapeCheck) -> Result<Value, Failure> {
     } else {
         "not the library's shape"
     }))
+}
+
+/// Stop inside the parser after the large lexical capture, before normal cleanup.
+#[derive(Clone, Copy)]
+struct Interrupt;
+
+impl Instruments for Interrupt {
+    type Start = PointName;
+    fn enter(&self, point: PointName) -> Self::Start {
+        point
+    }
+    fn leave(&self, start: PointName, _counts: &[MeasurementCount]) {
+        if <&str>::from(start).ends_with("SyntaxTomlParserReader.parse_events") {
+            panic::panic_any(start);
+        }
+    }
+    fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
+}
+
+#[test]
+fn interrupted_large_read_releases_lexemes() {
+    let adapter = factory::new(
+        Interrupt,
+        views::new(
+            Interrupt,
+            ryo_provider_fixtures::dictionaries(Interrupt),
+            ryo_provider_fixtures::cells(Interrupt),
+        ),
+        wiring::source(QuietKit),
+    );
+    let input = format!("key = [{}]", "1, ".repeat(SOFT_CAP_PARSER_STACK));
+    let request = contract::request(input.as_bytes());
+    let mut buffers = crate::domain::buffers::factory::new(
+        QuietKit,
+        WorkerScratch {
+            parser: adapter.scratch(),
+            view: TomlScratch::default(),
+        },
+    );
+    let mut tree = ryo_provider_fixtures::trees(QuietKit).empty();
+    let writer = tree.writer(Count::from(256_usize));
+    let result = panic::catch_unwind(AssertUnwindSafe(|| {
+        contract::read(&adapter, writer, &request, &mut buffers.state().parser);
+    }));
+    assert!(result.expect_err("interrupted capture").is::<PointName>());
+    buffers.reset_after_file();
+    let lexemes = &buffers.state().parser.adapter.lexemes;
+    assert_eq!(lexemes, &[]);
+    assert!(lexemes.capacity() <= SOFT_CAP_PARSER_STACK);
 }

@@ -1,15 +1,21 @@
 //! The `cssparser` adapter of the syntax port: the port's contract rows run through it, then the cases specific to it.
+use super::constants::{POINT_SHEET_INTO, SOFT_CAP_PARSE_ITEMS};
 use super::fixtures::oracle;
 use super::fixtures::oracle::Shape;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::buffers::interface::BuffersServicePort as _;
 use crate::domain::extras::types::Extra;
+use crate::domain::file_view::types::{CssScratch, WorkerScratch};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::{Field, Kind};
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use crate::lib_test::wiring;
+use crate::outbound::syntax::fixtures::contract;
+use ryo_language::walk::concepts::walk_provider::interface::WalkScratchServicePort as _;
+use std::panic::{self, AssertUnwindSafe};
 
 use ryo_language::Count;
 use ryo_language::DiagnosticRows;
@@ -306,13 +312,10 @@ fn projected(text: &str) -> Option<Shape> {
     let parser = crate::fixtures::contracts::syntax();
     let mut scratch = parser.scratch();
     let builder = TreeRead::writer(&mut table, Count::from(64_usize));
-    crate::outbound::syntax::fixtures::contract::read(
+    contract::read(
         &parser,
         &mut *builder,
-        &crate::outbound::syntax::fixtures::contract::request(
-            text.as_bytes(),
-            SourcePath::from("a.css"),
-        ),
+        &contract::request(text.as_bytes(), SourcePath::from("a.css")),
         &mut scratch,
     );
     let mut out = Vec::new();
@@ -338,15 +341,12 @@ fn first_difference(text: &str, print: &str) -> Option<String> {
 fn subject(given: Input) -> Result<Value, Failure> {
     match given {
         Input::Tree(text) => {
-            let shown = crate::outbound::syntax::fixtures::contract::elements_of(
-                QuietKit,
-                &crate::fixtures::contracts::syntax(),
-                text,
-            )
-            .iter()
-            .map(|(kind, _)| <&str>::from(syntax_types::kind_name(*kind)))
-            .collect::<Vec<_>>()
-            .join(" ");
+            let shown =
+                contract::elements_of(QuietKit, &crate::fixtures::contracts::syntax(), text)
+                    .iter()
+                    .map(|(kind, _)| <&str>::from(syntax_types::kind_name(*kind)))
+                    .collect::<Vec<_>>()
+                    .join(" ");
             Ok(Seen::Elements(Cow::Owned(shown)))
         }
         Input::Text(text, print) => Ok(Seen::Difference(
@@ -468,8 +468,7 @@ fn check_source_reader() {
         targets.clone(),
         tokens.clone(),
     );
-    let expected =
-        crate::outbound::syntax::fixtures::contract::elements_of(parser.clone(), &plain, source);
+    let expected = contract::elements_of(parser.clone(), &plain, source);
     assert_eq!(parser.0.load(Ordering::Relaxed), 0);
 
     let measured = super::factory::new(
@@ -479,8 +478,7 @@ fn check_source_reader() {
         targets,
         tokens,
     );
-    let actual =
-        crate::outbound::syntax::fixtures::contract::elements_of(parser.clone(), &measured, source);
+    let actual = contract::elements_of(parser.clone(), &measured, source);
     assert_eq!(actual, expected);
     let names: Vec<_> = actual
         .iter()
@@ -510,10 +508,10 @@ fn check_mixed_malformed_projection() {
     let mut scratch = parser.scratch();
     let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
     let mixed_writer = TreeRead::writer(&mut tree, Count::from(64_usize));
-    crate::outbound::syntax::fixtures::contract::read(
+    contract::read(
         &parser,
         &mut *mixed_writer,
-        &crate::outbound::syntax::fixtures::contract::request(&source, SourcePath::from("mix.css")),
+        &contract::request(&source, SourcePath::from("mix.css")),
         &mut scratch,
     );
     let table = TreeRead::finished(mixed_writer).as_ref();
@@ -559,13 +557,10 @@ fn check_mixed_malformed_projection() {
 
     // Reusing the same scratch on clean input must leave no residual diagnostics or state.
     let clean_writer = TreeRead::writer(&mut tree, Count::from(64_usize));
-    crate::outbound::syntax::fixtures::contract::read(
+    contract::read(
         &parser,
         &mut *clean_writer,
-        &crate::outbound::syntax::fixtures::contract::request(
-            b"a { color: blue; }",
-            SourcePath::from("clean.css"),
-        ),
+        &contract::request(b"a { color: blue; }", SourcePath::from("clean.css")),
         &mut scratch,
     );
     let clean = FileSummary::from(TreeRead::finished(clean_writer).as_ref());
@@ -617,9 +612,7 @@ fn assert_mixed_elements(
 }
 
 fn projects_only_requested_tokens_across_files() {
-    crate::outbound::syntax::fixtures::contract::check_projection(
-        &crate::fixtures::contracts::syntax(),
-    );
+    contract::check_projection(&crate::fixtures::contracts::syntax());
 }
 
 #[test]
@@ -628,6 +621,51 @@ fn succeeds() {
     check_incomplete_standard();
     check_source_reader();
     check_mixed_malformed_projection();
-    crate::outbound::syntax::fixtures::contract::check(&crate::fixtures::contracts::syntax());
+    contract::check(&crate::fixtures::contracts::syntax());
     cases::run(CASES, Word::Succeeds, subject);
+}
+
+/// Stop inside the parser after the large lexical capture, before normal cleanup.
+#[derive(Clone, Copy)]
+struct Interrupt;
+
+impl Instruments for Interrupt {
+    type Start = PointName;
+    fn enter(&self, point: PointName) -> Self::Start {
+        point
+    }
+    fn leave(&self, start: PointName, _counts: &[MeasurementCount]) {
+        if start == PointName::from(POINT_SHEET_INTO) {
+            panic::panic_any(start);
+        }
+    }
+    fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
+}
+
+#[test]
+fn interrupted_large_read_releases_lexemes() {
+    let view =
+        crate::fixtures::contracts::view(Interrupt, ryo_provider_fixtures::dictionaries(Interrupt));
+    let tokens = crate::domain::tokens::factory::new(Interrupt);
+    let targets = crate::fixtures::contracts::targets(Interrupt, view.clone(), tokens.clone());
+    let adapter = super::factory::new(Interrupt, wiring::source(QuietKit), view, targets, tokens);
+    let input = "a{x:f(y)}".repeat(SOFT_CAP_PARSE_ITEMS);
+    let request = contract::request(input.as_bytes(), SourcePath::from("large.css"));
+    let mut buffers = crate::domain::buffers::factory::new(
+        QuietKit,
+        WorkerScratch {
+            parser: adapter.scratch(),
+            view: CssScratch::default(),
+        },
+    );
+    let mut tree = ryo_provider_fixtures::trees(QuietKit).empty();
+    let writer = tree.writer(Count::from(256_usize));
+    let result = panic::catch_unwind(AssertUnwindSafe(|| {
+        contract::read(&adapter, writer, &request, &mut buffers.state().parser);
+    }));
+    assert!(result.expect_err("interrupted capture").is::<PointName>());
+    buffers.reset_after_file();
+    let lexemes = &buffers.state().parser.adapter.lexemes;
+    assert_eq!(lexemes, &[]);
+    assert!(lexemes.capacity() <= SOFT_CAP_PARSE_ITEMS);
 }

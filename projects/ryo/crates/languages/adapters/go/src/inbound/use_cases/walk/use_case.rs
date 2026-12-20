@@ -307,16 +307,20 @@ where
             provider.ports.instruments.leave(start, &[]);
             syntax_result?;
         }
-        // A role is read from the siblings, those after the element too: it is given once the tree is written.
+        // Go source roles are complete before the parser releases its scanner.
+        // Only module files bypass that reader.
         {
             let start = provider
                 .ports
                 .instruments
                 .enter(PointName::from(GoPoint::Tree));
-            let classified = if request.fields == FieldRequest::Wanted {
+            let classified = if request.fields == FieldRequest::Unwanted {
+                Count::from(0_usize)
+            } else if file_kind == GoFileKind::Module {
                 let mut fields = tree.take_fields();
                 let count = provider.ports.fields.classify(
                     &WalkedTree {
+                        lexical: None,
                         table: tree.as_ref(),
                         source: request.source,
                         file: request.file,
@@ -326,7 +330,7 @@ where
                 tree.publish_fields(fields);
                 count
             } else {
-                Count::from(0_usize)
+                FileSummary::from(tree.as_ref()).elements
             };
             provider.ports.instruments.leave(
                 start,
@@ -344,6 +348,7 @@ where
             .enter(PointName::from(GoPoint::Finished));
         let view = GoFile::from((
             WalkedTree {
+                lexical: None,
                 table: tree.finished().as_ref(),
                 source: request.source,
                 file: request.file,

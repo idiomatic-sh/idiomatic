@@ -30,6 +30,8 @@ use ryo_language::author::concepts::symbol_table::types::Symbols;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::author::types::SourcePath;
 use ryo_language::connection::concepts::fillers::interface::FillersServicePort;
+use ryo_language::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
+use ryo_language::connection::concepts::parsed_file_visit::types::ParsedFile;
 use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort as _;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::connection::types::Coverage;
@@ -45,6 +47,7 @@ use ryo_language::connection::types::WalkRequest;
 use ryo_language::connection::types::WordRequest;
 use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort as _;
+use ryo_language::{ByteSpan, Element, FieldCode, FileSummary, Position, TokenDemand};
 /// Scenarios exercised against `WalkServicePort` and `FillersServicePort`.
 #[derive(Clone, Copy)]
 enum Given {
@@ -257,10 +260,10 @@ fn probe_linked_naming(
             &mut symbols,
             &mut |file, _| {
                 assert_eq!(
-                    ryo_language::Element::from((file.tree, ryo_language::Position::from(0_u32)))
+                    Element::from((file.tree, Position::from(0_u32)))
                         .children
                         .first()
-                        .map(|&at| ryo_language::Element::from((file.tree, at)).field),
+                        .map(|&at| Element::from((file.tree, at)).field),
                     Some(roles.field_bits(field))
                 );
                 visited = true;
@@ -415,4 +418,110 @@ fn succeeds() {
 #[test]
 fn refuses() {
     cases::run(CASES, Word::Refuses, subject);
+}
+
+/// Physical node prefix as lent by the provider, before any relation remapping.
+#[derive(Default)]
+struct NodeRows(Vec<(Kind, ByteSpan, Position, FieldCode)>);
+
+impl<W: FillersServicePort> ParsedVisitServicePort<W> for NodeRows {
+    fn visit<'file>(&mut self, file: ParsedFile<'file, &mut W::File<'file>>)
+    where
+        W: 'file,
+    {
+        let nodes = usize::from(FileSummary::from(file.tree).nodes);
+        self.0.extend((0_u32..).take(nodes).map(|raw| {
+            let node = Element::from((file.tree, Position::from(raw)));
+            (
+                syntax_types::kind_of(node.kind),
+                node.span,
+                node.parent,
+                node.field,
+            )
+        }));
+    }
+}
+
+fn walk_nodes<W>(worker: &W, bytes: &[u8], demand: TokenDemand) -> NodeRows
+where
+    W: WalkProviderServicePort,
+{
+    let mut scratch = worker.parser_scratch();
+    let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
+    let writer = tree.projected_writer(W::KIND_COUNT, demand, Count::from(bytes.len()));
+    let mut rows = NodeRows::default();
+    W::UseCase::from((worker, &mut *writer, &mut scratch, &mut rows))
+        .walk(WalkRequest {
+            path: SourcePath::from("fields.go"),
+            file: FileId::from(0_u32),
+            source: ByteSlice::from(bytes),
+            fields: FieldRequest::Wanted,
+        })
+        .expect("walk Go source");
+    let summary = FileSummary::from(writer.as_ref());
+    assert_eq!(
+        summary.nodes == summary.elements,
+        demand == TokenDemand::NodesOnly
+    );
+    rows
+}
+
+#[test]
+fn node_fields_match_across_token_demands() {
+    let worker = contracts::walk();
+    let roles = crate::domain::roles::factory::new(
+        QuietKit,
+        crate::domain::siblings::factory::new(QuietKit),
+    );
+    let source = b"package p
+var a, b int = 1, 2
+func f[T any](v any, xs []int, ch chan int) int {
+    x := 1
+    if y := x; y > 0 { x++ } else { x-- }
+    for i := 0; i < x; i++ { x += i }
+    switch y := x; y { case 1: x++ }
+    switch w := v; t := w.(type) { case int: x = t }
+    _ = xs[1:2:3]
+    for k, v := range xs { x += k + v }
+    _ = map[int]int{1: x}
+    _ = v.(int)
+    select { case x = <-ch: x++ }
+    return x
+}
+";
+    let damaged = [b"\xef\xbb\xbf".as_slice(), source, b"@\xffz"].concat();
+    for bytes in [source.as_slice(), damaged.as_slice()] {
+        let full = walk_nodes(&worker, bytes, TokenDemand::WithTokens);
+        let nodes = walk_nodes(&worker, bytes, TokenDemand::NodesOnly);
+        assert_eq!(nodes.0, full.0);
+        for (parent, field) in [
+            (Node::FuncType, AstField::TypeParams),
+            (Node::IfStmt, AstField::Init),
+            (Node::IfStmt, AstField::Else),
+            (Node::ForStmt, AstField::Post),
+            (Node::SwitchStmt, AstField::Init),
+            (Node::TypeSwitchStmt, AstField::Init),
+            (Node::SliceExpr, AstField::Max),
+            (Node::RangeStmt, AstField::FieldX),
+            (Node::CompositeLit, AstField::Elts),
+            (Node::KeyValueExpr, AstField::Value),
+            (Node::TypeAssertExpr, AstField::Type),
+            (Node::AssignStmt, AstField::Rhs),
+            (Node::CaseClause, AstField::Body),
+            (Node::CommClause, AstField::Body),
+            (Node::ValueSpec, AstField::Values),
+        ] {
+            assert!(
+                nodes.0.iter().any(|&(_, _, owner, code)| {
+                    let index = usize::try_from(u32::from(owner)).expect("small tree");
+                    nodes
+                        .0
+                        .get(index)
+                        .is_some_and(|row| row.0 == Kind::Node(parent))
+                        && code == roles.field_bits(field)
+                }),
+                "missing {parent:?}.{field:?}"
+            );
+        }
+    }
 }

@@ -107,6 +107,15 @@ impl<'a, Tree, I, T, V, W, U>
     }
 }
 
+/// Bound parser storage to this read, including unwinding through a callback.
+struct ReadGuard<'a>(&'a mut ParserScratch<CssparserScratch>);
+
+impl Drop for ReadGuard<'_> {
+    fn drop(&mut self) {
+        writer::reset_buffers(&mut self.0.adapter);
+    }
+}
+
 impl<
     I: Instruments,
     T: Trees + Send + Sync,
@@ -117,34 +126,39 @@ impl<
 > BoundSyntaxServicePort for SyntaxCssparserReader<'_, Tree, I, T, V, W, U>
 {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
-        let mark = self.parser.instruments.enter(PointName::from(concat!(
+        let guard = ReadGuard(self.scratch);
+        let mut reader = SyntaxCssparserReader {
+            parser: self.parser,
+            builder: self.builder,
+            scratch: guard.0,
+        };
+        let mark = reader.parser.instruments.enter(PointName::from(concat!(
             module_path!(),
             stringify!(::),
             stringify!(SyntaxCssparserAdapter.read)
         )));
-        self.scratch.decodings.places.clear();
-        self.scratch.decodings.text.0.clear();
-        let demand = self.builder.token_demand();
-        self.builder.defer_tokens();
-        let sheet_mark = self
+        reader.scratch.decodings.places.clear();
+        reader.scratch.decodings.text.0.clear();
+        let demand = reader.builder.token_demand();
+        reader.builder.defer_tokens();
+        let sheet_mark = reader
             .parser
             .instruments
             .enter(PointName::from(POINT_SHEET_INTO));
         let validated = ValidatedSource::from(request.source);
         let source = ByteSlice::from(&validated);
-        let readable = <&str>::from(self.parser.trees.readable_text(source).0);
+        let readable = <&str>::from(reader.parser.trees.readable_text(source).0);
         let (base, text) = match readable.strip_prefix(BYTE_ORDER_MARK) {
             Some(rest) => (TextIndex(BYTE_ORDER_MARK.len_utf8()), rest),
             None => (TextIndex(0), readable),
         };
         let length = TextIndex(<&[u8]>::from(request.source).len());
-        writer::reset_buffers(&mut self.scratch.adapter);
-        let mut sheet = self.sheet(CssText(text), request.path, base);
+        let mut sheet = reader.sheet(CssText(text), request.path, base);
         sheet.visit(length);
         let acceptance = sheet.acceptance;
         if demand == TokenDemand::WithTokens {
             let mut start = Offset::from(0_u32);
-            let tokens = self.scratch.adapter.lexemes.drain(..).map(|leaf| {
+            let tokens = reader.scratch.adapter.lexemes.drain(..).map(|leaf| {
                 let span = ByteSpan {
                     start,
                     end: leaf.end,
@@ -159,20 +173,19 @@ impl<
                     text: TokenText::AsWritten,
                 }
             });
-            let _mixed = self.builder.materialize_tokens(tokens);
-            let mut fields = self.builder.take_fields();
+            let _mixed = reader.builder.materialize_tokens(tokens);
+            let mut fields = reader.builder.take_fields();
             writer::classify(
-                self.builder.as_ref(),
+                reader.builder.as_ref(),
                 source,
-                &self.scratch.decodings,
+                &reader.scratch.decodings,
                 &mut fields.0,
             );
-            self.builder.publish_fields(fields);
+            reader.builder.publish_fields(fields);
         }
-        self.parser.instruments.leave(sheet_mark, &[]);
-        writer::reset_buffers(&mut self.scratch.adapter);
-        self.builder.set_syntax_acceptance(acceptance);
-        self.parser.instruments.leave(mark, &[]);
+        reader.parser.instruments.leave(sheet_mark, &[]);
+        reader.builder.set_syntax_acceptance(acceptance);
+        reader.parser.instruments.leave(mark, &[]);
         Ok(())
     }
 }

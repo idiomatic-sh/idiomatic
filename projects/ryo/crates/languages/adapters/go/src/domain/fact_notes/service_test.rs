@@ -82,6 +82,7 @@ fn check(service: &impl FactNotesServicePort) {
     out.leave_node(Offset::from(10_u32));
     let built = TreeRead::finished(builder).as_ref();
     let tree = WalkedTree {
+        lexical: None,
         table: built,
         source: ByteSlice::from(source.as_slice()),
         file: FileId::from(0_u32),

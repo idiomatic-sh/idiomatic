@@ -257,7 +257,13 @@ where
     abandoned.diagnose(Offset::from(0_u32), Offset::from(1_u32), "abandoned".into());
     let sample = b"a=[1,2]".as_slice();
     let bad = b"x=1\xffz".as_slice();
-    for (bytes, expected) in [(sample, "12"), (bad, "1"), (b"", ""), (sample, "12")] {
+    for (bytes, expected) in [
+        (sample, "12"),
+        (bad, "1"),
+        (b"key  \t = 42\n", "42"),
+        (b"", ""),
+        (sample, "12"),
+    ] {
         let source = ValidatedSource::from(ByteSlice::from(bytes));
         let request = WalkRequest {
             path: SourcePath::from("fixture.toml"),

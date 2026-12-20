@@ -75,6 +75,7 @@ fn subject(op: Input) -> Value {
     out.leave_node(Offset::from(6_u32));
     let built = TreeRead::finished(builder).as_ref();
     let tree = WalkedTree {
+        lexical: None,
         table: built,
         source: ByteSlice::from(b"x := 1".as_slice()),
         file: FileId::from(0_u32),

@@ -359,9 +359,10 @@ impl<
         content: JsoncText<'_>,
         length: Offset,
         scanned: impl Iterator<Item = TokenAndRange<'a>>,
+        mut recovery: Option<Container>,
     ) {
         let mut end = Offset::from(0_u32);
-        let slots = self.scratch.runs.iter().flat_map(|run| {
+        let mut slots = self.scratch.runs.iter().flat_map(|run| {
             (0..usize::from(run.count)).map(move |index| {
                 let ordinal =
                     u32::from(run.first).saturating_add(u32::try_from(index).unwrap_or(u32::MAX));
@@ -402,8 +403,17 @@ impl<
                 .into_iter()
                 .flatten()
             })
-            .zip(slots)
-            .map(|((piece, start, end), (parent, container, index))| {
+            .map_while(|(piece, start, end)| {
+                // Recovery has no node pass. Assign one root slot per scanner piece.
+                let slot = if let Some(root) = recovery.as_mut() {
+                    let ordinal = u32::from(root.next);
+                    root.next = ChildOrdinal::from(ordinal.saturating_add(1));
+                    Some((root.id, root.kind, ordinal))
+                } else {
+                    slots.next()
+                };
+                debug_assert!(slot.is_some(), "JSON token without a parent slot");
+                let (parent, container, index) = slot?;
                 let kind = schemas::piece_kind(piece);
                 let field = match container {
                     Kind::Node(Node::Member)
@@ -418,16 +428,17 @@ impl<
                     }
                     Kind::Node(_) | Kind::Token(_) | Kind::Extra(_) => Field::None,
                 };
-                TokenProjection {
+                Some(TokenProjection {
                     parent,
                     ordinal: ChildOrdinal::from(index),
                     kind: KindBits::from(kind),
                     field: FieldCode::from(field),
                     span: ByteSpan { start, end },
                     text: TokenText::AsWritten,
-                }
+                })
             });
         let _mixed = self.builder.materialize_tokens(tokens);
+        debug_assert!(slots.next().is_none(), "JSON parent slot without a token");
     }
 
     /// What a file read as json as the standard defines it has that json with comments has not, as
@@ -554,7 +565,12 @@ impl<
         }
         if demand == TokenDemand::WithTokens {
             if let Ok(parsed) = outcome {
-                self.project(content, length, parsed.tokens.take().into_iter().flatten());
+                self.project(
+                    content,
+                    length,
+                    parsed.tokens.take().into_iter().flatten(),
+                    None,
+                );
             } else {
                 let mut scanner = Scanner::new(content.0, &scanning());
                 let recovered = std::iter::from_fn(|| {
@@ -566,15 +582,7 @@ impl<
                         token,
                     })
                 });
-                self.scratch.runs.push(TokenRun {
-                    parent: Position::from(0_u32),
-                    kind: Kind::Node(Node::JsonText),
-                    first: ChildOrdinal::from(0),
-                    // Flat recovery consumes at least one byte per emitted leaf.
-                    // The scanner ends the zip, including a final unread gap.
-                    count: whole,
-                });
-                self.project(content, length, recovered);
+                self.project(content, length, recovered, Some(cursor.parent));
             }
         }
     }

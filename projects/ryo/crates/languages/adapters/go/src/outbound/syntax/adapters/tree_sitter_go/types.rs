@@ -95,6 +95,8 @@ pub(crate) struct TreeSitterBuffers {
     pub(crate) pending: ShapeVisitStack,
     /// Reusable open-node end-offset stack during tree emission.
     pub(crate) open_write: Vec<Container>,
+    /// Scanner boundaries for field classification without a token suffix.
+    pub(crate) ranges: Vec<Range<usize>>,
     /// Native token ranges between structural siblings.
     pub(crate) runs: Vec<TokenRun>,
     /// Leaf counts already projected for each container.

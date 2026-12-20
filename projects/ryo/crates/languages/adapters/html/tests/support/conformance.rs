@@ -225,8 +225,45 @@ fn project_tree_relation(relation: TreeRelation, view: &TreeView<'_>) -> Vec<Vec
             ]);
         }
     }
+    check_physical_order(relation, view, &rows);
     rows.sort();
     rows
+}
+
+/// Check each fixture's unique logical row ids before the content comparison sorts them.
+fn check_physical_order(relation: TreeRelation, view: &TreeView<'_>, rows: &[Vec<Cell>]) {
+    // DFS ids in physical row order at 815b9c384. The child relation omits the root.
+    let expected: &[u32] = match relation {
+        TreeRelation::SyntaxTree
+            if view.source == include_bytes!("../fixtures/relations/syntax_tree/input.html") =>
+        {
+            &[
+                0, 1, 3, 5, 8, 11, 14, 16, 18, 21, 24, 27, 30, 33, 35, 38, 41, 43, 45, 48, 51, 54,
+                55, 58, 60, 2, 4, 6, 7, 9, 10, 12, 13, 15, 17, 19, 20, 22, 23, 25, 26, 28, 29, 31,
+                32, 34, 36, 37, 39, 40, 42, 44, 46, 47, 49, 50, 52, 53, 56, 57, 59, 61, 62, 63, 64,
+                65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82,
+            ]
+        }
+        TreeRelation::SyntaxChild
+            if view.source == include_bytes!("../fixtures/relations/syntax_child/input.html") =>
+        {
+            &[
+                1, 3, 5, 8, 11, 14, 16, 18, 21, 24, 27, 30, 33, 35, 38, 41, 43, 45, 48, 51, 54, 55,
+                58, 60, 2, 4, 6, 7, 9, 10, 12, 13, 15, 17, 19, 20, 22, 23, 25, 26, 28, 29, 31, 32,
+                34, 36, 37, 39, 40, 42, 44, 46, 47, 49, 50, 52, 53, 56, 57, 59, 61, 62, 63, 64, 65,
+                66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82,
+            ]
+        }
+        TreeRelation::SyntaxTree
+        | TreeRelation::SyntaxChild
+        | TreeRelation::SemanticSyntax
+        | TreeRelation::SemanticChild => return,
+    };
+    let column = usize::from(matches!(relation, TreeRelation::SyntaxChild));
+    assert_eq!(rows.len(), expected.len(), "{}", view.shown);
+    for (row, &id) in rows.iter().zip(expected) {
+        assert_eq!(row.get(column), Some(&Cell::Node(id)), "{}", view.shown);
+    }
 }
 
 /// Walks one fixture file and returns its decoded rows for `relation` using DFS pre-order node ids.

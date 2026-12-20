@@ -178,8 +178,46 @@ fn project_tree_relation(relation: TreeRelation, view: &TreeView<'_>) -> Vec<Vec
             ]);
         }
     }
+    check_physical_order(relation, view, &rows);
     rows.sort();
     rows
+}
+
+/// Check each fixture's unique logical row ids before the content comparison sorts them.
+fn check_physical_order(relation: TreeRelation, view: &TreeView<'_>, rows: &[Vec<Cell>]) {
+    // DFS ids in physical row order at 815b9c384. The child relation omits the root.
+    let expected: &[u32] = match relation {
+        TreeRelation::SyntaxTree
+            if view.source == include_bytes!("../fixtures/relations/syntax_tree/input.go") =>
+        {
+            &[
+                0, 3, 6, 7, 10, 12, 14, 15, 18, 22, 23, 24, 27, 30, 33, 34, 39, 42, 45, 48, 49, 54,
+                59, 62, 1, 2, 4, 5, 8, 9, 11, 13, 16, 17, 19, 20, 21, 25, 26, 28, 29, 31, 32, 35,
+                36, 37, 38, 40, 41, 43, 44, 46, 47, 50, 51, 52, 53, 55, 56, 57, 58, 60, 61, 63, 64,
+                65, 66,
+            ]
+        }
+        TreeRelation::SyntaxChild
+            if view.source == include_bytes!("../fixtures/relations/syntax_child/input.go") =>
+        {
+            &[
+                3, 6, 9, 10, 15, 16, 18, 21, 24, 28, 32, 33, 36, 38, 39, 42, 44, 48, 50, 52, 53,
+                56, 60, 61, 62, 65, 68, 71, 72, 75, 76, 81, 1, 2, 4, 5, 7, 8, 11, 12, 13, 14, 17,
+                19, 20, 22, 23, 25, 26, 27, 29, 30, 31, 34, 35, 37, 40, 41, 43, 45, 46, 47, 49, 51,
+                54, 55, 57, 58, 59, 63, 64, 66, 67, 69, 70, 73, 74, 77, 78, 79, 80, 82, 83, 84, 85,
+                86,
+            ]
+        }
+        TreeRelation::SyntaxTree
+        | TreeRelation::SyntaxChild
+        | TreeRelation::SemanticSyntax
+        | TreeRelation::SemanticChild => return,
+    };
+    let column = usize::from(matches!(relation, TreeRelation::SyntaxChild));
+    assert_eq!(rows.len(), expected.len(), "{}", view.shown);
+    for (row, &id) in rows.iter().zip(expected) {
+        assert_eq!(row.get(column), Some(&Cell::Node(id)), "{}", view.shown);
+    }
 }
 
 /// Mutable reader and column buffers retained across conformance inputs.

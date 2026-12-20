@@ -747,6 +747,15 @@ impl<
     }
 }
 
+/// Bound parser storage to this read, including unwinding through a callback.
+struct ReadGuard<'a>(&'a mut ParserScratch<TomlParserBuffers>);
+
+impl Drop for ReadGuard<'_> {
+    fn drop(&mut self) {
+        reset_adapter_buffers(&mut self.0.adapter);
+    }
+}
+
 impl<
     Tree: TreeRead,
     I: Instruments,
@@ -755,24 +764,28 @@ impl<
 > BoundSyntaxServicePort for SyntaxTomlParserReader<'_, Tree, I, S, V>
 {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
-        let demand = self.builder.token_demand();
-        self.builder.defer_tokens();
-        self.scratch.adapter.lexemes.clear();
-        self.scratch.adapter.open.clear();
-        self.scratch.decodings.places.clear();
-        self.scratch.decodings.text.0.clear();
+        let guard = ReadGuard(self.scratch);
+        let mut reader = SyntaxTomlParserReader {
+            parser: self.parser,
+            builder: self.builder,
+            scratch: guard.0,
+        };
+        let demand = reader.builder.token_demand();
+        reader.builder.defer_tokens();
+        reader.scratch.decodings.places.clear();
+        reader.scratch.decodings.text.0.clear();
         let bytes: &[u8] = request.source.into();
-        let mark = self.parser.instruments.enter(PointName::from(concat!(
+        let mark = reader.parser.instruments.enter(PointName::from(concat!(
             module_path!(),
             stringify!(::),
             stringify!(SyntaxTomlParserAdapter.read)
         )));
-        self.open_node(Kind::Node(Node::Toml), Offset::from(0_u32));
-        let parsed = self.parse_events(request.source);
+        reader.open_node(Kind::Node(Node::Toml), Offset::from(0_u32));
+        let parsed = reader.parse_events(request.source);
 
         if demand == TokenDemand::WithTokens {
             let mut start = Offset::from(0_u32);
-            let tokens = self.scratch.adapter.lexemes.drain(..).map(|leaf| {
+            let tokens = reader.scratch.adapter.lexemes.drain(..).map(|leaf| {
                 let span = ByteSpan {
                     start,
                     end: leaf.end,
@@ -787,11 +800,10 @@ impl<
                     text: TokenText::AsWritten,
                 }
             });
-            let _mixed = self.builder.materialize_tokens(tokens);
+            let _mixed = reader.builder.materialize_tokens(tokens);
         }
-        self.publish(parsed, Count::from(bytes.len()));
-        reset_adapter_buffers(&mut self.scratch.adapter);
-        self.parser.instruments.leave(mark, &[]);
+        reader.publish(parsed, Count::from(bytes.len()));
+        reader.parser.instruments.leave(mark, &[]);
         Ok(())
     }
 }

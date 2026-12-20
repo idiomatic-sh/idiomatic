@@ -122,6 +122,7 @@ fn check(service: &impl RolesServicePort) {
     out.leave_node(Offset::from(1_u32));
     let mut fields = builder.take_fields();
     let view = WalkedTree {
+        lexical: None,
         table: builder.as_ref(),
         source: ByteSlice::from(b"x".as_slice()),
         file: FileId::from(7_u32),
@@ -135,6 +136,7 @@ fn check(service: &impl RolesServicePort) {
     assert_eq!(
         service.classify(
             &WalkedTree {
+                lexical: None,
                 table: builder.as_ref(),
                 source: ByteSlice::from(b"x".as_slice()),
                 file: FileId::from(7_u32)

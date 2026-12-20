@@ -275,7 +275,8 @@ where
     abandoned.diagnose(Offset::from(0_u32), Offset::from(1_u32), "abandoned".into());
     let sample = b"a *b*".as_slice();
     let bad = b"`x`\xffz".as_slice();
-    for bytes in [sample, bad, b"", sample] {
+    let edge = b"[ref]: /target \"Title\"\n\n[link][ref]\n".as_slice();
+    for bytes in [sample, bad, edge, b"", sample] {
         let source = ValidatedSource::from(ByteSlice::from(bytes));
         let request = WalkRequest {
             path: SourcePath::from("fixture.markdown"),
@@ -337,7 +338,13 @@ where
             assert_eq!(view.token_state(), TokenState::Materialized);
             assert_eq!(
                 scratch.decodings.text.0,
-                if bytes == bad { "x" } else { "" }
+                if bytes == bad {
+                    "x"
+                } else if bytes == edge {
+                    "ref/target"
+                } else {
+                    ""
+                }
             );
             assert_eq!(structure, prefix);
             assert_eq!(errors, reports);
