@@ -1,8 +1,6 @@
-# Strictly nightly-only verification suite on GitHub Actions (thin edge over the pinned Asymptote CLI).
-# Every PR/push/cross-OS/coverage/release check already runs in `check.yml`; nightly runs only the slow
-# suites that do not belong on every pull request: per-crate `nightly-mutants` (`cargo-mutants`),
-# deterministic Valgrind Callgrind `cpu-instructions`, ecosystem parity/perf (`bench`), `nightly-32bit`,
-# and root `repository-nightly`, driven by `ci/groups/command.py --nightly-rows`.
+# On pull requests and pushes to main, `check.yml` runs the full Linux suites and cross-OS
+# `check-all-targets`, `test-default` and `test-bdd`, plus `api` on macOS when applicable.
+# `nightly.yml` runs only `repository-nightly`, `nightly-32bit`, `cpu-instructions`, `bench` and `nightly-mutants`.
 name: nightly
 on:
   schedule:

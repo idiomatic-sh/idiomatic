@@ -1,3 +1,7 @@
+## 0.3.3
+
+Require the package selection runner and its tests.
+
 ## 0.3.2
 
 Require the parallel Cargo bench runner and its tests.

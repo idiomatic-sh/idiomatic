@@ -11,9 +11,9 @@ from ci.groups.use_case import NIGHTLY_ROWS, Refused, Request, UseCase
 class FakeManifest(Manifest):
     """Each product's declared groups and SDK API presence; a product missing from `declared` has no manifest."""
 
-    def __init__(self, declared: dict[str, set[str]], api_products: set[str] | None = None) -> None:
+    def __init__(self, declared: dict[str, set[str]], api_packages: dict[str, str] | None = None) -> None:
         self.declared = declared
-        self.api_products = set() if api_products is None else api_products
+        self.api_packages = api_packages or {}
 
     def groups(self, product: str) -> frozenset[str] | None:
         return frozenset(self.declared[product]) if product in self.declared else None
@@ -25,8 +25,8 @@ class FakeManifest(Manifest):
             return ("mutants/core", "mutants/cli")
         return ("test-default", "smoke")
 
-    def has_api_package(self, product: str) -> bool:
-        return product in self.api_products
+    def api_package(self, product: str) -> str | None:
+        return self.api_packages.get(product)
 
 
 # ryo and Tastemaker declare `memory`; asymptote does not.
@@ -73,7 +73,7 @@ def test_nightly_rows_include_only_nightly_exclusive_checks() -> None:
             "tastemaker": every - {"bench", "cpu-instructions", "nightly-32bit"},
             "asymptote": every - {"bench", "cpu-instructions", "nightly-32bit"},
         },
-        api_products={"ryo"},
+        api_packages={"ryo": "idiomatic-sh-ryo-engine"},
     )
     nightly = UseCase(manifest).nightly_rows()
     assert nightly[0] == {

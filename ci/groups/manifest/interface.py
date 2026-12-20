@@ -16,6 +16,6 @@ class Manifest(typing.Protocol):
         """The tool ids of one group in manifest order."""
         ...
 
-    def has_api_package(self, product: str) -> bool:
-        """Whether `projects/<product>/Cargo.toml` declares `[workspace.metadata.api] package`."""
+    def api_package(self, product: str) -> str | None:
+        """The Cargo package named by `[workspace.metadata.api]`, if declared."""
         ...

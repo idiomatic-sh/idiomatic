@@ -1,14 +1,18 @@
-# cargo-workspace 0.16.1
+# cargo-workspace 0.14.4
+
+- Optimize external dependencies at level 2 in test builds.
+
+# cargo-workspace 0.14.3
+
+- Pin Serde 1.0.230 for fresh Cargo installs of Tastemaker and its Ryo dependencies.
+
+# cargo-workspace 0.14.2
 
 - Replace yanked `serde = "=1.0.229"` pin with `serde = "=1.0.230"`.
 
-# cargo-workspace 0.16.0
+# cargo-workspace 0.14.1
 
 - Set `[profile.dev] opt-level = 0` while keeping `[profile.dev.package."*"] opt-level = 1` for fast PR compiles.
-
-# cargo-workspace 0.15.0
-
-- Drop `field_scoped_visibility_modifiers = "warn"` and unused `tracing-chrome`, and pin exact `tracing-subscriber = "=0.3.23"` and `snapbox = "=0.6.24"` versions.
 
 # cargo-workspace
 

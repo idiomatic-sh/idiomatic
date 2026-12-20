@@ -8,20 +8,32 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+if __package__:
+    from . import cargo_scope
+else:
+    import cargo_scope
+
 
 def run_bench(target: tuple[str, Path]) -> int:
     executable, directory = target
     # Match Cargo's package working directory and inherit both output streams.
     print(f"Running {executable} --test", file=sys.stderr, flush=True)
-    result = subprocess.run([executable, "--test"], cwd=directory)
+    try:
+        result = subprocess.run([executable, "--test"], cwd=directory)
+    except OSError as error:
+        print(f"Cannot launch {executable}: {error}", file=sys.stderr)
+        return 127
     if result.returncode:
         print(f"{executable} exited with {result.returncode}", file=sys.stderr)
     return result.returncode
 
 
 def main() -> int:
+    args = cargo_scope.package_args("bench")
+    if not args:
+        return 0
     build = subprocess.run(
-        ["cargo", "test", "--workspace", "--locked", "--benches", "--no-run", "--message-format=json"],
+        ["cargo", "test", *args, "--locked", "--benches", "--no-run", "--message-format=json"],
         stdout=subprocess.PIPE,
     )
     targets = {}

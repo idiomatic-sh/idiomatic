@@ -98,6 +98,8 @@ class Plan:
     perf_products: tuple[str, ...]
     skips: tuple[str, ...]
     lint_only: tuple[str, ...] = ()
+    # Ratchet locks select only their owners for crate shards, but require workspace checks.
+    lock_products: frozenset[str] = frozenset()
 
     @property
     def lint_products(self) -> tuple[str, ...]:
@@ -188,6 +190,7 @@ class UseCase:
         lint: set[str] = set()
         full_checks: set[str] = set()
         directly_touched: set[str] = set()
+        lock_products: set[str] = set()
         reads = {product: self.builds.built_on(product) | self.manifest.named(product) for product in PRODUCTS}
         pushed = request.event == "push" and request.base not in ("", "0" * 40)
         if request.event == "pull_request" or pushed:
@@ -201,6 +204,8 @@ class UseCase:
                 code.append(path)
                 if owner:
                     directly_touched.add(owner)
+                    if path.endswith(".lock"):
+                        lock_products.add(owner)
                 elif path.startswith("tastemaker/"):
                     # Every product runs tm check. Only Tastemaker executes scaffold replays and the memory benchmark.
                     lint.update(PRODUCTS)
@@ -238,17 +243,26 @@ class UseCase:
             skips.append("crate")
         if not perf_products:
             skips.append("check-perf")
-        return Plan(products, tuple(crates), perf_products, tuple(skips), lint_only)
+        return Plan(products, tuple(crates), perf_products, tuple(skips), lint_only, frozenset(lock_products))
 
     def workspace_rows(self, plan: Plan) -> list[dict[str, str]]:
-        """Select optional groups by declaration and avoid measuring DHAT twice on Linux."""
+        """Scope Cargo to a strict subset, select applicable groups and avoid repeating DHAT on Linux."""
         rows = []
         for product in plan.products:
+            declared = dict(self.manifest.crates(product))
+            affected = [item.crate for item in plan.crates if item.product == product]
+            packages = []
+            if product not in plan.lock_products and len(affected) < len(declared):
+                packages = [declared[crate] for crate in affected]
+            api = self.groups.api_package(product)
+            include_api = api and (not packages or api in packages)
+
             groups = ["linux-check"]
             memory = set(self.groups.tools(product, "memory"))
-            for item in plan.crates:
-                if item.product == product and memory:
-                    memory.difference_update(self.groups.tools(product, f"crate/{item.crate}"))
+            for crate in affected:
+                if not memory:
+                    break
+                memory.difference_update(self.groups.tools(product, f"crate/{crate}"))
             if memory:
                 groups.append("memory")
             if self.groups.tools(product, "python-release"):
@@ -257,7 +271,8 @@ class UseCase:
                 "product": product,
                 "msrv": self.builds.msrv(product),
                 "tests": ",".join(groups),
-                "macos": "cross-os" + (",api" if self.groups.has_api_package(product) else ""),
+                "macos": "cross-os" + (",api" if include_api else ""),
+                "packages": ",".join(packages),
             })
         return rows
 

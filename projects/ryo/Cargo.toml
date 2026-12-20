@@ -329,6 +329,10 @@ opt-level = 1
 [profile.test]
 debug = false
 
+# Optimize third-party dependencies without raising the default for workspace crates.
+[profile.test.package."*"]
+opt-level = 2
+
 # The Rust provider's 10,000-item bench outlasts all other parallel targets.
 # Keep test assertions enabled while optimizing the provider and its harness.
 [profile.test.package.idiomatic-sh-ryo-rust]

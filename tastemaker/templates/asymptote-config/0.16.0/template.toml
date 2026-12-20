@@ -1,5 +1,5 @@
 description = "A product's asymptote configuration: the tools whose findings its lock ratchets, each in the group it runs with. The clippy tools cap denied lints to warnings and forward only the denied codes, so the lock judges the denied set."
-why = "The pre-commit hook runs lint. The merge gate runs workspace, platform and release groups before tagging. The cross-os group checks every target and runs workspace tests. Linux also runs the crate proofs, benches and installation tests."
+why = "The pre-commit hook runs lint. The merge gate runs workspace, platform and release groups before tagging. The cross-os group checks all targets and runs tests for CI_PACKAGES or the whole workspace. Linux also runs the crate proofs, benches and installation tests."
 params = { cli = { type = "string", description = "The command line crate directory relative to the product root (e.g. `cli` or `crates/edges/cli`)." } }
 content = '''
 [[tools]]
@@ -34,7 +34,7 @@ timeout-seconds = 3600
 [[tools]]
 id = "check-all-targets"
 groups = ["check", "linux-check", "cross-os"]
-run = ["cargo", "check", "--workspace", "--all-targets", "--locked"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "check-all-targets"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -54,7 +54,7 @@ timeout-seconds = 3600
 id = "test-bdd"
 groups = ["check", "linux-check", "cross-os"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
-run = ["bash", "-c", "mkdir -p target/checks/bdd; set +e; cargo test --workspace --locked --all-features --test bdd > target/checks/bdd/stdout.log 2> target/checks/bdd/stderr.log; tool_status=$?; cat target/checks/bdd/stdout.log; cat target/checks/bdd/stderr.log >&2; printf '%s\\n' \"$tool_status\" > target/checks/bdd/status; exit \"$tool_status\""]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-bdd"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -77,7 +77,7 @@ id = "test-default"
 groups = ["release-tests", "default-tests", "cross-os"]
 # Tests are strictly pass or fail: no lock holds a failing test. nextest runs every libtest target; the BDD runners and the
 # doctests, which it cannot list, run in `test-bdd` and per-crate doc tools.
-run = ["cargo", "nextest", "run", "--workspace", "--locked"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-default"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -164,7 +164,7 @@ timeout-seconds = 3600
 [[tools]]
 id = "check-all-targets"
 groups = ["check", "linux-check", "cross-os"]
-run = ["cargo", "check", "--workspace", "--all-targets", "--locked"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "check-all-targets"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -184,7 +184,7 @@ timeout-seconds = 3600
 id = "test-bdd"
 groups = ["check", "linux-check", "cross-os"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
-run = ["bash", "-c", "mkdir -p target/checks/bdd; set +e; cargo test --workspace --locked --all-features --test bdd > target/checks/bdd/stdout.log 2> target/checks/bdd/stderr.log; tool_status=$?; cat target/checks/bdd/stdout.log; cat target/checks/bdd/stderr.log >&2; printf '%s\\n' \"$tool_status\" > target/checks/bdd/status; exit \"$tool_status\""]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-bdd"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -207,7 +207,7 @@ id = "test-default"
 groups = ["release-tests", "default-tests", "cross-os"]
 # Tests are strictly pass or fail: no lock holds a failing test. nextest runs every libtest target; the BDD runners and the
 # doctests, which it cannot list, run in `test-bdd` and per-crate doc tools.
-run = ["cargo", "nextest", "run", "--workspace", "--locked"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-default"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -290,7 +290,7 @@ timeout-seconds = 3600
 [[tools]]
 id = "check-all-targets"
 groups = ["check", "linux-check", "cross-os"]
-run = ["cargo", "check", "--workspace", "--all-targets", "--locked"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "check-all-targets"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -310,7 +310,7 @@ timeout-seconds = 3600
 id = "test-bdd"
 groups = ["check", "linux-check", "cross-os"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
-run = ["bash", "-c", "mkdir -p target/checks/bdd; set +e; cargo test --workspace --locked --all-features --test bdd > target/checks/bdd/stdout.log 2> target/checks/bdd/stderr.log; tool_status=$?; cat target/checks/bdd/stdout.log; cat target/checks/bdd/stderr.log >&2; printf '%s\\n' \"$tool_status\" > target/checks/bdd/status; exit \"$tool_status\""]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-bdd"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -333,7 +333,7 @@ id = "test-default"
 groups = ["release-tests", "default-tests", "cross-os"]
 # Tests are strictly pass or fail: no lock holds a failing test. nextest runs every libtest target; the BDD runners and the
 # doctests, which it cannot list, run in `test-bdd` and per-crate doc tools.
-run = ["cargo", "nextest", "run", "--workspace", "--locked"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-default"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -416,7 +416,7 @@ timeout-seconds = 3600
 [[tools]]
 id = "check-all-targets"
 groups = ["check", "linux-check", "cross-os"]
-run = ["cargo", "check", "--workspace", "--all-targets", "--locked"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "check-all-targets"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -436,7 +436,7 @@ timeout-seconds = 3600
 id = "test-bdd"
 groups = ["check", "linux-check", "cross-os"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
-run = ["bash", "-c", "mkdir -p target/checks/bdd; set +e; cargo test --workspace --locked --all-features --test bdd > target/checks/bdd/stdout.log 2> target/checks/bdd/stderr.log; tool_status=$?; cat target/checks/bdd/stdout.log; cat target/checks/bdd/stderr.log >&2; printf '%s\\n' \"$tool_status\" > target/checks/bdd/status; exit \"$tool_status\""]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-bdd"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -459,7 +459,7 @@ id = "test-default"
 groups = ["release-tests", "default-tests", "cross-os"]
 # Tests are strictly pass or fail: no lock holds a failing test. nextest runs every libtest target; the BDD runners and the
 # doctests, which it cannot list, run in `test-bdd` and per-crate doc tools.
-run = ["cargo", "nextest", "run", "--workspace", "--locked"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-default"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -547,7 +547,7 @@ timeout-seconds = 3600
 [[tools]]
 id = "check-all-targets"
 groups = ["check", "linux-check", "cross-os"]
-run = ["cargo", "check", "--workspace", "--all-targets", "--locked"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "check-all-targets"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -567,7 +567,7 @@ timeout-seconds = 3600
 id = "test-bdd"
 groups = ["check", "linux-check", "cross-os"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
-run = ["bash", "-c", "mkdir -p target/checks/bdd; set +e; cargo test --workspace --locked --all-features --test bdd > target/checks/bdd/stdout.log 2> target/checks/bdd/stderr.log; tool_status=$?; cat target/checks/bdd/stdout.log; cat target/checks/bdd/stderr.log >&2; printf '%s\\n' \"$tool_status\" > target/checks/bdd/status; exit \"$tool_status\""]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-bdd"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -590,7 +590,7 @@ id = "test-default"
 groups = ["release-tests", "default-tests", "cross-os"]
 # Tests are strictly pass or fail: no lock holds a failing test. nextest runs every libtest target; the BDD runners and the
 # doctests, which it cannot list, run in `test-bdd` and per-crate doc tools.
-run = ["cargo", "nextest", "run", "--workspace", "--locked"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-default"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -673,7 +673,7 @@ timeout-seconds = 3600
 [[tools]]
 id = "check-all-targets"
 groups = ["check", "linux-check", "cross-os"]
-run = ["cargo", "check", "--workspace", "--all-targets", "--locked"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "check-all-targets"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -693,7 +693,7 @@ timeout-seconds = 3600
 id = "test-bdd"
 groups = ["check", "linux-check", "cross-os"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
-run = ["bash", "-c", "mkdir -p target/checks/bdd; set +e; cargo test --workspace --locked --all-features --test bdd > target/checks/bdd/stdout.log 2> target/checks/bdd/stderr.log; tool_status=$?; cat target/checks/bdd/stdout.log; cat target/checks/bdd/stderr.log >&2; printf '%s\\n' \"$tool_status\" > target/checks/bdd/status; exit \"$tool_status\""]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-bdd"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -716,7 +716,7 @@ id = "test-default"
 groups = ["release-tests", "default-tests", "cross-os"]
 # Tests are strictly pass or fail: no lock holds a failing test. nextest runs every libtest target; the BDD runners and the
 # doctests, which it cannot list, run in `test-bdd` and per-crate doc tools.
-run = ["cargo", "nextest", "run", "--workspace", "--locked"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-default"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -797,7 +797,7 @@ timeout-seconds = 1800
 [[tools]]
 id = "check-all-targets"
 groups = ["check", "linux-check", "cross-os"]
-run = ["cargo", "check", "--workspace", "--all-targets", "--locked"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "check-all-targets"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -817,7 +817,7 @@ timeout-seconds = 3600
 id = "test-bdd"
 groups = ["check", "linux-check", "cross-os"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
-run = ["bash", "-c", "mkdir -p target/checks/bdd; set +e; cargo test --workspace --locked --all-features --test bdd > target/checks/bdd/stdout.log 2> target/checks/bdd/stderr.log; tool_status=$?; cat target/checks/bdd/stdout.log; cat target/checks/bdd/stderr.log >&2; printf '%s\\n' \"$tool_status\" > target/checks/bdd/status; exit \"$tool_status\""]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-bdd"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -840,7 +840,7 @@ id = "test-default"
 groups = ["release-tests", "default-tests", "cross-os"]
 # Tests are strictly pass or fail: no lock holds a failing test. nextest runs every libtest target; the BDD runners and the
 # doctests, which it cannot list, run in `test-bdd` and per-crate doc tools.
-run = ["cargo", "nextest", "run", "--workspace", "--locked"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-default"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -928,7 +928,7 @@ timeout-seconds = 3600
 [[tools]]
 id = "check-all-targets"
 groups = ["check", "linux-check", "cross-os"]
-run = ["cargo", "check", "--workspace", "--all-targets", "--locked"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "check-all-targets"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -941,7 +941,7 @@ timeout-seconds = 3600
 id = "test-bdd"
 groups = ["check", "linux-check", "cross-os"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
-run = ["bash", "-c", "mkdir -p target/checks/bdd; set +e; cargo test --workspace --locked --all-features --test bdd > target/checks/bdd/stdout.log 2> target/checks/bdd/stderr.log; tool_status=$?; cat target/checks/bdd/stdout.log; cat target/checks/bdd/stderr.log >&2; printf '%s\\n' \"$tool_status\" > target/checks/bdd/status; exit \"$tool_status\""]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-bdd"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -964,7 +964,7 @@ id = "test-default"
 groups = ["release-tests", "default-tests", "cross-os"]
 # Tests are strictly pass or fail: no lock holds a failing test. nextest runs every libtest target; the BDD runners and the
 # doctests, which it cannot list, run in `test-bdd` and per-crate doc tools.
-run = ["cargo", "nextest", "run", "--workspace", "--locked"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-default"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -1054,7 +1054,7 @@ timeout-seconds = 3600
 [[tools]]
 id = "check-all-targets"
 groups = ["check", "linux-check", "cross-os"]
-run = ["cargo", "check", "--workspace", "--all-targets", "--locked"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "check-all-targets"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -1090,7 +1090,7 @@ id = "test-default"
 groups = ["release-tests", "default-tests", "cross-os"]
 # Tests are strictly pass or fail: no lock holds a failing test. nextest runs every libtest target; the BDD runners and the
 # doctests, which it cannot list, run in `test-bdd` and per-crate doc tools.
-run = ["cargo", "nextest", "run", "--workspace", "--locked"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-default"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -1177,7 +1177,7 @@ timeout-seconds = 3600
 [[tools]]
 id = "check-all-targets"
 groups = ["check", "linux-check", "cross-os"]
-run = ["cargo", "check", "--workspace", "--all-targets", "--locked"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "check-all-targets"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -1197,7 +1197,7 @@ timeout-seconds = 3600
 id = "test-bdd"
 groups = ["check", "linux-check", "cross-os"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
-run = ["bash", "-c", "mkdir -p target/checks/bdd; set +e; cargo test --workspace --locked --all-features --test bdd > target/checks/bdd/stdout.log 2> target/checks/bdd/stderr.log; tool_status=$?; cat target/checks/bdd/stdout.log; cat target/checks/bdd/stderr.log >&2; printf '%s\\n' \"$tool_status\" > target/checks/bdd/status; exit \"$tool_status\""]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-bdd"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -1213,7 +1213,7 @@ id = "test-default"
 groups = ["release-tests", "default-tests", "cross-os"]
 # Tests are strictly pass or fail: no lock holds a failing test. nextest runs every libtest target; the BDD runners and the
 # doctests, which it cannot list, run in `test-bdd` and per-crate doc tools.
-run = ["cargo", "nextest", "run", "--workspace", "--locked"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-default"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -1263,6 +1263,7 @@ then.findings = [
   { rule = 'asymptote-config#template', path = 'asymptote.toml' },
   { rule = 'asymptote-config#template', path = 'asymptote.toml' },
   { rule = 'asymptote-config#template', path = 'asymptote.toml' },
+  { rule = 'asymptote-config#template', path = 'asymptote.toml' },
 ]
 
 [[scenarios]]
@@ -1301,7 +1302,7 @@ timeout-seconds = 3600
 [[tools]]
 id = "check-all-targets"
 groups = ["check", "linux-check", "cross-os"]
-run = ["cargo", "check", "--workspace", "--all-targets", "--locked"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "check-all-targets"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -1321,7 +1322,7 @@ timeout-seconds = 3600
 id = "test-bdd"
 groups = ["check", "linux-check", "cross-os"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
-run = ["bash", "-c", "mkdir -p target/checks/bdd; set +e; cargo test --workspace --locked --all-features --test bdd > target/checks/bdd/stdout.log 2> target/checks/bdd/stderr.log; tool_status=$?; cat target/checks/bdd/stdout.log; cat target/checks/bdd/stderr.log >&2; printf '%s\\n' \"$tool_status\" > target/checks/bdd/status; exit \"$tool_status\""]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-bdd"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -1336,7 +1337,7 @@ id = "test-default"
 groups = ["release-tests", "default-tests", "cross-os"]
 # Tests are strictly pass or fail: no lock holds a failing test. nextest runs every libtest target; the BDD runners and the
 # doctests, which it cannot list, run in `test-bdd` and per-crate doc tools.
-run = ["cargo", "nextest", "run", "--workspace", "--locked"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-default"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -1424,7 +1425,7 @@ timeout-seconds = 3600
 [[tools]]
 id = "check-all-targets"
 groups = ["check", "linux-check", "cross-os"]
-run = ["cargo", "check", "--workspace", "--all-targets", "--locked"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "check-all-targets"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -1444,7 +1445,7 @@ timeout-seconds = 3600
 id = "test-bdd"
 groups = ["check", "linux-check", "cross-os"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
-run = ["bash", "-c", "mkdir -p target/checks/bdd; set +e; cargo test --workspace --locked --all-features --test bdd > target/checks/bdd/stdout.log 2> target/checks/bdd/stderr.log; tool_status=$?; cat target/checks/bdd/stdout.log; cat target/checks/bdd/stderr.log >&2; printf '%s\\n' \"$tool_status\" > target/checks/bdd/status; exit \"$tool_status\""]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-bdd"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -1509,7 +1510,6 @@ then.findings = [
   { rule = 'asymptote-config#template', path = 'asymptote.toml' },
   { rule = 'asymptote-config#template', path = 'asymptote.toml' },
   { rule = 'asymptote-config#template', path = 'asymptote.toml' },
-  { rule = 'asymptote-config#template', path = 'asymptote.toml' },
 ]
 
 [[scenarios]]
@@ -1548,7 +1548,7 @@ timeout-seconds = 3600
 [[tools]]
 id = "check-all-targets"
 groups = ["check", "linux-check", "cross-os"]
-run = ["cargo", "check", "--workspace", "--all-targets", "--locked"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "check-all-targets"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -1568,7 +1568,7 @@ timeout-seconds = 3600
 id = "test-bdd"
 groups = ["check", "linux-check", "cross-os"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
-run = ["bash", "-c", "mkdir -p target/checks/bdd; set +e; cargo test --workspace --locked --all-features --test bdd > target/checks/bdd/stdout.log 2> target/checks/bdd/stderr.log; tool_status=$?; cat target/checks/bdd/stdout.log; cat target/checks/bdd/stderr.log >&2; printf '%s\\n' \"$tool_status\" > target/checks/bdd/status; exit \"$tool_status\""]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-bdd"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -1591,7 +1591,7 @@ id = "test-default"
 groups = ["release-tests", "default-tests", "cross-os"]
 # Tests are strictly pass or fail: no lock holds a failing test. nextest runs every libtest target; the BDD runners and the
 # doctests, which it cannot list, run in `test-bdd` and per-crate doc tools.
-run = ["cargo", "nextest", "run", "--workspace", "--locked"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-default"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -1674,7 +1674,7 @@ timeout-seconds = 3600
 [[tools]]
 id = "check-all-targets"
 groups = ["check", "linux-check", "cross-os"]
-run = ["cargo", "check", "--workspace", "--all-targets", "--locked"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "check-all-targets"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -1694,7 +1694,7 @@ timeout-seconds = 3600
 id = "test-bdd"
 groups = ["check", "linux-check", "cross-os"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
-run = ["bash", "-c", "mkdir -p target/checks/bdd; set +e; cargo test --workspace --locked --all-features --test bdd > target/checks/bdd/stdout.log 2> target/checks/bdd/stderr.log; tool_status=$?; cat target/checks/bdd/stdout.log; cat target/checks/bdd/stderr.log >&2; printf '%s\\n' \"$tool_status\" > target/checks/bdd/status; exit \"$tool_status\""]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-bdd"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -1717,7 +1717,7 @@ id = "test-default"
 groups = ["release-tests", "default-tests", "cross-os"]
 # Tests are strictly pass or fail: no lock holds a failing test. nextest runs every libtest target; the BDD runners and the
 # doctests, which it cannot list, run in `test-bdd` and per-crate doc tools.
-run = ["cargo", "nextest", "run", "--workspace", "--locked"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-default"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -1799,7 +1799,7 @@ timeout-seconds = 3600
 [[tools]]
 id = "check-all-targets"
 groups = ["check", "linux-check", "cross-os"]
-run = ["cargo", "check", "--workspace", "--all-targets", "--locked"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "check-all-targets"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -1819,7 +1819,7 @@ timeout-seconds = 3600
 id = "test-bdd"
 groups = ["check", "linux-check", "cross-os"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
-run = ["bash", "-c", "mkdir -p target/checks/bdd; set +e; cargo test --workspace --locked --all-features --test bdd > target/checks/bdd/stdout.log 2> target/checks/bdd/stderr.log; tool_status=$?; cat target/checks/bdd/stdout.log; cat target/checks/bdd/stderr.log >&2; printf '%s\\n' \"$tool_status\" > target/checks/bdd/status; exit \"$tool_status\""]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-bdd"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -1842,7 +1842,7 @@ id = "test-default"
 groups = ["release-tests", "default-tests", "cross-os"]
 # Tests are strictly pass or fail: no lock holds a failing test. nextest runs every libtest target; the BDD runners and the
 # doctests, which it cannot list, run in `test-bdd` and per-crate doc tools.
-run = ["cargo", "nextest", "run", "--workspace", "--locked"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-default"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -1924,7 +1924,7 @@ timeout-seconds = 3600
 [[tools]]
 id = "check-all-targets"
 groups = ["check", "linux-check", "cross-os"]
-run = ["cargo", "check", "--workspace", "--all-targets", "--locked"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "check-all-targets"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -1944,7 +1944,7 @@ timeout-seconds = 3600
 id = "test-bdd"
 groups = ["check", "linux-check", "cross-os"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
-run = ["bash", "-c", "mkdir -p target/checks/bdd; set +e; cargo test --workspace --locked --all-features --test bdd > target/checks/bdd/stdout.log 2> target/checks/bdd/stderr.log; tool_status=$?; cat target/checks/bdd/stdout.log; cat target/checks/bdd/stderr.log >&2; printf '%s\\n' \"$tool_status\" > target/checks/bdd/status; exit \"$tool_status\""]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-bdd"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -1967,7 +1967,7 @@ id = "test-default"
 groups = ["release-tests", "default-tests", "cross-os"]
 # Tests are strictly pass or fail: no lock holds a failing test. nextest runs every libtest target; the BDD runners and the
 # doctests, which it cannot list, run in `test-bdd` and per-crate doc tools.
-run = ["cargo", "nextest", "run", "--workspace", "--locked"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-default"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -2060,7 +2060,7 @@ timeout-seconds = 3600
 [[tools]]
 id = "check-all-targets"
 groups = ["check", "linux-check", "cross-os"]
-run = ["cargo", "check", "--workspace", "--all-targets", "--locked"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "check-all-targets"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -2080,7 +2080,7 @@ timeout-seconds = 3600
 id = "test-bdd"
 groups = ["check", "linux-check", "cross-os"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
-run = ["bash", "-c", "mkdir -p target/checks/bdd; set +e; cargo test --workspace --locked --all-features --test bdd > target/checks/bdd/stdout.log 2> target/checks/bdd/stderr.log; tool_status=$?; cat target/checks/bdd/stdout.log; cat target/checks/bdd/stderr.log >&2; printf '%s\\n' \"$tool_status\" > target/checks/bdd/status; exit \"$tool_status\""]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-bdd"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -2103,7 +2103,7 @@ id = "test-default"
 groups = ["release-tests", "default-tests", "cross-os"]
 # Tests are strictly pass or fail: no lock holds a failing test. nextest runs every libtest target; the BDD runners and the
 # doctests, which it cannot list, run in `test-bdd` and per-crate doc tools.
-run = ["cargo", "nextest", "run", "--workspace", "--locked"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-default"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -2190,7 +2190,7 @@ timeout-seconds = 3600
 [[tools]]
 id = "check-all-targets"
 groups = ["check", "linux-check", "cross-os"]
-run = ["cargo", "check", "--workspace", "--all-targets", "--locked"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "check-all-targets"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -2210,7 +2210,7 @@ timeout-seconds = 3600
 id = "test-bdd"
 groups = ["check", "linux-check", "cross-os"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
-run = ["bash", "-c", "mkdir -p target/checks/bdd; set +e; cargo test --workspace --locked --all-features --test bdd > target/checks/bdd/stdout.log 2> target/checks/bdd/stderr.log; tool_status=$?; cat target/checks/bdd/stdout.log; cat target/checks/bdd/stderr.log >&2; printf '%s\\n' \"$tool_status\" > target/checks/bdd/status; exit \"$tool_status\""]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-bdd"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -2233,7 +2233,7 @@ id = "test-default"
 groups = ["release-tests", "default-tests", "cross-os"]
 # Tests are strictly pass or fail: no lock holds a failing test. nextest runs every libtest target; the BDD runners and the
 # doctests, which it cannot list, run in `test-bdd` and per-crate doc tools.
-run = ["cargo", "nextest", "run", "--workspace", "--locked"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-default"]
 timeout-seconds = 3600
 
 [[tools]]

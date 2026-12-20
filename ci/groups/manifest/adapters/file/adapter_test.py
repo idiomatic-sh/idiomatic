@@ -31,14 +31,14 @@ def test_a_product_without_the_manifest_has_none(tmp_path) -> None:
     assert FileManifest(tmp_path).groups("ryo") is None
 
 
-def test_has_api_package_checks_workspace_metadata_api_package(tmp_path) -> None:
+def test_api_package_checks_workspace_metadata_api_package(tmp_path) -> None:
     ryo = tmp_path / "projects" / "ryo" / "Cargo.toml"
     ryo.parent.mkdir(parents=True)
     ryo.write_text('[workspace.metadata.api]\nnightly = "nightly-2026-08-01"\n')
-    assert FileManifest(tmp_path).has_api_package("ryo") is False
+    assert FileManifest(tmp_path).api_package("ryo") is None
 
     sdk = tmp_path / "projects" / "sdk" / "Cargo.toml"
     sdk.parent.mkdir(parents=True)
     sdk.write_text('[workspace.metadata.api]\npackage = "idiomatic-sh-sdk"\nnightly = "nightly-2026-08-01"\n')
-    assert FileManifest(tmp_path).has_api_package("sdk") is True
-    assert FileManifest(tmp_path).has_api_package("missing") is False
+    assert FileManifest(tmp_path).api_package("sdk") == "idiomatic-sh-sdk"
+    assert FileManifest(tmp_path).api_package("missing") is None

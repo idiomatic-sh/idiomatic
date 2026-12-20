@@ -414,8 +414,57 @@ def test_shared_definitions_keep_full_tastemaker_checks_alongside_narrow_crate_c
 
 def test_only_an_api_package_adds_the_macos_group():
     selection = job("projects/ryo/Cargo.toml")
-    selection.groups = FakeGroups({"ryo": {"python-release", "memory"}}, api_products={"ryo"})
+    selection.groups = FakeGroups({"ryo": {"python-release", "memory"}}, api_packages={"ryo": "idiomatic-sh-ryo-engine"})
     assert selection.workspace_rows(selection.run(Request("pull_request", ""))) == [{
         "product": "ryo", "msrv": "1.97", "tests": "linux-check,memory,python-release",
-        "macos": "cross-os,api",
+        "macos": "cross-os,api", "packages": "",
     }]
+
+
+@pytest.mark.parametrize(("api", "macos"), [
+    ("idiomatic-sh-ryo", "cross-os,api"),
+    ("idiomatic-sh-ryo-engine", "cross-os,api"),
+    ("idiomatic-sh-ryo-table", "cross-os"),
+])
+def test_macos_api_follows_the_reverse_dependency_closure(api, macos):
+    selection = job("projects/ryo/crates/engine/src/lib.rs")
+    selection.groups = FakeGroups({"ryo": set()}, api_packages={"ryo": api})
+    row, = selection.workspace_rows(selection.run(Request("pull_request", "")))
+    assert row["packages"] == "idiomatic-sh-ryo-engine,idiomatic-sh-ryo"
+    assert row["macos"] == macos
+
+
+@pytest.mark.parametrize("path", [
+    "projects/ryo/Cargo.toml",
+    "projects/ryo/Cargo.lock",
+    "projects/ryo/tastemaker.lock",
+    "projects/ryo/.asymptote/operations/tests.lock",
+    "projects/ryo/crates/kernel/table/interface/src/lib.rs",
+    "tools/perf/e2e-gate/runner/src/main.rs",
+    "ci/changes/use_case.py",
+])
+def test_workspace_inputs_and_empty_or_complete_selections_keep_workspace_checks(path):
+    selection = job(path)
+    selection.groups = FakeGroups({product: set() for product in DEFAULT_CRATES})
+    rows = selection.workspace_rows(selection.run(Request("pull_request", "")))
+    assert rows and all(row["packages"] == "" for row in rows)
+
+
+def test_package_scope_is_per_product_and_readers_keep_workspace_checks():
+    selection = job(
+        "projects/ryo/crates/edges/cli/src/main.rs",
+        "projects/asymptote/cli/src/main.rs",
+        built={"tastemaker": {"ryo"}},
+    )
+    selection.groups = FakeGroups({product: set() for product in DEFAULT_CRATES})
+    rows = selection.workspace_rows(selection.run(Request("pull_request", "")))
+    assert {row["product"]: row["packages"] for row in rows} == {
+        "ryo": "idiomatic-sh-ryo", "tastemaker": "", "asymptote": "idiomatic-sh-asymptote",
+    }
+
+
+def test_main_push_keeps_workspace_checks_even_for_a_leaf_edit():
+    selection = job("projects/ryo/crates/edges/cli/src/main.rs")
+    selection.groups = FakeGroups({"ryo": set()})
+    row, = selection.workspace_rows(selection.run(Request("push", "", "a" * 40)))
+    assert row["packages"] == ""

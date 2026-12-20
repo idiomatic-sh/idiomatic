@@ -312,6 +312,7 @@ jobs:
           key: cargo-bin-pr-cross-${{ matrix.workspace.product }}-${{ matrix.runner == 'macos-26' && contains(matrix.workspace.macos, ',api') }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml', 'tastemaker.toml') }}
       - env:
           PRODUCT: ${{ matrix.workspace.product }}
+          CI_PACKAGES: ${{ matrix.workspace.packages }}
           CHECK_GROUPS: ${{ matrix.runner == 'macos-26' && matrix.workspace.macos || 'cross-os' }}
         run: asymptote check --format github --timings=tree --root "projects/$PRODUCT" --groups "$CHECK_GROUPS"
   check-coverage:
@@ -490,6 +491,7 @@ jobs:
           key: cargo-bin-pr-release-tests-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml', 'tastemaker.toml') }}
       - env:
           PRODUCT: ${{ matrix.workspace.product }}
+          CI_PACKAGES: ${{ matrix.workspace.packages }}
           CHECK_GROUPS: ${{ matrix.suite == 'linux-check' && matrix.workspace.tests || matrix.suite }}
         run: asymptote check --format github --timings=tree --root "projects/$PRODUCT" --groups "$CHECK_GROUPS"
   check-msrv:

@@ -608,6 +608,10 @@ def test_product_scoped_pr_selection() -> None:
     # Ryo CSS PR closes over css -> cli (2 crates, not 28!).
     ryo_css = changed("projects/ryo/crates/languages/adapters/css/src/lib.rs")
     assert [c.crate for c in ryo_css.crates] == ["cli", "css"]
+    gate = changes_composition.build()
+    assert gate.workspace_rows(ryo_css)[0]["packages"] == "idiomatic-sh-ryo,idiomatic-sh-ryo-css"
+    assert gate.workspace_rows(ryo_cli)[0]["packages"] == "idiomatic-sh-ryo"
+    assert gate.workspace_rows(changed("projects/ryo/Cargo.lock"))[0]["packages"] == ""
     # E2E-gate-only PR runs Ryo workspace checks without crate shards.
     assert changed("tools/perf/e2e-gate/runner/src/gate.rs") == ChangesPlan(
         products=("ryo",), crates=(), perf_products=("ryo",), skips=("crate",)
@@ -821,6 +825,12 @@ def test_cached_merge_checks_select_their_profiles_and_groups() -> None:
         steps = job["steps"]
         product = "${{ matrix.workspace.product }}" if "workspace" in job["strategy"]["matrix"] else "${{ matrix.product }}"
         assert steps[-1]["env"]["PRODUCT"] == product
+        scoped = [step for step in steps if "CI_PACKAGES" in step.get("env", {})]
+        if name in {"check-cross-os", "check-release-tests"}:
+            assert scoped == [steps[-1]]
+            assert scoped[0]["env"]["CI_PACKAGES"] == "${{ matrix.workspace.packages }}"
+        else:
+            assert not scoped
         if groups:
             assert steps[-1]["run"] == f'asymptote check --format github --timings=tree --root "projects/$PRODUCT" --groups {groups}'
         assert any(step.get("run") == f"uv run --script tools/install.py --profile {profile} --no-build" for step in steps)
@@ -1094,13 +1104,6 @@ def test_ryo_ownership_contracts_and_bench_tool() -> None:
     assert {"pr-perf-main", "bench"} <= set(by_id["component-timings"]["groups"])
     assert by_id["component-timings"]["run"] == ["python3", "../../ci/scripts/checks/component_timings.py"]
 
-    expected_default_run = [
-        "cargo",
-        "nextest",
-        "run",
-        "--workspace",
-        "--locked",
-    ]
     retired_side_checks = {
         "port-contracts",
         "collection-contracts",
@@ -1116,7 +1119,6 @@ def test_ryo_ownership_contracts_and_bench_tool() -> None:
         assert retired_side_checks.isdisjoint(product_tools), product
         assert "test-core" not in product_tools and "test-cli" not in product_tools, product
         assert "test-main" not in product_tools and "test-affected" not in product_tools, product
-        assert product_tools["test-default"]["run"] == expected_default_run, product
         assert [tid for tid, t in product_tools.items() if "clippy" in t["groups"]] == ["cargo-clippy"], product
         for tid, tool in product_tools.items():
             crate_groups = [g for g in tool["groups"] if g.startswith("crate/")]
@@ -1319,7 +1321,8 @@ def test_upfront_groups_prove_each_platform_and_partition_linux_without_duplicat
     assert members("test-benches") == {"test-benches"}
     assert members("cross-os") == {"check-all-targets", "test-default", "test-bdd"}
     by_id = {tool["id"]: tool for tool in tools}
-    assert by_id["check-all-targets"]["run"] == ["cargo", "check", "--workspace", "--all-targets", "--locked"]
+    for check in members("cross-os"):
+        assert by_id[check]["run"] == ["python3", "../../ci/scripts/checks/cargo_scope.py", check]
     assert by_id["test-benches"]["run"] == ["python3", "../../ci/scripts/checks/test_benches.py"]
     assert next(t["run"] for t in tools if t["id"] == "coverage") == [
         "cargo", "llvm-cov", "nextest", "--workspace", "--all-features", "--locked"
@@ -1338,8 +1341,9 @@ def test_upfront_groups_prove_each_platform_and_partition_linux_without_duplicat
         plan = gate.run(ChangesRequest(event, product))
     row, = gate.workspace_rows(plan)
     assert row["product"] == product
+    assert row["packages"] == ""
     assert row["msrv"] == tomllib.loads(read(ROOT / "projects" / product / "Cargo.toml"))["workspace"]["package"]["rust-version"]
-    assert row["macos"] == "cross-os" + (",api" if gate.groups.has_api_package(product) else "")
+    assert row["macos"] == "cross-os" + (",api" if gate.groups.api_package(product) else "")
     for perf in ("pr-perf", "pr-perf-main"):
         buckets = [members("lint"), members("release-dylint"), members("release-coverage"), members("release-msrv"),
                    members("clippy", "release-clippy", "release-hack", "release-resolution"), members(*row["tests"].split(",")),

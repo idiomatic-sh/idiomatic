@@ -537,6 +537,8 @@ WRAPPERS = {
     "memory-allocation": {"cargo", "python3"},
     "check-e2e-gate": {"cargo"},
     "component-timings": {"git", "cargo"},
+    "check-all-targets": {"cargo"},
+    "test-default": {"cargo", "cargo-nextest"},
     "test-bdd": {"cargo"},
     "test-benches": {"cargo"},
     "test-doc": {"cargo", "python3"},

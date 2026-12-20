@@ -1,3 +1,7 @@
+## 0.3.62
+
+Use rust-product 0.2.6 for scoped checks and optimized test dependencies.
+
 ## 0.3.61
 
 Use rust-product 0.2.5 for the parallel merge gate.

@@ -1,3 +1,7 @@
+## 0.16.0
+
+Scope Cargo checks, Nextest, BDD and benches to CI_PACKAGES when supplied.
+
 ## 0.15.0
 
 Check all targets, BDD and default tests across platforms. Isolate parallel bench tests and installation smoke tests in the Linux matrix.

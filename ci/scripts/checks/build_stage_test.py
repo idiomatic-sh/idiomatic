@@ -1,5 +1,7 @@
 """Build artifacts and mandatory quality remain independent CI verdicts."""
+import os
 import subprocess
+import sys
 import tomllib
 from pathlib import Path
 
@@ -78,13 +80,24 @@ def test_ci_tests_runs_the_workspace_templates_pytest_line():
 
 
 @pytest.mark.parametrize("status", [0, 101])
-def test_failed_tool_stdout_is_retained_without_changing_the_command(tmp_path, status):
+def test_bdd_retains_both_streams_and_exit_status(tmp_path, status, monkeypatch):
     data = tomllib.loads((ROOT / "projects/ryo/asymptote.toml").read_text())
     expected = ["cargo", "test", "--workspace", "--locked", "--all-features", "--test", "bdd"]
     output = tmp_path / "target/checks/bdd"
     command = next(item for item in data["tools"] if item["id"] == "test-bdd")["run"]
-    fake = f'{expected[0]}() {{ printf "%s\\0" "$@" > child-arguments; printf "underlying failed scenario\\n"; printf "child stderr\\n" >&2; return {status}; }}; '
-    result = subprocess.run([*command[:2], fake + command[2]], cwd=tmp_path, capture_output=True, text=True, check=False)
+    cargo = tmp_path / "cargo"
+    cargo.write_text(
+        "#!/bin/sh\n"
+        'printf "%s\\0" "$@" > child-arguments\n'
+        'echo "underlying failed scenario"\n'
+        'echo "child stderr" >&2\n'
+        f"exit {status}\n"
+    )
+    cargo.chmod(0o755)
+    monkeypatch.delenv("CI_PACKAGES", raising=False)
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+    script = (ROOT / "projects/ryo" / command[1]).resolve()
+    result = subprocess.run([sys.executable, script, *command[2:]], cwd=tmp_path, capture_output=True, text=True)
     assert result.returncode == status
     assert (tmp_path / "child-arguments").read_bytes().split(b"\0")[:-1] == [arg.encode() for arg in expected[1:]]
     assert (output / "stdout.log").read_text() == result.stdout == "underlying failed scenario\n"

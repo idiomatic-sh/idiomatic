@@ -29,9 +29,9 @@ class FileManifest(Manifest):
         tools = tomllib.loads(manifest.read_text(encoding="utf-8"))["tools"]
         return tuple(tool["id"] for tool in tools if group in tool.get("groups", ()))
 
-    def has_api_package(self, product: str) -> bool:
+    def api_package(self, product: str) -> str | None:
         cargo = self.root / "projects" / product / "Cargo.toml"
         if not cargo.is_file():
-            return False
+            return None
         api = tomllib.loads(cargo.read_text(encoding="utf-8")).get("workspace", {}).get("metadata", {}).get("api", {})
-        return "package" in api
+        return api.get("package")

@@ -1,3 +1,7 @@
+## 0.2.6
+
+Use asymptote-config 0.16.0 and cargo-workspace 0.16.2 for scoped checks and optimized test dependencies.
+
 ## 0.2.5
 
 Use asymptote-config 0.15.0 for cross-platform checks and parallel Linux test jobs.

@@ -3,9 +3,9 @@
 A job that runs the same groups for every product asks each product for the ones its tools declare, since asymptote refuses a
 `--groups` naming a group no tool of the product declares. A group no product declares is refused, not dropped, so a misspelt
 group never leaves a check unseen; so are a product with no `asymptote.toml` and a product left with no group to run.
-The nightly workflow's check is one job per row of `nightly_rows`: only the slow nightly-only suites (`repository-nightly`,
-`nightly-32bit`, `cpu-instructions`, `bench`, and per-crate `nightly-mutants`) that `check.yml` does not already prove on
-every pull request and push to `main`.
+On pull requests and pushes to main, `check.yml` runs the full Linux suites and cross-OS
+`check-all-targets`, `test-default` and `test-bdd`, plus `api` on macOS when applicable.
+`nightly.yml` runs only `repository-nightly`, `nightly-32bit`, `cpu-instructions`, `bench` and `nightly-mutants`.
 """
 
 from __future__ import annotations
