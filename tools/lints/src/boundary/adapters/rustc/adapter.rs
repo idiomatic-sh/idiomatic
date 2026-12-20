@@ -159,28 +159,37 @@ impl BoundaryRustcAdapter {
     }
 
     fn is_impl_trait_param<'tcx>(context: TyCtxt<'tcx>, owner: DefId, value: Ty<'tcx>) -> bool {
-        let Some(implementation) = context.impl_of_assoc(owner) else {
-            return false;
+        let implementation = match context.def_kind(owner) {
+            DefKind::Impl { of_trait: true } => owner,
+            _ => match context.impl_of_assoc(owner) {
+                Some(imp) if matches!(context.def_kind(imp), DefKind::Impl { of_trait: true }) => {
+                    imp
+                }
+                _ => return false,
+            },
         };
-        if !matches!(
-            context.def_kind(implementation),
-            DefKind::Impl { of_trait: true }
-        ) {
-            return false;
-        }
-        context
+        let trait_ref = context
             .impl_trait_ref(implementation)
             .instantiate_identity()
-            .skip_norm_wip()
+            .skip_norm_wip();
+        if !Self::selected_nominal_trait(context, trait_ref.def_id) {
+            return false;
+        }
+        trait_ref
             .args
             .types()
             .skip(1)
             .any(|argument| argument == value)
     }
 
+    fn selected_nominal_trait(context: TyCtxt<'_>, trait_id: DefId) -> bool {
+        Self::selected(context, trait_id) && !context.trait_def(trait_id).has_auto_impl
+    }
+
     fn is_method_param(context: TyCtxt<'_>, owner: DefId, parameter: ty::ParamTy) -> bool {
-        parameter.index
-            >= u32::try_from(context.generics_of(owner).parent_count).unwrap_or(u32::MAX)
+        context.impl_of_assoc(owner).is_some()
+            && parameter.index
+                >= u32::try_from(context.generics_of(owner).parent_count).unwrap_or(u32::MAX)
     }
 
     fn nominal_type<'tcx>(
@@ -284,8 +293,8 @@ impl BoundaryRustcAdapter {
             {
                 return false;
             }
-            // A selected interface trait enforces nominal receivers on every impl.
-            if Self::selected(context, trait_id) {
+            // A selected non-auto interface trait enforces nominal receivers on every impl.
+            if Self::selected_nominal_trait(context, trait_id) {
                 return true;
             }
             // Smart pointers dereferencing to a proven-nominal target (`Deref<Target = Port>`):
@@ -429,7 +438,7 @@ impl BoundaryRustcAdapter {
                             == value =>
                 {
                     let trait_id = predicate.trait_ref.def_id;
-                    if Self::selected(context.tcx, trait_id) {
+                    if Self::selected_nominal_trait(context.tcx, trait_id) {
                         has_selected_bound = true;
                     }
                     if context.tcx.is_diagnostic_item(sym::Iterator, trait_id) {

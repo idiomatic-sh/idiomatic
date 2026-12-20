@@ -284,6 +284,16 @@ fn compiler_policy_checks_defining_interfaces_across_crates() {
             Expected::Unproven,
         ),
         (
+            "generic impl blanket param",
+            include_str!("fixtures/generic_impl_blanket_param.rs"),
+            Expected::Unproven,
+        ),
+        (
+            "generic impl blanket wrapped param",
+            include_str!("fixtures/generic_impl_blanket_wrapped_param.rs"),
+            Expected::Unproven,
+        ),
+        (
             "generic impl selected projection",
             include_str!("fixtures/generic_impl_selected_projection.rs"),
             Expected::Accepted,
