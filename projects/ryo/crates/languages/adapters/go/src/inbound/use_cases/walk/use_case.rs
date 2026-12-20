@@ -292,31 +292,19 @@ where
         let tree = &mut *self.tree;
         let scratch = self.scratch.as_mut();
         let file_kind = GoFileKind::from(request.path);
-        {
-            let start = provider
+        if file_kind == GoFileKind::Module {
+            let syntax = provider
                 .ports
                 .instruments
                 .enter(PointName::from(GoPoint::Syntax));
-            let syntax_result = if file_kind == GoFileKind::Module {
-                M::Reader::from((&provider.ports.modfile, &mut *tree)).read(request.source);
-                Ok(())
-            } else {
-                S::Reader::from((&provider.ports.syntax, &mut *tree, &mut scratch.syntax))
-                    .read(&request)
-            };
-            provider.ports.instruments.leave(start, &[]);
-            syntax_result?;
-        }
-        // Go source roles are complete before the parser releases its scanner.
-        // Only module files bypass that reader.
-        {
+            M::Reader::from((&provider.ports.modfile, &mut *tree)).read(request.source);
+            provider.ports.instruments.leave(syntax, &[]);
+
             let start = provider
                 .ports
                 .instruments
                 .enter(PointName::from(GoPoint::Tree));
-            let classified = if request.fields == FieldRequest::Unwanted {
-                Count::from(0_usize)
-            } else if file_kind == GoFileKind::Module {
+            let classified = if request.fields == FieldRequest::Wanted {
                 let mut fields = tree.take_fields();
                 let count = provider.ports.fields.classify(
                     &WalkedTree {
@@ -330,7 +318,7 @@ where
                 tree.publish_fields(fields);
                 count
             } else {
-                FileSummary::from(tree.as_ref()).elements
+                Count::from(0_usize)
             };
             provider.ports.instruments.leave(
                 start,
@@ -341,6 +329,10 @@ where
                         .into(),
                 }],
             );
+        } else {
+            // Go source measures both passes while the scanner boundaries are live.
+            S::Reader::from((&provider.ports.syntax, &mut *tree, &mut scratch.syntax))
+                .read(&request)?;
         }
         let start = provider
             .ports

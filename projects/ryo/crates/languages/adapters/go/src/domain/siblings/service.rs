@@ -46,8 +46,14 @@ impl<I: Instruments> SiblingsService<I> {
         std::iter::from_fn(move || {
             let child = children.peek().copied().and_then(range);
             if remaining.start < child.as_ref().map_or(remaining.end, |span| span.start) {
-                let token = tree.lexical?.tokens.get(remaining.next()?)?;
-                return Some((None, Kind::Token(token.kind)));
+                let lexical = tree.lexical?;
+                let index = remaining.next()?;
+                // The insertion point counts preceding gaps omitted by the scanner.
+                let kind = match lexical.illegal.binary_search(&index) {
+                    Ok(_) => Token::Illegal,
+                    Err(before) => lexical.tokens.get(index - before)?.kind,
+                };
+                return Some((None, Kind::Token(kind)));
             }
             let id = children.next()?;
             if let Some(span) = child {

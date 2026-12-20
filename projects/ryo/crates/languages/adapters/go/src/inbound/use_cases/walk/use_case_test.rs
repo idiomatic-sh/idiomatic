@@ -467,6 +467,33 @@ where
 }
 
 #[test]
+fn illegal_gaps_preserve_node_fields_across_token_demands() {
+    let worker = contracts::walk();
+    let roles = crate::domain::roles::factory::new(
+        QuietKit,
+        crate::domain::siblings::factory::new(QuietKit),
+    );
+    for bytes in [
+        b"package p\nvar a,\x0bb int\n".as_slice(),
+        b"package p\nvar a,\x0cb int\n",
+        b"\xef\xbb\xbfpackage p\nvar a, \x0b /* gap */ \x0c b int = 1, 2\n",
+    ] {
+        let full = walk_nodes(&worker, bytes, TokenDemand::WithTokens);
+        let nodes = walk_nodes(&worker, bytes, TokenDemand::NodesOnly);
+        assert_eq!(nodes.0, full.0);
+        let ident_start = bytes
+            .iter()
+            .position(|&byte| byte == b'b')
+            .expect("identifier b");
+        assert!(nodes.0.iter().any(|&(kind, span, _, field)| {
+            kind == Kind::Node(Node::Ident)
+                && usize::try_from(u32::from(span.start)) == Ok(ident_start)
+                && field == roles.field_bits(AstField::Type)
+        }));
+    }
+}
+
+#[test]
 fn node_fields_match_across_token_demands() {
     let worker = contracts::walk();
     let roles = crate::domain::roles::factory::new(

@@ -18,6 +18,7 @@ use crate::domain::extras::types::Extra;
 use crate::domain::file_view::types::{NodeLexemes, WalkedTree};
 use crate::domain::grammar::interface::GrammarAssemblyServicePort;
 use crate::domain::grammar::types::{ByteIndex, GoText};
+use crate::domain::language::constants::COUNT_ELEMENTS;
 use crate::domain::roles::interface::RolesServicePort;
 use ryo_language::connection::types::FieldRequest;
 
@@ -28,7 +29,10 @@ use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::domain::tree_shapes::interface::TreeShapesServicePort;
+use crate::types::GoPoint;
+use ryo_language::CountName;
 use ryo_language::Instruments;
+use ryo_language::MeasurementCount;
 use ryo_language::NameText;
 use ryo_language::Offset;
 use ryo_language::PointName;
@@ -132,6 +136,7 @@ fn reset(buffers: &mut TreeSitterBuffers) {
     );
     clear_and_shrink_vec(&mut buffers.pending, Count::from(SOFT_CAP_PENDING));
     clear_and_shrink_vec(&mut buffers.ranges, Count::from(SOFT_CAP_STACK));
+    clear_and_shrink_vec(&mut buffers.illegal, Count::from(SOFT_CAP_STACK));
     clear_and_shrink_vec(&mut buffers.runs, Count::from(SOFT_CAP_STACK));
     clear_and_shrink_vec(&mut buffers.counts, Count::from(SOFT_CAP_STACK));
     clear_and_shrink_vec(&mut buffers.open_write, Count::from(SOFT_CAP_STACK));
@@ -196,12 +201,22 @@ impl<Tree: TreeRead, I, T, G, S, A, K, Q: BuffersServicePort>
     fn interval(&mut self, cursor: &mut WriteCursor<'_>, end: Offset, first: Count, after: Count) {
         let start = cursor.end;
         cursor.end = start.max(end);
-        if self.writer.token_demand() == TokenDemand::NodesOnly
-            || (start == cursor.end && first == after)
-        {
+        if start == cursor.end && first == after {
             return;
         }
         let buffers = self.scratch.as_mut();
+        if self.writer.token_demand() == TokenDemand::NodesOnly {
+            // Only uncovered intervals can contribute siblings missing from the scanner.
+            if first == after && !buffers.ranges.is_empty() {
+                for piece in gaps(*cursor, start, cursor.end) {
+                    if piece.kind == Kind::Token(Token::Illegal) {
+                        let index = usize::from(first) + buffers.illegal.len();
+                        buffers.illegal.push(index);
+                    }
+                }
+            }
+            return;
+        }
         if let Some(&owner) = buffers.open_write.last() {
             if let Some(previous) = buffers.runs.last_mut()
                 && previous.owner.id == owner.id
@@ -234,12 +249,13 @@ impl<Tree: TreeRead, I, T, G, S, A, K, Q: BuffersServicePort>
             if let Some(&frame) = self.scratch.as_mut().open_write.last() {
                 self.interval(cursor, frame.end, next, next);
                 self.writer.leave_node(cursor.end);
+                let buffers = self.scratch.as_mut();
                 if let Ok(index) = usize::try_from(u32::from(frame.id))
-                    && let Some(range) = self.scratch.as_mut().ranges.get_mut(index)
+                    && let Some(range) = buffers.ranges.get_mut(index)
                 {
-                    range.end = usize::from(next);
+                    range.end = usize::from(next) + buffers.illegal.len();
                 }
-                let _: Option<Container> = self.scratch.as_mut().open_write.pop();
+                let _: Option<Container> = buffers.open_write.pop();
             }
         }
     }
@@ -290,7 +306,8 @@ impl<Tree: TreeRead, I, T, G, S, A, K, Q: BuffersServicePort>
             if let Some(each) = node {
                 let buffers = self.scratch.as_mut();
                 if !buffers.ranges.is_empty() {
-                    buffers.ranges.push(next_lexeme..next_lexeme);
+                    let index = next_lexeme + buffers.illegal.len();
+                    buffers.ranges.push(index..index);
                 }
                 let stack = &mut buffers.open_write;
                 if let Some(parent) = stack.last_mut() {
@@ -318,10 +335,14 @@ impl<Tree: TreeRead, I, T, G, S, A, K, Q: BuffersServicePort>
         let next = Count::from(next_lexeme);
         self.close_nodes(cursor, Offset::from(u32::MAX), next);
         self.interval(cursor, length, next, next);
+        let buffers = self.scratch.as_mut();
+        if let Some(root) = buffers.ranges.first_mut() {
+            root.end = next_lexeme + buffers.illegal.len();
+        }
         self.writer.leave_node(cursor.end);
     }
 
-    /// Expand gaps only while the writer consumes the requested native token suffix.
+    /// Project the complete gaps and scanner tokens into the requested suffix.
     fn project(&mut self, cursor: WriteCursor<'_>, base: Base) {
         let buffers = self.scratch.as_mut();
         let lexemes = &buffers.pieces.lexemes;
@@ -378,6 +399,31 @@ impl<Tree: TreeRead, I, T, G, S, A, K, Q: BuffersServicePort>
                 }
             });
         let _mixed = self.writer.materialize_tokens(tokens);
+    }
+
+    /// Resolve the fields before releasing the scanner's node-only sibling ranges.
+    fn classify(&mut self, request: &WalkRequest<'_>) -> Count
+    where
+        K: RolesServicePort,
+    {
+        if request.fields == FieldRequest::Unwanted {
+            return Count::from(0_usize);
+        }
+        let buffers = self.scratch.as_mut();
+        let mut fields = self.writer.take_fields();
+        let tree = WalkedTree {
+            table: self.writer.as_ref(),
+            source: request.source,
+            file: request.file,
+            lexical: (!buffers.ranges.is_empty()).then_some(NodeLexemes {
+                tokens: &buffers.pieces.lexemes,
+                illegal: &buffers.illegal,
+                ranges: &buffers.ranges,
+            }),
+        };
+        let count = self.worker.roles.classify(&tree, &mut fields.0);
+        self.writer.publish_fields(fields);
+        count
     }
 
     /// Writes what the library said, in the file's own places.
@@ -437,10 +483,12 @@ where
     A: PieceOrderingServicePort,
 {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
+        let instruments = &self.worker.instruments;
+        let syntax = instruments.enter(PointName::from(GoPoint::Syntax));
         let demand = self.writer.token_demand();
         self.writer.defer_tokens();
         let text = request.source;
-        let mark = self.worker.instruments.enter(PointName::from(concat!(
+        let mark = instruments.enter(PointName::from(concat!(
             module_path!(),
             stringify!(::),
             stringify!(SyntaxTreeSitterGoAdapter.read)
@@ -492,40 +540,40 @@ where
         {
             let buffers = self.scratch.as_mut();
             buffers.ranges.clear();
+            buffers.illegal.clear();
             if native_fields {
-                buffers.ranges.push(0..buffers.pieces.lexemes.len());
+                buffers.ranges.push(0..0);
             }
         }
         self.write_tree(&mut cursor, base);
         if demand == TokenDemand::WithTokens {
             self.project(cursor, base);
         }
-        if request.fields == FieldRequest::Wanted {
-            let buffers = self.scratch.as_mut();
-            let mut fields = self.writer.take_fields();
-            let tree = WalkedTree {
-                table: self.writer.as_ref(),
-                source: text,
-                file: request.file,
-                lexical: native_fields.then_some(NodeLexemes {
-                    tokens: &buffers.pieces.lexemes,
-                    ranges: &buffers.ranges,
-                }),
-            };
-            let _classified = self.worker.roles.classify(&tree, &mut fields.0);
-            self.writer.publish_fields(fields);
-            clear_and_shrink_vec(&mut buffers.ranges, Count::from(SOFT_CAP_STACK));
-        }
+        self.diagnostics(&cursor, base, refused.as_deref().map(NameText::from));
+        instruments.leave(mark, &[]);
+        instruments.leave(syntax, &[]);
+
+        let start = instruments.enter(PointName::from(GoPoint::Tree));
+        let classified = self.classify(request);
+        instruments.leave(
+            start,
+            &[MeasurementCount {
+                name: CountName::from(COUNT_ELEMENTS),
+                value: u64::try_from(usize::from(classified))
+                    .unwrap_or(u64::MAX)
+                    .into(),
+            }],
+        );
         {
-            let scratch = self.scratch.as_mut();
-            if scratch.pieces.nodes.capacity() > RETAINED_PIECE_CAP
-                || scratch.pieces.lexemes.capacity() > RETAINED_PIECE_CAP
+            let buffers = self.scratch.as_mut();
+            clear_and_shrink_vec(&mut buffers.ranges, Count::from(SOFT_CAP_STACK));
+            clear_and_shrink_vec(&mut buffers.illegal, Count::from(SOFT_CAP_STACK));
+            if buffers.pieces.nodes.capacity() > RETAINED_PIECE_CAP
+                || buffers.pieces.lexemes.capacity() > RETAINED_PIECE_CAP
             {
-                scratch.pieces = AstPieces::default();
+                buffers.pieces = AstPieces::default();
             }
         }
-        self.diagnostics(&cursor, base, refused.as_deref().map(NameText::from));
-        self.worker.instruments.leave(mark, &[]);
         Ok(())
     }
 }

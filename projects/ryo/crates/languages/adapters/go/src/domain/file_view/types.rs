@@ -59,7 +59,9 @@ pub(crate) struct GoFillScratch {
 pub(crate) struct NodeLexemes<'a> {
     /// Scanner tokens in source order, before token projection.
     pub(crate) tokens: &'a [Lexeme],
-    /// Half-open scanner interval indexed by physical node id.
+    /// Positions of illegal gaps interleaved with the scanner tokens.
+    pub(crate) illegal: &'a [usize],
+    /// Half-open interval in the combined sequence indexed by physical node id.
     pub(crate) ranges: &'a [Range<usize>],
 }
 

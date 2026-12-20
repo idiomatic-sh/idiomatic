@@ -12,6 +12,7 @@ use ryo_language::CellWord;
 use ryo_language::ColumnNumber;
 use ryo_language::Demand;
 use ryo_language::FileId;
+use ryo_language::FileSummary;
 use ryo_language::Instruments;
 use ryo_language::MeasurementCount;
 use ryo_language::OutcomeName;
@@ -62,6 +63,8 @@ enum Event {
 struct PointLog {
     /// Shared event log.
     events: Arc<Mutex<Vec<Event>>>,
+    /// Classified element counts in walk order.
+    classified: Arc<Mutex<Vec<u64>>>,
 }
 
 impl PointLog {
@@ -86,6 +89,13 @@ impl Instruments for PointLog {
     }
 
     fn leave(&self, start: Self::Start, counts: &[MeasurementCount]) {
+        if start == "go.walk.tree"
+            && let [elements] = counts
+            && <&str>::from(elements.name) == "elements"
+            && let Ok(mut classified) = self.classified.lock()
+        {
+            classified.push(u64::from(elements.value));
+        }
         if let Ok(mut guard) = self.events.lock() {
             guard.push(Event::Leave(start, counts.len()));
         }
@@ -123,7 +133,16 @@ fn assert_all_points_paired(events: &[Event]) {
     let mut stack: Vec<&'static str> = Vec::new();
     for event in events {
         match event {
-            Event::Enter(name) => stack.push(name),
+            Event::Enter(name) => {
+                if *name == "ryo_go::domain::roles::service::RoleClassifier.classify" {
+                    assert_eq!(stack.last(), Some(&"go.walk.tree"), "time classification");
+                    assert!(
+                        !stack.contains(&"go.walk.syntax"),
+                        "syntax already complete"
+                    );
+                }
+                stack.push(name);
+            }
             Event::Leave(name, _) => {
                 let popped = stack.pop();
                 assert_eq!(
@@ -442,6 +461,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
         ),
     ];
     let mut notes = Vec::new();
+    let mut expected = Vec::new();
     for (idx, (path, bytes)) in sources.iter().enumerate() {
         let file_id = FileId::from(u32::try_from(idx).unwrap_or(u32::MAX));
         let visit = VisitRequest {
@@ -458,10 +478,19 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
         reader
             .visit(visit, &mut symbols, &mut |file, _syms| {
                 notes.push(file.notes.clone());
+                expected.push(
+                    u64::try_from(usize::from(FileSummary::from(file.tree).elements))
+                        .unwrap_or(u64::MAX),
+                );
             })
             .map_err(|err| format!("walk of {path} failed: {err:?}"))?;
     }
 
+    assert_eq!(
+        *log.classified.lock().map_err(|err| err.to_string())?,
+        expected,
+        "each walk reports the number of classified elements"
+    );
     check_link_demand(&sources, &notes)?;
     let events = log.snapshot()?;
     assert_all_points_paired(&events);
