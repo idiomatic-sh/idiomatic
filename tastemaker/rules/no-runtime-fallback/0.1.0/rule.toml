@@ -53,7 +53,10 @@ let targets = union(left=ordinary, right=indirect);
 let actions = select id, file, span, target from targets where matches(target, "(^|::)[a-z_]\w*$");
 let wrappers = select e.parent as id from invokes as c join "syntax-child" as e on c.id = e.child where glob_any(c.target, "{Err,*::Err}");
 let errors = select e.child as id from wrappers as w join "syntax-child" as e on w.id = e.parent where e.field = "arg-list";
-let stops = union(left=recoveries, right=errors);
+let ok-or-else = select occurrence as id from "static-call" where glob_any(target, "{,*::}ok_or_else");
+let ok-or-else-cb = select a.expression as id from ok-or-else as c join "call-argument" as a on c.id = a.call where a.position = 1;
+let error-builders = union(left=errors, right=ok-or-else-cb);
+let stops = union(left=recoveries, right=error-builders);
 let enclosing = axis(from=actions, relation="syntax-child", direction=nearest-ancestor, domain=stops);
 let delegated = select e.id as id, e.file as file, e.span as span, e.target as target, e.related as body from enclosing as e join recoveries as b on e.related = b.id;
 
@@ -775,5 +778,11 @@ pub fn require(value: Option<u8>, ctx: &Context) -> Result<u8, u8> {
     let first = value.ok_or_else(missing)?;
     let second = Some(first).ok_or_else(|| ctx.missing_err())?;
     Ok(second)
+}
+pub fn nested(res: Result<u8, u8>, opt: Option<u8>, ctx: &Context) -> Result<u8, u8> {
+    match res {
+        Ok(v) => Ok(v),
+        Err(_) => opt.ok_or_else(|| ctx.missing_err()),
+    }
 }
 '''
