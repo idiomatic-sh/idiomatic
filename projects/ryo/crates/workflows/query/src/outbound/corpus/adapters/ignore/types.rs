@@ -66,23 +66,17 @@ pub(super) enum WalkItem {
     Unreadable(UnreadableWalkEntry),
 }
 
-/// Converts a platform-native relative path into canonical `/`-separated `FilePath` form,
-/// returning `None` when the path is not valid UTF-8 (never lossily mangling filenames).
-pub(super) fn normalize_relative_path(relative: &Path) -> Option<FilePath> {
-    let raw = relative.to_str()?;
-    if MAIN_SEPARATOR == CANONICAL_SEPARATOR {
-        Some(FilePath::from(raw.to_owned()))
-    } else {
-        Some(FilePath::from(
-            raw.replace(MAIN_SEPARATOR, CANONICAL_SEPARATOR_STR),
-        ))
-    }
-}
-
 impl From<(&Path, Stamp)> for WalkItem {
     fn from((relative, stamp): (&Path, Stamp)) -> Self {
-        match normalize_relative_path(relative) {
-            Some(path) => Self::Available(StampedEntry { path, stamp }),
+        match relative.to_str() {
+            Some(raw) => {
+                let path = if MAIN_SEPARATOR == CANONICAL_SEPARATOR {
+                    FilePath::from(raw.to_owned())
+                } else {
+                    FilePath::from(raw.replace(MAIN_SEPARATOR, CANONICAL_SEPARATOR_STR))
+                };
+                Self::Available(StampedEntry { path, stamp })
+            }
             None => Self::Unreadable(UnreadableWalkEntry {
                 path: FilePath::from(relative.display().to_string()),
                 reason: ReadFailure::from(NON_UTF8_PATH_MESSAGE.to_owned()),

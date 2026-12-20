@@ -1,13 +1,13 @@
 //! Disk-backed `CorpusOutboundPort` adapter using `ignore::WalkBuilder` and single-`fstat` reads.
 use super::constants::{
-    ANCESTOR_HASH_BUFFER_BYTES, BACKSLASH_CHAR, CANONICAL_SEPARATOR, COLON_CHAR, CURRENT_SEGMENT,
-    EXACT_SKIP_PREFIX, FNV1A_OFFSET_BASIS, FNV1A_PRIME, GIT_DIRECTORY, NOT_REGULAR_FILE_MESSAGE,
-    NUL_CHAR, PARENT_SEGMENT, PATH_ESCAPES_ROOT_MESSAGE,
+    ANCESTOR_HASH_BUFFER_BYTES, BACKSLASH_CHAR, CANONICAL_SEPARATOR, CANONICAL_SEPARATOR_STR,
+    COLON_CHAR, CURRENT_SEGMENT, EXACT_SKIP_PREFIX, FNV1A_OFFSET_BASIS, FNV1A_PRIME, GIT_DIRECTORY,
+    NOT_REGULAR_FILE_MESSAGE, NUL_CHAR, PARENT_SEGMENT, PATH_ESCAPES_ROOT_MESSAGE,
 };
 #[cfg(unix)]
 use super::constants::{NANOS_PER_SECOND, POSIX_EXEC_MASK};
 use super::types::{
-    self, AncestorTarget, DescentDecision, IgnoreCorpusShared, ReadStability, UnreadableWalkEntry,
+    AncestorTarget, DescentDecision, IgnoreCorpusShared, ReadStability, UnreadableWalkEntry,
     WalkItem, WalkedRoot,
 };
 use crate::outbound::corpus::constants::{MAX_READ_FILE_BYTES, ROOT_NOT_DIRECTORY};
@@ -30,7 +30,7 @@ use std::fs::{File, Metadata};
 use std::io::{Error as IoError, ErrorKind, Read};
 #[cfg(unix)]
 use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, MAIN_SEPARATOR, Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Sender};
 use std::time::UNIX_EPOCH;
@@ -117,8 +117,11 @@ fn resolve_within_root(root: &Path, relative: &Path) -> Option<PathBuf> {
 /// Formats a relative path for diagnostic unreadable records when UTF-8 conversion failed.
 fn diagnostic_path(path: &Path, root: &Path) -> FilePath {
     let rel = path.strip_prefix(root).unwrap_or(path);
-    types::normalize_relative_path(rel)
-        .unwrap_or_else(|| FilePath::from(format!("{}", rel.display())))
+    match rel.to_str() {
+        Some(raw) if MAIN_SEPARATOR == CANONICAL_SEPARATOR => FilePath::from(raw.to_owned()),
+        Some(raw) => FilePath::from(raw.replace(MAIN_SEPARATOR, CANONICAL_SEPARATOR_STR)),
+        None => FilePath::from(format!("{}", rel.display())),
+    }
 }
 
 /// Extracts per-entry unreadable records from an [`ignore::Error`], flattening soft `Partial`
