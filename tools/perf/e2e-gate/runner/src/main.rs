@@ -266,6 +266,7 @@ struct CanonicalFinding {
 #[derive(Serialize)]
 struct PassSummary {
     pass_name: String,
+    effective_workers: usize,
     rules_loaded: usize,
     files_listed: usize,
     wall_ms: f64,
@@ -1319,6 +1320,7 @@ struct PassMeta<'a> {
 }
 
 struct PassTiming {
+    effective_workers: usize,
     wall_ms: f64,
     cpu_ms: f64,
 }
@@ -1497,6 +1499,7 @@ fn summarize_report(
 
     Ok(PassSummary {
         pass_name: meta.pass_name.to_owned(),
+        effective_workers: timing.effective_workers,
         rules_loaded: meta.rules_loaded,
         files_listed: meta.files_listed,
         wall_ms: timing.wall_ms,
@@ -1548,6 +1551,7 @@ fn run_once_cached<K: Instruments>(
 ) -> Result<PassSummary, String> {
     let regs = build_registrations(py_target, kit.clone())?;
     let pool = build_worker_pool(workers, kit.clone())?;
+    let effective_workers = usize::try_from(pool.workers().0).unwrap_or(1);
     let collector = TallyCollector::default();
 
     let t0 = Instant::now();
@@ -1567,7 +1571,16 @@ fn run_once_cached<K: Instruments>(
         .lock()
         .map_err(|_| "lock poisoned")?
         .clone();
-    summarize_report(meta, PassTiming { wall_ms, cpu_ms }, answers, &rounds)
+    summarize_report(
+        meta,
+        PassTiming {
+            effective_workers,
+            wall_ms,
+            cpu_ms,
+        },
+        answers,
+        &rounds,
+    )
 }
 
 fn run_once_uncached<K: Instruments>(
@@ -1579,6 +1592,7 @@ fn run_once_uncached<K: Instruments>(
 ) -> Result<PassSummary, String> {
     let regs = build_registrations(py_target, kit.clone())?;
     let pool = build_worker_pool(workers, kit.clone())?;
+    let effective_workers = usize::try_from(pool.workers().0).unwrap_or(1);
     let collector = TallyCollector::default();
 
     let t0 = Instant::now();
@@ -1598,7 +1612,16 @@ fn run_once_uncached<K: Instruments>(
         .lock()
         .map_err(|_| "lock poisoned")?
         .clone();
-    summarize_report(meta, PassTiming { wall_ms, cpu_ms }, answers, &rounds)
+    summarize_report(
+        meta,
+        PassTiming {
+            effective_workers,
+            wall_ms,
+            cpu_ms,
+        },
+        answers,
+        &rounds,
+    )
 }
 
 fn run_once<K: Instruments>(
@@ -2535,6 +2558,7 @@ mod tests {
                 dump_dedup_jsonl: Some(&dir.join("dedup")),
             },
             PassTiming {
+                effective_workers: 1,
                 wall_ms: 0.0,
                 cpu_ms: 0.0,
             },

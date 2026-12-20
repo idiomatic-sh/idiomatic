@@ -50,6 +50,8 @@ const PUBLIC_NIGHTLY_REPOS: [(&str, &str, &str); 3] = [
 /// Deserialized summary emitted by one isolated `e2e-shootout` child invocation.
 #[derive(Debug, Deserialize)]
 pub struct ChildSummary {
+    #[serde(default)]
+    pub effective_workers: Option<usize>,
     pub rules_loaded: usize,
     pub files_listed: usize,
     pub wall_ms: f64,
@@ -138,6 +140,8 @@ pub struct GateRow {
     pub rss_mb: f64,
     pub rss_budget_mb: f64,
     pub det: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effective_workers: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sha256_all: Option<String>,
     pub sha256_unsorted: String,
@@ -396,6 +400,9 @@ pub fn parse_summary(stdout: &str, label: &str) -> Result<ChildSummary, String> 
         if trimmed.starts_with('{') {
             let summary = serde_json::from_str::<ChildSummary>(trimmed)
                 .map_err(|err| format!("{label}: malformed JSON summary: {err}"))?;
+            if summary.effective_workers == Some(0) {
+                return Err(format!("{label}: effective_workers must be >= 1"));
+            }
             for (field, digest) in [
                 ("sha256_all", &summary.sha256_all),
                 ("sha256_unsorted", &summary.sha256_unsorted),
@@ -1665,6 +1672,7 @@ fn evaluate_target(
             ));
         }
 
+        let cold_workers = p_cold.effective_workers.unwrap_or(workers);
         rows.push(GateRow {
             target: name.to_owned(),
             pass: format!("cold {workers}w"),
@@ -1679,6 +1687,7 @@ fn evaluate_target(
             rss_mb: cold_rss_mb,
             rss_budget_mb: cold_rss_budget,
             det: String::from("base"),
+            effective_workers: Some(cold_workers),
             sha256_all: Some(p_cold.sha256_all.clone()),
             sha256_unsorted: cold_digest.clone(),
             unknowns: Some(p_cold.unknowns),
@@ -1783,6 +1792,7 @@ fn evaluate_target(
             } else {
                 "FAIL"
             }),
+            effective_workers: p_warm.effective_workers,
             sha256_all: Some(p_warm.sha256_all),
             sha256_unsorted: p_warm.sha256_unsorted,
             unknowns: Some(p_warm.unknowns),
@@ -2032,6 +2042,7 @@ fn evaluate_target(
                 rss_mb: inc_rss_mb,
                 rss_budget_mb: inc_rss_budget,
                 det: String::from(if inc_ok { det_label } else { "FAIL" }),
+                effective_workers: p_inc.effective_workers,
                 sha256_all: Some(p_inc.sha256_all),
                 sha256_unsorted: p_inc.sha256_unsorted,
                 unknowns: Some(p_inc.unknowns),
@@ -2142,10 +2153,15 @@ fn evaluate_target(
                 rss_mb: w1_rss_mb,
                 rss_budget_mb: cfg.max_cold_1w_rss_mb,
                 det: if det_1w && order_ok {
-                    format!("1w=={workers}w")
+                    if cold_workers > 1 {
+                        format!("1w=={cold_workers}w")
+                    } else {
+                        String::from("1w==1w (clamped)")
+                    }
                 } else {
                     String::from("FAIL")
                 },
+                effective_workers: p_1w.effective_workers.or(Some(1)),
                 sha256_all: Some(p_1w.sha256_all),
                 sha256_unsorted: digest_1w,
                 unknowns: Some(p_1w.unknowns),
@@ -2528,8 +2544,16 @@ fn print_table(rows: &[GateRow], total_wall_s: f64) {
     println!("Total gate wall time: {total_wall_s:.2}s (units: seconds, MB = 1024 KiB)");
 }
 
+fn nightly_effective_workers(rows: &[GateRow], requested: usize) -> usize {
+    rows.iter()
+        .filter(|row| row.pass.starts_with("cold ") && row.pass != "cold 1w")
+        .filter_map(|row| row.effective_workers)
+        .min()
+        .unwrap_or(requested)
+}
+
 fn nightly_determinism(workers: usize) -> String {
-    if workers == 1 {
+    if workers <= 1 {
         String::from("cold 1w==warm 1w")
     } else {
         format!("1w=={workers}w==warm")
@@ -2763,7 +2787,7 @@ pub fn run_gate(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
         } else {
             println!(
                 "NIGHTLY E2E GATE PASSED ({corpus_source}): 100% parity, 0 errors/unread, 100% {} SHA-256 determinism, all wall/RSS budgets met.",
-                nightly_determinism(workers)
+                nightly_determinism(nightly_effective_workers(&all_rows, workers))
             );
         }
         return Ok(());
@@ -3146,6 +3170,7 @@ mod tests {
             rss_mb: 3800.0,
             rss_budget_mb: 5050.0,
             det: String::from("base"),
+            effective_workers: Some(10),
             sha256_all: Some(String::from("deadbeef")),
             sha256_unsorted: String::from("abcd"),
             unknowns: Some(0),
@@ -3239,6 +3264,57 @@ mod tests {
     fn nightly_summary_only_claims_worker_counts_compared() {
         assert_eq!(nightly_determinism(1), "cold 1w==warm 1w");
         assert_eq!(nightly_determinism(4), "1w==4w==warm");
+    }
+
+    #[test]
+    fn clamped_worker_pool_does_not_claim_unverified_parallel_determinism() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let mut budgets: BudgetsFile =
+            toml::from_str(&fs::read_to_string("../budgets.toml").unwrap()).unwrap();
+        let mut cfg = budgets.targets.remove("polars").unwrap();
+        cfg.repo_path_override = Some(dir.to_owned());
+        cfg.expected_rules = Some(1);
+        cfg.sha256_unsorted = Some(format!("{:x}", Sha256::digest(PUBLICATION)));
+        let run = GateRun {
+            binary: dir,
+            gate_dir: dir,
+            evidence_root: Some(dir),
+            targets_cache: dir,
+            py_pack: dir,
+            rs_pack: dir,
+            ts_pack: dir,
+            workers: 10,
+            include_1w: true,
+            include_incremental: false,
+            incremental_scope: "file",
+            work_dir: dir,
+            multiworker_wall_scale: 1.0,
+            single_wall_scale: 1.0,
+        };
+        let child = |_: &Path, args: &[String]| {
+            if let Some(pair) = args
+                .windows(2)
+                .find(|pair| pair[0] == "--dump-unsorted-jsonl")
+            {
+                fs::write(&pair[1], PUBLICATION).unwrap();
+            }
+            let mut summary = child_summary(PUBLICATION);
+            summary["effective_workers"] = 1.into();
+            Ok(ChildRun {
+                rc: 0,
+                proc_wall_s: 0.0,
+                stderr: String::new(),
+                stdout: summary.to_string(),
+            })
+        };
+        let (rows, failures) = evaluate_target("polars", &cfg, &run, child).unwrap();
+        assert!(failures.is_empty(), "{failures:?}");
+        assert_eq!(rows[2].det, "1w==1w (clamped)");
+        assert_eq!(
+            nightly_determinism(nightly_effective_workers(&rows, 10)),
+            "cold 1w==warm 1w"
+        );
     }
 
     const PUBLICATION: &str = "1\n2\n";
