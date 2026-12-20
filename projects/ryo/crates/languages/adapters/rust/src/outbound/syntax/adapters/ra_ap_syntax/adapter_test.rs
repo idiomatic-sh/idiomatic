@@ -10,7 +10,8 @@ use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::{Kind, OpaqueMacros, ParserScratch};
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::decode::RewrittenNumber;
-use crate::outbound::syntax::fixtures::contract;
+
+use ryo_language::ElementForm;
 
 use ryo_language::Element;
 use ryo_language::FileSummary;
@@ -116,10 +117,9 @@ where
         .decoded,
     );
     // Record tree publication separately from parser passes.
-    contract::parsed(&adapter, I::default(), source.as_bytes())
+    crate::outbound::syntax::fixtures::contract::parsed(&adapter, I::default(), source.as_bytes())
 }
 
-#[test]
 fn nodes_only_preserves_node_spans_through_macro_arguments() {
     let adapter = super::factory::new(
         OpaqueMacros(&OPAQUE_MACROS),
@@ -132,13 +132,13 @@ fn nodes_only_preserves_node_spans_through_macro_arguments() {
     );
     let source = br#"fn f(){ let s = "a"; call!(v + 2); }"#;
     let nodes = |demand| {
-        let (tree, scratch) = contract::projected(&adapter, QuietKit, source, demand);
+        let (tree, _scratch) = crate::outbound::syntax::fixtures::contract::projected(
+            &adapter, QuietKit, source, demand,
+        );
         let view = tree.as_ref();
-        let result = contract::positions(view)
-            .enumerate()
-            .filter_map(|(index, at)| {
-                let mask = scratch.token_bits.get(index / 64).expect("token mask").0;
-                if mask & (1 << (index % 64)) != 0 {
+        let result = crate::outbound::syntax::fixtures::contract::positions(view)
+            .filter_map(|at| {
+                if tree.form_of(at) == ElementForm::Token {
                     assert_eq!(demand, TokenDemand::WithTokens);
                     return None;
                 }
@@ -157,7 +157,7 @@ fn nodes_only_preserves_node_spans_through_macro_arguments() {
 
 /// Formats `source`'s tree in rust-analyzer's `.rast` dump format.
 fn printed(source: &str) -> String {
-    let (elements, scratch) = recorded_tree(source, QuietKit);
+    let (elements, _scratch) = recorded_tree(source, QuietKit);
     let mut levels: Vec<usize> = Vec::new();
     let mut out = String::new();
     // A .rast dump describes the source before the separate macro argument pass.
@@ -165,7 +165,10 @@ fn printed(source: &str) -> String {
         .embedded_segments()
         .next()
         .map(|segment| segment.root);
-    for at in contract::positions(elements.as_ref()).take_while(|&at| Some(at) != first_expansion) {
+    for at in crate::outbound::syntax::fixtures::contract::preorder(elements.as_ref())
+        .into_iter()
+        .take_while(|&at| Some(at) != first_expansion)
+    {
         let parent = Element::from((elements.as_ref(), at)).parent;
         let level = if parent == at {
             0
@@ -175,16 +178,16 @@ fn printed(source: &str) -> String {
                 .and_then(|place| levels.get(place))
                 .map_or(0, |above| above + 1)
         };
-        levels.push(level);
+        if elements.form_of(at) == ElementForm::Node {
+            levels.push(level);
+        }
         let kind = syntax_types::kind_of(Element::from((elements.as_ref(), at)).kind);
         let name = <&str>::from(syntax_types::kind_name(kind))
             .to_uppercase()
             .replace('-', "_");
         out.push_str(&"  ".repeat(level));
         out.push_str(&name);
-        let index = usize::try_from(u32::from(at)).expect("small sample");
-        if scratch.token_bits.get(index / 64).expect("token word").0 & (1_u64 << (index % 64)) != 0
-        {
+        if elements.form_of(at) == ElementForm::Token {
             let from =
                 usize::try_from(u32::from(Element::from((elements.as_ref(), at)).span.start))
                     .unwrap_or(0);
@@ -315,14 +318,15 @@ fn subject(scenario: Input) -> &'static str {
             let (tree, _) = recorded_tree("m!(inner!(a)); n!(b);", log.clone());
             // Source hosts m and n precede generated nodes. FIFO expansion writes the nested
             // host inner, then b from the second source host, and only then inner's argument a.
-            let references: Vec<_> = contract::positions(tree.as_ref())
-                .filter(|&at| {
-                    <&str>::from(syntax_types::kind_name(syntax_types::kind_of(
-                        Element::from((tree.as_ref(), at)).kind,
-                    ))) == "name-ref"
-                })
-                .map(|at| u32::from(Element::from((tree.as_ref(), at)).span.start))
-                .collect();
+            let references: Vec<_> =
+                crate::outbound::syntax::fixtures::contract::positions(tree.as_ref())
+                    .filter(|&at| {
+                        <&str>::from(syntax_types::kind_name(syntax_types::kind_of(
+                            Element::from((tree.as_ref(), at)).kind,
+                        ))) == "name-ref"
+                    })
+                    .map(|at| u32::from(Element::from((tree.as_ref(), at)).span.start))
+                    .collect();
             assert_eq!(references, [0, 15, 3, 18, 10]);
             assert_eq!(log.completed(), [stream, expand, read]);
             "ok"
@@ -342,14 +346,18 @@ fn subject(scenario: Input) -> &'static str {
             let source = "\u{feff}fn main() {}";
             let (elements, _) = recorded_tree(source, QuietKit);
             let diags = usize::from(FileSummary::from(elements.as_ref()).errors);
-            let first_token = Position::from(1_u32);
-            let fn_start = contract::positions(elements.as_ref())
-                .find(|&pos| {
-                    <&str>::from(syntax_types::kind_name(syntax_types::kind_of(
-                        Element::from((elements.as_ref(), pos)).kind,
-                    ))) == "fn-kw"
-                })
-                .map(|pos| u32::from(Element::from((elements.as_ref(), pos)).span.start));
+            let first_token = *Element::from((elements.as_ref(), Position::from(0)))
+                .children
+                .first()
+                .expect("BOM token");
+            let fn_start =
+                crate::outbound::syntax::fixtures::contract::positions(elements.as_ref())
+                    .find(|&pos| {
+                        <&str>::from(syntax_types::kind_name(syntax_types::kind_of(
+                            Element::from((elements.as_ref(), pos)).kind,
+                        ))) == "fn-kw"
+                    })
+                    .map(|pos| u32::from(Element::from((elements.as_ref(), pos)).span.start));
             let bom_span = (
                 u32::from(Element::from((elements.as_ref(), first_token)).span.start),
                 u32::from(Element::from((elements.as_ref(), first_token)).span.end),
@@ -366,12 +374,12 @@ fn subject(scenario: Input) -> &'static str {
 /// Check both lexical suffixes and the selected binary64 spelling through parser output.
 fn check_numbers(decoded: impl Decoded + Send + Sync + 'static, float: &str) {
     let adapter = super::factory::new(OpaqueMacros(&OPAQUE_MACROS), QuietKit, decoded);
-    let (tree, _) = contract::parsed(
+    let (tree, _) = crate::outbound::syntax::fixtures::contract::parsed(
         &adapter,
         QuietKit,
         b"fn f(){let a=0xff_u16;let b=1_0.5f64;}",
     );
-    let numbers = contract::positions(tree.as_ref())
+    let numbers = crate::outbound::syntax::fixtures::contract::positions(tree.as_ref())
         .filter_map(|at| {
             let PropertyText::Recorded(kind) = tree.property_of(at, NUMERIC_KIND) else {
                 return None;
@@ -404,7 +412,7 @@ fn check_invalid_numbers() {
     ] {
         let source = format!("fn f(){{let x=({raw},7);}}");
         let (tree, _) = recorded_tree(&source, QuietKit);
-        let literals = contract::positions(tree.as_ref())
+        let literals = crate::outbound::syntax::fixtures::contract::positions(tree.as_ref())
             .filter(|at| {
                 syntax_types::kind_of(Element::from((tree.as_ref(), *at)).kind)
                     == Kind::Node(Node::Literal)
@@ -429,6 +437,8 @@ fn check_invalid_numbers() {
 
 #[test]
 fn succeeds() {
+    nodes_only_preserves_node_spans_through_macro_arguments();
+    reused_worker_projects_only_requested_segments();
     check_invalid_numbers();
     check_numbers(
         crate::lib_test::wiring::roles(
@@ -440,7 +450,6 @@ fn succeeds() {
     );
     check_numbers(
         RewrittenNumber {
-            reads: ryo_language::author::concepts::element_reads::factory::new(QuietKit),
             decoder: crate::lib_test::wiring::roles(
                 QuietKit,
                 ryo_language::author::concepts::keys::factory::new(QuietKit),
@@ -451,7 +460,7 @@ fn succeeds() {
         },
         "10.500",
     );
-    contract::check(|opaque| {
+    crate::outbound::syntax::fixtures::contract::check(|opaque| {
         super::factory::new(
             opaque,
             QuietKit,
@@ -463,4 +472,12 @@ fn succeeds() {
         )
     });
     cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}
+
+fn reused_worker_projects_only_requested_segments() {
+    crate::outbound::syntax::fixtures::contract::check_projection(&super::factory::new(
+        OpaqueMacros(&OPAQUE_MACROS),
+        QuietKit,
+        ryo_language::author::concepts::decoded::factory::new(QuietKit),
+    ));
 }

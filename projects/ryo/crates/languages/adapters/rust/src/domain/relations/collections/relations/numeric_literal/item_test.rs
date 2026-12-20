@@ -4,6 +4,7 @@ use super::super::fixtures::contract::Source;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::file_view::types::FileParts;
+use crate::domain::file_view::types::RustTree;
 use crate::domain::model::types::ReadIndexes;
 use crate::domain::numeric_literals::interface::NumericLiteralsServicePort;
 use crate::fixtures::contract::{Collect, QuietKit};
@@ -20,7 +21,6 @@ use ryo_language::PointName;
 use ryo_language::Relation;
 use ryo_language::ReportText;
 use ryo_language::TreesServicePort as FileTrees;
-use ryo_language::author::concepts::element_reads::types::Tree;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::concepts::fill_binding::interface::FillBindingServicePort;
 use ryo_language::connection::concepts::fill_item::interface::FillItemServicePort as _;
@@ -78,8 +78,8 @@ fn fill_with(writer: impl NumericLiteralsServicePort + Send + Sync + 'static) ->
     let (elements, mut symbols, text) = script::table_of(&piece);
     let mut model = ReadIndexes::default();
     let mut file = FileParts {
-        tree: Tree {
-            elements: &elements,
+        tree: RustTree {
+            elements: elements.as_ref(),
             source: ByteSlice::from(text.as_bytes()),
             file: FileId::from(17_u32),
         },
@@ -103,9 +103,9 @@ fn check_writer_selection() {
         crate::fixtures::contracts::file_view(
             QuietKit,
             ryo_provider_fixtures::dictionaries(QuietKit),
-            ryo_language::author::concepts::element_reads::factory::new(QuietKit),
+            crate::fixtures::contracts::columns(QuietKit),
         ),
-        ryo_language::author::concepts::element_reads::factory::new(QuietKit),
+        crate::fixtures::contracts::columns(QuietKit),
         ryo_provider_fixtures::cells(QuietKit),
         crate::lib_test::wiring::roles(
             QuietKit,

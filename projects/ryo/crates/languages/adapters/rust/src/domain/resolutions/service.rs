@@ -11,20 +11,21 @@ use ryo_language::CellsServicePort as Cells;
 use ryo_language::Dictionary;
 use ryo_language::Instruments;
 use ryo_language::NodeId;
+use ryo_language::author::concepts::symbol_table::types::SymbolText;
 
 use super::interface::ResolutionsServicePort;
 use super::types::LexicalBinding;
 use super::types::PlainTypeName;
 use crate::domain::declarations::interface::DeclarationsServicePort;
 use crate::domain::declarations::types::FoundDeclaration;
+use crate::domain::file_view::types::RustTree;
 use crate::domain::navigation::interface::NavigationServicePort;
 use crate::domain::navigation::types::FoundPosition;
+use crate::domain::rust_columns::interface::RustColumnsServicePort as Columns;
+use crate::domain::spelling::types::RustSpelling;
 use ryo_language::PointName;
 use ryo_language::Position;
 use ryo_language::ResolvesRow;
-use ryo_language::Symbol;
-use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort as ElementReads;
-use ryo_language::author::concepts::element_reads::types::Tree;
 /// Rust resolutions and their worker-bound policies.
 #[derive(Clone)]
 pub(super) struct ResolutionsService<I, V, E, C, P, D, A> {
@@ -46,7 +47,7 @@ pub(super) struct ResolutionsService<I, V, E, C, P, D, A> {
 impl<
     I: Instruments,
     V: FileViewServicePort,
-    E: ElementReads,
+    E: Columns,
     C: Cells,
     P: ReferencesServicePort,
     D: DeclarationsServicePort,
@@ -77,14 +78,14 @@ impl<
 impl<
     I: Instruments,
     V: FileViewServicePort,
-    E: ElementReads,
+    E: Columns,
     C: Cells,
     P: ReferencesServicePort,
     D: DeclarationsServicePort,
     A: NavigationServicePort,
 > ResolutionsServicePort for ResolutionsService<I, V, E, C, P, D, A>
 {
-    fn holder(&self, tree: &Tree<'_>, at: Position) -> NodeId {
+    fn holder(&self, tree: &RustTree<'_>, at: Position) -> NodeId {
         self.cells.node_id(
             tree.file,
             self.navigation
@@ -147,7 +148,7 @@ impl<
                 })
             })
     }
-    fn plain_type_name(&self, tree: &Tree<'_>, at: Position) -> PlainTypeName {
+    fn plain_type_name(&self, tree: &RustTree<'_>, at: Position) -> PlainTypeName {
         let FoundPosition::Found(path) = self.navigation.child(tree, at, Kind::Node(Node::Path))
         else {
             return PlainTypeName::Absent;
@@ -162,12 +163,20 @@ impl<
             PlainTypeName::Absent
         }
     }
-    fn binding_of(&self, tree: &Tree<'_>, at: Position, name: Symbol) -> LexicalBinding {
+    fn binding_of(&self, tree: &RustTree<'_>, at: Position, name: RustSpelling) -> LexicalBinding {
+        let RustSpelling::Source(wanted) = name else {
+            return LexicalBinding::Unresolved;
+        };
+        let SymbolText::Text(expected) = SymbolText::from((tree.source, wanted.start, wanted.end))
+        else {
+            return LexicalBinding::Unresolved;
+        };
+        let matches_name = |other: RustSpelling| matches!(other,RustSpelling::Source(span) if SymbolText::from((tree.source,span.start,span.end))==SymbolText::Text(expected));
         LexicalBinding::from(self.navigation.ancestors(tree, at).find_map(|scope| {
             let named = |item: Position| {
                 Option::from(self.navigation.child(tree, item, Kind::Node(Node::Name)))
                     .and_then(|each| Option::from(self.navigation.name_text(tree, each)))
-                    == Some(name)
+                    .is_some_and(matches_name)
             };
             match self.navigation.kind(tree, scope) {
                 Kind::Node(Node::SourceFile | Node::ItemList | Node::StmtList) => self
@@ -184,7 +193,7 @@ impl<
                                 self.navigation.kind(tree, *each) == Kind::Node(Node::UseTree)
                                     && matches!(
                                         self.declarations.imported(tree, *each),
-                                        FoundDeclaration::Declared(bound) if bound.name == name
+                                        FoundDeclaration::Declared(bound) if matches_name(bound.name)
                                     )
                             }),
                         Kind::Node(_) | Kind::Token(_) | Kind::Extra(_) => None,

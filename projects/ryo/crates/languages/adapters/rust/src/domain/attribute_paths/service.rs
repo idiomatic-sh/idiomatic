@@ -14,18 +14,18 @@ use crate::domain::syntax::types::Kind;
 use crate::domain::syntax::types::Leaf;
 use crate::domain::tokens::types::Token;
 use ryo_language::AttributePathRow;
-use ryo_language::ByteSpan;
 use ryo_language::CellsServicePort as Cells;
 use ryo_language::Dictionary;
 use ryo_language::Instruments;
 use ryo_language::PointName;
 use ryo_language::Position;
+use ryo_language::{ByteSpan, Element};
 
-use ryo_language::Symbol;
-use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort as ElementReads;
-use ryo_language::author::concepts::element_reads::types::Tree;
-use ryo_language::author::concepts::names::interface::NamesServicePort as Names;
-use ryo_language::author::concepts::symbol_table::types::Symbols;
+use crate::domain::file_view::types::RustTree;
+use crate::domain::rust_columns::interface::RustColumnsServicePort as Columns;
+use crate::domain::spelling::interface::SpellingServicePort as Names;
+use crate::domain::spelling::types::Names as NameBuffer;
+use crate::domain::spelling::types::RustSpelling;
 /// Rust attribute paths and their worker-bound policies.
 #[derive(Clone)]
 pub(super) struct AttributePathsService<I, V, E, C, A, N> {
@@ -45,7 +45,7 @@ pub(super) struct AttributePathsService<I, V, E, C, A, N> {
 impl<
     I: Instruments,
     V: FileViewServicePort,
-    E: ElementReads,
+    E: Columns,
     C: Cells,
     A: NavigationServicePort,
     N: Names,
@@ -70,7 +70,7 @@ impl<
         }
     }
     /// Read a contiguous path beginning at the first segment.
-    fn path_from(&self, tree: &Tree<'_>, first: Position, end: Position) -> Option<PathExtent> {
+    fn path_from(&self, tree: &RustTree<'_>, first: Position, end: Position) -> Option<PathExtent> {
         let segment = match self.separator_end(tree, first, end) {
             Some(second) => self.significant_after(tree, second, end)?,
             None => first,
@@ -90,7 +90,7 @@ impl<
         Some(PathExtent { first, last })
     }
     /// Find the end of a path separator before the given boundary.
-    fn separator_end(&self, tree: &Tree<'_>, at: Position, end: Position) -> Option<Position> {
+    fn separator_end(&self, tree: &RustTree<'_>, at: Position, end: Position) -> Option<Position> {
         let colon =
             |each: &Position| self.navigation.kind(tree, *each) == Kind::Token(Token::Colon);
         Some(at)
@@ -101,7 +101,7 @@ impl<
     /// Skip trivia up to the enclosing boundary.
     fn significant(
         &self,
-        tree: &Tree<'_>,
+        tree: &RustTree<'_>,
         from: Option<Position>,
         end: Position,
     ) -> Option<Position> {
@@ -115,16 +115,30 @@ impl<
         None
     }
     /// Find the next significant element after this position.
-    fn significant_after(&self, tree: &Tree<'_>, at: Position, end: Position) -> Option<Position> {
+    fn significant_after(
+        &self,
+        tree: &RustTree<'_>,
+        at: Position,
+        end: Position,
+    ) -> Option<Position> {
         self.significant(tree, self.next_sibling(tree, at, end), end)
     }
     /// Advance past this subtree to a following sibling.
-    fn next_sibling(&self, tree: &Tree<'_>, at: Position, end: Position) -> Option<Position> {
-        let next = Position::from(u32::from(self.navigation.last_descendant(tree, at)) + 1);
-        (u32::from(next) <= u32::from(end)).then_some(next)
+    fn next_sibling(&self, tree: &RustTree<'_>, at: Position, end: Position) -> Option<Position> {
+        let child = Element::from((tree.elements, at));
+        if self.navigation.parent(tree, at) != end {
+            return None;
+        }
+        let Ok(index) = usize::try_from(u32::from(child.ordinal)) else {
+            return None;
+        };
+        Element::from((tree.elements, end))
+            .children
+            .get(index + 1)
+            .copied()
     }
     /// Classify trivia while scanning path tokens.
-    fn significance(&self, tree: &Tree<'_>, at: Position) -> Significance {
+    fn significance(&self, tree: &RustTree<'_>, at: Position) -> Significance {
         if matches!(
             self.navigation.kind(tree, at),
             Kind::Token(Token::Whitespace | Token::Comment)
@@ -135,7 +149,7 @@ impl<
         }
     }
     /// Check whether the token may form a path segment.
-    fn segmenthood(&self, tree: &Tree<'_>, at: Position) -> Segmenthood {
+    fn segmenthood(&self, tree: &RustTree<'_>, at: Position) -> Segmenthood {
         if matches!(
             self.navigation.kind(tree, at),
             Kind::Token(
@@ -151,7 +165,7 @@ impl<
 impl<
     I: Instruments,
     V: FileViewServicePort,
-    E: ElementReads,
+    E: Columns,
     C: Cells,
     A: NavigationServicePort,
     N: Names,
@@ -159,7 +173,7 @@ impl<
 {
     fn written_paths<'a>(
         &'a self,
-        tree: &'a Tree<'a>,
+        tree: &'a RustTree<'a>,
         at: Position,
     ) -> impl Iterator<Item = PathExtent> + 'a {
         let inside =
@@ -173,10 +187,10 @@ impl<
             last: at,
         });
         let mut cursor = (inside && self.navigation.kind(tree, at) == Kind::Node(Node::TokenTree))
-            .then(|| ElementReads::children(&self.elements, tree.elements, at).next())
+            .then(|| Columns::children(&self.elements, tree.elements, at).next())
             .flatten();
-        let end = self.navigation.last_descendant(tree, at);
-        (u32::from(at)..=u32::from(end)).map_while(move |_| {
+        let end = at;
+        (0..=Element::from((tree.elements, at)).children.len()).map_while(move |_| {
             if let Some(path) = single.take() {
                 return Some(path);
             }
@@ -192,12 +206,15 @@ impl<
             }
         })
     }
-    fn path_name(&self, tree: &Tree<'_>, symbols: &mut Symbols, path: PathExtent) -> Symbol {
+    fn path_name(
+        &self,
+        tree: &RustTree<'_>,
+        symbols: &mut NameBuffer,
+        path: PathExtent,
+    ) -> RustSpelling {
         let begun = Names::begin_name(&self.names, symbols);
-        for each in
-            u32::from(path.first)..=u32::from(self.navigation.last_descendant(tree, path.last))
-        {
-            let each = Position::from(each);
+        let mut each = path.first;
+        'path: loop {
             if self.navigation.is_token(tree, each) == Leaf::Token
                 && self.significance(tree, each) == Significance::Read
             {
@@ -209,8 +226,27 @@ impl<
                     self.navigation.end(tree, each),
                 );
             }
+            if let Some(child) = Element::from((tree.elements, each)).children.first() {
+                each = *child;
+                continue;
+            }
+            // Walk out of completed nested path segments without scanning unrelated tokens.
+            loop {
+                if each == path.last {
+                    break 'path;
+                }
+                let parent = self.navigation.parent(tree, each);
+                if let Some(next) = self.next_sibling(tree, each, parent) {
+                    each = next;
+                    break;
+                }
+                if parent == each {
+                    return Names::end_name(&self.names, symbols, begun);
+                }
+                each = parent;
+            }
         }
-        Names::end_name(&self.names, symbols, tree.source, begun)
+        Names::end_name(&self.names, symbols, begun)
     }
     fn attribute_path_rows<'a>(
         &'a self,

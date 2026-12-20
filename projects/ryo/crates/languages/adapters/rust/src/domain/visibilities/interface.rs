@@ -3,8 +3,8 @@ use crate::domain::file_view::types::FileParts;
 use ryo_language::Dictionary;
 use ryo_language::Position;
 
+use crate::domain::file_view::types::RustTree;
 use ryo_language::VisibilityRow;
-use ryo_language::author::concepts::element_reads::types::Tree;
 
 /// Operations provided by the `visibilities` domain concept.
 pub(crate) trait VisibilitiesServicePort {
@@ -19,7 +19,7 @@ pub(crate) trait VisibilitiesServicePort {
     /// that holds it, or, for a `use`, each name its tree binds.
     fn visible<'a>(
         &'a self,
-        tree: &'a Tree<'a>,
+        tree: &'a RustTree<'a>,
         at: Position,
     ) -> impl Iterator<Item = Position> + 'a;
 }

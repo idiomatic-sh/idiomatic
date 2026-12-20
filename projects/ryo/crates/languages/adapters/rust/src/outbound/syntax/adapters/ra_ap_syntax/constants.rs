@@ -7,8 +7,7 @@ use ryo_language::connection::concepts::vocabulary::types::SegmentSeparator;
 use ryo_language::connection::concepts::vocabulary::types::Spelling;
 
 /// Catalog columns whose identifier spellings are guaranteed to appear verbatim in Rust's token words
-/// (preserving raw identifier `r#` prefixes; `string-literal.value` is excluded because Rust stores
-/// decoded string values in `PropertyId(0)` rather than decoded token words).
+/// including raw identifier prefixes.
 pub(super) const RUST_SOURCE_WORD_COLUMNS: &[DeclaredColumn] = &[
     DeclaredColumn {
         relation: NameRef::literal("function"),
@@ -82,8 +81,8 @@ pub(super) const MATCHES: &str = "matches";
 /// A carriage return and a line feed, which a raw string reads as one line feed.
 pub(super) const CRLF: &str = "\r\n";
 
-/// A line feed.
-pub(super) const LF: &str = "\n";
-
 /// What a byte that is not part of a character is read as: one byte the lexer reports, so the offsets of the rest do not move.
 pub(super) const UNREADABLE: char = '\u{1}';
+
+/// Preserve the UTF-8 marker as leading trivia on the outer root.
+pub(super) const BOM: &str = "\u{feff}";

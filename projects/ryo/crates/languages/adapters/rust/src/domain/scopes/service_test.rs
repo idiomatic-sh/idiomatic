@@ -7,13 +7,13 @@ use crate::domain::navigation::interface::NavigationServicePort as _;
 use crate::domain::nodes::types::Node;
 use crate::domain::scopes::interface::ScopesServicePort;
 
+use crate::domain::file_view::types::RustTree;
+use crate::domain::rust_columns::interface::RustColumnsServicePort as Columns;
 use crate::domain::syntax::types::Kind;
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax::fixtures::{script, trees};
 use ryo_language::FileId;
 use ryo_language::Position;
-use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort as ElementReads;
-use ryo_language::author::concepts::element_reads::types::Tree;
 use ryo_language::author::types::ByteSlice;
 
 /// What a row asks of the first element of a kind.
@@ -44,14 +44,14 @@ type Failure = ();
 fn subject((source, question): Input) -> Result<Value, Failure> {
     let (elements, _symbols, _) =
         script::table_of(&trees::tree_of(source).expect("a tree is written for the source"));
-    let tree = Tree {
-        elements: &elements,
+    let tree = RustTree {
+        elements: elements.as_ref(),
         source: ByteSlice::from(source.as_bytes()),
         file: FileId::from(0),
     };
     let first = |wanted: Kind| -> Result<Position, Failure> {
-        ElementReads::positions(
-            &ryo_language::author::concepts::element_reads::factory::new(QuietKit),
+        Columns::positions(
+            &crate::fixtures::contracts::columns(QuietKit),
             tree.elements,
         )
         .find(|at| crate::fixtures::contracts::navigation(QuietKit).kind(&tree, *at) == wanted)
@@ -100,8 +100,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn check(service: &impl ScopesServicePort) {
     let source = "fn f() {}";
     let (elements, _, _) = script::table_of(&trees::tree_of(source).expect("parse named function"));
-    let tree = Tree {
-        elements: &elements,
+    let tree = RustTree {
+        elements: elements.as_ref(),
         source: ByteSlice::from(source.as_bytes()),
         file: FileId::from(2_u32),
     };

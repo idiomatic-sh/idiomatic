@@ -1,6 +1,6 @@
 //! The types of the `bindings` concept: plain data, public fields and derives, with no constructor and no inherent impl.
+use crate::domain::spelling::types::RustSpelling;
 use ryo_language::Position;
-use ryo_language::Symbol;
 
 /// What a parameter binds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -8,7 +8,7 @@ pub(crate) struct Binding {
     /// The element that stands for the parameter: its name, or the parameter when it has none.
     pub id: Position,
     /// The name; none for a parameter that binds no name.
-    pub name: Symbol,
+    pub name: RustSpelling,
 }
 
 /// A type written for something: the element annotated and the type as written.

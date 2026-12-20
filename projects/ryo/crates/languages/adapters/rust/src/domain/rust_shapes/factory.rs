@@ -1,24 +1,15 @@
-//! Select per-file classification and class lookup.
+//! Bind key storage and Rust shape semantics once.
 use super::interface::RustShapesServicePort;
 use super::service::RustShapesService;
-use crate::domain::model::types::ReadIndexes;
-
+use crate::domain::structural_keys::interface::StructuralKeysServicePort;
 use ryo_language::Instruments;
+use ryo_language::author::concepts::keys::interface::KeysServicePort;
 
-use ryo_language::author::concepts::element_reads::types::Tree;
-
-use ryo_language::author::concepts::shapes::interface::ShapesServicePort;
-use ryo_language::author::concepts::shapes::types::PreparedShapes;
-
-use ryo_language::author::concepts::symbol_table::types::Symbols;
-
-/// Retain the classification policy on the selected worker.
+/// Bind structural rules and the reusable key policy.
 pub(crate) fn new(
     instruments: impl Instruments,
-    shapes: impl ShapesServicePort + Send + Sync,
-    prepare: impl for<'a> Fn(&Tree<'_>, &'a ReadIndexes, &mut Symbols) -> PreparedShapes<'a>
-    + Send
-    + Sync,
+    keys: impl KeysServicePort + Send + Sync,
+    rules: impl StructuralKeysServicePort + Send + Sync,
 ) -> impl RustShapesServicePort + Send + Sync {
-    RustShapesService::new(instruments, shapes, prepare)
+    RustShapesService::new(instruments, keys, rules)
 }

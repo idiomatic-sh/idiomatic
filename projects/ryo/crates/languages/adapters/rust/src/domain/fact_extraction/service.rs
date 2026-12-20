@@ -5,20 +5,19 @@ use super::interface::FactExtractionServicePort;
 use crate::domain::fact_notes::types::{
     DeclaredNote, Note, NoteFlag, NoteName, NoteOffset, NotePath, StepNote, WrittenNote,
 };
+use crate::domain::file_view::types::RustTree;
 use crate::domain::module_tree::constants::{CRATE, GLOB, SELF, SELF_TYPE, SUPER};
 use crate::domain::nodes::types::Node;
+use crate::domain::rust_columns::interface::RustColumnsServicePort as Columns;
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::{Kind, Leaf, LexemeText};
 use crate::domain::tokens::types::Token;
 use ryo_language::ByteSpan;
+use ryo_language::FileSummary;
 use ryo_language::Instruments;
 use ryo_language::NameText;
 use ryo_language::PointName;
 use ryo_language::Position;
-use ryo_language::author::concepts::decoded::interface::DecodedServicePort as Decoded;
-use ryo_language::author::concepts::decoded::types::DecodedText;
-use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort as ElementReads;
-use ryo_language::author::concepts::element_reads::types::Tree;
 use ryo_language::author::concepts::symbol_table::types::SymbolText;
 use std::borrow::Cow;
 
@@ -30,41 +29,38 @@ impl<'a> From<LexemeText<'a>> for NoteName<'a> {
 
 /// Extractor lent to walks that request per-file project notes.
 #[derive(Debug)]
-pub(super) struct FactExtractionService<I, E, D> {
+pub(super) struct FactExtractionService<I, E> {
     /// Read syntax elements from the provider's tree.
     elements: E,
-    /// Decode explicit module paths.
-    decoded: D,
     /// Instruments selected when linking this provider.
     instruments: I,
 }
 
-impl<I: Instruments, E: ElementReads, D: Decoded> FactExtractionService<I, E, D> {
+impl<I: Instruments, E: Columns> FactExtractionService<I, E> {
     /// Bind element navigation and decoding for all notes produced on this worker.
-    pub(super) const fn new(elements: E, decoded: D, instruments: I) -> Self {
+    pub(super) const fn new(elements: E, instruments: I) -> Self {
         Self {
             elements,
-            decoded,
             instruments,
         }
     }
 
     /// Interpret the kind returned by the same reader used for navigation.
-    fn kind(&self, tree: &Tree<'_>, at: Position) -> Kind {
+    fn kind(&self, tree: &RustTree<'_>, at: Position) -> Kind {
         syntax_types::kind_of(self.elements.kind_at(tree.elements, at))
     }
     /// Interpret the leaf flag of a discovered child.
-    fn is_token(&self, tree: &Tree<'_>, at: Position) -> Leaf {
-        Leaf::from(self.elements.flags_at(tree.elements, at))
+    fn is_token(&self, tree: &RustTree<'_>, at: Position) -> Leaf {
+        Leaf::from(self.elements.form(tree.elements, at))
     }
     /// Select the first direct child of a particular kind.
-    fn child(&self, tree: &Tree<'_>, at: Position, wanted: Kind) -> Option<Position> {
+    fn child(&self, tree: &RustTree<'_>, at: Position, wanted: Kind) -> Option<Position> {
         self.elements
             .children(tree.elements, at)
             .find(|each| self.kind(tree, *each) == wanted)
     }
     /// Walk toward the root, stopping at the nearest ancestor of one of the requested kinds.
-    fn ancestor(&self, tree: &Tree<'_>, at: Position, wanted: &[Kind]) -> Option<Position> {
+    fn ancestor(&self, tree: &RustTree<'_>, at: Position, wanted: &[Kind]) -> Option<Position> {
         let mut current = at;
         loop {
             let parent = self.elements.parent_at(tree.elements, current);
@@ -78,7 +74,7 @@ impl<I: Instruments, E: ElementReads, D: Decoded> FactExtractionService<I, E, D>
         }
     }
     /// The name a `NAME` or `NAME_REF` at `at` holds, stripping raw identifier prefix `r#`.
-    fn first_token<'a>(&self, tree: &Tree<'a>, at: Position) -> Option<LexemeText<'a>> {
+    fn first_token<'a>(&self, tree: &RustTree<'a>, at: Position) -> Option<LexemeText<'a>> {
         self.elements
             .children(tree.elements, at)
             .find(|each| self.is_token(tree, *each) == Leaf::Token)
@@ -89,7 +85,7 @@ impl<I: Instruments, E: ElementReads, D: Decoded> FactExtractionService<I, E, D>
     /// Every `mod` declaration among the children of `node`, in source order.
     fn declarations<'a>(
         &self,
-        tree: &Tree<'a>,
+        tree: &RustTree<'a>,
         node: Position,
         around: &mut Vec<StepNote<'a>>,
         declared: &mut Vec<DeclaredNote<'a>>,
@@ -132,7 +128,7 @@ impl<I: Instruments, E: ElementReads, D: Decoded> FactExtractionService<I, E, D>
     }
 
     /// Whether `item` carries `#[cfg(test)]`, its whitespace left out.
-    fn test_attribute(&self, tree: &Tree<'_>, item: Position) -> NoteFlag {
+    fn test_attribute(&self, tree: &RustTree<'_>, item: Position) -> NoteFlag {
         NoteFlag(
             self.elements
                 .children(tree.elements, item)
@@ -142,7 +138,7 @@ impl<I: Instruments, E: ElementReads, D: Decoded> FactExtractionService<I, E, D>
     }
 
     /// The value of `item`'s `#[path = "..."]`, when it has one.
-    fn path_attribute(&self, tree: &Tree<'_>, item: Position) -> Option<NotePath> {
+    fn path_attribute(&self, tree: &RustTree<'_>, item: Position) -> Option<NotePath> {
         self.elements
             .children(tree.elements, item)
             .filter(|each| self.kind(tree, *each) == Kind::Node(Node::Attr))
@@ -160,15 +156,14 @@ impl<I: Instruments, E: ElementReads, D: Decoded> FactExtractionService<I, E, D>
                     .elements
                     .children(tree.elements, literal)
                     .find(|each| self.kind(tree, *each) == Kind::Token(Token::String))?;
-                match self.decoded.decoded_at(tree.elements, text) {
-                    DecodedText::Text(value) => Some(NotePath(<&str>::from(value).to_owned())),
-                    DecodedText::Unrecorded | DecodedText::NotUtf8 => None,
-                }
+                self.elements
+                    .decoded(tree.elements, tree.source, text)
+                    .map(|value| NotePath(value.0.into_owned()))
             })
     }
 
     /// Every `use` target and every outermost path of two segments or more in the file.
-    fn written_paths<'a>(&self, tree: &Tree<'a>, out: &mut Vec<WrittenNote<'a>>) {
+    fn written_paths<'a>(&self, tree: &RustTree<'a>, out: &mut Vec<WrittenNote<'a>>) {
         let (use_bits, path_bits) = (
             syntax_types::kind_bits(Kind::Node(Node::Use)),
             syntax_types::kind_bits(Kind::Node(Node::Path)),
@@ -211,7 +206,7 @@ impl<I: Instruments, E: ElementReads, D: Decoded> FactExtractionService<I, E, D>
     }
 
     /// The names of the inline `mod name { ... }` blocks around `node`, outermost first.
-    fn enclosing_of<'a>(&self, tree: &Tree<'a>, node: Position) -> Vec<NoteName<'a>> {
+    fn enclosing_of<'a>(&self, tree: &RustTree<'a>, node: Position) -> Vec<NoteName<'a>> {
         let mut names = Vec::new();
         let mut current = node;
         while let Some(module) = self.ancestor(tree, current, &[Kind::Node(Node::Module)]) {
@@ -232,7 +227,7 @@ impl<I: Instruments, E: ElementReads, D: Decoded> FactExtractionService<I, E, D>
     /// Adds each leaf of `use_tree`, under the segments `prefix` its groups write.
     fn flatten<'a>(
         &self,
-        tree: &Tree<'a>,
+        tree: &RustTree<'a>,
         use_tree: Position,
         prefix: &mut Vec<LexemeText<'a>>,
         use_node: Position,
@@ -290,7 +285,7 @@ impl<I: Instruments, E: ElementReads, D: Decoded> FactExtractionService<I, E, D>
     }
 
     /// Appends the segments of the path at `path`, qualifiers first.
-    fn segments_of<'a, N>(&self, tree: &Tree<'a>, path: Position, segments: &mut Vec<N>)
+    fn segments_of<'a, N>(&self, tree: &RustTree<'a>, path: Position, segments: &mut Vec<N>)
     where
         N: From<LexemeText<'a>>,
     {
@@ -309,7 +304,7 @@ impl<I: Instruments, E: ElementReads, D: Decoded> FactExtractionService<I, E, D>
     }
 
     /// The name a path segment writes; none for `<T as Trait>`.
-    fn segment_of<'a>(&self, tree: &Tree<'a>, segment: Position) -> Option<LexemeText<'a>> {
+    fn segment_of<'a>(&self, tree: &RustTree<'a>, segment: Position) -> Option<LexemeText<'a>> {
         if let Some(name) = self.child(tree, segment, Kind::Node(Node::NameRef)) {
             return self.first_token(tree, name);
         }
@@ -328,7 +323,7 @@ impl<I: Instruments, E: ElementReads, D: Decoded> FactExtractionService<I, E, D>
             .filter(|text| [CRATE, SELF, SUPER, SELF_TYPE].contains(&text.0))
     }
     /// The text of the element at `at`, as the file wrote it.
-    fn written_text<'a>(&self, tree: &Tree<'a>, at: Position) -> LexemeText<'a> {
+    fn written_text<'a>(&self, tree: &RustTree<'a>, at: Position) -> LexemeText<'a> {
         LexemeText(<&str>::from(NameText::from(SymbolText::from((
             tree.source,
             self.elements.start_at(tree.elements, at),
@@ -337,7 +332,7 @@ impl<I: Instruments, E: ElementReads, D: Decoded> FactExtractionService<I, E, D>
     }
 
     /// The text of the element at `at` as the file wrote it, its whitespace left out.
-    fn spelled<'a>(&self, tree: &Tree<'a>, at: Position) -> NoteName<'a> {
+    fn spelled<'a>(&self, tree: &RustTree<'a>, at: Position) -> NoteName<'a> {
         let text = self.written_text(tree, at).0;
         if text.contains(char::is_whitespace) {
             NoteName(Cow::Owned(text.split_whitespace().collect()))
@@ -347,7 +342,7 @@ impl<I: Instruments, E: ElementReads, D: Decoded> FactExtractionService<I, E, D>
     }
 
     /// The span of the innermost block of statements or inline module around `node`.
-    fn scope_of(&self, tree: &Tree<'_>, node: Position) -> Option<ByteSpan> {
+    fn scope_of(&self, tree: &RustTree<'_>, node: Position) -> Option<ByteSpan> {
         let scope = self.ancestor(
             tree,
             node,
@@ -360,10 +355,8 @@ impl<I: Instruments, E: ElementReads, D: Decoded> FactExtractionService<I, E, D>
     }
 }
 
-impl<I: Instruments, E: ElementReads, D: Decoded> FactExtractionServicePort
-    for FactExtractionService<I, E, D>
-{
-    fn note_of<'a>(&self, tree: &Tree<'a>) -> Note<'a> {
+impl<I: Instruments, E: Columns> FactExtractionServicePort for FactExtractionService<I, E> {
+    fn note_of<'a>(&self, tree: &RustTree<'a>) -> Note<'a> {
         let start = self.instruments.enter(PointName::from(concat!(
             module_path!(),
             stringify!(::),
@@ -371,7 +364,7 @@ impl<I: Instruments, E: ElementReads, D: Decoded> FactExtractionServicePort
             stringify!(NoteExtractor.note_of)
         )));
         let mut note = Note {
-            clean: NoteFlag(usize::from(self.elements.diagnostic_count(tree.elements)) == 0),
+            clean: NoteFlag(usize::from(FileSummary::from(tree.elements).errors) == 0),
             declared: Vec::new(),
             written: Vec::new(),
         };

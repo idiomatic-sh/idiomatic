@@ -13,10 +13,12 @@ roles = ["expected"]
 sha256 = "9492cf70012c5c0c42456afd3d92c03f12a92c941d3d19217b642afd95a402de"
 
 [components]
+"spelling.end_name" = "src/domain/spelling/service.rs"
 "rows.attribute_path" = "src/domain/attribute_paths/service.rs"
 "fill.attribute_path" = "src/domain/relations/collections/relations/attribute_path/item.rs"
 
 [operations]
+"spelling.end_name" = 7
 "rows.attribute_path" = 1
 "fill.attribute_path" = 1
 
@@ -27,6 +29,7 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"spelling.end_name" = ["decoded-rows"]
 "rows.attribute_path" = ["decoded-rows"]
 "fill.attribute_path" = ["decoded-rows"]
 
@@ -57,3 +60,13 @@ point = "relations.cells.encode-row"
 # One encoding per independently authored row in expected.rs.
 calls = 7
 counts = {}
+
+[[points]]
+operation = "spelling.end_name"
+point = "ryo_rust::domain::spelling::service::SpellingService.end_name"
+# Each of the seven expected paths completes one composite name.
+calls = 7
+counts = {}
+
+[batch_clocks]
+"spelling.end_name" = "ryo_rust::domain::spelling::service::SpellingService.end_name"

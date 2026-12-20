@@ -1,24 +1,16 @@
-//! The adapter's writing of the parser's steps into an [`OutputServicePort`] sink: a node entered and left,
-//! a token with the value it stands for, and what the parser could not read.
-
+//! Project one live syntax segment and its optional token suffix.
+use super::super::constants::BOM;
 use super::super::schemas;
-use super::super::types::Cursor;
-use super::super::types::Expansion;
-use super::super::types::HeldMacro;
-use super::super::types::MacroName;
-use super::super::types::Open;
-use super::super::types::RustText;
-use super::super::types::Step;
-use super::super::types::StringLiteral;
+use super::super::types::Frame;
 use super::RustPassesReader;
-use super::arguments;
-use super::arguments::ArgumentStepServicePort;
-use super::arguments::OutputServicePort;
+use super::arguments::ParseServicePort as _;
+use super::arguments::SegmentServicePort;
 use crate::domain::numeric_literals::constants::BASES;
 use crate::domain::numeric_literals::constants::DECIMAL;
 use crate::domain::numeric_literals::constants::F32_SUFFIX;
 use crate::domain::numeric_literals::constants::F64_SUFFIX;
 use crate::domain::numeric_literals::constants::INTEGER_SUFFIXES;
+use crate::domain::numeric_literals::constants::{FLOAT_NUMBER, INTEGER_NUMBER};
 use crate::domain::numeric_literals::types::DecimalEnd;
 use crate::domain::numeric_literals::types::DecodedNumber;
 use crate::domain::numeric_literals::types::DigitsEnd;
@@ -26,21 +18,27 @@ use crate::domain::numeric_literals::types::IntegerValue;
 use crate::domain::numeric_literals::types::Notation;
 use crate::domain::numeric_literals::types::NumberValue;
 use crate::domain::numeric_literals::types::Radix;
+use crate::domain::syntax::constants::{NUMERIC_KIND, NUMERIC_SUFFIX, NUMERIC_VALUE};
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::LexemeText;
-
-use ra_ap_parser::LexedStr;
-use ra_ap_parser::TopEntryPoint;
-use ra_ap_syntax::Edition;
-use ra_ap_syntax::SyntaxKind;
+use ra_ap_syntax::{NodeOrToken, SyntaxNode, WalkEvent};
 use ryo_language::Count;
-use ryo_language::Flag;
+use ryo_language::author::concepts::decoded::interface::DecodedServicePort as Decoded;
+use ryo_language::author::concepts::decoded::types::FloatBuffer;
+use ryo_language::{
+    ByteSpan, ChildOrdinal, EmbeddedMapping, EmbeddedText, FieldCode, TokenProjection, TokenText,
+    TreeReadServicePort as TreeRead,
+};
+
+use ra_ap_parser::TopEntryPoint;
+use ra_ap_syntax::SyntaxKind;
+
 use ryo_language::Instruments;
 use ryo_language::NameText;
 use ryo_language::Offset;
 use ryo_language::PointName;
 use ryo_language::Position;
-use ryo_language::ReportText;
+
 use ryo_language::TokenDemand;
 use ryo_language::author::concepts::decoded::types::FloatBits;
 use std::borrow::Cow;
@@ -158,224 +156,187 @@ fn decimal_end(text: LexemeText<'_>) -> DecimalEnd {
     }
 }
 
-/// Writes `step` into the table at the cursor, advancing the cursor past each token.
-trait EmitServicePort {
-    /// Append one parser event and advance its cursor.
-    fn emit(&mut self, text: RustText<'_>, step: &Step, cursor: &mut Cursor);
-}
-impl<B: OutputServicePort> EmitServicePort for B {
-    /// Append one parser event and advance its cursor.
-    fn emit(&mut self, text: RustText<'_>, step: &Step, cursor: &mut Cursor) {
-        match step {
-            Step::Enter(kind) => {
-                cursor.next = Position::from(u32::from(cursor.next).saturating_add(1));
-                cursor.literal = if *kind == SyntaxKind::LITERAL {
-                    Flag::Raised
-                } else {
-                    Flag::Lowered
-                };
-                self.enter(
-                    syntax_types::kind_bits(schemas::kind_of(*kind)),
-                    cursor.position,
-                );
-            }
-            Step::Token(kind, length) => {
-                let end = Offset::from(
-                    u32::from(cursor.position)
-                        .saturating_add(u32::try_from(usize::from(*length)).unwrap_or(u32::MAX)),
-                );
-                if self.token_demand() == TokenDemand::NodesOnly {
-                    cursor.position = end;
-                    return;
-                }
-                cursor.next = Position::from(u32::from(cursor.next).saturating_add(1));
-                let from = usize::try_from(u32::from(cursor.position)).unwrap_or(usize::MAX);
-                let to = usize::try_from(u32::from(end)).unwrap_or(usize::MAX);
-                let bits = syntax_types::kind_bits(schemas::kind_of(*kind));
-                if *kind == SyntaxKind::STRING
-                    && let Some(written) = text.0.get(from..to)
-                {
-                    self.token(bits, cursor.position, end, Some(StringLiteral(written)));
-                } else {
-                    self.token(bits, cursor.position, end, None);
-                }
-                if cursor.literal == Flag::Raised
-                    && matches!(kind, SyntaxKind::INT_NUMBER | SyntaxKind::FLOAT_NUMBER)
-                    && let Some(written) = text.0.get(from..to)
-                    && let Some(literal) = decoded(LexemeText(written))
-                {
-                    self.numeric(literal);
-                }
-                cursor.position = end;
-            }
-            Step::Exit => {
-                cursor.literal = Flag::Lowered;
-                self.leave(cursor.position);
-            }
-            Step::Error(message, at) => {
-                self.diagnostic(ReportText::from(message.0.as_ref()), *at, *at);
-            }
-        }
-    }
-}
-impl<I, B: OutputServicePort> ArgumentStepServicePort for RustPassesReader<'_, I, B> {
-    fn feed(&mut self, text: RustText<'_>, step: &Step) {
-        let walker = &mut self.walker;
-        let builder = &mut *self.builder;
-        let cursor = &mut self.cursor;
-        if let Some(each) = walker.held.as_mut() {
-            let from = cursor.position;
-            builder.emit(text, step, cursor);
-            match *step {
-                Step::Token(kind, _) if usize::from(each.depth) == 1 => {
-                    if from == each.start {
-                        each.opening = Some(kind);
-                    }
-                    each.closing = Some(kind);
-                }
-                Step::Token(..) | Step::Error(..) => {}
-                Step::Enter(_) => {
-                    each.depth = Count::from(usize::from(each.depth).saturating_add(1));
-                    each.closing = None;
-                }
-                Step::Exit => {
-                    each.depth = Count::from(usize::from(each.depth).saturating_sub(1));
-                }
-            }
-            if usize::from(each.depth) == 0
-                && let Some(done) = walker.held.take()
-            {
-                walker.open.truncate(walker.open.len().saturating_sub(1));
-                if let Some(arguments) = arguments::called(
-                    &done,
-                    walker.opaque,
-                    &mut walker.buffer,
-                    text,
-                    cursor.position,
-                ) && !arguments.is_empty()
-                {
-                    walker.found.push(Expansion {
-                        host: done.host,
-                        arguments,
-                    });
-                }
-            }
-            return;
-        }
-        match step {
-            Step::Token(SyntaxKind::IDENT, length) => {
-                walker.name_from = cursor.position;
-                walker.name_to = arguments::offset(Count::from(
-                    usize::from(arguments::index(cursor.position))
-                        .saturating_add(usize::from(*length)),
-                ));
-                walker.armed = Flag::Lowered;
-            }
-            Step::Token(SyntaxKind::BANG, _) => {
-                let call = walker
-                    .open
-                    .last()
-                    .is_some_and(|each| each.kind == SyntaxKind::MACRO_CALL);
-                walker.armed = if call { Flag::Raised } else { Flag::Lowered };
-            }
-            Step::Token(SyntaxKind::WHITESPACE | SyntaxKind::COMMENT, _) | Step::Exit => {}
-            Step::Enter(SyntaxKind::TOKEN_TREE) if walker.armed == Flag::Raised => {
-                walker.armed = Flag::Lowered;
-                let name = text.0.get(
-                    usize::from(arguments::index(walker.name_from))
-                        ..usize::from(arguments::index(walker.name_to)),
-                );
-                walker.held = Some(HeldMacro {
-                    // A missing spelling still permits the generic argument grammar,
-                    // but cannot select a named built-in such as vec! or matches!.
-                    name: match name {
-                        Some(spelling) => MacroName(spelling.into()),
-                        None => MacroName::default(),
-                    },
-                    host: walker
-                        .open
-                        .last()
-                        .map_or(Position::from(0_u32), |each| each.at),
-                    start: cursor.position,
-                    depth: Count::from(1_usize),
-                    opening: None,
-                    closing: None,
-                });
-                walker.open.push(Open {
-                    at: cursor.next,
-                    kind: SyntaxKind::TOKEN_TREE,
-                });
-                builder.emit(text, step, cursor);
-                return;
-            }
-            Step::Enter(_) | Step::Token(..) | Step::Error(..) => walker.armed = Flag::Lowered,
-        }
-        match step {
-            Step::Enter(kind) => walker.open.push(Open {
-                at: cursor.next,
-                kind: *kind,
-            }),
-            Step::Exit => walker.open.truncate(walker.open.len().saturating_sub(1)),
-            Step::Token(..) | Step::Error(..) => {}
-        }
-        builder.emit(text, step, cursor);
-    }
-}
-
-/// Stream source-file steps, diagnostics and trivia directly into the output.
+/// Write one root at a time, finishing its requested suffix before the next embed.
 pub(in super::super) trait SourceStreamServicePort {
-    /// Stream source-file steps, diagnostics and trivia directly into the output.
-    fn stream_file(&mut self, whole: RustText<'_>);
+    /// Emit the outer Rust file including leading trivia.
+    fn stream_file(&mut self, whole: LexemeText<'_>);
 }
 
-impl<I: Instruments, B: OutputServicePort> SourceStreamServicePort for RustPassesReader<'_, I, B> {
-    fn stream_file(&mut self, whole: RustText<'_>) {
+impl<I: Instruments, T: TreeRead, D: Decoded> SourceStreamServicePort
+    for RustPassesReader<'_, I, T, D>
+{
+    fn stream_file(&mut self, whole: LexemeText<'_>) {
         let mark = self.instruments.enter(PointName::from(concat!(
             module_path!(),
             stringify!(::),
             stringify!(RustPassesReader.stream_file)
         )));
-        let (bom_len, lex_source) = whole
-            .0
-            .strip_prefix('\u{FEFF}')
-            .map_or((0_usize, whole.0), |rest| ('\u{FEFF}'.len_utf8(), rest));
-        {
-            let lexed = LexedStr::new(Edition::CURRENT, lex_source);
-            let output = {
-                let input = lexed.to_input(Edition::CURRENT);
-                TopEntryPoint::SourceFile.parse(&input)
-            };
-            for (error, message) in lexed.errors() {
-                let range = lexed.text_range(error);
-                self.builder.diagnostic(
-                    ReportText::from(message),
-                    arguments::offset(Count::from(range.start.saturating_add(bom_len))),
-                    arguments::offset(Count::from(range.end.saturating_add(bom_len))),
-                );
-            }
-            let mut pending_bom = bom_len;
-            let _: bool = lexed.intersperse_trivia(&output, &mut |step| {
-                let shifted = match schemas::step_of(step) {
-                    Step::Error(msg, pos) if bom_len > 0 => Step::Error(
-                        msg,
-                        Offset::from(
-                            u32::from(pos)
-                                .saturating_add(u32::try_from(bom_len).unwrap_or(u32::MAX)),
-                        ),
-                    ),
-                    other @ (Step::Enter(_) | Step::Token(..) | Step::Exit | Step::Error(..)) => {
-                        other
-                    }
-                };
-                self.feed(whole, &shifted);
-                if pending_bom > 0 && matches!(shifted, Step::Enter(SyntaxKind::SOURCE_FILE)) {
-                    let bom_step = Step::Token(SyntaxKind::WHITESPACE, Count::from(pending_bom));
-                    pending_bom = 0;
-                    self.feed(whole, &bom_step);
-                }
-            });
-        }
-
+        let text = whole.0.strip_prefix(BOM).unwrap_or(whole.0);
+        let root = self
+            .parse(
+                LexemeText(text),
+                &TopEntryPoint::SourceFile,
+                Count::from(whole.0.len() - text.len()),
+            )
+            .root;
+        self.segment(root, whole, Offset::from(0), None);
         self.instruments.leave(mark, &[]);
     }
+}
+
+impl<I: Instruments, T: TreeRead, D: Decoded> SegmentServicePort for RustPassesReader<'_, I, T, D> {
+    fn segment(
+        &mut self,
+        root: SyntaxNode,
+        text: LexemeText<'_>,
+        base: Offset,
+        host: Option<Position>,
+    ) {
+        let writer = &mut *self.writer;
+        let demand = writer.token_demand();
+        let range = root.text_range();
+        let first = match host {
+            None => Position::from(0),
+            Some(host) => {
+                writer
+                    .embed(
+                        host,
+                        EmbeddedText {
+                            text: NameText::from(text.0),
+                            mapping: EmbeddedMapping::Exact(base),
+                        },
+                    )
+                    .0
+            }
+        };
+        writer.defer_tokens();
+        let mut next = u32::from(first);
+        for event in root.preorder() {
+            match event {
+                WalkEvent::Enter(node) => {
+                    let from = node.text_range().start() - range.start();
+                    self.writer.enter_node(
+                        syntax_types::kind_bits(schemas::kind_of(node.kind())),
+                        FieldCode::NO_FIELD,
+                        Offset::from(u32::from(from)),
+                    );
+                    if node.kind() == SyntaxKind::MACRO_CALL
+                        && let Some(call) = text.0.get(
+                            usize::from(from)..usize::from(node.text_range().end() - range.start()),
+                        )
+                    {
+                        self.discover(
+                            &node,
+                            LexemeText(call),
+                            Position::from(next),
+                            Offset::from(u32::from(base) + u32::from(from)),
+                        );
+                    }
+                    if demand == TokenDemand::WithTokens
+                        && node.kind() == SyntaxKind::LITERAL
+                        && let Some(token) = node.first_token()
+                        && matches!(
+                            token.kind(),
+                            SyntaxKind::INT_NUMBER | SyntaxKind::FLOAT_NUMBER
+                        )
+                        && let Some(literal) = decoded(LexemeText(token.text()))
+                    {
+                        match literal.value {
+                            NumberValue::Integer(value) => {
+                                self.writer
+                                    .node_property(NUMERIC_KIND, NameText::from(INTEGER_NUMBER));
+                                let formatted = self
+                                    .writer
+                                    .node_property_fmt(NUMERIC_VALUE, format_args!("{}", value.0));
+                                debug_assert!(
+                                    formatted.is_ok(),
+                                    "write numeric value into a string"
+                                );
+                            }
+                            NumberValue::Float(bits) => {
+                                self.writer
+                                    .node_property(NUMERIC_KIND, NameText::from(FLOAT_NUMBER));
+                                self.writer.node_property(
+                                    NUMERIC_VALUE,
+                                    self.decoded
+                                        .binary64_text(bits, &mut FloatBuffer::default()),
+                                );
+                            }
+                        }
+                        if let Some(suffix) = literal.suffix {
+                            self.writer.node_property(NUMERIC_SUFFIX, suffix);
+                        }
+                    }
+                    next += 1;
+                }
+                WalkEvent::Leave(node) => self.writer.leave_node(Offset::from(u32::from(
+                    node.text_range().end() - range.start(),
+                ))),
+            }
+        }
+        if demand == TokenDemand::WithTokens {
+            let tokens = projections(root, first, &mut self.stack);
+            let _mixed = self.writer.materialize_tokens(tokens);
+        }
+    }
+}
+
+/// The stack owns only the open green nodes. Rust-analyzer shares their immutable
+/// subtrees, so projection needs no cursor allocation per node or token.
+fn projections(
+    root: SyntaxNode,
+    first: Position,
+    stack: &mut Vec<Frame>,
+) -> impl Iterator<Item = TokenProjection<'static>> {
+    stack.push(Frame {
+        node: root.green().to_owned(),
+        at: first,
+        next: ChildOrdinal::from(0),
+    });
+    drop(root);
+    let mut next = u32::from(first) + 1;
+    let mut offset = 0_u32;
+    std::iter::from_fn(move || {
+        loop {
+            let frame = stack.last_mut()?;
+            let ordinal = frame.next;
+            let Some(child) = frame
+                .node
+                .children()
+                .nth(usize::try_from(u32::from(ordinal)).unwrap_or(usize::MAX))
+            else {
+                let _closed = stack.pop();
+                continue;
+            };
+            frame.next = ChildOrdinal::from(u32::from(ordinal) + 1);
+            match child {
+                NodeOrToken::Node(inner) => {
+                    let node = inner.to_owned();
+                    stack.push(Frame {
+                        node,
+                        at: Position::from(next),
+                        next: ChildOrdinal::from(0),
+                    });
+                    next += 1;
+                }
+                NodeOrToken::Token(token) => {
+                    let start = offset;
+                    offset += u32::from(token.text_len());
+                    return Some(TokenProjection {
+                        parent: frame.at,
+                        ordinal,
+                        kind: syntax_types::kind_bits(schemas::kind_of(SyntaxKind::from(
+                            token.kind().0,
+                        ))),
+                        field: FieldCode::NO_FIELD,
+                        span: ByteSpan {
+                            start: Offset::from(start),
+                            end: Offset::from(offset),
+                        },
+                        text: TokenText::AsWritten,
+                    });
+                }
+            }
+        }
+    })
 }

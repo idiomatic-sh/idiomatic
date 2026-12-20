@@ -4,24 +4,20 @@ use super::service::NavigationService;
 
 use ryo_language::Instruments;
 
-use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort;
+use crate::domain::rust_columns::interface::RustColumnsServicePort;
 
-use ryo_language::author::concepts::names::interface::NamesServicePort;
-
-use ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort;
+use crate::domain::spelling::interface::SpellingServicePort;
 
 /// Keep worker operations independent of individual file visits.
-pub(crate) fn new<I, E, N, S>(
+pub(crate) fn new<I, E, N>(
     instruments: I,
     elements: E,
     names: N,
-    table: S,
 ) -> impl NavigationServicePort + Clone
 where
     I: Instruments,
-    E: ElementReadsServicePort + Clone,
-    N: NamesServicePort + Clone,
-    S: SymbolTableServicePort + Clone,
+    E: RustColumnsServicePort + Clone,
+    N: SpellingServicePort + Clone,
 {
-    NavigationService::new(instruments, elements, names, table)
+    NavigationService::new(instruments, elements, names)
 }

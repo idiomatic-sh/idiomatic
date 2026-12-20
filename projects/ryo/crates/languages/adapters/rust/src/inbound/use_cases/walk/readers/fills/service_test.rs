@@ -70,10 +70,10 @@ fn succeeds() {
         crate::fixtures::contracts::file_view(
             QuietKit,
             ryo_provider_fixtures::dictionaries(QuietKit),
-            ryo_language::author::concepts::element_reads::factory::new(QuietKit),
+            crate::fixtures::contracts::columns(QuietKit),
         ),
         RustReaderInputs {
-            elements: ryo_language::author::concepts::element_reads::factory::new(QuietKit),
+            elements: crate::fixtures::contracts::columns(QuietKit),
             cells: ryo_provider_fixtures::cells(QuietKit),
             scopes: crate::fixtures::contracts::scopes(QuietKit),
             decoded: crate::lib_test::wiring::roles(
@@ -82,16 +82,8 @@ fn succeeds() {
             )
             .decoded,
             refinements: crate::domain::refinements::factory::new(QuietKit),
-            names: crate::lib_test::wiring::roles(
-                QuietKit,
-                ryo_language::author::concepts::keys::factory::new(QuietKit),
-            )
-            .names,
-            shapes: crate::lib_test::wiring::roles(
-                QuietKit,
-                ryo_language::author::concepts::keys::factory::new(QuietKit),
-            )
-            .shapes,
+            names: crate::domain::spelling::factory::new(QuietKit),
+            shape_words: crate::lib_test::wiring::table(QuietKit),
             navigation: crate::fixtures::contracts::navigation(QuietKit),
             keys: crate::lib_test::wiring::roles(
                 QuietKit,
@@ -100,11 +92,8 @@ fn succeeds() {
             .index,
             model: crate::domain::model::factory::new(
                 QuietKit,
-                crate::lib_test::wiring::roles(
-                    QuietKit,
-                    ryo_language::author::concepts::keys::factory::new(QuietKit),
-                )
-                .shapes,
+                crate::lib_test::wiring::table(QuietKit),
+                ryo_language::author::concepts::keys::factory::new(QuietKit),
             ),
         },
     );

@@ -20,10 +20,9 @@ use ryo_language::NodeId;
 use ryo_language::PointName;
 use ryo_language::Position;
 
+use crate::domain::file_view::types::RustTree;
+use crate::domain::rust_columns::interface::RustColumnsServicePort as Columns;
 use ryo_language::ScopeRow;
-use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort as ElementReads;
-use ryo_language::author::concepts::element_reads::types::FirstToken;
-use ryo_language::author::concepts::element_reads::types::Tree;
 /// Rust scopes and their worker-bound policies.
 #[derive(Clone)]
 pub(super) struct ScopesService<I, V, E, C, A> {
@@ -38,7 +37,7 @@ pub(super) struct ScopesService<I, V, E, C, A> {
     /// Syntax navigation selected by the worker.
     navigation: A,
 }
-impl<I: Instruments, V: FileViewServicePort, E: ElementReads, C: Cells, A: NavigationServicePort>
+impl<I: Instruments, V: FileViewServicePort, E: Columns, C: Cells, A: NavigationServicePort>
     ScopesService<I, V, E, C, A>
 {
     /// Bind the worker's reader dependencies once.
@@ -52,17 +51,17 @@ impl<I: Instruments, V: FileViewServicePort, E: ElementReads, C: Cells, A: Navig
         }
     }
 }
-impl<I: Instruments, V: FileViewServicePort, E: ElementReads, C: Cells, A: NavigationServicePort>
+impl<I: Instruments, V: FileViewServicePort, E: Columns, C: Cells, A: NavigationServicePort>
     ScopesServicePort for ScopesService<I, V, E, C, A>
 {
-    fn enclosing_function(&self, tree: &Tree<'_>, at: Position) -> EnclosingFunction {
+    fn enclosing_function(&self, tree: &RustTree<'_>, at: Position) -> EnclosingFunction {
         EnclosingFunction::from(
             self.navigation
                 .ancestors(tree, at)
                 .find(|each| self.navigation.kind(tree, *each) == Kind::Node(Node::Fn)),
         )
     }
-    fn enclosing_scope(&self, tree: &Tree<'_>, at: Position) -> Position {
+    fn enclosing_scope(&self, tree: &RustTree<'_>, at: Position) -> Position {
         self.navigation
             .ancestors(tree, at)
             .find(|each| {
@@ -73,7 +72,7 @@ impl<I: Instruments, V: FileViewServicePort, E: ElementReads, C: Cells, A: Navig
             })
             .unwrap_or(FILE_OWNER)
     }
-    fn is_nameless_function(&self, tree: &Tree<'_>, at: Position) -> Namelessness {
+    fn is_nameless_function(&self, tree: &RustTree<'_>, at: Position) -> Namelessness {
         if self.navigation.kind(tree, at) == Kind::Node(Node::Fn)
             && self.navigation.child(tree, at, Kind::Node(Node::Name)) == FoundPosition::Absent
         {
@@ -82,7 +81,7 @@ impl<I: Instruments, V: FileViewServicePort, E: ElementReads, C: Cells, A: Navig
             Namelessness::Named
         }
     }
-    fn owner(&self, tree: &Tree<'_>, at: Position) -> NodeId {
+    fn owner(&self, tree: &RustTree<'_>, at: Position) -> NodeId {
         self.instruments.measure_leaf(
             concat!(
                 module_path!(),
@@ -161,10 +160,7 @@ impl<I: Instruments, V: FileViewServicePort, E: ElementReads, C: Cells, A: Navig
                 else {
                     return None;
                 };
-                let FirstToken::Text(name) = self.elements.first_token_text(tree.elements, node)
-                else {
-                    return None;
-                };
+                let name = self.elements.first_token(tree.elements, node)?;
                 Some(FunctionRow {
                     id: self.cells.node_id(tree.file, at),
                     name: self.view.cell(name, symbols, tree.source, words),

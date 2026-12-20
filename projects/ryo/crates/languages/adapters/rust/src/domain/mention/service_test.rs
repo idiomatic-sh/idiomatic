@@ -10,37 +10,25 @@ use crate::domain::file_view::types::RustFile;
 use crate::domain::model::types::ReadIndexes;
 use crate::domain::syntax::types as syntax_types;
 use crate::fixtures::contract::{ColumnSink, QuietKit};
-use crate::fixtures::decode::Cell;
+use crate::fixtures::decode::{Cell, Change, Selected};
 use crate::fixtures::{contract, contracts};
-use crate::inbound::use_cases::walk::fixtures;
+
 use crate::inbound::use_cases::walk::fixtures::CountingKit;
 use ryo_language::CellKind;
-use ryo_language::ChildOrdinal;
 use ryo_language::Count;
-use ryo_language::Diagnostic;
 use ryo_language::FileId;
-use ryo_language::Flags;
 use ryo_language::FrozenDictionary;
 use ryo_language::InternServicePort as Dictionaries;
-use ryo_language::KindBits;
-use ryo_language::Offset;
-use ryo_language::Position;
-use ryo_language::Symbol;
+
 use ryo_language::TreeReadServicePort as TreeRead;
 use ryo_language::TreesServicePort as FileTrees;
-use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort as ElementReads;
-use ryo_language::author::concepts::element_reads::types::Children;
-use ryo_language::author::concepts::element_reads::types::Elements;
-use ryo_language::author::concepts::element_reads::types::FirstToken;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::author::types::SourcePath;
-use ryo_language::connection::concepts::facts::interface::{
-    NamedFillServicePort as _, WorkerFactsServicePort as _,
-};
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
 
 use ryo_language::connection::concepts::fillers::interface::FillersServicePort as Fillers;
+use ryo_language::connection::concepts::fillers::interface::NamedFills;
 use ryo_language::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
 use ryo_language::connection::concepts::parsed_file_visit::types::ParsedFile;
 use ryo_language::connection::types::FieldRequest;
@@ -81,23 +69,21 @@ impl<D: Dictionaries<Instruments = CountingKit>, W: Fillers<Instruments = Counti
     where
         W: 'file,
     {
-        let policies = ryo_language::connection::concepts::facts::factory::new(
-            ryo_language::connection::concepts::filler_writer::factory::new(
-                ryo_provider_fixtures::cells(self.worker.instruments().clone()),
-                self.worker.instruments().clone(),
-            ),
-            self.worker.instruments().clone(),
-        );
-        let bound = fixtures::bind(&policies, self.worker);
-        let mut facts = bound.open(file.model);
-
+        let NamedFills::Provider(named) = self.worker.named() else {
+            panic!("Rust exposes mention")
+        };
         let mut words = self.dictionaries.layer(&FrozenDictionary::default());
         let mut sink = ColumnSink::default();
-        let results = fixtures::bind_named(&mut facts, &mut [&mut sink]).named(NamedRequest {
-            relations: &[&MENTION],
-            words: &mut words,
-        });
-        self.complete = matches!(results.0.as_slice(), [Ok(FileRows::Complete)]);
+        let results = named(
+            self.worker,
+            file.model,
+            NamedRequest {
+                relations: &[&MENTION],
+                words: &mut words,
+            },
+            &mut [&mut sink],
+        );
+        self.complete = matches!(results.as_slice(), [Ok(FileRows::Complete)]);
         self.columns = sink.columns.len();
         let lookup = words;
         self.rows =
@@ -135,6 +121,10 @@ fn run_mention(shown: &str, source: &str) -> (bool, usize, Vec<Vec<Cell>>) {
     assert_eq!(walk_res, Ok(()));
     assert_eq!(kit.enters.load(Ordering::Relaxed), 1);
     assert_eq!(kit.leaves.load(Ordering::Relaxed), 1);
+    crate::fixtures::reading::ordered(
+        &mut visitor.rows,
+        &crate::outbound::syntax::fixtures::contract::traversal_ids(file_tree.as_ref()),
+    );
     (visitor.complete, visitor.columns, visitor.rows)
 }
 
@@ -304,61 +294,13 @@ fn succeeds() {
         contracts::file_view(
             QuietKit,
             ryo_provider_fixtures::dictionaries(QuietKit),
-            ryo_language::author::concepts::element_reads::factory::new(QuietKit),
+            contracts::columns(QuietKit),
         ),
-        ryo_language::author::concepts::element_reads::factory::new(QuietKit),
+        contracts::columns(QuietKit),
         ryo_provider_fixtures::cells(QuietKit),
         contracts::scopes(QuietKit),
     ));
     cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
-}
-
-/// Treat all elements as their own parents so identifiers cannot have a token-tree parent.
-struct Detached<E>(E);
-
-impl<E: ElementReads> ElementReads for Detached<E> {
-    fn children<'e>(&self, elements: &'e Elements, parent: Position) -> Children<'e> {
-        self.0.children(elements, parent)
-    }
-    fn diagnostic_count(&self, elements: &Elements) -> Count {
-        self.0.diagnostic_count(elements)
-    }
-    fn diagnostics<'e>(&self, elements: &'e Elements) -> impl Iterator<Item = Diagnostic<'e>> + 'e {
-        self.0.diagnostics(elements)
-    }
-    fn end_at(&self, elements: &Elements, position: Position) -> Offset {
-        self.0.end_at(elements, position)
-    }
-    fn end_of(&self, elements: &Elements) -> Position {
-        self.0.end_of(elements)
-    }
-    fn first_token_text(&self, elements: &Elements, of: Position) -> FirstToken {
-        self.0.first_token_text(elements, of)
-    }
-    fn flags_at(&self, elements: &Elements, at: Position) -> Flags {
-        self.0.flags_at(elements, at)
-    }
-    fn kind_at(&self, elements: &Elements, position: Position) -> KindBits {
-        self.0.kind_at(elements, position)
-    }
-    fn last_at(&self, elements: &Elements, at: Position) -> Position {
-        self.0.last_at(elements, at)
-    }
-    fn ordinal_at(&self, elements: &Elements, at: Position) -> ChildOrdinal {
-        self.0.ordinal_at(elements, at)
-    }
-    fn parent_at(&self, _: &Elements, at: Position) -> Position {
-        at
-    }
-    fn positions(&self, elements: &Elements) -> impl Iterator<Item = Position> {
-        self.0.positions(elements)
-    }
-    fn start_at(&self, elements: &Elements, position: Position) -> Offset {
-        self.0.start_at(elements, position)
-    }
-    fn text_at(&self, elements: &Elements, at: Position) -> Symbol {
-        self.0.text_at(elements, at)
-    }
 }
 
 fn detached_identifiers_do_not_produce_mentions() -> Value {
@@ -367,9 +309,9 @@ fn detached_identifiers_do_not_produce_mentions() -> Value {
         contracts::file_view(
             QuietKit,
             ryo_provider_fixtures::dictionaries(QuietKit),
-            ryo_language::author::concepts::element_reads::factory::new(QuietKit),
+            contracts::columns(QuietKit),
         ),
-        ryo_language::author::concepts::element_reads::factory::new(QuietKit),
+        contracts::columns(QuietKit),
         ryo_provider_fixtures::cells(QuietKit),
         contracts::scopes(QuietKit),
     );
@@ -379,10 +321,9 @@ fn detached_identifiers_do_not_produce_mentions() -> Value {
 fn check(service: &impl MentionServicePort) {
     let piece =
         crate::scripted_tree!(SourceFile { TokenTree { LParen("("),Ident("target"),RParen(")") } });
-    let (mut elements, mut symbols, text) =
-        crate::outbound::syntax::fixtures::script::table_of(&piece);
+    let (elements, mut symbols, text) = crate::outbound::syntax::fixtures::script::table_of(&piece);
     let mut file = RustFile {
-        elements: &mut elements,
+        elements: elements.as_ref(),
         source: ByteSlice::from(text.as_bytes()),
         file: FileId::from(0_u32),
         symbols: &mut symbols,
@@ -396,11 +337,9 @@ fn check(service: &impl MentionServicePort) {
         contracts::file_view(
             QuietKit,
             ryo_provider_fixtures::dictionaries(QuietKit),
-            ryo_language::author::concepts::element_reads::factory::new(QuietKit),
+            contracts::columns(QuietKit),
         ),
-        Detached(ryo_language::author::concepts::element_reads::factory::new(
-            QuietKit,
-        )),
+        Selected(contracts::columns(QuietKit), Change::Detached),
         ryo_provider_fixtures::cells(QuietKit),
         contracts::scopes(QuietKit),
     );

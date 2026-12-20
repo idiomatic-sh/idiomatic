@@ -1,6 +1,5 @@
 //! The provider recognizes Rust files. The walk use case builds the syntax tree
 //! and lends the parsed file to `ParsedVisitServicePort`.
-//! The walk classifies requested fields and hydrates elements on the first semantic fill.
 use super::readers::fills::interface::FillsServicePort;
 use crate::domain::extras::types::Extra;
 use crate::domain::fact_extraction::interface::FactExtractionServicePort;
@@ -13,9 +12,7 @@ use crate::domain::language::constants::SKIPS;
 use crate::domain::mention::constants::MENTION;
 use crate::domain::mention::interface::MentionServicePort;
 use crate::domain::model::interface::ModelServicePort;
-use crate::domain::syntax::types::{Kind, Leaf, ParserScratch, TokenBitWord};
-use ryo_language::TokenDemand;
-use ryo_language::author::concepts::element_reads::types::TableBuilder;
+use crate::domain::syntax::types::{Kind, ParserScratch};
 use ryo_language::author::types::{Bytes, SourcePath, SyntaxCompleteness};
 use ryo_language::connection::concepts::fillers::interface::{
     FileNotes, FillersServicePort, NamedFills,
@@ -28,30 +25,22 @@ use ryo_language::walk::concepts::walk_provider::interface::{
     WalkProviderServicePort, WalkServicePort as WalkUseCase,
 };
 use ryo_language::{
-    AbsenceCause, Count, CountName, Demand, DiagnosticRows as FileDiagnostics, Dictionary, Element,
-    EmbeddedSpans, ExpansionId, Expansions, FileColumns, FileSummary, Flag, Instruments, KindBits,
-    MeasurementCount, NameText, OptionalCapability, PointName, Position, PropertyId, PropertyText,
-    Relation, RelationsItem, ReportText, RowsServicePort as Rows,
-    TableFillServicePort as TableFill, TextCarriage, TreeLookupServicePort as TreeLookup,
+    AbsenceCause, Count, CountName, Demand, Dictionary, Expansions, FileSummary, Instruments,
+    KindBits, MeasurementCount, NameText, OptionalCapability, PointName, Position, Relation,
+    RelationsItem, RowsServicePort as Rows, TableFillServicePort as TableFill, TextCarriage,
     TreeReadServicePort as TreeRead, UnknownName,
 };
 
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::NO_CONFIGURATION;
-use crate::domain::syntax::constants::NUMERIC_KIND;
-use crate::domain::syntax::constants::NUMERIC_SUFFIX;
-use crate::domain::syntax::constants::NUMERIC_VALUE;
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::tokens::types::Token;
 use crate::outbound::notes::interface::NotesOutboundPort;
 use crate::outbound::syntax::interface::SyntaxOutboundPort as RustSyntaxOutboundPort;
 use crate::types::RustPoint;
-use ryo_language::author::concepts::builders::interface::BuildersServicePort as Builders;
-
-use ryo_language::author::concepts::expansion_marks::interface::ExpansionMarksServicePort as ExpansionMarks;
 
 use crate::domain::buffers::interface::BuffersServicePort;
-use crate::domain::file_view::types::{OpenHydrateFrame, RustScratch};
+use crate::domain::file_view::types::RustScratch;
 use ryo_language::connection::concepts::fillers::types::NoSyntaxRenderer;
 use ryo_language::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
 use ryo_language::connection::concepts::parsed_file_visit::types::ParsedFile;
@@ -65,7 +54,6 @@ use ryo_language::walk::concepts::language::interface::LanguageServicePort;
 use ryo_language::walk::concepts::syntax::interface::SyntaxServicePort;
 use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort as _;
 use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort as SyntaxOutboundPort;
-use std::ops::Range;
 use strum::EnumCount as _;
 
 /// Worker that retains the caller's ports across files.
@@ -87,13 +75,7 @@ impl<P, Reset> WalkProviderService<P, Reset> {
 
 /// Collaborators injected into the Rust walk use case.
 #[derive(Debug)]
-pub(super) struct WalkPorts<S, N, I, F, H, M, B, X, V, D, L, A, Q, Y> {
-    /// Read selected parser properties.
-    pub(crate) lookup: Q,
-    /// Writes lazy semantic elements.
-    pub(crate) builders: B,
-    /// Attaches macro origins to replayed elements.
-    pub(crate) expansion_marks: X,
+pub(super) struct WalkPorts<S, N, I, F, H, M, V, D, L, A, Y> {
     /// Splits the file for relation and note readers.
     pub(crate) files: V,
     /// Clears the per-file read indexes.
@@ -120,197 +102,29 @@ pub(super) struct WalkPorts<S, N, I, F, H, M, B, X, V, D, L, A, Q, Y> {
     pub(crate) instruments: I,
 }
 
-/// Macro expansion call-site origin attached to every element of an embedded segment.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct ExpansionOrigin {
-    /// Call-site `MACRO_CALL` host position.
-    host: Position,
-    /// Monotonic expansion identifier for the host call.
-    id: ExpansionId,
-}
-
-/// Per-file syntax tree and lazily hydrated buffers lent during a file visit.
-#[derive(Debug)]
-pub(crate) struct WalkFile<'f> {
-    /// Finished syntax tree written during the walk.
-    pub(crate) tree: &'f FileColumns,
-    /// Bitset marking which positions in `tree` were emitted as tokens.
-    pub(crate) token_bits: &'f [TokenBitWord],
-    /// Reusable open-node stack for lazy `Elements` hydration.
-    pub(crate) hydrate_open: &'f mut Vec<OpenHydrateFrame>,
-    /// Whether `view.elements` and `view.symbols` have been hydrated for the current file.
-    pub(crate) elements_ready: Flag,
-    /// Domain view over the walked file's elements, symbols, and reusable indexes.
-    pub(crate) view: RustFile<'f>,
-}
-
-impl<S, N, I, F, H, M, B, X, V, D, L, A, Q, Y, Reset>
-    WalkProviderService<WalkPorts<S, N, I, F, H, M, B, X, V, D, L, A, Q, Y>, Reset>
+impl<S, N, I, F, H, M, V, D, L, A, Y, Reset>
+    WalkProviderService<WalkPorts<S, N, I, F, H, M, V, D, L, A, Y>, Reset>
 where
-    Q: TreeLookup,
     I: Instruments,
-    B: Builders,
-    X: ExpansionMarks,
     A: FieldsServicePort<Instruments = I>,
 {
-    /// Replays one contiguous preorder slice `[start..end)` of `tree` into `table_builder`.
-    fn hydrate_segment(
-        &self,
-        tree: &FileColumns,
-        token_bits: &[TokenBitWord],
-        open: &mut Vec<OpenHydrateFrame>,
-        table_builder: &mut TableBuilder<'_>,
-        range: Range<Position>,
-        expansion: Option<ExpansionOrigin>,
-    ) {
-        open.clear();
-        for raw in u32::from(range.start)..u32::from(range.end) {
-            let pos = Position::from(raw);
-            while open.last().is_some_and(|frame| frame.subtree_end <= pos) {
-                if let Some(frame) = open.pop() {
-                    self.ports.builders.leave_node(table_builder, frame.end);
-                }
-            }
-            if let Some(origin) = expansion {
-                self.ports.expansion_marks.mark_expansion(
-                    table_builder,
-                    pos,
-                    origin.host,
-                    origin.id,
-                );
-            }
-            let element = Element::from((tree, pos));
-            let kind = element.kind;
-            let span = element.span;
-            if self.ports.fields.leaf_at(token_bits, pos) == Leaf::Token {
-                match self
-                    .ports
-                    .lookup
-                    .property_of(tree, pos, PropertyId::from(0_u16))
-                {
-                    PropertyText::Recorded(decoded) => {
-                        self.ports.builders.decoded_token(
-                            table_builder,
-                            kind,
-                            span.start,
-                            span.end,
-                            decoded,
-                        );
-                    }
-                    PropertyText::Unrecorded => {
-                        self.ports
-                            .builders
-                            .token(table_builder, kind, span.start, span.end);
-                    }
-                }
-            } else {
-                self.ports
-                    .builders
-                    .enter_node(table_builder, kind, span.start);
-                if syntax_types::kind_of(kind) == Kind::Node(Node::Literal) {
-                    for prop in [NUMERIC_KIND, NUMERIC_VALUE, NUMERIC_SUFFIX] {
-                        if let PropertyText::Recorded(val) =
-                            self.ports.lookup.property_of(tree, pos, prop)
-                        {
-                            self.ports.builders.node_property(table_builder, prop, val);
-                        }
-                    }
-                }
-                open.push(OpenHydrateFrame {
-                    subtree_end: element.subtree_end,
-                    end: span.end,
-                });
-            }
-        }
-        while let Some(frame) = open.pop() {
-            self.ports.builders.leave_node(table_builder, frame.end);
-        }
-    }
-
-    /// Lazily hydrates `state.view.elements` and `state.view.symbols` from `state.tree` on the
-    /// first semantic fill, named relation fill, or note request for the current file.
-    fn ensure_elements(&self, state: &mut WalkFile<'_>) {
-        if state.elements_ready == Flag::Raised {
-            return;
-        }
-        let mut table_builder = self.ports.builders.table_builder(
-            state.view.elements,
-            state.view.symbols,
-            state.view.source,
-        );
-        for diagnostic in FileDiagnostics::from(state.tree) {
-            self.ports.builders.diagnose(
-                &mut table_builder,
-                ReportText::from(<&str>::from(diagnostic.message)),
-                diagnostic.start,
-                diagnostic.end,
-            );
-        }
-        let total = Position::from(
-            u32::try_from(usize::from(FileSummary::from(state.tree).elements)).unwrap_or(u32::MAX),
-        );
-        let own_end = EmbeddedSpans::from(state.tree)
-            .next()
-            .map_or(total, |seg| seg.root);
-        self.hydrate_segment(
-            state.tree,
-            state.token_bits,
-            state.hydrate_open,
-            &mut table_builder,
-            Position::from(0_u32)..own_end,
-            None,
-        );
-        let mut exp_number = 0_u32;
-        let mut last_host: Option<Position> = None;
-        for seg in EmbeddedSpans::from(state.tree) {
-            let exp_id = if last_host == Some(seg.host) {
-                ExpansionId::from(exp_number.saturating_sub(1_u32))
-            } else {
-                let id = ExpansionId::from(exp_number);
-                exp_number = exp_number.saturating_add(1_u32);
-                last_host = Some(seg.host);
-                id
-            };
-            self.ports
-                .expansion_marks
-                .adopt(&mut table_builder, seg.host);
-            self.hydrate_segment(
-                state.tree,
-                state.token_bits,
-                state.hydrate_open,
-                &mut table_builder,
-                seg.root..seg.end,
-                Some(ExpansionOrigin {
-                    host: seg.host,
-                    id: exp_id,
-                }),
-            );
-            self.ports.expansion_marks.release(&mut table_builder);
-        }
-        state.elements_ready = Flag::Raised;
-    }
-
-    /// Hydrates elements if needed, extracts the file's project note, and encodes it into `out`.
-    fn write_notes(&self, state: &mut WalkFile<'_>, out: &mut Bytes)
+    /// Write project notes while the file and its source are borrowed.
+    fn write_notes(&self, state: &mut RustFile<'_>, out: &mut Bytes)
     where
         V: FileViewServicePort,
         F: FactExtractionServicePort,
         N: NotesOutboundPort,
     {
-        self.ensure_elements(state);
-        let FileParts { tree, .. } = self.ports.files.split(&mut state.view);
+        let FileParts { tree, .. } = self.ports.files.split(state);
         self.ports
             .codec
             .write(&self.ports.facts.note_of(&tree), out);
     }
 }
 
-impl<S, N, I, F, H, M, B, X, View, D, L, A, Q, Y, Reset, Buffers> WalkProviderServicePort
-    for WalkProviderService<WalkPorts<S, N, I, F, H, M, B, X, View, D, L, A, Q, Y>, Reset>
+impl<S, N, I, F, H, M, View, D, L, A, Y, Reset, Buffers> WalkProviderServicePort
+    for WalkProviderService<WalkPorts<S, N, I, F, H, M, View, D, L, A, Y>, Reset>
 where
-    Q: TreeLookup,
-    B: Builders + Send + Sync + 'static,
-    X: ExpansionMarks + Send + Sync + 'static,
     View: FileViewServicePort + Send + Sync + 'static,
     D: ModelServicePort + Send + Sync + 'static,
     L: LanguageServicePort + Send + Sync + 'static,
@@ -339,8 +153,6 @@ where
         WalkUseCaseImpl<'a, Tree, Self, V>;
 
     const KIND_COUNT: Count = Count(Node::COUNT + Token::COUNT + Extra::COUNT);
-    // The full Rust view numbers token leaves in preorder alongside syntax nodes.
-    const NODE_ID_DEMAND: TokenDemand = TokenDemand::WithTokens;
 
     fn capabilities(&self) -> &'static [OptionalCapability] {
         &[]
@@ -411,18 +223,15 @@ impl<'a, Tree: TreeRead, W: WalkProviderServicePort, V>
     }
 }
 
-impl<S, N, I, F, H, M, B, X, View, D, L, A, Q, Y, Reset, Buffers, V, Tree> WalkUseCase
+impl<S, N, I, F, H, M, View, D, L, A, Y, Reset, Buffers, V, Tree> WalkUseCase
     for WalkUseCaseImpl<
         '_,
         Tree,
-        WalkProviderService<WalkPorts<S, N, I, F, H, M, B, X, View, D, L, A, Q, Y>, Reset>,
+        WalkProviderService<WalkPorts<S, N, I, F, H, M, View, D, L, A, Y>, Reset>,
         V,
     >
 where
-    Q: TreeLookup,
     Tree: TreeRead,
-    B: Builders + Send + Sync + 'static,
-    X: ExpansionMarks + Send + Sync + 'static,
     View: FileViewServicePort + Send + Sync + 'static,
     D: ModelServicePort + Send + Sync + 'static,
     L: LanguageServicePort + Send + Sync + 'static,
@@ -437,7 +246,7 @@ where
     Buffers: BuffersServicePort,
     I: Instruments,
     V: ParsedVisitServicePort<
-        WalkProviderService<WalkPorts<S, N, I, F, H, M, B, X, View, D, L, A, Q, Y>, Reset>,
+        WalkProviderService<WalkPorts<S, N, I, F, H, M, View, D, L, A, Y>, Reset>,
     >,
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
@@ -462,7 +271,7 @@ where
                     .instruments
                     .enter(PointName::from(RustPoint::WalkTree));
                 if request.fields == FieldRequest::Wanted {
-                    let classify = provider.ports.fields.classify(&scratch.parser.token_bits);
+                    let classify = provider.ports.fields.classify();
                     let mut fields = tree.take_fields();
                     for (index, field) in (0_u32..=u32::MAX).zip(&mut fields.0) {
                         *field = classify(tree.as_ref(), Position::from(index));
@@ -493,18 +302,12 @@ where
                 scratch.parser.written,
                 "the measured Rust element count must include every written node and token"
             );
-            let mut file = WalkFile {
-                tree: finished_tree,
-                token_bits: &scratch.parser.token_bits,
-                hydrate_open: &mut scratch.hydrate_open,
-                elements_ready: Flag::Lowered,
-                view: RustFile {
-                    elements: &mut scratch.elements,
-                    source: request.source,
-                    file: request.file,
-                    symbols: &mut scratch.symbols,
-                    model: &mut scratch.model,
-                },
+            let mut file = RustFile {
+                elements: finished_tree,
+                source: request.source,
+                file: request.file,
+                symbols: &mut scratch.symbols,
+                model: &mut scratch.model,
             };
             self.visit.visit(ParsedFile {
                 tree: finished_tree,
@@ -515,17 +318,13 @@ where
         })();
         // Reset through the same services that populated this worker. The
         // numbered reader trims retained buffer capacity after every attempt.
-        provider
-            .ports
-            .builders
-            .clear_elements(&mut scratch.elements);
         provider.ports.files.clear_symbols(&mut scratch.symbols);
         provider.ports.model.clear(&mut scratch.model);
         outcome
     }
 }
 
-/// Delegate each supported relation and defer hydration until the service opens its scope.
+/// Delegate each supported relation over the same canonical file columns.
 macro_rules! forward {
     ($( $module:ident: $relation:ident; )*) => {
         $(
@@ -536,10 +335,7 @@ macro_rules! forward {
                 demand: &Demand,
                 rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
             ) -> Fill {
-                self.ports.fills.$module(|| {
-                    self.ensure_elements(file);
-                    self.ports.files.fill_relation(&mut file.view)
-                }, words, demand, rows)
+                self.ports.fills.$module(||self.ports.files.fill_relation(file), words, demand, rows)
             }
         )*
     };
@@ -562,12 +358,9 @@ macro_rules! absent {
     };
 }
 
-impl<S, N, I, F, H, M, B, X, V, D, L, A, Q, Y, Reset, Buffers> FillersServicePort
-    for WalkProviderService<WalkPorts<S, N, I, F, H, M, B, X, V, D, L, A, Q, Y>, Reset>
+impl<S, N, I, F, H, M, V, D, L, A, Y, Reset, Buffers> FillersServicePort
+    for WalkProviderService<WalkPorts<S, N, I, F, H, M, V, D, L, A, Y>, Reset>
 where
-    Q: TreeLookup,
-    B: Builders + Send + Sync + 'static,
-    X: ExpansionMarks + Send + Sync + 'static,
     V: FileViewServicePort + Send + Sync + 'static,
     D: ModelServicePort + Send + Sync + 'static,
     L: LanguageServicePort + Send + Sync + 'static,
@@ -587,7 +380,7 @@ where
         &self.ports.instruments
     }
     type File<'f>
-        = WalkFile<'f>
+        = RustFile<'f>
     where
         Self: 'f;
 
@@ -656,7 +449,7 @@ where
     }
 
     fn completeness(&self, file: &Self::File<'_>) -> FileCompleteness {
-        let whole = if usize::from(FileSummary::from(file.tree).errors) == 0 {
+        let whole = if usize::from(FileSummary::from(file.elements).errors) == 0 {
             SyntaxCompleteness::Complete
         } else {
             SyntaxCompleteness::Incomplete
@@ -693,13 +486,12 @@ where
                 };
                 replies.push(
                     if relation.name == MENTION.name && relation.columns == MENTION.columns {
-                        worker.ensure_elements(file);
                         let mut occurrences = sink.take();
                         let mut owners = sink.take();
                         let mut targets = sink.take();
                         let mut files = sink.take();
                         let mut spans = sink.take();
-                        for row in worker.ports.mentions.fill(&mut file.view, request.words) {
+                        for row in worker.ports.mentions.fill(file, request.words) {
                             occurrences.0.push(row.occurrence);
                             owners.0.push(row.owner);
                             targets.0.push(row.target);

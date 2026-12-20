@@ -1,39 +1,14 @@
-//! What the library gives, which the adapter does not control, and its conversion into the adapter's own types: the parser's events into
-//! steps, a file's bytes into text, and the grammar's kinds into the language's own, one arm for each with no catch-all.
-use super::constants::UNREADABLE;
-use super::types::{ParserMessage, Repaired, Step};
+//! Convert Rust grammar kinds and preserve original byte offsets during recovery.
+use super::constants::{CRLF, UNREADABLE};
+use super::types::Repaired;
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::types::{LexemeText, LiteralValue};
 use crate::domain::tokens::types::Token;
-use ra_ap_parser::StrStep;
 use ra_ap_syntax::SyntaxKind;
-use ryo_language::Count;
-use ryo_language::Offset;
-use ryo_language::author::types::{ByteSlice, ValidatedSource};
+use ryo_language::author::types::ValidatedSource;
 use std::borrow::Cow;
-
-/// One step of the parser's events.
-pub(super) struct StepSchema<'a>(StrStep<'a>);
-
-impl From<StepSchema<'_>> for Step {
-    fn from(schema: StepSchema<'_>) -> Self {
-        match schema.0 {
-            StrStep::Enter { kind } => Self::Enter(kind),
-            StrStep::Token { kind, text } => Self::Token(kind, Count::from(text.len())),
-            StrStep::Exit => Self::Exit,
-            StrStep::Error { msg, pos } => Self::Error(
-                ParserMessage(msg.into()),
-                Offset::from(u32::try_from(pos).unwrap_or(u32::MAX)),
-            ),
-        }
-    }
-}
-
-/// A step of the parser's events as the adapter holds it.
-pub(super) fn step_of(step: StrStep<'_>) -> Step {
-    Step::from(StepSchema(step))
-}
 
 /// Expands an exhaustive `const fn kind_of(SyntaxKind) -> Kind` mapping without a catch-all arm.
 macro_rules! syntax_kind_map {
@@ -387,10 +362,8 @@ syntax_kind_map! {
 }
 
 /// The text of `source`, replacing invalid UTF-8 bytes with `UNREADABLE` so byte offsets are preserved.
-pub(super) fn repaired(bytes: ByteSlice<'_>) -> Repaired<'_> {
-    let source = ValidatedSource::from(bytes);
-    let prefix = <&str>::from(&source);
-    let length = <&[u8]>::from(bytes).len();
+pub(super) fn repaired<'a>(source: &ValidatedSource<'a>, length: usize) -> Repaired<'a> {
+    let prefix = <&str>::from(source);
     if prefix.len() == length {
         return Repaired(Cow::Borrowed(prefix));
     }
@@ -402,6 +375,46 @@ pub(super) fn repaired(bytes: ByteSlice<'_>) -> Repaired<'_> {
     }
     text.extend((text.len()..length).map(|_| UNREADABLE));
     Repaired(Cow::Owned(text))
+}
+
+/// Syntax words retain quotes and escapes. Only literal readers request the value.
+pub(super) fn string_value(written: LexemeText<'_>) -> Option<LiteralValue<'_>> {
+    LiteralSchema(written).into()
+}
+
+/// A Rust token with its original delimiters and escape sequences.
+struct LiteralSchema<'a>(LexemeText<'a>);
+impl<'a> From<LiteralSchema<'a>> for Option<LiteralValue<'a>> {
+    fn from(LiteralSchema(LexemeText(written)): LiteralSchema<'a>) -> Self {
+        unescaped(written).map(LiteralValue)
+    }
+}
+
+/// Borrow plain literal contents and allocate only for normalized values.
+fn unescaped(written: &str) -> Option<Cow<'_, str>> {
+    if let Some(raw) = written.strip_prefix('r') {
+        let hashes = raw.len() - raw.trim_start_matches('#').len();
+        let inner = raw.get(hashes + 1..raw.len().checked_sub(hashes + 1)?)?;
+        return Some(if inner.contains(CRLF) {
+            Cow::Owned(inner.replace(CRLF, "\n"))
+        } else {
+            Cow::Borrowed(inner)
+        });
+    }
+    let inner = written.strip_prefix('"')?.strip_suffix('"')?;
+    if !inner.contains(['\\', '\r']) {
+        return Some(Cow::Borrowed(inner));
+    }
+    let mut value = Some(String::with_capacity(inner.len()));
+    rustc_literal_escaper::unescape_str(inner, |_, character| match character {
+        Ok(ch) => {
+            if let Some(text) = &mut value {
+                text.push(ch);
+            }
+        }
+        Err(_) => value = None,
+    });
+    value.map(Cow::Owned)
 }
 
 #[cfg(test)]

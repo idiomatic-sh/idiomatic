@@ -6,7 +6,8 @@ use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use ryo_language::Count;
-use ryo_language::Flags;
+use ryo_language::ElementForm;
+use std::borrow::Cow;
 
 /// What a node or a token of a Rust syntax tree is: a node or a token of rust-analyzer's parser, or an extra it lacks. The element table
 /// holds its number: the nodes first, then the tokens, then the extras, each in the order of its enum.
@@ -31,12 +32,11 @@ pub(crate) enum Leaf {
     Node,
 }
 
-impl From<Flags> for Leaf {
-    fn from(flags: Flags) -> Self {
-        if u16::from(flags) & u16::from(Flags::TOKEN) == 0 {
-            Self::Node
-        } else {
-            Self::Token
+impl From<ElementForm> for Leaf {
+    fn from(form: ElementForm) -> Self {
+        match form {
+            ElementForm::Node => Self::Node,
+            ElementForm::Token => Self::Token,
         }
     }
 }
@@ -96,21 +96,14 @@ pub(crate) enum Gap {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct OpaqueMacros<'a>(pub &'a [&'a str]);
 
-/// Reusable scratch buffer for decoded string literals and formatted node properties.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct TapeTexts(pub(crate) String);
-
-/// One 64-element bitmask word recording which written `FileColumns` elements are token leaves.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct TokenBitWord(pub(crate) u64);
-
-/// Parser state kept by each worker between walks.
+/// Worker storage for a live segment.
 #[derive(Debug, Default)]
 pub(crate) struct ParserScratch {
-    /// Buffer for decoded strings and formatted numeric values.
-    pub(crate) scratch_text: TapeTexts,
-    /// Token positions used by field classification and lazy hydration.
-    pub(crate) token_bits: Vec<TokenBitWord>,
-    /// Number of emitted nodes and tokens including macro expansions.
+    /// Number of published elements in the current visit.
     pub(crate) written: Count,
 }
+
+/// A semantic string value, borrowed when no escapes need decoding.
+pub(crate) struct LiteralValue<'a>(pub(crate) Cow<'a, str>);
+/// The string conversion selected with the syntax worker.
+pub(crate) type LiteralDecoder = fn(LexemeText<'_>) -> Option<LiteralValue<'_>>;

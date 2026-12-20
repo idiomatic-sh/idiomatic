@@ -61,7 +61,7 @@ fn passes_contract() {
                 Colon(":"), Whitespace(" "),
                 RefType { Amp("&"), PathType { Path { PathSegment { NameRef { Ident("str") } } } } },
                 Whitespace(" "), Eq("="), Whitespace(" "),
-                Literal { String("\"a\\nb\"", "a\nb") }, Semicolon(";"),
+                Literal { String("\"a\\nb\"") }, Semicolon(";"),
             }
         });
         let mut scripts = vec![function, constant];

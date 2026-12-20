@@ -3,9 +3,10 @@ use super::interface::NumericLiteralsServicePort;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::file_view::types::FileParts;
+use crate::domain::file_view::types::RustTree;
 use crate::domain::model::types::ReadIndexes;
 use crate::fixtures::contract::QuietKit;
-use crate::fixtures::decode::RewrittenNumber;
+use crate::fixtures::decode::{Change, RewrittenNumber, Selected};
 use crate::inbound::use_cases::walk::fixtures::CountingKit;
 use crate::outbound::syntax::fixtures::script;
 use ryo_language::FileId;
@@ -15,7 +16,6 @@ use ryo_language::InternServicePort as _;
 use ryo_language::PointName;
 use ryo_language::ReportText;
 use ryo_language::TextId;
-use ryo_language::author::concepts::element_reads::types::Tree;
 use ryo_language::author::types::ByteSlice;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -36,8 +36,8 @@ fn check(service: &impl NumericLiteralsServicePort) {
     let piece = crate::scripted_tree!(SourceFile { Literal { FloatNumber("1_0.5f64") } });
     let (elements, mut symbols, text) = script::table_of(&piece);
     let file = FileParts {
-        tree: Tree {
-            elements: &elements,
+        tree: RustTree {
+            elements: elements.as_ref(),
             source: ByteSlice::from(text.as_bytes()),
             file: FileId::from(0_u32),
         },
@@ -68,12 +68,14 @@ fn subject(raw: Input) -> Value {
         crate::fixtures::contracts::file_view(
             kit.clone(),
             ryo_provider_fixtures::dictionaries(kit.clone()),
-            ryo_language::author::concepts::element_reads::factory::new(kit.clone()),
+            crate::fixtures::contracts::columns(kit.clone()),
         ),
-        ryo_language::author::concepts::element_reads::factory::new(kit.clone()),
+        Selected(
+            crate::fixtures::contracts::columns(kit.clone()),
+            Change::Number,
+        ),
         ryo_provider_fixtures::cells(kit.clone()),
         RewrittenNumber {
-            reads: ryo_language::author::concepts::element_reads::factory::new(kit.clone()),
             decoder: crate::lib_test::wiring::roles(
                 kit.clone(),
                 ryo_language::author::concepts::keys::factory::new(kit.clone()),
@@ -86,8 +88,8 @@ fn subject(raw: Input) -> Value {
     let piece = crate::scripted_tree!(SourceFile { Literal { FloatNumber(raw) } });
     let (elements, mut symbols, text) = script::table_of(&piece);
     let file = FileParts {
-        tree: Tree {
-            elements: &elements,
+        tree: RustTree {
+            elements: elements.as_ref(),
             source: ByteSlice::from(text.as_bytes()),
             file: FileId::from(0_u32),
         },
@@ -126,9 +128,9 @@ fn succeeds() {
         crate::fixtures::contracts::file_view(
             QuietKit,
             ryo_provider_fixtures::dictionaries(QuietKit),
-            ryo_language::author::concepts::element_reads::factory::new(QuietKit),
+            crate::fixtures::contracts::columns(QuietKit),
         ),
-        ryo_language::author::concepts::element_reads::factory::new(QuietKit),
+        crate::fixtures::contracts::columns(QuietKit),
         ryo_provider_fixtures::cells(QuietKit),
         crate::lib_test::wiring::roles(
             QuietKit,

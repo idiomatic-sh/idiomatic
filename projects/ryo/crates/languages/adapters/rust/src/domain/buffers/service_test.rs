@@ -1,10 +1,10 @@
-//! Exercise both reuse of normal storage and shrinking after an oversized document.
+//! Exercise reuse of normal storage and shrinking after an oversized document.
 use super::interface::BuffersServicePort;
 use crate::cases::{self, Case, CaseName, Expect, Word};
-use crate::domain::file_view::types::OpenHydrateFrame;
 use crate::domain::file_view::types::RustScratch;
-use crate::domain::syntax::types::TokenBitWord;
+use crate::domain::spelling::types::TypeDeclaration;
 use crate::fixtures::contract::QuietKit;
+use ryo_language::ByteSpan;
 use ryo_language::{Offset, Position};
 
 use ryo_replay::PointProbe;
@@ -27,12 +27,11 @@ fn check(service: &mut impl BuffersServicePort) {
 }
 fn reset(service: &mut impl BuffersServicePort, size: usize) -> usize {
     let state = service.state();
-    state.parser.token_bits.resize(size, TokenBitWord(1));
-    state.hydrate_open.resize(
+    state.symbols.declarations.resize(
         size,
-        OpenHydrateFrame {
-            subtree_end: Position::from(9_u32),
-            end: Offset::from(23_u32),
+        TypeDeclaration {
+            span: ByteSpan::NO_SPAN,
+            at: Position::from(1),
         },
     );
     state.model.line_starts.resize(size, Offset::from(1_u32));
@@ -40,25 +39,21 @@ fn reset(service: &mut impl BuffersServicePort, size: usize) -> usize {
     state.model.line_starts.clear();
     let mut starts = Vec::<Offset>::with_capacity(state.model.line_starts.capacity());
     starts.shrink_to(8192);
-    let mut stack = Vec::<OpenHydrateFrame>::with_capacity(state.hydrate_open.capacity());
-    stack.shrink_to(1024);
-    state.parser.scratch_text.0.push_str(&"word".repeat(size));
+    state.symbols.text.0 = "a".repeat(size * 4);
     // Compare with the allocator's shrink_to result, which can exceed its requested size.
-    let mut lines = Vec::<TokenBitWord>::with_capacity(state.parser.token_bits.capacity());
+    let mut lines = Vec::<TypeDeclaration>::with_capacity(state.symbols.declarations.capacity());
     lines.shrink_to(1024);
-    let mut text = String::with_capacity(state.parser.scratch_text.0.capacity());
+    let mut text = Vec::<u8>::with_capacity(state.symbols.text.0.capacity());
     text.shrink_to(32 * 1024);
     service.reset_after_file();
     let cleared = service.state();
-    assert_eq!(cleared.parser.token_bits.len(), 0);
-    assert_eq!(cleared.hydrate_open.len(), 0);
-    assert_eq!(cleared.hydrate_open.capacity(), stack.capacity());
+    assert_eq!(cleared.symbols.declarations.len(), 0);
     assert_eq!(cleared.model.line_starts.capacity(), starts.capacity());
-    assert_eq!(cleared.parser.token_bits.capacity(), lines.capacity());
-    assert_eq!(cleared.parser.scratch_text.0, "");
-    assert_eq!(cleared.parser.scratch_text.0.capacity(), text.capacity());
+    assert_eq!(cleared.symbols.declarations.capacity(), lines.capacity());
+    assert_eq!(cleared.symbols.text.0, "");
+    assert_eq!(cleared.symbols.text.0.capacity(), text.capacity());
 
-    cleared.parser.token_bits.len()
+    cleared.symbols.declarations.len()
 }
 #[test]
 fn succeeds() {

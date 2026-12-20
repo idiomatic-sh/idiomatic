@@ -7,12 +7,12 @@ use crate::domain::navigation::interface::NavigationServicePort as _;
 use crate::domain::nodes::types::Node;
 use crate::fixtures::contract::QuietKit;
 
+use crate::domain::file_view::types::RustTree;
+use crate::domain::rust_columns::interface::RustColumnsServicePort as Columns;
 use crate::domain::syntax::types::Kind;
 use crate::outbound::syntax::fixtures::{script, trees};
 use ryo_language::FileId;
 use ryo_language::Position;
-use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort as ElementReads;
-use ryo_language::author::concepts::element_reads::types::Tree;
 use ryo_language::author::types::ByteSlice;
 
 /// What a row asks of the first element of a kind in the tree of a source.
@@ -45,7 +45,7 @@ type Value = Answer;
 type Failure = ();
 
 /// The text of the element at `at`.
-fn text(tree: &Tree<'_>, at: Position) -> &'static str {
+fn text(tree: &RustTree<'_>, at: Position) -> &'static str {
     let (from, to) = (
         usize::try_from(u32::from(
             crate::fixtures::contracts::navigation(QuietKit).start(tree, at),
@@ -70,14 +70,14 @@ fn subject(
 ) -> Result<Value, Failure> {
     let (elements, _symbols, _) =
         script::table_of(&trees::tree_of(source).expect("a tree is written for the source"));
-    let tree = Tree {
-        elements: &elements,
+    let tree = RustTree {
+        elements: elements.as_ref(),
         source: ByteSlice::from(source.as_bytes()),
         file: FileId::from(0),
     };
     let first = |wanted: Kind| {
-        ElementReads::positions(
-            &ryo_language::author::concepts::element_reads::factory::new(QuietKit),
+        Columns::positions(
+            &crate::fixtures::contracts::columns(QuietKit),
             tree.elements,
         )
         .find(|at| crate::fixtures::contracts::navigation(QuietKit).kind(&tree, *at) == wanted)
@@ -170,14 +170,14 @@ fn succeeds() {
 }
 fn check(service: &impl BindingsServicePort) {
     let (elements, _, text) = script::table_of(&crate::scripted_tree!(Name { Ident("Δείγμα") }));
-    let tree = Tree {
-        elements: &elements,
+    let tree = RustTree {
+        elements: elements.as_ref(),
         source: ByteSlice::from(text.as_bytes()),
         file: FileId::from(0),
     };
-    let name = ElementReads::positions(
-        &ryo_language::author::concepts::element_reads::factory::new(QuietKit),
-        &elements,
+    let name = Columns::positions(
+        &crate::fixtures::contracts::columns(QuietKit),
+        elements.as_ref(),
     )
     .find(|at| {
         crate::fixtures::contracts::navigation(QuietKit).kind(&tree, *at) == Kind::Node(Node::Name)
@@ -191,7 +191,7 @@ fn check(service: &impl BindingsServicePort) {
     // node's recorded range both lack a complete binding name.
     let malformed = vec![0xff_u8; text.len()];
     for source in [&text.as_bytes()[..1], "Δ".as_bytes(), malformed.as_slice()] {
-        let incomplete = Tree {
+        let incomplete = RustTree {
             source: ByteSlice::from(source),
             ..tree
         };

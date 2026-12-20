@@ -1,26 +1,33 @@
 //! Per-file Rust views and the split borrows used while writing rows.
 
 use crate::domain::model::types::ReadIndexes;
+use crate::domain::spelling::types::Names;
 use crate::domain::syntax::types::ParserScratch;
 use ryo_language::FileId;
-use ryo_language::author::concepts::element_reads::types::Elements;
-use ryo_language::author::concepts::element_reads::types::Tree;
-use ryo_language::author::concepts::symbol_table::types::Symbols;
-use ryo_language::author::types::ByteSlice;
-use ryo_language::{Offset, Position};
+use ryo_language::{FileColumns, author::types::ByteSlice};
 
-/// One walked file as the fillers read it: the finished file tree, the file's syntax elements in
-/// preorder, and reusable indexes.
+/// Borrowed view of the canonical tree.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct RustTree<'a> {
+    /// Published syntax columns.
+    pub(crate) elements: &'a FileColumns,
+    /// Original bytes for source spans.
+    pub(crate) source: ByteSlice<'a>,
+    /// File identity for row emission.
+    pub(crate) file: FileId,
+}
+
+/// Borrowed columns and per-file workspace for the requested fills.
 #[derive(Debug)]
 pub(crate) struct RustFile<'f> {
-    /// The file's elements in preorder, lent exclusively so the view can cross threads.
-    pub(crate) elements: &'f mut Elements,
+    /// The published syntax and its embedded segments.
+    pub(crate) elements: &'f FileColumns,
     /// The bytes of the file.
     pub(crate) source: ByteSlice<'f>,
     /// The number the run gave the file.
     pub(crate) file: FileId,
-    /// The names the elements and the fillers intern.
-    pub(crate) symbols: &'f mut Symbols,
+    /// Composite spellings assembled by relation readers.
+    pub(crate) symbols: &'f mut Names,
     /// The indexes the fillers build on demand.
     pub(crate) model: &'f mut ReadIndexes,
 }
@@ -30,18 +37,18 @@ pub(crate) struct RustFile<'f> {
 #[derive(Debug)]
 pub(crate) struct FileParts<'a> {
     /// Immutable syntax tree view over the file's elements and bytes.
-    pub(crate) tree: Tree<'a>,
-    /// Mutable symbol table for derived names.
-    pub(crate) symbols: &'a mut Symbols,
+    pub(crate) tree: RustTree<'a>,
+    /// Reusable buffer for derived names.
+    pub(crate) symbols: &'a mut Names,
     /// Reusable per-file derived indexes.
     pub(crate) model: &'a mut ReadIndexes,
 }
 
-/// Reborrow the same tree, symbol table and indexes for one row writer.
+/// Reborrow the same tree, name buffer and indexes for one row writer.
 impl<'a> From<&'a mut FileParts<'_>> for FileParts<'a> {
     fn from(parts: &'a mut FileParts<'_>) -> Self {
         Self {
-            tree: Tree {
+            tree: RustTree {
                 elements: parts.tree.elements,
                 source: parts.tree.source,
                 file: parts.tree.file,
@@ -62,26 +69,13 @@ pub(crate) enum VisitScope {
     WithExpansions,
 }
 
-/// Open node frame kept while lazily hydrating `Elements` from `FileColumns`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct OpenHydrateFrame {
-    /// Exclusive preorder end position of the open node's subtree.
-    pub(crate) subtree_end: Position,
-    /// Closing byte offset of the open node.
-    pub(crate) end: Offset,
-}
-
 /// The buffers a worker's walk keeps from file to file: refilled for each file, never reallocated.
 #[derive(Debug, Default)]
 pub(crate) struct RustScratch {
-    /// The elements of the file in hand, hydrated lazily when a semantic filler or note runs.
-    pub(crate) elements: Elements,
-    /// The names of the file in hand, hydrated lazily alongside `elements`.
-    pub(crate) symbols: Symbols,
+    /// Composite spellings for derived relations.
+    pub(crate) symbols: Names,
     /// What the fillers work out of the file.
     pub(crate) model: ReadIndexes,
     /// Parser-owned buffers and token positions for this file.
     pub(crate) parser: ParserScratch,
-    /// Reusable open-node stack used while lazily hydrating `elements` from `FileColumns`.
-    pub(crate) hydrate_open: Vec<OpenHydrateFrame>,
 }

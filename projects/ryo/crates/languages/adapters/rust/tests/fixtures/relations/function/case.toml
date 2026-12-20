@@ -13,10 +13,12 @@ roles = ["expected"]
 sha256 = "53020b77fbfc57a2a7478fd1ace387b90215ddfee6ff9181b3a531fa43e36d63"
 
 [components]
+"rust_columns.first_token" = "src/domain/rust_columns/service.rs"
 "rows.function" = "src/domain/scopes/service.rs"
 "fill.function" = "src/domain/relations/collections/relations/function/item.rs"
 
 [operations]
+"rust_columns.first_token" = 4
 "rows.function" = 1
 "fill.function" = 1
 
@@ -27,6 +29,7 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"rust_columns.first_token" = ["decoded-rows"]
 "rows.function" = ["decoded-rows"]
 "fill.function" = ["decoded-rows"]
 
@@ -47,7 +50,7 @@ counts = {}
 
 [[points]]
 operation = "fill.function"
-point = "ryo_language::author::concepts::element_reads::service::ElementReadsService.first_token_text"
+point = "ryo_rust::domain::rust_columns::service::RustColumnsService.first_token"
 calls = 4
 counts = {}
 
@@ -63,3 +66,12 @@ point = "relations.cells.encode-row"
 # One encoding per independently authored row in expected.rs.
 calls = 4
 counts = {}
+
+[[points]]
+operation = "rust_columns.first_token"
+point = "ryo_rust::domain::rust_columns::service::RustColumnsService.first_token"
+calls = 4
+counts = {}
+
+[batch_clocks]
+"rust_columns.first_token" = "ryo_rust::domain::rust_columns::service::RustColumnsService.first_token"

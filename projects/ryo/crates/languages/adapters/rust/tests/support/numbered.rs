@@ -5,6 +5,7 @@ use super::observe::Observe as _;
 use super::wiring;
 use ryo_language::FileId;
 use ryo_language::FileSummary;
+use ryo_language::TokenDemand;
 use ryo_language::TreesServicePort as FileTrees;
 use ryo_language::author::concepts::symbol_table::types::Symbols;
 use ryo_language::author::concepts::token_words::interface::TokenWordsServicePort;
@@ -98,6 +99,11 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
         usize::from(walk.kind_count()),
         reg_kinds,
         "linked kind count must match registered kind count"
+    );
+    assert_eq!(
+        walk.node_id_demand(),
+        TokenDemand::NodesOnly,
+        "outer Rust node IDs precede every token"
     );
     let vocab = walk.vocabulary();
     assert_eq!(

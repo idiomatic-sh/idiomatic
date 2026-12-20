@@ -46,6 +46,7 @@ use ryo_language::walk::concepts::parse_memory::types::ParseMemorySample;
 use ryo_language::walk::concepts::parse_memory::types::ScratchShrinkSample;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 /// Number of paired warm-up iterations before each measurement window (spec decision 11).
 const WARMUP_RUNS: usize = 3;
@@ -204,6 +205,23 @@ fn allocation_samples(fixtures_dir: &Path) -> Result<Vec<(String, Vec<u8>)>, Str
     Ok(out)
 }
 
+/// The live parser and the reference parser both release green roots on
+/// rust-analyzer's drop thread. Sample retained memory only after it drains.
+/// Total allocations still include all parser and writer work in the window.
+fn drained_heap() -> HeapStats {
+    let mut previous = HeapStats::get();
+    for _ in 0_u32..20 {
+        std::thread::sleep(Duration::from_millis(125));
+        let current = HeapStats::get();
+        if (current.curr_blocks, current.curr_bytes) == (previous.curr_blocks, previous.curr_bytes)
+        {
+            return current;
+        }
+        previous = current;
+    }
+    previous
+}
+
 /// Paired parser-only (`ra_ap_syntax` `SourceFile::parse` + preorder `read_tree` into
 /// `DiscardWriter`) vs full `WalkUseCase` comparison (REQ-LANGUAGES-4, decision 11):
 /// 3 paired warm-ups followed by two separate windows of 20 traversals per sample.
@@ -258,17 +276,17 @@ fn paired_allocation_comparison(
             run_parser();
         }
 
-        let before_walk = HeapStats::get();
+        let before_walk = drained_heap();
         for _ in 0..WINDOW_RUNS {
             run_walk()?;
         }
-        let after_walk = HeapStats::get();
+        let after_walk = drained_heap();
 
-        let before_parser = HeapStats::get();
+        let before_parser = drained_heap();
         for _ in 0..WINDOW_RUNS {
             run_parser();
         }
-        let after_parser = HeapStats::get();
+        let after_parser = drained_heap();
 
         let walk_blocks = after_walk
             .total_blocks
@@ -741,9 +759,6 @@ pub(super) fn check_allocations(manifest_dir: &str) -> Result<(), String> {
     let profiler = Profiler::builder().testing().build();
     let fixtures_dir = Path::new(manifest_dir).join("tests/fixtures/allocation");
     let samples = allocation_samples(&fixtures_dir)?;
-    // Run all single-threaded DHAT checks before `paired_allocation_comparison`: calling
-    // `ra_ap_syntax::SourceFile::parse` lazily spawns a global `ParseNodeDropper` background
-    // thread on drop whose 100ms wakeups otherwise race with exact zero-allocation checks.
     {
         let linked = contract::provider(QuietKit)
             .map_err(|err| format!("ryo_rust::factory::new failed: {err}"))?;
@@ -753,7 +768,7 @@ pub(super) fn check_allocations(manifest_dir: &str) -> Result<(), String> {
 
     // End-of-process leak check: after one-time parser caches are initialized above, creating,
     // exercising, and dropping a full provider + reader + buffers must retain zero live blocks.
-    let before_lifecycle = HeapStats::get();
+    let before_lifecycle = drained_heap();
     {
         let linked = contract::provider(QuietKit)
             .map_err(|err| format!("ryo_rust::factory::new failed: {err}"))?;
@@ -776,7 +791,7 @@ pub(super) fn check_allocations(manifest_dir: &str) -> Result<(), String> {
                 walk_and_fill(&mut reader, &answered, &mut symbols, &mut sink, name, bytes)?;
         }
 
-        let before_small = HeapStats::get();
+        let before_small = drained_heap();
         let small_rows = walk_and_fill(
             &mut reader,
             &answered,
@@ -785,9 +800,9 @@ pub(super) fn check_allocations(manifest_dir: &str) -> Result<(), String> {
             "small.rs",
             small_source.as_bytes(),
         )?;
-        let after_small = HeapStats::get();
+        let after_small = drained_heap();
 
-        let before_large = HeapStats::get();
+        let before_large = drained_heap();
         let large_rows = walk_and_fill(
             &mut reader,
             &answered,
@@ -796,7 +811,7 @@ pub(super) fn check_allocations(manifest_dir: &str) -> Result<(), String> {
             "large.rs",
             large_source.as_bytes(),
         )?;
-        let after_large = HeapStats::get();
+        let after_large = drained_heap();
 
         assert!(
             small_rows > 0 && large_rows > small_rows,
@@ -804,7 +819,7 @@ pub(super) fn check_allocations(manifest_dir: &str) -> Result<(), String> {
         );
         assert_leak_free_and_linear(&before_small, &after_small, &before_large, &after_large);
     }
-    let after_lifecycle = HeapStats::get();
+    let after_lifecycle = drained_heap();
     assert!(
         after_lifecycle.total_blocks > before_lifecycle.total_blocks,
         "lifecycle walk must perform non-zero measured allocations"
@@ -817,20 +832,17 @@ pub(super) fn check_allocations(manifest_dir: &str) -> Result<(), String> {
             .curr_blocks
             .saturating_sub(before_lifecycle.curr_blocks)
     );
-    drop(profiler);
-
-    // Run parse-memory and high-water shrink contracts before `paired_allocation_comparison`
-    // spawns `ra_ap_syntax`'s background `ParseNodeDropper` thread.
-    check_parse_memory_budget()?;
-    check_scratch_shrink_and_naming()?;
-
+    // Keep the parser drop channel in one profiler so allocations and releases
+    // of its queue blocks are measured together across both windows.
     {
-        let _paired_profiler = Profiler::builder().testing().build();
         let linked = contract::provider(QuietKit)
             .map_err(|err| format!("ryo_rust::factory::new failed: {err}"))?;
         paired_allocation_comparison(&linked, &samples)?;
     }
-    Ok(())
+    drop(profiler);
+
+    check_parse_memory_budget()?;
+    check_scratch_shrink_and_naming()
 }
 
 /// Inspect this request before its tree and symbols are released.

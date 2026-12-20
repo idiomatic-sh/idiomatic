@@ -317,6 +317,12 @@ fn register_writers(suite: &mut Suite, root: &Path) -> Result<(), ReplayError> {
         SourceLocation at "ryo_rust::domain::model::service::RustLineIndex.line_starts" => ("model.line_starts", "source_location", "input.rs"),
     );
     ryo_replay::row_cases!(suite, root, Provider, Relation;
+        Function at "ryo_rust::domain::rust_columns::service::RustColumnsService.first_token" => ("rust_columns.first_token", "function", "input.rs"),
+    );
+    ryo_replay::row_cases!(suite, root, Provider, Relation;
+        AttributePath at "ryo_rust::domain::spelling::service::SpellingService.end_name" => ("spelling.end_name", "attribute_path", "input.rs"),
+    );
+    ryo_replay::row_cases!(suite, root, Provider, Relation;
         SourceLocation at "ryo_rust::domain::buffers::service::BuffersService.reset_after_file" => ("worker.reset", "source_location", "input.rs"),
     );
     ryo_replay::row_cases!(suite, root, Provider, Relation;

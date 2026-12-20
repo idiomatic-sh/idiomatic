@@ -2,10 +2,10 @@
 use super::adapter::SyntaxRaApSyntaxAdapter;
 use super::adapter::{ParserSession, SyntaxRaApSyntaxReader};
 use super::passes::RustPassesReader;
-use super::passes::arguments::OutputServicePort;
 use crate::domain::syntax::types::{OpaqueMacros, ParserScratch};
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use ryo_language::Instruments;
+use ryo_language::TreeReadServicePort;
 use ryo_language::author::concepts::decoded::interface::DecodedServicePort as Decoded;
 use ryo_language::connection::concepts::source_words::types::SourceWords;
 use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort;
@@ -23,12 +23,11 @@ where
     SyntaxRaApSyntaxAdapter::new(opaque, instruments, decoded)
 }
 
-impl<Tree, I: Instruments, D> ParserSession<I> for SyntaxRaApSyntaxReader<'_, Tree, I, D>
-where
-    Self: OutputServicePort,
+impl<T: TreeReadServicePort, I: Instruments, D: Decoded> ParserSession<I, T, D>
+    for SyntaxRaApSyntaxReader<'_, T, I, D>
 {
     type Pass<'a>
-        = RustPassesReader<'a, I, Self>
+        = RustPassesReader<'a, I, T, D>
     where
         Self: 'a;
 }

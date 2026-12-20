@@ -5,11 +5,11 @@ use super::types::ImportSpelling;
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::navigation::interface::NavigationServicePort;
 use crate::domain::references::interface::ReferencesServicePort;
+use crate::domain::rust_columns::interface::RustColumnsServicePort as Columns;
 use crate::domain::scopes::interface::ScopesServicePort;
+use crate::domain::spelling::interface::SpellingServicePort as Names;
 use ryo_language::CellsServicePort as Cells;
 use ryo_language::Instruments;
-use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort as ElementReads;
-use ryo_language::author::concepts::names::interface::NamesServicePort as Names;
 /// Bind one worker's selected policy.
 pub(crate) fn new<I, V, E, C, S, P, N, A>(
     instruments: I,
@@ -23,7 +23,7 @@ pub(crate) fn new<I, V, E, C, S, P, N, A>(
 where
     I: Instruments,
     V: FileViewServicePort + Clone + Send + Sync + 'static,
-    E: ElementReads + Clone + Send + Sync + 'static,
+    E: Columns + Clone + Send + Sync + 'static,
     C: Cells + Clone + Send + Sync + 'static,
     S: ScopesServicePort + Clone + Send + Sync + 'static,
     P: ReferencesServicePort + Clone + Send + Sync + 'static,

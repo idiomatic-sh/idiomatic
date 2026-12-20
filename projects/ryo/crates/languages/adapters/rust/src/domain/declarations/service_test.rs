@@ -8,13 +8,13 @@ use crate::domain::nodes::types::Node;
 use crate::domain::refinements::types::Declared;
 use crate::fixtures::contract::QuietKit;
 
+use crate::domain::file_view::types::RustTree;
+use crate::domain::rust_columns::interface::RustColumnsServicePort as _;
+use crate::domain::spelling::interface::SpellingServicePort as _;
 use crate::domain::syntax::types::Kind;
 use crate::outbound::syntax::fixtures::script;
 use ryo_language::DeclarationKind;
 use ryo_language::FileId;
-use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort as _;
-use ryo_language::author::concepts::element_reads::types::Tree;
-use ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort as _;
 use ryo_language::author::concepts::symbol_table::types::SymbolText;
 use ryo_language::author::types::ByteSlice;
 
@@ -180,13 +180,13 @@ fn tuple_field_names(service: &impl DeclarationsServicePort) {
         .collect();
     let (elements, mut symbols, source) =
         script::table_of(&script::node(Kind::Node(Node::TupleFieldList), children));
-    let tree = Tree {
-        elements: &elements,
+    let tree = RustTree {
+        elements: elements.as_ref(),
         source: ByteSlice::from(source.as_bytes()),
         file: FileId::from(0),
     };
-    let reads = ryo_language::author::concepts::element_reads::factory::new(QuietKit);
-    let fields = reads.positions(&elements).filter(|at| {
+    let reads = crate::fixtures::contracts::columns(QuietKit);
+    let fields = reads.positions(elements.as_ref()).filter(|at| {
         crate::fixtures::contracts::navigation(QuietKit).kind(&tree, *at)
             == Kind::Node(Node::TupleField)
     });
@@ -196,9 +196,11 @@ fn tuple_field_names(service: &impl DeclarationsServicePort) {
             else {
                 panic!("tuple field");
             };
-            let SymbolText::Text(text) =
-                crate::lib_test::wiring::table(QuietKit).text_of(&symbols, tree.source, field.name)
-            else {
+            let SymbolText::Text(text) = crate::domain::spelling::factory::new(QuietKit).text_of(
+                &symbols,
+                tree.source,
+                field.name,
+            ) else {
                 panic!("expected a decimal field name")
             };
             <&str>::from(text).to_owned()

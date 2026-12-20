@@ -4,6 +4,7 @@ use super::types::{CommentBody, SyntaxRowsPorts};
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::{FileParts, VisitScope};
 use crate::domain::nodes::types::Node;
+use crate::domain::rust_columns::interface::RustColumnsServicePort as Columns;
 use crate::domain::syntax::constants::{
     BLOCK_CLOSE, BLOCK_OPEN, EMPTY_BLOCK, INCOMPLETE_IMPACT, INNER_BLOCK_DOC, INNER_LINE_DOC,
     LINE_OPEN, OUTER_BLOCK_DOC, OUTER_LINE_DOC, PARSE_PHASE, PLAIN_BLOCK_PREFIX, PLAIN_LINE_PREFIX,
@@ -12,7 +13,6 @@ use crate::domain::syntax::constants::{
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use ryo_language::ByteSpan;
 use ryo_language::CellsServicePort as Cells;
 use ryo_language::ChildOrdinal;
 use ryo_language::CommentRow;
@@ -22,8 +22,8 @@ use ryo_language::Instruments;
 use ryo_language::NameText;
 use ryo_language::PointName;
 use ryo_language::SyntaxErrorRow;
-use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort as ElementReads;
 use ryo_language::author::concepts::symbol_table::types::SymbolText;
+use ryo_language::{ByteSpan, DiagnosticRows};
 
 /// Strip delimiters and classify documentation with the same rustdoc exceptions.
 fn comment(source: NameText<'_>) -> CommentBody<'_> {
@@ -79,7 +79,7 @@ impl<I: Instruments, V, E, C> SyntaxRowsService<I, V, E, C> {
     }
 }
 
-impl<I: Instruments, V: FileViewServicePort, E: ElementReads, C: Cells> SyntaxRowsServicePort
+impl<I: Instruments, V: FileViewServicePort, E: Columns, C: Cells> SyntaxRowsServicePort
     for SyntaxRowsService<I, V, E, C>
 {
     fn comment_rows(
@@ -92,7 +92,7 @@ impl<I: Instruments, V: FileViewServicePort, E: ElementReads, C: Cells> SyntaxRo
             stringify!(::),
             stringify!(SyntaxRowsService.comment_rows)
         )));
-        let FileParts { tree, symbols, .. } = file;
+        let FileParts { tree, .. } = file;
         let comment_kind = syntax_types::kind_bits(Kind::Token(Token::Comment));
         self.ports
             .view
@@ -111,10 +111,9 @@ impl<I: Instruments, V: FileViewServicePort, E: ElementReads, C: Cells> SyntaxRo
                     span.start,
                     span.end,
                 ))));
-                let text = self.ports.view.intern_derived(symbols, tree.source, body);
                 Some(CommentRow {
                     id: self.ports.cells.node_id(tree.file, at),
-                    text: self.ports.view.cell(text, symbols, tree.source, words),
+                    text: self.ports.view.word(words, body),
                     file: tree.file,
                     span,
                     doc,
@@ -132,7 +131,7 @@ impl<I: Instruments, V: FileViewServicePort, E: ElementReads, C: Cells> SyntaxRo
             stringify!(::),
             stringify!(SyntaxRowsService.syntax_error_rows)
         )));
-        let FileParts { tree, symbols, .. } = file;
+        let FileParts { tree, .. } = file;
         let root_kind = syntax_types::kind_bits(Kind::Node(Node::SourceFile));
         let roots = self
             .ports
@@ -143,35 +142,22 @@ impl<I: Instruments, V: FileViewServicePort, E: ElementReads, C: Cells> SyntaxRo
                     && self.ports.elements.parent_at(tree.elements, *at) == *at
             });
         roots
-            .flat_map(move |_| self.ports.elements.diagnostics(tree.elements).enumerate())
+            .flat_map(move |_| DiagnosticRows::from(tree.elements).enumerate())
             .map(move |(index, diagnostic)| {
                 let _span = &scope;
                 let number = ChildOrdinal::from(u32::try_from(index).unwrap_or(u32::MAX));
-                let phase = self.ports.view.intern_derived(
-                    symbols,
-                    tree.source,
-                    NameText::from(PARSE_PHASE),
-                );
-                let impact = self.ports.view.intern_derived(
-                    symbols,
-                    tree.source,
-                    NameText::from(INCOMPLETE_IMPACT),
-                );
-                let code = self.ports.view.intern_derived(
-                    symbols,
-                    tree.source,
-                    NameText::from(UNSPECIFIED_CODE),
-                );
-                let message =
-                    self.ports
-                        .view
-                        .intern_derived(symbols, tree.source, diagnostic.message);
                 SyntaxErrorRow {
                     id: self.ports.cells.diagnostic_id(tree.file, number),
-                    message: self.ports.view.cell(message, symbols, tree.source, words),
-                    phase: self.ports.view.cell(phase, symbols, tree.source, words),
-                    impact: self.ports.view.cell(impact, symbols, tree.source, words),
-                    code: self.ports.view.cell(code, symbols, tree.source, words),
+                    message: self.ports.view.word(words, diagnostic.message),
+                    phase: self.ports.view.word(words, NameText::from(PARSE_PHASE)),
+                    impact: self
+                        .ports
+                        .view
+                        .word(words, NameText::from(INCOMPLETE_IMPACT)),
+                    code: self
+                        .ports
+                        .view
+                        .word(words, NameText::from(UNSPECIFIED_CODE)),
                     file: tree.file,
                     span: ByteSpan {
                         start: diagnostic.start,

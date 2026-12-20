@@ -6,7 +6,7 @@ use crate::domain::model::interface::ModelServicePort;
 use ryo_language::ByteSpan;
 use ryo_language::CellsServicePort as Cells;
 
-use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort as ElementReads;
+use crate::domain::rust_columns::interface::RustColumnsServicePort as Columns;
 
 use ryo_language::Integer;
 use ryo_language::Offset;
@@ -67,7 +67,7 @@ fn place(starts: &[Offset], offset: Offset) -> LineColumn {
 }
 
 ryo_language::fills! {
-    SourceLocationItem<I, V: FileViewServicePort, L: ModelServicePort, E: ElementReads, C: Cells> => SourceLocation,
+    SourceLocationItem<I, V: FileViewServicePort, L: ModelServicePort, E: Columns, C: Cells> => SourceLocation,
     file<'f>(FileParts<'f>) |file, _words, rows, _kit, owner| {
         let FileParts {
             tree: owned, model, ..

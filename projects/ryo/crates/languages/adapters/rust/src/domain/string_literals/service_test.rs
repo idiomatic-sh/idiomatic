@@ -5,13 +5,13 @@ use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::navigation::interface::NavigationServicePort as _;
 use crate::domain::nodes::types::Node;
 
+use crate::domain::file_view::types::RustTree;
+use crate::domain::rust_columns::interface::RustColumnsServicePort as _;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax::fixtures::script;
 use ryo_language::FileId;
-use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort as _;
-use ryo_language::author::concepts::element_reads::types::Tree;
 use ryo_language::author::types::ByteSlice;
 
 /// Scenarios exercising `StringLiteralsService`.
@@ -44,13 +44,13 @@ fn subject(service: &impl StringLiteralsServicePort, scenario: Scenario) -> &'st
                 Literal { String("\"hello\"") }
             });
             let (elements, _symbols, text) = script::table_of(&piece);
-            let tree = Tree {
-                elements: &elements,
+            let tree = RustTree {
+                elements: elements.as_ref(),
                 source: ByteSlice::from(text.as_bytes()),
                 file: FileId::from(0_u32),
             };
-            let found = ryo_language::author::concepts::element_reads::factory::new(QuietKit)
-                .positions(&elements)
+            let found = crate::fixtures::contracts::columns(QuietKit)
+                .positions(elements.as_ref())
                 .find(|at| {
                     crate::fixtures::contracts::navigation(QuietKit).kind(&tree, *at)
                         == Kind::Node(Node::Literal)

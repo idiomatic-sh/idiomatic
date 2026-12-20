@@ -378,8 +378,7 @@ fn check_writer_cases<const N: usize, const M: usize>(
     cases: [(&str, [usize; N], [usize; N], usize); M],
 ) -> Result<(), String> {
     const INDEX: &str = "ryo_rust::domain::implementations::service::ImplementationNames.index";
-    const TOKEN: &str = "ryo_language::author::concepts::element_reads::service::ElementReadsService.first_token_text";
-    const NOTE: &str = "ryo_language::author::concepts::notes::service::NotesService.set_note";
+    const TOKEN: &str = "ryo_rust::domain::rust_columns::service::RustColumnsService.first_token";
     for (source, counts, tokens, builds) in cases {
         let log = PointLog::default();
         let linked =
@@ -403,7 +402,7 @@ fn check_writer_cases<const N: usize, const M: usize>(
         )
         .map_err(|err| format!("writer walk failed: {err:?}"))?;
         let actual = log.selected(0, |name| {
-            matches!(name, FILE_VIEW | INDEX | NOTE | REFINEMENT)
+            matches!(name, FILE_VIEW | INDEX | REFINEMENT)
                 || name == TOKEN
                 || writers
                     .iter()
@@ -428,12 +427,7 @@ fn check_writer_cases<const N: usize, const M: usize>(
                 }
                 // Only the first inheritance fill indexes the fixture's single struct.
                 if relation == Relation::Inherits && attempt < builds {
-                    expected.extend([
-                        Event::Enter(INDEX),
-                        Event::Enter(NOTE),
-                        Event::Leave(NOTE, 0),
-                        Event::Leave(INDEX, 0),
-                    ]);
+                    expected.extend([Event::Enter(INDEX), Event::Leave(INDEX, 1)]);
                 }
                 expected.extend([
                     Event::Leave(point, 0),
@@ -673,8 +667,7 @@ fn check_relation_writers() -> Result<(), String> {
 
 /// One worker reuses its buffers across files but builds the line index only on the first request.
 fn check_line_index_lifetime() -> Result<(), String> {
-    const ADOPT: &str =
-        "ryo_language::author::concepts::expansion_marks::service::ExpansionMarksService.adopt";
+    const EXPAND: &str = "ryo_rust::outbound::syntax::adapters::ra_ap_syntax::passes::arguments::RustPassesReader.expand_arguments";
     const INDEX: &str = "ryo_rust::domain::model::service::RustLineIndex.line_starts";
     const ITEM: &str = "ryo_rust::domain::relations::collections::relations::source_location::item::SourceLocationItem.fill";
     let log = PointLog::default();
@@ -701,13 +694,19 @@ fn check_line_index_lifetime() -> Result<(), String> {
             notes: NoteRequest::Unwanted,
             words: WordRequest::Unwanted,
         };
-        super::tables_fake::check_file(&mut reader, request, &mut symbols, Repeat { relation })
-            .map_err(|err| format!("line index walk: {err:?}"))?;
-        // Three hydrated hosts on the first request only, including the nested macro.
+        super::tables_fake::check_file(
+            &mut reader,
+            request,
+            &mut symbols,
+            Repeat {
+                relation,
+                segments: if id == 4 { 3 } else { 0 },
+            },
+        )
+        .map_err(|err| format!("line index walk: {err:?}"))?;
+        // The three hosts share one parser pass, before either fill.
         if id == 4 {
-            for _ in 0_usize..3 {
-                expected.extend([(ADOPT, true), (ADOPT, false)]);
-            }
+            expected.extend([(EXPAND, true), (EXPAND, false)]);
         }
         if relation == Relation::SourceLocation {
             expected.extend([
@@ -726,7 +725,7 @@ fn check_line_index_lifetime() -> Result<(), String> {
                 Event::Enter(name) => (*name, true),
                 Event::Leave(name, _) => (*name, false),
             })
-            .filter(|(name, _)| matches!(*name, ITEM | INDEX | ADOPT))
+            .filter(|(name, _)| matches!(*name, ITEM | INDEX | EXPAND))
             .collect();
         assert_eq!(actual, expected, "file {id}");
     }
@@ -1088,6 +1087,8 @@ impl<const N: usize> CheckFile for Writers<N> {
 struct Repeat {
     /// Relation under inspection.
     relation: Relation,
+    /// Number of published macro argument segments.
+    segments: usize,
 }
 impl CheckFile for Repeat {
     fn inspect(
@@ -1096,7 +1097,12 @@ impl CheckFile for Repeat {
         _symbols: &mut Symbols,
         facts: &mut impl FileFactsServicePort,
     ) {
-        let Self { relation } = self;
+        let Self { relation, segments } = self;
+        assert_eq!(
+            ryo_language::EmbeddedSpans::from(file.tree).count(),
+            segments,
+            "live macro segments"
+        );
 
         let demand = contract::all_columns(
             ryo_provider_fixtures::catalog(QuietKit)

@@ -1,323 +1,305 @@
-//! Macro-call argument reparsing for `ra_ap_syntax`: parses token trees as expression lists,
-//! `vec!` arrays, or `matches!` patterns while preserving original file byte offsets.
-use super::super::constants::ARRAY_ROOTS;
-use super::super::constants::LIST_ROOTS;
-use super::super::constants::MATCHES;
-use super::super::constants::VEC;
-use super::super::schemas;
-use super::super::types::ArgumentGrammar;
-use super::super::types::ArgumentList;
-use super::super::types::HeldMacro;
+//! Locate macro arguments on the live syntax tree and visit them in FIFO order.
+use super::super::constants::BOM;
+use super::super::constants::{ARRAY_ROOTS, LIST_ROOTS, MATCHES, VEC};
 use super::super::types::MacroArgument;
-use super::super::types::MacroName;
-use super::super::types::NodeChildren;
-use super::super::types::RustText;
-use super::super::types::Step;
-use super::super::types::StringLiteral;
+use super::super::types::{ParseStatus, ParsedRust};
 use super::RustPassesReader;
-use crate::domain::numeric_literals::types::DecodedNumber;
-use crate::domain::syntax::types::OpaqueMacros;
-use ra_ap_parser::LexedStr;
-use ra_ap_parser::PrefixEntryPoint;
-use ra_ap_parser::Step as RaApParserStep;
-use ra_ap_parser::TopEntryPoint;
-use ra_ap_syntax::Edition;
-use ra_ap_syntax::SyntaxKind;
+use crate::domain::syntax::types::LexemeText;
+use ra_ap_parser::StrStep;
+use ra_ap_parser::{LexedStr, PrefixEntryPoint, Step as RaApParserStep, TopEntryPoint};
+use ra_ap_syntax::SyntaxTreeBuilder;
+use ra_ap_syntax::{Edition, NodeOrToken, SyntaxKind, SyntaxNode};
 use ryo_language::Count;
-use ryo_language::Flag;
-use ryo_language::Instruments;
-use ryo_language::KindBits;
-use ryo_language::Offset;
-use ryo_language::PointName;
-use ryo_language::Position;
-use ryo_language::ReportText;
-use ryo_language::TokenDemand;
-use std::collections::VecDeque;
+use ryo_language::connection::errors::WalkError;
+use ryo_language::{Instruments, PointName};
+use ryo_language::{NameText, Offset, Position, TreeReadServicePort as TreeRead};
 
-/// The arguments of the call whose token tree `done` held, ending at `end` of `text`.
-pub(in super::super) fn called(
-    done: &HeldMacro,
-    opaque: OpaqueMacros<'_>,
-    buffer: &mut ArgumentList,
-    text: RustText<'_>,
-    end: Offset,
-) -> Option<Vec<MacroArgument>> {
-    let closed = matches!(
-        (done.opening?, done.closing?),
-        (SyntaxKind::L_PAREN, SyntaxKind::R_PAREN)
-            | (SyntaxKind::L_BRACK, SyntaxKind::R_BRACK)
-            | (SyntaxKind::L_CURLY, SyntaxKind::R_CURLY)
-    );
-    if !closed {
-        return None;
-    }
-    let grammar = grammar_of(&done.name, opaque)?;
-    let written = text
-        .0
-        .get(usize::from(index(done.start))..usize::from(index(end)))?;
-    arguments(grammar, RustText(written), done.start, buffer)
-}
-
-/// The grammar the arguments of a call of the macro `name` are read by.
-fn grammar_of(name: &MacroName, opaque: OpaqueMacros<'_>) -> Option<ArgumentGrammar> {
-    if opaque.0.contains(&&**name) {
-        None
-    } else if **name == *VEC {
-        Some(ArgumentGrammar::Vector)
-    } else if **name == *MATCHES {
-        Some(ArgumentGrammar::Matches)
-    } else {
-        Some(ArgumentGrammar::Arguments)
-    }
-}
-
-/// The arguments of a call read by `grammar` from its token tree, `text`, starting at `start`.
-fn arguments(
-    grammar: ArgumentGrammar,
-    text: RustText<'_>,
-    start: Offset,
-    buffer: &mut ArgumentList,
-) -> Option<Vec<MacroArgument>> {
-    let inside = text.0.get(1..text.0.len().checked_sub(1)?)?;
-    let (opening, closing, roots) = match grammar {
-        ArgumentGrammar::Arguments => ('(', ')', LIST_ROOTS.as_slice()),
-        ArgumentGrammar::Vector => ('[', ']', ARRAY_ROOTS.as_slice()),
-        ArgumentGrammar::Matches => {
-            return matched(
-                RustText(inside),
-                offset(Count::from(usize::from(index(start)) + 1)),
-            );
-        }
-    };
-    buffer.0.clear();
-    buffer.0.push(opening);
-    buffer.0.push_str(inside);
-    buffer.0.push(closing);
-    let steps = read_as(RustText(&buffer.0), &TopEntryPoint::Expr)?;
-    if !matches!(steps.first(), Some(Step::Enter(root)) if roots.contains(root)) {
-        return None;
-    }
-    let found = children(&steps, start).nodes;
-    Some(match grammar {
-        ArgumentGrammar::Arguments => found.into_iter().map(named_value).collect(),
-        ArgumentGrammar::Vector | ArgumentGrammar::Matches => found,
-    })
-}
-
-/// The value of a named argument, `width = 3`; any other argument as it is.
-fn named_value(argument: MacroArgument) -> MacroArgument {
-    if !matches!(
-        argument.steps.first(),
-        Some(Step::Enter(SyntaxKind::BIN_EXPR))
-    ) {
-        return argument;
-    }
-    let NodeChildren { mut nodes, tokens } = children(&argument.steps, argument.from);
-    let named = nodes.first().is_some_and(|label| {
-        let mut label_tokens = label
-            .steps
-            .iter()
-            .filter(|each| matches!(each, Step::Token(..)));
-        matches!(
-            label.steps.first(),
-            Some(Step::Enter(SyntaxKind::PATH_EXPR))
-        ) && matches!(label_tokens.next(), Some(Step::Token(SyntaxKind::IDENT, _)))
-            && label_tokens.next().is_none()
-    });
-    if named && nodes.len() == 2 && tokens == [SyntaxKind::EQ] {
-        nodes.pop().unwrap_or(argument)
-    } else {
-        argument
-    }
-}
-
-/// The direct children of the node whose steps are `steps`, starting at `from`.
-fn children(steps: &[Step], from: Offset) -> NodeChildren {
-    let mut found = NodeChildren::default();
-    let (mut at, mut depth, mut begun, mut begun_at) =
-        (usize::from(index(from)), 0_usize, 0_usize, from);
-    for (place, step) in steps.iter().enumerate() {
-        match step {
-            Step::Enter(_) => {
-                depth += 1;
-                if depth == 2 {
-                    (begun, begun_at) = (place, offset(Count::from(at)));
-                }
-            }
-            Step::Exit => {
-                if depth == 2 {
-                    found.nodes.push(MacroArgument {
-                        from: begun_at,
-                        steps: steps.get(begun..=place).unwrap_or_default().to_vec(),
-                    });
-                }
-                depth = depth.saturating_sub(1);
-            }
-            Step::Token(kind, length) => {
-                if depth == 1 && !kind.is_trivia() {
-                    found.tokens.push(*kind);
-                }
-                at += usize::from(*length);
-            }
-            Step::Error(..) => {}
-        }
-    }
-    found
-}
-
-/// The arguments of `matches!` in the text between its delimiters, starting at `start`.
-fn matched(text: RustText<'_>, start: Offset) -> Option<Vec<MacroArgument>> {
-    let lexed = LexedStr::new(Edition::CURRENT, text.0);
-    if lexed.errors().next().is_some() {
-        return None;
-    }
-    let output = PrefixEntryPoint::Expr.parse(&lexed.to_input(Edition::CURRENT));
-    let taken = output.iter().try_fold(0_usize, |taken, step| match step {
-        RaApParserStep::Token { n_input_tokens, .. } => Some(taken + usize::from(n_input_tokens)),
-        RaApParserStep::FloatSplit { .. } => Some(taken + 1),
-        RaApParserStep::Error { .. } => None,
-        RaApParserStep::Enter { .. } | RaApParserStep::Exit => Some(taken),
-    })?;
-    let significant: Vec<usize> = (0..lexed.len())
-        .filter(|each| !lexed.kind(*each).is_trivia())
-        .collect();
-    let expression = significant.get(..taken)?;
-    if expression.is_empty() || lexed.kind(*significant.get(taken)?) != SyntaxKind::COMMA {
-        return None;
-    }
-    let mut rest = significant.get(taken + 1..)?;
-    if let [before @ .., last] = rest
-        && lexed.kind(*last) == SyntaxKind::COMMA
-    {
-        rest = before;
-    }
-    let (pattern, guard) = match rest
-        .iter()
-        .position(|each| lexed.kind(*each) == SyntaxKind::IF_KW)
-    {
-        Some(at) => (rest.get(..at)?, Some(rest.get(at + 1..)?)),
-        None => (rest, None),
-    };
-    let mut pieces = vec![
-        (expression, TopEntryPoint::Expr),
-        (pattern, TopEntryPoint::Pattern),
-    ];
-    pieces.extend(guard.map(|guard_tokens| (guard_tokens, TopEntryPoint::Expr)));
-    pieces
-        .into_iter()
-        .map(|(tokens, entry)| {
-            let (from, to) = (
-                lexed.text_start(*tokens.first()?),
-                lexed.text_range(*tokens.last()?).end,
-            );
-            Some(MacroArgument {
-                from: offset(Count::from(usize::from(index(start)) + from)),
-                steps: read_as(RustText(text.0.get(from..to)?), &entry)?,
-            })
-        })
-        .collect()
-}
-
-/// The steps of `text` read as `entry`, with no error; nothing when it is not all one of them.
-fn read_as(text: RustText<'_>, entry: &TopEntryPoint) -> Option<Vec<Step>> {
-    let lexed = LexedStr::new(Edition::CURRENT, text.0);
-    if lexed.errors().next().is_some() {
-        return None;
-    }
-    let output = {
-        let input = lexed.to_input(Edition::CURRENT);
-        entry.parse(&input)
-    };
-    let mut steps = Vec::new();
-    let whole = lexed.intersperse_trivia(&output, &mut |step| steps.push(schemas::step_of(step)));
-    let clean = !steps
-        .iter()
-        .any(|step| matches!(step, Step::Error(..) | Step::Enter(SyntaxKind::ERROR)));
-    (clean && whole).then_some(steps)
-}
-
-/// The text index an offset stands for.
-pub(in super::super) fn index(offset_val: Offset) -> Count {
-    Count::from(usize::try_from(u32::from(offset_val)).unwrap_or(usize::MAX))
-}
-
-/// The offset a text index stands for.
-pub(in super::super) fn offset(index_val: Count) -> Offset {
-    Offset::from(u32::try_from(usize::from(index_val)).unwrap_or(u32::MAX))
-}
-
-/// Sink receiving preorder syntax events from a parser walk.
-pub(in super::super) trait OutputServicePort {
-    /// Whether token events have a consumer for this visit.
-    fn token_demand(&self) -> TokenDemand;
-
-    /// Opens a syntax node of `kind` at `start`.
-    fn enter(&mut self, kind: KindBits, start: Offset);
-
-    /// Closes the open syntax node at `end`.
-    fn leave(&mut self, end: Offset);
-
-    /// Emit a token with its original literal when string decoding is needed.
-    fn token(
+/// Build live Rust roots and discover valid macro argument trees.
+pub(super) trait ParseServicePort {
+    /// Parse one entry point, reporting diagnostics only for the source file.
+    fn parse(&mut self, text: LexemeText<'_>, entry: &TopEntryPoint, bom: Count) -> ParsedRust;
+    /// Queue valid arguments for one host.
+    fn discover(&mut self, call: &SyntaxNode, source: LexemeText<'_>, host: Position, base: Offset);
+    /// Split the expression, pattern and optional guard of a matches invocation.
+    fn matched(
         &mut self,
-        kind: KindBits,
+        text: LexemeText<'_>,
         start: Offset,
-        end: Offset,
-        literal: Option<StringLiteral<'_>>,
-    );
-
-    /// Record the decoded number and suffix on the open literal node.
-    fn numeric(&mut self, literal: DecodedNumber<'_>);
-
-    /// Records a parser diagnostic over `start..end`.
-    fn diagnostic(&mut self, message: ReportText<'_>, start: Offset, end: Offset);
-
-    /// Reopens `host` for appended macro expansion trees.
-    fn adopt(&mut self, host: Position);
-
-    /// Closes the current macro adoption block.
-    fn release(&mut self);
+        host: Position,
+    ) -> Option<Vec<MacroArgument>>;
+    /// Require a clean argument parse.
+    fn read_as(&mut self, text: LexemeText<'_>, entry: &TopEntryPoint) -> Option<SyntaxNode>;
 }
+impl<I, T: TreeRead, D> ParseServicePort for RustPassesReader<'_, I, T, D> {
+    /// Keep the parser's original diagnostic order, including lexer ranges.
+    fn parse(&mut self, text: LexemeText<'_>, entry: &TopEntryPoint, bom: Count) -> ParsedRust {
+        let mut status = ParseStatus::Clean;
+        let bom = usize::from(bom);
+        let mut report = |message: NameText<'_>, start: Offset, end: Offset| {
+            status = ParseStatus::Recovered;
+            if matches!(entry, TopEntryPoint::SourceFile) {
+                self.writer.diagnose(start, end, message);
+            }
+        };
+        let lexed = LexedStr::new(Edition::CURRENT, text.0);
+        let output = entry.parse(&lexed.to_input(Edition::CURRENT));
+        let offset =
+            |at: Count| Offset::from(u32::try_from(usize::from(at) + bom).unwrap_or(u32::MAX));
+        for (error, message) in lexed.errors() {
+            let range = lexed.text_range(error);
+            report(
+                NameText::from(message),
+                offset(Count::from(range.start)),
+                offset(Count::from(range.end)),
+            );
+        }
+        let mut builder = SyntaxTreeBuilder::default();
+        let whole = lexed.intersperse_trivia(&output, &mut |step| match step {
+            StrStep::Enter { kind } => {
+                builder.start_node(kind);
+                if bom > 0 && kind == SyntaxKind::SOURCE_FILE {
+                    builder.token(SyntaxKind::WHITESPACE, BOM);
+                }
+            }
+            StrStep::Token {
+                kind,
+                text: spelling,
+            } => builder.token(kind, spelling),
+            StrStep::Exit => builder.finish_node(),
+            StrStep::Error { msg, pos } => report(
+                NameText::from(msg),
+                offset(Count::from(pos)),
+                offset(Count::from(pos)),
+            ),
+        });
+        debug_assert!(whole, "top-level parsers consume the entire input");
+        ParsedRust {
+            root: builder.finish().syntax_node(),
+            status,
+        }
+    }
 
-/// Advance the parser walker through a source step or a reparsed argument step.
-pub(in super::super) trait ArgumentStepServicePort {
-    /// Write the step and queue any nested expansions discovered at this cursor.
-    fn feed(&mut self, text: RustText<'_>, step: &Step);
-}
-
-/// Publish all queued macro arguments and nested expansions in FIFO order.
-pub(in super::super) trait ArgumentExpansionServicePort {
-    /// Publish all queued macro arguments and nested expansions in FIFO order.
-    fn expand_arguments(&mut self, whole: RustText<'_>);
-}
-
-impl<I: Instruments, B: OutputServicePort> ArgumentExpansionServicePort
-    for RustPassesReader<'_, I, B>
-{
-    fn expand_arguments(&mut self, whole: RustText<'_>) {
-        if self.walker.found.is_empty() {
+    fn discover(
+        &mut self,
+        call: &SyntaxNode,
+        source: LexemeText<'_>,
+        host: Position,
+        base: Offset,
+    ) {
+        let Some(tree) = call
+            .children()
+            .find(|node| node.kind() == SyntaxKind::TOKEN_TREE)
+        else {
             return;
+        };
+        let Some(path) = call.children().find(|node| node.kind() == SyntaxKind::PATH) else {
+            return;
+        };
+        let Some(token) = path.last_token() else {
+            return;
+        };
+        let name = token.text();
+        if self.opaque.0.contains(&name) {
+            return;
+        }
+        let relative = tree.text_range().start() - call.text_range().start();
+        let from = usize::from(relative);
+        let Some(text) = source
+            .0
+            .get(from..from + usize::from(tree.text_range().len()))
+        else {
+            return;
+        };
+        if !matches!(
+            (text.as_bytes().first(), text.as_bytes().last()),
+            (Some(b'('), Some(b')')) | (Some(b'['), Some(b']')) | (Some(b'{'), Some(b'}'))
+        ) {
+            return;
+        }
+        let Some(inside) = text.get(1..text.len() - 1) else {
+            return;
+        };
+        let start = u32::from(base) + u32::from(relative);
+        if name == MATCHES {
+            if let Some(pieces) = self.matched(LexemeText(inside), Offset::from(start + 1), host) {
+                self.pending.extend(pieces);
+            }
+            return;
+        }
+        let (open, close, roots) = if name == VEC {
+            ('[', ']', ARRAY_ROOTS.as_slice())
+        } else {
+            ('(', ')', LIST_ROOTS.as_slice())
+        };
+        let wrapped;
+        let input = if text.starts_with(open) {
+            text
+        } else {
+            wrapped = format!("{open}{inside}{close}");
+            &wrapped
+        };
+        let Some(root) = self.read_as(LexemeText(input), &TopEntryPoint::Expr) else {
+            return;
+        };
+        if !roots.contains(&root.kind()) {
+            return;
+        }
+        for child in root.children() {
+            let node = if name == VEC {
+                child
+            } else {
+                named_value(child)
+            };
+            self.pending.push_back(MacroArgument {
+                host,
+                base: Offset::from(start + u32::from(node.text_range().start())),
+                node,
+            });
+        }
+    }
+
+    /// Split matches! at its top-level expression, pattern and optional guard.
+    fn matched(
+        &mut self,
+        text: LexemeText<'_>,
+        start: Offset,
+        host: Position,
+    ) -> Option<Vec<MacroArgument>> {
+        let lexed = LexedStr::new(Edition::CURRENT, text.0);
+        if lexed.errors().next().is_some() {
+            return None;
+        }
+        let output = PrefixEntryPoint::Expr.parse(&lexed.to_input(Edition::CURRENT));
+        let taken = output.iter().try_fold(0_usize, |taken, step| match step {
+            RaApParserStep::Token { n_input_tokens, .. } => {
+                Some(taken + usize::from(n_input_tokens))
+            }
+            RaApParserStep::FloatSplit { .. } => Some(taken + 1),
+            RaApParserStep::Error { .. } => None,
+            RaApParserStep::Enter { .. } | RaApParserStep::Exit => Some(taken),
+        })?;
+        let significant: Vec<usize> = (0..lexed.len())
+            .filter(|each| !lexed.kind(*each).is_trivia())
+            .collect();
+        let expression = significant.get(..taken)?;
+        if expression.is_empty() || lexed.kind(*significant.get(taken)?) != SyntaxKind::COMMA {
+            return None;
+        }
+        let mut rest = significant.get(taken + 1..)?;
+        if let [before @ .., last] = rest
+            && lexed.kind(*last) == SyntaxKind::COMMA
+        {
+            rest = before;
+        }
+        let (pattern, guard) = match rest
+            .iter()
+            .position(|each| lexed.kind(*each) == SyntaxKind::IF_KW)
+        {
+            Some(at) => (rest.get(..at)?, Some(rest.get(at + 1..)?)),
+            None => (rest, None),
+        };
+        let mut pieces = vec![
+            (expression, TopEntryPoint::Expr),
+            (pattern, TopEntryPoint::Pattern),
+        ];
+        pieces.extend(guard.map(|guard_tokens| (guard_tokens, TopEntryPoint::Expr)));
+        pieces
+            .into_iter()
+            .map(|(tokens, entry)| {
+                let from = lexed.text_start(*tokens.first()?);
+                let to = lexed.text_range(*tokens.last()?).end;
+                let Ok(relative) = u32::try_from(from) else {
+                    return None;
+                };
+                Some(MacroArgument {
+                    host,
+                    base: Offset::from(u32::from(start) + relative),
+                    node: self.read_as(LexemeText(text.0.get(from..to)?), &entry)?,
+                })
+            })
+            .collect()
+    }
+
+    /// Refuse incomplete syntax instead of publishing partial macro arguments.
+    fn read_as(&mut self, text: LexemeText<'_>, entry: &TopEntryPoint) -> Option<SyntaxNode> {
+        let ParsedRust { root, status } = self.parse(text, entry, Count::from(0_usize));
+        (status == ParseStatus::Clean
+            && !root
+                .descendants()
+                .any(|node| node.kind() == SyntaxKind::ERROR))
+        .then_some(root)
+    }
+}
+/// A named argument contributes only its right-hand value.
+fn named_value(node: SyntaxNode) -> SyntaxNode {
+    if node.kind() == SyntaxKind::BIN_EXPR {
+        let mut children = node.children();
+        let mut operators = node
+            .children_with_tokens()
+            .filter_map(NodeOrToken::into_token)
+            .filter(|token| !token.kind().is_trivia());
+        if let (Some(label), Some(value), None) =
+            (children.next(), children.next(), children.next())
+            && label.kind() == SyntaxKind::PATH_EXPR
+            && label.first_token().is_some_and(|token| {
+                token.kind() == SyntaxKind::IDENT && token.text_range() == label.text_range()
+            })
+            && operators
+                .next()
+                .is_some_and(|token| token.kind() == SyntaxKind::EQ)
+            && operators.next().is_none()
+        {
+            return value;
+        }
+    }
+    node
+}
+
+/// A source or a macro argument must be complete before the next root opens.
+pub(super) trait SegmentServicePort {
+    /// Complete a live root before opening the next segment.
+    fn segment(
+        &mut self,
+        root: SyntaxNode,
+        text: LexemeText<'_>,
+        base: Offset,
+        host: Option<Position>,
+    );
+}
+/// Project the live parsed argument roots in discovery order.
+pub(in super::super) trait ArgumentExpansionServicePort {
+    /// Publish the FIFO of embedded roots.
+    fn expand_arguments(&mut self, whole: LexemeText<'_>) -> Result<(), WalkError>;
+}
+impl<I: Instruments, T, D> ArgumentExpansionServicePort for RustPassesReader<'_, I, T, D>
+where
+    Self: SegmentServicePort,
+{
+    fn expand_arguments(&mut self, whole: LexemeText<'_>) -> Result<(), WalkError> {
+        if self.pending.is_empty() {
+            return Ok(());
         }
         let mark = self.instruments.enter(PointName::from(concat!(
             module_path!(),
             stringify!(::),
             stringify!(RustPassesReader.expand_arguments)
         )));
-        let mut pending = VecDeque::from(std::mem::take(&mut self.walker.found));
-        while let Some(expansion) = pending.pop_front() {
-            self.builder.adopt(expansion.host);
-            for argument in expansion.arguments {
-                self.cursor.position = argument.from;
-                self.walker.open.clear();
-                self.walker.armed = Flag::Lowered;
-                self.walker.held = None;
-                for step in argument.steps {
-                    self.feed(whole, &step);
-                }
-            }
-            self.builder.release();
-            pending.extend(self.walker.found.drain(..));
+        while let Some(argument) = self.pending.pop_front() {
+            let start = usize::try_from(u32::from(argument.base))
+                .map_err(|_overflow| WalkError::Library)?;
+            let length = usize::from(argument.node.text_range().len());
+            let text = whole
+                .0
+                .get(start..start + length)
+                .ok_or(WalkError::Library)?;
+            self.segment(
+                argument.node,
+                LexemeText(text),
+                argument.base,
+                Some(argument.host),
+            );
         }
         self.instruments.leave(mark, &[]);
+        Ok(())
     }
 }

@@ -7,18 +7,19 @@ use crate::domain::file_view::types::RustFile;
 use crate::domain::file_view::types::VisitScope;
 use crate::domain::nodes::types::Node;
 use crate::domain::scopes::interface::ScopesServicePort;
+use crate::domain::spelling::types::RustSpelling;
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use ryo_language::ByteSpan;
+use ryo_language::{ByteSpan, Element};
 
 use ryo_language::CellsServicePort as Cells;
 use ryo_language::Dictionary;
 use ryo_language::Instruments;
 use ryo_language::PointName;
 
+use crate::domain::rust_columns::interface::RustColumnsServicePort as Columns;
 use ryo_language::Value;
-use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort as ElementReads;
 
 /// Fills the named mention relation for one walked Rust file.
 #[derive(Debug)]
@@ -49,7 +50,7 @@ impl<I: Instruments, V, E, C, S> MentionService<I, V, E, C, S> {
     }
 }
 
-impl<I: Instruments, V: FileViewServicePort, E: ElementReads, C: Cells, S: ScopesServicePort>
+impl<I: Instruments, V: FileViewServicePort, E: Columns, C: Cells, S: ScopesServicePort>
     MentionServicePort for MentionService<I, V, E, C, S>
 {
     fn fill(
@@ -84,7 +85,7 @@ impl<I: Instruments, V: FileViewServicePort, E: ElementReads, C: Cells, S: Scope
                 }
                 let occurrence = self.cells.node_id(tree.file, at);
                 let enclosing = self.scopes.owner(&tree, at);
-                let raw_target = self.elements.text_at(tree.elements, at);
+                let raw_target = RustSpelling::Source(Element::from((tree.elements, at)).span);
                 let target = self.view.cell(raw_target, symbols, tree.source, words);
                 let span = ByteSpan {
                     start: self.elements.start_at(tree.elements, at),

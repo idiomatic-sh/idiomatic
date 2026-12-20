@@ -1,13 +1,13 @@
 //! The types of the `implementations` concept: plain data, public fields and derives, with no constructor and no inherent impl.
+use crate::domain::spelling::types::RustSpelling;
 use ryo_language::Offset;
 use ryo_language::Position;
-use ryo_language::Symbol;
 
 /// The header of an `impl`: its name, and where it is written, from its `impl` keyword to its body.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Header {
     /// The header without its generics and where clause, single-spaced.
-    pub name: Symbol,
+    pub name: RustSpelling,
     /// Where it starts.
     pub from: Offset,
     /// Where it ends.

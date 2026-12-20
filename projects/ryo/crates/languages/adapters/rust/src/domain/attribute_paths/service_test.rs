@@ -1,14 +1,14 @@
 //! Unit tests for the `attribute_paths` domain service.
 use super::interface::AttributePathsServicePort;
 use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::file_view::types::RustTree;
+use crate::domain::rust_columns::interface::RustColumnsServicePort as _;
+use crate::domain::spelling::interface::SpellingServicePort as _;
+use crate::domain::spelling::types::Names;
 use crate::fixtures::contract::QuietKit;
 use crate::{cases, scripted_tree};
 use ryo_language::FileId;
-use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort as _;
-use ryo_language::author::concepts::element_reads::types::Tree;
-use ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort as _;
 use ryo_language::author::concepts::symbol_table::types::SymbolText;
-use ryo_language::author::concepts::symbol_table::types::Symbols;
 use ryo_language::author::types::ByteSlice;
 
 /// Scenarios exercising `AttributePathsService`.
@@ -36,18 +36,16 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 /// Extracts attribute meta path names from `tree`.
 fn collect_attr_names(
     service: &impl AttributePathsServicePort,
-    tree: &Tree<'_>,
-    symbols: &mut Symbols,
+    tree: &RustTree<'_>,
+    symbols: &mut Names,
 ) -> Vec<String> {
     let paths = service;
     let mut names = Vec::new();
-    for pos in ryo_language::author::concepts::element_reads::factory::new(QuietKit)
-        .positions(tree.elements)
-    {
+    for pos in crate::fixtures::contracts::columns(QuietKit).positions(tree.elements) {
         for path in paths.written_paths(tree, pos) {
             let sym = paths.path_name(tree, symbols, path);
             if let SymbolText::Text(name) =
-                crate::lib_test::wiring::table(QuietKit).text_of(symbols, tree.source, sym)
+                crate::domain::spelling::factory::new(QuietKit).text_of(symbols, tree.source, sym)
             {
                 names.push(<&str>::from(name).to_owned());
             }
@@ -97,8 +95,8 @@ fn subject(service: &impl AttributePathsServicePort, scenario: Input) -> Value {
             });
             let (elements, mut symbols, text) =
                 crate::outbound::syntax::fixtures::script::table_of(&piece);
-            let tree = Tree {
-                elements: &elements,
+            let tree = RustTree {
+                elements: elements.as_ref(),
                 source: ByteSlice::from(text.as_bytes()),
                 file: FileId::from(0_u32),
             };

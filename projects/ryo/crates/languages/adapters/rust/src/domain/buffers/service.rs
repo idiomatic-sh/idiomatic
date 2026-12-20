@@ -29,11 +29,8 @@ const SOFT_CAP_LINE_STARTS: usize = 8_192;
 /// Maximum scratch text byte capacity retained in `RustScratch` across files (`32 KiB`).
 const SOFT_CAP_SCRATCH_TEXT_BYTES: usize = 32 * 1024;
 
-/// Maximum token-bitset word capacity retained in `RustScratch` across files (`1_024` words = `65_536` elements).
-const SOFT_CAP_TOKEN_BITS: usize = 1_024;
-
-/// Maximum hydrate stack capacity retained in `RustScratch` across files.
-const SOFT_CAP_HYDRATE_OPEN: usize = 1_024;
+/// Maximum retained local type declarations.
+const SOFT_CAP_DECLARATIONS: usize = 1024;
 
 impl<I: Instruments> WalkScratchServicePort for BuffersService<I> {
     fn reset_after_file(&mut self) {
@@ -48,35 +45,27 @@ impl<I: Instruments> WalkScratchServicePort for BuffersService<I> {
         if state.model.line_starts.capacity() > SOFT_CAP_LINE_STARTS {
             state.model.line_starts.shrink_to(SOFT_CAP_LINE_STARTS);
         }
-        state.parser.scratch_text.0.clear();
-        if state.parser.scratch_text.0.capacity() > SOFT_CAP_SCRATCH_TEXT_BYTES {
-            state
-                .parser
-                .scratch_text
-                .0
-                .shrink_to(SOFT_CAP_SCRATCH_TEXT_BYTES);
+        state.symbols.text.0.clear();
+        if state.symbols.text.0.capacity() > SOFT_CAP_SCRATCH_TEXT_BYTES {
+            state.symbols.text.0.shrink_to(SOFT_CAP_SCRATCH_TEXT_BYTES);
         }
         state.parser.written = Count::default();
-        state.parser.token_bits.clear();
-        if state.parser.token_bits.capacity() > SOFT_CAP_TOKEN_BITS {
-            state.parser.token_bits.shrink_to(SOFT_CAP_TOKEN_BITS);
-        }
-        state.hydrate_open.clear();
-        if state.hydrate_open.capacity() > SOFT_CAP_HYDRATE_OPEN {
-            state.hydrate_open.shrink_to(SOFT_CAP_HYDRATE_OPEN);
+        state.symbols.declarations.clear();
+        if state.symbols.declarations.capacity() > SOFT_CAP_DECLARATIONS {
+            state.symbols.declarations.shrink_to(SOFT_CAP_DECLARATIONS);
         }
         self.instruments.leave(
             start,
             &[
                 MeasurementCount {
                     name: CountName::from(stringify!(remaining_text_bytes)),
-                    value: u64::try_from(state.parser.scratch_text.0.len())
+                    value: u64::try_from(state.symbols.text.0.len())
                         .unwrap_or(u64::MAX)
                         .into(),
                 },
                 MeasurementCount {
-                    name: CountName::from(stringify!(remaining_token_words)),
-                    value: u64::try_from(state.parser.token_bits.len())
+                    name: CountName::from(stringify!(remaining_declarations)),
+                    value: u64::try_from(state.symbols.declarations.len())
                         .unwrap_or(u64::MAX)
                         .into(),
                 },

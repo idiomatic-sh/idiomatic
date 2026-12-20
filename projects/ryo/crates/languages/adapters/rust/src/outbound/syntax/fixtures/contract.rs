@@ -1,14 +1,15 @@
 //! What every `syntax` adapter must pass: the elements it makes of a source, compared in full with elements written by hand.
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::file_view::types::RustTree;
 use crate::domain::nodes::types::Node;
+use crate::domain::rust_columns::interface::RustColumnsServicePort as _;
 use crate::domain::syntax::constants::OPAQUE_MACROS;
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::{Kind, OpaqueMacros, ParserScratch};
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax::interface::SyntaxOutboundPort as RustSyntaxOutboundPort;
-use ryo_language::Count;
 use ryo_language::Element;
 use ryo_language::EmbeddedSpans;
 use ryo_language::FileColumns;
@@ -17,9 +18,6 @@ use ryo_language::FileSummary;
 use ryo_language::Instruments;
 use ryo_language::NameText;
 use ryo_language::Position;
-use ryo_language::PropertyId;
-use ryo_language::PropertyText;
-use ryo_language::TokenDemand;
 use ryo_language::TreeReadServicePort as TreeRead;
 use ryo_language::TreesServicePort as FileTrees;
 use ryo_language::author::types::ByteSlice;
@@ -30,6 +28,8 @@ use ryo_language::connection::types::FieldRequest;
 use ryo_language::connection::types::WalkRequest;
 use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort as _;
 use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort as SyntaxOutboundPort;
+use ryo_language::{Count, ElementForm};
+use ryo_language::{TokenDemand, TokenState};
 
 /// One ordinary Rust source request for the parser.
 fn request(source: &[u8]) -> WalkRequest<'_> {
@@ -86,6 +86,34 @@ where
 pub(crate) fn positions(tree: &FileColumns) -> impl Iterator<Item = Position> {
     (0..u32::try_from(usize::from(FileSummary::from(tree).elements)).expect("small fixture"))
         .map(Position::from)
+}
+
+/// Inspect the published sibling order independently of column position.
+pub(crate) fn preorder(tree: &FileColumns) -> Vec<Position> {
+    let mut order = Vec::new();
+    for root in positions(tree)
+        .take(1)
+        .chain(EmbeddedSpans::from(tree).map(|span| span.root))
+    {
+        let mut stack = vec![root];
+        while let Some(at) = stack.pop() {
+            order.push(at);
+            stack.extend(Element::from((tree, at)).children.iter().rev().copied());
+        }
+    }
+    assert_eq!(order.len(), usize::from(FileSummary::from(tree).elements));
+    order
+}
+
+/// Translate physical IDs for the hand-authored mixed-preorder oracles.
+pub(crate) fn traversal_ids(tree: &FileColumns) -> Vec<u32> {
+    let order = preorder(tree);
+    let mut ids = vec![0; order.len()];
+    for (index, at) in order.into_iter().enumerate() {
+        ids[usize::try_from(u32::from(at)).expect("fixture position")] =
+            u32::try_from(index).expect("fixture ordinal");
+    }
+    ids
 }
 
 /// An element of the table: its kind, and the text it spans.
@@ -244,14 +272,21 @@ pub(crate) fn made_by(
     adapter: &impl SyntaxOutboundPort<QuietKit, Scratch = ParserScratch>,
     source: &str,
 ) -> Vec<Made> {
-    let (tree, scratch) = parsed(adapter, QuietKit, source.as_bytes());
-    observed(&tree, &scratch, source)
+    let (tree, _scratch) = parsed(adapter, QuietKit, source.as_bytes());
+    observed(&tree, source)
 }
 
 /// Decode each written element and check the bitset used by field classification.
-fn observed(worker: &impl TreeRead, scratch: &ParserScratch, source: &str) -> Vec<Made> {
+fn observed(worker: &impl TreeRead, source: &str) -> Vec<Made> {
     let tree = worker.as_ref();
-    positions(tree)
+    let columns = crate::fixtures::contracts::columns(QuietKit);
+    let input = RustTree {
+        elements: tree,
+        file: FileId::from(0),
+        source: ByteSlice::from(source.as_bytes()),
+    };
+    preorder(tree)
+        .into_iter()
         .map(|at| {
             let span = Element::from((tree, at)).span;
             let start = usize::try_from(u32::from(span.start)).expect("small sample");
@@ -265,17 +300,16 @@ fn observed(worker: &impl TreeRead, scratch: &ParserScratch, source: &str) -> Ve
                     ))
                 });
             let kind = syntax_types::kind_of(Element::from((tree, at)).kind);
-            let index = usize::try_from(u32::from(at)).expect("small sample");
-            let mask = scratch.token_bits.get(index / 64).expect("token bitset").0;
             assert_eq!(
-                mask & (1_u64 << (index % 64)) != 0,
+                worker.form_of(at) == ElementForm::Token,
                 matches!(kind, Kind::Token(_))
             );
-            let value = match worker.property_of(at, PropertyId::from(0_u16)) {
-                PropertyText::Recorded(decoded) => {
-                    Decoding::Decoded(Box::leak(<&str>::from(decoded).to_owned().into_boxed_str()))
-                }
-                PropertyText::Unrecorded => Decoding::Plain,
+            let value = if kind == Kind::Token(Token::String)
+                && let Some(value) = columns.decoded(input.elements, input.source, at)
+            {
+                Decoding::Decoded(Box::leak(value.0.into_owned().into_boxed_str()))
+            } else {
+                Decoding::Plain
             };
             Made {
                 origin,
@@ -312,7 +346,7 @@ where
         }
         let built = TreeRead::finished(writer);
         assert_eq!(usize::from(scratch.written), expected.len());
-        assert_eq!(observed(built, &scratch, text), expected);
+        assert_eq!(observed(built, text), expected);
     }
 }
 
@@ -341,9 +375,145 @@ where
     check_reuse(&make(OpaqueMacros(&CALLED)));
 }
 
+/// Check each embedded segment independently and read its exact original source slice.
+fn arguments_of<'a>(built: &impl TreeRead, source: &'a [u8], demand: TokenDemand) -> Vec<&'a [u8]> {
+    let file = built.as_ref();
+    let mut arguments = Vec::new();
+    for segment in EmbeddedSpans::from(file) {
+        let span = Element::from((file, segment.root)).span;
+        let start = usize::try_from(u32::from(span.start)).expect("small fixture");
+        let end = usize::try_from(u32::from(span.end)).expect("small fixture");
+        arguments.push(&source[start..end]);
+        assert_eq!(
+            syntax_types::kind_of(Element::from((file, segment.host)).kind),
+            Kind::Node(Node::MacroCall)
+        );
+        let mut tokens = 0_usize;
+        let mut cursor = span.start;
+        for raw in u32::from(segment.root)..u32::from(segment.end) {
+            if built.form_of(Position::from(raw)) == ElementForm::Token {
+                let token = Element::from((file, Position::from(raw)));
+                assert!(segment.root <= token.parent && token.parent < Position::from(raw));
+                assert_eq!(token.span.start, cursor);
+                cursor = token.span.end;
+                tokens += 1;
+            } else {
+                assert_eq!(tokens, 0);
+            }
+        }
+        assert_eq!(tokens > 0, demand == TokenDemand::WithTokens);
+        let expected_end = match demand {
+            TokenDemand::WithTokens => span.end,
+            TokenDemand::NodesOnly => span.start,
+        };
+        assert_eq!(cursor, expected_end);
+    }
+    arguments
+}
+
+/// Alternate demand on the same worker across recovery, nested expansions and an empty suffix.
+pub(crate) fn check_projection<S>(adapter: &S)
+where
+    S: SyntaxOutboundPort<QuietKit, Scratch = ParserScratch>,
+{
+    let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
+    let mut scratch = adapter.scratch();
+    let nested = "\u{feff}fn café(){m!(inner!(a), \"b\\nc\");}";
+    for source in [
+        nested.as_bytes(),
+        b"\xff\xfffn recovered() {}\xe2\x82",
+        b"",
+        b"fn next(){}",
+    ] {
+        let mut baseline = Vec::new();
+        for demand in [TokenDemand::WithTokens, TokenDemand::NodesOnly] {
+            let writer = tree.projected_writer(
+                Count::from(syntax_types::kinds().count()),
+                demand,
+                Count::from(source.len()),
+            );
+            let mut bound = S::Reader::from((adapter, writer, &mut scratch));
+            assert_eq!(bound.read(&request(source)), Ok(()));
+            drop(bound);
+            let built = writer.finished();
+            let file = built.as_ref();
+            let summary = FileSummary::from(file);
+            assert_eq!(scratch.written, summary.elements);
+            let prefix = positions(file)
+                .take_while(|&at| at < summary.own_end && built.form_of(at) == ElementForm::Node)
+                .count();
+            assert_eq!(usize::from(summary.nodes), prefix);
+            let ids = positions(file)
+                .take(usize::from(summary.nodes))
+                .map(|at| {
+                    let row = Element::from((file, at));
+                    (at, row.kind, row.span, row.parent)
+                })
+                .collect::<Vec<_>>();
+            if demand == TokenDemand::WithTokens {
+                baseline = ids;
+                assert_eq!(built.token_state(), TokenState::Materialized);
+                check_tokens(built, source, prefix);
+            } else {
+                assert_eq!(ids, baseline);
+                assert_eq!(built.token_state(), TokenState::Deferred);
+                assert!(positions(file).all(|at| built.form_of(at) == ElementForm::Node));
+            }
+            let arguments = arguments_of(built, source, demand);
+            if source == nested.as_bytes() {
+                assert_eq!(arguments, [b"inner!(a)".as_slice(), b"\"b\\nc\"", b"a"]);
+            } else {
+                assert_eq!(arguments, Vec::<&[u8]>::new());
+            }
+            if source.starts_with(&[0xff]) {
+                assert!(usize::from(summary.errors) > 0);
+                assert!(
+                    baseline
+                        .iter()
+                        .any(|(_, kind, span, _)| syntax_types::kind_of(*kind)
+                            == Kind::Node(Node::Fn)
+                            && u32::from(span.start) == 2)
+                );
+            } else {
+                assert_eq!(usize::from(summary.errors), 0);
+            }
+        }
+    }
+}
+
+/// Check the physical suffix and the logical mixed order independently.
+fn check_tokens(built: &impl TreeRead, source: &[u8], prefix: usize) {
+    let file = built.as_ref();
+    let summary = FileSummary::from(file);
+    let mut bytes = Vec::new();
+    for at in preorder(file) {
+        let row = Element::from((file, at));
+        for (ordinal, &child) in row.children.iter().enumerate() {
+            let child_row = Element::from((file, child));
+            assert_eq!(child_row.parent, at);
+            assert_eq!(
+                u32::from(child_row.ordinal),
+                u32::try_from(ordinal).expect("small fixture")
+            );
+        }
+    }
+    for at in positions(file)
+        .take_while(|&at| at < summary.own_end)
+        .skip(prefix)
+    {
+        assert_eq!(built.form_of(at), ElementForm::Token);
+        let row = Element::from((file, at));
+        let start = usize::try_from(u32::from(row.span.start)).expect("small fixture");
+        let end = usize::try_from(u32::from(row.span.end)).expect("small fixture");
+        assert_eq!(bytes.len(), start);
+        bytes.extend_from_slice(&source[start..end]);
+    }
+    assert_eq!(bytes, source);
+}
 #[cfg(test)]
 mod tests {
     //! The `syntax` port's contract holds an adapter to account: one that makes no elements fails it.
+    use crate::domain::syntax::types::LiteralDecoder;
     use crate::domain::syntax::types::ParserScratch;
     use crate::outbound::syntax::interface::SyntaxOutboundPort as RustSyntaxOutboundPort;
     use ryo_language::Instruments;
@@ -359,6 +529,10 @@ mod tests {
     struct Nothing;
 
     impl RustSyntaxOutboundPort for Nothing {
+        fn string_decoder(&self) -> LiteralDecoder {
+            crate::outbound::syntax::adapters::ra_ap_syntax::fixtures::decoder()
+        }
+
         fn classify_source_words(&self, texts: &[NameText<'_>], out: &mut [WordForm]) {
             for (_, slot) in texts.iter().zip(out) {
                 *slot = WordForm::NotIdentifier;
@@ -371,11 +545,11 @@ mod tests {
         fn scratch(&self) -> Self::Scratch {
             ParserScratch::default()
         }
-        type Reader<'a, Tree: TreeRead> = Nothing;
+        type Reader<'a, RustTree: TreeRead> = Nothing;
     }
 
-    impl<Tree: TreeRead> From<(&Nothing, &mut Tree, &mut ParserScratch)> for Nothing {
-        fn from(_: (&Nothing, &mut Tree, &mut ParserScratch)) -> Self {
+    impl<RustTree: TreeRead> From<(&Nothing, &mut RustTree, &mut ParserScratch)> for Nothing {
+        fn from(_: (&Nothing, &mut RustTree, &mut ParserScratch)) -> Self {
             Self
         }
     }

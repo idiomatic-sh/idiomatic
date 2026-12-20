@@ -1,7 +1,7 @@
 //! Nominal lookup outcomes for Rust syntax navigation.
 
+use crate::domain::spelling::types::RustSpelling;
 use ryo_language::Position;
-use ryo_language::Symbol;
 
 /// Result of locating a single syntax element position.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,13 +34,13 @@ impl From<FoundPosition> for Option<Position> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FoundSymbol {
     /// Located this interned token symbol.
-    Found(Symbol),
+    Found(RustSpelling),
     /// The node carries no token symbol.
     Absent,
 }
 
-impl From<Option<Symbol>> for FoundSymbol {
-    fn from(value: Option<Symbol>) -> Self {
+impl From<Option<RustSpelling>> for FoundSymbol {
+    fn from(value: Option<RustSpelling>) -> Self {
         match value {
             Some(symbol) => Self::Found(symbol),
             None => Self::Absent,
@@ -48,7 +48,7 @@ impl From<Option<Symbol>> for FoundSymbol {
     }
 }
 
-impl From<FoundSymbol> for Option<Symbol> {
+impl From<FoundSymbol> for Option<RustSpelling> {
     fn from(value: FoundSymbol) -> Self {
         match value {
             FoundSymbol::Found(symbol) => Some(symbol),

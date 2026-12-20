@@ -1,12 +1,13 @@
 //! Contract for splitting a walked Rust file view, iterating its positions, and converting cells.
 use super::types::{FileParts, RustFile, VisitScope};
+use crate::domain::spelling::types::Names as NameBuffer;
+use crate::domain::spelling::types::RustSpelling;
 use ryo_language::Dictionary;
+use ryo_language::FileColumns;
 use ryo_language::NameText;
 use ryo_language::Position;
 use ryo_language::Symbol;
-use ryo_language::author::concepts::element_reads::types::Elements;
 use ryo_language::author::concepts::symbol_table::types::SymbolText;
-use ryo_language::author::concepts::symbol_table::types::Symbols;
 use ryo_language::author::types::ByteSlice;
 
 /// A relation measurement scope holding mutable access to the split file view.
@@ -17,36 +18,34 @@ pub(crate) trait RelationScopeServicePort<'a>: AsMut<FileParts<'a>> {
 
 /// Operations over a walked Rust file view.
 pub(crate) trait FileViewServicePort {
-    /// Release the per-file entries through the selected symbol table.
-    fn clear_symbols(&self, symbols: &mut Symbols);
+    /// Clear the derived name buffer and declaration index for the next file.
+    fn clear_symbols(&self, symbols: &mut NameBuffer);
 
     /// Splits `file` into independent borrows of its tree, symbols and model.
     fn split<'a>(&self, file: &'a mut RustFile<'_>) -> FileParts<'a>;
 
-    /// Iterates element positions in preorder according to `scope`.
-    fn visited(&self, elements: &Elements, scope: VisitScope) -> impl Iterator<Item = Position>;
+    /// Visit the node prefix and token suffix of each segment selected by `scope`.
+    fn visited(&self, elements: &FileColumns, scope: VisitScope) -> impl Iterator<Item = Position>;
 
-    /// Record derived text using the same symbol table that resolves the resulting cell.
-    fn intern_derived(
-        &self,
-        symbols: &mut Symbols,
-        source: ByteSlice<'_>,
-        text: NameText<'_>,
-    ) -> Symbol;
+    /// Borrow a derived spelling for a dictionary cell.
+    fn derived(&self, names: &mut NameBuffer, text: NameText<'_>) -> RustSpelling;
 
-    /// Read source or derived spelling from this worker's symbol table.
+    /// Encode a standalone spelling directly in the caller's dictionary.
+    fn word(&self, words: &mut Dictionary, text: NameText<'_>) -> Symbol;
+
+    /// Borrow text from the original source or the derived name buffer.
     fn text_of<'a>(
         &self,
-        symbols: &'a Symbols,
+        symbols: &'a NameBuffer,
         source: ByteSlice<'a>,
-        value: Symbol,
+        value: RustSpelling,
     ) -> SymbolText<'a>;
 
     /// Intern the source text of a symbol in the per-file dictionary.
     fn cell(
         &self,
-        value: Symbol,
-        symbols: &Symbols,
+        value: RustSpelling,
+        symbols: &NameBuffer,
         source: ByteSlice<'_>,
         words: &mut Dictionary,
     ) -> Symbol;

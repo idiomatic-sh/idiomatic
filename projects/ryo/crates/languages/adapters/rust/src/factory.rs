@@ -13,17 +13,16 @@ use crate::domain::link_state;
 use crate::domain::links::interface::LinksServicePort;
 use crate::domain::links::types::Linked;
 use crate::domain::model::interface::ModelServicePort;
-use crate::domain::model::types::ReadIndexes;
 use crate::domain::navigation::interface::NavigationServicePort;
 use crate::domain::package_index::interface::PackageIndexServicePort;
 use crate::domain::packages::interface::PackagesServicePort;
 use crate::domain::references::interface::ReferencesServicePort;
 use crate::domain::refinements::interface::RefinementsServicePort;
 use crate::domain::relations::collections::relations;
-use crate::domain::rust_shapes::interface::RustShapesServicePort;
+use crate::domain::rust_columns::interface::RustColumnsServicePort;
 use crate::domain::rust_targets::interface::RustTargetsServicePort;
 use crate::domain::scopes::interface::ScopesServicePort;
-use crate::domain::structural_keys::interface::StructuralKeysServicePort as _;
+use crate::domain::spelling::interface::SpellingServicePort;
 use crate::domain::workspaces::interface::WorkspacesServicePort;
 use crate::domain::{
     conditions, links, module_tree, package_index, paths, rust_targets, workspaces,
@@ -44,26 +43,18 @@ use ryo_language::CellsServicePort as CellsPort;
 use ryo_language::DescriptionServicePort;
 use ryo_language::Instruments;
 use ryo_language::InternServicePort as Dictionaries;
-use ryo_language::NameText;
-use ryo_language::Symbol;
 use ryo_language::TreeLookupServicePort as TreeLookup;
 use ryo_language::author::concepts::builders::interface::BuildersServicePort as BuildersPort;
 use ryo_language::author::concepts::decoded::interface::DecodedServicePort as DecodedPort;
 use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort as ElementReads;
-use ryo_language::author::concepts::element_reads::types::Tree;
 use ryo_language::author::concepts::expansion_marks::interface::ExpansionMarksServicePort as ExpansionMarks;
 use ryo_language::author::concepts::files::interface::FilesServicePort;
 use ryo_language::author::concepts::keys::interface::KeysServicePort;
 use ryo_language::author::concepts::names::interface::NamesServicePort as NamesPort;
 use ryo_language::author::concepts::project_context::interface::ProjectContextServicePort;
-use ryo_language::author::concepts::shape_classes::interface::ShapeClassesServicePort as _;
 use ryo_language::author::concepts::shapes::interface::ShapesServicePort as ShapesPort;
-use ryo_language::author::concepts::shapes::interface::ShapesServicePort;
-use ryo_language::author::concepts::shapes::types::ShapeExtent;
 use ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort as SymbolTable;
-use ryo_language::author::concepts::symbol_table::types::Symbols;
 use ryo_language::author::errors::FixedNamesError;
-use ryo_language::author::types::ByteSlice;
 use ryo_language::author::types::ProjectDependencies;
 use ryo_language::author::types::RootPath;
 use ryo_language::connection::types::LanguageConnection;
@@ -79,13 +70,6 @@ use ryo_language::walk::concepts::registrar::interface::RegistrarServicePort;
 
 use ryo_language::walk::concepts::walk_factory::interface::WalkFactoryServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
-
-/// Lend shape construction only the worker's derived spelling operation.
-fn shape_words(
-    view: impl FileViewServicePort,
-) -> impl Fn(&mut Symbols, ByteSlice<'_>, NameText<'_>) -> Symbol {
-    move |symbols, source, text| view.intern_derived(symbols, source, text)
-}
 
 /// Bind the common name, call, and declaration readers before registering relations.
 fn name_readers<I, E, C, S, R, N, A>(
@@ -103,11 +87,11 @@ fn name_readers<I, E, C, S, R, N, A>(
 >
 where
     I: Instruments,
-    E: ElementReads + Clone + Send + Sync + 'static,
+    E: RustColumnsServicePort + Clone + Send + Sync + 'static,
     C: CellsPort + Clone + Send + Sync + 'static,
     S: ScopesServicePort + Clone + Send + Sync + 'static,
     R: RefinementsServicePort<Instruments = I> + Clone + Send + Sync + 'static,
-    N: NamesPort + Clone + Send + Sync + 'static,
+    N: SpellingServicePort + Clone + Send + Sync + 'static,
     A: NavigationServicePort + Clone + Send + Sync + 'static,
 {
     let recorder = || kit.clone();
@@ -134,7 +118,6 @@ where
         elements.clone(),
         navigation.clone(),
         names,
-        ryo_language::author::concepts::notes::factory::new(recorder()),
     );
     let declarations = crate::domain::declarations::factory::new(
         kit,
@@ -158,49 +141,6 @@ where
     }
 }
 
-/// Bind structural keys and create a selected shape session for each file.
-fn shape_reader<I, E, D, H, K>(
-    kit: I,
-    view: impl FileViewServicePort + Send + Sync + 'static,
-    elements: E,
-    decoded: D,
-    index: H,
-    keys: K,
-) -> impl RustShapesServicePort + Send + Sync + 'static
-where
-    I: Instruments,
-    E: ElementReads + Clone + Send + Sync + 'static,
-    D: DecodedPort + Clone + Send + Sync + 'static,
-    K: KeysServicePort + Clone + Send + Sync + 'static,
-    H: ShapesServicePort + Clone + Send + Sync + 'static,
-{
-    let recorder = || kit.clone();
-    let intern = shape_words(view);
-
-    let rules = crate::domain::structural_keys::factory::new(
-        recorder(),
-        elements.clone(),
-        decoded,
-        intern,
-        index.clone(),
-    );
-    let reads = elements;
-    let probe = recorder();
-    rust_shapes::factory::new(
-        kit,
-        index,
-        move |tree: &Tree<'_>, indexes: &ReadIndexes, symbols: &mut Symbols| {
-            let mut session = ryo_language::author::concepts::shape_classes::factory::new(
-                probe.clone(),
-                keys.clone(),
-                reads.clone(),
-                |at, key| rules.build(tree, symbols, at, key),
-            );
-            session.prepare_shapes(&indexes.shapes, tree.elements, ShapeExtent::OwnTree)
-        },
-    )
-}
-
 /// Build all readers once, before a worker visits any files.
 pub(crate) fn build_readers<I, E, C, S, D, R, N, H, M, A, K>(
     kit: I,
@@ -212,7 +152,7 @@ pub(crate) fn build_readers<I, E, C, S, D, R, N, H, M, A, K>(
         decoded,
         refinements,
         names,
-        shapes: index,
+        shape_words,
         navigation,
         keys,
         model,
@@ -220,15 +160,15 @@ pub(crate) fn build_readers<I, E, C, S, D, R, N, H, M, A, K>(
 ) -> impl RelationReadersServicePort<I>
 where
     I: Instruments,
-    E: ElementReads + Clone + Send + Sync + 'static,
+    E: RustColumnsServicePort + Clone + Send + Sync + 'static,
     C: CellsPort + Clone + Send + Sync + 'static,
     S: ScopesServicePort + Clone + Send + Sync + 'static,
     D: DecodedPort + Clone + Send + Sync + 'static,
     R: RefinementsServicePort<Instruments = I> + Clone + Send + Sync + 'static,
-    N: NamesPort + Clone + Send + Sync + 'static,
+    N: SpellingServicePort + Clone + Send + Sync + 'static,
     A: NavigationServicePort + Clone + Send + Sync + 'static,
     K: KeysServicePort + Clone + Send + Sync + 'static,
-    H: ShapesServicePort + Clone + Send + Sync + 'static,
+    H: SymbolTable + Clone + Send + Sync + 'static,
     M: ModelServicePort + Send + Sync + 'static,
 {
     let recorder = || kit.clone();
@@ -252,10 +192,11 @@ where
         refinements,
         spelling(),
     );
-    let numbers =
-        numeric_literals::factory::new(recorder(), file(), read(), encode(), decoded.clone());
+    let numbers = numeric_literals::factory::new(recorder(), file(), read(), encode(), decoded);
     let syntax = syntax_rows::factory::new(recorder(), file(), read(), encode());
-    let shapes = shape_reader(recorder(), file(), read(), decoded.clone(), index, keys);
+    let rules =
+        crate::domain::structural_keys::factory::new(recorder(), read(), shape_words, keys.clone());
+    let shapes = rust_shapes::factory::new(recorder(), keys, rules);
     let paths = attribute_paths::factory::new(
         recorder(),
         file(),
@@ -318,7 +259,6 @@ where
                 read(),
                 encode(),
                 scopes,
-                decoded,
                 navigation.clone(),
             ),
         ),
@@ -461,6 +401,8 @@ where
             crate::domain::fact_extraction::factory::new,
             build_readers,
             crate::domain::buffers::factory::new,
+            crate::domain::rust_columns::factory::new,
+            crate::domain::spelling::factory::new,
         ),
     );
     move || crate::inbound::use_cases::walk::factory::new(instruments.clone(), selected.parts())

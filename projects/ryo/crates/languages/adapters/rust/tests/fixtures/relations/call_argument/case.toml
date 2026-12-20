@@ -60,7 +60,7 @@ counts = {}
 
 [[points]]
 operation = "fill.call_argument"
-point = "ryo_language::author::concepts::element_reads::service::ElementReadsService.first_token_text"
+point = "ryo_rust::domain::rust_columns::service::RustColumnsService.first_token"
 # Two callee paths (forward and make), four simple argument names and the receiver.
 calls = 7
 counts = {}

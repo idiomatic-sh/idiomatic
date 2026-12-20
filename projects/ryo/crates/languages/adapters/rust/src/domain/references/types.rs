@@ -1,6 +1,6 @@
 //! The types of the `references` concept: plain data, public fields and derives, with no constructor and no inherent impl.
+use crate::domain::spelling::types::RustSpelling;
 use ryo_language::Position;
-use ryo_language::Symbol;
 
 /// What a call calls.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -8,7 +8,7 @@ pub(crate) struct Called {
     /// The element that writes the callee: the path of a call, the name of a method call.
     pub callee: Position,
     /// The name it is called by.
-    pub target: Symbol,
+    pub target: RustSpelling,
 }
 
 /// Whether a path is a use of a name.
@@ -24,13 +24,13 @@ pub(crate) enum Usage {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PathName {
     /// The path wrote at least one segment.
-    Named(Symbol),
+    Named(RustSpelling),
     /// The path wrote no segments.
     Absent,
 }
 
-impl From<Option<Symbol>> for PathName {
-    fn from(value: Option<Symbol>) -> Self {
+impl From<Option<RustSpelling>> for PathName {
+    fn from(value: Option<RustSpelling>) -> Self {
         match value {
             Some(symbol) => Self::Named(symbol),
             None => Self::Absent,
@@ -38,7 +38,7 @@ impl From<Option<Symbol>> for PathName {
     }
 }
 
-impl From<PathName> for Option<Symbol> {
+impl From<PathName> for Option<RustSpelling> {
     fn from(value: PathName) -> Self {
         match value {
             PathName::Named(symbol) => Some(symbol),
@@ -78,13 +78,13 @@ impl From<CallTarget> for Option<Called> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum AttributeTarget {
     /// Resolved this attribute name.
-    Target(Symbol),
+    Target(RustSpelling),
     /// No attribute target could be read.
     Absent,
 }
 
-impl From<Option<Symbol>> for AttributeTarget {
-    fn from(value: Option<Symbol>) -> Self {
+impl From<Option<RustSpelling>> for AttributeTarget {
+    fn from(value: Option<RustSpelling>) -> Self {
         match value {
             Some(symbol) => Self::Target(symbol),
             None => Self::Absent,
@@ -92,7 +92,7 @@ impl From<Option<Symbol>> for AttributeTarget {
     }
 }
 
-impl From<AttributeTarget> for Option<Symbol> {
+impl From<AttributeTarget> for Option<RustSpelling> {
     fn from(value: AttributeTarget) -> Self {
         match value {
             AttributeTarget::Target(symbol) => Some(symbol),

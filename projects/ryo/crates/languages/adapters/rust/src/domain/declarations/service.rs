@@ -40,16 +40,16 @@ use ryo_language::PointName;
 use ryo_language::Position;
 use ryo_language::ReportText;
 
-use ryo_language::Symbol;
-use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort as ElementReads;
-use ryo_language::author::concepts::element_reads::types::Tree;
+use crate::domain::file_view::types::RustTree;
+use crate::domain::rust_columns::interface::RustColumnsServicePort as Columns;
+use crate::domain::spelling::types::RustSpelling;
 
 use super::interface::DeclarationsServicePort;
 use crate::domain::bindings::interface::BindingsServicePort;
 use crate::domain::implementations::interface::ImplementationsServicePort;
 use crate::domain::implementations::types::ImplHeader;
 use crate::domain::navigation::interface::NavigationServicePort;
-use ryo_language::author::concepts::symbol_table::types::Symbols;
+use crate::domain::spelling::types::Names as NameBuffer;
 /// Rust declarations and their worker-bound policies.
 #[derive(Clone)]
 pub(super) struct DeclarationsService<I, V, E, C, X, B, P, A, S, R> {
@@ -77,7 +77,7 @@ pub(super) struct DeclarationsService<I, V, E, C, X, B, P, A, S, R> {
 impl<
     I: Instruments,
     V: FileViewServicePort,
-    E: ElementReads,
+    E: Columns,
     C: Cells,
     X: ImplementationsServicePort,
     B: BindingsServicePort,
@@ -116,7 +116,7 @@ impl<
         }
     }
     /// Distinguish methods with a receiver from associated and free functions.
-    fn function_kind(&self, tree: &Tree<'_>, at: Position) -> Declared {
+    fn function_kind(&self, tree: &RustTree<'_>, at: Position) -> Declared {
         if self.navigation.kind(tree, self.navigation.parent(tree, at))
             == Kind::Node(Node::AssocItemList)
         {
@@ -139,7 +139,12 @@ impl<
         }
     }
     /// Capture the name and span of a written declaration.
-    fn written(&self, tree: &Tree<'_>, declared: Declared, named: Position) -> Option<Declaration> {
+    fn written(
+        &self,
+        tree: &RustTree<'_>,
+        declared: Declared,
+        named: Position,
+    ) -> Option<Declaration> {
         Some(Declaration {
             declared,
             name: Option::from(self.navigation.name_text(tree, named))?,
@@ -149,7 +154,7 @@ impl<
         })
     }
     /// Intern the decimal spelling of a tuple field ordinal.
-    fn number(&self, tree: &Tree<'_>, symbols: &mut Symbols, ordinal: ChildOrdinal) -> Symbol {
+    fn number(&self, symbols: &mut NameBuffer, ordinal: ChildOrdinal) -> RustSpelling {
         let mut value = u32::from(ordinal);
         let mut digits = [0_u8; 20];
         let mut used = 0;
@@ -165,16 +170,15 @@ impl<
         // All slots written above are ASCII digits. Never intern an empty field name
         // if an invalid range or encoding is produced.
         let Some(written) = digits.get(digits.len() - used..) else {
-            return Symbol::NO_SYMBOL;
+            return RustSpelling::Missing;
         };
         let Ok(text) = std::str::from_utf8(written) else {
-            return Symbol::NO_SYMBOL;
+            return RustSpelling::Missing;
         };
-        self.view
-            .intern_derived(symbols, tree.source, NameText::from(text))
+        self.view.derived(symbols, NameText::from(text))
     }
     /// Find a type path through enclosing parentheses.
-    fn path_of(&self, tree: &Tree<'_>, ty: Position) -> Option<Position> {
+    fn path_of(&self, tree: &RustTree<'_>, ty: Position) -> Option<Position> {
         if self.navigation.kind(tree, ty) == Kind::Node(Node::PathType) {
             Option::from(self.navigation.child(tree, ty, Kind::Node(Node::Path)))
         } else {
@@ -185,7 +189,7 @@ impl<
 impl<
     I: Instruments,
     V: FileViewServicePort,
-    E: ElementReads,
+    E: Columns,
     C: Cells,
     X: ImplementationsServicePort,
     B: BindingsServicePort,
@@ -225,7 +229,7 @@ impl<
                 .map(|(_, declared)| *declared),
         )
     }
-    fn imported(&self, tree: &Tree<'_>, node: Position) -> FoundDeclaration {
+    fn imported(&self, tree: &RustTree<'_>, node: Position) -> FoundDeclaration {
         if matches!(
             self.navigation
                 .child(tree, node, Kind::Node(Node::UseTreeList)),
@@ -260,7 +264,7 @@ impl<
         else {
             return FoundDeclaration::Absent;
         };
-        if ElementReads::children(&self.elements, tree.elements, name).any(|token| {
+        if Columns::children(&self.elements, tree.elements, name).any(|token| {
             (self.navigation.is_token(tree, token) == Leaf::Token)
                 && self.navigation.kind(tree, token) == Kind::Token(Token::SelfKw)
         }) {
@@ -294,8 +298,8 @@ impl<
     }
     fn declaration(
         &self,
-        tree: &Tree<'_>,
-        symbols: &mut Symbols,
+        tree: &RustTree<'_>,
+        symbols: &mut NameBuffer,
         at: Position,
     ) -> FoundDeclaration {
         let element = self.navigation.kind(tree, at);
@@ -328,7 +332,7 @@ impl<
             );
         }
         if element == Kind::Node(Node::TupleField) {
-            let Some(index) = ElementReads::children(
+            let Some(index) = Columns::children(
                 &self.elements,
                 tree.elements,
                 self.navigation.parent(tree, at),
@@ -340,7 +344,6 @@ impl<
             return FoundDeclaration::Declared(Declaration {
                 declared: Declared::TupleField,
                 name: self.number(
-                    tree,
                     symbols,
                     ChildOrdinal::from(u32::try_from(index).unwrap_or(u32::MAX)),
                 ),
@@ -407,7 +410,7 @@ impl<
     }
     fn supertrait_bounds<'a>(
         &'a self,
-        tree: &'a Tree<'a>,
+        tree: &'a RustTree<'a>,
         at: Position,
     ) -> impl Iterator<Item = Position> + 'a {
         Option::from(
@@ -416,15 +419,15 @@ impl<
         )
         .into_iter()
         .flat_map(move |bounds| {
-            ElementReads::children(&self.elements, tree.elements, bounds).filter(move |each| {
+            Columns::children(&self.elements, tree.elements, bounds).filter(move |each| {
                 self.navigation.kind(tree, *each) == Kind::Node(Node::TypeBound)
             })
         })
     }
     fn implementation(
         &self,
-        tree: &Tree<'_>,
-        symbols: &mut Symbols,
+        tree: &RustTree<'_>,
+        symbols: &mut NameBuffer,
         at: Position,
     ) -> ImplementationMatch {
         let FoundPosition::Found(written_for) =
@@ -432,13 +435,13 @@ impl<
         else {
             return ImplementationMatch::Absent;
         };
-        let Some(before) = ElementReads::children(&self.elements, tree.elements, at)
+        let Some(before) = Columns::children(&self.elements, tree.elements, at)
             .take_while(|each| *each != written_for)
             .find(|each| self.navigation.is_type(tree, *each) == Typeness::Type)
         else {
             return ImplementationMatch::Absent;
         };
-        let Some(after) = ElementReads::children(&self.elements, tree.elements, at)
+        let Some(after) = Columns::children(&self.elements, tree.elements, at)
             .skip_while(|each| *each != written_for)
             .find(|each| self.navigation.is_type(tree, *each) == Typeness::Type)
         else {
@@ -457,7 +460,7 @@ impl<
                 let first = parts.next()?;
                 parts.next().is_none().then_some(first)
             })
-            .unwrap_or(Symbol::NO_SYMBOL);
+            .unwrap_or(RustSpelling::Missing);
         ImplementationMatch::TraitImpl(Implementation {
             contract: before,
             target,
@@ -511,11 +514,9 @@ impl<
                 }
                 match self.declaration(tree, symbols, at) {
                     FoundDeclaration::Declared(declared) => {
-                        let refinement = self.navigation.interned(
-                            tree,
-                            symbols,
-                            self.refinements.refinement_name(declared.declared),
-                        );
+                        let refinement = self
+                            .navigation
+                            .derived(symbols, self.refinements.refinement_name(declared.declared));
                         let owner = self.scopes.owner(tree, at);
                         Some(Ok(DefinesRow {
                             id: self.cells.node_id(tree.file, self.identity(&declared, at)),

@@ -123,7 +123,7 @@ counts = {}
 
 [[points]]
 operation = "fill.static_import"
-point = "ryo_language::author::concepts::element_reads::service::ElementReadsService.first_token_text"
+point = "ryo_rust::domain::rust_columns::service::RustColumnsService.first_token"
 # Joining and prefix checks read self five times along its path, Write six, the glob four, and crate::service four.
 calls = 19
 counts = {}

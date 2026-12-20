@@ -2,8 +2,10 @@
 use super::constants::{FLOAT_NUMBER, WRITTEN_DIGITS_CAPACITY};
 use super::interface::NumericLiteralsServicePort;
 use crate::domain::file_view::interface::FileViewServicePort;
+use crate::domain::file_view::types::RustTree;
 use crate::domain::file_view::types::{FileParts, VisitScope};
 use crate::domain::nodes::types::Node;
+use crate::domain::rust_columns::interface::RustColumnsServicePort as Columns;
 use crate::domain::syntax::constants::{NUMBER_UNREAD, NUMERIC_KIND, NUMERIC_VALUE};
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
@@ -16,12 +18,10 @@ use ryo_language::Instruments;
 use ryo_language::NameText;
 use ryo_language::NumericLiteralRow;
 use ryo_language::PointName;
+use ryo_language::PropertyText;
 use ryo_language::ReportText;
 use ryo_language::author::concepts::decoded::interface::DecodedServicePort as Decoded;
-use ryo_language::author::concepts::decoded::types::DecodedText;
 use ryo_language::author::concepts::decoded::types::FloatBits;
-use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort as ElementReads;
-use ryo_language::author::concepts::element_reads::types::Tree;
 
 /// Reads Rust numbers with the worker's syntax and symbol services.
 #[derive(Debug)]
@@ -51,7 +51,7 @@ impl<I: Instruments, V, E, C, D> NumericLiteralsService<I, V, E, C, D> {
     }
 }
 
-impl<I: Instruments, V: FileViewServicePort, E: ElementReads, C: Cells, D: Decoded>
+impl<I: Instruments, V: FileViewServicePort, E: Columns, C: Cells, D: Decoded>
     NumericLiteralsServicePort for NumericLiteralsService<I, V, E, C, D>
 {
     fn numeric_literal_rows(
@@ -65,7 +65,7 @@ impl<I: Instruments, V: FileViewServicePort, E: ElementReads, C: Cells, D: Decod
             stringify!(::),
             stringify!(NumberWriter.numeric_literal_rows)
         )));
-        let FileParts { tree, symbols, .. } = file;
+        let FileParts { tree, .. } = file;
         let literal = syntax_types::kind_bits(Kind::Node(Node::Literal));
         let tokens = [Token::IntNumber, Token::FloatNumber]
             .map(|token| syntax_types::kind_bits(Kind::Token(token)));
@@ -81,9 +81,9 @@ impl<I: Instruments, V: FileViewServicePort, E: ElementReads, C: Cells, D: Decod
                 {
                     return None;
                 }
-                let (DecodedText::Text(kind), DecodedText::Text(value)) = (
-                    self.decoded.property_at(tree.elements, at, NUMERIC_KIND),
-                    self.decoded.property_at(tree.elements, at, NUMERIC_VALUE),
+                let (PropertyText::Recorded(kind), PropertyText::Recorded(value)) = (
+                    self.elements.property(tree.elements, at, NUMERIC_KIND),
+                    self.elements.property(tree.elements, at, NUMERIC_VALUE),
                 ) else {
                     return Some(Err(ReportText::from(NUMBER_UNREAD)));
                 };
@@ -91,12 +91,10 @@ impl<I: Instruments, V: FileViewServicePort, E: ElementReads, C: Cells, D: Decod
                     start: self.elements.start_at(tree.elements, at),
                     end: self.elements.end_at(tree.elements, at),
                 };
-                let kind_sym = self.view.intern_derived(symbols, tree.source, kind);
-                let value_sym = self.view.intern_derived(symbols, tree.source, value);
                 Some(Ok(NumericLiteralRow {
                     id: self.cells.node_id(tree.file, at),
-                    kind: self.view.cell(kind_sym, symbols, tree.source, words),
-                    value: self.view.cell(value_sym, symbols, tree.source, words),
+                    kind: self.view.word(words, kind),
+                    value: self.view.word(words, value),
                     exact_digits: self.exactness(&tree, span, kind, value),
                     file: tree.file,
                     span,
@@ -109,7 +107,7 @@ impl<I, V, E, C, D: Decoded> NumericLiteralsService<I, V, E, C, D> {
     /// Checks whether a float's stored binary64 value preserves every written significant digit.
     fn exactness(
         &self,
-        tree: &Tree<'_>,
+        tree: &RustTree<'_>,
         span: ByteSpan,
         kind: NameText<'_>,
         value: NameText<'_>,

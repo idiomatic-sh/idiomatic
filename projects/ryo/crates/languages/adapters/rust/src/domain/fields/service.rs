@@ -5,7 +5,7 @@ use crate::domain::labels::interface::LabelsServicePort;
 use crate::domain::labels::types::{Category, Closing, Field, Following, Precedence};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types as syntax_types;
-use crate::domain::syntax::types::{Kind, Leaf, TokenBitWord};
+use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use ryo_language::Element;
 use ryo_language::FieldCode;
@@ -127,9 +127,7 @@ fn after(view: &WrittenFieldTree<'_>, marker: Kind) -> Following {
         if each == view.at {
             return Following::Before;
         }
-        if is_token_bit(view.token_bits, each) == Leaf::Token
-            && syntax_types::kind_of(Element::from((view.tree, each)).kind) == marker
-        {
+        if syntax_types::kind_of(Element::from((view.tree, each)).kind) == marker {
             return Following::After;
         }
     }
@@ -141,7 +139,12 @@ fn closing(view: &WrittenFieldTree<'_>) -> Closing {
     let followed = siblings(view)
         .skip_while(|each| *each != view.at)
         .skip(1)
-        .any(|each| is_token_bit(view.token_bits, each) == Leaf::Node);
+        .any(|each| {
+            matches!(
+                syntax_types::kind_of(Element::from((view.tree, each)).kind),
+                Kind::Node(_)
+            )
+        });
     if followed {
         Closing::NotLast
     } else {
@@ -153,11 +156,7 @@ fn closing(view: &WrittenFieldTree<'_>) -> Closing {
 fn nodes_before(view: &WrittenFieldTree<'_>) -> Precedence {
     let before = siblings(view)
         .take_while(|each| *each != view.at)
-        .filter(|each| {
-            is_token_bit(view.token_bits, *each) == Leaf::Node
-                && syntax_types::kind_of(Element::from((view.tree, *each)).kind)
-                    != Kind::Node(Node::Attr)
-        })
+        .filter(|each|matches!(syntax_types::kind_of(Element::from((view.tree,*each)).kind),Kind::Node(node) if node!=Node::Attr))
         .count();
     if before == 0 {
         Precedence::Alone
@@ -507,15 +506,6 @@ fn binding_role(parent_node: Node, element: Kind, what: Category) -> Field {
     Field::None
 }
 
-/// Tests whether the element at `at` was recorded as a token leaf in `token_bits`.
-fn is_token_bit(token_bits: &[TokenBitWord], at: Position) -> Leaf {
-    let idx = usize::try_from(u32::from(at)).unwrap_or(usize::MAX);
-    let set = token_bits
-        .get(idx / 64_usize)
-        .is_some_and(|word| (word.0 & (1_u64 << (idx % 64_usize))) != 0_u64);
-    if set { Leaf::Token } else { Leaf::Node }
-}
-
 impl<I, L> FieldsServicePort for FieldsService<I, L>
 where
     I: Instruments,
@@ -527,18 +517,11 @@ where
         field_code_of(field)
     }
 
-    fn leaf_at(&self, token_bits: &[TokenBitWord], at: Position) -> Leaf {
-        is_token_bit(token_bits, at)
-    }
-
     fn vocabulary(&self) -> FieldNames {
         self.labels.names()
     }
 
-    fn classify<'a>(
-        &'a self,
-        token_bits: &'a [TokenBitWord],
-    ) -> impl Fn(&FileColumns, Position) -> FieldCode + 'a {
+    fn classify(&self) -> impl Fn(&FileColumns, Position) -> FieldCode + '_ {
         let pass = self.instruments.span(PointName::from(concat!(
             module_path!(),
             stringify!(::),
@@ -555,15 +538,11 @@ where
                 syntax_types::kind_of(Element::from((table, parent)).kind),
                 syntax_types::kind_of(Element::from((table, at)).kind),
             );
-            if is_token_bit(token_bits, at) == Leaf::Token {
+            if matches!(element, Kind::Token(_)) {
                 return self.field_bits(self.labels.token_role(parent_kind, element));
             }
             let role = positional_role(
-                &WrittenFieldTree {
-                    tree: table,
-                    token_bits,
-                    at,
-                },
+                &WrittenFieldTree { tree: table, at },
                 parent_kind,
                 element,
                 self.labels.category(element),

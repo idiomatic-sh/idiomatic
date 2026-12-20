@@ -4,17 +4,17 @@ use super::types::{FileParts, RustFile, VisitScope};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::model::types::ReadIndexes;
+use crate::domain::spelling::types::{Names, RustNameStart, RustSpelling};
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax::fixtures::{script, trees};
+use ryo_language::Element;
 use ryo_language::FileId;
 use ryo_language::FrozenDictionary;
 use ryo_language::InternServicePort as Dictionaries;
 use ryo_language::NameText;
 use ryo_language::Position;
 use ryo_language::Symbol;
-use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort as ElementReads;
 use ryo_language::author::concepts::symbol_table::types::SymbolText;
-use ryo_language::author::concepts::symbol_table::types::Symbols;
 use ryo_language::author::types::ByteSlice;
 
 /// Scenarios exercising `FileViewService`.
@@ -54,16 +54,16 @@ fn subject(scenario: Scenario) -> &'static str {
     let view = crate::fixtures::contracts::file_view(
         QuietKit,
         ryo_provider_fixtures::dictionaries(QuietKit),
-        ryo_language::author::concepts::element_reads::factory::new(QuietKit),
+        crate::fixtures::contracts::columns(QuietKit),
     );
     match scenario {
         Scenario::SplitAndVisit => {
             let piece = trees::tree_of("fn f() {}")
                 .unwrap_or_else(|| panic!("scripted tree missing for fn f()"));
-            let (mut elements, mut symbols, text) = script::table_of(&piece);
+            let (elements, mut symbols, text) = script::table_of(&piece);
             let mut model = ReadIndexes::default();
             let mut file = RustFile {
-                elements: &mut elements,
+                elements: elements.as_ref(),
                 source: ByteSlice::from(text.as_bytes()),
                 file: FileId::from(0_u32),
                 symbols: &mut symbols,
@@ -74,13 +74,16 @@ fn subject(scenario: Scenario) -> &'static str {
             if count > 0 { "nonempty" } else { "empty" }
         }
         Scenario::UnreadableSymbolBecomesNull => {
-            let symbols = Symbols::default();
+            let symbols = Names::default();
             let mut words = Dictionaries::layer(
                 &ryo_provider_fixtures::dictionaries(QuietKit),
                 &FrozenDictionary::default(),
             );
             let out_of_range = view.cell(
-                Symbol::from(42_u32),
+                RustSpelling::Derived {
+                    start: RustNameStart(42),
+                    end: RustNameStart(44),
+                },
                 &symbols,
                 ByteSlice::from(&b"fn f() {}"[..]),
                 &mut words,
@@ -97,10 +100,10 @@ fn subject(scenario: Scenario) -> &'static str {
 /// The same file identity and traversal order must survive a measured relation borrow.
 fn check(service: &impl FileViewServicePort) {
     let piece = crate::scripted_tree!(SourceFile { Ident("hello") });
-    let (mut elements, mut symbols, text) = script::table_of(&piece);
+    let (elements, mut symbols, text) = script::table_of(&piece);
     let mut model = ReadIndexes::default();
     let mut file = RustFile {
-        elements: &mut elements,
+        elements: elements.as_ref(),
         source: ByteSlice::from(text.as_bytes()),
         file: FileId::from(9_u32),
         symbols: &mut symbols,
@@ -121,12 +124,9 @@ fn check(service: &impl FileViewServicePort) {
         &ryo_provider_fixtures::dictionaries(QuietKit),
         &FrozenDictionary::default(),
     );
-    let name = ElementReads::text_at(
-        &ryo_language::author::concepts::element_reads::factory::new(QuietKit),
-        parts.tree.elements,
-        Position::from(1_u32),
-    );
-    let derived = service.intern_derived(parts.symbols, parts.tree.source, NameText::from("hello"));
+    let name =
+        RustSpelling::Source(Element::from((parts.tree.elements, Position::from(1_u32))).span);
+    let derived = service.derived(parts.symbols, NameText::from("hello"));
     assert_eq!(
         service.text_of(parts.symbols, parts.tree.source, derived),
         SymbolText::Text(NameText::from("hello"))
@@ -139,7 +139,10 @@ fn check(service: &impl FileViewServicePort) {
     );
     assert_eq!(
         service.cell(
-            Symbol::from(42_u32),
+            RustSpelling::Derived {
+                start: RustNameStart(42),
+                end: RustNameStart(44)
+            },
             parts.symbols,
             parts.tree.source,
             &mut words
@@ -153,8 +156,8 @@ fn succeeds() {
     check(&super::factory::new(
         QuietKit,
         ryo_provider_fixtures::dictionaries(QuietKit),
-        ryo_language::author::concepts::element_reads::factory::new(QuietKit),
-        crate::lib_test::wiring::table(QuietKit),
+        crate::fixtures::contracts::columns(QuietKit),
+        crate::domain::spelling::factory::new(QuietKit),
     ));
     cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
