@@ -49,6 +49,7 @@ templates = [
   { template = "idiomatic.arch/unchecked", alias = "lints-bdd", file = "tools/lints/tests/bdd.feature", description = "The repository Rust lint plugin BDD feature." },
   { template = "idiomatic.arch/unchecked", file = ".editorconfig", description = "The editor settings every text file is held to." },
   { template = "idiomatic.arch/unchecked", file = ".editorconfig-checker.json", description = "The editorconfig checker's settings." },
+  { template = "idiomatic.arch/sccache-gha", file = ".github/scripts/sccache-gha.js", description = "The Node adapter that exports the runner cache credentials for sccache." },
   { template = "idiomatic.arch/unchecked", file = ".github/actionlint.yaml", description = "The workflow linter's settings: the hosted runner labels newer than it knows." },
   { template = "idiomatic.arch/unchecked", file = ".gitattributes", description = "Git's attributes: every file checked out as committed." },
   { template = "idiomatic.arch/unchecked", file = ".gitignore", description = "The files git leaves out." },

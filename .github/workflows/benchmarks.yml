@@ -69,6 +69,9 @@ jobs:
         env:
           # cargo-binstall asks GitHub for each release: unauthenticated, the rate limit stalls it.
           GH_TOKEN: ${{ github.token }}
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: require('./.github/scripts/sccache-gha.js')
       - id: check
         run: asymptote check --root projects/ryo --groups bench
       - id: up
@@ -129,6 +132,9 @@ jobs:
         run: uv run --script tools/install.py --profile pr-rust --no-build
         env:
           GH_TOKEN: ${{ github.token }}
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: require('./.github/scripts/sccache-gha.js')
       - id: check
         run: asymptote check --root projects/tastemaker --groups memory
       - id: up

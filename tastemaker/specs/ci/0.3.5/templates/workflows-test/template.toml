@@ -6,6 +6,8 @@ content = '''
 from __future__ import annotations
 
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -171,6 +173,90 @@ def test_shared_tastemaker_definitions_lint_every_product_and_build_only_tastema
     assert "memory" in row["tests"].split(",")
 
 
+def test_sccache_gha_setup() -> None:
+    action = "actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3"
+    for path in WORKFLOWS:
+        for name, job in yaml.safe_load(read(path))["jobs"].items():
+            steps = job["steps"]
+            setup = [i for i, step in enumerate(steps) if step.get("uses", "").startswith("actions/github-script@")]
+            compiling = any("rustup toolchain install" == step.get("run") for step in steps)
+            if path.name in {"check.yml", "nightly.yml", "benchmarks.yml"} and compiling:
+                index, = setup
+                assert steps[index] == {
+                    "uses": action,
+                    "with": {"script": "require('./.github/scripts/sccache-gha.js')"},
+                }
+                assert any("tools/install.py" in step.get("run", "") for step in steps[:index])
+                assert index < checks(job)[0]
+            else:
+                assert not setup, (path, name)
+
+
+CACHE_V1 = {"ACTIONS_CACHE_URL": "https://cache.example/"}
+CACHE_V2 = {"ACTIONS_RESULTS_URL": "https://results.example/", "ACTIONS_CACHE_SERVICE_V2": "True"}
+
+
+def run_cache_action(env):
+    node = shutil.which("node")
+    assert node
+    script = DIRECTORY.parent / "scripts/sccache-gha.js"
+    return subprocess.run([node, script], env=env, capture_output=True, text=True)
+
+
+@pytest.mark.parametrize(("settings", "expected"), [
+    (CACHE_V2, CACHE_V2),
+    (CACHE_V2 | {"ACTIONS_CACHE_SERVICE_V2": "1"}, CACHE_V2 | {"ACTIONS_CACHE_SERVICE_V2": "1"}),
+    (CACHE_V2 | {"ACTIONS_CACHE_URL": ""}, CACHE_V2),
+    (CACHE_V2 | CACHE_V1, CACHE_V2 | CACHE_V1),
+    (CACHE_V1, CACHE_V1),
+    (CACHE_V1 | CACHE_V2 | {"ACTIONS_CACHE_SERVICE_V2": "false"}, CACHE_V1),
+    (CACHE_V1 | CACHE_V2 | {"ACTIONS_RESULTS_URL": ""}, CACHE_V1),
+])
+def test_sccache_action_exports_only_masked_cache_settings(tmp_path, settings, expected) -> None:
+    output = tmp_path / "env"
+    output.write_text("EXISTING=value\n")
+    env = {**settings, "ACTIONS_RUNTIME_TOKEN": "test%token", "GITHUB_ENV": str(output), "UNRELATED": "private"}
+    result = run_cache_action(env)
+    assert result.returncode == 0 and result.stderr == ""
+    assert result.stdout == "::add-mask::test%25token\n"
+    exports = {**expected, "ACTIONS_RUNTIME_TOKEN": "test%token", "SCCACHE_GHA_ENABLED": "true"}
+    first, *lines = read(output).splitlines()
+    assert first == "EXISTING=value"
+    assert sorted(lines) == sorted(f"{key}={value}" for key, value in exports.items())
+
+
+@pytest.mark.parametrize("settings", [
+    {},
+    {"ACTIONS_CACHE_URL": "", "ACTIONS_RESULTS_URL": "", "ACTIONS_CACHE_SERVICE_V2": "true"},
+    {"ACTIONS_RESULTS_URL": "https://results.example/"},
+    CACHE_V2 | {"ACTIONS_CACHE_SERVICE_V2": "false"},
+    CACHE_V2 | {"ACTIONS_RUNTIME_TOKEN": None},
+    CACHE_V1 | {"ACTIONS_RUNTIME_TOKEN": ""},
+    CACHE_V1 | {"GITHUB_ENV": None},
+    CACHE_V2 | {"GITHUB_ENV": ""},
+])
+def test_sccache_action_skips_incomplete_settings(tmp_path, settings) -> None:
+    output = tmp_path / "env"
+    env = {"ACTIONS_RUNTIME_TOKEN": "secret", "GITHUB_ENV": str(output), **settings}
+    result = run_cache_action({key: value for key, value in env.items() if value is not None})
+    assert result.returncode == 0 and result.stdout == result.stderr == ""
+    assert not output.exists()
+
+
+@pytest.mark.parametrize("name", [*CACHE_V1, *CACHE_V2, "ACTIONS_RUNTIME_TOKEN", "GITHUB_ENV"])
+@pytest.mark.parametrize("newline", ["\r", "\n"])
+def test_sccache_action_rejects_newlines_without_leaking_credentials(tmp_path, name, newline) -> None:
+    output = tmp_path / "env"
+    env = {**CACHE_V1, **CACHE_V2, "ACTIONS_RUNTIME_TOKEN": "secret", "GITHUB_ENV": str(output)}
+    env["ACTIONS_CACHE_SERVICE_V2"] = "false"
+    env[name] += newline + "INJECTED=value"
+    result = run_cache_action(env)
+    assert result.returncode != 0 and result.stdout == ""
+    assert f"Error: Invalid {name}" in result.stderr.splitlines()
+    assert "secret" not in result.stderr and "INJECTED" not in result.stderr
+    assert not output.exists()
+
+
 def test_check_runs_one_job_per_crate_on_every_runner() -> None:
     check = yaml.safe_load(read(DIRECTORY / "check.yml"))
     assert triggers(check) == {"pull_request", "workflow_dispatch"}
@@ -181,6 +267,15 @@ def test_check_runs_one_job_per_crate_on_every_runner() -> None:
     jobs = check["jobs"]
     crates = "${{ fromJSON(needs.changes.outputs.crates) }}"
     assert jobs["crate"]["strategy"] == {"fail-fast": False, "matrix": {"include": crates}}
+    assert jobs["check-coverage"]["strategy"] == jobs["crate"]["strategy"]
+    for name in ("crate", "check-coverage"):
+        assert jobs[name]["steps"][-1]["env"]["CI_PACKAGES"] == "${{ matrix.package }}"
+    assert jobs["crate"]["runs-on"] == "ubuntu-26.04"
+    assert jobs["crate"]["steps"][-1]["env"]["CHECK_GROUPS"] == "${{ matrix.groups }},test-benches,test-bdd,test-default"
+    assert jobs["check-release-tests"]["strategy"]["matrix"]["suite"] == ["linux-check", "smoke"]
+    assert jobs["check-release-gates"]["strategy"]["matrix"]["suite"] == [
+        "clippy", "release-clippy", "release-hack", "release-resolution"
+    ]
     cross = jobs["check-cross-os"]
     assert cross["strategy"] == {
         "fail-fast": False,
@@ -370,6 +465,8 @@ given.files.'ci/workflows_test.py' = '''
 from __future__ import annotations
 
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -535,6 +632,90 @@ def test_shared_tastemaker_definitions_lint_every_product_and_build_only_tastema
     assert "memory" in row["tests"].split(",")
 
 
+def test_sccache_gha_setup() -> None:
+    action = "actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3"
+    for path in WORKFLOWS:
+        for name, job in yaml.safe_load(read(path))["jobs"].items():
+            steps = job["steps"]
+            setup = [i for i, step in enumerate(steps) if step.get("uses", "").startswith("actions/github-script@")]
+            compiling = any("rustup toolchain install" == step.get("run") for step in steps)
+            if path.name in {"check.yml", "nightly.yml", "benchmarks.yml"} and compiling:
+                index, = setup
+                assert steps[index] == {
+                    "uses": action,
+                    "with": {"script": "require('./.github/scripts/sccache-gha.js')"},
+                }
+                assert any("tools/install.py" in step.get("run", "") for step in steps[:index])
+                assert index < checks(job)[0]
+            else:
+                assert not setup, (path, name)
+
+
+CACHE_V1 = {"ACTIONS_CACHE_URL": "https://cache.example/"}
+CACHE_V2 = {"ACTIONS_RESULTS_URL": "https://results.example/", "ACTIONS_CACHE_SERVICE_V2": "True"}
+
+
+def run_cache_action(env):
+    node = shutil.which("node")
+    assert node
+    script = DIRECTORY.parent / "scripts/sccache-gha.js"
+    return subprocess.run([node, script], env=env, capture_output=True, text=True)
+
+
+@pytest.mark.parametrize(("settings", "expected"), [
+    (CACHE_V2, CACHE_V2),
+    (CACHE_V2 | {"ACTIONS_CACHE_SERVICE_V2": "1"}, CACHE_V2 | {"ACTIONS_CACHE_SERVICE_V2": "1"}),
+    (CACHE_V2 | {"ACTIONS_CACHE_URL": ""}, CACHE_V2),
+    (CACHE_V2 | CACHE_V1, CACHE_V2 | CACHE_V1),
+    (CACHE_V1, CACHE_V1),
+    (CACHE_V1 | CACHE_V2 | {"ACTIONS_CACHE_SERVICE_V2": "false"}, CACHE_V1),
+    (CACHE_V1 | CACHE_V2 | {"ACTIONS_RESULTS_URL": ""}, CACHE_V1),
+])
+def test_sccache_action_exports_only_masked_cache_settings(tmp_path, settings, expected) -> None:
+    output = tmp_path / "env"
+    output.write_text("EXISTING=value\n")
+    env = {**settings, "ACTIONS_RUNTIME_TOKEN": "test%token", "GITHUB_ENV": str(output), "UNRELATED": "private"}
+    result = run_cache_action(env)
+    assert result.returncode == 0 and result.stderr == ""
+    assert result.stdout == "::add-mask::test%25token\n"
+    exports = {**expected, "ACTIONS_RUNTIME_TOKEN": "test%token", "SCCACHE_GHA_ENABLED": "true"}
+    first, *lines = read(output).splitlines()
+    assert first == "EXISTING=value"
+    assert sorted(lines) == sorted(f"{key}={value}" for key, value in exports.items())
+
+
+@pytest.mark.parametrize("settings", [
+    {},
+    {"ACTIONS_CACHE_URL": "", "ACTIONS_RESULTS_URL": "", "ACTIONS_CACHE_SERVICE_V2": "true"},
+    {"ACTIONS_RESULTS_URL": "https://results.example/"},
+    CACHE_V2 | {"ACTIONS_CACHE_SERVICE_V2": "false"},
+    CACHE_V2 | {"ACTIONS_RUNTIME_TOKEN": None},
+    CACHE_V1 | {"ACTIONS_RUNTIME_TOKEN": ""},
+    CACHE_V1 | {"GITHUB_ENV": None},
+    CACHE_V2 | {"GITHUB_ENV": ""},
+])
+def test_sccache_action_skips_incomplete_settings(tmp_path, settings) -> None:
+    output = tmp_path / "env"
+    env = {"ACTIONS_RUNTIME_TOKEN": "secret", "GITHUB_ENV": str(output), **settings}
+    result = run_cache_action({key: value for key, value in env.items() if value is not None})
+    assert result.returncode == 0 and result.stdout == result.stderr == ""
+    assert not output.exists()
+
+
+@pytest.mark.parametrize("name", [*CACHE_V1, *CACHE_V2, "ACTIONS_RUNTIME_TOKEN", "GITHUB_ENV"])
+@pytest.mark.parametrize("newline", ["\r", "\n"])
+def test_sccache_action_rejects_newlines_without_leaking_credentials(tmp_path, name, newline) -> None:
+    output = tmp_path / "env"
+    env = {**CACHE_V1, **CACHE_V2, "ACTIONS_RUNTIME_TOKEN": "secret", "GITHUB_ENV": str(output)}
+    env["ACTIONS_CACHE_SERVICE_V2"] = "false"
+    env[name] += newline + "INJECTED=value"
+    result = run_cache_action(env)
+    assert result.returncode != 0 and result.stdout == ""
+    assert f"Error: Invalid {name}" in result.stderr.splitlines()
+    assert "secret" not in result.stderr and "INJECTED" not in result.stderr
+    assert not output.exists()
+
+
 def test_check_runs_one_job_per_crate_on_every_runner() -> None:
     check = yaml.safe_load(read(DIRECTORY / "check.yml"))
     assert triggers(check) == {"pull_request", "workflow_dispatch"}
@@ -545,6 +726,15 @@ def test_check_runs_one_job_per_crate_on_every_runner() -> None:
     jobs = check["jobs"]
     crates = "${{ fromJSON(needs.changes.outputs.crates) }}"
     assert jobs["crate"]["strategy"] == {"fail-fast": False, "matrix": {"include": crates}}
+    assert jobs["check-coverage"]["strategy"] == jobs["crate"]["strategy"]
+    for name in ("crate", "check-coverage"):
+        assert jobs[name]["steps"][-1]["env"]["CI_PACKAGES"] == "${{ matrix.package }}"
+    assert jobs["crate"]["runs-on"] == "ubuntu-26.04"
+    assert jobs["crate"]["steps"][-1]["env"]["CHECK_GROUPS"] == "${{ matrix.groups }},test-benches,test-bdd,test-default"
+    assert jobs["check-release-tests"]["strategy"]["matrix"]["suite"] == ["linux-check", "smoke"]
+    assert jobs["check-release-gates"]["strategy"]["matrix"]["suite"] == [
+        "clippy", "release-clippy", "release-hack", "release-resolution"
+    ]
     cross = jobs["check-cross-os"]
     assert cross["strategy"] == {
         "fail-fast": False,

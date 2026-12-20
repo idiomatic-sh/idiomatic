@@ -13,7 +13,7 @@ Assume the repository may move off GitHub Actions to another runner at any momen
 
 - **All CI logic lives in `ci/` and `asymptote.toml`.** Every workflow file in [.github/workflows](../../../.github/workflows) is an ultra-thin caller:
   - A checking job ends in **one** `asymptote check` invocation.
-  - A non-checking job runs **one** hexagonal command (`ci/<job>/command.py`) or official setup/cache/upload action.
+  - A non-checking job runs **one** hexagonal command (`ci/<job>/command.py`) or official setup/cache/upload action. A pinned `actions/github-script` step may load the cache adapter with a single `require()` call.
   - Never put branching shell scripts, loops, filtering, version logic, or matrix computation inline in workflow YAML.
 - **Portable and locally runnable:** Every check and helper script under `ci/` must run directly from a local shell without GitHub-only APIs, environment assumptions, or runner-specific hacks. Inject external services (GitHub API, git diff, manifests) through ports in `ci/<job>/` with unit tests over fakes.
 - **Keep structural checks out of Python:** Never write ad-hoc Python or shell scripts in `ci/` to parse Rust code or enforce architecture rules; structural invariants belong in Tastemaker and behavioral proofs belong in Rust.
@@ -29,8 +29,10 @@ Assume the repository may move off GitHub Actions to another runner at any momen
 
 Crates are the unit of change, caching, and verification.
 
-- **Scope every PR check to the Cargo reverse-dependency closure of changed crates.** `ci/changes/` computes the affected crates (`affected_crates`) for each touched product. Feed that crate closure to every PR test and build matrix — Linux crate shards, Linux workspace tests, **and** cross-OS jobs (`ubuntu-26.04-arm`, `macos-26`, `windows-2025`).
-- **Always run one job per affected crate** in `crate` and one per affected crate per runner in `check-cross-os` (`ubuntu-26.04-arm`, `macos-26`, `windows-2025`). Never bundle crates into a serial job or cap matrix parallelism. Skip both matrices when no crates are selected. Only the API package adds `api` on macOS.
+- **Use one row per affected crate.** [ci/changes/](../../../ci/changes/) computes the Cargo reverse-dependency closure. Use the same rows for `crate`, `check-coverage` and `check-cross-os`. Run the last matrix once per crate on each of `ubuntu-26.04-arm`, `macos-26` and `windows-2025`. Skip all three matrices when empty. Never bundle crates or cap matrix parallelism.
+- **Set `CI_PACKAGES` to the exact Cargo package on each row.** On x86-64 Linux, run all-feature Clippy and Nextest with the crate proofs, `test-benches`, `test-bdd` and `test-default` in the same build directory. Skip benches or BDD only when Cargo reports no matching target. Run `release-coverage` separately for each package. Local [cargo_scope.py](../../../ci/scripts/checks/cargo_scope.py) commands without `CI_PACKAGES` cover the workspace.
+- **Run default-feature Nextest, all-target checks and BDD in `cross-os`.** Only the API package adds `api` on macOS. Keep Linux workspace checks for documentation, outstanding memory checks and Python packaging. Run smoke separately.
+- **Split the release gates.** Run four independent jobs per workspace. Use `clippy` for the all-feature SARIF ratchet, `release-clippy` for default features, `release-hack` for affected packages and `release-resolution` for publishable workspace siblings. Keep strict per-crate Clippy as well.
 - Expand workspace suites for manual checks, shared infrastructure edits (`SHARED`), workspace manifests/lockfiles, or cross-product readers.
 - **Route root-only and doc-only edits cleanly:** prose, skills, and root-only config files (`ROOT_ONLY`, `ROOT_ONLY_DIRS`) run root checks only with zero Rust builds.
 
@@ -43,5 +45,6 @@ Crates are the unit of change, caching, and verification.
 
 - **Never serialize independent slow suites.** Split long-running suites into independent parallel matrix jobs, and run independent test/bench executables concurrently across runner cores rather than serially in debug mode.
 - **Never build tools to install them in PR CI.** Use prebuilt binaries via `tools/install.py --profile <minimal-profile> --no-build` with minimal toolchains per job (no Rust, Node, Go, or `mold` in jobs that do not need them).
+- **Enable hosted sccache for compiling checks, nightly and benchmark jobs.** After tool installation, load [the cache adapter](../../../.github/scripts/sccache-gha.js) to mask the runtime token before exporting the selected Actions cache settings. Prefer v2 when enabled with a results URL, fall back to v1 with a cache URL and skip setup when required inputs are missing. Keep `RUSTC_WRAPPER` empty for pre-install Rust cache metadata. Clear both `RUSTC_WRAPPER` and `CARGO_BUILD_RUSTC_WRAPPER` in the root check and release builds.
 - **Allow PR and manual checks to save caches.** Choose one writer for each shared cache key.
-- **Verify locally before pushing:** run `asymptote check --root . --groups repository,repository-check` (which runs all `ci/` pytest suites, `actionlint`, strict offline `zizmor`, `taplo`, `yamllint`, and root `tm check`).
+- **Verify locally before pushing.** Run `tm validate` and `asymptote check --root . --groups repository,repository-check` (which runs all `ci/` pytest suites, `actionlint`, strict offline `zizmor`, `taplo`, `yamllint`, and root `tm check`).

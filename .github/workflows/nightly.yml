@@ -1,4 +1,4 @@
-# On pull requests and pushes to main, `check.yml` runs the full Linux suites and cross-OS
+# On pull requests and manual dispatch, `check.yml` runs the full Linux suites and cross-OS
 # `check-all-targets`, `test-default` and `test-bdd`, plus `api` on macOS when applicable.
 # `nightly.yml` runs only `repository-nightly`, `nightly-32bit`, `cpu-instructions`, `bench` and `nightly-mutants`.
 name: nightly
@@ -99,6 +99,9 @@ jobs:
           key: e2e-nightly-targets-${{ hashFiles('tools/perf/e2e-gate/runner/src/gate.rs', 'tools/perf/e2e-gate/budgets.toml') }}
           restore-keys: |
             e2e-nightly-targets-
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: require('./.github/scripts/sccache-gha.js')
       - env:
           ROOT: ${{ matrix.root }}
           GROUP: ${{ matrix.group }}

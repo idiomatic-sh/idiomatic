@@ -1,3 +1,7 @@
+## 0.3.63
+
+Use rust-product 0.2.7 for crate coverage and scoped feature checks.
+
 ## 0.3.62
 
 Use rust-product 0.2.6 for scoped checks and optimized test dependencies.
