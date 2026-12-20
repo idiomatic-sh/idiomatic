@@ -8,7 +8,7 @@ use super::schema::{
 use crate::compare::schema::{SelectedFunction, WorkerFork};
 use crate::compare::types::BuiltScalar;
 use crate::compare::types::{
-    BoundComparison, Comparator, Function, LiteralWord, Membership, Scalar,
+    BoundComparison, Comparator, Function, FunctionMapping, LiteralWord, Membership, Scalar,
 };
 use crate::kernels::concepts::flat_eval::schema::EmptySymbols;
 use crate::kernels::concepts::recipe::types::BoundOperation;
@@ -537,7 +537,7 @@ impl From<&Scalar> for Fallibility {
 
 impl<F: ScalarSelectionServicePort> From<(&Scalar, &F)> for Fallibility {
     fn from((term, functions): (&Scalar, &F)) -> Self {
-        if F::IDENTITY {
+        if matches!(F::MAPPING, FunctionMapping::Identity) {
             return Self::from(term);
         }
         let classify = |function| {

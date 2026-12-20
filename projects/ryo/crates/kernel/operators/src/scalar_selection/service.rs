@@ -1,6 +1,6 @@
 //! The native vocabulary preserves each authored scalar identity.
 use super::interface::ScalarSelectionServicePort;
-use crate::compare::types::Function;
+use crate::compare::types::{Function, FunctionMapping};
 use instrumentation::Instruments;
 
 /// Worker-selected identity mapping for the built-in scalar vocabulary.
@@ -18,7 +18,7 @@ impl<I: Instruments> ScalarSelectionService<I> {
 }
 
 impl<I: Instruments> ScalarSelectionServicePort for ScalarSelectionService<I> {
-    const IDENTITY: bool = true;
+    const MAPPING: FunctionMapping = FunctionMapping::Identity;
 
     fn select(&self, function: Function) -> Function {
         self.kit

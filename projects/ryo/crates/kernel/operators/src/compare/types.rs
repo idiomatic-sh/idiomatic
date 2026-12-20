@@ -127,6 +127,15 @@ pub enum Function {
     StartsWith,
 }
 
+/// Whether a worker's function selection preserves authored function names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum FunctionMapping {
+    /// Authored names may map to different implementations.
+    Remapped,
+    /// Every authored name always selects itself.
+    Identity,
+}
+
 /// A function the query names, applied to values.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct FunctionCall {
