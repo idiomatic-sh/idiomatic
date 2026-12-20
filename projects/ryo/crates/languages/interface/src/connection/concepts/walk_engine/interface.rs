@@ -20,6 +20,7 @@ use ryo_relations::{
 };
 use ryo_table::table::types::{Count, NameText};
 use ryo_tree::tree_read::types::KindBits;
+use ryo_tree::tree_read::types::TokenDemand;
 
 /// Typed per-worker reader opened from `WalkEngine::open`.
 pub trait NumberedReaderServicePort {
@@ -49,6 +50,11 @@ pub trait WalkEngineServicePort: Send + Sync {
 
     /// Whether `relation` includes embedded or macro expansions.
     fn includes_expansions(&self, relation: Relation) -> Expansions;
+
+    /// Whether dropping tokens changes the IDs of outer nodes.
+    fn node_id_demand(&self) -> TokenDemand {
+        TokenDemand::NodesOnly
+    }
 
     /// Number of grammar kinds in the language's vocabulary.
     fn kind_count(&self) -> Count;

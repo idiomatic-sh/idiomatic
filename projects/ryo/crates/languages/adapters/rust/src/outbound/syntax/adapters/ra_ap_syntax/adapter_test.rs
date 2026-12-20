@@ -117,6 +117,44 @@ where
     crate::outbound::syntax::fixtures::contract::parsed(&adapter, I::default(), source.as_bytes())
 }
 
+#[test]
+fn nodes_only_preserves_node_spans_through_macro_arguments() {
+    use crate::outbound::syntax::fixtures::contract;
+    use ryo_language::TokenDemand;
+    let adapter = super::factory::new(
+        OpaqueMacros(&OPAQUE_MACROS),
+        QuietKit,
+        crate::lib_test::wiring::roles(
+            QuietKit,
+            ryo_language::author::concepts::keys::factory::new(QuietKit),
+        )
+        .decoded,
+    );
+    let source = br#"fn f(){ let s = "a"; call!(v + 2); }"#;
+    let nodes = |demand| {
+        let (tree, scratch) = contract::projected(&adapter, QuietKit, source, demand);
+        let view = tree.as_ref();
+        let result = contract::positions(view)
+            .enumerate()
+            .filter_map(|(index, at)| {
+                let mask = scratch.token_bits.get(index / 64).expect("token mask").0;
+                if mask & (1 << (index % 64)) != 0 {
+                    assert_eq!(demand, TokenDemand::WithTokens);
+                    return None;
+                }
+                let element = Element::from((view, at));
+                Some((element.kind, element.span))
+            })
+            .collect::<Vec<_>>();
+        assert!(result.len() > 1);
+        result
+    };
+    assert_eq!(
+        nodes(TokenDemand::NodesOnly),
+        nodes(TokenDemand::WithTokens)
+    );
+}
+
 /// Formats `source`'s tree in rust-analyzer's `.rast` dump format.
 fn printed(source: &str) -> String {
     let (elements, scratch) = recorded_tree(source, QuietKit);

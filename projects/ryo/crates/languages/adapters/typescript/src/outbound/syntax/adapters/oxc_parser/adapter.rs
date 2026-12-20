@@ -49,6 +49,7 @@ use ryo_language::NameText;
 use ryo_language::Offset;
 use ryo_language::PointName;
 use ryo_language::SyntaxAcceptance;
+use ryo_language::TokenDemand;
 use ryo_language::TreeReadServicePort as TreeRead;
 use ryo_language::author::concepts::decoded::interface::DecodedServicePort as Decoded;
 use ryo_language::author::concepts::source_trees::interface::SourceTreesServicePort as Trees;
@@ -601,10 +602,12 @@ impl<
             Offset::from(u32::try_from(<&[u8]>::from(script.text).len()).unwrap_or(u32::MAX));
         let root = {
             let allocator = arena::take_allocator(buffers);
-            let parsed = Parser::new(&allocator, source_str, source_type)
-                .with_options(schemas::parse_options())
-                .with_config(TokensParserConfig)
-                .parse();
+            let parser = Parser::new(&allocator, source_str, source_type)
+                .with_options(schemas::parse_options());
+            let parsed = match self.builder.token_demand() {
+                TokenDemand::NodesOnly => parser.parse(),
+                TokenDemand::WithTokens => parser.with_config(TokensParserConfig).parse(),
+            };
             self.report_parser_diagnostics(&parsed, readable, length);
             let root = self.project_program(&parsed, source, source_type, length, buffers);
             drop(parsed);
@@ -625,8 +628,13 @@ impl<
         length: Offset,
         buffers: &mut OxcBuffers,
     ) -> NodeIndex {
+        let decoded = match self.builder.token_demand() {
+            TokenDemand::NodesOnly => CollectDecoded::No,
+            TokenDemand::WithTokens => CollectDecoded::Yes,
+        };
         let root = <Self as ParserSession>::Pass::from((self.instruments, self.source))
             .build_arena(
+                decoded,
                 parsed,
                 source,
                 buffers,
@@ -651,7 +659,9 @@ impl<
             root_node.span = Span::new(0_u32, u32::from(length));
             root_node.first_prop = flag_prop;
         }
-        self.attach_leaves(parsed, source, length, root, buffers);
+        if decoded == CollectDecoded::Yes {
+            self.attach_leaves(parsed, source, length, root, buffers);
+        }
         root
     }
 }

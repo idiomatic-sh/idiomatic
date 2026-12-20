@@ -793,7 +793,7 @@ fn live_suffix_preserves_node_ids_and_restores_source_order_and_indexes() {
         },
         text: TokenText::AsWritten,
     };
-    let after = writer.materialize_tokens([
+    let _mixed = writer.materialize_tokens([
         token,
         TokenProjection {
             ordinal: 2.into(),
@@ -805,6 +805,7 @@ fn live_suffix_preserves_node_ids_and_restores_source_order_and_indexes() {
             ..token
         },
     ]);
+    let after = writer.finished();
     assert_eq!(after.token_state(), TokenState::Materialized);
     assert_eq!(after.ids_of_kind(2.into()), ids);
     assert_eq!(after.ids_of_kind(3.into()), &[2.into(), 3.into()]);
@@ -841,7 +842,8 @@ fn embedded_live_suffix_keeps_host_identity_and_separates_text_from_places() {
         },
         text: TokenText::AsWritten,
     }]);
-    assert_eq!(outer.ids_of_kind(2.into()), &[1.into()]);
+    assert_eq!(outer.kind_of(1.into()), 2.into());
+    assert_eq!(outer.as_ref().topology.by_kind.positions, []);
     let root = writer.embed(
         1.into(),
         EmbeddedText {
@@ -853,8 +855,8 @@ fn embedded_live_suffix_keeps_host_identity_and_separates_text_from_places() {
     writer.enter_node(1.into(), 0.into(), 0.into());
     writer.leave_node(2.into());
     assert_eq!(root.0, 2.into());
-    assert_eq!(writer.finished().parent_of(root.0), 1.into());
-    let after = writer.materialize_tokens([TokenProjection {
+    assert_eq!(writer.parent_of(root.0), 1.into());
+    let _mixed = writer.materialize_tokens([TokenProjection {
         parent: root.0,
         ordinal: 0.into(),
         kind: 2.into(),
@@ -865,6 +867,8 @@ fn embedded_live_suffix_keeps_host_identity_and_separates_text_from_places() {
         },
         text: TokenText::AsWritten,
     }]);
+    assert_eq!(writer.as_ref().topology.by_kind.positions, []);
+    let after = writer.finished();
     assert_eq!(after.own_end(), root.0);
     assert_eq!(after.parent_of(root.0), 1.into());
     assert_eq!(after.parent_of(3.into()), root.0);
@@ -931,4 +935,104 @@ fn failed_live_projection_cannot_leak_pending_text_into_next_file() {
     let read = sink.finished();
     assert_eq!(read.decoded_of(1.into()), TokenText::AsWritten);
     assert_eq!(read.ids_of_kind(2.into()), &[1.into()]);
+}
+
+#[test]
+#[should_panic(expected = "materialize requested tokens before finishing or embedding")]
+fn finishing_cannot_discard_a_requested_suffix() {
+    let mut tree = service_test::trees(Off).empty();
+    let writer = tree.projected_writer(3.into(), TokenDemand::WithTokens, 1.into());
+    writer.defer_tokens();
+    writer.enter_node(1.into(), 0.into(), 0.into());
+    writer.leave_node(1.into());
+    let _read = writer.finished();
+}
+
+#[test]
+#[should_panic(expected = "materialize requested tokens before finishing or embedding")]
+fn embedding_cannot_replace_a_requested_suffix() {
+    let mut tree = service_test::trees(Off).empty();
+    let writer = tree.projected_writer(3.into(), TokenDemand::WithTokens, 1.into());
+    writer.defer_tokens();
+    writer.enter_node(1.into(), 0.into(), 0.into());
+    writer.leave_node(1.into());
+    let _root = writer.embed(
+        0.into(),
+        EmbeddedText {
+            text: "x".into(),
+            mapping: EmbeddedMapping::WholeHost,
+        },
+    );
+}
+
+#[test]
+fn classifier_can_assign_fields_after_live_projection() {
+    let mut tree = service_test::trees(Off).empty();
+    let writer = tree.projected_writer(4.into(), TokenDemand::WithTokens, 1.into());
+    writer.defer_tokens();
+    writer.enter_node(1.into(), 0.into(), 0.into());
+    writer.enter_node(2.into(), 0.into(), 0.into());
+    writer.leave_node(0.into());
+    writer.leave_node(1.into());
+    let _mixed = writer.materialize_tokens([TokenProjection {
+        parent: 0.into(),
+        ordinal: 1.into(),
+        kind: 3.into(),
+        field: 0.into(),
+        span: ByteSpan {
+            start: 0.into(),
+            end: 1.into(),
+        },
+        text: TokenText::AsWritten,
+    }]);
+    let mut fields = writer.take_fields();
+    assert_eq!(fields.0.len(), 3);
+    assert_eq!(writer.children_of(0.into()), &[1.into(), 2.into()]);
+    assert_eq!(writer.kind_of(2.into()), 3.into());
+    fields.0[1] = 7.into();
+    writer.publish_fields(fields);
+    let read = writer.finished();
+    assert_eq!(read.ids_of_field(7.into()), &[1.into()]);
+    assert_eq!(read.ids_of_kind(3.into()), &[2.into()]);
+}
+
+#[test]
+fn many_live_segments_publish_kind_postings_once() {
+    let recorder = Recorder::default();
+    let mut tree = service_test::trees(recorder.clone()).empty();
+    let writer = tree.projected_writer(4.into(), TokenDemand::WithTokens, 1.into());
+    writer.defer_tokens();
+    writer.enter_node(1.into(), 0.into(), 0.into());
+    writer.leave_node(1.into());
+    let _outer = writer.materialize_tokens([]);
+    for ordinal in 0_u32..64 {
+        let root = writer.embed(
+            0.into(),
+            EmbeddedText {
+                text: "x".into(),
+                mapping: EmbeddedMapping::WholeHost,
+            },
+        );
+        writer.defer_tokens();
+        writer.enter_node(2.into(), 0.into(), 0.into());
+        writer.leave_node(1.into());
+        let mixed = writer.materialize_tokens([TokenProjection {
+            parent: root.0,
+            ordinal: 0.into(),
+            kind: 3.into(),
+            field: 0.into(),
+            span: ByteSpan {
+                start: 0.into(),
+                end: 1.into(),
+            },
+            text: TokenText::AsWritten,
+        }]);
+        assert_eq!(mixed.ordinal_of(root.0), ordinal.into());
+    }
+    let read = writer.finished();
+    assert_eq!(read.ids_of_kind(3.into()).len(), 64);
+    let snapshot = recorder.snapshot().expect("closed spans");
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    assert_eq!(points["tree.numbering.postings"].calls, 1);
+    assert_eq!(points["tree.write.present"].calls, 1);
 }

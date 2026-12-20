@@ -85,7 +85,7 @@ pub(crate) fn write_tokens(tree: &mut impl TreeReadServicePort, size: u32) {
     let initial = sink.token_state();
     assert_eq!(demand, TokenDemand::WithTokens);
     assert_eq!(initial, TokenState::Deferred);
-    let read = sink.materialize_tokens((1..size).map(|ordinal| TokenProjection {
+    let _mixed = sink.materialize_tokens((1..size).map(|ordinal| TokenProjection {
         parent: 0.into(),
         ordinal: (ordinal - 1).into(),
         kind: 1.into(),
@@ -96,6 +96,7 @@ pub(crate) fn write_tokens(tree: &mut impl TreeReadServicePort, size: u32) {
         },
         text: TokenText::AsWritten,
     }));
+    let read = sink.finished();
     let state = read.token_state();
     assert_eq!(state, TokenState::Materialized);
     let text =

@@ -151,7 +151,7 @@ templates = [
 rules = [
   { rule = "fixture-visibility", include = ["src/outbound/syntax/fixtures/trees/*.rs"], description = "Keep expected syntax trees private to the lookup." },
   { rule = "parser-pass-layout", include = ["src/outbound/syntax/adapters/*/passes.rs", "src/outbound/syntax/adapters/*/passes/*.rs"], description = "Keep passes private and declared by their parser." },
-  { rule = "lazy-token-text", include = ["src/outbound/syntax/adapters/*/passes.rs", "src/outbound/syntax/adapters/*/passes/**/*.rs"], description = "Keep dictionary probes out of syntax projection." },
+  { rule = "lazy-token-text", include = ["src/outbound/syntax/adapters/*/adapter.rs", "src/outbound/syntax/adapters/*/writer.rs", "src/outbound/syntax/adapters/*/passes.rs", "src/outbound/syntax/adapters/*/passes/**/*.rs"], exclude = ["**/*_test.rs", "**/test.rs", "**/*_test/**", "**/tests/**", "**/fixtures.rs", "**/fixtures/**"], description = "Keep dictionary probes out of syntax projection." },
   { rule = "parser-pass-contract", include = ["src/outbound/syntax/adapters/*/passes/*.rs", "src/outbound/syntax/adapters/*/passes.rs"], description = "Reject arbitrary helpers and unrelated implementations in the parser pass collection." },
   { rule = "provider-syntax-kinds", include = ["src/domain/syntax.rs", "src/domain/syntax/types.rs", "src/domain/syntax/service.rs"], description = "Declare provider-specific kind conversions beside Kind and collect names under the syntax service point." },
   { rule = "external-oracles", include = [{ placed-by = "language-relations" }], description = "Require the unit registry to use the external fixture modules." },

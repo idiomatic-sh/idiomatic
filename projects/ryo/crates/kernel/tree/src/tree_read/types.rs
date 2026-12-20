@@ -345,6 +345,8 @@ pub enum NodeColumn {
 pub struct FileColumns {
     /// Original source byte length for the projected visit.
     pub(crate) source_length: Count,
+    /// Union of per-kind fault bits for the original source length.
+    pub(crate) invalid: Option<SpanBits>,
     /// Bounds by grammar kind, retained across visits.
     pub(crate) bounds: Vec<SpanBounds>,
     /// Projection requested for this worker visit.

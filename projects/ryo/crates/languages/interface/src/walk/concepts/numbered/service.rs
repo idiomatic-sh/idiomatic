@@ -55,9 +55,9 @@ use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
 use std::panic::AssertUnwindSafe;
 
-use ryo_table::table::types::{Count, NameText};
+use ryo_table::table::types::{Count, NameText, Position};
 use ryo_tree::tree_read::interface::TreeReadServicePort as _;
-use ryo_tree::tree_read::types::{KindBits, TokenDemand};
+use ryo_tree::tree_read::types::{ElementForm, KindBits, TokenDemand};
 use ryo_tree::trees::interface::TreesServicePort;
 
 /// Count every callback and lend only the first model while its borrow is valid.
@@ -407,6 +407,9 @@ where
     fn includes_expansions(&self, relation: Relation) -> Expansions {
         self.registration.walk.includes_expansions(relation)
     }
+    fn node_id_demand(&self) -> TokenDemand {
+        W::Worker::NODE_ID_DEMAND
+    }
     fn kind_count(&self) -> Count {
         W::Worker::KIND_COUNT
     }
@@ -581,6 +584,7 @@ where
 
             outcome?;
             reader.visits.validate(visits)?;
+            reader.check_token_kinds();
             if usize::from(visits) != 1 || usize::from(publications) != 1 {
                 return Err(WalkError::Unsupported);
             }
@@ -654,6 +658,18 @@ where
     Trees: TreesServicePort,
     E: ParsedFileVisitServicePort<I> + 'static,
 {
+    /// The engine can omit tokens only if no token uses an unspelled node code.
+    fn check_token_kinds(&self) {
+        debug_assert!(
+            (0_u32..).zip(self.tree.kind_codes()).all(|(index, &kind)| {
+                usize::from(u16::from(kind)) >= usize::from(self.vocabulary.node_kinds)
+                    || self.tree.form_of(Position::from(index)) != ElementForm::Token
+                    || self.walk.spells(kind) == TextCarriage::Carries
+            }),
+            "token in the node vocabulary must carry text"
+        );
+    }
+
     /// Close the worker walk point with the actual publication count or rejection.
     fn report_visit(
         &self,

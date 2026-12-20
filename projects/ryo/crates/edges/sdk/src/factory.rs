@@ -79,6 +79,7 @@ use ryo_engine::screen::concepts::{
 };
 use ryo_engine::screen::interface::ScreenServicePort;
 use ryo_engine::whole_file_openers::interface::WholeFileOpenersServicePort;
+use ryo_language::TokenDemand;
 use ryo_language::author::concepts::builders::interface::BuildersServicePort;
 use ryo_language::author::concepts::decoded::interface::DecodedServicePort;
 use ryo_language::author::concepts::diagnostics::interface::DiagnosticsServicePort;
@@ -3791,6 +3792,13 @@ impl<A: WalkEngineServicePort, B: WalkEngineServicePort> WalkEngineServicePort
         match self {
             Self::First(inner) => inner.includes_expansions(relation),
             Self::Second(inner) => inner.includes_expansions(relation),
+        }
+    }
+
+    fn node_id_demand(&self) -> TokenDemand {
+        match self {
+            Self::First(inner) => inner.node_id_demand(),
+            Self::Second(inner) => inner.node_id_demand(),
         }
     }
 

@@ -236,3 +236,18 @@ fn validated_source_keeps_original_offsets_through_invalid_bytes_and_bom() {
         );
     }
 }
+
+#[test]
+fn borrowed_recovery_preserves_adjacent_and_trailing_invalid_sequences() {
+    let raw = ByteSlice::from(&b"x\xff\xffok\xe2\x82"[..]);
+    let checked = ValidatedSource::from(raw);
+    let view = ValidatedSource::from(ByteSlice::from(&checked));
+    assert_eq!(<&str>::from(&view), "x");
+    assert_eq!(
+        view.as_ref()
+            .iter()
+            .map(|run| (run.start, run.text))
+            .collect::<Vec<_>>(),
+        [(2, ""), (3, "ok"), (7, "")]
+    );
+}

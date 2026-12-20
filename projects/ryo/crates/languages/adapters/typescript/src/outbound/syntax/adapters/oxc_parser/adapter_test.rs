@@ -21,6 +21,7 @@ use ryo_language::Instruments;
 use ryo_language::MeasurementCount;
 use ryo_language::OutcomeName;
 use ryo_language::PointName;
+use ryo_language::TokenDemand;
 use ryo_language::TreeReadServicePort as TreeRead;
 use ryo_language::TreesServicePort as FileTrees;
 use ryo_language::author::types::ByteSlice;
@@ -501,4 +502,43 @@ fn assert_read_passes(log: &OxcPassLog) {
             ),
         ]
     );
+}
+
+#[test]
+fn nodes_only_omits_leaf_collection_and_keeps_node_ids() {
+    let log = OxcPassLog::default();
+    let adapter = recording_adapter(&log);
+    let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
+    let mut scratch = ParserScratch::default();
+    let source = b"const answer = 'value'; // comment";
+    let mut prefix = Vec::new();
+    for demand in [TokenDemand::NodesOnly, TokenDemand::WithTokens] {
+        let writer = tree.projected_writer(
+            Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT),
+            demand,
+            source.len().into(),
+        );
+        crate::outbound::syntax::fixtures::contract::read(
+            &adapter,
+            writer,
+            &mut scratch,
+            &crate::outbound::syntax::fixtures::contract::request(source, "sample.ts"),
+        )
+        .expect("parse valid TypeScript");
+        let read = writer.finished();
+        let kinds = read.kind_codes();
+        if demand == TokenDemand::NodesOnly {
+            assert_eq!(read.node_count(), read.element_count());
+            assert!(
+                !log.completed()
+                    .iter()
+                    .any(|point| <&str>::from(*point).ends_with(".attach_leaves"))
+            );
+            prefix.extend_from_slice(kinds);
+        } else {
+            assert!(kinds.len() > prefix.len());
+            assert_eq!(usize::from(read.node_count()), prefix.len());
+            assert!(kinds.starts_with(&prefix));
+        }
+    }
 }

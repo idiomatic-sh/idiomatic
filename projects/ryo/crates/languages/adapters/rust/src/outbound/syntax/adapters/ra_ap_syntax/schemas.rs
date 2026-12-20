@@ -10,7 +10,7 @@ use ra_ap_parser::StrStep;
 use ra_ap_syntax::SyntaxKind;
 use ryo_language::Count;
 use ryo_language::Offset;
-use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::{ByteSlice, ValidatedSource};
 use std::borrow::Cow;
 
 /// One step of the parser's events.
@@ -388,14 +388,16 @@ syntax_kind_map! {
 
 /// The text of `source`, replacing invalid UTF-8 bytes with `UNREADABLE` so byte offsets are preserved.
 pub(super) fn repaired(bytes: ByteSlice<'_>) -> Repaired<'_> {
-    let source: &[u8] = bytes.into();
-    if let Ok(text) = std::str::from_utf8(source) {
-        return Repaired(Cow::Borrowed(text));
+    let source = ValidatedSource::from(bytes);
+    let prefix = <&str>::from(&source);
+    if source.as_ref().is_empty() {
+        return Repaired(Cow::Borrowed(prefix));
     }
-    let mut text = String::with_capacity(source.len());
-    for chunk in source.utf8_chunks() {
-        text.push_str(chunk.valid());
-        text.extend(chunk.invalid().iter().map(|_| UNREADABLE));
+    let mut text = String::with_capacity(<&[u8]>::from(bytes).len());
+    text.push_str(prefix);
+    for run in source.as_ref() {
+        text.extend((text.len()..run.start).map(|_| UNREADABLE));
+        text.push_str(run.text);
     }
     Repaired(Cow::Owned(text))
 }

@@ -41,6 +41,7 @@ use ryo_language::Offset;
 use ryo_language::PointName;
 use ryo_language::Position;
 use ryo_language::ReportText;
+use ryo_language::TokenDemand;
 use ryo_language::author::concepts::decoded::types::FloatBits;
 use std::borrow::Cow;
 
@@ -179,11 +180,15 @@ impl<B: OutputServicePort> EmitServicePort for B {
                 );
             }
             Step::Token(kind, length) => {
-                cursor.next = Position::from(u32::from(cursor.next).saturating_add(1));
                 let end = Offset::from(
                     u32::from(cursor.position)
                         .saturating_add(u32::try_from(usize::from(*length)).unwrap_or(u32::MAX)),
                 );
+                if self.token_demand() == TokenDemand::NodesOnly {
+                    cursor.position = end;
+                    return;
+                }
+                cursor.next = Position::from(u32::from(cursor.next).saturating_add(1));
                 let from = usize::try_from(u32::from(cursor.position)).unwrap_or(usize::MAX);
                 let to = usize::try_from(u32::from(end)).unwrap_or(usize::MAX);
                 let bits = syntax_types::kind_bits(schemas::kind_of(*kind));

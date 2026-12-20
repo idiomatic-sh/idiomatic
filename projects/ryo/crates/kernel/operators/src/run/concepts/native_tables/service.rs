@@ -24,29 +24,8 @@ use ryo_table::table_write::interface::TableWriteServicePort as _;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::tree_lookup::interface::TreeLookupServicePort as _;
 use ryo_tree::tree_read::types::{
-    Element, FieldCode, FileColumns, FileSummary, KindBits, Presence, SpanValidity, TokenText,
+    Element, FieldCode, FileSummary, KindBits, Presence, SpanValidity, TokenText,
 };
-
-/// Only a read of the invalid endpoint faults, even when its kind contains other bad spans.
-fn check_place(
-    tree: &FileColumns,
-    at: Position,
-    offset: Count,
-    bytes: Count,
-) -> Result<(), OperatorFault> {
-    let own = if at < FileSummary::from(tree).own_end {
-        Presence::Present
-    } else {
-        Presence::Absent
-    };
-    let kind = Element::from((tree, at)).kind;
-    if SpanValidity::from((tree, kind, bytes, own)).invalid_places == Presence::Present
-        && offset > bytes
-    {
-        return Err(OperatorFault::InvalidSpan);
-    }
-    Ok(())
-}
 
 /// Tree values that still need the open file or its dictionary are resolved during the write.
 enum NativeValue<'a> {
@@ -237,7 +216,7 @@ where
         else {
             return Ok(BucketMaterialize::Declined);
         };
-        let Some(slices) = self.bucket_slices(projection.form, extent, &required)? else {
+        let Some(slices) = self.bucket_slices(projection, extent, &required)? else {
             return Ok(BucketMaterialize::Declined);
         };
         if let BucketBudget::Below(budget) = max_bucket_rows {
@@ -312,7 +291,7 @@ where
     /// Collect matching slices directly from the original tree.
     fn bucket_slices(
         &self,
-        form: TreeForm,
+        projection: NativeProjection<'_>,
         extent: NativeExtent,
         required: &[LiteralWord],
     ) -> Result<Option<Vec<&'a [Position]>>, OperatorFault> {
@@ -328,15 +307,31 @@ where
             NativeExtent::Filled => return Ok(None),
         };
         let mut slices = Vec::new();
-        match form {
+        match projection.form {
             TreeForm::Elements => {
                 let kind_words = inputs.kind_words();
-                if inputs
-                    .tree_reader()
-                    .kinds(tree)
-                    .any(|code| usize::from(u16::from(code)) >= kind_words.len())
-                {
-                    return Err(OperatorFault::Unbound);
+                let bytes = Count::from(<&[u8]>::from(resources.source()).len());
+                let own = if matches!(extent, NativeExtent::Own) {
+                    Presence::Present
+                } else {
+                    Presence::Absent
+                };
+                let reads_text =
+                    projection.columns.is_empty() || projection.columns.contains(&2_u32.into());
+                let check_text = reads_text
+                    && SpanValidity::from((tree, bytes, own)).invalid_text == Presence::Present;
+                for code in inputs.tree_reader().kinds(tree) {
+                    let index = usize::from(u16::from(code));
+                    if index >= kind_words.len() {
+                        return Err(OperatorFault::Unbound);
+                    }
+                    if check_text
+                        && inputs.text_kinds().get(index) == Some(&TextCarriage::Carries)
+                        && SpanValidity::from((tree, code, bytes, own)).invalid_text
+                            == Presence::Present
+                    {
+                        return Ok(None);
+                    }
                 }
                 for (code, word) in kind_words.iter().enumerate() {
                     let target = LiteralWord(u64::from(*word));
@@ -397,6 +392,16 @@ where
         let mut fields = std::iter::repeat_with(|| TableFillServicePort::take(&mut out))
             .take(width)
             .collect::<Vec<_>>();
+        // Only a requested bad endpoint faults. An invalid kind elsewhere in
+        // the tree merely enables the bounds check for this projection.
+        let place_limit = if form == TreeForm::Places {
+            let bytes = <&[u8]>::from(self.resources.source()).len();
+            (SpanValidity::from((tree, bytes.into(), Presence::Absent)).invalid_places
+                == Presence::Present)
+                .then_some(bytes)
+        } else {
+            None
+        };
         let written = positions.into_iter().try_for_each(|number| {
             let at = number?;
             if form == TreeForm::Edges
@@ -439,7 +444,9 @@ where
                         let source = self.resources.source();
                         let offset = usize::try_from(u32::from(offset))
                             .map_err(|_overflow| OperatorFault::InvalidSpan)?;
-                        check_place(tree, at, offset.into(), <&[u8]>::from(source).len().into())?;
+                        if place_limit.is_some_and(|limit| offset > limit) {
+                            return Err(OperatorFault::InvalidSpan);
+                        }
                         let starts = &mut self.buffers.0.scratch.lines;
                         if starts.is_empty() {
                             starts.extend(line_starts(source));

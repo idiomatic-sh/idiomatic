@@ -14,6 +14,7 @@ use crate::domain::mention::constants::MENTION;
 use crate::domain::mention::interface::MentionServicePort;
 use crate::domain::model::interface::ModelServicePort;
 use crate::domain::syntax::types::{Kind, Leaf, ParserScratch, TokenBitWord};
+use ryo_language::TokenDemand;
 use ryo_language::author::concepts::element_reads::types::TableBuilder;
 use ryo_language::author::types::{Bytes, SourcePath, SyntaxCompleteness};
 use ryo_language::connection::concepts::fillers::interface::{
@@ -338,6 +339,8 @@ where
         WalkUseCaseImpl<'a, Tree, Self, V>;
 
     const KIND_COUNT: Count = Count(Node::COUNT + Token::COUNT + Extra::COUNT);
+    // The full Rust view numbers token leaves in preorder alongside syntax nodes.
+    const NODE_ID_DEMAND: TokenDemand = TokenDemand::WithTokens;
 
     fn capabilities(&self) -> &'static [OptionalCapability] {
         &[]

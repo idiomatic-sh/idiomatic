@@ -1,6 +1,7 @@
 //! Token slots and worker-local staging state for numbering.
 use crate::tree_read::types::{ChildOrdinal, EmbeddedMapping, FieldCode, KindBits};
 use ryo_table::table::types::{ByteSpan, Offset, Position};
+use std::collections::HashMap;
 /// Native offset into pending parser storage.
 type StagingOffset = usize;
 /// A token needs a parent to be recorded.
@@ -81,6 +82,8 @@ pub(super) struct Staging {
     pub written: Vec<Position>,
     /// Tokens waiting for final segment positions.
     pub pending: Vec<PendingToken>,
+    /// Next child ordinal for each host with embedded roots in this file.
+    pub attachments: HashMap<Position, ChildOrdinal>,
     /// Current file or embedded coordinate mapping.
     pub segment: Segment,
     /// Initial position of the current segment.

@@ -11,6 +11,7 @@ use ryo_operators::steps::types::RelationInput;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_table::table::schema::ColumnNumber;
 
+use ryo_language::TokenDemand;
 use ryo_language::author::types::RootPath;
 use ryo_language::author::types::SourcePath;
 use ryo_language::connection::concepts::language_port::types::LanguageNumber;
@@ -291,6 +292,8 @@ pub struct ScanVocabulary {
 pub struct LanguageWalkSnapshot {
     /// Number of grammar codes reserved for nodes.
     pub node_kinds: Count,
+    /// Token projection needed to preserve physical node IDs.
+    pub node_id_demand: TokenDemand,
     /// Dense bindings whose prepared tree reads can observe tokens.
     pub token_bindings: FxHashSet<BindingNumber>,
     /// Relations for which `WalkEngine::includes_expansions(rel)` returns `Included`.

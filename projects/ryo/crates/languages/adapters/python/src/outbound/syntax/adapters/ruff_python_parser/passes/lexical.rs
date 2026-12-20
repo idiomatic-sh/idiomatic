@@ -13,7 +13,7 @@ use ruff_text_size::Ranged as _;
 use ryo_language::Instruments;
 use ryo_language::Offset;
 use ryo_language::PointName;
-use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::{ByteSlice, ValidatedSource};
 use std::borrow::Cow;
 
 /// Parser recovery does not by itself make comment or indentation facts incomplete.
@@ -122,14 +122,16 @@ pub(in super::super) fn covered(
 /// The text the library reads for `bytes`: the bytes themselves when they are UTF-8, or else each byte that is not part of a
 /// character replaced by one the lexer cannot read, so every offset is the file's.
 pub(in super::super) fn readable(bytes: ByteSlice<'_>) -> Readable<'_> {
-    let bytes: &[u8] = bytes.into();
-    if let Ok(text) = std::str::from_utf8(bytes) {
-        return Readable(Cow::Borrowed(text));
+    let source = ValidatedSource::from(bytes);
+    let prefix = <&str>::from(&source);
+    if source.as_ref().is_empty() {
+        return Readable(Cow::Borrowed(prefix));
     }
-    let mut text = String::with_capacity(bytes.len());
-    for chunk in bytes.utf8_chunks() {
-        text.push_str(chunk.valid());
-        text.extend(chunk.invalid().iter().map(|_| UNREADABLE));
+    let mut text = String::with_capacity(<&[u8]>::from(bytes).len());
+    text.push_str(prefix);
+    for run in source.as_ref() {
+        text.extend((text.len()..run.start).map(|_| UNREADABLE));
+        text.push_str(run.text);
     }
     Readable(Cow::Owned(text))
 }

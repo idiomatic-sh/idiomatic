@@ -18,9 +18,10 @@ pub struct ByteSlice<'a>(
     pub(super) Option<&'a ValidatedSource<'a>>,
 );
 
-/// A valid run following malformed input. Offsets always refer to the original bytes.
+/// Valid text after one malformed UTF-8 sequence. The gap from the preceding
+/// run is the exact diagnostic interval, even for consecutive malformed bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct SourceRun<'a> {
+pub struct SourceRun<'a> {
     /// Offset of the first valid byte.
     pub start: SourceIndex,
     /// Borrowed UTF-8 run.

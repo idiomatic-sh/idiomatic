@@ -14,7 +14,7 @@ compile_error!("TM: project {{ library }} nodes and demanded tokens from the liv
 //! file is the root node and the text the library read is its token; bytes past the last valid UTF-8 are text it could not read, and
 //! the library's names stop in the schemas: what leaves is the language's own `Kind`.
 
-use ryo_language::{FieldCode, NameText, Offset, TreeWrite as _};
+use ryo_language::{FieldCode, NameText, Offset, TreeEventsServicePort as _};
 use crate::domain::extras::types::Extra;
 use crate::domain::syntax::types::kind_bits;
 use crate::domain::syntax::types::Kind;
@@ -71,7 +71,7 @@ impl<Tree: TreeRead, I: Instruments> BoundSyntaxServicePort for Syntax{{ library
         // Parse <&str>::from(&source) with {{ library }} and close the node prefix here.
         // Preserve byte offsets for malformed input and publish diagnostics through self.writer.
         if demand == ryo_language::TokenDemand::WithTokens {
-            self.writer.materialize_tokens(compile_error!("TM: iterate TokenProjection from the live parse in parser order"));
+            let _mixed = self.writer.materialize_tokens(compile_error!("TM: iterate TokenProjection from the live parse in parser order"));
         }
         Ok(())
 {% else %}        let bytes: &[u8] = request.source.into();
@@ -82,18 +82,27 @@ impl<Tree: TreeRead, I: Instruments> BoundSyntaxServicePort for Syntax{{ library
         let length = Offset::from(u32::try_from(bytes.len()).unwrap_or(u32::MAX));
         let start = Offset::from(0_u32);
         let field = FieldCode::from(0_u16);
+        let demand = builder.token_demand();
+        builder.defer_tokens();
         builder.enter_node(kind_bits(piece_kind(Piece::File)), field, start);
-        if valid > start && builder.token_demand() == ryo_language::TokenDemand::WithTokens {
-            builder.token(kind_bits(piece_kind(Piece::Text)), field, start, valid);
-        }
         self.scratch.unread = (valid < length).then_some(ryo_language::ByteSpan { start: valid, end: length });
         if let Some(span) = self.scratch.unread {
-            if builder.token_demand() == ryo_language::TokenDemand::WithTokens {
-                builder.token(kind_bits(Kind::Extra(Extra::Error)), field, span.start, span.end);
-            }
             builder.diagnose(span.start, span.end, NameText::from(NOT_UTF8));
         }
         builder.leave_node(length);
+        if demand == ryo_language::TokenDemand::WithTokens {
+            let token = |kind, ordinal, span| ryo_language::TokenProjection {
+                parent: 0.into(), ordinal, kind: kind_bits(kind), field, span,
+                text: ryo_language::TokenText::AsWritten,
+            };
+            let written = (valid > start).then(|| token(
+                piece_kind(Piece::Text), 0.into(), ryo_language::ByteSpan { start, end: valid },
+            ));
+            let unread = self.scratch.unread.map(|span| token(
+                Kind::Extra(Extra::Error), u32::from(written.is_some()).into(), span,
+            ));
+            let _mixed = builder.materialize_tokens(written.into_iter().chain(unread));
+        }
         self.worker.instruments.leave(mark, &[]);
         Ok(())
 {% endif %}    }
@@ -111,7 +120,7 @@ given.files.'src/outbound/syntax/adapters/demo_parser/adapter.rs' = '''
 //! file is the root node and the text the library read is its token; bytes past the last valid UTF-8 are text it could not read, and
 //! the library's names stop in the schemas: what leaves is the language's own `Kind`.
 
-use ryo_language::{FieldCode, NameText, Offset, TreeWrite as _};
+use ryo_language::{FieldCode, NameText, Offset, TreeEventsServicePort as _};
 use crate::domain::extras::types::Extra;
 use crate::domain::syntax::types::kind_bits;
 use crate::domain::syntax::types::Kind;
@@ -170,18 +179,27 @@ impl<Tree: TreeRead, I: Instruments> BoundSyntaxServicePort for SyntaxDemoParser
         let length = Offset::from(u32::try_from(bytes.len()).unwrap_or(u32::MAX));
         let start = Offset::from(0_u32);
         let field = FieldCode::from(0_u16);
+        let demand = builder.token_demand();
+        builder.defer_tokens();
         builder.enter_node(kind_bits(piece_kind(Piece::File)), field, start);
-        if valid > start && builder.token_demand() == ryo_language::TokenDemand::WithTokens {
-            builder.token(kind_bits(piece_kind(Piece::Text)), field, start, valid);
-        }
         self.scratch.unread = (valid < length).then_some(ryo_language::ByteSpan { start: valid, end: length });
         if let Some(span) = self.scratch.unread {
-            if builder.token_demand() == ryo_language::TokenDemand::WithTokens {
-                builder.token(kind_bits(Kind::Extra(Extra::Error)), field, span.start, span.end);
-            }
             builder.diagnose(span.start, span.end, NameText::from(NOT_UTF8));
         }
         builder.leave_node(length);
+        if demand == ryo_language::TokenDemand::WithTokens {
+            let token = |kind, ordinal, span| ryo_language::TokenProjection {
+                parent: 0.into(), ordinal, kind: kind_bits(kind), field, span,
+                text: ryo_language::TokenText::AsWritten,
+            };
+            let written = (valid > start).then(|| token(
+                piece_kind(Piece::Text), 0.into(), ryo_language::ByteSpan { start, end: valid },
+            ));
+            let unread = self.scratch.unread.map(|span| token(
+                Kind::Extra(Extra::Error), u32::from(written.is_some()).into(), span,
+            ));
+            let _mixed = builder.materialize_tokens(written.into_iter().chain(unread));
+        }
         self.worker.instruments.leave(mark, &[]);
         Ok(())
     }
@@ -196,7 +214,7 @@ given.files.'src/outbound/syntax/adapters/demo_parser/adapter.rs' = '''
 //! file is the root node and the text the library read is its token; bytes past the last valid UTF-8 are text it could not read, and
 //! the library's names stop in the schemas: what leaves is the language's own `Kind`.
 
-use ryo_language::{FieldCode, NameText, Offset, TreeWrite as _};
+use ryo_language::{FieldCode, NameText, Offset, TreeEventsServicePort as _};
 use crate::domain::extras::types::Extra;
 use crate::domain::syntax::types::kind_bits;
 use crate::domain::syntax::types::Kind;
@@ -256,18 +274,27 @@ impl<Tree: TreeRead, I: Instruments> BoundSyntaxServicePort for SyntaxDemoParser
         let length = Offset::from(u32::try_from(bytes.len()).unwrap_or(u32::MAX));
         let start = Offset::from(0_u32);
         let field = FieldCode::from(0_u16);
+        let demand = builder.token_demand();
+        builder.defer_tokens();
         builder.enter_node(kind_bits(piece_kind(Piece::File)), field, start);
-        if valid > start && builder.token_demand() == ryo_language::TokenDemand::WithTokens {
-            builder.token(kind_bits(piece_kind(Piece::Text)), field, start, valid);
-        }
         self.scratch.unread = (valid < length).then_some(ryo_language::ByteSpan { start: valid, end: length });
         if let Some(span) = self.scratch.unread {
-            if builder.token_demand() == ryo_language::TokenDemand::WithTokens {
-                builder.token(kind_bits(Kind::Extra(Extra::Error)), field, span.start, span.end);
-            }
             builder.diagnose(span.start, span.end, NameText::from(NOT_UTF8));
         }
         builder.leave_node(length);
+        if demand == ryo_language::TokenDemand::WithTokens {
+            let token = |kind, ordinal, span| ryo_language::TokenProjection {
+                parent: 0.into(), ordinal, kind: kind_bits(kind), field, span,
+                text: ryo_language::TokenText::AsWritten,
+            };
+            let written = (valid > start).then(|| token(
+                piece_kind(Piece::Text), 0.into(), ryo_language::ByteSpan { start, end: valid },
+            ));
+            let unread = self.scratch.unread.map(|span| token(
+                Kind::Extra(Extra::Error), u32::from(written.is_some()).into(), span,
+            ));
+            let _mixed = builder.materialize_tokens(written.into_iter().chain(unread));
+        }
         self.worker.instruments.leave(mark, &[]);
         Ok(())
     }
@@ -289,7 +316,7 @@ given.files.'src/outbound/syntax/adapters/demo_parser/adapter.rs' = '''
 //! file is the root node and the text the library read is its token; bytes past the last valid UTF-8 are text it could not read, and
 //! the library's names stop in the schemas: what leaves is the language's own `Kind`.
 
-use ryo_language::{FieldCode, NameText, Offset, TreeWrite as _};
+use ryo_language::{FieldCode, NameText, Offset, TreeEventsServicePort as _};
 use crate::domain::extras::types::Extra;
 use crate::domain::syntax::types::kind_bits;
 use crate::domain::syntax::types::Kind;
@@ -352,7 +379,7 @@ given.files.'src/outbound/syntax/adapters/demo_parser/adapter.rs' = '''
 //! file is the root node and the text the library read is its token; bytes past the last valid UTF-8 are text it could not read, and
 //! the library's names stop in the schemas: what leaves is the language's own `Kind`.
 
-use ryo_language::{FieldCode, NameText, Offset, TreeWrite as _};
+use ryo_language::{FieldCode, NameText, Offset, TreeEventsServicePort as _};
 use crate::domain::extras::types::Extra;
 use crate::domain::syntax::types::kind_bits;
 use crate::domain::syntax::types::Kind;
@@ -409,18 +436,27 @@ impl<Tree: TreeRead, I: Instruments> BoundSyntaxServicePort for SyntaxDemoParser
         let length = Offset::from(u32::try_from(bytes.len()).unwrap_or(u32::MAX));
         let start = Offset::from(0_u32);
         let field = FieldCode::from(0_u16);
+        let demand = builder.token_demand();
+        builder.defer_tokens();
         builder.enter_node(kind_bits(piece_kind(Piece::File)), field, start);
-        if valid > start && builder.token_demand() == ryo_language::TokenDemand::WithTokens {
-            builder.token(kind_bits(piece_kind(Piece::Text)), field, start, valid);
-        }
         self.scratch.unread = (valid < length).then_some(ryo_language::ByteSpan { start: valid, end: length });
         if let Some(span) = self.scratch.unread {
-            if builder.token_demand() == ryo_language::TokenDemand::WithTokens {
-                builder.token(kind_bits(Kind::Extra(Extra::Error)), field, span.start, span.end);
-            }
             builder.diagnose(span.start, span.end, NameText::from(NOT_UTF8));
         }
         builder.leave_node(length);
+        if demand == ryo_language::TokenDemand::WithTokens {
+            let token = |kind, ordinal, span| ryo_language::TokenProjection {
+                parent: 0.into(), ordinal, kind: kind_bits(kind), field, span,
+                text: ryo_language::TokenText::AsWritten,
+            };
+            let written = (valid > start).then(|| token(
+                piece_kind(Piece::Text), 0.into(), ryo_language::ByteSpan { start, end: valid },
+            ));
+            let unread = self.scratch.unread.map(|span| token(
+                Kind::Extra(Extra::Error), u32::from(written.is_some()).into(), span,
+            ));
+            let _mixed = builder.materialize_tokens(written.into_iter().chain(unread));
+        }
         self.worker.instruments.leave(mark, &[]);
         Ok(())
     }
@@ -439,7 +475,7 @@ given.files.'src/outbound/syntax/adapters/demo_parser/adapter.rs' = '''
 //! file is the root node and the text the library read is its token; bytes past the last valid UTF-8 are text it could not read, and
 //! the library's names stop in the schemas: what leaves is the language's own `Kind`.
 
-use ryo_language::{FieldCode, NameText, Offset, TreeWrite as _};
+use ryo_language::{FieldCode, NameText, Offset, TreeEventsServicePort as _};
 use crate::domain::extras::types::Extra;
 use crate::domain::syntax::types::kind_bits;
 use crate::domain::syntax::types::Kind;
@@ -497,18 +533,27 @@ impl<Tree: TreeRead, I: Instruments> BoundSyntaxServicePort for SyntaxDemoParser
         let length = Offset::from(u32::try_from(bytes.len()).unwrap_or(u32::MAX));
         let start = Offset::from(0_u32);
         let field = FieldCode::from(0_u16);
+        let demand = builder.token_demand();
+        builder.defer_tokens();
         builder.enter_node(kind_bits(piece_kind(Piece::File)), field, start);
-        if valid > start && builder.token_demand() == ryo_language::TokenDemand::WithTokens {
-            builder.token(kind_bits(piece_kind(Piece::Text)), field, start, valid);
-        }
         self.scratch.unread = (valid < length).then_some(ryo_language::ByteSpan { start: valid, end: length });
         if let Some(span) = self.scratch.unread {
-            if builder.token_demand() == ryo_language::TokenDemand::WithTokens {
-                builder.token(kind_bits(Kind::Extra(Extra::Error)), field, span.start, span.end);
-            }
             builder.diagnose(span.start, span.end, NameText::from(NOT_UTF8));
         }
         builder.leave_node(length);
+        if demand == ryo_language::TokenDemand::WithTokens {
+            let token = |kind, ordinal, span| ryo_language::TokenProjection {
+                parent: 0.into(), ordinal, kind: kind_bits(kind), field, span,
+                text: ryo_language::TokenText::AsWritten,
+            };
+            let written = (valid > start).then(|| token(
+                piece_kind(Piece::Text), 0.into(), ryo_language::ByteSpan { start, end: valid },
+            ));
+            let unread = self.scratch.unread.map(|span| token(
+                Kind::Extra(Extra::Error), u32::from(written.is_some()).into(), span,
+            ));
+            let _mixed = builder.materialize_tokens(written.into_iter().chain(unread));
+        }
         self.worker.instruments.leave(mark, &[]);
         Ok(())
     }
@@ -526,7 +571,7 @@ given.files.'src/outbound/syntax/adapters/demo_parser/adapter.rs' = '''
 //! file is the root node and the text the library read is its token; bytes past the last valid UTF-8 are text it could not read, and
 //! the library's names stop in the schemas: what leaves is the language's own `Kind`.
 
-use ryo_language::{FieldCode, NameText, Offset, TreeWrite as _};
+use ryo_language::{FieldCode, NameText, Offset, TreeEventsServicePort as _};
 use crate::domain::extras::types::Extra;
 use crate::domain::syntax::types::kind_bits;
 use crate::domain::syntax::types::Kind;
@@ -580,18 +625,27 @@ impl<Tree: TreeRead, I: Instruments> BoundSyntaxServicePort for SyntaxDemoParser
         let length = Offset::from(u32::try_from(bytes.len()).unwrap_or(u32::MAX));
         let start = Offset::from(0_u32);
         let field = FieldCode::from(0_u16);
+        let demand = builder.token_demand();
+        builder.defer_tokens();
         builder.enter_node(kind_bits(piece_kind(Piece::File)), field, start);
-        if valid > start && builder.token_demand() == ryo_language::TokenDemand::WithTokens {
-            builder.token(kind_bits(piece_kind(Piece::Text)), field, start, valid);
-        }
         self.scratch.unread = (valid < length).then_some(ryo_language::ByteSpan { start: valid, end: length });
         if let Some(span) = self.scratch.unread {
-            if builder.token_demand() == ryo_language::TokenDemand::WithTokens {
-                builder.token(kind_bits(Kind::Extra(Extra::Error)), field, span.start, span.end);
-            }
             builder.diagnose(span.start, span.end, NameText::from(NOT_UTF8));
         }
         builder.leave_node(length);
+        if demand == ryo_language::TokenDemand::WithTokens {
+            let token = |kind, ordinal, span| ryo_language::TokenProjection {
+                parent: 0.into(), ordinal, kind: kind_bits(kind), field, span,
+                text: ryo_language::TokenText::AsWritten,
+            };
+            let written = (valid > start).then(|| token(
+                piece_kind(Piece::Text), 0.into(), ryo_language::ByteSpan { start, end: valid },
+            ));
+            let unread = self.scratch.unread.map(|span| token(
+                Kind::Extra(Extra::Error), u32::from(written.is_some()).into(), span,
+            ));
+            let _mixed = builder.materialize_tokens(written.into_iter().chain(unread));
+        }
         self.worker.instruments.leave(mark, &[]);
         Ok(())
     }

@@ -29,7 +29,9 @@ use crate::outbound::embedded::types::Markup;
 use crate::outbound::notes::interface::NotesOutboundPort;
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::types::{TypescriptPoint, WalkNotes};
-use ryo_language::author::types::{ByteSlice, Bytes, SourcePath, SyntaxCompleteness};
+use ryo_language::author::types::{
+    ByteSlice, Bytes, SourcePath, SyntaxCompleteness, ValidatedSource,
+};
 use ryo_language::connection::concepts::fillers::interface::{
     FileNotes, FillersServicePort, NamedFills,
 };
@@ -59,7 +61,6 @@ use ryo_language::{
     RowsServicePort, TableFillServicePort as TableFill, TextCarriage,
     TreeReadServicePort as TreeRead, UnknownName,
 };
-use std::str::Utf8Error;
 use strum::EnumCount as _;
 
 /// Keep script offsets and line endings aligned with the host, masking all other bytes.
@@ -94,8 +95,12 @@ fn script_bytes<'a>(
 }
 
 /// Accept only complete UTF-8 hosts so extracted spans always refer to the original bytes.
-fn markup_of(source: ByteSlice<'_>) -> Result<Markup<'_>, Utf8Error> {
-    std::str::from_utf8(<&[u8]>::from(source)).map(Markup)
+fn markup_of(source: ByteSlice<'_>) -> Option<Markup<'_>> {
+    let checked = ValidatedSource::from(source);
+    checked
+        .as_ref()
+        .is_empty()
+        .then(|| Markup(<&str>::from(&checked)))
 }
 
 /// Collaborators injected into the TypeScript walk use case.
@@ -178,13 +183,13 @@ where
     ) -> Recognition {
         out.0.clear();
         if self.ports.vue.claims(path) == Recognition::Reads {
-            if let Ok(markup) = markup_of(source) {
+            if let Some(markup) = markup_of(source) {
                 self.ports.vue.blocks(markup, out);
             }
             return Recognition::Reads;
         }
         if self.ports.svelte.claims(path) == Recognition::Reads {
-            if let Ok(markup) = markup_of(source) {
+            if let Some(markup) = markup_of(source) {
                 self.ports.svelte.blocks(markup, out);
             }
             return Recognition::Reads;

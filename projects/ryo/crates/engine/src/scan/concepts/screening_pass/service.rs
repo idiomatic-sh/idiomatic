@@ -524,6 +524,7 @@ where
                     request.verdicts,
                 );
                 drop(view);
+                context::preserve_text_faults(group, tree, request);
                 context::force_split_verdicts(
                     &view_inputs.group.bound,
                     request.binding_nums,
@@ -671,6 +672,7 @@ where
                         request.verdicts,
                     );
                     drop(view);
+                    context::preserve_text_faults(group, tree, request);
                     counts = ScreenResults::from(&worker_group.screen_scratch);
                 }
                 owner.instruments().leave(checks_start, &[]);

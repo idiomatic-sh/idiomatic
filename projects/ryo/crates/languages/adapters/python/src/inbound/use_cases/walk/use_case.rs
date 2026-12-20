@@ -37,7 +37,9 @@ use crate::outbound::syntax::interface::ParsedModuleServicePort as _;
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::types::{PythonPoint, PythonWalk};
 use core::cell::OnceCell;
-use ryo_language::author::types::{ByteSlice, Bytes, FixedNames, SourcePath, SyntaxCompleteness};
+use ryo_language::author::types::{
+    ByteSlice, Bytes, FixedNames, SourcePath, SyntaxCompleteness, ValidatedSource,
+};
 use ryo_language::connection::concepts::fillers::interface::{
     FileNotes, FillersServicePort, NamedFills, SyntaxRenderer, SyntaxWriter,
 };
@@ -459,10 +461,14 @@ where
             elements_written = u64::try_from(usize::from(FileSummary::from(finalized).elements))
                 .unwrap_or(u64::MAX);
             let target = model.target;
-            let text = match walked_ast.recovered.as_ref().map(|text| text.0.as_str()) {
-                Some(text) => text,
-                None => std::str::from_utf8(request.source.into())
-                    .map_err(|_invalid_utf8| WalkError::Library)?,
+            let text = if let Some(text) = &walked_ast.recovered {
+                text.0.as_str()
+            } else {
+                let checked = ValidatedSource::from(request.source);
+                if !checked.as_ref().is_empty() {
+                    return Err(WalkError::Library);
+                }
+                <&str>::from(&checked)
             };
             let mut walk_file = PythonWalkState {
                 file: WalkFileState {

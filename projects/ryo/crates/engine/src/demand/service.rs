@@ -233,6 +233,13 @@ fn accumulate_binding_demand(
         .0
         .map_err(|err| BindingRefusal::from(err.to_string()))?;
     accum.demand.has_plan = Presence::Present;
+    let screen = ScreenDemand::from((&group.screens, binding_num));
+    if screen.has_word_clauses == Presence::Present
+        || screen.needs_word_interning == Presence::Present
+    {
+        accum.demand.needs_words = Presence::Present;
+        accum.demand.needs_tokens = Presence::Present;
+    }
     if group.walk.token_bindings.contains(&binding_num)
         || !reads.filled.is_empty()
         || !reads.declared.is_empty()
@@ -278,11 +285,7 @@ fn accumulate_binding_demand(
     let gate_tree = BoundGateReadsView::from((&group.bound, binding_num))
         .0
         .map_or(reads.tree.as_ref(), |gate| gate.gate_tree);
-    for &need in gate_tree.iter().chain(
-        ScreenDemand::from((&group.screens, binding_num))
-            .tree_needs
-            .iter(),
-    ) {
+    for &need in gate_tree.iter().chain(screen.tree_needs.iter()) {
         match need {
             TreeNeed::Fields => accum.demand.needs_fields = Presence::Present,
             TreeNeed::Words => accum.demand.needs_words = Presence::Present,

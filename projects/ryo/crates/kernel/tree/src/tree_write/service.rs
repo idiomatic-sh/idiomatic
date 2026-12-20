@@ -29,9 +29,12 @@ impl<I: Instruments> TreeWriteServicePort for TreeWriteService<I> {
     }
     fn present(&self, columns: &mut FileColumns, kinds: Count) {
         let publish = || {
+            let mut invalid = SpanBits::default();
             for bounds in &mut columns.bounds {
                 bounds.invalid = SpanBits::from((&*bounds, columns.source_length));
+                invalid.0 |= bounds.invalid.0;
             }
+            columns.invalid = Some(invalid);
             let width = usize::from(kinds).max(
                 columns
                     .topology
@@ -68,10 +71,10 @@ impl From<(&FileColumns, KindBits, Count)> for SpanBits {
         let Some(bounds) = columns.bounds.get(usize::from(u16::from(kind))) else {
             return Self::default();
         };
-        if length == columns.source_length {
+        if length == columns.source_length && columns.invalid.is_some() {
             return bounds.invalid;
         }
-        // Replay callers can lend a shorter byte slice than the parser visited.
+        // Classification can precede publication and replays can lend a shorter slice.
         Self::from((bounds, length))
     }
 }
@@ -90,7 +93,31 @@ impl From<(&SpanBounds, Count)> for SpanBits {
 
 impl From<(&FileColumns, KindBits, Count, Presence)> for SpanValidity {
     fn from((columns, kind, length, own): (&FileColumns, KindBits, Count, Presence)) -> Self {
-        let flags = SpanBits::from((columns, kind, length)).0;
+        Self::from((SpanBits::from((columns, kind, length)), own))
+    }
+}
+
+/// A fast conservative check for readers that may skip entire buckets.
+impl From<(&FileColumns, Count, Presence)> for SpanValidity {
+    fn from((columns, length, own): (&FileColumns, Count, Presence)) -> Self {
+        let flags = if length == columns.source_length
+            && let Some(flags) = columns.invalid
+        {
+            flags
+        } else {
+            SpanBits(
+                columns
+                    .bounds
+                    .iter()
+                    .fold(0, |bits, bounds| bits | SpanBits::from((bounds, length)).0),
+            )
+        };
+        Self::from((flags, own))
+    }
+}
+
+impl From<(SpanBits, Presence)> for SpanValidity {
+    fn from((SpanBits(flags), own): (SpanBits, Presence)) -> Self {
         let mask = match own {
             Presence::Present => 1,
             Presence::Absent => 2,

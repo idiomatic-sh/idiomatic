@@ -3,9 +3,7 @@ use crate::fake_store::Store;
 use crate::graph;
 use crate::program_factory::{base, col_glob_any, select_where};
 use crate::recorder::PointLog;
-use crate::rule_factory::{
-    SplitEmit, antijoin_on, col_eq_text, col_ne_text, expr_and, project_cols,
-};
+use crate::rule_factory::{SplitEmit, antijoin_on, col_ne_text, project_cols};
 use crate::scan_factory::{DemoHost, DemoProjectTables, RecordingSink};
 use crate::scan_harness::{LargeTextHost, ScanHarnessSpec};
 use crate::store_recorder::{CrossingSnapshot, Crossings};
@@ -33,6 +31,7 @@ use ryo_language::author::types::ProjectSearchScope;
 use ryo_language::author::types::RootPath;
 use ryo_language::author::types::SourcePath;
 use ryo_language::connection::concepts::language_port::types::LanguageNumber;
+use ryo_operators::compare::types::PlanExpression;
 use ryo_operators::operator_catalog::errors::OperatorFault;
 use ryo_programs::load::types::Programs;
 use ryo_relations::catalog::types::Relation;
@@ -254,7 +253,7 @@ fn active_prefix_uses_the_scan_recorder_on_the_selected_tree() {
         0_u32,
         vec![
             base(0_u32),
-            select_where(0_usize, col_eq_text("kind", "function")),
+            select_where(0_usize, rule::col_eq_text("kind", "function")),
             project_cols(1_usize, &["file", "span", "id"]),
         ],
         2_usize,
@@ -528,7 +527,10 @@ fn build_crossing_programs() -> Programs {
             project_cols(0_usize, &["file", "name"]),
             select_where(
                 1_usize,
-                expr_and(col_eq_text("name", "fn_000"), col_ne_text("name", "fn_000")),
+                rule::expr_and(
+                    rule::col_eq_text("name", "fn_000"),
+                    col_ne_text("name", "fn_000"),
+                ),
             ),
         ],
         2_usize,
@@ -1565,7 +1567,7 @@ fn enabled_node_only_query_never_projects_the_token_suffix() {
                 u32::try_from(index).unwrap(),
                 vec![
                     base(0),
-                    select_where(0, col_eq_text("kind", kind)),
+                    select_where(0, rule::col_eq_text("kind", kind)),
                     project_cols(1, &["file", "span", "id"]),
                 ],
                 2,
@@ -1575,11 +1577,16 @@ fn enabled_node_only_query_never_projects_the_token_suffix() {
             )
         })
         .collect::<Vec<_>>();
-    let programs = plan::build_programs(
-        &[plan::catalog_plan_relation(Relation::SyntaxTree)],
-        &rules,
-        &KIND_NAMES,
-    );
+    let mut relation = plan::catalog_plan_relation(Relation::SyntaxTree);
+    relation.shape = relation
+        .shape
+        .as_ref()
+        .iter()
+        .filter(|column| column.name.as_ref() != "text")
+        .cloned()
+        .collect::<Vec<_>>()
+        .into();
+    let programs = plan::build_programs(&[relation], &rules, &KIND_NAMES);
     let spec = ScanHarnessSpec {
         programs: &programs,
         supplied_relations: &[Relation::SyntaxTree],
@@ -1610,4 +1617,109 @@ fn enabled_node_only_query_never_projects_the_token_suffix() {
             assert_eq!(log.count_sum("language.walk", "elements"), total);
         }
     });
+}
+
+/// Compare ordinary demand with the full projection forced by requesting notes.
+fn token_fault(condition: PlanExpression, source: &[u8]) -> FileRefusal {
+    let log = PointLog::default();
+    let rule = plan::local_planned_rule(
+        0,
+        vec![
+            base(0),
+            select_where(0, condition),
+            project_cols(1, &["file", "span", "id"]),
+        ],
+        2,
+        "file",
+        0,
+        &["span"],
+    );
+    let programs = plan::build_programs(
+        &[plan::catalog_plan_relation(Relation::SyntaxTree)],
+        &[rule],
+        &KIND_NAMES,
+    );
+    let spec = ScanHarnessSpec {
+        programs: &programs,
+        supplied_relations: &[Relation::SyntaxTree],
+        offered_relations: &[Relation::SyntaxTree],
+        rule_count: 1,
+        unclaimed_count: 0,
+        paths: &[
+            SourcePath::from("ordinary.ext"),
+            SourcePath::from("forced.ext"),
+        ],
+    };
+    let mut faults = Vec::new();
+    scan::with_scan_worker(&file::scan_service(log.clone()), &log, &spec, |session| {
+        let enabled = [scan::enabled_rule(
+            session.places[0],
+            SyntaxGate::AcceptedOnly,
+            RowKeeping::EveryRow,
+            0,
+        )];
+        for (index, notes) in [
+            (0, ProjectNotes::Unwanted),
+            (
+                1,
+                ProjectNotes::Wanted {
+                    manifest: ManifestRole::NotManifest,
+                },
+            ),
+        ] {
+            let (scan, answers) = session.scan_claimed(
+                index,
+                source,
+                ExecutablePermission::NotExecutable,
+                SelectionNumber::from(index),
+                &enabled,
+                notes,
+            );
+            scan.status.expect("file delivered");
+            let RuleAnswer::Refused(fault) = &answers.rules[0].answer else {
+                panic!(
+                    "expected operator refusal, got {:?}",
+                    answers.rules[0].answer
+                );
+            };
+            faults.push(fault.clone());
+        }
+    });
+    assert_eq!(faults[0], faults[1]);
+    faults.remove(0)
+}
+
+#[test]
+fn token_fault_from_invalid_literal_precedes_kind_filter() {
+    let condition = rule::expr_and(
+        rule::col_matches("text", "[invalid"),
+        rule::col_eq_text("kind", "root"),
+    );
+    assert!(
+        matches!(token_fault(condition, b"one"), FileRefusal::Unbound(reason) if reason.as_ref().contains("regex [invalid"))
+    );
+}
+
+#[test]
+fn token_fault_from_dynamic_pattern_precedes_kind_filter() {
+    let PlanExpression::Call(mut call) = rule::col_matches("text", "x") else {
+        panic!("expected matches");
+    };
+    call.arguments.reverse();
+    let condition = rule::expr_and(
+        PlanExpression::Call(call),
+        rule::col_eq_text("kind", "root"),
+    );
+    assert!(matches!(
+        token_fault(condition, b"["),
+        FileRefusal::Operator(OperatorFault::InvalidPattern(_))
+    ));
+}
+
+#[test]
+fn token_fault_from_text_base_precedes_kind_filter() {
+    assert_eq!(
+        token_fault(rule::col_eq_text("kind", "root"), b"<invalid-span>"),
+        FileRefusal::Operator(OperatorFault::InvalidSpan)
+    );
 }

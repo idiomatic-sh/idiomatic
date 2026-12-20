@@ -166,13 +166,22 @@ impl<'a> From<ByteSlice<'a>> for ValidatedSource<'a> {
         });
         let mut recovery = Vec::new();
         for chunk in chunks {
-            if !chunk.valid().is_empty() {
-                recovery.push(SourceRun {
-                    start,
-                    text: chunk.valid(),
-                });
-            }
+            recovery.push(SourceRun {
+                start,
+                text: chunk.valid(),
+            });
             start += chunk.valid().len() + chunk.invalid().len();
+        }
+        // A trailing malformed sequence has no following chunk.
+        if start > prefix.len()
+            && recovery
+                .last()
+                .is_none_or(|run| run.start + run.text.len() < start)
+        {
+            recovery.push(SourceRun {
+                start,
+                text: EMPTY_STR,
+            });
         }
         Self {
             bytes,
@@ -191,6 +200,12 @@ impl<'a> From<&'a ValidatedSource<'a>> for ByteSlice<'a> {
 impl PartialEq for ByteSlice<'_> {
     fn eq(&self, other: &Self) -> bool {
         self.0 == other.0
+    }
+}
+
+impl<'a> AsRef<[SourceRun<'a>]> for ValidatedSource<'a> {
+    fn as_ref(&self) -> &[SourceRun<'a>] {
+        self.recovery.as_ref()
     }
 }
 

@@ -1,7 +1,7 @@
 description = "Syntax passes may emit raw spans and decoded spellings but cannot probe or populate a dictionary."
 why = "A live parser visit writes nodes first and projects tokens only on engine demand. Word identity belongs to consumers that need a key."
 query = '''
-let probes = select file,span from "static-call" where glob_any(target,"{intern,find_slot,*::intern,*::find_slot}");
+let probes = select file,span from "static-call" where glob_any(target,"{intern,intern_source,intern_derived,intern_word,intern_all,find_slot,commit_name,vocabulary_symbol,LookupServicePort::find,Dictionaries::find,*::intern,*::intern_source,*::intern_derived,*::intern_word,*::intern_all,*::find_slot,*::commit_name,*::vocabulary_symbol,*::LookupServicePort::find,*::Dictionaries::find}");
 emit probes subject "file" key("span");
 '''
 [diagnostic]
@@ -9,11 +9,11 @@ primary = "span"
 message = "Eager dictionary access during syntax projection"
 help = "Emit token spans or decoded text and intern only when a consumer needs a word."
 [given]
-include = ["passes/**/*.rs"]
+include = ["adapter.rs", "writer.rs", "passes.rs", "passes/**/*.rs"]
 [[scenarios]]
 id = "written"
 scenario = "Borrow a token from the original bytes."
-given.files.'passes/live.rs' = 'fn visit() { tree.token(kind, field, start, end); }'
+given.files.'passes/live.rs' = 'fn visit() { tree.materialize_tokens(tokens); }'
 [[scenarios]]
 id = "method"
 scenario = "A dictionary method is eager."
@@ -24,3 +24,37 @@ id = "qualified"
 scenario = "A qualified lookup is eager."
 given.files.'passes/nested/live.rs' = 'fn visit() { Dictionary::find_slot(words, text); }'
 then.findings = [{ path = "passes/nested/live.rs", line = 1 }]
+
+[[scenarios]]
+id = "projection"
+scenario = "Reject word creation and qualified dictionary lookups in the adapter and writer."
+given.files.'adapter.rs' = '''
+fn visit() {
+    table.intern_source(symbols, source, start, end);
+    table.intern_derived(symbols, source, decoded);
+    dictionary.intern_all(words, values);
+    dictionary.intern_word(text);
+}
+'''
+given.files.'writer.rs' = '''
+fn visit() {
+    table.commit_name(name);
+    table.vocabulary_symbol(name);
+    LookupServicePort::find(dictionary, words, text);
+    symbols::Dictionaries::find(dictionary, words, text);
+}
+'''
+then.findings = [
+  { path = "adapter.rs", line = 2 },
+  { path = "adapter.rs", line = 3 },
+  { path = "adapter.rs", line = 4 },
+  { path = "adapter.rs", line = 5 },
+  { path = "writer.rs", line = 2 },
+  { path = "writer.rs", line = 3 },
+  { path = "writer.rs", line = 4 },
+  { path = "writer.rs", line = 5 },
+]
+[[scenarios]]
+id = "iterator"
+scenario = "Iterator searches are unrelated to dictionary lookup."
+given.files.'passes.rs' = 'fn visit() { tokens.iter().find(is_leaf); }'

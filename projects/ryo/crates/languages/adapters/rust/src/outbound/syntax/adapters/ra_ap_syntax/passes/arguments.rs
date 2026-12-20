@@ -31,6 +31,7 @@ use ryo_language::Offset;
 use ryo_language::PointName;
 use ryo_language::Position;
 use ryo_language::ReportText;
+use ryo_language::TokenDemand;
 use std::collections::VecDeque;
 
 /// The arguments of the call whose token tree `done` held, ending at `end` of `text`.
@@ -247,6 +248,9 @@ pub(in super::super) fn offset(index_val: Count) -> Offset {
 
 /// Sink receiving preorder syntax events from a parser walk.
 pub(in super::super) trait OutputServicePort {
+    /// Whether token events have a consumer for this visit.
+    fn token_demand(&self) -> TokenDemand;
+
     /// Opens a syntax node of `kind` at `start`.
     fn enter(&mut self, kind: KindBits, start: Offset);
 

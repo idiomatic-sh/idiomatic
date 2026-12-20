@@ -2,6 +2,12 @@
 
 Use this crate to register a language's parser and project reader with Ryo. The caller selects project inputs and a worker constructor at registration. Call `project()` before transferring the worker policy with `into_worker()`. The `link!` example in `tests/ui/pass_linked_with_a_walk.rs` shows the complete registration. The numbered visit shares validated source bytes with the parser and requests tokens only when a rule needs them.
 
+## Parser visits
+
+Use `ValidatedSource::from(request.source)` to borrow the numbered visit's validation. The conversion to `&str` includes the BOM and stops at the first invalid byte. For recovery, `source.as_ref()` gives the remaining `SourceRun` values. Each gap before a run is one invalid sequence, including consecutive and trailing sequences.
+
+Defer tokens before opening each segment. After closing its nodes, materialize the requested tokens before calling `embed` or `finished`. A sibling classifier can still take and publish fields after materialization. Providers that interleave token and node IDs should set `WalkProviderServicePort::NODE_ID_DEMAND` to `TokenDemand::WithTokens` so an ID projection preserves their numbering.
+
 ## Usage example
 
 ```rust

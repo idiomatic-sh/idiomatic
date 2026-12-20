@@ -44,6 +44,8 @@ pub trait TreeReadServicePort:
     /// The live parser owns all omitted token data until materialization.
     fn defer_tokens(&mut self);
     /// Append one closed segment's tokens once, before starting the next segment.
+    /// The mixed structure is available for classification. Call `finished` after
+    /// the last segment to publish kind postings, presence and span validity.
     /// # Panics
     /// Parents and ordinals must identify distinct child slots in the current segment.
     fn materialize_tokens<'a>(
@@ -55,7 +57,7 @@ pub trait TreeReadServicePort:
     /// Finish and lend the current file without copying its columns.
     ///
     /// # Panics
-    /// A classifier must return the field column before finishing the file.
+    /// Return the field column and materialize any requested deferred tokens first.
     fn finished(&mut self) -> &Self;
     /// Close the structure and take the field column for in-place classification.
     /// Read the numbered structure while classifying, then call `publish_fields`

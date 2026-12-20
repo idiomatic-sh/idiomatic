@@ -46,8 +46,8 @@ use ryo_operators::compare::types::{Comparator, Function, PlanConstant, PlanExpr
 use ryo_operators::operands::types::RowCondition;
 use ryo_operators::operator_catalog::types::OperatorName;
 use ryo_operators::prepare::types::{
-    BoundSource, PreparedNode, PreparedOverview, PreparedProgram, RelationInputs, RuleOrdinal,
-    StepScope,
+    BoundSource, PreparedNode, PreparedOverview, PreparedProgram, RelationInputs, RowFailure,
+    RuleOrdinal, StepScope,
 };
 use ryo_operators::prepare::types::{SelectCall, TreeForm};
 use ryo_operators::run::interface::RunServicePort;
@@ -87,7 +87,7 @@ use ryo_table::tables::interface::TablesServicePort as StoreFactory;
 use ryo_table::tables::types::WorkerShare;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::locate::interface::LocateServicePort as Locate;
-use ryo_tree::tree_read::types::{FileColumns, KindBits, Presence};
+use ryo_tree::tree_read::types::{FileColumns, KindBits, Presence, TokenDemand};
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 use std::sync::Arc;
 
@@ -609,8 +609,10 @@ fn binding_needs_tokens(
         let node = PreparedNode::from((plan, id));
         if let SelectCall::Select(select) = SelectCall::from(node.call)
             && let RowCondition::Tested(expr) = &select.condition
+            && node.summary.fails == RowFailure::Never
             && select.sources.len() == 1
             && let [BoundSource::Node(input)] = node.sources
+            && node.inputs == [*input]
         {
             let base = PreparedNode::from((plan, *input));
             if OperatorName::from(base.call) == OperatorName::Base
@@ -620,13 +622,13 @@ fn binding_needs_tokens(
                 // IDs of expanded roots include earlier segments' token counts.
                 && !vocab.walk.expansions_included.contains(relation)
             {
-                // The syntax-tree kind is physical column 1, even in a narrowed base.
-                let index = if columns.is_empty() {
-                    Some(1)
-                } else {
-                    columns.iter().position(|column| u32::from(*column) == 1)
-                };
-                if let Some(kind) = index.and_then(|idx| base.shape.as_ref().get(idx))
+                // Reading physical text can fault before the predicate rejects a token.
+                if !columns.is_empty()
+                    && !columns.iter().any(|column| u32::from(*column) == 2)
+                    && (vocab.walk.node_id_demand == TokenDemand::NodesOnly
+                        || !columns.iter().any(|column| u32::from(*column) == 0))
+                    && let Some(index) = columns.iter().position(|column| u32::from(*column) == 1)
+                    && let Some(kind) = base.shape.as_ref().get(index)
                     && node_condition(vocab, expr.as_ref(), &kind.name) == Presence::Present
                 {
                     continue;
@@ -1780,6 +1782,7 @@ impl<W: WalkEngineServicePort> From<(&LanguageName, &W, &CatalogSnapshot)> for S
             .collect();
         let mut walk_snapshot = LanguageWalkSnapshot {
             node_kinds: walk.vocabulary().node_kinds,
+            node_id_demand: walk.node_id_demand(),
             ..LanguageWalkSnapshot::default()
         };
         for &rel in catalog.all {

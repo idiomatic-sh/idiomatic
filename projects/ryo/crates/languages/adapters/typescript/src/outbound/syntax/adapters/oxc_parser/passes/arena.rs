@@ -622,6 +622,7 @@ pub(in super::super) trait SyntaxArenaServicePort {
     /// Build the syntax node arena and its sorted decoded token index.
     fn build_arena(
         &self,
+        decoded: CollectDecoded,
         parsed: &ParserReturn<'_>,
         source: NameText<'_>,
         buffers: &mut OxcBuffers,
@@ -642,6 +643,7 @@ where
 {
     fn build_arena(
         &self,
+        decoded: CollectDecoded,
         parsed: &ParserReturn<'_>,
         source: NameText<'_>,
         buffers: &mut OxcBuffers,
@@ -660,7 +662,7 @@ where
         let mut root = None;
         let mut visitor = <Self as VisitorSession>::Arena::from((
             TrackNodes::No,
-            CollectDecoded::Yes,
+            decoded,
             ArenaCapacity {
                 nodes: Count::from(node_cap),
                 tokens: Count::from(token_count),

@@ -19,6 +19,7 @@ use ryo_language::NameText;
 use ryo_language::Position;
 use ryo_language::PropertyId;
 use ryo_language::PropertyText;
+use ryo_language::TokenDemand;
 use ryo_language::TreeReadServicePort as TreeRead;
 use ryo_language::TreesServicePort as FileTrees;
 use ryo_language::author::types::ByteSlice;
@@ -50,10 +51,28 @@ where
     I: Instruments,
     S: SyntaxOutboundPort<I, Scratch = ParserScratch>,
 {
+    projected(adapter, kit, source, TokenDemand::WithTokens)
+}
+
+/// Bind a parser visit with explicit element demand.
+pub(crate) fn projected<I, S>(
+    adapter: &S,
+    kit: I,
+    source: &[u8],
+    demand: TokenDemand,
+) -> (impl TreeRead + use<I, S>, ParserScratch)
+where
+    I: Instruments,
+    S: SyntaxOutboundPort<I, Scratch = ParserScratch>,
+{
     let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(kit));
     let mut scratch = ParserScratch::default();
     {
-        let writer = TreeRead::writer(&mut tree, Count::from(syntax_types::kinds().count()));
+        let writer = tree.projected_writer(
+            Count::from(syntax_types::kinds().count()),
+            demand,
+            Count::from(source.len()),
+        );
         let request = request(source);
         let result = S::Reader::from((adapter, writer, &mut scratch)).read(&request);
         assert_eq!(result, Ok(()));

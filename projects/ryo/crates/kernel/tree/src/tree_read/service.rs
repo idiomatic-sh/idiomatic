@@ -64,6 +64,35 @@ fn span_of_columns(columns: &FileColumns, at: Position) -> ByteSpan {
 }
 
 impl<I, N, T, P> TreeReadService<I, N, T, P> {
+    /// A live parser must supply each requested suffix before leaving its segment.
+    fn require_tokens(&self) {
+        assert!(
+            self.columns.demand == TokenDemand::NodesOnly
+                || self.columns.tokens == TokenState::Materialized,
+            "materialize requested tokens before finishing or embedding"
+        );
+    }
+    /// Share decoded and embedded spelling storage between event and live tokens.
+    fn store_spelling(&mut self, key: Position, token: TokenText<'_>, span: ByteSpan)
+    where
+        N: NumberingServicePort,
+    {
+        let spelling = match token {
+            TokenText::Decoded(text) => Some(<&str>::from(text)),
+            TokenText::AsWritten if self.numbering.embedded() == Presence::Present => {
+                let from = usize::try_from(u32::from(span.start)).unwrap_or(usize::MAX);
+                let to = usize::try_from(u32::from(span.end)).unwrap_or(usize::MAX);
+                // A split character gives an empty spelling. An absent range has no record.
+                (from <= to && to <= self.logical.len())
+                    .then(|| self.logical.get(from..to).unwrap_or_default())
+            }
+            TokenText::AsWritten => None,
+        };
+        if let Some(value) = spelling {
+            let text = append_text(&mut self.columns.texts, value);
+            self.columns.decoded.pending.push(TextRecord { key, text });
+        }
+    }
     /// Bind index storage to this tree and initialize empty staging buffers.
     pub(super) fn new(instruments: I, numbering: N, lookup: T, publication: P) -> Self
     where
@@ -174,33 +203,19 @@ impl<I: Instruments, N: NumberingServicePort, T: TreeLookupServicePort, P: TreeW
             assert!(
                 self.numbering.open_node() == ActiveNode::Closed
                     && self.state != Completion::Classifying,
-                "close and classify the segment before projecting tokens"
+                "close the segment and return any borrowed fields before projecting tokens"
             );
             for index in retire(&mut self.columns) {
                 self.lookup.recycle(index);
             }
             for token in tokens {
                 let key = self.numbering.project(&self.columns, token);
-                let spelling = match token.text {
-                    TokenText::Decoded(text) => Some(<&str>::from(text)),
-                    TokenText::AsWritten if self.numbering.embedded() == Presence::Present => {
-                        let from =
-                            usize::try_from(u32::from(token.span.start)).unwrap_or(usize::MAX);
-                        let to = usize::try_from(u32::from(token.span.end)).unwrap_or(usize::MAX);
-                        (from <= to && to <= self.logical.len())
-                            .then(|| self.logical.get(from..to).unwrap_or_default())
-                    }
-                    TokenText::AsWritten => None,
-                };
-                if let Some(value) = spelling {
-                    let text = append_text(&mut self.columns.texts, value);
-                    self.columns.decoded.pending.push(TextRecord { key, text });
-                }
+                self.store_spelling(key, token.text, token.span);
             }
             self.numbering.fill_tokens(&mut self.columns);
             self.state = Completion::Open;
         }
-        self.finished()
+        self
     }
     fn structured_writer(&mut self, kinds: Count, sets: &[KindSet]) -> &mut Self {
         let writer_state = self.writer(kinds);
@@ -214,6 +229,7 @@ impl<I: Instruments, N: NumberingServicePort, T: TreeLookupServicePort, P: TreeW
     }
 
     fn finished(&mut self) -> &Self {
+        self.require_tokens();
         assert!(
             self.state != Completion::Classifying,
             "return classified fields before finishing"
@@ -517,22 +533,11 @@ impl<I: Instruments, N: NumberingServicePort, T: TreeLookupServicePort, P: TreeW
         self.numbering.close(&mut self.columns, end);
     }
     fn token(&mut self, kind: KindBits, field: FieldCode, start: Offset, end: Offset) {
-        let pending = self
-            .numbering
-            .stage(&mut self.columns, kind, field, start, end);
-        if self.numbering.embedded() == Presence::Present
-            && let StagedToken::Pending(key) = pending
+        if let StagedToken::Pending(key) =
+            self.numbering
+                .stage(&mut self.columns, kind, field, start, end)
         {
-            let from = usize::try_from(u32::from(start)).unwrap_or(usize::MAX);
-            let to = usize::try_from(u32::from(end)).unwrap_or(usize::MAX);
-            if from <= to && to <= self.logical.len() {
-                // The historical byte reader records an empty spelling for an
-                // existing range that splits a character. An absent range has no record.
-                let text = self.logical.get(from..to).unwrap_or_default();
-                let columns = &mut self.columns;
-                let text = append_text(&mut columns.texts, text);
-                columns.decoded.pending.push(TextRecord { key, text });
-            }
+            self.store_spelling(key, TokenText::AsWritten, ByteSpan { start, end });
         }
     }
     fn decoded_token(
@@ -547,9 +552,7 @@ impl<I: Instruments, N: NumberingServicePort, T: TreeLookupServicePort, P: TreeW
             self.numbering
                 .stage(&mut self.columns, kind, field, start, end)
         {
-            let columns = &mut self.columns;
-            let text = append_text(&mut columns.texts, <&str>::from(text));
-            columns.decoded.pending.push(TextRecord { key, text });
+            self.store_spelling(key, TokenText::Decoded(text), ByteSpan { start, end });
         }
     }
     fn node_property(&mut self, property: PropertyId, text: NameText<'_>) {
@@ -617,6 +620,10 @@ impl<I: Instruments, N: NumberingServicePort, T: TreeLookupServicePort, P: TreeW
         self.columns.acceptance = acceptance;
     }
     fn embed(&mut self, host: Position, text: EmbeddedText<'_>) -> EmbeddedRoot {
+        self.require_tokens();
+        for index in retire(&mut self.columns) {
+            self.lookup.recycle(index);
+        }
         debug_assert!(
             self.numbering.open_node() == ActiveNode::Closed,
             "an embedded segment starts after its host closes"

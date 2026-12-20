@@ -38,6 +38,7 @@ use ryo_language::PointName;
 use ryo_language::Position;
 use ryo_language::PropertyId;
 use ryo_language::ReportText;
+use ryo_language::TokenDemand;
 use ryo_language::TreeReadServicePort as TreeRead;
 use ryo_language::author::concepts::decoded::interface::DecodedServicePort as Decoded;
 use ryo_language::author::concepts::decoded::types::FloatBuffer;
@@ -233,6 +234,10 @@ impl<Tree: TreeRead, I: Instruments, D: Decoded> SyntaxRaApSyntaxReader<'_, Tree
 impl<Tree: TreeRead, I: Instruments, D: Decoded> OutputServicePort
     for SyntaxRaApSyntaxReader<'_, Tree, I, D>
 {
+    fn token_demand(&self) -> TokenDemand {
+        self.writer.token_demand()
+    }
+
     fn enter(&mut self, kind: KindBits, start: Offset) {
         self.open(kind, start, Leaf::Node);
         self.depth = Count::from(usize::from(self.depth).saturating_add(1_usize));

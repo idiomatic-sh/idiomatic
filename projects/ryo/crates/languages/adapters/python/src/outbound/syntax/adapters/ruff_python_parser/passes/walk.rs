@@ -49,8 +49,8 @@ use ryo_language::Position;
 use ryo_language::SyntaxAcceptance;
 use ryo_language::TreeImpact;
 use ryo_language::TreeReadServicePort as TreeRead;
-use ryo_language::author::types::ByteSlice;
 use ryo_language::author::types::SyntaxCompleteness;
+use ryo_language::author::types::{ByteSlice, ValidatedSource};
 use ryo_language::connection::types::FieldRequest;
 use ryo_language::{CountName, MeasurementCount};
 use std::borrow::Cow;
@@ -274,27 +274,22 @@ impl<
 
     /// Reports each interval of bytes that is not UTF-8, where the parser received replacement text; answers how many there are.
     fn report_invalid_utf8(&mut self, source: ByteSlice<'_>) -> Count {
-        let mut at = 0_usize;
-        let mut found = 0_usize;
-        for chunk in <&[u8]>::from(source).utf8_chunks() {
-            at += chunk.valid().len();
-            let bad = chunk.invalid().len();
-            if bad > 0 {
-                found = found.saturating_add(1_usize);
-                self.builder.diagnose_with_metadata(
-                    lexical::offset(ByteIndex(at)),
-                    lexical::offset(ByteIndex(at + bad)),
-                    NameText::from(NOT_UTF8),
-                    DiagnosticMetadata {
-                        phase: DiagnosticPhase::Parse,
-                        impact: TreeImpact::Incomplete,
-                        code: INVALID_UTF8,
-                    },
-                );
-            }
-            at += bad;
+        let checked = ValidatedSource::from(source);
+        let mut at = <&str>::from(&checked).len();
+        for run in checked.as_ref() {
+            self.builder.diagnose_with_metadata(
+                lexical::offset(ByteIndex(at)),
+                lexical::offset(ByteIndex(run.start)),
+                NameText::from(NOT_UTF8),
+                DiagnosticMetadata {
+                    phase: DiagnosticPhase::Parse,
+                    impact: TreeImpact::Incomplete,
+                    code: INVALID_UTF8,
+                },
+            );
+            at = run.start + run.text.len();
         }
-        Count::from(found)
+        Count::from(checked.as_ref().len())
     }
 
     /// Emits parser, unsupported-syntax, semantic, and walker-refusal diagnostics into the bound table.

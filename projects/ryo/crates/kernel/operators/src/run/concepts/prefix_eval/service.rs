@@ -32,7 +32,7 @@ use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::table::types::{Count, Position};
 use ryo_tree::tree_lookup::interface::TreeLookupServicePort as _;
 use ryo_tree::tree_read::types::Element;
-use ryo_tree::tree_read::types::{FileSummary, Presence};
+use ryo_tree::tree_read::types::{FileSummary, Presence, SpanValidity};
 
 /// Read a span only when at least one matcher for this kind needs it.
 fn kind_span<'a>(kind: &KindSlice<'a>, pos: Position) -> SpanBytes<'a> {
@@ -284,13 +284,21 @@ impl<
                 {
                     return;
                 }
-                if self
-                    .owner
-                    .pass
-                    .reader()
-                    .kinds(input.tree)
-                    .any(|code| usize::from(u16::from(code)) >= input.kind_words.len())
-                {
+                // A kind-dispatched pass cannot observe a bad base spelling in a
+                // skipped bucket. Leave these files to ordinary materialization.
+                let bytes = Count::from(<&[u8]>::from(input.source).len());
+                let check_text = SpanValidity::from((input.tree, bytes, Presence::Absent))
+                    .invalid_text
+                    == Presence::Present;
+                if self.owner.pass.reader().kinds(input.tree).any(|code| {
+                    let index = usize::from(u16::from(code));
+                    index >= input.kind_words.len()
+                        || check_text
+                            && input.text_kinds.get(index) == Some(&TextCarriage::Carries)
+                            && SpanValidity::from((input.tree, code, bytes, Presence::Absent))
+                                .invalid_text
+                                == Presence::Present
+                }) {
                     return;
                 }
                 let owner = self.owner;

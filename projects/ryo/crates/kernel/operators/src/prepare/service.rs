@@ -3,6 +3,7 @@ use super::schema::CompileScopeGuard;
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
 use crate::kernel_prepare::types::PreparedStep;
 use crate::kernels::concepts::recipe::types::BoundOperation;
+use crate::operator_catalog::concepts::select_execution::schema::Fallibility;
 use crate::operator_catalog::errors::{InvalidPatternFault, OperatorFault};
 use crate::operator_catalog::types::{OperatorCall as Call, OperatorCall};
 use crate::prepare::concepts::demands::interface::DemandsServicePort as _;
@@ -219,8 +220,13 @@ fn record_step_result(
         }
         Err(fault) => Some(fault),
     };
-    if let Some(fault) = refusal {
-        if let Some(fault) = schema_fault(&record.call, id, fault) {
+    // A compiled predicate can retain a rejected pattern for lazy row evaluation.
+    let fallible = record.binding.as_ref().is_some_and(|step| {
+        matches!(&step.0.data, BoundOperation::Select(selection)
+            if Fallibility::from(&selection.condition) == Fallibility::Fallible)
+    });
+    if refusal.is_some() || fallible {
+        if let Some(fault) = refusal.and_then(|fault| schema_fault(&record.call, id, fault)) {
             let _first = faults.entry(id).or_insert(fault);
         }
         record.summary.fails = RowFailure::OnRows(InputSet(

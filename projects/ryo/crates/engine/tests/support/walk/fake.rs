@@ -402,11 +402,17 @@ impl<
                 } else {
                     (KIND_FUNC, FieldCode::from(FIELD_NAME))
                 };
+                // Deliberately lend an out-of-bounds spelling for fault-parity tests.
+                let token_end = if &raw[start..idx] == b"<invalid-span>" {
+                    raw.len() + 1
+                } else {
+                    idx
+                };
                 tree.token(
                     KindBits::from(kind),
                     field,
                     Offset::from(u32::try_from(start).unwrap_or(u32::MAX)),
-                    Offset::from(u32::try_from(idx).unwrap_or(u32::MAX)),
+                    Offset::from(u32::try_from(token_end).unwrap_or(u32::MAX)),
                 );
             }
         }
