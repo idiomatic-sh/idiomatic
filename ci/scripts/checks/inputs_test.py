@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[3]
 
 def test_repository_pins_the_ci_release() -> None:
     root_manifest = tomllib.loads((ROOT / "asymptote.toml").read_text(encoding="utf-8"))
-    assert root_manifest["asymptote"] == "0.2.4"
+    assert root_manifest["asymptote"] == "0.2.8"
 
 
 def test_every_manifest_uses_the_current_tool_schema() -> None:
