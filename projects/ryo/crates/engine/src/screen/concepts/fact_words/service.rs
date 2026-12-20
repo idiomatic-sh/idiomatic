@@ -35,7 +35,7 @@ use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 use ryo_tree::tree_read::types::Presence;
 use std::collections::hash_map::Entry;
 
-mod words;
+mod predicates;
 
 /// Compiled pattern policy and recorder for fact-backed witness evaluation.
 pub(super) struct FactWordsService<P, I> {
@@ -186,7 +186,7 @@ where
                     }
                     (DirectSlice::Contiguous(_) | DirectSlice::Translated, _) => {
                         for row_idx in 0_usize..row_count {
-                            let Some(row) = words::row_number(Count::from(row_idx)) else {
+                            let Some(row) = predicates::row_number(Count::from(row_idx)) else {
                                 return DomainMemoAnswer::Unconstrained;
                             };
                             push_row(&mut built, key_cursor.at(row), val_cursor.at(row));
@@ -257,7 +257,8 @@ where
             NodeDomainPredicate::All => None,
             NodeDomainPredicate::Pattern(column, _, _) => Some(reader.column(column)),
             NodeDomainPredicate::Scalar(column, scalar) => {
-                if words::scalar_kind_matches(reader.kind(column), scalar) == Presence::Absent {
+                if predicates::scalar_kind_matches(reader.kind(column), scalar) == Presence::Absent
+                {
                     return DomainMemoAnswer::Unconstrained;
                 }
                 Some(reader.column(column))
@@ -268,7 +269,7 @@ where
         let mut mask = WitnessBitMask::default();
         let mut last: Option<LastWordHit> = None;
         for idx in 0..usize::from(reader.rows()) {
-            let Some(row) = words::row_number(Count::from(idx)) else {
+            let Some(row) = predicates::row_number(Count::from(idx)) else {
                 return DomainMemoAnswer::Unconstrained;
             };
             if let Some(values) = &values {
@@ -296,7 +297,7 @@ where
                     }
                     None => {
                         if let NodeDomainPredicate::Scalar(_, scalar) = test
-                            && words::fact_scalar_holds(cell, scalar) == Presence::Absent
+                            && predicates::fact_scalar_holds(cell, scalar) == Presence::Absent
                         {
                             continue;
                         }
@@ -361,7 +362,7 @@ where
                         }
                         last = Some(word);
                     } else {
-                        match words::mark_seen_word(
+                        match predicates::mark_seen_word(
                             &mut cache.seen,
                             &mut cache.unique_scratch,
                             word,
@@ -401,7 +402,7 @@ where
                         let cell = match words {
                             DirectSlice::Contiguous(slice) => slice.get(idx).copied(),
                             DirectSlice::Translated => {
-                                words::row_number(Count::from(idx)).map(|row| cursor.at(row))
+                                predicates::row_number(Count::from(idx)).map(|row| cursor.at(row))
                             }
                         };
                         let Some(Ok(raw)) = cell.map(|value| u32::try_from(u64::from(value)))
@@ -413,7 +414,7 @@ where
                 }
             },
         };
-        words::clear_seen_words(&mut cache.seen, &cache.unique_scratch);
+        predicates::clear_seen_words(&mut cache.seen, &cache.unique_scratch);
         if mode != ScanPolicy::Direct {
             let state = if malformed {
                 FactColumnWords::AlwaysMayHold
@@ -596,7 +597,7 @@ impl<P: WordPatternsServicePort, I: Instruments, F: ScreenFileServicePort>
             CachedFactReader::Unknown => return NeedMemoAnswer::MayHold,
             CachedFactReader::Rows(reader) => reader,
         };
-        if words::scalar_kind_matches(reader.kind(column), test) == Presence::Absent {
+        if predicates::scalar_kind_matches(reader.kind(column), test) == Presence::Absent {
             return NeedMemoAnswer::MayHold;
         }
         let cursor = reader.column(column);
@@ -605,10 +606,12 @@ impl<P: WordPatternsServicePort, I: Instruments, F: ScreenFileServicePort>
             let cell = match words {
                 DirectSlice::Contiguous(slice) => slice.get(idx).copied(),
                 DirectSlice::Translated => {
-                    words::row_number(Count::from(idx)).map(|row| cursor.at(row))
+                    predicates::row_number(Count::from(idx)).map(|row| cursor.at(row))
                 }
             };
-            if cell.is_none_or(|cell| words::fact_scalar_holds(cell, test) == Presence::Present) {
+            if cell
+                .is_none_or(|cell| predicates::fact_scalar_holds(cell, test) == Presence::Present)
+            {
                 return NeedMemoAnswer::MayHold;
             }
         }
