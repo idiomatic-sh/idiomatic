@@ -11,6 +11,9 @@ from pathlib import Path
 import pytest
 import yaml
 
+from ci.changes import composition as changes_composition
+from ci.changes.use_case import Request as ChangesRequest
+
 DIRECTORY = Path(__file__).resolve().parents[1] / ".github/workflows"
 WORKFLOWS = sorted(DIRECTORY.glob("*.yml"))
 
@@ -176,6 +179,19 @@ def test_every_workflow_checks_through_one_asymptote_call(path: Path) -> None:
     for event, expected in [("pull_request", "stack/base"), ("push", "a" * 40)]:
         selected = fields[previous] if condition == f"github.event_name == '{event}'" else fields[fallback]
         assert selected == expected
+
+
+def test_shared_tastemaker_definitions_lint_every_product_and_build_only_tastemaker(monkeypatch) -> None:
+    jobs = yaml.safe_load(read(DIRECTORY / "check.yml"))["jobs"]
+    assert jobs["check-lint"]["strategy"]["matrix"] == {"product": "${{ fromJSON(needs.changes.outputs.lint_products) }}"}
+    selection = changes_composition.build()
+    monkeypatch.setattr(selection.diff, "paths", lambda base, push: ("tastemaker/benchmarks/package.toml",))
+    plan = selection.run(ChangesRequest("pull_request", ""))
+    assert set(plan.lint_products) == {"ryo", "tastemaker", "asymptote"}
+    assert plan.products == ("tastemaker",)
+    assert plan.crates == selection.run(ChangesRequest("workflow_dispatch", "tastemaker")).crates
+    row, = selection.workspace_rows(plan)
+    assert "memory" in row["tests"].split(",")
 
 
 def test_release_only_builds_and_publishes_after_a_green_push() -> None:
@@ -352,6 +368,9 @@ from pathlib import Path
 import pytest
 import yaml
 
+from ci.changes import composition as changes_composition
+from ci.changes.use_case import Request as ChangesRequest
+
 DIRECTORY = Path(__file__).resolve().parents[1] / ".github/workflows"
 WORKFLOWS = sorted(DIRECTORY.glob("*.yml"))
 
@@ -517,6 +536,19 @@ def test_synchronize_uses_the_base_branch_even_with_a_before_sha() -> None:
     for event, expected in [("pull_request", "stack/base"), ("push", "a" * 40)]:
         selected = fields[previous] if condition == f"github.event_name == '{event}'" else fields[fallback]
         assert selected == expected
+
+
+def test_shared_tastemaker_definitions_lint_every_product_and_build_only_tastemaker(monkeypatch) -> None:
+    jobs = yaml.safe_load(read(DIRECTORY / "check.yml"))["jobs"]
+    assert jobs["check-lint"]["strategy"]["matrix"] == {"product": "${{ fromJSON(needs.changes.outputs.lint_products) }}"}
+    selection = changes_composition.build()
+    monkeypatch.setattr(selection.diff, "paths", lambda base, push: ("tastemaker/benchmarks/package.toml",))
+    plan = selection.run(ChangesRequest("pull_request", ""))
+    assert set(plan.lint_products) == {"ryo", "tastemaker", "asymptote"}
+    assert plan.products == ("tastemaker",)
+    assert plan.crates == selection.run(ChangesRequest("workflow_dispatch", "tastemaker")).crates
+    row, = selection.workspace_rows(plan)
+    assert "memory" in row["tests"].split(",")
 
 
 def test_release_only_builds_and_publishes_after_a_green_push() -> None:

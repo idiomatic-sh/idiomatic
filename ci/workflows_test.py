@@ -387,7 +387,7 @@ def gate_problems(workflow: dict) -> list[str]:
     ]
     found += [f"{name} is skipped when {each.get('if')}" for name, each in jobs.items() if name != VERDICT and each.get("if") != CONDITIONS.get(name)]
     if jobs["check-lint"]["strategy"]["matrix"] != {"product": "${{ fromJSON(needs.changes.outputs.lint_products) }}"}:
-        found.append("check-lint must include product prose")
+        found.append("check-lint must run for every selected lint product")
     for name in ("check-dylint", "check-coverage", "check-release-gates"):
         if jobs[name]["strategy"]["matrix"] != {"product": PRODUCTS_MATRIX}:
             found.append(f"{name} must run each changed product")
@@ -745,6 +745,19 @@ def test_synchronize_uses_the_base_branch_even_with_a_before_sha() -> None:
         assert selected == expected
 
 
+def test_shared_tastemaker_definitions_lint_every_product_and_build_only_tastemaker(monkeypatch) -> None:
+    jobs = yaml.safe_load(read(DIRECTORY / "check.yml"))["jobs"]
+    assert jobs["check-lint"]["strategy"]["matrix"] == {"product": "${{ fromJSON(needs.changes.outputs.lint_products) }}"}
+    selection = changes_composition.build()
+    monkeypatch.setattr(selection.diff, "paths", lambda base, push: ("tastemaker/benchmarks/package.toml",))
+    plan = selection.run(ChangesRequest("pull_request", ""))
+    assert set(plan.lint_products) == {"ryo", "tastemaker", "asymptote"}
+    assert plan.products == ("tastemaker",)
+    assert plan.crates == selection.run(ChangesRequest("workflow_dispatch", "tastemaker")).crates
+    row, = selection.workspace_rows(plan)
+    assert "memory" in row["tests"].split(",")
+
+
 def test_release_only_builds_and_publishes_after_a_green_push() -> None:
     check = yaml.safe_load(read(DIRECTORY / "check.yml"))
     verdict = check["jobs"]["gate"]["steps"][-1]
@@ -788,7 +801,6 @@ def test_release_only_builds_and_publishes_after_a_green_push() -> None:
         "${{ env.PUBLISH == 'true' && '--publish' || '--dry-run' }}"
     )
     assert "tools/install.py" not in read(DIRECTORY / "release.yml")
-
 
 
 def test_cached_merge_checks_select_their_profiles_and_groups() -> None:

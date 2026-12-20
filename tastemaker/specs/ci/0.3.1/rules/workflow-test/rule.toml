@@ -1,5 +1,5 @@
-description = "Require module-level pytest tests for workflow triggers, thin checking jobs and the separate release workflow."
-why = "No YAML provider exists, so Tastemaker cannot read a workflow's steps or triggers; the repository's own test reads them, and the root's `ci-tests` tool runs it. Hosted runs start only on the triggers the test allows, and Asymptote decides what a check runs, so no workflow holds logic of its own. This rule makes sure the test holds both promises, since the template contract does not compare Python declarations yet."
+description = "Require module-level pytest tests for workflow triggers, thin checking jobs, shared Tastemaker routing and the separate release workflow."
+why = "No YAML provider exists, so Tastemaker cannot read a workflow's steps or triggers; the repository's own test reads them, and the root's `ci-tests` tool runs it. Hosted runs start only on the triggers the test allows, and Asymptote decides what a check runs, so no workflow holds logic of its own. This rule makes sure the test holds these promises, since the template contract does not compare Python declarations yet."
 
 query = '''
 let listed-files = select l."path" as "file" from "filesystem.file" as l;
@@ -15,7 +15,9 @@ let workflow-tested = select l."file" as "file" from check-tests as l join trigg
 let releases = select * from module-functions where name = "test_release_only_builds_and_publishes_after_a_green_push";
 let released = select l."file" as "file" from workflow-tested as l join releases as r on l."file" = r."file";
 let bases = select * from module-functions where name = "test_synchronize_uses_the_base_branch_even_with_a_before_sha";
-let covered = select l."file" as "file" from released as l join bases as r on l."file" = r."file";
+let synchronized = select l."file" as "file" from released as l join bases as r on l."file" = r."file";
+let routing = select * from module-functions where name = "test_shared_tastemaker_definitions_lint_every_product_and_build_only_tastemaker";
+let covered = select l."file" as "file" from synchronized as l join routing as r on l."file" = r."file";
 let findings = antijoin(left=tests, right=covered, left-on=["file"], right-on=["file"]);
 emit findings subject "file" key("file");
 '''
@@ -23,14 +25,14 @@ emit findings subject "file" key("file");
 [diagnostic]
 primary = "file"
 message = "`ci/workflows_test.py` does not test the workflows"
-help = "Define `test_synchronize_uses_the_base_branch_even_with_a_before_sha`, `test_every_workflow_runs_only_on_its_allowed_triggers`, `test_every_workflow_checks_through_one_asymptote_call` and `test_release_only_builds_and_publishes_after_a_green_push` at module level in `ci/workflows_test.py`, as the `workflows-test` template writes them: they read every `.github/workflows/*.yml` and assert that it starts only on its allowed triggers and that each job that checks ends in one `asymptote check` call. An ignore is never the fix."
+help = "Define `test_shared_tastemaker_definitions_lint_every_product_and_build_only_tastemaker`, `test_synchronize_uses_the_base_branch_even_with_a_before_sha`, `test_every_workflow_runs_only_on_its_allowed_triggers`, `test_every_workflow_checks_through_one_asymptote_call` and `test_release_only_builds_and_publishes_after_a_green_push` at module level in `ci/workflows_test.py`, as the `workflows-test` template writes them: they read every `.github/workflows/*.yml` and assert that it starts only on its allowed triggers and that each job that checks ends in one `asymptote check` call. An ignore is never the fix."
 
 [given]
 include = ['ci/**']
 
 [[scenarios]]
 id = 'tests-read-workflows'
-scenario = 'The workflow test defines all four tests.'
+scenario = 'The workflow test defines all five tests.'
 given.files.'ci/workflows_test.py' = '''
 """The repository's workflows."""
 
@@ -49,6 +51,10 @@ def test_synchronize_uses_the_base_branch_even_with_a_before_sha() -> None:
 
 def test_release_only_builds_and_publishes_after_a_green_push() -> None:
     """Release consumes the upstream verdict."""
+
+
+def test_shared_tastemaker_definitions_lint_every_product_and_build_only_tastemaker(monkeypatch) -> None:
+    """Shared definitions select lint for every product and full checks for Tastemaker."""
 '''
 
 [[scenarios]]
@@ -116,6 +122,10 @@ def test_every_workflow_checks_through_one_asymptote_call() -> None:
 
 def test_synchronize_uses_the_base_branch_even_with_a_before_sha() -> None:
     """PR updates use the base branch."""
+
+
+def test_shared_tastemaker_definitions_lint_every_product_and_build_only_tastemaker(monkeypatch) -> None:
+    """Shared definitions select lint for every product and full checks for Tastemaker."""
 '''
 then.findings = [
   { path = 'ci/workflows_test.py' },
@@ -134,6 +144,36 @@ def test_every_workflow_runs_only_on_its_allowed_triggers() -> None:
 
 def test_every_workflow_checks_through_one_asymptote_call() -> None:
     """Every workflow is a thin edge over `asymptote check`."""
+
+
+def test_release_only_builds_and_publishes_after_a_green_push() -> None:
+    """Release consumes the upstream verdict."""
+
+
+def test_shared_tastemaker_definitions_lint_every_product_and_build_only_tastemaker(monkeypatch) -> None:
+    """Shared definitions select lint for every product and full checks for Tastemaker."""
+'''
+then.findings = [
+  { path = 'ci/workflows_test.py' },
+]
+
+[[scenarios]]
+id = 'missing-shared-routing-proof'
+scenario = 'The workflow tests omit shared Tastemaker routing.'
+given.files.'ci/workflows_test.py' = '''
+"""The repository's workflows."""
+
+
+def test_every_workflow_runs_only_on_its_allowed_triggers() -> None:
+    """Every workflow starts only on its allowed triggers."""
+
+
+def test_every_workflow_checks_through_one_asymptote_call() -> None:
+    """Every workflow is a thin edge over `asymptote check`."""
+
+
+def test_synchronize_uses_the_base_branch_even_with_a_before_sha() -> None:
+    """PR updates use the base branch."""
 
 
 def test_release_only_builds_and_publishes_after_a_green_push() -> None:

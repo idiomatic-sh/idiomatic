@@ -1,6 +1,6 @@
 ## 0.3.1
 
-Require regression tests for PR synchronization and releases bound to the products verified by a successful push check on main.
+Require regression tests for PR synchronization, shared Tastemaker routing and releases bound to the products verified by a successful push check on main.
 
 ## 0.3.0
 

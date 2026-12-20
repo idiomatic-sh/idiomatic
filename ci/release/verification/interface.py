@@ -9,5 +9,5 @@ class Verification(typing.Protocol):
     """The `verification` step, done one way per adapter."""
 
     def products(self, revision: str, run_id: int | None = None) -> frozenset[str]:
-        """Products verified on main at this revision, restricted to the triggering run when tagging."""
+        """Products verified on main. A specified run requires a successful gate and an explicit verdict, even when empty."""
         ...

@@ -1,6 +1,6 @@
 """Select changed products, their local readers and affected crates for the merge gate.
 
-Shared inputs and manual product runs select whole workspaces. On main, include any
+Shared definitions lint every product and run Tastemaker's full suite. On main, include any
 pending version the downstream tag job could release after a previously failed check.
 """
 
@@ -19,7 +19,7 @@ if typing.TYPE_CHECKING:
     from ci.changes.manifest.interface import Manifest
     from ci.groups.manifest.interface import Manifest as Groups
 
-# What every product's check reads outside `projects/`, each a top-level file or directory: a change to one checks every product.
+# Top-level inputs read by every product. Shared Tastemaker definitions have a narrower build scope.
 SHARED = (
     ".github",
     "ci",
@@ -30,19 +30,19 @@ SHARED = (
     ".vale.ini",
     "clippy.toml",
     "rustfmt.toml",
+    "tastemaker",
     "tastemaker.toml",
     "tastemaker.lock",
     "asymptote.toml",
     ".gitattributes",
     ".gitignore",
 )
-# Root checks own repository documents, shared Tastemaker definitions and repository-only linter configs.
+# Root checks own repository documents and repository-only linter configs.
 # Every pull request runs `root` and `pull-request`, which check these without triggering product Rust builds.
 ROOT_ONLY = (
     "AGENTS.md",
     "CLAUDE.md",
     ".agents",
-    "tastemaker",
     "README.md",
     "LICENSE",
     "_typos.toml",
@@ -56,7 +56,7 @@ ROOT_ONLY = (
 )
 
 # Root-only directories: any file nested beneath one of these routes cleanly to root-only checks without product fan-out.
-ROOT_ONLY_DIRS = (".agents", "docs", "tastemaker")
+ROOT_ONLY_DIRS = (".agents", "docs")
 # Product-owned prefixes outside `projects/<product>/`: these route strictly to their owning product instead of `SHARED`.
 # General `tools/` paths (`tools/install.py`, `tools/lints/`, `tools/perf/instrumentation/`, `tools/perf/runners/`) remain `SHARED`.
 PRODUCT_SCOPED_PREFIXES = (("tools/perf/e2e-gate/", "ryo"),)
@@ -101,7 +101,7 @@ class Plan:
 
     @property
     def lint_products(self) -> tuple[str, ...]:
-        """Include product prose without propagating it to readers or build jobs."""
+        """Include lint-only consumers without adding them to the verified products."""
         return self.products + self.lint_only
 
     def shards(self) -> list[dict[str, str]]:
@@ -118,6 +118,8 @@ class Plan:
 def documentation(path: str) -> bool:
     """Exclude prose only. Product READMEs, sample inputs and fixtures have executable proofs."""
     parts = path.split("/")
+    if parts[0] == "tastemaker":
+        return parts[-1] == "CHANGELOG.md"
     if parts[0] == "projects" and len(parts) >= 3 and parts[1] in PRODUCTS:
         return "/".join(parts[2:]) in NON_CODE_FILENAMES or (parts[2] == "docs" and path.endswith(".md"))
     return path.startswith("tools/perf/e2e-gate/") and path.endswith(".md")
@@ -183,8 +185,8 @@ class UseCase:
     def run(self, request: Request) -> Plan:
         """What the run `request` describes checks."""
         paths: tuple[str, ...] = ()
-        prose: set[str] = set()
-        is_shared = False
+        lint: set[str] = set()
+        full_checks: set[str] = set()
         directly_touched: set[str] = set()
         reads = {product: self.builds.built_on(product) | self.manifest.named(product) for product in PRODUCTS}
         pushed = request.event == "push" and request.base not in ("", "0" * 40)
@@ -194,25 +196,27 @@ class UseCase:
                 owner = place(path)
                 if documentation(path):
                     if owner and path.startswith("projects/"):
-                        prose.add(owner)
+                        lint.add(owner)
                     continue
                 code.append(path)
                 if owner:
                     directly_touched.add(owner)
+                elif path.startswith("tastemaker/"):
+                    # Every product runs tm check. Only Tastemaker executes scaffold replays and the memory benchmark.
+                    lint.update(PRODUCTS)
+                    full_checks.add("tastemaker")
                 elif shared(path):
-                    is_shared = True
+                    full_checks.update(PRODUCTS)
             paths = tuple(code)
             pending = self.diff.pending_versions() if pushed else frozenset()
-            touched = set(PRODUCTS) if is_shared else self.readers(directly_touched | pending, reads)
+            touched = full_checks | self.readers(directly_touched | pending, reads)
             products = tuple(product for product in PRODUCTS if product in touched)
         elif request.event == "push":
             products = PRODUCTS
-            is_shared = True
         elif request.event == "workflow_dispatch":
             if request.product not in PRODUCTS:
                 raise Refused(f"{request.product!r} is not a product: {', '.join(PRODUCTS)}")
             products = (request.product,)
-            is_shared = True
         else:
             raise Refused(f"{request.event} starts no check")
 
@@ -220,13 +224,13 @@ class UseCase:
         selected_products = set(products)
         for product in products:
             pulled_by_reader = bool(reads[product] & selected_products)
-            if pushed or is_shared or product not in directly_touched or pulled_by_reader:
+            if pushed or product in full_checks or product not in directly_touched or pulled_by_reader:
                 crates.extend(CrateTarget(product, short) for short, _ in self.manifest.crates(product))
             else:
                 crates.extend(self.affected_crates(product, paths))
 
         perf_products = tuple(product for product in products if product in PERF_PRODUCTS)
-        lint_only = tuple(product for product in PRODUCTS if product in prose and product not in selected_products)
+        lint_only = tuple(product for product in PRODUCTS if product in lint and product not in selected_products)
         skips = [] if products or lint_only else ["check-lint"]
         if not products:
             skips.extend(BUILD_JOBS)

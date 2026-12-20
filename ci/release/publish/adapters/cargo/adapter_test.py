@@ -7,6 +7,9 @@ from __future__ import annotations
 import dataclasses
 import json
 import subprocess
+import urllib.error
+import urllib.request
+from contextlib import nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -153,9 +156,12 @@ class Cargo:
 
 @pytest.fixture
 def cargo(monkeypatch: pytest.MonkeyPatch) -> Cargo:
+    def unpublished(request, timeout):
+        raise urllib.error.HTTPError(request.full_url, 404, "Not Found", {}, None)
+
     recorded = Cargo()
     monkeypatch.setattr(subprocess, "run", recorded)
-    monkeypatch.setattr(adapter, "on_crates_io", lambda name, version: False)
+    monkeypatch.setattr(urllib.request, "urlopen", unpublished)
     monkeypatch.delenv("CARGO_REGISTRY_TOKEN", raising=False)
     return recorded
 
@@ -221,8 +227,13 @@ def test_another_product_s_crate_is_patched_in_but_never_published(tmp_path, car
 
 
 def test_a_crate_version_already_on_crates_io_is_not_uploaded_again(tmp_path, cargo, monkeypatch, capsys) -> None:
+    def lookup(request, timeout):
+        if request.full_url in {"https://crates.io/api/v1/crates/base/1.0.0", "https://crates.io/api/v1/crates/core/1.0.0"}:
+            return nullcontext()
+        raise urllib.error.HTTPError(request.full_url, 404, "Not Found", {}, None)
+
     monkeypatch.setenv("CARGO_REGISTRY_TOKEN", "from-the-release-environment")
-    monkeypatch.setattr(adapter, "on_crates_io", lambda name, version: name in {"base", "core"})
+    monkeypatch.setattr(urllib.request, "urlopen", lookup)
     CargoPublish().publish(PRODUCT, Artifact("cargo", tmp_path, "shared"), False)
     assert cargo.published() == ["language", "cli"]
     assert "base 1.0.0: already on crates.io" in capsys.readouterr().out

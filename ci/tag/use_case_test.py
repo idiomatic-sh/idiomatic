@@ -72,6 +72,44 @@ def test_a_commit_whose_versions_are_all_tagged_releases_nothing() -> None:
     assert created(journal) == []
 
 
+@pytest.mark.parametrize("missing", ["triggering check run", "successful gate job", "Verified products step"])
+def test_missing_evidence_refuses_tagging_before_any_version_or_tag_lookup(missing):
+    class MissingEvidence:
+        def products(self, revision, run_id):
+            assert (revision, run_id) == ("HEAD", 42)
+            raise Refused(f"missing {missing}")
+
+    journal = Journal()
+    job = UseCase(MissingEvidence(), FakeManifest(journal, versions()), FakeTags(journal, existing=set()))
+    with pytest.raises(Refused, match=missing):
+        job.run(Request("HEAD", push=True, check_run=42))
+    assert journal.calls == []
+
+
+def test_invalid_verification_evidence_is_refused_before_tagging():
+    class InvalidVerdict:
+        def products(self, revision, run_id):
+            raise ValueError("invalid verified product list")
+
+    journal = Journal()
+    job = UseCase(InvalidVerdict(), FakeManifest(journal, versions()), FakeTags(journal))
+    with pytest.raises(Refused, match="check run 42: invalid verified product list"):
+        job.run(Request("HEAD", push=True, check_run=42))
+    assert journal.calls == []
+
+
+def test_an_explicit_empty_verdict_leaves_pending_versions_untagged():
+    class EmptyVerdict:
+        def products(self, revision, run_id):
+            assert (revision, run_id) == ("HEAD", 42)
+            return frozenset()
+
+    journal = Journal()
+    job = UseCase(EmptyVerdict(), FakeManifest(journal, versions()), FakeTags(journal, existing=set()))
+    assert job.run(Request("HEAD", push=True, check_run=42)) == ()
+    assert journal.calls == []
+
+
 def test_a_version_an_earlier_commit_set_and_left_untagged_is_released() -> None:
     """The commit that changed ryo's version had a red check, so nothing tagged it; the next green commit releases it."""
     journal = Journal()

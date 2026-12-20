@@ -375,10 +375,41 @@ def test_lint_only_products_never_enter_the_verified_set():
     assert plan.skips == ("check-perf",)
 
 
-def test_root_documents_and_definitions_skip_product_jobs_but_fixtures_do_not():
-    assert pull_request("docs/guide.md", "README.md", "tastemaker/rules.toml", "tools/perf/e2e-gate/PLAN.md").skips == DECIDED
-    assert pull_request("tastemaker/specs/ci/0.3.1/CHANGELOG.md").skips == DECIDED
+def test_root_documents_skip_product_jobs_but_fixtures_do_not():
+    assert pull_request("docs/guide.md", "README.md", "tools/perf/e2e-gate/PLAN.md").skips == DECIDED
     assert pull_request("projects/ryo/crates/engine/tests/fixtures/input.md").products == ("ryo",)
+
+
+@pytest.mark.parametrize("event", ["pull_request", "push"])
+def test_shared_changelogs_skip_product_jobs(event):
+    selection = job("tastemaker/CHANGELOG.md", "tastemaker/specs/ci/0.3.1/CHANGELOG.md", "tastemaker/benchmarks/CHANGELOG.md")
+    assert selection.run(Request(event, "", "a" * 40)).skips == DECIDED
+
+
+@pytest.mark.parametrize("event", ["pull_request", "push"])
+@pytest.mark.parametrize("path", [
+    "tastemaker/rules/adapter-at-root/0.1.0/rule.toml",
+    "tastemaker/templates/collection/0.1.1/template.toml",
+    "tastemaker/benchmarks/rules/empty-else/0.1.0/rule.toml",
+])
+def test_shared_definitions_lint_every_product_and_run_all_tastemaker_checks(path, event):
+    selection = job(path, named={"asymptote": {"tastemaker"}})
+    selection.groups = FakeGroups({"tastemaker": {"memory"}})
+    plan = selection.run(Request(event, "", "a" * 40))
+    assert plan.products == ("tastemaker",)
+    assert plan.lint_only == ("ryo", "asymptote")
+    assert plan.crates == (CrateTarget("tastemaker", "core"), CrateTarget("tastemaker", "cli"))
+    assert plan.skips == ("check-perf",)
+    row, = selection.workspace_rows(plan)
+    assert row["product"] == "tastemaker"
+    assert "memory" in row["tests"].split(",")
+
+
+def test_shared_definitions_keep_full_tastemaker_checks_alongside_narrow_crate_changes():
+    plan = pull_request("tastemaker/rules.toml", "projects/tastemaker/cli/src/main.rs", "projects/ryo/crates/edges/cli/src/main.rs")
+    assert plan.products == ("ryo", "tastemaker")
+    assert plan.lint_only == ("asymptote",)
+    assert plan.crates == (CrateTarget("ryo", "cli"), CrateTarget("tastemaker", "core"), CrateTarget("tastemaker", "cli"))
 
 
 def test_only_an_api_package_adds_the_macos_group():

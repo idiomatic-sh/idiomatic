@@ -47,9 +47,15 @@ class UseCase:
 
     def run(self, request: Request) -> tuple[str, ...]:
         """The products `request.revision` releases, in `PRODUCTS`' order, each one's tag created when `request.push` asks."""
-        if request.push and request.check_run is None:
-            raise Refused("creating tags requires the triggering check run")
-        verified = self.verification.products(request.revision, request.check_run) if request.push else PRODUCTS
+        if request.push:
+            if request.check_run is None:
+                raise Refused("creating tags requires the triggering check run")
+            try:
+                verified = self.verification.products(request.revision, request.check_run)
+            except ValueError as error:
+                raise Refused(f"invalid verification evidence for check run {request.check_run}: {error}") from error
+        else:
+            verified = PRODUCTS
         released = []
         for product in PRODUCTS:
             if product not in verified:
