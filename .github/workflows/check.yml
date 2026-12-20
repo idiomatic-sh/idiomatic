@@ -233,7 +233,7 @@ jobs:
           script: require('./.github/scripts/sccache-gha.js')
       - env:
           PRODUCT: ${{ matrix.product }}
-        run: asymptote check --format github --timings=tree --root "projects/$PRODUCT" --groups release-dylint
+        run: asymptote check --format github --timings=tree --root "projects/$PRODUCT" --groups dylint
   check-cross-os:
     name: check-cross-os (${{ matrix.crate.package }}, ${{ matrix.runner }})
     needs: changes
@@ -376,16 +376,16 @@ jobs:
       - env:
           PRODUCT: ${{ matrix.product }}
           CI_PACKAGES: ${{ matrix.package }}
-        run: asymptote check --format github --timings=tree --root "projects/$PRODUCT" --groups release-coverage
-  check-release-gates:
-    name: check-release-gates (${{ matrix.workspace.product }}, ${{ matrix.suite }})
+        run: asymptote check --format github --timings=tree --root "projects/$PRODUCT" --groups coverage
+  check-gates:
+    name: check-gates (${{ matrix.workspace.product }}, ${{ matrix.suite }})
     needs: changes
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !contains(fromJSON(needs.changes.outputs.skips), 'check-release-gates')
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !contains(fromJSON(needs.changes.outputs.skips), 'check-gates')
     strategy:
       fail-fast: false
       matrix:
         workspace: ${{ fromJSON(needs.changes.outputs.workspaces) }}
-        suite: [clippy, release-clippy, release-hack, release-resolution]
+        suite: [clippy, clippy-all, hack, resolution]
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -406,7 +406,7 @@ jobs:
         with:
           cache-bin: false
           cache-workspace-crates: true
-          shared-key: ${{ runner.os }}-${{ runner.arch }}-release-gates-${{ matrix.suite }}-${{ matrix.workspace.product }}
+          shared-key: ${{ runner.os }}-${{ runner.arch }}-gates-${{ matrix.suite }}-${{ matrix.workspace.product }}
           add-job-id-key: false
           save-if: true
           workspaces: projects/${{ matrix.workspace.product }} -> ../../target
@@ -417,8 +417,8 @@ jobs:
             ~/.cargo/bin
             ~/.cargo/.crates.toml
             ~/.cargo/.crates2.json
-          key: cargo-bin-pr-release-gates-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml', 'tastemaker.toml') }}
-      - run: uv run --script tools/install.py --profile pr-release-gates --no-build
+          key: cargo-bin-pr-gates-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml', 'tastemaker.toml') }}
+      - run: uv run --script tools/install.py --profile pr-gates --no-build
         env:
           GH_TOKEN: ${{ github.token }}
       - if: strategy.job-index == 0 && steps.cargo_bin_cache.outputs.cache-hit != 'true'
@@ -428,7 +428,7 @@ jobs:
             ~/.cargo/bin
             ~/.cargo/.crates.toml
             ~/.cargo/.crates2.json
-          key: cargo-bin-pr-release-gates-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml', 'tastemaker.toml') }}
+          key: cargo-bin-pr-gates-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml', 'tastemaker.toml') }}
       - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: require('./.github/scripts/sccache-gha.js')
@@ -437,10 +437,10 @@ jobs:
           CI_PACKAGES: ${{ matrix.workspace.packages }}
           CHECK_GROUPS: ${{ matrix.suite }}
         run: asymptote check --format github --timings=tree --root "projects/$PRODUCT" --groups "$CHECK_GROUPS"
-  check-release-tests:
-    name: check-release-tests (${{ matrix.product }}, ${{ matrix.suite }})
+  check-tests:
+    name: check-tests (${{ matrix.product }}, ${{ matrix.suite }})
     needs: changes
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !contains(fromJSON(needs.changes.outputs.skips), 'check-release-tests')
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !contains(fromJSON(needs.changes.outputs.skips), 'check-tests')
     strategy:
       fail-fast: false
       matrix:
@@ -475,7 +475,7 @@ jobs:
         with:
           cache-bin: false
           cache-workspace-crates: true
-          shared-key: ${{ runner.os }}-${{ runner.arch }}-release-tests-${{ matrix.suite }}-${{ matrix.product }}
+          shared-key: ${{ runner.os }}-${{ runner.arch }}-tests-${{ matrix.suite }}-${{ matrix.product }}
           add-job-id-key: false
           save-if: true
           workspaces: projects/${{ matrix.product }} -> ../../target
@@ -486,8 +486,8 @@ jobs:
             ~/.cargo/bin
             ~/.cargo/.crates.toml
             ~/.cargo/.crates2.json
-          key: cargo-bin-pr-release-tests-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml', 'tastemaker.toml') }}
-      - run: uv run --script tools/install.py --profile pr-release-tests --no-build
+          key: cargo-bin-pr-tests-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml', 'tastemaker.toml') }}
+      - run: uv run --script tools/install.py --profile pr-tests --no-build
         env:
           GH_TOKEN: ${{ github.token }}
       - if: strategy.job-index == 0 && steps.cargo_bin_cache.outputs.cache-hit != 'true'
@@ -497,7 +497,7 @@ jobs:
             ~/.cargo/bin
             ~/.cargo/.crates.toml
             ~/.cargo/.crates2.json
-          key: cargo-bin-pr-release-tests-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml', 'tastemaker.toml') }}
+          key: cargo-bin-pr-tests-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml', 'tastemaker.toml') }}
       - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: require('./.github/scripts/sccache-gha.js')
@@ -561,7 +561,7 @@ jobs:
           script: require('./.github/scripts/sccache-gha.js')
       - env:
           PRODUCT: ${{ matrix.product }}
-        run: asymptote check --format github --timings=tree --root "projects/$PRODUCT" --groups release-msrv
+        run: asymptote check --format github --timings=tree --root "projects/$PRODUCT" --groups msrv
   crate:
     name: crate (${{ matrix.product }}, ${{ matrix.groups }})
     needs: changes
@@ -693,7 +693,7 @@ jobs:
           PRODUCT: ${{ matrix.product }}
         run: asymptote check --format github --timings=tree --root "projects/$PRODUCT" --groups ${{ github.event_name == 'pull_request' && 'pr-perf --diff "origin/$BASE_REF"' || 'pr-perf-main' }}
   gate:
-    needs: [changes, pull-request, root, check-lint, check-dylint, check-cross-os, check-coverage, check-release-gates, check-release-tests, check-msrv, crate, check-perf]
+    needs: [changes, pull-request, root, check-lint, check-dylint, check-cross-os, check-coverage, check-gates, check-tests, check-msrv, crate, check-perf]
     if: always()
     runs-on: ubuntu-26.04
     steps:

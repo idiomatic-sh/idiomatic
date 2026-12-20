@@ -5,7 +5,7 @@ description: Design, edit, and verify CI/CD workflows, local CI commands, crate-
 
 # CI/CD
 
-Every CI rule in this repository follows five hard principles. Enforce every rule in [ci/workflows_test.py](../../../ci/workflows_test.py) and [tastemaker/specs/ci](../../../tastemaker/specs/ci), not in prose alone.
+Keep exactly three files in [.github/workflows](../../../.github/workflows). Use [check.yml](../../../.github/workflows/check.yml) for the merge gate, [release.yml](../../../.github/workflows/release.yml) for manual releases and [nightly.yml](../../../.github/workflows/nightly.yml) for slow suites. Enforce this set in [the workflows spec](../../../tastemaker/specs/workflows), [the CI spec](../../../tastemaker/specs/ci) and [ci/workflows_test.py](../../../ci/workflows_test.py).
 
 ## 1. Zero logic in GitHub Actions — portable local `ci/` commands
 
@@ -22,7 +22,7 @@ Assume the repository may move off GitHub Actions to another runner at any momen
 ## 2. Prove changes before merge and release manually
 
 - **Run `check.yml` only on `pull_request` and `workflow_dispatch`.** Use `cancel-in-progress: true` to cancel superseded checks. On `main`, the required `gate` with `strict: true` and `enforce_admins: true` makes post-merge runs redundant.
-- **Run `release.yml` only on `workflow_dispatch`.** Ryo, Tastemaker and Asymptote each version their workspace crates in lockstep. Batch feature merges on `main` cause zero release activity. Merge a release PR, then dispatch once on `main` for that product. Verify the product's successful gate on that commit or its merged PR before creating the version tag. Dispatch on the tag to build and publish, including for retries.
+- **Run `release.yml` only on `workflow_dispatch`.** Each product versions its workspace crates together. Once the version and changelog changes merge, dispatch the product on `main`. The workflow verifies the gate for that product on the commit or its merged pull request, creates the tag and dispatches the build and publication on that tag. Retry from the tag.
 - **All code on `main` must already be proven.** Every required check — including cross-OS (`ubuntu-26.04-arm`, `macos-26`, `windows-2025`), coverage, MSRV, custom Dylint, clippy, feature-hack, fresh resolution, packaging smoke, and tests — runs upfront in [check.yml](../../../.github/workflows/check.yml) before merge.
 - **Never duplicate checks at release time.** [release.yml](../../../.github/workflows/release.yml) strictly tags, builds release artifacts, and publishes verified commits from `main`. It never re-runs tests, linters, coverage, or checks already proven by `check.yml`.
 
@@ -31,21 +31,23 @@ Assume the repository may move off GitHub Actions to another runner at any momen
 Crates are the unit of change, caching, and verification.
 
 - **Use one row per affected crate.** [ci/changes/](../../../ci/changes/) computes the Cargo reverse-dependency closure. Use the same rows for `crate`, `check-coverage` and `check-cross-os`. Run the last matrix once per crate on each of `ubuntu-26.04-arm`, `macos-26` and `windows-2025`. Skip all three matrices when empty. Never bundle crates or cap matrix parallelism.
-- **Set `CI_PACKAGES` to the exact Cargo package on each row.** On x86-64 Linux, run all-feature Clippy, Nextest, stable doctests, crate proofs, `test-benches`, and `test-bdd` in the same build directory (without repeating `test-default`, which cross-OS covers). Skip benches or BDD only when Cargo reports no matching target. Run `release-coverage` separately for each package. Local [cargo_scope.py](../../../ci/scripts/checks/cargo_scope.py) commands without `CI_PACKAGES` cover the workspace.
-- **Run default-feature Nextest and BDD in `cross-os`.** Linux `crate` and `check-release-gates` already compile and lint all targets, so cross-OS skips redundant `check-all-targets` and bench compilation. Only the API package adds `api` on macOS. Split workspace release tests into independent parallel rows for stable documentation (`linux-check`), `smoke`, outstanding `memory` checks, and `python-release`.
-- **Split the release gates.** Run four independent jobs per workspace. Use `clippy` for the all-feature SARIF ratchet, `release-clippy` for default features, `release-hack` for affected packages and `release-resolution` for publishable workspace siblings. Keep strict per-crate Clippy as well.
+- **Set `CI_PACKAGES` to the exact Cargo package on each row.** On x86-64 Linux, run all-feature Clippy, Nextest, stable doctests, crate proofs, `test-benches`, and `test-bdd` in the same build directory (without repeating `test-default`, which cross-OS covers). Skip benches or BDD only when Cargo reports no matching target. Run `coverage` separately for each package. Local [cargo_scope.py](../../../ci/scripts/checks/cargo_scope.py) commands without `CI_PACKAGES` cover the workspace.
+- **Run default-feature Nextest and BDD in `cross-os`.** Linux `crate` and `check-gates` already compile and lint all targets, so cross-OS skips redundant `check-all-targets` and bench compilation. Only the API package adds `api` on macOS. Split `check-tests` into independent parallel rows for stable documentation (`linux-check`), `smoke`, outstanding `memory` checks, and `python-release`.
+- **Split the workspace gates.** Run four independent jobs per workspace. Use `clippy` for the all-feature SARIF ratchet, `clippy-all` for default features, `hack` for affected packages and `resolution` for publishable workspace siblings. Keep strict per-crate Clippy as well.
+- The `workspace-tests` group combines default and smoke tests locally. CI runs them separately.
+- **Keep the required `gate` stable.** Keep the job IDs in [the change planner](../../../ci/changes/use_case.py) aligned with the skip conditions and the gate’s `needs` list. Pass all dependencies and the planner’s allowed skips to `re-actors/alls-green`.
 - Expand workspace suites for manual checks, shared infrastructure edits (`SHARED`), workspace manifests/lockfiles, or cross-product readers.
 - **Route root-only and doc-only edits cleanly:** prose, skills, and root-only config files (`ROOT_ONLY`, `ROOT_ONLY_DIRS`) run root checks only with zero Rust builds.
 
 ## 4. Zero duplication across workflows (`nightly.yml` is strictly nightly-only)
 
-- **[nightly.yml](../../../.github/workflows/nightly.yml) runs only slow suites that do not belong on every PR:** root `tool-audit` (dependency and instrumentation checks), per-crate `nightly-mutants` (`cargo-mutants`), deterministic Valgrind Callgrind `cpu-instructions`, nightly ecosystem `bench`, and `nightly-32bit`. Secret scanning runs on every PR and in pre-commit via `betterleaks`.
+- **Reserve nightly runs for slow suites.** Run root `tool-audit` (dependency and instrumentation checks), per-crate `mutants` (`cargo-mutants`), deterministic Valgrind Callgrind `cpu-instructions`, nightly ecosystem `benchmarks`, and Ryo’s `32bit` check. Secret scanning runs on every PR and in pre-commit via `betterleaks`.
 - **Never repeat PR or release checks in `nightly.yml`.** When a check moves into `check.yml`, remove it (and any dead cache or setup steps) from `nightly.yml` in the same PR.
 
 ## 5. Fast by construction
 
 - **Never serialize independent slow suites.** Split long-running suites into independent parallel matrix jobs, and run independent test/bench executables concurrently across runner cores rather than serially in debug mode.
 - **Never build tools to install them in PR CI.** Use prebuilt binaries via `tools/install.py --profile <minimal-profile> --no-build` with minimal toolchains per job (no Rust, Node, Go, or `mold` in jobs that do not need them).
-- **Enable hosted sccache for compiling checks, nightly and benchmark jobs.** After tool installation, load [the cache adapter](../../../.github/scripts/sccache-gha.js) to mask the runtime token before exporting the selected Actions cache settings. Prefer v2 when enabled with a results URL, fall back to v1 with a cache URL and skip setup when required inputs are missing. Keep `RUSTC_WRAPPER` empty for pre-install Rust cache metadata. Clear both `RUSTC_WRAPPER` and `CARGO_BUILD_RUSTC_WRAPPER` in the root check and release builds.
+- **Enable hosted sccache for compiling jobs in check.yml and nightly.yml.** After tool installation, load [the cache adapter](../../../.github/scripts/sccache-gha.js) to mask the runtime token before exporting the selected Actions cache settings. Prefer v2 when enabled with a results URL, fall back to v1 with a cache URL and skip setup when required inputs are missing. Keep `RUSTC_WRAPPER` empty for pre-install Rust cache metadata. Clear both `RUSTC_WRAPPER` and `CARGO_BUILD_RUSTC_WRAPPER` in the root check and release builds.
 - **Allow PR and manual checks to save caches.** Choose one writer for each shared cache key.
 - **Verify locally before pushing.** Run `tm validate` and `asymptote check --root . --groups repository,repository-check` (which runs all `ci/` pytest suites, `actionlint`, strict offline `zizmor`, `taplo`, `yamllint`, and root `tm check`).

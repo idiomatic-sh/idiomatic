@@ -153,13 +153,10 @@ def test_a_change_to_root_only_documents_runs_no_products() -> None:
     [
         "ci/dispatch/use_case.py",
         "ci/release/publish/adapters/cargo/adapter.py",
-        "ci/release_pr/command.py",
         "ci/workflows_test.py",
         ".github/actionlint.yaml",
         ".github/workflows/nightly.yml",
         ".github/workflows/release.yml",
-        ".github/workflows/release-pr.yml",
-        ".github/workflows/benchmarks.yml",
     ],
 )
 def test_root_only_ci_paths_skip_product_jobs_and_preserve_crate_scope(path: str) -> None:

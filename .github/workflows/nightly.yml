@@ -1,6 +1,6 @@
 # On pull requests and manual dispatch, `check.yml` runs the full Linux suites and cross-OS
 # `test-default` and `test-bdd`, plus `api` on macOS when applicable.
-# `nightly.yml` runs only `tool-audit`, `nightly-32bit`, `cpu-instructions`, `bench` and `nightly-mutants`.
+# `nightly.yml` runs only `tool-audit`, `32bit`, `cpu-instructions`, `benchmarks` and `mutants`.
 name: nightly
 on:
   schedule:
@@ -75,7 +75,7 @@ jobs:
           cache-workspace-crates: true
           shared-key: ${{ runner.os }}-${{ runner.arch }}-nightly-${{ matrix.label }}
           add-job-id-key: false
-          save-if: ${{ matrix.group != 'nightly-mutants' }}
+          save-if: ${{ matrix.group != 'mutants' }}
           cache-on-failure: true
           workspaces: ${{ matrix.root }} -> ../../target
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -92,7 +92,7 @@ jobs:
         if: runner.os == 'Linux' && contains(format(',{0},', matrix.group), ',cpu-instructions,')
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends valgrind
       - name: Cache pinned nightly ecosystem repositories
-        if: contains(format(',{0},', matrix.group), ',bench,')
+        if: contains(format(',{0},', matrix.group), ',benchmarks,')
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/idiomatic/targets

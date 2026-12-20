@@ -139,7 +139,7 @@ ROOT_CRATES = [
     Crate("cargo-nextest", "0.9.146"),
     Crate("cargo-hack", "0.6.45"),
     Crate("cargo-mutants", "27.1.0"),
-    # Its release ships Linux x64 and macOS arm64 alone, the machines the `clippy` and `release-clippy` groups run on.
+    # Its release ships Linux x64 and macOS arm64 alone, the machines the `clippy` and `clippy-all` groups run on.
     Crate(
         "clippy-sarif",
         "0.8.0",
@@ -149,13 +149,11 @@ ROOT_CRATES = [
         },
     ),
     Crate("cargo-llvm-cov", "0.9.1"),
-    # `release-msrv` runs on Linux x64.
+    # `msrv` runs on Linux x64.
     Crate("cargo-msrv", "0.19.6", unavailable={"aarch64-unknown-linux-gnu": "no aarch64 Linux archive in its release"}),
     Crate("hyperfine", "1.20.0"),
     # Reclaims stale build directories; it works across workspaces.
     Crate("cargo-sweep", "0.8.0"),
-    # Opens a product's release pull request (ci/release_pr/).
-    Crate("release-plz", "0.4.2"),
 ]
 
 # The tools that are not Rust: the command each installs, its package and version, and what it needs beside it.
@@ -212,20 +210,12 @@ PROFILES: dict[str, Profile] = {
     "pr-crate": check_profile("cargo-nextest"),
     "pr-cross": check_profile("cargo-nextest"),
     "pr-cross-api": check_profile("cargo-nextest", "cargo-public-api", "cargo-semver-checks", nightly=True),
-    "pr-release-tests": check_profile("hyperfine"),
+    "pr-tests": check_profile("hyperfine"),
     "pr-coverage": check_profile("cargo-llvm-cov", "cargo-nextest"),
-    "pr-release-gates": check_profile("clippy-sarif", "cargo-hack"),
+    "pr-gates": check_profile("clippy-sarif", "cargo-hack"),
     "pr-msrv": check_profile("cargo-msrv"),
     "pr-perf": check_profile(),
     "pr-rust": check_profile("idiomatic-sh-tastemaker", "cargo-nextest", "cargo-deny", "clippy-sarif"),
-    "release-pr": Profile(
-        crates=frozenset({"release-plz"}),
-        archives=frozenset(),
-        python_tools=frozenset(),
-        node_tools=False,
-        gh_extensions=False,
-        nightly=False,
-    ),
     "full": Profile(
         crates=None,
         archives=None,
@@ -690,7 +680,7 @@ def parse(argv: list[str]) -> argparse.Namespace:
 def dylint_crates(root: Path = ROOT) -> list[Crate]:
     """The dylint crates pinned to the `dylint_linting` version of `tools/lints/Cargo.toml`."""
     dylint = dylint_version(root)
-    # `release-dylint` runs on Linux x64.
+    # `dylint` runs on Linux x64.
     windows = {"x86_64-pc-windows-msvc": "no Windows archive in its release"}
     return [Crate("cargo-dylint", dylint, unavailable=windows), Crate("dylint-link", dylint, unavailable=windows)]
 
