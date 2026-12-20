@@ -215,6 +215,33 @@ fn blocked_diagnostics(
     Ok(adapter.load() == checked())
 }
 
+/// Runs `attempt` while `cache/FILE` cannot be unlinked: on unix via a read-only cache directory; on Windows via an
+/// open handle that withholds `FILE_SHARE_DELETE` (since `remove_file` clears the read-only attribute).
+fn while_withdrawal_blocked<T>(cache: &std::path::Path, attempt: impl FnOnce() -> T) -> T {
+    #[cfg(windows)]
+    {
+        let mut options = std::fs::OpenOptions::new();
+        let guard = std::os::windows::fs::OpenOptionsExt::share_mode(options.read(true), 1_u32)
+            .open(cache.join(FILE))
+            .expect("open store without delete sharing");
+        let outcome = attempt();
+        drop(guard);
+        outcome
+    }
+    #[cfg(not(windows))]
+    {
+        let original = std::fs::metadata(cache)
+            .expect("the store's place")
+            .permissions();
+        let mut permissions = original.clone();
+        permissions.set_readonly(true);
+        std::fs::set_permissions(cache, permissions).expect("a read-only place");
+        let outcome = attempt();
+        std::fs::set_permissions(cache, original).expect("a writable place");
+        outcome
+    }
+}
+
 fn subject(question: Input) -> Result<Value, Failure> {
     let directory = tempfile::tempdir().expect("temporary product");
     let cache = directory.path().join("cache");
@@ -254,21 +281,7 @@ fn subject(question: Input) -> Result<Value, Failure> {
             let stored = checked();
             adapter.keep(&stored)?;
             let before = std::fs::read(cache.join(FILE)).expect("the store");
-            // What cannot be written: the directory on unix, where a file is replaced through it; the store itself on
-            // Windows, where a read-only file cannot be replaced and a directory's read-only flag holds nothing back.
-            let locked = if cfg!(windows) {
-                cache.join(FILE)
-            } else {
-                cache.clone()
-            };
-            let original = std::fs::metadata(&locked)
-                .expect("the store's place")
-                .permissions();
-            let mut permissions = original.clone();
-            permissions.set_readonly(true);
-            std::fs::set_permissions(&locked, permissions).expect("a read-only place");
-            let refused = adapter.take();
-            std::fs::set_permissions(&locked, original).expect("a writable place");
+            let refused = while_withdrawal_blocked(&cache, || adapter.take());
             assert!(
                 matches!(refused, Err(CheckStoreError::Unwritable { .. })),
                 "the check must stop if the report cannot be withdrawn"
