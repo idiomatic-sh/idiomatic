@@ -14,3 +14,12 @@ pub trait Carrier {
 impl Carrier for Primitive {
     type Value = u32;
 }
+pub trait ForeignNominal {
+    type Start;
+}
+impl ForeignNominal for Count {
+    type Start = usize;
+}
+pub trait ForeignMixed {}
+impl ForeignMixed for Count {}
+impl ForeignMixed for u32 {}
