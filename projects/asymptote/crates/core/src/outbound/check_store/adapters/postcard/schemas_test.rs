@@ -104,12 +104,6 @@ const fn unnamed(name: &'static str, input: fn() -> Input) -> Case<Input, Value,
         selected(matches!(error, CheckStorePostcardError::Unnamed))
     })
 }
-/// A `Word::Refuses` row expecting `CheckStorePostcardError::Undecodable`.
-const fn undecodable(name: &'static str, input: fn() -> Input) -> Case<Input, Value, Failure> {
-    refuses_as(name, input, |error| {
-        selected(matches!(error, CheckStorePostcardError::Undecodable(_)))
-    })
-}
 
 const CASES: &[Case<Input, Value, Failure>] = &[
     ok("failure_streams_round_trip", || Diag(AllFailures)),
@@ -119,7 +113,11 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     ok("every_text_is_held_once", || Once),
     ok("absent_text_is_refused", || Unnamed),
     ok("after_failing_run_reads_back_as_written", || AfterFailure),
-    undecodable("no_store_is_undecodable", || Damaged(NoStore)),
+    refuses_as(
+        "no_store_is_undecodable",
+        || Damaged(NoStore),
+        |error| selected(matches!(error, CheckStorePostcardError::Undecodable(_))),
+    ),
     refuses_as(
         "other_build_store_is_refused",
         || Damaged(OtherBuild),
@@ -387,7 +385,11 @@ fn damaged(kind: Damage) -> Result<Stored, Failure> {
             bytes = encode(&schema);
         }
         Truncated => drop(bytes.pop()),
-        Extra => bytes.push(1),
+        Extra => {
+            bytes.truncate(bytes.len() - blake3::OUT_LEN);
+            bytes.push(1);
+            bytes.extend_from_slice(blake3::hash(&bytes).as_bytes());
+        }
     }
     super::read(&bytes, &reader)
 }

@@ -13,9 +13,11 @@ use crate::domain::ratchet::service::accepting;
 use crate::inbound::use_cases::down::interface::DownUseCase as _;
 use crate::inbound::use_cases::up::errors::UpError;
 use crate::inbound::use_cases::up::interface::UpUseCase as _;
+use crate::outbound::bmf::factory as bmf;
 use crate::outbound::bmf::fixtures::fake as metrics;
 use crate::outbound::check_store::factory as stores;
 use crate::outbound::check_store::fixtures::fake::kept_beneath;
+use crate::outbound::check_store::interface::CheckStorePort as _;
 use crate::outbound::check_store::types::KeptReport;
 use crate::outbound::junit::fixtures::fake as tests;
 use crate::outbound::lock::errors::LockError;
@@ -58,6 +60,7 @@ enum JunitScene {
 /// What happens before the check that is judged.
 #[derive(Clone, Copy, Debug)]
 enum Scene {
+    FailedPublication,
     ExtremeMetrics,
     DiskSchedule,
     SeededMetrics,
@@ -152,6 +155,14 @@ type Value = std::borrow::Cow<'static, str>;
 type Failure = CheckError;
 
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName(
+            "failed_publication_on_unchanged_inputs_cannot_authorize_the_older_regression",
+        ),
+        word: Word::Succeeds,
+        input: || Scene::FailedPublication,
+        expect: Expect::Value(std::borrow::Cow::Borrowed("accepted 110 after retry")),
+    },
     Case {
         name: CaseName("finite_extremes_round_trip_and_nonfinite_samples_cannot_poison_the_lock"),
         word: Word::Succeeds,
@@ -456,14 +467,16 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Value(std::borrow::Cow::Borrowed("lint ran, docs ran")),
     },
     Case {
-        name: CaseName(
-            "a_check_whose_store_cannot_be_saved_still_answers_and_keeps_the_previous_store",
-        ),
-        word: Word::Succeeds,
+        name: CaseName("a_check_whose_store_cannot_be_saved_reports_the_failure"),
+        word: Word::Fails,
         input: || Scene::SaveRefused,
-        expect: Expect::Value(std::borrow::Cow::Borrowed(
-            "2/0/0 Changed ran 2; store kept",
-        )),
+        expect: Expect::Refusal(|error| {
+            if matches!(error, CheckError::Store(_)) {
+                Selection::Matches
+            } else {
+                Selection::Differs
+            }
+        }),
     },
     Case {
         name: CaseName("a_check_in_which_a_tool_fails_keeps_the_failure_and_rechecks_after_repair"),
@@ -628,7 +641,8 @@ fn initial(scene: Input) -> Scenario {
         Scene::ImprovedPlain | Scene::ImprovedFixing | Scene::ImprovedSince => improving(),
         Scene::HigherIsBetterRegressedUp => higher_is_better_scenario(72.0),
         Scene::HigherIsBetterImproved | Scene::ImprovedDryRun => higher_is_better_scenario(85.0),
-        Scene::ExtremeMetrics
+        Scene::FailedPublication
+        | Scene::ExtremeMetrics
         | Scene::DiskSchedule
         | Scene::SeededMetrics
         | Scene::SeededFindings
@@ -756,13 +770,13 @@ fn save_refused(scenario: Scenario) -> Result<String, Failure> {
         ),
         ..scenario
     };
-    let before = refusing.store.kept();
-    let answer = said(&refusing, request())?;
-    Ok(if refusing.store.kept() == before {
-        format!("{answer}; store kept")
-    } else {
-        format!("{answer}; store rewritten")
-    })
+    let answer = use_case(&refusing).check(request());
+    assert_eq!(
+        refusing.store.kept().report,
+        KeptReport::Nothing,
+        "no stale report"
+    );
+    answer.map(|report| format!("{:?}", report.verdict))
 }
 
 /// A failed result remains visible until a fresh check succeeds.
@@ -1280,6 +1294,7 @@ fn told(scene: Input) -> Result<String, Failure> {
         | Scene::BmfExitDoesNotDumpStdout => exit_tail_check(&scenario, scene),
         Scene::FixEmptyStderrUsesStdout => fix_diagnostic(&scenario),
         Scene::Junit(kind) => junit_check(&scenario, kind),
+        Scene::FailedPublication => failed_publication(),
         Scene::ExtremeMetrics => extreme_metrics(),
         Scene::DiskSchedule => disk_schedules(),
         Scene::SeededMetrics => replay(ratchet_metrics),
@@ -1923,6 +1938,40 @@ fn replay(trial: fn(u64) -> Result<(), Failure>) -> Result<String, Failure> {
     Ok(format!("{} seeds", seeds.count()))
 }
 
+/// Supply tool stdout so the production BMF reader decodes the median and its optional bound.
+fn bench_output(
+    workspace: &mut Scenario,
+    value: f64,
+    bound: Spread,
+    direction: manifest::Direction,
+) {
+    let mut metric = serde_json::json!({ "value": value });
+    if let Spread::Given(limit) = bound {
+        let field = match direction {
+            manifest::Direction::LowerIsBetter => "lower_value",
+            manifest::Direction::HigherIsBetter => "upper_value",
+        };
+        metric[field] = serde_json::json!(limit.0);
+    }
+    let output = serde_json::json!({ "case": { "rate": metric } });
+    workspace.tools = std::sync::Arc::new(commands::ToolsFake::default().answering(
+        "bench",
+        0,
+        &output.to_string(),
+    ));
+}
+
+/// Decode the command output with the same BMF adapter as the CLI.
+fn run_benchmark(workspace: &Scenario) -> Result<super::types::CheckReport, Failure> {
+    super::fixtures::use_case_with(
+        workspace,
+        std::sync::Arc::clone(&workspace.lock),
+        std::sync::Arc::clone(&workspace.store),
+        std::sync::Arc::new(bmf::json()),
+    )
+    .check(request())
+}
+
 /// Multiples of 100 give exact integer percentage boundaries independent of `threshold()`.
 fn ratchet_metrics(seed: u64) -> Result<(), Failure> {
     let mut random = Seed(seed);
@@ -1934,14 +1983,8 @@ fn ratchet_metrics(seed: u64) -> Result<(), Failure> {
         let percent = random.draw().0 % 100;
         let mut product = benchmark(direction, percent);
         let sample = |workspace: &mut Scenario, value, bound| {
-            let mut metric = metrics::measurement("case", "rate", value);
-            if lower {
-                metric.lower = bound;
-            } else {
-                metric.upper = bound;
-            }
-            workspace.bmf = std::sync::Arc::new(metrics::reading(LOG, vec![metric]));
-            use_case(workspace).check(request())
+            bench_output(workspace, value, bound, direction);
+            run_benchmark(workspace)
         };
         let accept = |workspace: &Scenario| {
             up(workspace)
@@ -2006,6 +2049,11 @@ fn ratchet_metrics(seed: u64) -> Result<(), Failure> {
             );
             assert_eq!(regression.perf.regressed.len(), 1, "{context}");
             assert_eq!(
+                regression.perf.regressed.first().map(|row| row.value),
+                Some(Number(outside)),
+                "{context}"
+            );
+            assert_eq!(
                 product.lock.held(),
                 tightened,
                 "{context} check loosened lock"
@@ -2014,11 +2062,7 @@ fn ratchet_metrics(seed: u64) -> Result<(), Failure> {
         assert_eq!(accept(&product).len(), 1, "{context}");
         let accepted = product.lock.held();
         assert!(accept(&product).is_empty(), "{context} repeated up");
-        assert_eq!(
-            use_case(&product).check(request())?.verdict,
-            Verdict::Pass,
-            "{context}"
-        );
+        assert_eq!(run_benchmark(&product)?.verdict, Verdict::Pass, "{context}");
         assert_eq!(product.lock.held(), accepted, "{context}");
     }
     Ok(())
@@ -2191,6 +2235,7 @@ fn disk_run(root: &Path, workspace: &Scenario) -> Result<super::types::CheckRepo
         workspace,
         std::sync::Arc::new(disk_lock(root)),
         std::sync::Arc::new(stores::postcard(kept_beneath(root))),
+        std::sync::Arc::new(bmf::json()),
     )
     .check(request())
 }
@@ -2205,6 +2250,75 @@ fn disk_accept(
         std::sync::Arc::new(stores::postcard(kept_beneath(root))),
     )
     .up(up_request(Selectors::default()))
+}
+
+/// Only stdout changes between checks. Neither HEAD nor the source digests can detect a stale median.
+fn failed_publication() -> Result<String, Failure> {
+    let directory =
+        tempfile::tempdir().unwrap_or_else(|error| panic!("product directory: {error}"));
+    let root = directory.path();
+    let direction = manifest::Direction::LowerIsBetter;
+    let mut product = benchmark(direction, 0);
+    bench_output(&mut product, 100.0, Spread::Absent, direction);
+    assert_eq!(disk_run(root, &product)?.perf.unseeded.len(), 1, "seed");
+    let seeded =
+        disk_accept(root, &product).unwrap_or_else(|error| panic!("seed baseline: {error}"));
+    assert_eq!(
+        seeded.perf.first().map(|row| row.best),
+        Some(Number(100.0)),
+        "baseline"
+    );
+    let baseline = disk_lock(root).read()?;
+
+    bench_output(&mut product, 150.0, Spread::Absent, direction);
+    let first = disk_run(root, &product)?;
+    assert_eq!(
+        first.perf.regressed.first().map(|row| row.value),
+        Some(Number(150.0)),
+        "older regression"
+    );
+    let stored = stores::postcard(kept_beneath(root)).load();
+    let KeptReport::Kept(report) = stored.report else {
+        panic!("first check did not publish a report");
+    };
+    assert_eq!(
+        report
+            .scanned
+            .iter()
+            .flat_map(|scan| &scan.measurements)
+            .map(|metric| metric.value)
+            .collect::<Vec<_>>(),
+        [Number(150.0)],
+        "the earlier report really is on disk"
+    );
+    let diagnostics = kept_beneath(root).directory.join("check.failures.json");
+    fs::remove_file(&diagnostics).unwrap_or_else(|error| panic!("clear artifact: {error}"));
+    fs::create_dir_all(&diagnostics).unwrap_or_else(|error| panic!("block publication: {error}"));
+    bench_output(&mut product, 110.0, Spread::Absent, direction);
+    let second = disk_run(root, &product);
+    assert_eq!(
+        product.tools.ran().len(),
+        1,
+        "the check measured 110 before publication failed"
+    );
+    fs::remove_dir(&diagnostics).unwrap_or_else(|error| panic!("remove obstruction: {error}"));
+    assert_eq!(
+        disk_accept(root, &product),
+        Err(UpError::NoReport),
+        "stale 150"
+    );
+    assert!(
+        matches!(second, Err(CheckError::Store(_))),
+        "publication error"
+    );
+    assert_eq!(disk_lock(root).read()?, baseline, "no loosening");
+
+    assert_eq!(disk_run(root, &product)?.perf.regressed.len(), 1, "retry");
+    let accepted = disk_accept(root, &product).unwrap_or_else(|error| panic!("retry up: {error}"));
+    let [fresh] = accepted.perf.as_slice() else {
+        panic!("expected one newly accepted measurement");
+    };
+    Ok(format!("accepted {} after retry", fresh.best.0))
 }
 
 fn disk_schedules() -> Result<String, Failure> {
@@ -2309,15 +2423,15 @@ fn disk_schedule(seed: u64) -> Result<crate::outbound::lock::types::Operations, 
     fs::remove_file(&path).expect("lose parent");
     assert!(
         matches!(
-            disk_run(root, &workspace),
-            Err(CheckError::Fold(OperationsError::MissingParent { .. }))
+            disk_accept(root, &workspace),
+            Err(UpError::Fold(OperationsError::MissingParent { .. }))
         ),
         "seed {seed}"
     );
     assert!(
         matches!(
-            disk_accept(root, &workspace),
-            Err(UpError::Fold(OperationsError::MissingParent { .. }))
+            disk_run(root, &workspace),
+            Err(CheckError::Fold(OperationsError::MissingParent { .. }))
         ),
         "seed {seed}"
     );
@@ -2412,9 +2526,17 @@ fn inject(
             "{context}"
         );
     }
-    let cold = disk_run(root, workspace)?;
-    assert_eq!(cold.verdict, Verdict::Changed, "{context} cold");
     if matches!(fault, Fault::Blocked) {
+        let before = workspace.tools.ran();
+        assert!(
+            matches!(disk_run(root, workspace), Err(CheckError::Store(_))),
+            "{context} blocked"
+        );
+        assert_eq!(
+            workspace.tools.ran(),
+            before,
+            "{context} must stop before running tools"
+        );
         assert_eq!(
             disk_accept(root, workspace),
             Err(UpError::NoReport),
@@ -2422,6 +2544,8 @@ fn inject(
         );
         fs::remove_dir(path).expect("unblock");
     }
+    let cold = disk_run(root, workspace)?;
+    assert_eq!(cold.verdict, Verdict::Changed, "{context} cold");
     assert_eq!(disk_run(root, workspace)?, cold, "{context} cold and warm");
     Ok(())
 }
@@ -2455,13 +2579,20 @@ fn damage_lock(
     }
     for _retry in 0..2_u32 {
         assert_eq!(
+            disk_accept(root, workspace),
+            Err(UpError::Lock(error.clone())),
+            "{context}"
+        );
+    }
+    for _retry in 0..2_u32 {
+        assert_eq!(
             disk_run(root, workspace),
             Err(CheckError::Lock(error.clone())),
             "{context}"
         );
         assert_eq!(
             disk_accept(root, workspace),
-            Err(UpError::Lock(error.clone())),
+            Err(UpError::NoReport),
             "{context}"
         );
     }
@@ -2487,12 +2618,25 @@ fn extreme_metrics() -> Result<String, Failure> {
         let directory = tempfile::tempdir().expect("product");
         let root = directory.path();
         let mut workspace = benchmark(direction, 0);
-        let mut sample = |value| {
+        let mut sample = |value: f64| {
+            if value.is_finite() && value >= 0.0_f64 {
+                bench_output(&mut workspace, value, Spread::Absent, direction);
+                return disk_run(root, &workspace);
+            }
+            // Inject invalid typed values to exercise the domain guard even for non-JSON numbers.
+            workspace.tools =
+                std::sync::Arc::new(commands::ToolsFake::default().answering("bench", 0, LOG));
             workspace.bmf = std::sync::Arc::new(metrics::reading(
                 LOG,
                 vec![metrics::measurement("case", "rate", value)],
             ));
-            disk_run(root, &workspace)
+            super::fixtures::use_case_with(
+                &workspace,
+                std::sync::Arc::new(disk_lock(root)),
+                std::sync::Arc::new(stores::postcard(kept_beneath(root))),
+                std::sync::Arc::clone(&workspace.bmf),
+            )
+            .check(request())
         };
         assert_eq!(sample(initial)?.verdict, Verdict::Changed, "{direction:?}");
         let reader = benchmark(direction, 0);

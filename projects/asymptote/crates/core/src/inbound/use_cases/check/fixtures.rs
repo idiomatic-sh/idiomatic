@@ -9,6 +9,7 @@ use super::use_case::CheckUseCaseImpl;
 use crate::application::accepted_state::service::AcceptedState;
 use crate::application::cached_report::service::CachedReport;
 use crate::outbound::bmf::fixtures::fake::BmfFake;
+use crate::outbound::bmf::interface::BmfPort;
 use crate::outbound::check_store::fixtures::fake::CheckStoreFake;
 use crate::outbound::check_store::interface::CheckStorePort;
 use crate::outbound::clock::fixtures::fake::ClockFake;
@@ -129,18 +130,21 @@ pub fn use_case(scenario: &Scenario) -> CheckUseCaseImpl {
         scenario,
         Arc::clone(&scenario.lock),
         Arc::clone(&scenario.store),
+        Arc::clone(&scenario.bmf),
     )
 }
 
-/// Use the scenario's commands, history, clock and digests with the selected persistence adapters.
-pub(crate) fn use_case_with<L, S>(
+/// Use the scenario's commands with the selected persistence adapters and metric reader.
+pub(crate) fn use_case_with<L, S, B>(
     scenario: &Scenario,
     lock: Arc<L>,
     store: Arc<S>,
+    bmf: Arc<B>,
 ) -> CheckUseCaseImpl
 where
     L: LockPort + 'static,
     S: CheckStorePort + 'static,
+    B: BmfPort + 'static,
 {
     CheckUseCaseImpl::new(CheckPorts {
         manifest: Arc::<ManifestFake>::clone(&scenario.manifest),
@@ -150,7 +154,7 @@ where
         ),
         tools: Arc::<ToolsFake>::clone(&scenario.tools),
         sarif: Arc::<SarifFake>::clone(&scenario.sarif),
-        bmf: Arc::<BmfFake>::clone(&scenario.bmf),
+        bmf,
         junit: Arc::<JunitFake>::clone(&scenario.junit),
         lock,
         sources: Arc::<SourcesFake>::clone(&scenario.sources),

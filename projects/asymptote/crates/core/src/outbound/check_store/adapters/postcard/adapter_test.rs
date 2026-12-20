@@ -1,5 +1,5 @@
 //! The disk store's lifecycle and the shared port contract: what is kept reads back whole through a new adapter,
-//! another build reads it as empty, a failed write keeps the previous store, damaged bytes are a cold miss, and the
+//! another build reads it as empty, a failed publication leaves no report, damaged bytes are a cold miss, and the
 //! store has the mode any written file has.
 use super::constants::{DIAGNOSTICS, FILE};
 use super::errors::CheckStorePostcardError;
@@ -20,7 +20,7 @@ enum Question {
     /// The current artifact replaces stale failed output after a successful check.
     Diagnostics,
     OtherBuild,
-    FailedWrite,
+    FailedWithdrawal,
     Corrupt,
     ChangedMedian,
     BlockedDiagnostics,
@@ -62,7 +62,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Value(true),
     },
     Case {
-        name: CaseName("a_failed_diagnostics_rename_keeps_the_previous_report"),
+        name: CaseName("a_failed_diagnostics_rename_leaves_no_report"),
         word: Word::Succeeds,
         input: || Question::BlockedDiagnostics,
         expect: Expect::Value(true),
@@ -92,9 +92,9 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Value(true),
     },
     Case {
-        name: CaseName("a_failed_write_preserves_the_previous_store"),
+        name: CaseName("an_unremovable_report_prevents_a_new_check_from_starting"),
         word: Word::Succeeds,
-        input: || Question::FailedWrite,
+        input: || Question::FailedWithdrawal,
         expect: Expect::Value(true),
     },
     Case {
@@ -194,13 +194,11 @@ fn blocked_diagnostics(
     adapter: &impl crate::outbound::check_store::interface::CheckStorePort,
     cache: &std::path::Path,
 ) -> Result<Value, Failure> {
-    let prior = checked();
-    adapter.keep(&prior)?;
-    let before = std::fs::read(cache.join(FILE)).expect("original report");
+    adapter.keep(&checked())?;
     let target = cache.join(DIAGNOSTICS);
     std::fs::remove_file(&target).expect("clear artifact");
     std::fs::create_dir_all(&target).expect("block rename");
-    let attempt = || adapter.keep(&Stored::default());
+    let attempt = || adapter.keep(&checked());
     let first = attempt();
     assert!(
         matches!(first, Err(CheckStoreError::Unwritable { .. })),
@@ -208,14 +206,13 @@ fn blocked_diagnostics(
     );
     assert_eq!(attempt(), first, "same publication error on retry");
     assert_eq!(
-        std::fs::read(cache.join(FILE)).expect("original report"),
-        before,
-        "failed publication changed the report"
+        adapter.load(),
+        Stored::default(),
+        "previous report withdrawn"
     );
-    assert_eq!(adapter.load(), prior, "previous report still readable");
     std::fs::remove_dir(target).expect("clear obstruction");
     attempt()?;
-    Ok(adapter.load() == Stored::default())
+    Ok(adapter.load() == checked())
 }
 
 fn subject(question: Input) -> Result<Value, Failure> {
@@ -232,7 +229,7 @@ fn subject(question: Input) -> Result<Value, Failure> {
         Question::Diagnostics => diagnostics(&adapter, &cache),
         Question::Contract => {
             check(&adapter);
-            Ok(open("build-1").load() != Stored::default())
+            Ok(open("build-1").load() == Stored::default())
         }
         Question::Blocked => {
             std::fs::write(&cache, "unchanged").expect("obstruction");
@@ -253,7 +250,7 @@ fn subject(question: Input) -> Result<Value, Failure> {
             adapter.keep(&checked())?;
             Ok(open("build-2").load() == Stored::default())
         }
-        Question::FailedWrite => {
+        Question::FailedWithdrawal => {
             let stored = checked();
             adapter.keep(&stored)?;
             let before = std::fs::read(cache.join(FILE)).expect("the store");
@@ -270,11 +267,11 @@ fn subject(question: Input) -> Result<Value, Failure> {
             let mut permissions = original.clone();
             permissions.set_readonly(true);
             std::fs::set_permissions(&locked, permissions).expect("a read-only place");
-            let refused = adapter.keep(&Stored::default());
+            let refused = adapter.take();
             std::fs::set_permissions(&locked, original).expect("a writable place");
             assert!(
                 matches!(refused, Err(CheckStoreError::Unwritable { .. })),
-                "a store that cannot be written fails the write"
+                "the check must stop if the report cannot be withdrawn"
             );
             Ok(open("build-1").load() == stored
                 && std::fs::read(cache.join(FILE)).expect("the preserved store") == before)

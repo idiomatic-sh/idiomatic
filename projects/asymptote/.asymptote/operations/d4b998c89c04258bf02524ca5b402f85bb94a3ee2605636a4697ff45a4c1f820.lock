@@ -1,0 +1,6 @@
+version = 1
+parents = ["fa170fae74831123fb463a78ce247378c742450bab91fe45787d1ac8a70c9d76"]
+
+suppressed-removed = [
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/inbound/use_cases/check/use_case.rs", level = "error", fingerprint = "015b041ae3e8fcc2" },
+]
