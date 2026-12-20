@@ -13,7 +13,7 @@ use crate::partition::concepts::anchors::types::{AnchorMode, BaseScope, HostedFi
 use crate::partition::concepts::classify::interface::ClassifyServicePort;
 use crate::partition::concepts::classify::types::LocalClassCandidate;
 
-use crate::partition::concepts::columns::types::{EqualityPair, Locality};
+use crate::partition::concepts::columns::types::{EqualityPair, Locality, StepLocalities, StepSet};
 use crate::partition::concepts::subtree::interface::SubtreeServicePort;
 use crate::partition::concepts::subtree::types::ClassCheck;
 use instrumentation::Instruments;
@@ -26,7 +26,6 @@ use ryo_relations::catalog::types::Relation;
 use ryo_table::table::types::CellKind;
 use ryo_table::table::types::Count;
 use ryo_table::table::types::NameText;
-use std::collections::BTreeSet;
 
 /// Whether a file-hosted base is bound by a file column in every reader.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,8 +84,8 @@ impl<
         rule: RuleOrdinal,
         mode: AnchorMode,
         sliced_held: &[Relation],
-        excluded: &BTreeSet<StepNumber>,
-    ) -> Vec<Locality> {
+        excluded: &StepSet,
+    ) -> StepLocalities {
         let classes: Vec<StepNumber> = steps[..]
             .iter()
             .enumerate()
@@ -103,10 +102,10 @@ impl<
                 excluded,
                 LocalClassCandidate::At(*class_step),
             );
-            if self.columns.locality_at(&local, *class_step) == Locality::Local
+            if self.columns.locality_at(&local.0, *class_step) == Locality::Local
                 && self
                     .classes
-                    .is_local_class(steps, rule, &local, *class_step)
+                    .is_local_class(steps, rule, &local.0, *class_step)
                     == ClassCheck::Local
             {
                 return local;
@@ -178,7 +177,7 @@ impl<
                 return true;
             }
             let target = Count::from(alias);
-            terms.iter().any(|term| {
+            terms.0.iter().any(|term| {
                 let Some(EqualityPair { left, right }) = Option::<EqualityPair>::from(
                     self.columns.equality_columns(steps, select, term),
                 ) else {
@@ -211,7 +210,9 @@ impl<
         self.instruments.measure(
             concat!(module_path!(), stringify!(::classify_scopes)).into(),
             || {
-                let local = self.compute_local_steps(steps, rule, AnchorMode::Ordinary, &[]);
+                let local: Vec<Locality> = self
+                    .compute_local_steps(steps, rule, AnchorMode::Ordinary, &[])
+                    .0;
                 let scopes: Vec<StepScope> = local
                     .iter()
                     .map(|&loc| match loc {
@@ -230,19 +231,19 @@ impl<
         rule: RuleOrdinal,
         mode: AnchorMode,
         sliced_held: &[Relation],
-    ) -> Vec<Locality> {
-        let mut excluded = BTreeSet::new();
+    ) -> StepLocalities {
+        let mut excluded = StepSet::default();
         loop {
             let local = self.file_steps_by(steps, rule, mode, sliced_held, &excluded);
             let mut loose = Vec::new();
-            for (place, &loc) in local.iter().enumerate() {
+            for (place, &loc) in local.0.iter().enumerate() {
                 let step_num = StepNumber::from(place);
                 if loc == Locality::Local
                     && matches!(steps[..].get(place), Some(OperatorCall::Base(_)))
                     && self.anchors.is_wide_base(steps, step_num, sliced_held) == BaseScope::Wide
                     && self.anchors.is_file_hosted(steps, step_num)
                         == HostedFileColumns::HasFileColumn
-                    && self.slice_readers_bind_file(steps, rule, step_num, &local)
+                    && self.slice_readers_bind_file(steps, rule, step_num, &local.0)
                         == FileBinding::Unbound
                 {
                     loose.push(step_num);
@@ -251,7 +252,7 @@ impl<
             if loose.is_empty() {
                 return local;
             }
-            excluded.extend(loose);
+            excluded.0.extend(loose);
         }
     }
 }

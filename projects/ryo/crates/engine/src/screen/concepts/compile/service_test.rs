@@ -50,6 +50,7 @@ use ryo_operators::prepare::types::LogicalNode;
 use ryo_plan::partition::types::{CrossingBound, NodeDemand};
 use ryo_relations::catalog::types::NodeExtent;
 
+use super::types::TargetOffers;
 use ryo_operators::prepare::types::LogicalProgram;
 use ryo_operators::prepare::types::PlanInput;
 use ryo_operators::prepare::types::PlanInputList;
@@ -427,7 +428,7 @@ fn build_b3_plan() -> (Programs, PreparedProgram, PlanNodeId, PlanNodeId) {
 fn b3_reads_input_shape_and_never_attaches_text_domain_to_derived_column() {
     let (programs, plan, n_reordered, n_derived) = build_b3_plan();
     let target = CompileTarget {
-        offers: FxHashMap::default(),
+        offers: TargetOffers::default(),
         kinds: FxHashMap::default(),
         fields: FxHashMap::default(),
     };
@@ -553,8 +554,8 @@ fn build_executable_plan() -> (Programs, PreparedProgram, PlanNodeId) {
 fn filesystem_executable_stays_available_and_never_attaches_symbol_pattern_to_flag_column() {
     let (programs, plan, n1) = build_executable_plan();
 
-    let mut offers = FxHashMap::default();
-    let _old = offers.insert(
+    let mut offers = TargetOffers::default();
+    let _old = offers.0.insert(
         Relation::FilesystemExecutable,
         TargetOffer {
             available: FactAvailability::Unavailable,
@@ -768,7 +769,7 @@ fn compile_node_emits_kind_field_and_multi_literal_text_domains() {
     let mut fields = FxHashMap::default();
     let _f1 = fields.insert(PatternText(Box::from("name")), FieldCode::from(3_u16));
     let target = CompileTarget {
-        offers: FxHashMap::default(),
+        offers: TargetOffers::default(),
         kinds,
         fields,
     };
@@ -1015,7 +1016,7 @@ fn select_join_on_node_ids_intersects_domains_and_fact_scalar_filters_emit_typed
     let mut kinds = FxHashMap::default();
     let _k = kinds.insert(PatternText(Box::from("fn_def")), KindBits::from(1_u16));
     let target = CompileTarget {
-        offers: FxHashMap::default(),
+        offers: TargetOffers::default(),
         kinds,
         fields: FxHashMap::default(),
     };
@@ -1179,7 +1180,7 @@ where
         Count::from(1_usize)
     );
     let target = CompileTarget {
-        offers: FxHashMap::default(),
+        offers: TargetOffers::default(),
         kinds: FxHashMap::default(),
         fields: FxHashMap::default(),
     };

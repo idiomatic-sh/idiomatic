@@ -53,6 +53,7 @@ use ryo_language::connection::concepts::vocabulary::types::{
 use ryo_language::connection::concepts::walk_engine::interface::{
     NumberedReaderServicePort, WalkEngineServicePort,
 };
+use ryo_language::connection::concepts::walk_engine::types::OptionalCapabilities;
 use ryo_language::connection::errors::{ProjectError, WalkError};
 use ryo_language::connection::interface::ConnectionServicePort as _;
 use ryo_language::connection::types::{
@@ -71,7 +72,7 @@ use ryo_query::inbound::use_cases::query::types::{
     EmptyHeadings, QueryConfig, QueryCrossFileWiring, QueryEvaluateWiring, QueryHeadingsSelection,
     QueryWiring, RefusalSelection, UnspannedRefusal,
 };
-use ryo_relations::catalog::types::{Expansions, OptionalCapability, Relation};
+use ryo_relations::catalog::types::{Expansions, Relation};
 use ryo_relations::cells::types::FileId;
 use ryo_relations::description::types::{
     KindVocabularies, KindVocabulary, KindWord, LanguageName, RelationName,
@@ -554,8 +555,8 @@ impl WalkEngineServicePort for SampleWalk {
     where
         Self: 'a;
 
-    fn capabilities(&self) -> Vec<OptionalCapability> {
-        Vec::new()
+    fn capabilities(&self) -> OptionalCapabilities {
+        OptionalCapabilities::default()
     }
     fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> {
         ParseConfigurationIdentity::from("sample")

@@ -1,6 +1,6 @@
 //! CSS token pairing and decoding of plain and functional URL tokens.
 use super::interface::TokensServicePort;
-use super::types::Token;
+use super::types::{MirrorToken, Token, UrlRowCandidate};
 use ryo_language::Instruments;
 use ryo_language::PointName;
 use ryo_language::ReferenceRow;
@@ -18,11 +18,13 @@ impl<I: Instruments> TokensService<I> {
     }
 }
 impl<I: Instruments> TokensServicePort for TokensService<I> {
-    fn mirror(&self, token: Token) -> Option<Token> {
+    fn mirror(&self, token: Token) -> MirrorToken {
         match token {
-            Token::Function | Token::LeftParenthesis => Some(Token::RightParenthesis),
-            Token::LeftSquare => Some(Token::RightSquare),
-            Token::LeftCurly => Some(Token::RightCurly),
+            Token::Function | Token::LeftParenthesis => {
+                MirrorToken::Closing(Token::RightParenthesis)
+            }
+            Token::LeftSquare => MirrorToken::Closing(Token::RightSquare),
+            Token::LeftCurly => MirrorToken::Closing(Token::RightCurly),
             Token::Ident
             | Token::AtKeyword
             | Token::Hash
@@ -43,20 +45,23 @@ impl<I: Instruments> TokensServicePort for TokensService<I> {
             | Token::Comma
             | Token::RightSquare
             | Token::RightParenthesis
-            | Token::RightCurly => None,
+            | Token::RightCurly => MirrorToken::Unpaired,
         }
     }
 
     fn emit_url_rows(
         &self,
-        candidates: impl Iterator<Item = Option<ReferenceRow>>,
+        candidates: impl Iterator<Item = UrlRowCandidate>,
     ) -> impl Iterator<Item = ReferenceRow> {
         let point = PointName::from(concat!(
             module_path!(),
             stringify!(::),
             stringify!(emit_url_rows)
         ));
-        let rows = candidates.flatten();
+        let rows = candidates.filter_map(|candidate| match candidate {
+            UrlRowCandidate::Row(row) => Some(row),
+            UrlRowCandidate::Skip => None,
+        });
         self.instruments.measure_pulls(point, rows)
     }
 }

@@ -140,7 +140,7 @@ impl<
     type Instruments = I;
     const VERSION: PackVersion = PackVersion {
         frame: VersionLabel(PACK_FILE_HEADER),
-        payload: VersionLabel(P::PAYLOAD_VERSION),
+        payload: P::PAYLOAD_VERSION,
     };
 
     fn encode_pack(

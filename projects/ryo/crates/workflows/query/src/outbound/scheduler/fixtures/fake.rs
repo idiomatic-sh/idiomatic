@@ -4,6 +4,7 @@ use super::super::errors::SchedulerError;
 use super::super::interface::{
     OwnerRunServicePort, SchedulerOutboundPort, SpreadRunServicePort, WorkersRunServicePort,
 };
+use super::super::types::ScheduledJobs;
 use super::super::types::{JobCount, JobNumber, SchedulerFailure, Spread, WorkerCount};
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
 
@@ -55,7 +56,7 @@ where
     T: Send,
     F: Fn(JobNumber, J) -> T + Sync,
 {
-    fn spread(self, jobs: Vec<J>) -> Result<Spread<T>, SchedulerError> {
+    fn spread(self, jobs: ScheduledJobs<J>) -> Result<Spread<T>, SchedulerError> {
         if u32::from(self.fake.workers) == 0_u32 {
             return Err(SchedulerError::NoWorkers);
         }
@@ -122,7 +123,7 @@ where
         let active = workers.min(u32::from(limit));
         let share = JobCount::from(active);
         let slots = vec![share; usize::try_from(active).unwrap_or(0_usize)];
-        FakeSpreadWriter::from((self.fake, self.work)).spread(slots)
+        FakeSpreadWriter::from((self.fake, self.work)).spread(ScheduledJobs(slots))
     }
 }
 
@@ -192,7 +193,7 @@ where
     T: Send,
     F: Fn(JobNumber, J) -> T + Sync,
 {
-    fn spread(self, _jobs: Vec<J>) -> Result<Spread<T>, SchedulerError> {
+    fn spread(self, _jobs: ScheduledJobs<J>) -> Result<Spread<T>, SchedulerError> {
         drop(self.work);
         Err(self.fake.error.clone())
     }

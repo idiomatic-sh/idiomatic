@@ -1,11 +1,10 @@
 //! The `packages` concept's interface.
 use super::types::{
-    Cause, FilePlacement, ManifestPath, Normalized, PackageName, PackageSet, Parsed, Reference,
-    Specifier, Wired, WorkspaceMembership, Written,
+    FilePlacement, ManifestFileMatch, ManifestPath, Normalized, PackageName, PackageSet, Parsed,
+    Reference, RefusalCauses, Specifier, Wired, WorkspaceMembership, Written,
 };
-use crate::domain::patterns::types::{Directory, PackageMembership, PatternPart};
+use crate::domain::patterns::types::{Directory, PackageMemberships, PatternPart};
 use ryo_language::DependencyOrigin;
-use ryo_language::FileId;
 use ryo_language::author::types::FilePath;
 
 /// The `packages` concept interface.
@@ -38,13 +37,13 @@ pub(crate) trait PackagesServicePort {
 
     /// The number of the file of the manifest `manifest` among the files of the run, which are in the order of their paths.
     #[must_use = "returns a value that should be used by the caller"]
-    fn file_of(&self, files: &[FilePath], manifest: &ManifestPath) -> Option<FileId>;
+    fn file_of(&self, files: &[FilePath], manifest: &ManifestPath) -> ManifestFileMatch;
 
     /// The causes for which the project is read only in part: each manifest the tool refused, with what it said.
-    fn causes_of(&self, packages: &PackageSet) -> Vec<Cause>;
+    fn causes_of(&self, packages: &PackageSet) -> RefusalCauses;
 
     /// Manifest identities for applying overrides from the workspace root.
-    fn members_of(&self, packages: &PackageSet) -> Vec<PackageMembership<ManifestPath>>;
+    fn members_of(&self, packages: &PackageSet) -> PackageMemberships<ManifestPath>;
 
     /// The members of the workspaces, as the rows of `workspace_member`.
     #[must_use = "returns a value that should be used by the caller"]

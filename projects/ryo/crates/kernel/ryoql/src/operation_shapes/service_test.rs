@@ -73,11 +73,14 @@ fn sort_is_not_an_operation() {
 fn check(service: &impl OperationShapesServicePort) {
     let mut program = checked_program().linked;
     assert_eq!(
-        service.operators_used(&program),
+        service.operators_used(&program).0,
         [OperatorName::Select, OperatorName::Project]
     );
     program.steps.clear();
-    assert_eq!(service.operators_used(&program), Vec::<OperatorName>::new());
+    assert_eq!(
+        service.operators_used(&program).0,
+        Vec::<OperatorName>::new()
+    );
 }
 #[test]
 fn selected_service_contract() {

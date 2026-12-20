@@ -1,6 +1,6 @@
 //! Language vocabulary and declaration resolution for validation.
 
-use super::types::ValidationLanguagesPoint;
+use super::types::{NamedDeclarations, ValidationLanguagesPoint};
 use crate::domain::validation_languages::interface::ValidationLanguagesServicePort;
 use instrumentation::Instruments;
 use ryo_language::connection::concepts::language_port::interface::LanguagePortServicePort;
@@ -70,10 +70,10 @@ impl<L: LanguagePortServicePort<Instruments = I>, I: Instruments> ValidationLang
         self.language.kind_vocabularies()
     }
 
-    fn declarations(&self, explicit: Vec<NamedRelationSchema>) -> Vec<NamedRelationSchema> {
+    fn declarations(&self, explicit: NamedDeclarations) -> NamedDeclarations {
         self.instruments
             .measure(ValidationLanguagesPoint::Declarations.into(), || {
-                self.merge_named_declarations(explicit)
+                NamedDeclarations(self.merge_named_declarations(explicit.0))
             })
     }
 }

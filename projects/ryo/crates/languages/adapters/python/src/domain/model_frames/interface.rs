@@ -1,7 +1,9 @@
 //! The `model_frames` concept's interface.
 
-use super::types::{FrameAction, FrameState};
-use super::types::{FrameCode, FrameModel, NameAbsence, Reaching};
+use super::types::{
+    FrameCode, FrameLookup, FrameModel, FrameState, FrameStep, NameAbsence, ParentFrame,
+    WildcardFrame,
+};
 use crate::domain::model::types::BindingSchedule;
 use crate::domain::model_lexical::types::NamespaceKey;
 use ryo_language::{Instruments, Position};
@@ -26,7 +28,7 @@ pub(crate) trait ModelFramesServicePort: FrameLookupServicePort {
     fn clear(&self, model: &mut FrameModel);
 
     /// Opens a frame over `parent`.
-    fn open(&self, model: &mut FrameModel, parent: Option<FrameCode>) -> FrameCode;
+    fn open(&self, model: &mut FrameModel, parent: ParentFrame) -> FrameCode;
 
     /// Binds `key` to `definition` alone.
     fn assign(
@@ -51,15 +53,15 @@ pub(crate) trait ModelFramesServicePort: FrameLookupServicePort {
 
 /// Traversal of a single schedule, from the first frame to completion.
 pub(crate) trait FrameTraversalServicePort {
-    /// Yield the next name action or completion. Return `None` if the schedule requires a missing
+    /// Yield the next name action or completion. Return `Halted` if the schedule requires a missing
     /// phase task, parent frame, current frame or alternative, or ends a phase with open alternatives.
-    fn advance(&mut self, model: &mut FrameState) -> Option<FrameAction>;
+    fn advance(&mut self, model: &mut FrameState) -> FrameStep;
 }
 
 /// Read-only frame operations required by reaching analysis.
 pub(crate) trait FrameLookupServicePort {
     /// What `frame` holds of `key`: its own slot, or the nearest one of the frames it was opened from.
-    fn lookup(&self, model: &FrameModel, frame: FrameCode, key: NamespaceKey) -> Option<Reaching>;
+    fn lookup(&self, model: &FrameModel, frame: FrameCode, key: NamespaceKey) -> FrameLookup;
 
     /// The frame, `frame` or one it was opened from, in which a wildcard import wrote the namespace of `scope`.
     fn wildcard_frame(
@@ -67,5 +69,5 @@ pub(crate) trait FrameLookupServicePort {
         model: &FrameModel,
         frame: FrameCode,
         scope: Position,
-    ) -> Option<FrameCode>;
+    ) -> WildcardFrame;
 }

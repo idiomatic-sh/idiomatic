@@ -37,6 +37,7 @@ use crate::kernels::types::Evaluation;
 use crate::operator_catalog::collections::operators::select::types::Candidates;
 use crate::operator_catalog::concepts::paired_columns::schema::WrittenStep;
 
+use crate::kernels::concepts::keyed::schema::PendingAntiStack;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::plan_inputs::interface::PlanInputsServicePort;
@@ -67,6 +68,15 @@ type Partitions<O> =
 
 /// Reader chosen by the unary worker, including when a join drives closure.
 type GraphReads<O> = <<<O as WorkerPoliciesServicePort>::Scans as ScanBindingsServicePort>::Unary as UnaryBindingServicePort>::Graph;
+
+/// Standard step executor associated with `O::Policies`.
+type Std<O> = <<O as WorkerPoliciesServicePort>::Policies as StepPoliciesServicePort>::Standard;
+
+/// Seeded closure projection executor associated with `O::Policies`.
+type Seeded<O> = <<O as WorkerPoliciesServicePort>::Policies as StepPoliciesServicePort>::Seeded;
+
+/// Restricted antijoin/union executor associated with `O::Policies`.
+type Restr<O> = <<O as WorkerPoliciesServicePort>::Policies as StepPoliciesServicePort>::Restricted;
 
 /// Active per-step execution binding worker policies to one mutable evaluation frame.
 pub(super) struct ExecutionRun<'scope, I, O, Eval, Resolver, Native, Order, Run> {
@@ -376,7 +386,7 @@ where
                     probe_span: None,
                     anti_phase: None,
                     union_next: 0,
-                    anti_stack: Vec::new(),
+                    anti_stack: PendingAntiStack(Vec::new()),
                     pair_probe: None,
                 };
                 loop {

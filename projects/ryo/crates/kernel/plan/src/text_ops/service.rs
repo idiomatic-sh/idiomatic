@@ -78,7 +78,7 @@ impl<A: ArgumentsServicePort, P: CapturesServicePort, I: Instruments> TextOpsSer
             capture_line_output: self
                 .arguments
                 .take_optional_column(given, ArgKeyRef(ARG_CAPTURE_LINE_OUTPUT))?,
-            capture_texts: self.parsers.take_capture_texts(given)?,
+            capture_texts: self.parsers.take_capture_texts(given)?.0,
         }))
     }
 
@@ -92,11 +92,12 @@ impl<A: ArgumentsServicePort, P: CapturesServicePort, I: Instruments> TextOpsSer
             relation: self.arguments.take_step(given, ArgKeyRef(ARG_RELATION))?,
             labels: self.arguments.take_step(given, ArgKeyRef(ARG_LABELS))?,
             leaves: self.arguments.take_step(given, ArgKeyRef(ARG_LEAVES))?,
-            label: self.arguments.take_columns(given, ArgKeyRef(ARG_LABEL))?,
+            label: self.arguments.take_columns(given, ArgKeyRef(ARG_LABEL))?.0,
             leaf_label: self
                 .arguments
-                .take_columns(given, ArgKeyRef(ARG_LEAF_LABEL))?,
-            step: self.arguments.take_columns(given, ArgKeyRef(ARG_STEP))?,
+                .take_columns(given, ArgKeyRef(ARG_LEAF_LABEL))?
+                .0,
+            step: self.arguments.take_columns(given, ArgKeyRef(ARG_STEP))?.0,
             output: self.arguments.take_column(given, ArgKeyRef(ARG_OUTPUT))?,
             id: self.arguments.take_column(given, ArgKeyRef(ARG_ID))?,
             parent: self.arguments.take_column(given, ArgKeyRef(ARG_PARENT))?,
@@ -149,15 +150,16 @@ impl<A: ArgumentsServicePort, P: CapturesServicePort, I: Instruments> TextOpsSer
                     pattern: self.arguments.take_text(given, ArgKeyRef(ARG_PATTERN))?,
                     captures: self
                         .arguments
-                        .take_columns(given, ArgKeyRef(ARG_CAPTURES))?,
+                        .take_columns(given, ArgKeyRef(ARG_CAPTURES))?
+                        .0,
                     separator: self
                         .arguments
                         .take_capture_separator(given, ArgKeyRef(ARG_SEPARATOR))?,
                 }),
                 OperatorName::FitsRendered => OperatorCall::FitsRendered(FitsRenderedArguments {
                     from: self.arguments.take_step(given, ArgKeyRef(ARG_FROM))?,
-                    texts: self.arguments.take_columns(given, ArgKeyRef(ARG_TEXTS))?,
-                    literals: self.arguments.take_texts(given, ArgKeyRef(ARG_LITERALS))?,
+                    texts: self.arguments.take_columns(given, ArgKeyRef(ARG_TEXTS))?.0,
+                    literals: self.arguments.take_texts(given, ArgKeyRef(ARG_LITERALS))?.0,
                     span: self.arguments.take_column(given, ArgKeyRef(ARG_SPAN))?,
                     max_line: self.arguments.take_whole(given, ArgKeyRef(ARG_MAX_LINE))?,
                     tab_width: self.arguments.take_whole(given, ArgKeyRef(ARG_TAB_WIDTH))?,

@@ -1,6 +1,6 @@
 //! The types of the `model` concept: plain data, public fields and derives, with no constructor and no inherent impl.
 
-use crate::domain::key_slots::types::{ChildKey, KeyDigestKind, NamedKey};
+use crate::domain::key_slots::types::{ChildKeyMap, KeyDigestKind};
 use ryo_language::Integer;
 use ryo_language::MappingKind;
 use ryo_language::Position;
@@ -69,7 +69,7 @@ pub(crate) struct TomlModel {
     /// Every sequence element, by its occurrence.
     pub elements: Vec<ElementFact>,
     /// What each key names within its mapping.
-    pub children: HashMap<ChildKey, NamedKey>,
+    pub children: ChildKeyMap,
     /// How many entries each mapping has so far.
     pub counts: HashMap<Position, Integer>,
     /// How the pass hashes a key's text.

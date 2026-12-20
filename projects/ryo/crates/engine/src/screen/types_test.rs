@@ -179,7 +179,7 @@ fn uncertified_root_keeps_the_next_certificates_mask_aligned() {
             has_late_reads: Presence::Absent,
         },
     );
-    screens.program.exact.push(RootCertificate {
+    screens.program.exact.0.push(RootCertificate {
         root: RootIndex(1),
         nodes: DOMAIN_EMPTY,
         guard: NEED_EMPTY,

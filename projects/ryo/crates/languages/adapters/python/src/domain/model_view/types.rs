@@ -1,18 +1,18 @@
 //! The types of the model's `view` part: plain data, public fields and derives, with no constructor and no inherent impl.
 use crate::domain::annotation_evaluation::types::AnnotationScratch;
-use crate::domain::expression_types::types::Resolution;
-use crate::domain::format_syntax::types::FormatParseResult;
-use crate::domain::layout_facts::types::{FileLines, IndentationRegion, LinkIndex};
+use crate::domain::expression_types::types::TypeResolutions;
+use crate::domain::format_syntax::types::FormatParseSlot;
+use crate::domain::layout_facts::types::{FileLines, IndentationRegions, LinkIndex};
 use crate::domain::model::types::{BindingSchedule, KeyClass, KeyTable, KeyWord, TextBuffer};
 use crate::domain::model_definitions::types::DefinitionModel;
 use crate::domain::model_flow::types::{FlowModel, ScheduleOrder};
 use crate::domain::model_lexical::types::{LexicalModel, TypedTree};
 use crate::domain::model_names::types::{FactWords, NameTable};
 use crate::domain::model_resolution::types::ResolutionModel;
-use crate::domain::node::types::{SyntaxFile, TypedIndex, WalkBuffers, WalkedAst};
-use crate::domain::spec_facts::types::OwnedField;
+use crate::domain::node::types::{SyntaxFile, TokenPositions, TypedIndex, WalkBuffers, WalkedAst};
+use crate::domain::spec_facts::types::OwnedFields;
 use crate::domain::standard_library::types::TargetVersion;
-use crate::domain::token_links::types::Opener;
+use crate::domain::token_links::types::OpenerStack;
 use core::cell::OnceCell;
 use ryo_language::FileColumns;
 use ryo_language::FileId;
@@ -168,29 +168,29 @@ pub(crate) struct FillBuffers {
     /// A text a filler builds for one row.
     pub(crate) text: TextBuffer,
     /// The open brackets of a scan of the tokens.
-    pub(crate) brackets: Vec<Opener>,
+    pub(crate) brackets: OpenerStack,
     /// What each token of the file is linked to.
     pub(crate) links: LinkIndex,
     /// The indentation regions of the file.
-    pub(crate) regions: Vec<IndentationRegion>,
+    pub(crate) regions: IndentationRegions,
     /// Where the lines of the file start.
     pub(crate) lines: FileLines,
     /// The basic type of each node of the file.
-    pub(crate) types: Vec<Resolution>,
+    pub(crate) types: TypeResolutions,
     /// The constants of the file by their value.
     pub(crate) keys: KeyTable<KeyClass, KeyWord>,
     /// The expressions of the file by their structure.
     pub(crate) shapes: KeyTable<Position, ShapeWord>,
     /// The interpolations of the file with the f-string that holds each.
-    pub(crate) owned: Vec<OwnedField>,
+    pub(crate) owned: OwnedFields,
     /// Scratch buffers for annotation evaluation traversal.
     pub(crate) annotations: AnnotationScratch,
     /// Scratch position list reused across expression/token collection in fillers.
-    pub(crate) positions: Vec<Position>,
+    pub(crate) positions: TokenPositions,
     /// Scratch open-region stack reused by indentation-region calculation.
-    pub(crate) open_regions: Vec<IndentationRegion>,
+    pub(crate) open_regions: IndentationRegions,
     /// Scratch percent-format parse results reused by raw-format fillers.
-    pub(crate) format_parses: Vec<Option<FormatParseResult>>,
+    pub(crate) format_parses: Vec<FormatParseSlot>,
 }
 
 /// One walked file as the fillers read it: its syntax in place, the language version it is read under, and its semantic model,

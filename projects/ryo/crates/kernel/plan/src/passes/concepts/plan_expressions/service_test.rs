@@ -41,7 +41,7 @@ fn check(service: &impl PlanExpressionsServicePort) {
         left: Box::new(col_a.clone()),
         right: Box::new(col_b.clone()),
     });
-    assert_eq!(service.conjuncts(&both), [&col_a, &col_b]);
+    assert_eq!(service.conjuncts(&both).0, [&col_a, &col_b]);
     assert_eq!(
         service.aliases_read(&both),
         HashSet::from([

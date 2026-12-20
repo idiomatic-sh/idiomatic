@@ -10,6 +10,7 @@ use crate::cross_file::concepts::joined::types::JoinedHandovers;
 use crate::cross_file::concepts::project_writing::interface::{
     ProjectTablesWriterServicePort, ProjectWritingServicePort,
 };
+use crate::cross_file::concepts::project_writing::types::CollectedPartials;
 use crate::cross_file::constants::{CLOSED_POPULATION_LIMIT, MSG_RECEIPT_DIFFERS};
 use crate::cross_file::schema::CrossFileCount;
 use crate::cross_file::types::{
@@ -606,7 +607,7 @@ where
         all_paths.extend(answer.unlisted.iter().cloned());
 
         let mut words = self.owner.dictionaries.layer(&FrozenDictionary::default());
-        let mut partials = Vec::new();
+        let mut partials = CollectedPartials::default();
         if let Err(err) =
             writers.drain_into_writers(collector, &symbols, &all_paths, &mut words, &mut partials)
         {
@@ -615,12 +616,12 @@ where
         }
         drop(symbols);
 
-        let packed_tables = ProjectTablesWriterServicePort::pack_relations(writers, wanted)?;
+        let packed_tables = ProjectTablesWriterServicePort::pack_relations(writers, wanted)?.0;
         let active = ActivePopulation(Arc::new(CollectedPopulation {
             tables: packed_tables,
             words: self.owner.dictionaries.freeze(words),
             paths: all_paths,
-            partials,
+            partials: partials.0,
             refused: merge_refused(answer.refused, extra_refused),
             consulted: answer.consulted,
             observed: observed.as_ref().to_vec(),

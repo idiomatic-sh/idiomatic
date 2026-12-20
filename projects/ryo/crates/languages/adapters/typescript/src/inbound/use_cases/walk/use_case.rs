@@ -8,6 +8,8 @@ use crate::domain::buffers::types::TypeScriptBuffers;
 use crate::domain::extras::types::Extra;
 use crate::domain::fact_notes::interface::FactNotesServicePort;
 use crate::domain::file_view::interface::FileViewServicePort;
+use crate::domain::file_view::types::FlowSemanticsOutput;
+use crate::domain::file_view::types::PatternSemantics;
 use crate::domain::file_view::types::{
     FlowInput, FlowScope, ParserScratch, PassState, ScriptInput, TypeScriptFile,
     TypeScriptWalkState,
@@ -19,9 +21,8 @@ use crate::domain::nodes::types::Node;
 use crate::domain::patterns::types::CarrierPresence;
 use crate::domain::syntax::constants::NO_CONFIGURATION;
 use crate::domain::syntax::types as syntax_types;
-use crate::domain::syntax::types::{
-    Dialect, Kind, MaskedScript, PatternNode, ScriptSource, Stretch,
-};
+use crate::domain::syntax::types::ScriptStretches;
+use crate::domain::syntax::types::{Dialect, Kind, MaskedScript, PatternNode, ScriptSource};
 use crate::domain::tokens::types::Token;
 use crate::outbound::embedded::interface::EmbeddedOutboundPort;
 use crate::outbound::embedded::types::Markup;
@@ -173,9 +174,9 @@ where
         &self,
         path: SourcePath<'_>,
         source: ByteSlice<'_>,
-        out: &mut Vec<Stretch>,
+        out: &mut ScriptStretches,
     ) -> Recognition {
-        out.clear();
+        out.0.clear();
         if self.ports.vue.claims(path) == Recognition::Reads {
             if let Ok(markup) = markup_of(source) {
                 self.ports.vue.blocks(markup, out);
@@ -214,7 +215,7 @@ where
         Q::Storage::from((
             self.ports.buffers.clone(),
             TypeScriptBuffers {
-                blocks: Vec::new(),
+                blocks: ScriptStretches::default(),
                 script: MaskedScript::default(),
                 model: ReadIndexes::default(),
                 parser: self.ports.syntax.scratch(),
@@ -423,7 +424,7 @@ where
         let script_source = if host == Recognition::Reads
             && provider.ports.language.recognizes(request.path) == Recognition::Declines
         {
-            ScriptSource::Embedded(&scratch.blocks)
+            ScriptSource::Embedded(&scratch.blocks.0)
         } else {
             ScriptSource::Native(request.path)
         };
@@ -572,8 +573,11 @@ where
             {
                 self.ensure_semantics(state);
             }
-            let semantics =
-                (state.semantics_ready == PassState::Loaded).then_some(&*state.semantics_buf);
+            let semantics = if state.semantics_ready == PassState::Loaded {
+                PatternSemantics::Present(&*state.semantics_buf)
+            } else {
+                PatternSemantics::Absent
+            };
             self.ports.syntax.read_patterns(
                 state.script.text,
                 state.table,
@@ -609,7 +613,11 @@ where
             state.table,
             state.syntax_scratch,
             state.flow_buf,
-            piggyback.then_some(&mut *state.semantics_buf),
+            if piggyback {
+                FlowSemanticsOutput::Collect(&mut *state.semantics_buf)
+            } else {
+                FlowSemanticsOutput::Skip
+            },
         );
         if matches!(scope, FlowScope::GraphOnly | FlowScope::Full) {
             state.flow_graph_ready = PassState::Loaded;

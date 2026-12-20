@@ -4,21 +4,24 @@ use super::types::{Built, ModelPart, PartState, SemanticModel};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::lexical_facts::interface::LexicalFactsServicePort as _;
+use crate::domain::lexical_facts::types::ScopeRowMatch;
 use crate::domain::model::types::{BindingAction, BindingSchedule, BindingStep};
 use crate::domain::model_declarations::interface::BindingScopesServicePort;
 
 use crate::domain::model_definitions::interface::ModelDefinitionsServicePort as _;
-use crate::domain::model_definitions::types::DefinitionModel;
+use crate::domain::model_definitions::types::{DefinitionModel, FoundDefinition};
 use crate::domain::model_flow::types::FlowState;
 use crate::domain::model_lexical::interface::{BuildLexicalServicePort, ModelLexicalServicePort};
+use crate::domain::model_lexical::types::FoundNode;
 use crate::domain::model_lexical::types::{
-    ImportOrigin, LexicalModel, NodeClass, ScopeForm, SyntaxForm, TypedTree,
+    AliasOrigin, LexicalModel, NodeClass, ScopeOpening, SyntaxForm, TypedTree,
 };
 use crate::domain::model_names::interface::FindNameServicePort;
-use crate::domain::model_names::types::{NameCode, NameTable};
+use crate::domain::model_names::types::{FoundName, NameCode, NameTable};
 use crate::domain::model_resolution::interface::{
     ModelResolutionServicePort as _, ResolveNameServicePort,
 };
+use crate::domain::model_resolution::types::ResolvedBinding;
 
 use crate::domain::model_schedule::interface::ModelScheduleServicePort;
 use crate::domain::model_schedule::types::ScheduleSource;
@@ -424,8 +427,8 @@ impl ResolveNameServicePort for SelectedPosition {
         _tree: TypedTree<'_, '_>,
         _at: Position,
         _name: NameCode,
-    ) -> Option<Position> {
-        Some(self.0)
+    ) -> ResolvedBinding {
+        ResolvedBinding::Bound(self.0)
     }
 }
 
@@ -464,7 +467,7 @@ impl ModelLexicalServicePort for LexicalProbe {
     fn span_of(&self, tree: TypedTree<'_, '_>, at: Position) -> ByteSpan {
         crate::fixtures::contracts::scopes().span_of(tree, at)
     }
-    fn node_at<'a>(&self, tree: TypedTree<'_, 'a>, at: Position) -> Option<AnyNodeRef<'a>> {
+    fn node_at<'a>(&self, tree: TypedTree<'_, 'a>, at: Position) -> FoundNode<'a> {
         let _previous = self.0.fetch_add(1, Ordering::SeqCst);
         crate::fixtures::contracts::scopes().node_at(tree, at)
     }
@@ -484,7 +487,7 @@ impl ModelLexicalServicePort for LexicalProbe {
     fn name_of(&self, model: &LexicalModel, at: Position) -> NameCode {
         crate::fixtures::contracts::scopes().name_of(model, at)
     }
-    fn scope_form(&self, class: NodeClass) -> Option<ScopeForm> {
+    fn scope_form(&self, class: NodeClass) -> ScopeOpening {
         crate::fixtures::contracts::scopes().scope_form(class)
     }
     fn syntax_form(&self, class: NodeClass) -> SyntaxForm {
@@ -496,7 +499,7 @@ impl ModelLexicalServicePort for LexicalProbe {
         tree: TypedTree<'_, '_>,
         at: Position,
         name: NameCode,
-        origin: Option<ImportOrigin>,
+        origin: AliasOrigin,
     ) {
         crate::fixtures::contracts::scopes().opened(model, tree, at, name, origin);
     }
@@ -507,8 +510,8 @@ impl ModelLexicalServicePort for LexicalProbe {
 struct ImportHead;
 
 impl FindNameServicePort for ImportHead {
-    fn find(&self, _table: &NameTable, text: NameText<'_>) -> Option<NameCode> {
-        (<&str>::from(text) == "package").then_some(NameCode(47))
+    fn find(&self, _table: &NameTable, text: NameText<'_>) -> FoundName {
+        FoundName::from((<&str>::from(text) == "package").then_some(NameCode(47)))
     }
 }
 
@@ -605,7 +608,7 @@ fn nested_lookups() -> Value {
         lookups
             .resolution
             .resolved_at(&model.resolution, occurrence),
-        Some(target)
+        ResolvedBinding::Bound(target)
     );
     assert_eq!(probe.take_calls(), 1);
     let name = crate::fixtures::contracts::scopes().name_of(&model.lexical, occurrence);
@@ -620,7 +623,7 @@ fn nested_lookups() -> Value {
             )
         })
         .expect("one individual lookup");
-    assert_eq!(single, Some(target));
+    assert_eq!(single, ResolvedBinding::Bound(target));
     assert!(probe.take_calls() > 0);
     assert_eq!(
         lookups
@@ -629,13 +632,15 @@ fn nested_lookups() -> Value {
         Position::from(0)
     );
     assert!(probe.take_calls() > 0);
-    let found = lookups
+    let FoundDefinition::Defined(found) = lookups
         .definitions
         .definition_of(&model.definitions, target)
-        .expect("second assignment");
+    else {
+        panic!("second assignment");
+    };
     assert_eq!(u32::from(found.named.start), 6);
     assert_eq!(probe.take_calls(), 1);
-    assert_eq!(facts.scope_row(read, occurrence), None);
+    assert_eq!(facts.scope_row(read, occurrence), ScopeRowMatch::NotScope);
     assert!(probe.take_calls() > 0);
     (state, model.schedule.steps.len())
 }

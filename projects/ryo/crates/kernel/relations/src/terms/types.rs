@@ -166,6 +166,29 @@ impl From<Symbol> for u32 {
         value.0
     }
 }
+/// Ordered spellings of one closed word block.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WordTexts(pub Vec<NameText<'static>>);
+
+impl From<Vec<NameText<'static>>> for WordTexts {
+    fn from(value: Vec<NameText<'static>>) -> Self {
+        Self(value)
+    }
+}
+
+impl From<WordTexts> for Vec<NameText<'static>> {
+    fn from(value: WordTexts) -> Self {
+        value.0
+    }
+}
+
+impl AsRef<[NameText<'static>]> for WordTexts {
+    fn as_ref(&self) -> &[NameText<'static>] {
+        &self.0
+    }
+}
+
 /// Attach the checked symbol representation.
 pub(super) const fn wrap_symbol(value: SymbolBits) -> Symbol {
     Symbol(value)

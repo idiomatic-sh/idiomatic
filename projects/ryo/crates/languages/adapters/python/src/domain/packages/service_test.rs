@@ -203,14 +203,17 @@ fn check(service: &impl PackagesServicePort) {
     let member = ManifestPath("lib/pyproject.toml".into());
     let set = workspace(root.clone(), member.clone());
     let refused = vec![Cause("bad/Pipfile: invalid".into())];
-    assert_eq!(service.file_of(&files, &member), Some(FileId::from(1)));
+    assert_eq!(
+        service.file_of(&files, &member),
+        super::types::ManifestFileMatch::Matched(FileId::from(1))
+    );
     assert_eq!(
         service.file_of(&files, &ManifestPath("missing".into())),
-        None
+        super::types::ManifestFileMatch::Unlisted
     );
-    assert_eq!(service.causes_of(&set), refused);
+    assert_eq!(service.causes_of(&set).0, refused);
     assert_eq!(
-        service.members_of(&set),
+        service.members_of(&set).0,
         vec![PackageMembership {
             workspace: root,
             package: member

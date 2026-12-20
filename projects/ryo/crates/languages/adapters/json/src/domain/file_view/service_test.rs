@@ -1,8 +1,8 @@
 //! Cases for `FileViewService`: decoded token recording/lookup and source span slicing.
 use super::interface::{FileViewReadServicePort as _, FileViewServicePort};
 use super::types::{
-    ByteBounds, DecodedString, DecodedStringArena, Decodings, ElementText, JsonFile, JsonScratch,
-    JsonSyntax, Modelled, TextSliceBounds,
+    ByteBounds, DecodedString, DecodedStringArena, DecodedToken, Decodings, ElementText, JsonFile,
+    JsonScratch, JsonSyntax, Modelled, TextSliceBounds,
 };
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
@@ -157,7 +157,10 @@ where
         service.node_cell(syntax, token),
         ryo_language::NodeId::from(0x2_0000_0001_u64)
     );
-    assert_eq!(service.decoded(syntax, token), Some(DecodedString("a\nb")));
+    assert_eq!(
+        service.decoded(syntax, token),
+        DecodedToken::Recorded(DecodedString("a\nb"))
+    );
     let mut words = Dictionaries::layer(
         &ryo_provider_fixtures::dictionaries(storage),
         &FrozenDictionary::default(),
@@ -208,9 +211,10 @@ fn subject(raw: Input) -> Value {
     );
     let file = crate::fixtures::reading::file_reader(&service, &mut scratch)
         .open(TreeRead::finished(sink).as_ref(), &request);
-    service
-        .decoded(&file.syntax, Position::from(1_u32))
-        .map(|text| Cow::Owned(text.0.to_owned()))
+    match service.decoded(&file.syntax, Position::from(1_u32)) {
+        DecodedToken::Recorded(text) => Some(Cow::Owned(text.0.to_owned())),
+        DecodedToken::Unrecorded => None,
+    }
 }
 
 #[test]

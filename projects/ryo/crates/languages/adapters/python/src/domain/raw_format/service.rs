@@ -1,7 +1,8 @@
 //! Parse preserved logical token spellings without decoding or concatenating bodies.
 use super::constants::INCOMPLETE;
 use super::interface::{RawFormatProjectionServicePort, RawFormatServicePort};
-use super::types::{RawSegment, SegmentOrdinal};
+use super::types::{RawSegment, RawSegmentItem, SegmentOrdinal};
+use crate::domain::format_syntax::types::FormatParseSlot;
 use crate::domain::format_syntax::types::{ArgumentSelection, FlagSpelling, FormatParseResult};
 use crate::domain::model_names::interface::NameBatchServicePort;
 use crate::domain::model_names::types::FixedWords;
@@ -59,9 +60,12 @@ impl<Q: TreeLookup, Voc: NameBatchServicePort, I: Instruments, N: NodeServicePor
     }
 
     /// Whether every token of a string was parsed.
-    fn segments_whole(&self, parses: &[Option<FormatParseResult>]) -> SyntaxCompleteness {
-        let unavailable = |parsed: &Option<FormatParseResult>| {
-            matches!(parsed, None | Some(FormatParseResult::Unavailable))
+    fn segments_whole(&self, parses: &[FormatParseSlot]) -> SyntaxCompleteness {
+        let unavailable = |parsed: &FormatParseSlot| {
+            matches!(
+                parsed,
+                FormatParseSlot::Unparsed | FormatParseSlot::Parsed(FormatParseResult::Unavailable)
+            )
         };
         if parses.is_empty() || parses.iter().any(unavailable) {
             SyntaxCompleteness::Incomplete
@@ -106,7 +110,7 @@ impl<Q: TreeLookup, Voc: NameBatchServicePort, I: Instruments, N: NodeServicePor
 {
     fn field_rows(
         &mut self,
-        segments: impl Iterator<Item = Option<RawSegment>>,
+        segments: impl Iterator<Item = RawSegmentItem>,
         syntax: &SyntaxFile<'_>,
         words: &mut Dictionary,
         memo: &mut FixedWords,
@@ -122,7 +126,7 @@ impl<Q: TreeLookup, Voc: NameBatchServicePort, I: Instruments, N: NodeServicePor
         let mut whole = source;
         let mut first_field = 0_usize;
         for segment in segments {
-            let Some(RawSegment {
+            let RawSegmentItem::Segment(RawSegment {
                 id,
                 token,
                 ordinal: SegmentOrdinal(segment_index),

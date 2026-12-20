@@ -13,6 +13,7 @@ use ryo_operators::compare::types::WholeNumber;
 use ryo_operators::operands::types::CaptureSeparator;
 use ryo_operators::operands::types::EdgeKeys;
 use ryo_operators::operands::types::OptionalColumn;
+use ryo_operators::operands::types::StepInputs;
 use ryo_operators::operator_catalog::types::OperatorCall;
 use ryo_operators::operator_catalog::types::OperatorLookup;
 use ryo_operators::operator_catalog::types::OperatorName;
@@ -22,6 +23,7 @@ use ryo_plan::arguments::types::ArgKeyRef;
 use ryo_plan::arguments::types::GivenArgs;
 use ryo_plan::arguments::types::LoweredArg;
 use ryo_plan::arguments::types::LoweredArgValue;
+use ryo_plan::arguments::types::LoweredArgs;
 use ryo_plan::arguments::types::OperatorSpelling;
 use ryo_plan::captures::interface::CapturesServicePort;
 use ryo_plan::deduplication::interface::DeduplicationServicePort;
@@ -238,6 +240,7 @@ where
     pub(crate) fn primitives(&self) -> Result<String, PlanLoweringError> {
         let selected = self.selected.reader.deduplicate_args(&self.projection);
         let positions = selected
+            .0
             .iter()
             .map(|arg| {
                 self.projection
@@ -300,7 +303,7 @@ where
             usize::from(from),
             path.as_ref(),
             pattern.as_ref(),
-            names(&captures),
+            names(&captures.0),
             separator.as_ref(),
             operator.as_ref(),
             argument.as_ref()
@@ -355,7 +358,7 @@ where
         Ok(format!(
             "DECODE\tkind={}\tlabels={}\twidth={}\toutput={}\tbase={omitted:?}\tseparator={separator:?}",
             kind.as_ref(),
-            names(&labels),
+            names(&labels.0),
             i64::from(width),
             output.as_ref()
         ))
@@ -376,7 +379,7 @@ where
         );
         let bound = self.selected.parser.take_bound(&mut join)?;
         let outputs = self.selected.parser.take_output_columns(&mut join)?;
-        let [column] = outputs.as_slice() else {
+        let [column] = outputs.0.as_slice() else {
             return Ok(String::from("wrong join arity"));
         };
         let edge = self.selected.parser.take_edges(&mut given(
@@ -423,11 +426,11 @@ where
                 ]),
             )],
         ))?;
-        let comparisons = by
-            .iter()
-            .map(|key| format!("{}:{:?}:{:?}", key.column.as_ref(), key.kind, key.direction))
-            .collect::<Vec<_>>()
-            .join(",");
+        let comparisons =
+            by.0.iter()
+                .map(|key| format!("{}:{:?}:{:?}", key.column.as_ref(), key.kind, key.direction))
+                .collect::<Vec<_>>()
+                .join(",");
         Ok(format!(
             "DECODE\tgroup={}:{}:{}\tby={comparisons}",
             usize::from(group.from),
@@ -456,6 +459,7 @@ where
             &columns,
         )?;
         let cells = rows
+            .0
             .iter()
             .map(|row| names(&row.cells))
             .collect::<Vec<_>>()
@@ -468,7 +472,7 @@ where
             "source-matches",
             vec![named("capture-texts", mapping("group", literal("matched")))],
         ))?;
-        let ([value], [capture]) = (values.as_slice(), captures.as_slice()) else {
+        let ([value], [capture]) = (values.0.as_slice(), captures.0.as_slice()) else {
             return Ok(String::from("wrong map arity"));
         };
         let PlanConstant::Text(word) = &value.value else {
@@ -492,8 +496,8 @@ where
         let project = self.selected.calls.build_operator_call(
             OperatorLookup::Named(OperatorName::Project),
             query.operator,
-            query.arguments,
-            query.written_inputs,
+            LoweredArgs(query.arguments),
+            StepInputs(query.written_inputs),
         )?;
         let mut args = given(
             "span-bounds",

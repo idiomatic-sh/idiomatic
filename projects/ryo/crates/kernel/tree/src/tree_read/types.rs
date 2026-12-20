@@ -20,6 +20,35 @@ pub struct AttachedRoot {
     pub root: Position,
 }
 
+/// Owned per-element field-code column lent for in-place classification.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FieldColumn(pub Vec<FieldCode>);
+
+impl From<Vec<FieldCode>> for FieldColumn {
+    fn from(value: Vec<FieldCode>) -> Self {
+        Self(value)
+    }
+}
+
+impl From<FieldColumn> for Vec<FieldCode> {
+    fn from(value: FieldColumn) -> Self {
+        value.0
+    }
+}
+
+impl AsRef<[FieldCode]> for FieldColumn {
+    fn as_ref(&self) -> &[FieldCode] {
+        &self.0
+    }
+}
+
+impl AsMut<[FieldCode]> for FieldColumn {
+    fn as_mut(&mut self) -> &mut [FieldCode] {
+        &mut self.0
+    }
+}
+
 /// Cache-line-sized structural summary for one element.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(C, align(64))]

@@ -23,6 +23,7 @@ use ryo_language::connection::concepts::vocabulary::types::{
 use ryo_language::connection::concepts::walk_engine::interface::{
     NumberedReaderServicePort, WalkEngineServicePort,
 };
+use ryo_language::connection::concepts::walk_engine::types::OptionalCapabilities;
 use ryo_language::connection::concepts::{language_port, languages, project_rows, vocabulary};
 use ryo_language::connection::errors::{ProjectError, WalkError};
 use ryo_language::connection::interface::ConnectionServicePort as _;
@@ -32,7 +33,7 @@ use ryo_language::connection::types::{
 };
 use ryo_language::project::concepts::linked::interface::LinkedServicePort;
 use ryo_operators::run::types::TextCarriage;
-use ryo_relations::catalog::types::{Expansions, NameRef, OptionalCapability, Relation};
+use ryo_relations::catalog::types::{Expansions, NameRef, Relation};
 use ryo_relations::cells::types::FileId;
 use ryo_relations::description::types::{
     KindVocabularies, KindVocabulary, LanguageName, RelationName,
@@ -65,8 +66,8 @@ impl VisitServicePort for StubSession {
 pub(crate) struct DeclaringWalk(&'static [FileRelation]);
 impl WalkEngineServicePort for DeclaringWalk {
     type Reader<'a> = StubReader;
-    fn capabilities(&self) -> Vec<OptionalCapability> {
-        Vec::new()
+    fn capabilities(&self) -> OptionalCapabilities {
+        OptionalCapabilities::default()
     }
     fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> {
         ParseConfigurationIdentity::from("test-walk")
@@ -293,7 +294,10 @@ fn check(service: &impl ValidationLanguagesServicePort) {
         ),
     ];
     assert_eq!(
-        service.declarations(vec![explicit_shared, explicit_only]),
+        service.declarations(super::types::NamedDeclarations(vec![
+            explicit_shared,
+            explicit_only,
+        ])),
         expected
     );
 }

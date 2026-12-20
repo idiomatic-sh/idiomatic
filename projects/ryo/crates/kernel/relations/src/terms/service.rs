@@ -9,7 +9,7 @@ use super::types::{ReasonName, ReasonSpelling};
 use crate::terms::collections::vocabularies::interface::{VocabulariesItem, VocabularyPoint};
 use crate::terms::types::{
     AbsenceCause, DeclarationKind, DeclaredTerm, DependencyKind, DependencyOrigin, MappingKind,
-    ParameterKind, Symbol, SymbolMeaning, UnknownReason, ValueKind, WordBlock, Wordness,
+    ParameterKind, Symbol, SymbolMeaning, UnknownReason, ValueKind, WordBlock, WordTexts, Wordness,
 };
 use instrumentation::{Instruments, PointName};
 use ryo_table::table::types::NameText;
@@ -174,20 +174,22 @@ where
     fn owner_of(&self, block: WordBlock) -> NameText<'static> {
         vocabulary_owner(block)
     }
-    fn words_of(&self, block: WordBlock) -> Vec<NameText<'static>> {
+    fn words_of(&self, block: WordBlock) -> WordTexts {
         if block == WordBlock::Unknown {
-            return Vec::new();
+            return WordTexts::default();
         }
-        self.instruments
-            .measure(VocabularyPoint::Words.into(), || match block {
-                WordBlock::Declaration => self.declarations.ordered_words(),
-                WordBlock::Parameter => self.parameters.ordered_words(),
-                WordBlock::Value => self.values.ordered_words(),
-                WordBlock::Mapping => self.mappings.ordered_words(),
-                WordBlock::Dependency => self.dependencies.ordered_words(),
-                WordBlock::Origin => self.origins.ordered_words(),
-                WordBlock::Unknown => Vec::new(),
-            })
+        WordTexts(
+            self.instruments
+                .measure(VocabularyPoint::Words.into(), || match block {
+                    WordBlock::Declaration => self.declarations.ordered_words(),
+                    WordBlock::Parameter => self.parameters.ordered_words(),
+                    WordBlock::Value => self.values.ordered_words(),
+                    WordBlock::Mapping => self.mappings.ordered_words(),
+                    WordBlock::Dependency => self.dependencies.ordered_words(),
+                    WordBlock::Origin => self.origins.ordered_words(),
+                    WordBlock::Unknown => Vec::new(),
+                }),
+        )
     }
 }
 

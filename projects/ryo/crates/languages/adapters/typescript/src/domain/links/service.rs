@@ -1,9 +1,10 @@
 //! Implementation of `Links`: resolves relative, `paths`, and `baseUrl` TypeScript module imports.
 use super::interface::LinksServicePort;
+use super::types::TypeScriptFileNote;
 use super::types::{
     Cause, ImportOutcome, Linked, Matched, Options, TypeScriptImportLink, Unresolved,
 };
-use crate::domain::fact_notes::types::{Note, Specifier};
+use crate::domain::fact_notes::types::Specifier;
 use crate::domain::packages::interface::PackageLocationsServicePort;
 use crate::domain::packages::types::{
     AliasPattern, Directory, ManifestPath, Package, PackageSet, PackageView, PathAlias,
@@ -14,8 +15,11 @@ use crate::domain::specifiers::constants::{
     UNRESOLVED_CAUSE, WILDCARD,
 };
 use crate::domain::specifiers::interface::SpecifiersServicePort;
+use crate::domain::specifiers::types::Candidate;
 use crate::domain::specifiers::types::FilePlace;
+use crate::domain::specifiers::types::NormalizedCandidate;
 use ryo_language::ByteSpan;
+use ryo_language::FileId;
 use ryo_language::Instruments;
 use ryo_language::PointName;
 use ryo_language::author::types::FilePath;
@@ -148,11 +152,16 @@ impl<I: Instruments, L: SpecifiersServicePort, P: PackageLocationsServicePort> L
             || written.starts_with(&format!("{CURRENT}{SEPARATOR}"))
             || written.starts_with(&format!("{PARENT}{SEPARATOR}"));
         if relative {
-            return self
+            return match self
                 .links
                 .normalized(self.packages.directory(path), RepositoryPath(written))
-                .and_then(|target| self.links.probed(files, RepositoryPath(&target.0)))
-                .map_or(ImportOutcome::Unresolved, ImportOutcome::File);
+            {
+                NormalizedCandidate::WithinRoot(target) => {
+                    Option::<FileId>::from(self.links.probed(files, RepositoryPath(&target.0)))
+                        .map_or(ImportOutcome::Unresolved, ImportOutcome::File)
+                }
+                NormalizedCandidate::EscapesRoot => ImportOutcome::Unresolved,
+            };
         }
         if written.starts_with(PACKAGE_IMPORT) {
             return ImportOutcome::Unresolved;
@@ -180,25 +189,36 @@ impl<I: Instruments, L: SpecifiersServicePort, P: PackageLocationsServicePort> L
                 .targets
                 .iter()
                 .filter_map(|target| {
-                    self.links.normalized(
+                    Option::<Candidate>::from(self.links.normalized(
                         Directory(ROOT),
                         RepositoryPath(&target.0.replacen(WILDCARD, text.0, 1)),
-                    )
+                    ))
                 })
-                .find_map(|target| self.links.probed(files, RepositoryPath(&target.0)))
+                .find_map(|target| {
+                    Option::<FileId>::from(self.links.probed(files, RepositoryPath(&target.0)))
+                })
                 .map_or(ImportOutcome::Unresolved, ImportOutcome::File);
         }
         options
             .base
             .and_then(|base| {
-                self.links
-                    .normalized(Directory(&base.0), RepositoryPath(&specifier.0))
+                Option::<Candidate>::from(
+                    self.links
+                        .normalized(Directory(&base.0), RepositoryPath(&specifier.0)),
+                )
             })
-            .and_then(|target| self.links.probed(files, RepositoryPath(&target.0)))
+            .and_then(|target| {
+                Option::<FileId>::from(self.links.probed(files, RepositoryPath(&target.0)))
+            })
             .map_or(ImportOutcome::Outside, ImportOutcome::File)
     }
 
-    fn linked(&self, files: &[FilePath], notes: &[Option<Note>], packages: PackageSet) -> Linked {
+    fn linked(
+        &self,
+        files: &[FilePath],
+        notes: &[TypeScriptFileNote],
+        packages: PackageSet,
+    ) -> Linked {
         let start = self.instruments.enter(PointName::from(concat!(
             module_path!(),
             stringify!(::),
@@ -206,7 +226,7 @@ impl<I: Instruments, L: SpecifiersServicePort, P: PackageLocationsServicePort> L
         )));
         let mut found = Linked::default();
         for (place, (file, note)) in files.iter().zip(notes).enumerate() {
-            let Some(note) = note else {
+            let TypeScriptFileNote::Present(note) = note else {
                 continue;
             };
             let source = self.links.file_id(FilePlace(place));

@@ -8,11 +8,13 @@ use super::types::Ending;
 use super::types::Import;
 use super::types::ImportSpelling;
 use super::types::Imported;
+use super::types::LeafImport;
 use super::types::Rooting;
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::FileParts;
 use crate::domain::file_view::types::VisitScope;
 use crate::domain::navigation::interface::NavigationServicePort;
+use crate::domain::navigation::types::FoundPosition;
 use crate::domain::nodes::types::Node;
 use crate::domain::references::constants::SEPARATOR;
 use crate::domain::references::interface::ReferencesServicePort;
@@ -88,32 +90,34 @@ impl<
     }
     /// Identify the root of this import path.
     fn rooting_of(&self, tree: &Tree<'_>, use_tree: Position) -> Rooting {
-        let Some(mut path) = self
-            .navigation
-            .child(tree, use_tree, Kind::Node(Node::Path))
+        let FoundPosition::Found(mut path) =
+            self.navigation
+                .child(tree, use_tree, Kind::Node(Node::Path))
         else {
-            return if self
-                .navigation
-                .child(tree, use_tree, Kind::Token(Token::Colon2))
-                .is_some()
-            {
+            return if matches!(
+                self.navigation
+                    .child(tree, use_tree, Kind::Token(Token::Colon2)),
+                FoundPosition::Found(_)
+            ) {
                 Rooting::Absolute
             } else {
                 Rooting::Relative
             };
         };
-        while let Some(inner) = self.navigation.child(tree, path, Kind::Node(Node::Path)) {
+        while let FoundPosition::Found(inner) =
+            self.navigation.child(tree, path, Kind::Node(Node::Path))
+        {
             path = inner;
         }
-        if self
-            .navigation
-            .child(tree, path, Kind::Node(Node::PathSegment))
-            .is_some_and(|segment| {
-                self.navigation
-                    .child(tree, segment, Kind::Token(Token::Colon2))
-                    .is_some()
-            })
-        {
+        if matches!(
+            self.navigation.child(tree, path, Kind::Node(Node::PathSegment)),
+            FoundPosition::Found(segment)
+                if matches!(
+                    self.navigation
+                        .child(tree, segment, Kind::Token(Token::Colon2)),
+                    FoundPosition::Found(_)
+                )
+        ) {
             Rooting::Absolute
         } else {
             Rooting::Relative
@@ -184,9 +188,10 @@ impl<
         } else {
             None
         };
-        let path = self
-            .navigation
-            .child(tree, use_tree, Kind::Node(Node::Path));
+        let path = Option::from(
+            self.navigation
+                .child(tree, use_tree, Kind::Node(Node::Path)),
+        );
         let (mut count, mut only) = (0_i32, Symbol::NO_SYMBOL);
         if let Some(path) = path {
             for segment in self.references.segments(tree, path) {
@@ -237,7 +242,7 @@ impl<
                     && self
                         .navigation
                         .child(&tree, *at, Kind::Node(Node::UseTreeList))
-                        .is_none()
+                        == FoundPosition::Absent
             })
     }
     fn static_import_rows<'a>(
@@ -258,14 +263,15 @@ impl<
             .filter_map(move |at| {
                 Some((
                     at,
-                    self.navigation
-                        .child(&tree, at, Kind::Node(Node::UseTree))?,
+                    Option::from(self.navigation.child(&tree, at, Kind::Node(Node::UseTree)))?,
                 ))
             })
             .flat_map(move |(at, root)| self.leaves(tree, root).map(move |leaf| (at, leaf)))
             .filter_map(move |(at, leaf)| {
                 let _span = &scope;
-                let import = self.import_of(&tree, symbols, leaf)?;
+                let LeafImport::Bound(import) = self.import_of(&tree, symbols, leaf) else {
+                    return None;
+                };
                 let owner = self.scopes.owner(&tree, at);
                 Some(StaticImportRow {
                     occurrence: self.cells.node_id(tree.file, leaf),
@@ -280,13 +286,12 @@ impl<
                 })
             })
     }
-    fn import_of(&self, tree: &Tree<'_>, symbols: &mut Symbols, leaf: Position) -> Option<Import> {
+    fn import_of(&self, tree: &Tree<'_>, symbols: &mut Symbols, leaf: Position) -> LeafImport {
         let target = self.through(tree, symbols, leaf);
-        let target = if self
-            .navigation
-            .child(tree, leaf, Kind::Token(Token::Star))
-            .is_some()
-        {
+        let Some(target) = (if matches!(
+            self.navigation.child(tree, leaf, Kind::Token(Token::Star)),
+            FoundPosition::Found(_)
+        ) {
             self.joined(
                 tree,
                 symbols,
@@ -297,13 +302,13 @@ impl<
             )
         } else {
             target
-        }?;
+        }) else {
+            return LeafImport::Absent;
+        };
         let binding = match self.navigation.child(tree, leaf, Kind::Node(Node::Rename)) {
-            Some(rename) => {
-                match self
-                    .navigation
-                    .child(tree, rename, Kind::Node(Node::Name))
-                    .and_then(|name| self.navigation.name_text(tree, name))
+            FoundPosition::Found(rename) => {
+                match Option::from(self.navigation.child(tree, rename, Kind::Node(Node::Name)))
+                    .and_then(|name| Option::from(self.navigation.name_text(tree, name)))
                 {
                     Some(name) => name,
                     None => {
@@ -312,9 +317,9 @@ impl<
                     }
                 }
             }
-            None => target.last,
+            FoundPosition::Absent => target.last,
         };
-        Some(Import {
+        LeafImport::Bound(Import {
             binding,
             target: target.target,
         })

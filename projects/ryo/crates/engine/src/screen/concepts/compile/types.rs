@@ -361,7 +361,7 @@ pub struct WitnessProgram {
     /// Prepared root need for each registered target, indexed by [`RootIndex`].
     pub(crate) roots: Vec<NeedId>,
     /// Certified exact outputs sorted by [`RootIndex`].
-    pub(crate) exact: Vec<RootCertificate>,
+    pub(crate) exact: RootCertificates,
     /// Optional lazy neighbor edge per [`DomainId`].
     pub(crate) edges: Vec<Option<WitnessEdge>>,
     /// Whether each [`DomainId`] depends solely on syntax.
@@ -392,11 +392,39 @@ pub struct TargetOffer {
     pub absent: Presence,
 }
 
+/// Certified exact-output descriptors sorted and deduplicated by [`RootIndex`].
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RootCertificates(pub Vec<RootCertificate>);
+
+impl AsRef<[RootCertificate]> for RootCertificates {
+    fn as_ref(&self) -> &[RootCertificate] {
+        &self.0
+    }
+}
+
+impl From<Vec<RootCertificate>> for RootCertificates {
+    fn from(value: Vec<RootCertificate>) -> Self {
+        Self(value)
+    }
+}
+
+/// Offered availability, expansions, and absence per catalog relation.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TargetOffers(pub FxHashMap<Relation, TargetOffer>);
+
+impl From<FxHashMap<Relation, TargetOffer>> for TargetOffers {
+    fn from(value: FxHashMap<Relation, TargetOffer>) -> Self {
+        Self(value)
+    }
+}
+
 /// Target relation-offer and vocabulary summary passed into the witness compiler.
 #[derive(Debug)]
 pub struct CompileTarget {
     /// Offered availability, expansions, and absence per catalog relation.
-    pub offers: FxHashMap<Relation, TargetOffer>,
+    pub offers: TargetOffers,
     /// Grammar kind names mapped to their `KindBits` codes for this target language.
     pub kinds: FxHashMap<PatternText, KindBits>,
     /// Grammar field names mapped to their `FieldCode`s for this target language.

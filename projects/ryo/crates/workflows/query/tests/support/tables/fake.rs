@@ -9,8 +9,8 @@ use ryo_table::stored_read::interface::StoredReadServicePort as StoredRead;
 use ryo_table::table::errors::TableError;
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::{
-    AnswerLocation, CellKind, CellWord, Count, DirectSlice, MatchedRows, PackedColumn, RowCount,
-    RowNumber,
+    AnswerLocation, CellColumn, CellKind, CellWord, Count, DirectSlice, MatchedRows, PackedColumn,
+    RowBuffer, RowCount, RowNumber,
 };
 use ryo_table::table_columns::interface::TableColumnsServicePort as TableColumns;
 use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
@@ -139,13 +139,13 @@ impl TableColumns for TestReader<'_> {
 }
 
 impl TableRead for TestReader<'_> {
-    fn matching(&self, column: ColumnNumber, key: CellWord, into: &mut Vec<RowNumber>) {
-        into.clear();
+    fn matching(&self, column: ColumnNumber, key: CellWord, into: &mut RowBuffer) {
+        into.0.clear();
         for row_idx in 0_usize..self.0.rows.len() {
             if let Ok(raw) = u32::try_from(row_idx) {
                 let row = RowNumber::from(raw);
                 if self.0.cell(row, column) == key {
-                    into.push(row);
+                    into.0.push(row);
                 }
             }
         }
@@ -203,12 +203,12 @@ impl TestWriter {
 }
 
 impl TableFill for TestWriter {
-    fn take(&mut self) -> Vec<CellWord> {
-        Vec::new()
+    fn take(&mut self) -> CellColumn {
+        CellColumn(Vec::new())
     }
 
-    fn column(&mut self, cells: Vec<CellWord>) {
-        self.columns.push(cells);
+    fn column(&mut self, cells: CellColumn) {
+        self.columns.push(cells.0);
     }
 }
 
@@ -219,8 +219,8 @@ impl TableWrite for TestWriter {
         self.rows.push((cells.to_vec(), 0_u32, 0_u32));
     }
 
-    fn column(&mut self, cells: Vec<CellWord>) {
-        self.columns.push(cells);
+    fn column(&mut self, cells: CellColumn) {
+        self.columns.push(cells.0);
     }
 
     fn gather(

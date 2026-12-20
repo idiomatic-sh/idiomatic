@@ -4,12 +4,12 @@ use crate::domain::model_view::types::PythonFile;
 use ryo_language::Instruments;
 
 use crate::domain::model_view::types::ModelRead;
+use crate::domain::node::types::NodePosition;
 use ryo_language::BindingReadRow;
 use ryo_language::BindingShadowRow;
 use ryo_language::CellWord;
 use ryo_language::Dictionary;
 use ryo_language::LookupScopeRow;
-use ryo_language::Position;
 use ryo_language::ReferenceRow;
 use ryo_language::ResolvesRow;
 use ryo_language::RowsServicePort as Rows;
@@ -30,7 +30,7 @@ pub(crate) trait KeyedRowsServicePort {
         Out: 'a;
 
     /// Translate a selected key to its position in the physical file.
-    fn own_place(&self, read: ModelRead<'_>, key: CellWord) -> Option<Position>;
+    fn own_place(&self, read: ModelRead<'_>, key: CellWord) -> NodePosition;
 }
 
 /// A single file and its output writer, borrowed from the dispatching reader.

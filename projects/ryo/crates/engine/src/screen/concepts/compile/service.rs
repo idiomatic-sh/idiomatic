@@ -50,6 +50,7 @@ use ryo_operators::operands::types::SelectedColumns;
 use ryo_operators::operator_catalog::types::OperatorName;
 use ryo_operators::operator_catalog::types::SelectArguments;
 
+use super::types::RootCertificates;
 use ryo_operators::prepare::types::BoundSource;
 use ryo_operators::prepare::types::ColumnOrigin;
 use ryo_operators::prepare::types::Gate;
@@ -104,7 +105,7 @@ impl WitnessProgram {
             facts: Vec::new(),
             patterns: Vec::new(),
             roots: Vec::new(),
-            exact: Vec::new(),
+            exact: RootCertificates::default(),
             edges: vec![None, None],
             syntax_only: vec![SyntaxOnlyFlag::SyntaxOnly, SyntaxOnlyFlag::SyntaxOnly],
             by_binding: FxHashMap::default(),
@@ -255,7 +256,7 @@ impl CompileState {
             facts: Vec::new(),
             patterns: Vec::new(),
             roots: Vec::new(),
-            exact: Vec::new(),
+            exact: RootCertificates::default(),
             edges,
             syntax_only,
             by_binding: FxHashMap::default(),
@@ -856,7 +857,7 @@ where
         if let Some(&existing) = state.fact_by_relation.get(&relation) {
             return existing;
         }
-        let offer = target.offers.get(&relation).copied();
+        let offer = target.offers.0.get(&relation).copied();
         let entry = self.build_fact_entry(relation, offer);
         let prog = &mut state.program;
         let slot = FactSlot(prog.facts.len());
@@ -876,6 +877,7 @@ where
         let expands = input
             .target
             .offers
+            .0
             .get(&tree.relation)
             .map_or(Expansions::Included, |item| item.expands);
         let own_tree =
@@ -2647,7 +2649,7 @@ where
                             .exact
                             .build_certificate(&state.program, root_idx, exact_row)
                 {
-                    state.program.exact.push(cert);
+                    state.program.exact.0.push(cert);
                 }
                 let _old = state.program.by_binding.insert(
                     entry.binding,

@@ -12,10 +12,10 @@ use ryo_language::author::types::Bytes;
 use ryo_language::connection::concepts::facts::interface::{
     CatalogFillServicePort, FileFactsServicePort, NamedFillServicePort,
 };
+use ryo_language::connection::concepts::facts::types::NamedFillOutcomes;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::connection::types::FactAnswer;
 use ryo_language::connection::types::FileCompleteness;
-use ryo_language::connection::types::FileRows;
 use ryo_language::connection::types::FillCompleteness;
 use ryo_language::connection::types::NamedRequest;
 use ryo_operators::prepare::types::Demand;
@@ -133,7 +133,7 @@ impl<A: FactAccessServicePort, F: FileFactsServicePort, T: TableFill> CatalogFil
 impl<A: FactAccessServicePort, F: FileFactsServicePort, T: TableFill> NamedFillServicePort
     for NamedFactWriter<'_, '_, MeasuredFileReader<'_, A, F>, T>
 {
-    fn named(self, request: NamedRequest<'_, '_>) -> Vec<Result<FileRows, WalkError>> {
+    fn named(self, request: NamedRequest<'_, '_>) -> NamedFillOutcomes {
         F::Named::from((&mut *self.facts.source, self.output)).named(request)
     }
 }
@@ -198,7 +198,7 @@ impl<A> CatalogFillServicePort for NoFactReader<'_, A> {
     }
 }
 impl<A> NamedFillServicePort for NoFactReader<'_, A> {
-    fn named(self, request: NamedRequest<'_, '_>) -> Vec<Result<FileRows, WalkError>> {
+    fn named(self, request: NamedRequest<'_, '_>) -> NamedFillOutcomes {
         let (Self::Missing { absent, .. }, _) = (self, request);
         match absent {}
     }

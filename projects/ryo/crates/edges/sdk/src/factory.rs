@@ -92,6 +92,7 @@ use ryo_language::connection::concepts::vocabulary::types::{
 use ryo_language::connection::concepts::walk_engine::interface::{
     NumberedReaderServicePort, WalkEngineServicePort,
 };
+use ryo_language::connection::concepts::walk_engine::types::OptionalCapabilities;
 use ryo_language::connection::errors::{ProjectError, WalkError};
 use ryo_language::connection::interface::ConnectionServicePort as _;
 use ryo_language::connection::types::{
@@ -157,23 +158,28 @@ use ryo_programs::load::interface::LoadServicePort;
 use ryo_programs::program_snapshot::interface::ProgramSnapshotServicePort;
 use ryo_programs::selection::interface::SelectionServicePort as _;
 use ryo_query::inbound::use_cases::query::errors::QueryError as CoreQueryError;
+use ryo_query::inbound::use_cases::query::errors::QueryError;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
+use ryo_query::inbound::use_cases::query::types::BatchQueryOutcomes;
+use ryo_query::inbound::use_cases::query::types::BatchQueryRequests;
+use ryo_query::inbound::use_cases::query::types::QueryKeptScopes;
 use ryo_query::inbound::use_cases::query::types::{
     BatchQueryRequest, CacheSelection, ClosedWorkersLimit, CorpusSelection, EmptyHeadings,
     MemorySelection, PackCacheSelection, QueryBatchReport, QueryBuildIdentity,
     QueryCacheKeepOutcome, QueryCacheSnapshot, QueryConfig, QueryCrossFileWiring, QueryDiagnostic,
-    QueryEvaluateWiring, QueryHeadingsSelection, QueryKeptScope, QueryReport as CoreQueryReport,
-    QueryWiring, QueryWorkers, RefusalAttribution, RefusalSelection, RunReport as CoreRunReport,
+    QueryEvaluateWiring, QueryHeadingsSelection, QueryReport as CoreQueryReport, QueryWiring,
+    QueryWorkers, RefusalAttribution, RefusalSelection, RunReport as CoreRunReport,
     RunRequest as CoreRunRequest, SchedulerSelection, SessionReportOutput, SessionReportSelection,
     UnclaimedFiles,
 };
 use ryo_relations::catalog::interface::CatalogServicePort;
-use ryo_relations::catalog::types::{Expansions, OptionalCapability, Relation};
+use ryo_relations::catalog::types::{Expansions, Relation};
 use ryo_relations::cells::interface::CellsServicePort;
 use ryo_relations::cells::types::FileId;
 use ryo_relations::description::interface::DescriptionServicePort;
 use ryo_relations::description::types::{HostedRelation, KindVocabularies, LanguageName};
 use ryo_relations::terms::interface::{Term, TermsServicePort};
+use ryo_relations::terms::types::WordTexts;
 use ryo_relations::terms::types::{
     AbsenceCause, DeclaredTerm, Symbol, SymbolMeaning, UnknownName, UnknownReason, WordBlock,
     Wordness,
@@ -200,6 +206,7 @@ use ryo_store::tables::concepts::{
     prepared_shape, store, worker_column, worker_reader, worker_room, worker_table, worker_writer,
 };
 use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::intern::types::TextIds;
 use ryo_symbols::intern::types::{Dictionary, DictionaryRestoreFault, DictionarySnapshot};
 use ryo_symbols::lookup::interface::LookupServicePort;
 use ryo_symbols::lookup::types::{
@@ -1041,7 +1048,7 @@ impl<I: Instruments> InternServicePort for SdkInternService<I> {
         &self,
         words: &mut Dictionary,
         input: impl IntoIterator<Item = Result<B, E>>,
-        ids: &mut Vec<TextId>,
+        ids: &mut TextIds,
     ) -> Result<(), E>
     where
         B: AsRef<[u8]>,
@@ -1125,7 +1132,7 @@ impl<I: Instruments> TermsServicePort for SdkTermsService<I> {
         raw_terms(Off).reason_name(cause)
     }
 
-    fn words_of(&self, block: WordBlock) -> Vec<NameText<'static>> {
+    fn words_of(&self, block: WordBlock) -> WordTexts {
         raw_terms(self.kit.clone()).words_of(block)
     }
 
@@ -1336,6 +1343,7 @@ where
     );
     registry
         .skipped()
+        .0
         .into_keys()
         .map(|directory| FilePath::from(String::from(<&str>::from(directory))))
         .collect()
@@ -2416,16 +2424,13 @@ where
         self.0.query(request)
     }
 
-    fn query_batch(
-        &self,
-        requests: Vec<BatchQueryRequest>,
-    ) -> Vec<Result<CoreQueryReport, CoreQueryError>> {
+    fn query_batch(&self, requests: BatchQueryRequests) -> BatchQueryOutcomes<QueryError> {
         self.0.query_batch(requests)
     }
 
     fn query_batch_with_tally(
         &self,
-        requests: Vec<BatchQueryRequest>,
+        requests: BatchQueryRequests,
     ) -> QueryBatchReport<CoreQueryError> {
         self.0.query_batch_with_tally(requests)
     }
@@ -2446,10 +2451,7 @@ where
         self.0.cache_read()
     }
 
-    fn cache_keep(
-        &self,
-        scopes: Vec<QueryKeptScope>,
-    ) -> Result<QueryCacheKeepOutcome, CoreQueryError> {
+    fn cache_keep(&self, scopes: QueryKeptScopes) -> Result<QueryCacheKeepOutcome, CoreQueryError> {
         self.0.cache_keep(scopes)
     }
 
@@ -2506,16 +2508,13 @@ where
         self.get().query(request)
     }
 
-    fn query_batch(
-        &self,
-        requests: Vec<BatchQueryRequest>,
-    ) -> Vec<Result<CoreQueryReport, CoreQueryError>> {
+    fn query_batch(&self, requests: BatchQueryRequests) -> BatchQueryOutcomes<QueryError> {
         self.get().query_batch(requests)
     }
 
     fn query_batch_with_tally(
         &self,
-        requests: Vec<BatchQueryRequest>,
+        requests: BatchQueryRequests,
     ) -> QueryBatchReport<CoreQueryError> {
         self.get().query_batch_with_tally(requests)
     }
@@ -2536,10 +2535,7 @@ where
         self.get().cache_read()
     }
 
-    fn cache_keep(
-        &self,
-        scopes: Vec<QueryKeptScope>,
-    ) -> Result<QueryCacheKeepOutcome, CoreQueryError> {
+    fn cache_keep(&self, scopes: QueryKeptScopes) -> Result<QueryCacheKeepOutcome, CoreQueryError> {
         self.get().cache_keep(scopes)
     }
 
@@ -3039,7 +3035,7 @@ impl NumberedReaderServicePort for NoReader {
 }
 
 impl WalkEngineServicePort for NoWalkService {
-    fn capabilities(&self) -> Vec<OptionalCapability> {
+    fn capabilities(&self) -> OptionalCapabilities {
         match *self {}
     }
 
@@ -3346,7 +3342,7 @@ where
 impl<A: WalkEngineServicePort, B: WalkEngineServicePort> WalkEngineServicePort
     for EitherWalkService<A, B>
 {
-    fn capabilities(&self) -> Vec<OptionalCapability> {
+    fn capabilities(&self) -> OptionalCapabilities {
         match self {
             Self::First(inner) => inner.capabilities(),
             Self::Second(inner) => inner.capabilities(),

@@ -2,7 +2,7 @@
 //! import is (`[a](../guide.md#setup)` in `docs/a.md` points at `guide.md#setup`).
 
 use crate::domain::file_view::interface::FileViewServicePort;
-use crate::domain::file_view::types::{MarkdownFile, SectionedFile};
+use crate::domain::file_view::types::{MarkdownFile, MarkerName, SectionedFile};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{Kind, kind_bits};
 use crate::domain::walked_model::interface::WalkedModelServicePort;
@@ -43,7 +43,7 @@ ryo_language::fills! {
             } = owner.model.sectioned(file);
             for held in [Node::Link, Node::LinkReference, Node::Image, Node::ImageReference] {
                 for &id in &syntax.table[kind_bits(Kind::Node(held))] {
-                    let Some(destination) = owner.view.named_by(&syntax, id) else {
+                    let MarkerName::Named(destination) = owner.view.named_by(&syntax, id) else {
                         continue;
                     };
                     owner.view.resolve_target(

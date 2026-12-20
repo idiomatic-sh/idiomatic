@@ -4,11 +4,11 @@ use super::constants::{
 };
 use super::interface::ModuleTreeServicePort;
 use super::types::{
-    Body, Exposure, ModDeclaration, ModuleLocation, ModulePath, ModuleSegment, ModuleSources,
-    ModuleText, ModuleTree, Placing, SourceCount, TestGate, Unfollowed,
+    Body, Exposure, ModDeclaration, ModuleLocation, ModulePath, ModuleResolution, ModuleSegment,
+    ModuleSources, ModuleText, ModuleTree, Placing, SourceCount, TestGate, Unfollowed,
 };
 use crate::domain::paths::interface::PathsServicePort as Paths;
-use crate::domain::paths::types::{Ownership, Relative, RepoPath, Section};
+use crate::domain::paths::types::{Ownership, Relative, RepoPath, RepoPathSet, Section};
 use ryo_language::Instruments;
 use ryo_language::PointName;
 use std::collections::{BTreeMap, BTreeSet};
@@ -112,8 +112,8 @@ impl<I: Instruments, P: Paths> ModuleTreeServicePort for ModuleTreeService<I, P>
         tree: &'a ModuleTree,
         module: &[ModuleSegment],
         written: &[ModuleSegment],
-    ) -> Option<&'a [RepoPath]> {
-        resolve(tree, module, written)
+    ) -> ModuleResolution<'a> {
+        ModuleResolution::from(resolve(tree, module, written))
     }
 
     fn exported<'w>(&self, tree: &ModuleTree, written: &'w [ModuleSegment]) -> &'w [ModuleSegment] {
@@ -121,7 +121,7 @@ impl<I: Instruments, P: Paths> ModuleTreeServicePort for ModuleTreeService<I, P>
     }
     fn tree(
         &self,
-        files: &BTreeSet<RepoPath>,
+        files: &RepoPathSet,
         package: &RepoPath,
         root: &RepoPath,
         sources: ModuleSources<'_>,
@@ -177,12 +177,12 @@ impl<I: Instruments, P: Paths> ModuleTreeService<I, P> {
         let mut child = module.to_vec();
         for step in &declared.around {
             let inline = match &step.path {
-                Section::Present(explicit) => path_base
-                    .as_ref()
-                    .and_then(|dir| self.paths.lexical_join(dir, &Relative(explicit.0.clone()))),
-                Section::Absent => base
-                    .as_ref()
-                    .and_then(|dir| self.paths.lexical_join(dir, &Relative(step.name.0.clone()))),
+                Section::Present(explicit) => path_base.as_ref().and_then(|dir| {
+                    Option::from(self.paths.lexical_join(dir, &Relative(explicit.0.clone())))
+                }),
+                Section::Absent => base.as_ref().and_then(|dir| {
+                    Option::from(self.paths.lexical_join(dir, &Relative(step.name.0.clone())))
+                }),
             };
             base.clone_from(&inline);
             path_base = inline;
@@ -235,7 +235,9 @@ impl<I: Instruments, P: Paths> ModuleTreeService<I, P> {
             let candidates: Vec<RepoPath> = match &declared.path {
                 Section::Present(explicit) => path_base
                     .as_ref()
-                    .and_then(|dir| self.paths.lexical_join(dir, &Relative(explicit.0.clone())))
+                    .and_then(|dir| {
+                        Option::from(self.paths.lexical_join(dir, &Relative(explicit.0.clone())))
+                    })
                     .into_iter()
                     .collect(),
                 Section::Absent => {
@@ -246,8 +248,8 @@ impl<I: Instruments, P: Paths> ModuleTreeService<I, P> {
                         .into_iter()
                         .flat_map(|dir| {
                             [
-                                self.paths.lexical_join(dir, &sibling),
-                                self.paths.lexical_join(dir, &owner),
+                                Option::from(self.paths.lexical_join(dir, &sibling)),
+                                Option::from(self.paths.lexical_join(dir, &owner)),
                             ]
                         })
                         .flatten()
@@ -286,12 +288,11 @@ impl<I: Instruments, P: Paths> ModuleTreeService<I, P> {
             {
                 self.paths.directory_of(target)
             } else {
-                self.paths
-                    .lexical_join(
-                        &self.paths.directory_of(target),
-                        &Relative(self.paths.stem(target).0),
-                    )
-                    .unwrap_or_else(|| self.paths.directory_of(target))
+                Option::from(self.paths.lexical_join(
+                    &self.paths.directory_of(target),
+                    &Relative(self.paths.stem(target).0),
+                ))
+                .unwrap_or_else(|| self.paths.directory_of(target))
             };
             let depth = active.len();
             active.push(target.clone());

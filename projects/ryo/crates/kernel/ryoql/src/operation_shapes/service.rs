@@ -1,5 +1,6 @@
 //! Argument positions and ordered names actually read by a program.
 use super::interface::OperationShapesServicePort;
+use super::types::OperatorsUsed;
 use crate::program::types::WrittenProgram;
 use crate::query_syntax::types::Expression;
 use crate::query_syntax::types::Joining;
@@ -29,7 +30,7 @@ impl<O: OperatorCatalogServicePort + Send + Sync, I: Instruments> OperationShape
     for OperationShapesService<O, I>
 {
     /// Collect all operators used by `program` in first-use order.
-    fn operators_used(&self, program: &WrittenProgram) -> Vec<OperatorName> {
+    fn operators_used(&self, program: &WrittenProgram) -> OperatorsUsed {
         let point = concat!(module_path!(), stringify!(::operators_used)).into();
         self.instruments.measure(point, || {
             let mut used = Vec::new();
@@ -52,7 +53,7 @@ impl<O: OperatorCatalogServicePort + Send + Sync, I: Instruments> OperationShape
                     used.push(operator);
                 }
             }
-            used
+            OperatorsUsed(used)
         })
     }
 }

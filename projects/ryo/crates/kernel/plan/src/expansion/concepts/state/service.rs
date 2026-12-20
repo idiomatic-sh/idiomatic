@@ -1,5 +1,6 @@
 //! Scope helpers, view extractors, and hash-consed step appending for pack expansion.
 use super::interface::StateServicePort;
+use super::types::ExpansionBaseUses;
 use super::types::StepRemap;
 use crate::expansion::concepts::state::types::{
     FragmentAlias, ModuleRef, PackExpander, ProgramScope, StepBinding, StepLookup,
@@ -9,7 +10,6 @@ use crate::expansion::types::{ExpandedFailure, InternedStep, SharedSteps, StepHa
 use crate::lower::errors::PlanLoweringError;
 use crate::lower::errors::WrittenText;
 use crate::lower::types::PackRule;
-use crate::partition::types::BaseUse;
 use hashbrown::{DefaultHashBuilder, HashMap};
 use instrumentation::Instruments;
 use ryo_operators::operands::types::ParameterName;
@@ -224,14 +224,14 @@ impl<I: Instruments> StateServicePort for StateService<I> {
         call: OperatorCall,
         step_inputs: StepInputs,
         admitted_shape: Shape,
-        bases: Vec<BaseUse>,
+        bases: ExpansionBaseUses,
     ) -> StepNumber {
         let step_num = StepNumber::from(expander.steps.0.calls.len());
         let inner = &mut expander.steps.0;
         inner.calls.push(call);
         inner.shapes.push(admitted_shape);
         inner.emitted.push(Presence::Absent);
-        inner.bases.push(bases);
+        inner.bases.push(bases.0);
         inner.readers.push(Vec::new());
         for &src in &step_inputs.0 {
             if let Some(consumers) = inner.readers.get_mut(usize::from(src))

@@ -1,7 +1,7 @@
 //! Verify that nested predicates need only the columns their expressions name.
 use super::schema::{EvaluationScope, OrderedComparison};
 use crate::compare::concepts::scalar_evaluation::schema::OrderedScalar;
-use crate::compare::schema::ScalarCell;
+use crate::compare::schema::{CellOrder, ScalarCell};
 use crate::compare::types::{Comparator, Function, Membership, Scalar};
 use crate::operands::types::FileDomain;
 use ryo_table::table::types::CellKind;
@@ -44,8 +44,17 @@ fn a_row_dependent_alternative_prevents_a_file_wide_membership_decision() {
 #[test]
 fn ordered_inequality_requires_a_present_ordering() {
     let unequal = |order| OrderedScalar::from(OrderedComparison(Comparator::NotEqual, order)).0;
-    assert_eq!(unequal(None), ScalarCell::from(false));
-    assert_eq!(unequal(Some(Ordering::Equal)), ScalarCell::from(false));
-    assert_eq!(unequal(Some(Ordering::Less)), ScalarCell::from(true));
-    assert_eq!(unequal(Some(Ordering::Greater)), ScalarCell::from(true));
+    assert_eq!(unequal(CellOrder::Incomparable), ScalarCell::from(false));
+    assert_eq!(
+        unequal(CellOrder::Ordered(Ordering::Equal)),
+        ScalarCell::from(false)
+    );
+    assert_eq!(
+        unequal(CellOrder::Ordered(Ordering::Less)),
+        ScalarCell::from(true)
+    );
+    assert_eq!(
+        unequal(CellOrder::Ordered(Ordering::Greater)),
+        ScalarCell::from(true)
+    );
 }

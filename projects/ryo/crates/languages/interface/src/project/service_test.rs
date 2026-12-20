@@ -1,11 +1,12 @@
 //! Project inputs are selected once, worker inputs are independent per reader.
 use super::interface::ProjectServicePort;
+use super::types::TextRoles;
 use crate::author::concepts::builders::interface::BuildersServicePort as _;
 use crate::author::concepts::decoded::interface::DecodedServicePort as _;
 use crate::author::concepts::decoded::types::{FloatBits, FloatBuffer};
 use crate::author::concepts::element_reads::types::Elements;
-use crate::author::concepts::files::interface::FilesServicePort as _;
-use crate::author::concepts::project_context::interface::ProjectContextServicePort as _;
+use crate::author::concepts::files::interface::FilesServicePort;
+use crate::author::concepts::project_context::interface::ProjectContextServicePort;
 use crate::author::concepts::shape_classes::interface::ShapeClassesServicePort as _;
 use crate::author::concepts::shapes::interface::ShapesServicePort as _;
 use crate::author::concepts::shapes::types::{
@@ -27,12 +28,29 @@ use std::cell::Cell;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 /// Independent project and worker observations through both typed contracts.
-fn check(service: &impl ProjectServicePort<Off, Project: Fn() -> ProjectDependencies<u32, u32>>) {
-    let expected = ProjectDependencies {
-        files: 7,
-        context: 41,
-    };
-    assert_eq!(service.project(), expected);
+fn check<F, C, P, W>(service: &impl ProjectServicePort<Off, P, W>)
+where
+    F: FilesServicePort,
+    C: ProjectContextServicePort,
+    P: Fn() -> ProjectDependencies<F, C>,
+{
+    let inputs = service.project();
+    let names = [ManifestName::from("manifest.cfg")];
+    assert_eq!(
+        inputs
+            .files
+            .primary_role_from_manifests(SourcePath::from("pkg/manifest.cfg"), names.into_iter()),
+        PrimaryFileRole::Configuration,
+    );
+    let path = FilePath::from("pkg".to_owned());
+    let batch = ObservedEntries::from(vec![EntryObservation {
+        path: path.clone(),
+        state: ObservedEntryState::Directory,
+    }]);
+    assert_eq!(
+        inputs.context.state(&batch, &path),
+        ObservedEntryState::Directory,
+    );
 }
 
 #[test]
@@ -44,16 +62,23 @@ fn reader_bindings_preserve_the_selected_roles() {
         || {
             projects.set(projects.get() + 1);
             ProjectDependencies {
-                files: 7_u32,
-                context: 41_u32,
+                files: files::factory::new(Off),
+                context: project_context::factory::new(Off),
             }
         },
-        move |_| next.fetch_add(1, Ordering::Relaxed),
+        move |_| TextRoles {
+            dictionaries: (),
+            lookup: (),
+            cells: (),
+            source: (),
+            diagnostics: (),
+            relations: next.fetch_add(1, Ordering::Relaxed),
+        },
     );
     assert_eq!(projects.get(), 0);
     check(&service);
     let selected = service.into_worker();
-    assert_eq!((selected.worker)(selected.instruments), 11);
+    assert_eq!((selected.worker)(selected.instruments).relations, 11);
     assert_eq!(projects.get(), 1);
 }
 
@@ -65,11 +90,16 @@ fn selected_services_classify_manifests_resolve_observations_and_index_syntax() 
             files: files::factory::new(Off),
             context: project_context::factory::new(Off),
         },
-        |kit| {
-            (
+        |kit| TextRoles {
+            dictionaries: (),
+            lookup: (),
+            cells: (),
+            source: (),
+            diagnostics: (),
+            relations: (
                 shapes::factory::new(kit, keys::factory::new(Off)),
                 decoded::factory::new(kit),
-            )
+            ),
         },
     );
     let ProjectDependencies {
@@ -77,7 +107,7 @@ fn selected_services_classify_manifests_resolve_observations_and_index_syntax() 
         context: observations,
     } = service.project();
     let selected = service.into_worker();
-    let (shape_svc, decoder) = (selected.worker)(selected.instruments);
+    let (shape_svc, decoder) = (selected.worker)(selected.instruments).relations;
     let mut buffer = FloatBuffer::default();
     let bits = FloatBits::from((-0.0_f64).to_bits());
     assert_eq!(

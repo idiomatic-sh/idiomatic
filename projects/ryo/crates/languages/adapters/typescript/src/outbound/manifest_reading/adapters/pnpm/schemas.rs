@@ -112,8 +112,7 @@ impl<I, P: ManifestPathsServicePort, C: CatalogEntriesServicePort>
             .overrides
             .into_iter()
             .filter_map(|(key, spec)| {
-                self.catalogs
-                    .overridden(Binding(&key.0))
+                Option::from(self.catalogs.overridden(Binding(&key.0)))
                     .map(|name| (name, Version(spec.0.into())))
             })
             .collect();
@@ -121,12 +120,15 @@ impl<I, P: ManifestPathsServicePort, C: CatalogEntriesServicePort>
             members,
             overrides,
             catalogs: CatalogTable {
-                default: self.catalogs.catalog(workspace.catalog),
+                default: self.catalogs.catalog(workspace.catalog.into()),
                 named: workspace
                     .catalogs
                     .into_iter()
                     .map(|(name, entries)| {
-                        (CatalogName(name.into()), self.catalogs.catalog(entries))
+                        (
+                            CatalogName(name.into()),
+                            self.catalogs.catalog(entries.into()),
+                        )
                     })
                     .collect(),
             },

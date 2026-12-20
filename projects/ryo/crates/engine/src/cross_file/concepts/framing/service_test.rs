@@ -15,6 +15,7 @@ use ryo_programs::load::types::ProgramParts;
 use crate::host_tables::interface::HostTablesServicePort as HostTables;
 use crate::scan::types::BindingPlace;
 
+use super::types::MissingFiles;
 use crate::scan::errors::{FileRefusal, ProjectRefusal};
 use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::{BindingLayout, HostSource, RequestPlace, ScanBinding};
@@ -102,15 +103,16 @@ where
     ]);
     assert_eq!(
         svc.project_relations_for_rule(&programs, RuleOrdinal::from(0_u32)),
-        vec![Relation::FilePackage]
+        super::types::RuleRelations(vec![Relation::FilePackage])
     );
     assert_eq!(
-        svc.project_relations_for_rule(&programs, RuleOrdinal::from(1_u32)),
+        svc.project_relations_for_rule(&programs, RuleOrdinal::from(1_u32))
+            .0,
         vec![Relation::PackageDependency]
     );
     assert_eq!(
         svc.project_relations_for_rule(&single_rule_programs(), RuleOrdinal::from(0_u32)),
-        Vec::<Relation>::new()
+        super::types::RuleRelations(Vec::new())
     );
 
     let factory = Store::default();
@@ -148,7 +150,7 @@ where
     let bound = F::Hosts::<'_, TestStore, _, _>::from((svc, (&mut buffers, &ok_req)))
         .bind_request_hosts_cached(&mut words, &mut cache)
         .expect("ok");
-    assert!(bound.contains_key(&HostedNumber::from(0_u32)));
+    assert!(bound.0.contains_key(&HostedNumber::from(0_u32)));
 
     let err_host = [MockHost {
         shapes: vec![shape],
@@ -243,6 +245,7 @@ where
         .bind_request_hosts_cached(&mut words, &mut cache)
         .expect("remap ok");
     let table = bound
+        .0
         .get(&HostedNumber::from(0_u32))
         .expect("hosted table present");
     let reader = buffers.as_ref().read(table);
@@ -547,7 +550,7 @@ where
                 programs: &programs,
                 rule,
                 admitted_files: &admitted_files,
-                missing_ids: &missing_ids,
+                missing_ids: &MissingFiles(missing_ids),
                 inventory_state: InventoryPresence::NonEmpty,
                 population_slot: None,
                 population: None,

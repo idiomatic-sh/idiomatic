@@ -1,5 +1,6 @@
 //! Unit tests for pure answer decoding and tabular `rows` projection.
 use super::interface::{DecodeServicePort, DecodeTableServicePort as _};
+use super::types::QueryColumnHeadings;
 use super::types::{
     CellNode, CellNumber, CellSymbol, DecodedCell, EmittedColumn, EmittedRow, NodeFile,
     QueryPlurality, RowKey, RowLimit, Slot,
@@ -244,14 +245,14 @@ fn decodes_negative_one_number_distinct_from_null_sentinels() {
 fn projects_rows_with_heading_union_plurality_and_limit_truncation() {
     let decode = super::factory::new(answers_factory::new(Off), Off);
     let headings = vec![
-        vec![
+        QueryColumnHeadings(vec![
             ColumnName::from("path".to_owned()),
             ColumnName::from("kind".to_owned()),
-        ],
-        vec![
+        ]),
+        QueryColumnHeadings(vec![
             ColumnName::from("kind".to_owned()),
             ColumnName::from("name".to_owned()),
-        ],
+        ]),
     ];
     let emitted = vec![
         EmittedRow {
@@ -323,7 +324,9 @@ fn projects_rows_with_heading_union_plurality_and_limit_truncation() {
     );
 
     let empty_one = decode.project_rows(
-        &[vec![ColumnName::from("path".to_owned())]],
+        &[QueryColumnHeadings(vec![ColumnName::from(
+            "path".to_owned(),
+        )])],
         &[],
         RowLimit::default(),
         QueryPlurality::One,

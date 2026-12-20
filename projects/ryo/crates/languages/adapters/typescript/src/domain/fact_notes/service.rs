@@ -36,7 +36,7 @@ impl<S: SyntaxReadingServicePort<Instruments = I>, I: Instruments> FactNotesServ
             .syntax
             .children(tree, at)
             .find(|child| self.syntax.kind(tree, *child) == Kind::Token(Token::String))?;
-        self.syntax.decoded_of(tree, token)
+        Option::from(self.syntax.decoded_of(tree, token))
     }
 
     /// Extracts an `ImportNote` if `at` is an import/export declaration carrying a string module specifier.

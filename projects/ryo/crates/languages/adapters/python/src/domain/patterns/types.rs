@@ -1,5 +1,8 @@
 //! The types of the `patterns` concept: plain data, public fields and derives, with no constructor and no inherent impl.
 
+use std::ops::Deref;
+use std::ops::DerefMut;
+use std::vec::IntoIter as VecIntoIter;
 /// A directory, relative to the root of the repository; empty for the root.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Directory<'a>(pub &'a str);
@@ -42,4 +45,42 @@ pub(crate) struct PackageMembership<M> {
     pub workspace: M,
     /// Member manifest.
     pub package: M,
+}
+
+/// Workspace memberships resolved from package patterns.
+#[repr(transparent)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PackageMemberships<M>(pub Vec<PackageMembership<M>>);
+
+impl<M> Default for PackageMemberships<M> {
+    fn default() -> Self {
+        Self(Vec::new())
+    }
+}
+
+impl<M> Deref for PackageMemberships<M> {
+    type Target = Vec<PackageMembership<M>>;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl<M> DerefMut for PackageMemberships<M> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl<M> From<Vec<PackageMembership<M>>> for PackageMemberships<M> {
+    fn from(value: Vec<PackageMembership<M>>) -> Self {
+        Self(value)
+    }
+}
+
+impl<M> IntoIterator for PackageMemberships<M> {
+    type Item = PackageMembership<M>;
+    type IntoIter = VecIntoIter<PackageMembership<M>>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
 }

@@ -105,7 +105,7 @@ fn check(service: &impl PackagesServicePort) {
             ..Declared::default()
         },
     };
-    assert_eq!(service.assembled(vec![config.clone()]), []);
+    assert!(service.assembled(vec![config.clone()].into()).is_empty());
     let own = Fact {
         manifest: manifest.clone(),
         about: manifest.clone(),
@@ -116,7 +116,9 @@ fn check(service: &impl PackagesServicePort) {
     };
     let primary_only = super::factory::new(QuietKit, KeepPrimary);
     assert_eq!(
-        primary_only.assembled(vec![config.clone(), own.clone()]),
+        primary_only
+            .assembled(vec![config.clone(), own.clone()].into())
+            .as_slice(),
         [Package {
             manifest: manifest.clone(),
             declared: own.declared.clone(),
@@ -130,7 +132,10 @@ fn check(service: &impl PackagesServicePort) {
             ..Declared::default()
         },
     }];
-    assert_eq!(service.assembled(vec![config, own]), expected);
+    assert_eq!(
+        service.assembled(vec![config, own].into()).as_slice(),
+        expected
+    );
     check_projections(service);
 }
 
@@ -250,25 +255,30 @@ fn check_projections(service: &impl PackagesServicePort) {
         reason: ToolMessage::from("unexpected token".to_owned()),
     };
     let packages = PackageSet {
-        entries: service.assembled(vec![
-            Fact {
-                manifest: root.clone(),
-                about: root,
-                declared: Declared {
-                    members: vec![lib.clone()],
-                    references: vec![lib.clone()],
-                    ..Declared::default()
-                },
-            },
-            Fact {
-                manifest: lib.clone(),
-                about: lib,
-                declared: Declared {
-                    name: Some(name.clone()),
-                    ..Declared::default()
-                },
-            },
-        ]),
+        entries: service
+            .assembled(
+                vec![
+                    Fact {
+                        manifest: root.clone(),
+                        about: root,
+                        declared: Declared {
+                            members: vec![lib.clone()],
+                            references: vec![lib.clone()],
+                            ..Declared::default()
+                        },
+                    },
+                    Fact {
+                        manifest: lib.clone(),
+                        about: lib,
+                        declared: Declared {
+                            name: Some(name.clone()),
+                            ..Declared::default()
+                        },
+                    },
+                ]
+                .into(),
+            )
+            .0,
         refused: vec![refused.clone()],
     };
     let view = PackageView {

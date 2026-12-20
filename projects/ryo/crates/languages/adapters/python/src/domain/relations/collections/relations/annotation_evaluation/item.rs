@@ -54,7 +54,10 @@ ryo_language::fills! {
                 rows_out.partial(ryo_language::ReportText::from(INCOMPLETE), ryo_language::Missing::Any);
             } else if owner.evaluations.has_annotation(file.syntax.table) == ryo_language::Flag::Raised {
                 let future = RecordedAnnotations::from(owner.lookup.property_of(file.syntax.table,Position::from(0), MODULE_FUTURE_ANNOTATIONS)).0;
-                let target = owner.evaluations.target(future, file.target);
+                let target = owner.evaluations.target(
+                    crate::domain::annotation_evaluation::types::FutureAnnotationsFlag::from(future),
+                    file.target,
+                );
                 let memo = &mut file.model.words.get_mut().fixed;
                 let number = file.syntax.file;
                 for answer in E::Traversal::from((&owner.evaluations,&mut file.buffers.annotations)).rows(

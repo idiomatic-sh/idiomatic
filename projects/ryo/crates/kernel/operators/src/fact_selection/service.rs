@@ -107,7 +107,7 @@ impl<I, S: Tables, P, R> FillAccountingServicePort
         S: 't,
     {
         let state = &mut self.0.buffers.scratch;
-        let newly_filled = state.fills.insert(source.relation);
+        let newly_filled = state.fills.0.insert(source.relation);
         // A successful provider fill survives a refused loan. Only the first
         // validated table can establish emptiness for the stop memo.
         let reader = self
@@ -157,7 +157,7 @@ impl<I: WritePolicyServicePort, S: Tables, P: PlanInputsServicePort<S>, R: FileR
         S: 't,
     {
         let relation = source.relation;
-        if self.0.buffers.scratch.fills.contains(&relation) {
+        if self.0.buffers.scratch.fills.0.contains(&relation) {
             let facts = self.0.inputs.facts(relation);
             if self.0.buffers.scratch.pending_loans.contains(&relation) {
                 return self.read_new_fact(source, slot, facts);

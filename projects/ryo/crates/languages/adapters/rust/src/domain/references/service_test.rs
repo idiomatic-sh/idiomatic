@@ -1,6 +1,6 @@
 //! The `references` service's cases, on trees written by hand: each answers what the service said, in full.
 use super::interface::ReferencesServicePort;
-use super::types::{Called, Usage};
+use super::types::{AttributeTarget, CallTarget, Called, PathName, Usage};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::file_view::types::FileParts;
@@ -196,18 +196,21 @@ fn check(service: &impl ReferencesServicePort) {
         service.segments(&tree, pos(12)).collect::<Vec<_>>(),
         [prefix, suffix]
     );
-    assert_eq!(service.name(&tree, &mut symbols, pos(12)), Some(qualified));
+    assert_eq!(
+        service.name(&tree, &mut symbols, pos(12)),
+        PathName::Named(qualified)
+    );
     assert_eq!(service.is_written_use(&tree, pos(13)), Usage::Skipped);
     assert_eq!(
         service.called(&tree, &mut symbols, pos(10)),
-        Some(Called {
+        CallTarget::Target(Called {
             callee: pos(11),
             target: qualified
         })
     );
     assert_eq!(
         service.attribute_target(&tree, &mut symbols, pos(1)),
-        Some(attr_name)
+        AttributeTarget::Target(attr_name)
     );
     assert_eq!(
         service.attribute_arguments(&tree, &mut symbols, pos(1)),
@@ -358,7 +361,10 @@ fn qualified_paths(service: &impl ReferencesServicePort) {
         service.segments(&tree, first).collect::<Vec<_>>(),
         [prefix, suffix]
     );
-    assert_eq!(service.name(&tree, &mut symbols, first), Some(full));
+    assert_eq!(
+        service.name(&tree, &mut symbols, first),
+        PathName::Named(full)
+    );
     assert_eq!(
         service.segments(&tree, second).collect::<Vec<_>>(),
         [qualified]

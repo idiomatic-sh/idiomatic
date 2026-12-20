@@ -1,6 +1,6 @@
 //! Failure in one attempt must not pin a predicate or skip a row in the next attempt.
 use crate::compare::schema::ScalarCell;
-use crate::compare::types::{Comparator, Scalar};
+use crate::compare::types::{Comparator, Scalar, SourceColumns};
 use crate::kernels::concepts::band::schema::{BandHandled, BandRequest, PairPhase};
 use crate::kernels::concepts::band_path_binding::interface::BandPathBindingServicePort;
 use crate::kernels::concepts::band_paths::interface::BandPathsServicePort as _;
@@ -52,7 +52,7 @@ where
     let [left, right] = sources.map(|rows| TestTable::from_rows(&shape, rows));
     let readers = [left.reader(), right.reader()];
     let inputs = readers.each_ref();
-    let columns = inputs.map(|reader| vec![reader.column(0.into())]);
+    let columns = inputs.map(|reader| SourceColumns(vec![reader.column(0.into())]));
     let ctx = PairContext {
         columns: &columns,
         bucketed: [None, None],

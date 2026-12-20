@@ -4,11 +4,13 @@ use crate::domain::module_tree::types::{
 };
 use crate::domain::package_index::types::ListIndex;
 use crate::domain::packages::types::Located;
-use crate::domain::paths::types::RepoPath;
+use crate::domain::paths::types::{RepoPath, RepoPathSet};
 use ryo_language::FileId;
 use ryo_language::Offset;
 use ryo_language::author::types::FilePath;
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
+use std::ops::{Deref, DerefMut};
+use std::vec::IntoIter as VecIntoIter;
 
 /// What examining one file came to: the dependencies it has, and its place when it was analyzed.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -87,7 +89,7 @@ pub(crate) struct Drawn {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct LinkRun<'a> {
     /// The files whose paths are not outputs of the build.
-    pub kept: &'a BTreeSet<RepoPath>,
+    pub kept: &'a RepoPathSet,
     /// The files of the run, in the order of their places and in the order of their paths.
     pub files: &'a [FilePath],
     /// The facts of each source file, by its place.
@@ -113,4 +115,106 @@ pub(crate) enum TargetRole {
     Test,
     /// The build script.
     Build,
+}
+
+/// Drawn crate module trees keyed by owning package directory.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct PackageModuleTrees(pub(crate) BTreeMap<RepoPath, Vec<ModuleTree>>);
+
+impl Deref for PackageModuleTrees {
+    type Target = BTreeMap<RepoPath, Vec<ModuleTree>>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl DerefMut for PackageModuleTrees {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl From<BTreeMap<RepoPath, Vec<ModuleTree>>> for PackageModuleTrees {
+    fn from(value: BTreeMap<RepoPath, Vec<ModuleTree>>) -> Self {
+        Self(value)
+    }
+}
+
+impl FromIterator<(RepoPath, Vec<ModuleTree>)> for PackageModuleTrees {
+    fn from_iter<I>(iter: I) -> Self
+    where
+        I: IntoIterator<Item = (RepoPath, Vec<ModuleTree>)>,
+    {
+        Self(iter.into_iter().collect())
+    }
+}
+
+/// Ordered package placements for repository files.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct PlacedFiles(pub(crate) Vec<Placed>);
+
+impl Deref for PlacedFiles {
+    type Target = Vec<Placed>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl DerefMut for PlacedFiles {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl IntoIterator for PlacedFiles {
+    type Item = Placed;
+    type IntoIter = VecIntoIter<Placed>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl From<Vec<Placed>> for PlacedFiles {
+    fn from(value: Vec<Placed>) -> Self {
+        Self(value)
+    }
+}
+
+/// Ordered per-file link examinations across a project run.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct FileExaminations(pub(crate) Vec<Examination>);
+
+impl Deref for FileExaminations {
+    type Target = Vec<Examination>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl DerefMut for FileExaminations {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl IntoIterator for FileExaminations {
+    type Item = Examination;
+    type IntoIter = VecIntoIter<Examination>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl From<Vec<Examination>> for FileExaminations {
+    fn from(value: Vec<Examination>) -> Self {
+        Self(value)
+    }
 }

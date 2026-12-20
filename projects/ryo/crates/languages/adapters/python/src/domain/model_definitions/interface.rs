@@ -1,6 +1,7 @@
 //! The `model_definitions` concept's interface.
 use super::types::{
-    DefinitionCode, DefinitionModel, DefinitionWord, NameDefinition, PlacedParameter, Routing,
+    BuiltDefinition, DefinitionCode, DefinitionModel, DefinitionWord, FoundDefinition,
+    NameDefinition, ParameterPlacement, Routing,
 };
 use crate::domain::model_declarations::interface::BindingScopesServicePort;
 use crate::domain::model_lexical::interface::ModelLexicalServicePort;
@@ -19,11 +20,7 @@ pub(crate) trait ModelDefinitionsServicePort: DefinitionRulesServicePort {
 
     /// The definition of the node `at`, when it defines a name.
     #[must_use = "returns a value that should be used by the caller"]
-    fn definition_of<'a>(
-        &self,
-        model: &'a DefinitionModel,
-        at: Position,
-    ) -> Option<&'a NameDefinition>;
+    fn definition_of<'a>(&self, model: &'a DefinitionModel, at: Position) -> FoundDefinition<'a>;
 
     /// Routes each `nonlocal` name to the function that binds it, once the definitions are known, and re-routes the deletions
     /// of the names it moves. Answers whether any name moved off the nearest function around its scope: the definitions are then
@@ -78,7 +75,7 @@ pub(crate) trait DefinitionRulesServicePort {
         lexical: &LexicalModel,
         tree: TypedTree<'_, '_>,
         at: Position,
-    ) -> Option<PlacedParameter>;
+    ) -> ParameterPlacement;
     /// The definition a type parameter makes: its owner is the definition the parameters belong to.
     fn type_parameter(
         &self,
@@ -96,7 +93,7 @@ pub(crate) trait DefinitionRulesServicePort {
         tree: TypedTree<'_, '_>,
         at: Position,
         alias: &Alias,
-    ) -> Option<NameDefinition>;
+    ) -> BuiltDefinition;
     /// The definition made by a pattern capture or PEP 695 type parameter node, when `node` is one.
     fn pattern_or_type_param_definition(
         &self,
@@ -104,7 +101,7 @@ pub(crate) trait DefinitionRulesServicePort {
         tree: TypedTree<'_, '_>,
         at: Position,
         node: AnyNodeRef<'_>,
-    ) -> Option<NameDefinition>;
+    ) -> BuiltDefinition;
     /// The definition the node `at` makes, when it makes one.
     fn definition(
         &self,
@@ -112,5 +109,5 @@ pub(crate) trait DefinitionRulesServicePort {
         names: &NameTable,
         tree: TypedTree<'_, '_>,
         at: Position,
-    ) -> Option<NameDefinition>;
+    ) -> BuiltDefinition;
 }

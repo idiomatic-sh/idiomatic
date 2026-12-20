@@ -16,7 +16,8 @@ use crate::cross_file::types::{CrossFileRequest, CrossFileRun};
 use crate::scan::types::BindingPlace;
 
 use crate::scan::types::{FileBytes, RequestPlace, ScanBinding};
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
+use rustc_hash::FxHashSet;
 use ryo_language::author::types::FilePath;
 use ryo_language::author::types::SourcePath;
 use ryo_operators::prepare::types::{HostedNumber, InputNumber, PreparedProgram, RuleOrdinal};
@@ -226,6 +227,61 @@ pub struct BoundRequestFacts<T> {
     pub(crate) project_for_memo: Vec<ProjectMemoTable<T>>,
 }
 
+/// Project-scope catalog relations read by a single rule.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RuleRelations(pub Vec<Relation>);
+
+impl AsRef<[Relation]> for RuleRelations {
+    fn as_ref(&self) -> &[Relation] {
+        &self.0
+    }
+}
+
+impl From<Vec<Relation>> for RuleRelations {
+    fn from(value: Vec<Relation>) -> Self {
+        Self(value)
+    }
+}
+
+/// Bound host tables keyed by [`HostedNumber`] for a single cross-file request.
+#[repr(transparent)]
+#[derive(Debug)]
+pub struct BoundHostTables<T>(pub FxHashMap<HostedNumber, T>);
+
+/// Carried crossing plan node identifiers protected during cross-file execution.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CarriedNodeSet(pub FxHashSet<PlanNodeId>);
+
+impl From<FxHashSet<PlanNodeId>> for CarriedNodeSet {
+    fn from(value: FxHashSet<PlanNodeId>) -> Self {
+        Self(value)
+    }
+}
+
+/// Resident bytes or deferred disk paths keyed by joined [`FileId`].
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FileSourceMap<'a>(pub FxHashMap<FileId, FileSource<'a>>);
+
+impl<'a> From<FxHashMap<FileId, FileSource<'a>>> for FileSourceMap<'a> {
+    fn from(value: FxHashMap<FileId, FileSource<'a>>) -> Self {
+        Self(value)
+    }
+}
+
+/// Admitted file identifiers absent on disk during inventory synthesis.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MissingFiles(pub BTreeSet<FileId>);
+
+impl From<BTreeSet<FileId>> for MissingFiles {
+    fn from(value: BTreeSet<FileId>) -> Self {
+        Self(value)
+    }
+}
+
 /// Pure request inputs for pre-binding `filesystem.file` and project relations in a shard.
 #[derive(Debug)]
 pub struct FactBindInput<'a, S>
@@ -239,7 +295,7 @@ where
     /// Joined admitted file ordinals.
     pub(crate) admitted_files: &'a [FileId],
     /// Admitted file ordinals absent on disk.
-    pub(crate) missing_ids: &'a BTreeSet<FileId>,
+    pub(crate) missing_ids: &'a MissingFiles,
     /// Whether the declared project inventory is empty or non-empty.
     pub(crate) inventory_state: InventoryPresence,
     /// Active closed population slot when `population` is `Some`.
@@ -292,7 +348,7 @@ where
     /// Bound emit descriptor.
     pub(crate) emit: BoundEmit,
     /// Carried crossing node IDs protected during execution.
-    pub(crate) carried_nodes: FxHashSet<PlanNodeId>,
+    pub(crate) carried_nodes: CarriedNodeSet,
     /// Joined admitted file ordinals.
     pub(crate) admitted_files: Vec<FileId>,
     /// Bound host tables keyed by `HostedNumber`.
@@ -308,7 +364,7 @@ where
     /// Bound host tables in `HostedNumber` order for repeat and node-reuse memo comparison.
     pub(crate) hosted_for_memo: Vec<HostedMemoTable<S::Table>>,
     /// Resident bytes or deferred disk paths keyed by joined `FileId`.
-    pub(crate) file_sources: FxHashMap<FileId, FileSource<'a>>,
+    pub(crate) file_sources: FileSourceMap<'a>,
 }
 
 /// Carried frontier input ordinal paired with its plan node identifier.
@@ -326,16 +382,16 @@ pub(crate) struct SplitCarried {
     /// Ordered crossing input-to-node pairs.
     pub(crate) pairs: Vec<CarriedInputNode>,
     /// Set of carried plan node identifiers.
-    pub(crate) nodes: FxHashSet<PlanNodeId>,
+    pub(crate) nodes: CarriedNodeSet,
 }
 
 /// Absent file IDs and source descriptors extracted from accepted request files.
 #[derive(Debug)]
 pub(crate) struct AcceptedFileSlices<'a> {
     /// Joined file IDs that are absent on disk.
-    pub(crate) missing_ids: BTreeSet<FileId>,
+    pub(crate) missing_ids: MissingFiles,
     /// Joined file IDs mapped to resident bytes or deferred disk paths.
-    pub(crate) file_sources: FxHashMap<FileId, FileSource<'a>>,
+    pub(crate) file_sources: FileSourceMap<'a>,
 }
 
 /// Intermediate framed inputs assembled before constructing [`FramedEval`].
@@ -348,7 +404,7 @@ where
     /// Bound emit node and key columns.
     pub(crate) emit: BoundEmit,
     /// Crossing plan nodes whose tables were seeded into buffers.
-    pub(crate) carried_nodes: FxHashSet<PlanNodeId>,
+    pub(crate) carried_nodes: CarriedNodeSet,
     /// Admitted file identifiers in canonical order.
     pub(crate) admitted_files: Vec<FileId>,
     /// Bound hosted supplier tables by slot.
@@ -358,5 +414,5 @@ where
     /// Bound facts and memo-ordered project tables.
     pub(crate) bound_facts: BoundRequestFacts<S::Table>,
     /// Partitioned resident and on-disk file byte sources.
-    pub(crate) file_sources: FxHashMap<FileId, FileSource<'r>>,
+    pub(crate) file_sources: FileSourceMap<'r>,
 }

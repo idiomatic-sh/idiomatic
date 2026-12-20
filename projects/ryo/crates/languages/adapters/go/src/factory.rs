@@ -222,6 +222,8 @@ where
 /// Returns `FixedNamesError` if Go's fixed vocabulary contains an empty or duplicate entry.
 pub fn new<
     I,
+    ProjectSelection,
+    WorkerPolicy,
     F,
     C,
     R,
@@ -249,6 +251,8 @@ pub fn new<
         + 'static
         + use<
             I,
+            ProjectSelection,
+            WorkerPolicy,
             F,
             C,
             R,
@@ -268,6 +272,8 @@ pub fn new<
         + 'static
         + use<
             I,
+            ProjectSelection,
+            WorkerPolicy,
             F,
             C,
             R,
@@ -294,7 +300,13 @@ where
     I: Instruments,
     F: FilesServicePort + Send + Sync + 'static,
     C: ProjectContextServicePort + Send + Sync + 'static,
-    D: ProjectServicePort<I>,
+    D: ProjectServicePort<
+            I,
+            ProjectSelection,
+            WorkerPolicy,
+            Project = ProjectSelection,
+            Worker = WorkerPolicy,
+        >,
     D::Project: Fn() -> ProjectDependencies<F, C>,
     D::Worker:
         Fn(I) -> TextRoles<Words, Lookup, Cells, Text, Diagnostics, Terms> + Send + Sync + 'static,

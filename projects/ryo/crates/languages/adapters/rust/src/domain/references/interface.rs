@@ -1,5 +1,7 @@
 //! Contract for the `references` domain concept.
-use super::types::Called;
+use super::types::AttributeTarget;
+use super::types::CallTarget;
+use super::types::PathName;
 use super::types::Usage;
 use crate::domain::file_view::types::FileParts;
 use ryo_language::CallArgumentRow;
@@ -18,14 +20,14 @@ pub(crate) trait ReferencesServicePort {
     fn segments(&self, tree: &Tree<'_>, path: Position) -> impl Iterator<Item = Symbol>;
 
     /// The name of the path at `path`, its segments joined with `::`; nothing for a path that writes none.
-    fn name(&self, tree: &Tree<'_>, symbols: &mut Symbols, path: Position) -> Option<Symbol>;
+    fn name(&self, tree: &Tree<'_>, symbols: &mut Symbols, path: Position) -> PathName;
 
     /// Whether the path at `at` is a use of a name: `a::b::c` parses as nested qualifier paths, and only the outermost is a reference, and
     /// the paths of a `use` are imports.
     fn is_written_use(&self, tree: &Tree<'_>, at: Position) -> Usage;
 
     /// What the call at `at` calls: the path written out as its callee, or the name a method is called by.
-    fn called(&self, tree: &Tree<'_>, symbols: &mut Symbols, at: Position) -> Option<Called>;
+    fn called(&self, tree: &Tree<'_>, symbols: &mut Symbols, at: Position) -> CallTarget;
 
     /// The name an attribute is written with: the path it names, or `cfg` and `cfg_attr` for the two the parser reads apart.
     fn attribute_target(
@@ -33,7 +35,7 @@ pub(crate) trait ReferencesServicePort {
         tree: &Tree<'_>,
         symbols: &mut Symbols,
         attribute: Position,
-    ) -> Option<Symbol>;
+    ) -> AttributeTarget;
 
     /// The arguments the attribute at `attribute` passes, as written: what its delimiters hold (`Clone, Debug` of `#[derive(Clone, Debug)]`,
     /// `test` of `#[cfg(test)]`), the value of `#[name = value]`, or nothing for an attribute that is only a path.

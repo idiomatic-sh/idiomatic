@@ -2,6 +2,7 @@
 //! caching, and named relation read types.
 use crate::answers::types::AbsentWord;
 use crate::scan::errors::FileRefusal;
+use crate::scan::types::HostSource;
 use crate::scan::types::PartialRead;
 use crate::scan::types::{ExecutablePermission, FileRead, InputReadFailure};
 
@@ -17,6 +18,7 @@ use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::CellWord;
 use ryo_table::table::types::{CellKind, Count, Half, ReservedWords};
+use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 /// Classification of the five built-in engine filesystem relations without naming enum variants.
@@ -206,6 +208,17 @@ pub struct PackedHostTable<P> {
     /// Sendable packed host table block read in place across workers.
     pub packed: P,
 }
+
+/// Packed shared host tables (or per-source refusals) keyed by [`HostSource`].
+#[repr(transparent)]
+#[derive(Debug)]
+pub struct SharedHostTableMap<P>(pub BTreeMap<HostSource, Result<PackedHostTable<P>, FileRefusal>>);
+
+/// Per-job materialized host tables (or per-source refusals) keyed by [`HostSource`].
+#[cfg(test)]
+#[repr(transparent)]
+#[derive(Debug)]
+pub struct JobHostTableMap<T>(pub BTreeMap<HostSource, Result<T, FileRefusal>>);
 
 /// Mutable dictionaries and translation cache borrowed during fill validation.
 #[derive(Debug)]

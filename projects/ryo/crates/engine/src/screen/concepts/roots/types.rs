@@ -1,4 +1,5 @@
 //! Inputs of the root compiler.
+use rustc_hash::FxHashSet;
 use ryo_operators::prepare::types::RuleOrdinal;
 use ryo_plan::lower::types::BindingNumber;
 
@@ -10,3 +11,8 @@ pub struct AdmittedBinding {
     /// Actual binding number.
     pub binding: BindingNumber,
 }
+
+/// Bindings whose compiled witness roots require interned per-file position words.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WordInternBindings(pub FxHashSet<BindingNumber>);

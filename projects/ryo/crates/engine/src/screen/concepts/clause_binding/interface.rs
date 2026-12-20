@@ -2,11 +2,10 @@
 use crate::screen::concepts::compile::types::WitnessProgram;
 
 use crate::screen::concepts::clauses::types::{
-    BoundShapeClause, BoundWordClause, ClauseId, DerivedRequirements, PreparedClauses, RawClause,
-    WordClauseKey, WordClauseOrigin,
+    BoundShapeClauses, BoundWordClauses, ClauseId, DerivedRequirements, PreparedClauses, RawClause,
+    ShapeClauseDedup, WordClauseDedup, WordClauseOrigin,
 };
 use crate::screen::types::ScreenTarget;
-use rustc_hash::FxHashMap;
 use ryo_programs::bind::types::BoundPrograms;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::{TextBytes, TextId};
@@ -22,8 +21,8 @@ pub trait ClauseBindingServicePort: Send + Sync {
         raw: &RawClause,
         kinds_vocab: &[NameText<'static>],
         fields_vocab: &[NameText<'static>],
-        out: &mut Vec<BoundShapeClause>,
-        dedup: &mut FxHashMap<RawClause, ClauseId>,
+        out: &mut BoundShapeClauses,
+        dedup: &mut ShapeClauseDedup,
     ) -> ClauseId;
     /// Intern word clause.
     fn intern_word_clause(
@@ -31,8 +30,8 @@ pub trait ClauseBindingServicePort: Send + Sync {
         raw: &RawClause,
         origin: WordClauseOrigin,
         words: &mut Dictionary,
-        out: &mut Vec<BoundWordClause>,
-        dedup: &mut FxHashMap<WordClauseKey, ClauseId>,
+        out: &mut BoundWordClauses,
+        dedup: &mut WordClauseDedup,
     ) -> ClauseId;
     /// Bind clause atoms.
     fn bind_clause_atoms(

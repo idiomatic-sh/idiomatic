@@ -4,8 +4,10 @@ use super::interface::{
     CombineDeclarationsServicePort, ManifestPathsServicePort, PackageLocationsServicePort,
     PackagesServicePort, RelativePathsServicePort,
 };
+use super::types::AssembledPackages;
+use super::types::PackageFacts;
 use super::types::{
-    Containment, Dependency, Diagnosed, Directory, Fact, ManifestKind, ManifestPath, Package,
+    Containment, Dependency, Diagnosed, Directory, ManifestKind, ManifestPath, Package,
     PackageName, PackageProjection, PackageSet, PackageView, ReadAs, RepositoryPath, Requirement,
     Stage, Version,
 };
@@ -320,7 +322,7 @@ impl<I: Instruments, D: CombineDeclarationsServicePort> PackagesServicePort
     type Instruments = I;
     type Declarations = D;
 
-    fn assembled(&self, facts: Vec<Fact>) -> Vec<Package> {
+    fn assembled(&self, facts: PackageFacts) -> AssembledPackages {
         let start = self.instruments.enter(PointName::from(concat!(
             module_path!(),
             stringify!(::),
@@ -349,6 +351,6 @@ impl<I: Instruments, D: CombineDeclarationsServicePort> PackagesServicePort
             }
         }
         self.instruments.leave(start, &[]);
-        packages
+        AssembledPackages(packages)
     }
 }

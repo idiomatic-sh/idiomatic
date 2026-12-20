@@ -1,5 +1,5 @@
 //! Unit tests for the `file_view` domain service.
-use super::interface::FileViewServicePort;
+use super::interface::{FileViewServicePort, RelationScopeServicePort as _};
 use super::types::{FileParts, RustFile, VisitScope};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
@@ -108,7 +108,7 @@ fn check(service: &impl FileViewServicePort) {
     };
     assert_eq!(service.split(&mut file).tree.file, FileId::from(9_u32));
     let mut scope = service.fill_relation(&mut file);
-    let parts = scope.as_mut();
+    let parts = scope.parts_mut();
     assert_eq!(parts.tree.file, FileId::from(9_u32));
     assert_eq!(
         service

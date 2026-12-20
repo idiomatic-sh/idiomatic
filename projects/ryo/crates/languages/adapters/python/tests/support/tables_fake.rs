@@ -1,5 +1,6 @@
 //! Test `TableFill` double capturing written column vectors with optional spare-buffer recycling.
 
+use ryo_language::CellColumn;
 use ryo_language::Demand;
 use ryo_language::TableFillServicePort as TableFill;
 use ryo_language::author::concepts::symbol_table::types::Symbols;
@@ -42,12 +43,15 @@ impl ColumnSink {
 }
 
 impl TableFill for ColumnSink {
-    fn take(&mut self) -> Vec<CellWord> {
-        self.takes = self.takes.saturating_add(1_usize);
-        self.spare.pop().unwrap_or_default()
+    fn take(&mut self) -> CellColumn {
+        CellColumn({
+            self.takes = self.takes.saturating_add(1_usize);
+            self.spare.pop().unwrap_or_default()
+        })
     }
 
-    fn column(&mut self, cells: Vec<CellWord>) {
+    fn column(&mut self, cells: CellColumn) {
+        let cells = cells.0;
         self.puts = self.puts.saturating_add(1_usize);
         self.columns.push(cells);
     }
@@ -127,7 +131,7 @@ pub(super) fn named<F>(
 where
     F: FileFactsServicePort,
 {
-    F::Named::from((facts, sinks)).named(request)
+    F::Named::from((facts, sinks)).named(request).0
 }
 
 include!("../../src/fixtures/reading.rs");

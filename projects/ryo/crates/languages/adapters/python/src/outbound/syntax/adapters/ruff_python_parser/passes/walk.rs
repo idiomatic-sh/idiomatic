@@ -26,7 +26,10 @@ use crate::domain::model_lexical::types::EmbeddedSite;
 use crate::domain::model_lexical::types::TypedTree;
 use crate::domain::model_view::types::Built;
 use crate::domain::node::interface::NodeServicePort;
-use crate::domain::node::types::{StringSite, WalkBuffers, WalkedAst, WalkedTree, Wholeness};
+use crate::domain::node::types::HostPositions;
+use crate::domain::node::types::{
+    StringSite, TypedNodes, WalkBuffers, WalkedAst, WalkedTree, Wholeness,
+};
 use crate::domain::node_fields::interface::NodeFieldsServicePort;
 use crate::domain::string_annotations::interface::StringAnnotationsServicePort;
 use crate::domain::string_annotations::types::FormSource;
@@ -89,7 +92,7 @@ struct ModuleWalkDone {
     /// Open node end offsets carried through from `WalkBuffers`.
     open_ends: Vec<Offset>,
     /// Host position scratch buffer carried through from `WalkBuffers`.
-    hosts: Vec<Position>,
+    hosts: HostPositions,
     /// Whether the module postpones annotation evaluation.
     annotations: BindingAnnotationTiming,
     /// Whether declarations without values bind names.
@@ -113,7 +116,7 @@ struct StringBuffers<'p> {
     /// Unclosed nodes while the segment is written.
     open_ends: Vec<Offset>,
     /// Positions selected by the language for this round.
-    hosts: Vec<Position>,
+    hosts: HostPositions,
     /// Borrowed source texts used by nested segments.
     texts: Vec<NameText<'p>>,
 }
@@ -167,11 +170,11 @@ impl<
                     imports: return_bounded(module_done.imports),
                     segments: Vec::new(),
                     open_ends: return_bounded(module_done.open_ends),
-                    hosts: return_bounded(module_done.hosts),
+                    hosts: HostPositions(return_bounded(module_done.hosts.0)),
                 },
             }
         } else {
-            let mut nodes = Vec::with_capacity(module_done.parents.len());
+            let mut nodes = TypedNodes(Vec::with_capacity(module_done.parents.len()));
             self.config.nodes.collect_mod_nodes(&module, &mut nodes);
             let tree = WalkedTree {
                 nodes,
@@ -216,11 +219,11 @@ impl<
     }
 
     /// The places of the strings the walk met since it last asked that the language reads as type expressions.
-    fn type_hosts(&mut self, tree: &WalkedTree<'_>, hosts: &mut Vec<Position>) {
+    fn type_hosts(&mut self, tree: &WalkedTree<'_>, hosts: &mut HostPositions) {
         let scratch = &mut *self.state.scratch;
         let built = &mut *self.state.built;
         *built = Built::default();
-        hosts.clear();
+        hosts.0.clear();
         if tree.strings.is_empty() {
             return;
         }
@@ -385,14 +388,14 @@ impl<
             mut hosts,
             mut texts,
         } = buffers;
-        hosts.clear();
+        hosts.0.clear();
         self.type_hosts(&tree, &mut hosts);
         tree.strings.clear();
-        if hosts.is_empty() {
+        if hosts.0.is_empty() {
             return embedded::finish_embedded(tree, open_ends, hosts, Vec::new());
         }
         let round_exprs =
-            self.write_round(&mut tree, &mut open_ends, &hosts, &mut texts, emit_fields);
+            self.write_round(&mut tree, &mut open_ends, &hosts.0, &mut texts, emit_fields);
         if round_exprs.is_empty() || tree.strings.is_empty() {
             let embedded_rounds = if round_exprs.is_empty() {
                 Vec::new()
@@ -402,8 +405,8 @@ impl<
             return embedded::finish_embedded(tree, open_ends, hosts, embedded_rounds);
         }
         let mut tree: WalkedTree<'_> = tree;
-        tree.nodes
-            .reserve_exact(tree.parents.len().saturating_sub(tree.nodes.len()));
+        let needed = tree.parents.len().saturating_sub(tree.nodes.len());
+        tree.nodes.reserve_exact(needed);
         self.config
             .nodes
             .collect_expr_nodes(&round_exprs, &mut tree.nodes);

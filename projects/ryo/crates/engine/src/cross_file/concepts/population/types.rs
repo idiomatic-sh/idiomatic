@@ -120,6 +120,33 @@ pub struct RuleProjectRelations {
     pub relations: Vec<Relation>,
 }
 
+/// Ordered per-rule project-scope relation lists for the selected rules.
+#[repr(transparent)]
+#[derive(Debug, Default)]
+pub struct SelectedProjectRelations(pub Vec<RuleProjectRelations>);
+
+impl AsRef<[RuleProjectRelations]> for SelectedProjectRelations {
+    fn as_ref(&self) -> &[RuleProjectRelations] {
+        &self.0
+    }
+}
+
+/// Per-rule project reach verdicts keyed by [`RuleOrdinal`].
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RuleReachMap(pub FxHashMap<RuleOrdinal, ProjectReach>);
+
+impl From<FxHashMap<RuleOrdinal, ProjectReach>> for RuleReachMap {
+    fn from(value: FxHashMap<RuleOrdinal, ProjectReach>) -> Self {
+        Self(value)
+    }
+}
+
+/// Ordered per-file relation slices produced by `ProjectTablesWriterServicePort::slice`.
+#[repr(transparent)]
+#[derive(Debug)]
+pub struct RelationFileSlices<K>(pub Vec<RelationFileSlice<K>>);
+
 /// Cached reach decision for one ordered project-relation set during population building.
 #[derive(Debug)]
 pub(crate) struct CachedSetReach {

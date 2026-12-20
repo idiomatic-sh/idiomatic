@@ -37,11 +37,11 @@ use ryo_language::author::types::SyntaxCompleteness;
 use ryo_language::connection::concepts::facts::interface::{
     CatalogFillServicePort, FileFactsServicePort as FactSource, NamedFillServicePort,
 };
+use ryo_language::connection::concepts::facts::types::NamedFillOutcomes;
 use ryo_language::connection::concepts::language_port::types::LanguageNumber;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::connection::types::FactAnswer;
 use ryo_language::connection::types::FileCompleteness;
-use ryo_language::connection::types::FileRows;
 use ryo_language::connection::types::FillCompleteness;
 use ryo_language::connection::types::FillExtent;
 use ryo_language::connection::types::FillerSentence;
@@ -163,7 +163,7 @@ impl<D: InternServicePort<Instruments = Off>, T: TableFill> CatalogFillServicePo
                 | CellKind::Number
                 | CellKind::Flag => CellWord::from(0_u64),
             };
-            col.resize(count, val);
+            col.0.resize(count, val);
             out.column(col);
         }
         FactAnswer::Answered(FillExtent::Whole)
@@ -172,9 +172,9 @@ impl<D: InternServicePort<Instruments = Off>, T: TableFill> CatalogFillServicePo
 impl<D: InternServicePort<Instruments = Off>, T: TableFill> NamedFillServicePort
     for TestOutput<'_, CountingFacts<D>, &mut [&mut T]>
 {
-    fn named(self, _request: NamedRequest<'_, '_>) -> Vec<Result<FileRows, WalkError>> {
+    fn named(self, _request: NamedRequest<'_, '_>) -> NamedFillOutcomes {
         let Self(_source, _out) = self;
-        Vec::new()
+        NamedFillOutcomes::default()
     }
 }
 impl<D: InternServicePort<Instruments = Off>> FactSource for CountingFacts<D> {
@@ -234,7 +234,7 @@ impl<T: TableFill> CatalogFillServicePort for TestOutput<'_, ModeFacts, &mut T> 
             }
             _ => {
                 let mut col = out.take();
-                col.push(CellWord::from(1_u64));
+                col.0.push(CellWord::from(1_u64));
                 out.column(col);
                 let extra = out.take();
                 out.column(extra);
@@ -244,9 +244,9 @@ impl<T: TableFill> CatalogFillServicePort for TestOutput<'_, ModeFacts, &mut T> 
     }
 }
 impl<T: TableFill> NamedFillServicePort for TestOutput<'_, ModeFacts, &mut [&mut T]> {
-    fn named(self, _request: NamedRequest<'_, '_>) -> Vec<Result<FileRows, WalkError>> {
+    fn named(self, _request: NamedRequest<'_, '_>) -> NamedFillOutcomes {
         let Self(_source, _out) = self;
-        Vec::new()
+        NamedFillOutcomes::default()
     }
 }
 impl FactSource for ModeFacts {
@@ -1157,7 +1157,7 @@ impl<D: InternServicePort<Instruments = Off>, T: TableFill> CatalogFillServicePo
             } else {
                 CellWord::from(0_u64)
             };
-            col.push(val);
+            col.0.push(val);
             out.column(col);
         }
         FactAnswer::Answered(FillExtent::Asked)
@@ -1166,9 +1166,9 @@ impl<D: InternServicePort<Instruments = Off>, T: TableFill> CatalogFillServicePo
 impl<D: InternServicePort<Instruments = Off>, T: TableFill> NamedFillServicePort
     for TestOutput<'_, ColumnAwareFacts<D>, &mut [&mut T]>
 {
-    fn named(self, _request: NamedRequest<'_, '_>) -> Vec<Result<FileRows, WalkError>> {
+    fn named(self, _request: NamedRequest<'_, '_>) -> NamedFillOutcomes {
         let Self(_source, _out) = self;
-        Vec::new()
+        NamedFillOutcomes::default()
     }
 }
 impl<D: InternServicePort<Instruments = Off>> FactSource for ColumnAwareFacts<D> {
@@ -1556,7 +1556,7 @@ fn take_demanded_catalog_drains_distinct_demands_without_replaying_history() {
     let session = evaluating(&policy, ProviderLoan::<RefusingFile>::Absent);
     let mut inputs = session.plan(&file_inputs, &mut cache);
 
-    assert_eq!(inputs.take_demanded_catalog(), []);
+    assert_eq!(inputs.take_demanded_catalog().0, []);
 
     // Record relation A via fill and repeat via facts -> deduplicates to [A].
     writing(&mut inputs, buffers.writes(), &mut run_words)
@@ -1566,17 +1566,17 @@ fn take_demanded_catalog_drains_distinct_demands_without_replaying_history() {
         PlanInputs::facts(&inputs, 0_u32.into()),
         FactRows::Lent(_)
     ));
-    assert_eq!(inputs.take_demanded_catalog(), vec![rel_a]);
+    assert_eq!(inputs.take_demanded_catalog().0, vec![rel_a]);
     // Second drain must be empty (proving genuine consumption, not copying).
-    assert_eq!(inputs.take_demanded_catalog(), []);
+    assert_eq!(inputs.take_demanded_catalog().0, []);
 
     // Record relation B -> returns only [B], never replaying A.
     assert!(matches!(
         PlanInputs::facts(&inputs, 1_u32.into()),
         FactRows::Refused(_)
     ));
-    assert_eq!(inputs.take_demanded_catalog(), vec![rel_b]);
-    assert_eq!(inputs.take_demanded_catalog(), []);
+    assert_eq!(inputs.take_demanded_catalog().0, vec![rel_b]);
+    assert_eq!(inputs.take_demanded_catalog().0, []);
 }
 
 fn evaluating<'a, F, P>(policy: &'a P, provider: ProviderLoan<'a, F>) -> P::Eval<'a, F>

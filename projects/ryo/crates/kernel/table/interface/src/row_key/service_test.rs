@@ -1,6 +1,7 @@
 use super::interface::RowKeyServicePort;
 use super::types::InlineKey;
 use crate::table::schema::ColumnNumber;
+use crate::table::types::RowBuffer;
 use crate::table::types::{CellWord, RowNumber};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
@@ -83,7 +84,7 @@ fn owned_and_borrowed_keys_match_the_raw_fx_hash() {
 fn grouping_keeps_the_first_equal_key_and_resets_both_buffers() {
     let recorder = Recorder::default();
     let grouping = super::factory::new(recorder.clone());
-    let mut order = vec![RowNumber::from(99)];
+    let mut order = RowBuffer(vec![RowNumber::from(99)]);
     let mut kept = order.clone();
     let cell = |column: ColumnNumber, row: RowNumber| {
         let value = match (u32::from(column), u32::from(row)) {
@@ -100,13 +101,13 @@ fn grouping_keeps_the_first_equal_key_and_resets_both_buffers() {
         grouping.first_rows(columns.clone(), 5.into(), &mut order, &mut kept),
         3.into()
     );
-    assert_eq!(kept, [0_u32, 1, 3].map(RowNumber::from));
+    assert_eq!(kept.0, [0_u32, 1, 3].map(RowNumber::from));
     assert_eq!(
         grouping.first_rows(columns, 0.into(), &mut order, &mut kept),
         0.into()
     );
-    assert_eq!(kept, Vec::<RowNumber>::new());
-    assert_eq!(order, Vec::<RowNumber>::new());
+    assert_eq!(kept.0, Vec::<RowNumber>::new());
+    assert_eq!(order.0, Vec::<RowNumber>::new());
     let snapshot = recorder.snapshot().expect("closed spans");
     assert_eq!(
         snapshot.threads[&std::thread::current().id()].points["table.row_key.first_rows"].calls,
@@ -124,8 +125,8 @@ fn keys_beyond_the_inline_length_range_retain_the_entire_tail() {
 }
 
 fn check(service: &impl RowKeyServicePort) {
-    let mut order = Vec::new();
-    let mut kept = Vec::new();
+    let mut order = RowBuffer::default();
+    let mut kept = RowBuffer::default();
     let columns = [[5, 2, 5], [1, 1, 1]]
         .into_iter()
         .map(|values| values.into_iter().map(CellWord::from));
@@ -133,8 +134,8 @@ fn check(service: &impl RowKeyServicePort) {
         service.first_rows(columns, 3.into(), &mut order, &mut kept),
         2.into()
     );
-    assert_eq!(kept, [0, 1].map(RowNumber::from));
-    assert_eq!(order, [1, 0, 2].map(RowNumber::from));
+    assert_eq!(kept.0, [0, 1].map(RowNumber::from));
+    assert_eq!(order.0, [1, 0, 2].map(RowNumber::from));
 }
 
 #[test]

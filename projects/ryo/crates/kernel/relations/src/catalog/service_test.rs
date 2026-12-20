@@ -616,11 +616,11 @@ fn each_bound_reader_uses_the_selected_query_recorder() {
     let columns = readers
         .description()
         .describe(fields.iter().map(|&column| catalog.field(column)));
-    assert_eq!(columns[4].name.as_ref(), "kind");
+    assert_eq!(columns.0[4].name.as_ref(), "kind");
     let words = readers.terms().words_of(WordBlock::Dependency);
     let reference = include_str!("../../tests/fixtures/terms/closed-vocabularies/expected.capture");
     assert!(
-        words.into_iter().map(<&str>::from).eq(reference
+        words.0.into_iter().map(<&str>::from).eq(reference
             .lines()
             .nth(4)
             .expect("dependency vocabulary")
@@ -752,8 +752,11 @@ fn check(service: &impl CatalogServicePort) {
             .split_ascii_whitespace()
             .map(NameText::from)
             .collect::<Vec<_>>();
-    assert_eq!(service.terms().words_of(block), declarations);
-    assert_eq!(service.description().describe([kind].into_iter()), expected);
+    assert_eq!(service.terms().words_of(block).0, declarations);
+    assert_eq!(
+        service.description().describe([kind].into_iter()).0,
+        expected
+    );
     assert_eq!(service.terms().owner_of(block), owner);
 }
 

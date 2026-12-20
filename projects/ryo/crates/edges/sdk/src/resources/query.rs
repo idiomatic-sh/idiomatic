@@ -11,11 +11,11 @@ pub use lint::interface::LintEntryServicePort;
 pub use lint::types::{
     CaseSource, ClosedInventory, Corpus, CorpusListing, EmittedColumn, EmittedRow,
     ExecutablePermission, Glob, GlobSchema, HostCell, HostNumber, HostRelation, HostRow, HostText,
-    Linter, Message, NamedQuery, ObservationBinding, ParameterCell, ParameterNumber,
+    LintOutcomes, Linter, Message, NamedQuery, ObservationBinding, ParameterCell, ParameterNumber,
     ParameterNumbers, ParameterTable, ParameterText, ParameterValue, PathList, Port,
     ProducerSelection, ProjectAuthorityInputs, QueryApplicability, QueryReport, QueryRequest,
-    ReadFailure, RepositorySource, RowKey, RuleId, RuleIdSchema, SkipReason, Skipped,
-    SourceLanguage, SourceText, Unknown, Unread,
+    QueryRequests, ReadFailure, RepositorySource, RowKey, RuleId, RuleIdSchema, SkipReason,
+    Skipped, SourceLanguage, SourceText, Unknown, Unread,
 };
 pub use report::interface::ReportEntryServicePort;
 pub use report::types::ReportAdapter;

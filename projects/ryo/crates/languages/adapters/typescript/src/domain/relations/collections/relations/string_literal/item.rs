@@ -53,7 +53,9 @@ ryo_language::fills! {
                 Kind::Node(Node::TemplateLiteral),
             ],
         ) {
-            let Some(value) = owner.names.string(file, &mut words, at) else {
+            let crate::domain::name_facts::types::FoundString::Present(value) =
+                owner.names.string(file, &mut words, at)
+            else {
                 continue;
             };
             rows.write(Row {

@@ -1,5 +1,6 @@
 //! The `resolution` service's cases: the one definition the static rule gives the last name a parsed source reads.
 use super::interface::ModelResolutionServicePort;
+use super::types::ResolvedBinding;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::model_definitions::interface::ModelDefinitionsServicePort as _;
@@ -65,12 +66,14 @@ fn subject(source: Input) -> Value {
             });
             answer = last
                 .and_then(|number| {
-                    lookups.resolution.resolved_at(
+                    Option::from(lookups.resolution.resolved_at(
                         &model.resolution,
                         Position::from(u32::try_from(number).unwrap_or(u32::MAX)),
-                    )
+                    ))
                 })
-                .and_then(|found| lookups.definitions.definition_of(&model.definitions, found))
+                .and_then(|found| {
+                    Option::<&_>::from(lookups.definitions.definition_of(&model.definitions, found))
+                })
                 .map(|definition| u32::from(definition.named.start));
         },
     );
@@ -87,7 +90,7 @@ fn check(service: &impl ModelResolutionServicePort) {
     let model = read.model;
     let at = Position::from(8);
     let name = crate::fixtures::contracts::scopes().name_of(&model.lexical, at);
-    let binding = Some(Position::from(5));
+    let binding = ResolvedBinding::Bound(Position::from(5));
     assert_eq!(service.resolved_at(&model.resolution, at), binding);
     assert_eq!(
         service.resolve(&model.definitions, &model.lexical, read.tree, at, name),

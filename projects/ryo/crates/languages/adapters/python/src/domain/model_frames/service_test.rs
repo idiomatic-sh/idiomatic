@@ -1,6 +1,7 @@
 //! The `frames` service's cases, on values alone: what a frame holds of a name after bindings, a deletion and a join.
 use super::interface::ModelFramesServicePort;
-use super::types::{FrameModel, NameAbsence};
+use super::types::Reaching;
+use super::types::{FrameModel, NameAbsence, ParentFrame};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::model_lexical::types::NamespaceKey;
@@ -62,7 +63,7 @@ fn subject(service: &impl ModelFramesServicePort, (first, second): Input) -> Val
         name: NameCode(0),
     };
     let mut model = FrameModel::default();
-    let root = frames.open(&mut model, None);
+    let root = frames.open(&mut model, ParentFrame::Root);
     frames.assign(
         &mut model,
         root,
@@ -72,7 +73,7 @@ fn subject(service: &impl ModelFramesServicePort, (first, second): Input) -> Val
     );
     let mut arms = Vec::new();
     for (arm, definition) in [(first, Position::from(2)), (second, Position::from(3))] {
-        let frame = frames.open(&mut model, Some(root));
+        let frame = frames.open(&mut model, ParentFrame::Within(root));
         match arm {
             Arm::Nothing => {}
             Arm::Binds => {
@@ -83,7 +84,7 @@ fn subject(service: &impl ModelFramesServicePort, (first, second): Input) -> Val
         arms.push(frame);
     }
     frames.join(&mut model, root, &arms);
-    frames.lookup(&model, root, key).map(|found| {
+    Option::<Reaching>::from(frames.lookup(&model, root, key)).map(|found| {
         (
             usize::from(found.end).saturating_sub(usize::from(found.start)),
             found.absence,
@@ -97,27 +98,21 @@ fn check(service: &impl ModelFramesServicePort) {
         scope: Position::from(0),
         name: NameCode(0),
     };
-    let parent = service.open(&mut model, None);
+    let parent = service.open(&mut model, ParentFrame::Root);
     let value = Position::from(8);
     service.assign(&mut model, parent, key, value, NameAbsence::Present);
-    let child = service.open(&mut model, Some(parent));
+    let child = service.open(&mut model, ParentFrame::Within(parent));
     assert_eq!(
-        service
-            .lookup(&model, child, key)
-            .map(|found| found.absence),
+        Option::<Reaching>::from(service.lookup(&model, child, key)).map(|found| found.absence),
         Some(NameAbsence::Present)
     );
     service.delete(&mut model, child, key);
     assert_eq!(
-        service
-            .lookup(&model, child, key)
-            .map(|found| found.absence),
+        Option::<Reaching>::from(service.lookup(&model, child, key)).map(|found| found.absence),
         Some(NameAbsence::Absent)
     );
     assert_eq!(
-        service
-            .lookup(&model, parent, key)
-            .map(|found| found.absence),
+        Option::<Reaching>::from(service.lookup(&model, parent, key)).map(|found| found.absence),
         Some(NameAbsence::Present)
     );
 }

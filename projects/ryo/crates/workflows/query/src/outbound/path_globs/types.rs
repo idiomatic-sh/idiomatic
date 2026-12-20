@@ -4,8 +4,11 @@ use super::constants::{
     POINT_PATH_GLOBS_COMPILE, POINT_PATH_GLOBS_PARSE, POINT_PATH_GLOBS_SELECT,
 };
 use core::fmt::{Display, Formatter, Result as FmtResult};
+use core::ops::{Deref, DerefMut};
+use core::slice::Iter as SliceIter;
 use instrumentation::{CountName, OutcomeName, PointName};
 use ryo_language::author::types::FilePath;
+use std::vec::IntoIter as VecIntoIter;
 
 /// Strictly sorted, deduplicated repository-relative paths required by
 /// [`super::interface::PathGlobsOutboundPort::select`].
@@ -63,6 +66,70 @@ impl From<GlobPathOrdinal> for usize {
     #[inline]
     fn from(value: GlobPathOrdinal) -> Self {
         usize::try_from(value.0).unwrap_or(usize::MAX)
+    }
+}
+
+/// Ascending [`GlobPathOrdinal`] buffer populated by [`super::interface::PathGlobsOutboundPort::select`].
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct SelectedGlobPaths(pub Vec<GlobPathOrdinal>);
+
+impl Deref for SelectedGlobPaths {
+    type Target = Vec<GlobPathOrdinal>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl DerefMut for SelectedGlobPaths {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl From<Vec<GlobPathOrdinal>> for SelectedGlobPaths {
+    fn from(value: Vec<GlobPathOrdinal>) -> Self {
+        Self(value)
+    }
+}
+
+impl From<SelectedGlobPaths> for Vec<GlobPathOrdinal> {
+    fn from(value: SelectedGlobPaths) -> Self {
+        value.0
+    }
+}
+
+impl FromIterator<GlobPathOrdinal> for SelectedGlobPaths {
+    fn from_iter<T>(iter: T) -> Self
+    where
+        T: IntoIterator<Item = GlobPathOrdinal>,
+    {
+        Self(iter.into_iter().collect())
+    }
+}
+
+impl IntoIterator for SelectedGlobPaths {
+    type Item = GlobPathOrdinal;
+    type IntoIter = VecIntoIter<GlobPathOrdinal>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a SelectedGlobPaths {
+    type Item = &'a GlobPathOrdinal;
+    type IntoIter = SliceIter<'a, GlobPathOrdinal>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
+impl PartialEq<Vec<GlobPathOrdinal>> for SelectedGlobPaths {
+    fn eq(&self, other: &Vec<GlobPathOrdinal>) -> bool {
+        self.0 == *other
     }
 }
 

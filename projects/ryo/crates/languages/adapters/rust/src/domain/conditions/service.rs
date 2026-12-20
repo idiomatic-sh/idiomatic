@@ -1,12 +1,11 @@
 //! Implementation of `Conditions`.
 use super::interface::ConditionsServicePort;
-use super::types::PlatformCondition;
+use super::types::{PendingPlatforms, PlatformCondition};
 use crate::domain::paths::interface::PathsServicePort as Paths;
 use crate::domain::paths::types::Asked;
 use crate::domain::rust_targets::types::Platform;
 use ryo_language::Instruments;
 use ryo_language::PointName;
-use std::collections::BTreeSet;
 
 /// Measured service implementing `Conditions`.
 #[derive(Clone, Debug)]
@@ -35,14 +34,14 @@ impl<Kit: Instruments, P: Paths> ConditionsServicePort for ConditionsService<Kit
             PlatformCondition::default,
         )
     }
-    fn pending(&self, asked: &mut Asked<Platform, PlatformCondition>) -> BTreeSet<Platform> {
+    fn pending(&self, asked: &mut Asked<Platform, PlatformCondition>) -> PendingPlatforms {
         self.instruments.measure(
             PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
                 stringify!(ConditionsService.pending)
             )),
-            || self.paths.pending(asked),
+            || PendingPlatforms(self.paths.pending(asked).0),
         )
     }
 }

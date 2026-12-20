@@ -5,6 +5,7 @@ use super::types::{
     AttributedOrigin, ValidateOutcome, ValidatePoint, ValidateReport, ValidateRequest,
 };
 use crate::domain::validation_languages::interface::ValidationLanguagesServicePort;
+use crate::domain::validation_languages::types::NamedDeclarations;
 use crate::outbound::check::interface::CheckOutboundPort;
 use crate::outbound::judge::interface::JudgeOutboundPort;
 use core::fmt::{Debug, Formatter, Result as FmtResult};
@@ -62,7 +63,10 @@ impl<
             end: ByteOffset::from(<&str>::from(QueryView::from(&request.text)).len()),
         };
 
-        let named = self.language.declarations(request.named);
+        let named = self
+            .language
+            .declarations(NamedDeclarations(request.named))
+            .0;
 
         let asked = QueryRequest {
             text: request.text,

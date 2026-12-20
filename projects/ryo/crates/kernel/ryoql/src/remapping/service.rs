@@ -1,5 +1,6 @@
 //! The `remapping` service: free functions named by verb over the rewriting of a fragment step's identities, inputs and parameters at a call site.
 use super::interface::RemappingServicePort;
+use crate::expanding::types::StepIdentityMap;
 use crate::fragment_binding::types::Bindings;
 use crate::fragment_binding::types::FragmentBindingKey;
 use crate::linking::errors::LinkFault;
@@ -17,12 +18,10 @@ use crate::query_tokens::types::QuerySourceId;
 use crate::query_tokens::types::QuerySpan;
 use crate::query_tokens::types::QueryTraceSite;
 use crate::query_tokens::types::StepIdentified;
-use crate::query_tokens::types::StepIdentity;
 use crate::query_tokens::types::StepName;
 use crate::query_tokens::types::StepSpelling;
 use crate::query_tokens::types::WrittenRelation;
 use instrumentation::Instruments;
-use std::collections::BTreeMap;
 
 /// Resolve relation and step inputs and substitute bound filter parameters.
 #[derive(Debug)]
@@ -41,7 +40,7 @@ impl<I: Instruments> RemappingServicePort for RemappingService<I> {
     fn remap_select(
         &self,
         select: &mut Select,
-        identities: &BTreeMap<StepIdentity, StepIdentity>,
+        identities: &StepIdentityMap,
         inputs: &Bindings,
         parameters: &Bindings,
         source: &QuerySourceId,
@@ -57,7 +56,7 @@ impl<I: Instruments> RemappingServicePort for RemappingService<I> {
                     continue;
                 };
                 let replacement = if let StepIdentified::Assigned(identity) = reference.1 {
-                    identities.get(&identity).copied().map(|identity| {
+                    identities.0.get(&identity).copied().map(|identity| {
                         SourceReference::Step(StepName(
                             reference.0.clone(),
                             StepIdentified::Assigned(identity),

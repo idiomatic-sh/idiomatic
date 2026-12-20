@@ -1,12 +1,12 @@
 //! JSON render adapter: one compact JSON document written only when the run ends well.
 use crate::output::progress::{ProgressMode, ProgressSlotServicePort};
 use crate::output::render::interface::RenderOutboundPort;
+use crate::output::render::types::ProgressGuard;
 use crate::output::render::types::{
     AnswerForm, DestinationServicePort, Document, EncodedAnswer, Opened, RenderPoint, RenderSession,
 };
 use instrumentation::Instruments;
 use std::io::{Error as IoError, ErrorKind, Result as IoResult};
-use tracing::subscriber::DefaultGuard;
 
 /// Renders answers as compact JSON documents, drawing progress into `slot`.
 #[derive(Clone, Debug)]
@@ -58,8 +58,8 @@ impl<I: Instruments, P: ProgressSlotServicePort, D: DestinationServicePort> Rend
         ProgressMode::Drawn
     }
 
-    fn install_progress(&self) -> Option<DefaultGuard> {
-        self.context.slot.install(self.progress_mode())
+    fn install_progress(&self) -> ProgressGuard {
+        ProgressGuard::from(self.context.slot.install(self.progress_mode()))
     }
 
     fn document(&self) -> Document {

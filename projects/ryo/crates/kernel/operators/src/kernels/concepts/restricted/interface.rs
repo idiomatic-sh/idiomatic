@@ -1,6 +1,6 @@
 //! Evaluate keyed producer plans on the current file.
 use crate::kernels::concepts::execute::schema::AntiPhase;
-use crate::kernels::concepts::keyed::schema::{PendingAnti, RestrictedTarget};
+use crate::kernels::concepts::keyed::schema::{PendingAnti, PendingAntiStack, RestrictedTarget};
 use crate::operands::types::FileDomain;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::AntijoinArguments;
@@ -19,7 +19,7 @@ pub trait RestrictedServicePort<S: Tables> {
         &mut self,
         target: RestrictedTarget<'r, S>,
         inner_args: &'r AntijoinArguments,
-        stack: &mut Vec<PendingAnti<'r, S>>,
+        stack: &mut PendingAntiStack<PendingAnti<'r, S>>,
     ) -> Result<AntiPhase<'r, S>, OperatorFault>;
     /// Materialize a fresh empty temporary table with `shape` for `id` without touching memo slots.
     ///

@@ -11,6 +11,7 @@ use crate::prepare::concepts::prefix_compilation::interface::PrefixCompilationSe
 use crate::prepare::concepts::stop_meta::interface::StopMetaServicePort;
 use crate::prepare::concepts::subgraph::interface::SubgraphServicePort;
 use crate::prepare::interface::PrepareServicePort;
+use crate::prepare::types::AdmissionFaults;
 use crate::prepare::types::PreparingGraph;
 use crate::prepare::types::{
     BoundGraph, BoundNode, BoundSource, DirectRelationInput, EmissionMode, FaultRisk, InputNumber,
@@ -80,7 +81,7 @@ impl<
         symbols: &mut Dictionary,
     ) -> Result<PreparedProgram, OperatorFault> {
         let mut graph = self.binding.build_graph(logical, symbols)?;
-        let admission_faults = self.bind_steps(&mut graph, kind_words, symbols)?;
+        let admission_faults = AdmissionFaults(self.bind_steps(&mut graph, kind_words, symbols)?);
         self.binding
             .demands()
             .collect_demands(&mut graph, logical, &admission_faults)?;

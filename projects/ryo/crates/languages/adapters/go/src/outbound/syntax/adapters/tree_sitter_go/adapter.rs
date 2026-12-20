@@ -18,6 +18,7 @@ use crate::domain::extras::types::Extra;
 use crate::domain::grammar::interface::GrammarAssemblyServicePort;
 use crate::domain::grammar::types::{ByteIndex, GoText};
 use crate::domain::modfile::interface::TreeOutputServicePort as _;
+use crate::domain::modfile::types::DecodedToken;
 use crate::domain::nodes::types::Node;
 use crate::domain::pieces::interface::PieceOrderingServicePort;
 use crate::domain::pieces::types::AstPieces;
@@ -194,7 +195,7 @@ impl<Tree: TreeRead, I, T, G, S, A, Q: BuffersServicePort>
                 Kind::Extra(Extra::Whitespace),
                 Offset::from(0_u32),
                 writer::offset(writer::byte_index(Count::from(mark))),
-                None,
+                DecodedToken::Raw,
             );
             at = mark;
         }
@@ -223,7 +224,7 @@ impl<Tree: TreeRead, I, T, G, S, A, Q: BuffersServicePort>
                 kind,
                 writer::offset(writer::byte_index(Count::from(at))),
                 writer::offset(writer::byte_index(Count::from(next))),
-                None,
+                DecodedToken::Raw,
             );
             at = next;
         }
@@ -255,7 +256,7 @@ impl<Tree: TreeRead, I, T, G, S, A, Q: BuffersServicePort>
         self.fill_to(cursor, start);
         let start = start.max(cursor.end);
         let end = end.max(start);
-        self.writer.emit_token(kind, start, end, None);
+        self.writer.emit_token(kind, start, end, DecodedToken::Raw);
         cursor.end = end;
     }
 

@@ -226,7 +226,137 @@ fn compiler_policy_checks_defining_interfaces_across_crates() {
         (
             "opaque",
             include_str!("fixtures/opaque.rs"),
+            Expected::Disallowed,
+        ),
+        (
+            "opaque iterator nominal",
+            include_str!("fixtures/opaque_iterator_nominal.rs"),
+            Expected::Accepted,
+        ),
+        (
+            "opaque iterator disallowed impl",
+            include_str!("fixtures/opaque_iterator_disallowed_impl.rs"),
+            Expected::Disallowed,
+        ),
+        (
+            "opaque iterator unconstrained",
+            include_str!("fixtures/opaque_iterator_unconstrained.rs"),
             Expected::Unproven,
+        ),
+        (
+            "opaque debug",
+            include_str!("fixtures/opaque_debug.rs"),
+            Expected::Unproven,
+        ),
+        (
+            "opaque into iterator",
+            include_str!("fixtures/opaque_into_iterator.rs"),
+            Expected::Unproven,
+        ),
+        (
+            "opaque port",
+            include_str!("fixtures/opaque_port.rs"),
+            Expected::Accepted,
+        ),
+        (
+            "opaque port disallowed arg",
+            include_str!("fixtures/opaque_port_disallowed_arg.rs"),
+            Expected::Disallowed,
+        ),
+        (
+            "generic impl port param",
+            include_str!("fixtures/generic_impl_port_param.rs"),
+            Expected::Accepted,
+        ),
+        (
+            "generic impl foreign nominal param",
+            include_str!("fixtures/generic_impl_foreign_nominal_param.rs"),
+            Expected::Accepted,
+        ),
+        (
+            "generic impl foreign mixed param",
+            include_str!("fixtures/generic_impl_foreign_mixed_param.rs"),
+            Expected::Unproven,
+        ),
+        (
+            "generic impl local wrapped primitive",
+            include_str!("fixtures/generic_impl_local_wrapped_primitive.rs"),
+            Expected::Unproven,
+        ),
+        (
+            "generic impl blanket param",
+            include_str!("fixtures/generic_impl_blanket_param.rs"),
+            Expected::Unproven,
+        ),
+        (
+            "generic impl blanket wrapped param",
+            include_str!("fixtures/generic_impl_blanket_wrapped_param.rs"),
+            Expected::Unproven,
+        ),
+        (
+            "generic impl selected projection",
+            include_str!("fixtures/generic_impl_selected_projection.rs"),
+            Expected::Accepted,
+        ),
+        (
+            "generic impl unselected projection",
+            include_str!("fixtures/generic_impl_unselected_projection.rs"),
+            Expected::Unproven,
+        ),
+        (
+            "generic impl method projection",
+            include_str!("fixtures/generic_impl_method_projection.rs"),
+            Expected::Accepted,
+        ),
+        (
+            "generic impl method projection disallowed arg",
+            include_str!("fixtures/generic_impl_method_projection_disallowed_arg.rs"),
+            Expected::Disallowed,
+        ),
+        (
+            "opaque fn nominal",
+            include_str!("fixtures/opaque_fn_nominal.rs"),
+            Expected::Accepted,
+        ),
+        (
+            "opaque fn disallowed arg",
+            include_str!("fixtures/opaque_fn_disallowed_arg.rs"),
+            Expected::Disallowed,
+        ),
+        (
+            "opaque fn disallowed output",
+            include_str!("fixtures/opaque_fn_disallowed_output.rs"),
+            Expected::Disallowed,
+        ),
+        (
+            "generic impl deref port",
+            include_str!("fixtures/generic_impl_deref_port.rs"),
+            Expected::Accepted,
+        ),
+        (
+            "generic impl deref slice rejected",
+            include_str!("fixtures/generic_impl_deref_slice_rejected.rs"),
+            Expected::Unproven,
+        ),
+        (
+            "generic impl fn nominal",
+            include_str!("fixtures/generic_impl_fn_nominal.rs"),
+            Expected::Accepted,
+        ),
+        (
+            "generic impl fn unproven output",
+            include_str!("fixtures/generic_impl_fn_unproven_output.rs"),
+            Expected::Unproven,
+        ),
+        (
+            "generic impl self session",
+            include_str!("fixtures/generic_impl_self_session.rs"),
+            Expected::Accepted,
+        ),
+        (
+            "generic impl trait param",
+            include_str!("fixtures/generic_impl_trait_param.rs"),
+            Expected::Accepted,
         ),
     ];
     for (name, source, expected) in cases {

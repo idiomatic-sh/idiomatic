@@ -13,6 +13,7 @@ use crate::{
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_table::table::schema::Shape;
+use ryo_table::table::types::RowBuffer;
 use ryo_table::table::types::{CellKind, ShapeColumn};
 
 #[test]
@@ -55,7 +56,7 @@ fn union_aligns_reordered_columns_and_keeps_the_first_row() {
         .union(
             &shape,
             UnionColumns::Restricted(&[1.into(), 0.into()]),
-            &mut Vec::new(),
+            &mut RowBuffer::default(),
         )
         .expect("union");
     assert!(result.names().eq(["file", "id"]));
@@ -90,14 +91,18 @@ fn restricted_union_refuses_wrong_width_and_missing_source_columns() {
         .union(
             &shape,
             UnionColumns::Restricted(&order[..2]),
-            &mut Vec::new(),
+            &mut RowBuffer::default(),
         )
         .expect("the right reader may have an extra column");
     assert_eq!(valid.rows_as_words(), [vec![1, 2], vec![5, 3]]);
     let outside = [0.into(), 3.into()];
     for columns in [&order[..1], &order[..], &outside[..]] {
         let result = outputs::union(&owner, &mut Store::<false>::default(), sources.as_slice())
-            .union(&shape, UnionColumns::Restricted(columns), &mut Vec::new());
+            .union(
+                &shape,
+                UnionColumns::Restricted(columns),
+                &mut RowBuffer::default(),
+            );
         assert!(matches!(result, Err(OperatorFault::ShapeMismatch)));
     }
 }
@@ -112,7 +117,7 @@ fn union_validates_every_source_before_gathering_rows() {
         reader: input.reader(),
     });
     let order = [1.into(), 0.into(), 0.into(), 2.into()];
-    let mut numbers = vec![17_u32.into()];
+    let mut numbers = RowBuffer(vec![17_u32.into()]);
     let mut store = Store::<false>::default();
     let invalid = outputs::union(&owner, &mut store, sources.as_slice()).union(
         &shape,
@@ -123,7 +128,7 @@ fn union_validates_every_source_before_gathering_rows() {
         &mut numbers,
     );
     assert!(matches!(invalid, Err(OperatorFault::ShapeMismatch)));
-    assert_eq!(numbers, [17_u32.into()]);
+    assert_eq!(numbers.0, [17_u32.into()]);
     for (inputs, expected) in [
         (&sources[..1], OperatorFault::MissingInput),
         (&sources[..], OperatorFault::ShapeMismatch),
@@ -135,7 +140,7 @@ fn union_validates_every_source_before_gathering_rows() {
             &mut numbers,
         );
         assert_eq!(outcome.err(), Some(expected));
-        assert_eq!(numbers, [17_u32.into()]);
+        assert_eq!(numbers.0, [17_u32.into()]);
     }
 }
 
@@ -157,7 +162,7 @@ fn authored_union_keeps_the_mapping_for_each_surviving_input_when_an_earlier_one
         },
     ];
     let mut store = Store::<false>::default();
-    let mut numbers = Vec::new();
+    let mut numbers = RowBuffer::default();
     let mappings = [0.into(), 1.into(), 1.into(), 0.into()];
     let result = outputs::union(&owner, &mut store, sources.as_slice())
         .union(

@@ -1,10 +1,10 @@
 //! Literal prerequisites and cached requirements for a rule.
 use crate::screen::concepts::clauses::types::{CachedRequirementLookup, RawClause};
 use crate::screen::concepts::compile::types::ClauseCollectionInput;
-use crate::screen::concepts::exact::types::CollectedClauses;
-use crate::screen::concepts::exact::types::Proof;
+use crate::screen::concepts::exact::types::{
+    ActivePlanNodes, ClauseCollectionMemo, CollectedClauses, Proof,
+};
 use crate::screen::types::{ScreenRequirements, ScreenTarget};
-use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::connection::concepts::source_words::interface::SourceWordsServicePort;
 use ryo_language::connection::concepts::vocabulary::types::SegmentSeparator;
 use ryo_language::connection::concepts::vocabulary::types::Spelling;
@@ -25,8 +25,8 @@ pub trait RuleClausesServicePort: WordClausesServicePort {
         &self,
         ctx: ClauseCollectionInput<'_>,
         node: PlanNodeId,
-        memo: &mut FxHashMap<PlanNodeId, CollectedClauses>,
-        active: &mut FxHashSet<PlanNodeId>,
+        memo: &mut ClauseCollectionMemo,
+        active: &mut ActivePlanNodes,
     ) -> CollectedClauses;
 }
 

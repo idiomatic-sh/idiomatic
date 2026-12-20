@@ -1,6 +1,7 @@
 //! Unit tests for the public `ryo_typescript` factory and point vocabulary.
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::syntax::types::ScriptStretches;
 use crate::fixtures::contract::{QuietKit, SampleText};
 use crate::inbound::use_cases::walk::readers::fills::interface::EmbeddedReadersServicePort as _;
 use crate::types::TypescriptPoint;
@@ -362,7 +363,7 @@ fn an_invalid_host_stays_claimed_but_yields_no_partial_script() -> Answer {
     let readers = crate::fixtures::contracts::real_worker(RootQuietInstruments);
     let mut recognized = 0_usize;
     let malformed = ByteSlice::from(b"<script>let a;</script>\xff".as_slice());
-    let mut blocks = Vec::new();
+    let mut blocks = ScriptStretches::default();
     for path in ["view.vue", "view.svelte"] {
         let claimed = SourcePath::from(path);
         assert_eq!(
@@ -373,13 +374,13 @@ fn an_invalid_host_stays_claimed_but_yields_no_partial_script() -> Answer {
             ),
             Recognition::Reads
         );
-        assert_eq!(blocks.len(), 1);
-        recognized += blocks.len();
+        assert_eq!(blocks.0.len(), 1);
+        recognized += blocks.0.len();
         assert_eq!(
             readers.stretches(claimed, malformed, &mut blocks),
             Recognition::Reads
         );
-        assert_eq!(blocks, []);
+        assert_eq!(blocks.0, []);
     }
     assert_eq!(
         readers.stretches(SourcePath::from("file.ts"), malformed, &mut blocks),

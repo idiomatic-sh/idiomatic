@@ -7,6 +7,8 @@ use super::super::pack_wire::types::{
     WireBytes, WireLen, WireOwnedBytes, WireStr, WireTag, WireU64,
 };
 use super::interface::CallArgsCodecServicePort;
+use crate::domain::pack_cache::types::DecodedColumns;
+use crate::domain::pack_cache::types::DecodedOutputColumns;
 use instrumentation::Instruments;
 use ryo_operators::compare::types::LiteralText;
 use ryo_operators::operands::types::{
@@ -189,13 +191,13 @@ impl<
         }
     }
 
-    fn dec_cols(&self, unread: &mut WireBytes<'_>) -> Result<Vec<ColumnName>, PackDecodeFault> {
+    fn dec_cols(&self, unread: &mut WireBytes<'_>) -> Result<DecodedColumns, PackDecodeFault> {
         let header = self.args_wire.read_vec_header(unread)?;
         let mut cols = Vec::with_capacity(header.prealloc.0);
         for _ in 0..header.count.0 {
             cols.push(ColumnName::from(self.args_wire.read_string(unread)?.0));
         }
-        Ok(cols)
+        Ok(DecodedColumns(cols))
     }
 
     fn enc_output_cols(&self, encoded: &mut WireOwnedBytes, cols: &[OutputColumn]) {
@@ -216,7 +218,7 @@ impl<
     fn dec_output_cols(
         &self,
         unread: &mut WireBytes<'_>,
-    ) -> Result<Vec<OutputColumn>, PackDecodeFault> {
+    ) -> Result<DecodedOutputColumns, PackDecodeFault> {
         let header = self.args_wire.read_vec_header(unread)?;
         let mut cols = Vec::with_capacity(header.prealloc.0);
         for _ in 0..header.count.0 {
@@ -229,7 +231,7 @@ impl<
             let column = ColumnName::from(self.args_wire.read_string(unread)?.0);
             cols.push(OutputColumn { name, side, column });
         }
-        Ok(cols)
+        Ok(DecodedOutputColumns(cols))
     }
 
     fn enc_select(&self, encoded: &mut WireOwnedBytes, pool: CallPool, args: &SelectArguments) {
@@ -450,8 +452,8 @@ impl<
         let after = ColumnName::from(self.args_wire.read_string(unread)?.0);
         let lower = ColumnName::from(self.args_wire.read_string(unread)?.0);
         let upper = ColumnName::from(self.args_wire.read_string(unread)?.0);
-        let root_keys = self.dec_cols(unread)?;
-        let edge_keys = self.dec_cols(unread)?;
+        let root_keys = self.dec_cols(unread)?.0;
+        let edge_keys = self.dec_cols(unread)?.0;
         let header = self.args_wire.read_vec_header(unread)?;
         let mut written = Vec::with_capacity(header.prealloc.0);
         for _ in 0..header.count.0 {
@@ -503,9 +505,9 @@ impl<
             relation: self.operators.dec_step(unread)?,
             labels: self.operators.dec_step(unread)?,
             leaves: self.operators.dec_step(unread)?,
-            label: self.dec_cols(unread)?,
-            leaf_label: self.dec_cols(unread)?,
-            step: self.dec_cols(unread)?,
+            label: self.dec_cols(unread)?.0,
+            leaf_label: self.dec_cols(unread)?.0,
+            step: self.dec_cols(unread)?.0,
             output: ColumnName::from(self.args_wire.read_string(unread)?.0),
             id: ColumnName::from(self.args_wire.read_string(unread)?.0),
             parent: ColumnName::from(self.args_wire.read_string(unread)?.0),
@@ -536,8 +538,8 @@ impl<
         Ok(AsOfArguments {
             left: self.operators.dec_step(unread)?,
             right: self.operators.dec_step(unread)?,
-            left_on: self.dec_cols(unread)?,
-            right_on: self.dec_cols(unread)?,
+            left_on: self.dec_cols(unread)?.0,
+            right_on: self.dec_cols(unread)?.0,
             left_order: ColumnName::from(self.args_wire.read_string(unread)?.0),
             right_order: ColumnName::from(self.args_wire.read_string(unread)?.0),
             bound: match self.args_wire.read_tag(unread)?.0 {
@@ -547,7 +549,7 @@ impl<
                 3_u8 => AsOfBound::After,
                 _ => return Err(PackDecodeFault::InvalidPayload),
             },
-            output: self.dec_output_cols(unread)?,
+            output: self.dec_output_cols(unread)?.0,
         })
     }
 
@@ -581,7 +583,7 @@ impl<
             destination: ColumnName::from(self.args_wire.read_string(unread)?.0),
             order: ColumnName::from(self.args_wire.read_string(unread)?.0),
             edge: ColumnName::from(self.args_wire.read_string(unread)?.0),
-            keys: self.dec_cols(unread)?,
+            keys: self.dec_cols(unread)?.0,
             output: ColumnName::from(self.args_wire.read_string(unread)?.0),
         })
     }
@@ -606,7 +608,7 @@ impl<
     ) -> Result<GroupCountArguments, PackDecodeFault> {
         Ok(GroupCountArguments {
             from: self.operators.dec_step(unread)?,
-            keys: self.dec_cols(unread)?,
+            keys: self.dec_cols(unread)?.0,
             count: ColumnName::from(self.args_wire.read_string(unread)?.0),
             distinct: match self.args_wire.read_tag(unread)?.0 {
                 0_u8 => CountedRows::Every,
@@ -695,24 +697,24 @@ impl<
         match tag.0 {
             12_u8 => Ok(OperatorCall::GroupDigest(GroupDigestArguments {
                 from: self.operators.dec_step(unread)?,
-                keys: self.dec_cols(unread)?,
+                keys: self.dec_cols(unread)?.0,
                 distinct: ColumnName::from(self.args_wire.read_string(unread)?.0),
                 digest: ColumnName::from(self.args_wire.read_string(unread)?.0),
                 count: ColumnName::from(self.args_wire.read_string(unread)?.0),
             })),
             13_u8 => Ok(OperatorCall::GroupMax(GroupOrderArguments {
                 from: self.operators.dec_step(unread)?,
-                keys: self.dec_cols(unread)?,
+                keys: self.dec_cols(unread)?.0,
                 order: ColumnName::from(self.args_wire.read_string(unread)?.0),
             })),
             14_u8 => Ok(OperatorCall::GroupMin(GroupOrderArguments {
                 from: self.operators.dec_step(unread)?,
-                keys: self.dec_cols(unread)?,
+                keys: self.dec_cols(unread)?.0,
                 order: ColumnName::from(self.args_wire.read_string(unread)?.0),
             })),
             15_u8 => Ok(OperatorCall::GroupOrdinal(GroupOrdinalArguments {
                 from: self.operators.dec_step(unread)?,
-                keys: self.dec_cols(unread)?,
+                keys: self.dec_cols(unread)?.0,
                 order: ColumnName::from(self.args_wire.read_string(unread)?.0),
                 output: ColumnName::from(self.args_wire.read_string(unread)?.0),
             })),

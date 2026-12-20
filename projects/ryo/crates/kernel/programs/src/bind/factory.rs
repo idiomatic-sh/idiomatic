@@ -3,6 +3,7 @@ use super::concepts::binding_merge::interface::BindingMergeServicePort;
 use super::concepts::classification::interface::ClassificationServicePort;
 use super::interface::BindServicePort;
 use super::service::BindService;
+use crate::selection::interface::SelectedServicePort;
 use instrumentation::Instruments;
 use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort;
 use ryo_operators::prepare::interface::PrepareServicePort as Prepare;
@@ -18,7 +19,7 @@ pub fn new<I>(
     publisher: impl BindingMergeServicePort,
     dictionaries: impl InternServicePort<Instruments = I>,
     instruments: I,
-) -> impl BindServicePort
+) -> impl BindServicePort + SelectedServicePort
 where
     I: Instruments,
 {

@@ -3,6 +3,7 @@
 
 use crate::domain::language::constants::COUNT_JOBS;
 use crate::outbound::job_scheduling::interface::JobSchedulingOutboundPort;
+use crate::outbound::job_scheduling::types::JobResults;
 use rayon::prelude::*;
 use ryo_language::Count;
 use ryo_language::CountName;
@@ -40,17 +41,18 @@ impl<I: Instruments, F> From<(&I, F)> for JobSchedulingRayonAdapter<I, F> {
     }
 }
 
-impl<I: Instruments, J: Send + Sync> JobSchedulingOutboundPort for JobSchedulingRayonAdapter<I, J> {
+impl<I: Instruments, J: Send + Sync> JobSchedulingOutboundPort<J>
+    for JobSchedulingRayonAdapter<I, J>
+{
     type Policy = I;
-    type Job = J;
     type Bound<F: Send + Sync> = JobSchedulingRayonAdapter<I, F>;
-    fn run<T, R>(&self, items: &[T]) -> Vec<R>
+    fn run<T, R>(&self, items: &[T]) -> JobResults<R>
     where
         T: Sync,
         R: Send,
         J: Fn(Count, &T) -> R + Sync,
     {
-        self.kit.measure_with_counts(
+        JobResults(self.kit.measure_with_counts(
             PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
@@ -67,6 +69,6 @@ impl<I: Instruments, J: Send + Sync> JobSchedulingOutboundPort for JobScheduling
                     .map(|(at, item)| (self.job)(Count::from(at), item))
                     .collect()
             },
-        )
+        ))
     }
 }

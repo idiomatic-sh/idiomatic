@@ -150,3 +150,8 @@ pub(crate) struct OperationShape {
     /// The other required arguments.
     pub required: &'static [ArgumentSlot],
 }
+
+/// Distinct operators used by a program in first-use order.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OperatorsUsed(pub Vec<OperatorName>);

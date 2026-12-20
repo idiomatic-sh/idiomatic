@@ -1,5 +1,6 @@
 //! Data types for backward node-origin tracing.
 
+use crate::partition::types::NodeDemand;
 use ryo_operators::steps::types::StepNumber;
 use ryo_table::table::schema::ColumnNumber;
 
@@ -24,3 +25,8 @@ pub enum AxisOrientation {
     /// Walks downward toward descendants or children.
     Descendant,
 }
+
+/// Collection of [`NodeDemand`] parts to be deduplicated and unioned.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NodeDemands(pub Vec<NodeDemand>);

@@ -16,6 +16,7 @@ use crate::prepare::concepts::prefix::schema::{Chains, Unions};
 use crate::prepare::concepts::prefix::types::ConditionNeeds;
 use crate::prepare::concepts::prefix::types::Lowering;
 use crate::prepare::concepts::prefix::types::NodeCheck;
+use crate::prepare::concepts::prefix::types::PrefixOutputColumns;
 use crate::prepare::concepts::prefix::types::{
     BytePredicate, ChildCountIdx, ChildCountSpec, ChildOrdinalGuard, MatcherPlan, PatternCountLit,
     PatternGuard, PrefixAtom, PrefixCondition, PrefixDedup, PrefixMatcher, PrefixMatcherId,
@@ -352,8 +353,10 @@ impl<
         if prev.mode != PrefixMaterializeMode::Direct {
             return None;
         }
-        let added: Vec<PrefixOutCol> =
-            Option::from(self.compile_extend_values(args, symbols, compiler))?;
+        let added = Option::<PrefixOutputColumns>::from(
+            self.compile_extend_values(args, symbols, compiler),
+        )?
+        .0;
         let mut next = prev.clone();
         let mut output_cols = Vec::with_capacity(prev.output_cols.len() + added.len());
         output_cols.extend_from_slice(&prev.output_cols);
@@ -370,8 +373,10 @@ impl<
         symbols: &Dictionary,
         compiler: &mut PrefixCompiler,
     ) -> Option<Vec<ChainState>> {
-        let added: Vec<PrefixOutCol> =
-            Option::from(self.compile_extend_values(args, symbols, compiler))?;
+        let added = Option::<PrefixOutputColumns>::from(
+            self.compile_extend_values(args, symbols, compiler),
+        )?
+        .0;
         let mut out = Vec::with_capacity(branches.len());
         for branch in branches {
             if branch.mode != PrefixMaterializeMode::Direct {
@@ -544,7 +549,7 @@ impl<
         args: &ExtendArguments,
         symbols: &Dictionary,
         compiler: &mut PrefixCompiler,
-    ) -> Lowering<Vec<PrefixOutCol>> {
+    ) -> Lowering<PrefixOutputColumns> {
         let result = (|| {
             let mut added = Vec::with_capacity(args.values.len());
             for entry in &args.values {
@@ -581,7 +586,7 @@ impl<
                     | PlanConstant::Absent => return None,
                 }
             }
-            Some(added)
+            Some(PrefixOutputColumns(added))
         })();
         result.map_or(Lowering::Declined, Lowering::Compiled)
     }

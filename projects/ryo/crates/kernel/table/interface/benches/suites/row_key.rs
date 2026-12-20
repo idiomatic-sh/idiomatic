@@ -12,6 +12,7 @@ use ryo_table::row_key::interface::RowKeyServicePort as _;
 use ryo_table::row_key::types::InlineKey;
 use ryo_table::row_lookup::types::IndexSpare;
 use ryo_table::table::interface::TableServicePort as _;
+use ryo_table::table::types::RowBuffer;
 use ryo_table::table::types::{CellWord, RowNumber};
 use std::borrow::Borrow;
 use std::cell::Cell;
@@ -110,8 +111,8 @@ impl ReplayCase<RecordingKit> for FirstRowsReplay {
         ComponentKit,
         usize,
         Vec<Vec<CellWord>>,
-        Vec<RowNumber>,
-        Vec<RowNumber>,
+        RowBuffer,
+        RowBuffer,
     );
     type Expected = Vec<u32>;
     type Output<'a> = (&'a [RowNumber], bool);
@@ -145,8 +146,8 @@ impl ReplayCase<RecordingKit> for FirstRowsReplay {
                 kit.at_point("table.row_key.first_rows"),
                 width,
                 data,
-                Vec::new(),
-                Vec::new(),
+                RowBuffer::default(),
+                RowBuffer::default(),
             ),
             expected,
         })
@@ -171,7 +172,7 @@ impl ReplayCase<RecordingKit> for FirstRowsReplay {
             })
         });
         let count = grouping.first_rows(columns, keys.len().into(), order, kept);
-        (kept, valid.get() && usize::from(count) == kept.len())
+        (&kept.0, valid.get() && usize::from(count) == kept.0.len())
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where

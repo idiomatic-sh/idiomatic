@@ -10,6 +10,7 @@ use ruff_python_ast::visitor::source_order::SourceOrderVisitor;
 use ruff_python_ast::{Expr, Mod, PythonVersion, Stmt};
 use ruff_python_parser::{Mode, ParseOptions};
 use ryo_language::CatalogServicePort as _;
+use ryo_language::CellColumn;
 use ryo_language::CellWord;
 use ryo_language::ColumnNumber;
 use ryo_language::ColumnSet;
@@ -80,11 +81,12 @@ struct NonReusingSink {
 }
 
 impl TableFill for NonReusingSink {
-    fn take(&mut self) -> Vec<CellWord> {
-        Vec::new()
+    fn take(&mut self) -> CellColumn {
+        CellColumn(Vec::new())
     }
 
-    fn column(&mut self, cells: Vec<CellWord>) {
+    fn column(&mut self, cells: CellColumn) {
+        let cells = cells.0;
         self.columns.push(cells);
     }
 }

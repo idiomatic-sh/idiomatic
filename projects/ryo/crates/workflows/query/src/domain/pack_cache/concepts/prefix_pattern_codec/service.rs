@@ -8,6 +8,7 @@ use super::super::pack_wire::types::{
     WireBytes, WireDepth, WireI64, WireLen, WireOwnedBytes, WireTag, WireU8, WireU32, WireU64,
 };
 use super::interface::PrefixPatternCodecServicePort;
+use crate::domain::pack_cache::types::DecodedSnapshotWords;
 use instrumentation::Instruments;
 use ryo_operators::snapshot::schema::{
     AnchorPlanSnapshot, AxisIndex, AxisPatternDirSnapshot, BranchWeight, CheckPolaritySnapshot,
@@ -128,8 +129,8 @@ impl<
             4_u8 => Ok(PrefixAtomSnapshot::KindNe(SnapshotWord(
                 self.pattern_wire.read_u64(unread)?.0,
             ))),
-            5_u8 => Ok(PrefixAtomSnapshot::KindIn(self.dec_words(unread)?)),
-            6_u8 => Ok(PrefixAtomSnapshot::KindNotIn(self.dec_words(unread)?)),
+            5_u8 => Ok(PrefixAtomSnapshot::KindIn(self.dec_words(unread)?.0)),
+            6_u8 => Ok(PrefixAtomSnapshot::KindNotIn(self.dec_words(unread)?.0)),
             _ => Err(PackDecodeFault::InvalidPayload),
         }
     }
@@ -243,11 +244,11 @@ impl<
     ) -> Result<FieldConditionSnapshot, PackDecodeFault> {
         match self.pattern_wire.read_tag(unread)?.0 {
             0_u8 => Ok(FieldConditionSnapshot::Positive {
-                words: self.dec_words(unread)?,
+                words: self.dec_words(unread)?.0,
                 matches_empty: self.operators.dec_presence(unread)?,
             }),
             1_u8 => Ok(FieldConditionSnapshot::Negative {
-                words: self.dec_words(unread)?,
+                words: self.dec_words(unread)?.0,
                 matches_empty: self.operators.dec_presence(unread)?,
             }),
             _ => Err(PackDecodeFault::InvalidPayload),
@@ -279,7 +280,7 @@ impl<
         &self,
         unread: &mut WireBytes<'_>,
     ) -> Result<NodeCheckSnapshot, PackDecodeFault> {
-        let kinds = self.dec_words(unread)?;
+        let kinds = self.dec_words(unread)?.0;
         let cond = self.dec_cond(unread)?;
         let field_cond = self.dec_field(unread)?;
         let flags = NodeCheckFlags {
@@ -542,13 +543,16 @@ impl<
         }
     }
 
-    fn dec_words(&self, unread: &mut WireBytes<'_>) -> Result<Vec<SnapshotWord>, PackDecodeFault> {
+    fn dec_words(
+        &self,
+        unread: &mut WireBytes<'_>,
+    ) -> Result<DecodedSnapshotWords, PackDecodeFault> {
         let header = self.pattern_wire.read_vec_header(unread)?;
         let mut words = Vec::with_capacity(header.prealloc.0);
         for _ in 0..header.count.0 {
             words.push(SnapshotWord(self.pattern_wire.read_u64(unread)?.0));
         }
-        Ok(words)
+        Ok(DecodedSnapshotWords(words))
     }
 
     fn enc_node_filter(
@@ -715,10 +719,10 @@ impl<
             emitted_regs.push(PatternRegIndex(self.pattern_wire.read_u8(unread)?.0));
         }
         let demands = PatternDemandSnapshot {
-            upstream_text_kinds: self.dec_words(unread)?,
-            upstream_text_fields: self.dec_words(unread)?,
-            rhs_text_kinds: self.dec_words(unread)?,
-            rhs_text_fields: self.dec_words(unread)?,
+            upstream_text_kinds: self.dec_words(unread)?.0,
+            upstream_text_fields: self.dec_words(unread)?.0,
+            rhs_text_kinds: self.dec_words(unread)?.0,
+            rhs_text_fields: self.dec_words(unread)?.0,
             upstream_all_spans: self.operators.dec_presence(unread)?,
             rhs_all_spans: self.operators.dec_presence(unread)?,
         };

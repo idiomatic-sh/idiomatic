@@ -1,4 +1,5 @@
 //! Unit tests for `FileVisitService`, `compute_file_demand`, `resolve_file_demand`, and `execute.close`.
+use super::types::FileDemandCache;
 use super::types::GroupPreparation;
 use super::types::{GroupKey, GroupWorkerState, ScanScratch, ScanScratchCore};
 use crate::answers::interface::AnswersServicePort as _;
@@ -250,7 +251,7 @@ fn assert_interned_demand_borrows_without_cloning<S, L>(
         selection: SelectionNumber::from(7_u32),
         rules: enabled,
     };
-    let mut common_demands = FxHashMap::default();
+    let mut common_demands = FileDemandCache::default();
     let kit = Recorder::default();
     let resolver = crate::demand::factory::new(kit.clone());
     let first_ptr = core::ptr::from_ref(resolver.resolve_file_demand(
@@ -260,7 +261,7 @@ fn assert_interned_demand_borrows_without_cloning<S, L>(
         FileLanguage::Unclaimed,
         common_rules,
     ));
-    assert_eq!(common_demands.len(), 1_usize);
+    assert_eq!(common_demands.0.len(), 1_usize);
     let second = resolver.resolve_file_demand(
         &mut common_demands,
         core.shared,
@@ -282,7 +283,7 @@ fn assert_interned_demand_borrows_without_cloning<S, L>(
         },
     );
     assert_eq!(third.initial_refusals.len(), 1_usize);
-    assert_eq!(common_demands.len(), 2_usize);
+    assert_eq!(common_demands.0.len(), 2_usize);
     let snapshot = kit.snapshot().expect("balanced demand resolution");
     let point = &snapshot
         .threads
@@ -706,7 +707,7 @@ fn share_with_hosts_mixed_language_groups_do_not_poison_host_refusals() {
         JobRules(&all_places),
     );
     assert!(
-        core.host_refusals.is_empty(),
+        core.host_refusals.0.is_empty(),
         "group without host references must never poison host_refusals for sibling language groups"
     );
     let claimed_lang = FileLanguage::Claimed(LanguageNumber::from(0_u32));
@@ -806,7 +807,7 @@ fn share_with_hosts_deduplicates_across_sibling_languages_and_opens_worker_group
         JobRules(&places),
     );
     assert!(core.groups.is_empty());
-    let mut demands = FxHashMap::default();
+    let mut demands = FileDemandCache::default();
     let _demand = crate::demand::factory::new(Off).resolve_file_demand(
         &mut demands,
         core.shared,

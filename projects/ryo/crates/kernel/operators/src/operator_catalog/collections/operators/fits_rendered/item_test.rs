@@ -17,6 +17,7 @@ use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::table::schema::Shape;
+use ryo_table::table::types::RowBuffer;
 use ryo_table::table::types::{CellKind, ShapeColumn};
 use ryo_table::table_write::interface::TableWriteServicePort as _;
 use std::collections::BTreeMap;
@@ -55,7 +56,7 @@ fn source_not_text_before_rows() {
         UnaryScratch {
             graph: &mut GraphScratch::default(),
             projected: &mut DistinctRows::default(),
-            numbers: &mut Vec::new(),
+            numbers: &mut RowBuffer::default(),
         },
     )
     .fits_rendered(&arguments, &shape);

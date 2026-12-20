@@ -6,6 +6,7 @@ use dhat::Profiler;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::errors::TableError;
+use ryo_table::table::types::CellColumn;
 use ryo_table::table::types::{CellKind, RowNumber, WordBinding};
 use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 use ryo_table::table_fill::interface::TableFillServicePort;
@@ -41,7 +42,7 @@ fn constant_extend_reuses_room() {
         );
         let before = crate::blocks();
         let mut tail = TableFillServicePort::take(&mut writer);
-        tail.resize(1000, 19.into());
+        tail.0.resize(1000, 19.into());
         TableWriteServicePort::column(&mut writer, tail);
         if pass != 0_i32 {
             assert_eq!(crate::blocks(), before, "warm constant tail");
@@ -80,7 +81,7 @@ fn constant_extend_reuses_room() {
         let starts = (0..ord(count))
             .map(|row| (u64::from(cursor.at(row.into())) >> 32_u32).into())
             .collect();
-        TableWriteServicePort::column(&mut writer, starts);
+        TableWriteServicePort::column(&mut writer, CellColumn(starts));
         assert_eq!(
             crate::blocks() - start_blocks,
             1,
@@ -90,7 +91,7 @@ fn constant_extend_reuses_room() {
         let ends = (0..ord(count))
             .map(|row| (u64::from(cursor.at(row.into())) & u64::from(u32::MAX)).into())
             .collect();
-        TableWriteServicePort::column(&mut writer, ends);
+        TableWriteServicePort::column(&mut writer, CellColumn(ends));
         assert_eq!(
             crate::blocks() - end_blocks,
             1,

@@ -11,6 +11,7 @@ use crate::linking::types::ImportTarget;
 use crate::linking::types::{LinkFailure, LinkRefusal};
 use crate::operation_shapes::constants as operation_shapes_constants;
 use crate::program::types::FragmentProgram;
+use crate::program::types::FragmentPrograms;
 use crate::program::types::ImportDeclaration;
 use crate::program::types::LetStep;
 use crate::program::types::RelationSignature;
@@ -143,10 +144,10 @@ impl<I: Instruments> CheckingServicePort for CheckingService<I> {
         &self,
         bundle: &RyoQlQuery,
         root: &WrittenProgram,
-        fragments: &BTreeMap<QuerySourceId, FragmentProgram>,
+        fragments: &FragmentPrograms,
         imports: ImportGraph,
     ) -> Result<ImportIndexes, LinkingError> {
-        let checks = self.check_fragments(bundle, fragments, imports.fragments);
+        let checks = self.check_fragments(bundle, &fragments.0, imports.fragments);
         let root = Self::validate_root(imports.root, bundle, root, &checks)?;
         Ok(ImportIndexes {
             root,

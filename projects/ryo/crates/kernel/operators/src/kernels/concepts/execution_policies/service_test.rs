@@ -49,14 +49,13 @@ use crate::run::concepts::native_probe::interface::NativeProbeServicePort;
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
 use crate::run::concepts::writers::interface::WriterSessionServicePort;
 use crate::run::service_test as worker_tests;
+use crate::run::types::FilledRelations;
 use crate::run::types::NativeExtent;
 use crate::run::types::TestFrame;
 use crate::run::types::{PreparedShapeId, WriterSlot};
 use crate::scalar_bindings::interface::ScalarBindingsServicePort as _;
-use crate::steps::types::RelationInput;
 use crate::steps::types::SourceOrdinal;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
-use rustc_hash::FxHashSet;
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::CellKind;
@@ -978,7 +977,7 @@ impl<O: SelectOrderServicePort> SelectOrderServicePort for LeftDefault<O> {
         &self,
         program: &PreparedProgram,
         node: &BoundNode,
-        fills: &FxHashSet<RelationInput>,
+        fills: &FilledRelations,
         condition: BoundCondition<'_>,
         probe: &ProbeMark,
     ) -> SourceOrdinal {
@@ -990,7 +989,7 @@ impl<O: SelectOrderServicePort> SelectOrderServicePort for LeftDefault<O> {
         &self,
         program: &PreparedProgram,
         node: &BoundNode,
-        fills: &FxHashSet<RelationInput>,
+        fills: &FilledRelations,
     ) -> SourceOrdinal {
         self.inner.choose_paired_first(program, node, fills)
     }

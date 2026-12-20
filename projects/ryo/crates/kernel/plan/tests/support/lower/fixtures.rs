@@ -142,7 +142,7 @@ pub(crate) fn typing_state(query: &CheckedQuery) -> TypingState<'_> {
                 if let Vocabulary::Closed(block) = words {
                     let _entry = closed_words.entry(block).or_insert_with(|| ClosedWordSet {
                         owner: terms.owner_of(block),
-                        words: terms.words_of(block),
+                        words: terms.words_of(block).0,
                     });
                 }
                 ColumnDescription {
@@ -186,6 +186,7 @@ pub(crate) fn parse_rule(source: &str) -> RuleProgram {
     let rule_text = RuleText::Written(QueryText::from(source.to_owned()));
     parser
         .rules(&[&rule_text])
+        .0
         .into_iter()
         .next()
         .expect("one parsed rule")

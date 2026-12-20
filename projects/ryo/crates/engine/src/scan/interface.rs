@@ -8,7 +8,7 @@ use crate::project_tables::interface::ProjectTablesServicePort;
 use crate::scan::types::BindingPlace;
 use crate::scan::types::CutFrontier;
 #[cfg(test)]
-use crate::scan::types::FileLanguage;
+use crate::scan::types::OpenedLanguages;
 use crate::scan::types::{CarrySource, CarryTable};
 use instrumentation::Instruments;
 use ryo_language::author::types::Bytes;
@@ -89,7 +89,7 @@ pub trait ScanWorkersServicePort {
 pub trait WorkerStateServicePort {
     /// Inspect the open groups only in unit tests, failing if the core is still on loan.
     #[cfg(test)]
-    fn opened_languages(&self) -> Vec<FileLanguage>;
+    fn opened_languages(&self) -> OpenedLanguages;
 
     /// Returns preparation counters observed once after worker open.
     fn open_counters(&self) -> OpenCounters;

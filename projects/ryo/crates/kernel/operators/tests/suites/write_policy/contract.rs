@@ -33,7 +33,7 @@ where
     .into();
     let prepared = writer.prepare(&shape);
     let mut fill = writer.write_filled(&prepared);
-    fill.column(vec![1.into(), 0.into()]);
+    fill.column(vec![1.into(), 0.into()].into());
     let slot = FillWriterServicePort::filled(fill).expect("one column");
     assert_eq!(writer.raw(&slot).rows(), 2.into());
     let WordBindingSlot::Vacant(write) = writer.reborrow().word_slot(&slot) else {

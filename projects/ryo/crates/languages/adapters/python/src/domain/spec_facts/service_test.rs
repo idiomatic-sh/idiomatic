@@ -1,7 +1,7 @@
 //! The `spec_facts` service's cases: the interpolations of the f-strings of a source, each with the f-string that holds it and
 //! the interpolation whose format spec it stands in.
 use super::interface::SpecFactsServicePort;
-use super::types::{OwnedField, SpecOrdinal};
+use super::types::{OwnedField, OwnedFields, ParentSpecPlace, SpecOrdinal, SpecOwner};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::labels::types::Field;
@@ -50,13 +50,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(source: Input) -> &'static str {
     let mut shown: Vec<String> = Vec::new();
     syntax_files::with_file(source, &mut |file| {
-        let mut owned = Vec::new();
+        let mut owned = OwnedFields::default();
         let facts = super::factory::new(crate::fixtures::contracts::nodes(), QuietKit);
         facts.owned_fields(file, &mut owned);
         for group in owned.chunk_by(|left, right| left.owner == right.owner) {
             for each in group {
-                let parent = facts
-                    .parent_place(file, group, *each)
+                let parent = Option::<SpecOrdinal>::from(facts.parent_place(file, group, *each))
                     .map_or_else(|| "-".to_owned(), |place| place.0.to_string());
                 shown.push(format!(
                     "{}:{}^{parent}",
@@ -86,18 +85,21 @@ fn check(service: &impl SpecFactsServicePort) {
         owner,
         field: Position::from(7_u32),
     };
-    let expected = vec![outer, inner];
-    let mut fields = Vec::new();
+    let expected = OwnedFields(vec![outer, inner]);
+    let mut fields = OwnedFields::default();
     assert_ne!(fields, expected);
     service.owned_fields(&file, &mut fields);
     assert_eq!(fields, expected);
-    assert_eq!(service.owner(&file, inner.field), Some(owner));
-    assert_eq!(service.owner(&file, owner), None);
+    assert_eq!(service.owner(&file, inner.field), SpecOwner::Owned(owner));
+    assert_eq!(service.owner(&file, owner), SpecOwner::Outside);
     assert_eq!(
         service.parent_place(&file, &expected, inner),
-        Some(SpecOrdinal(0))
+        ParentSpecPlace::Nested(SpecOrdinal(0))
     );
-    assert_eq!(service.parent_place(&file, &expected, outer), None);
+    assert_eq!(
+        service.parent_place(&file, &expected, outer),
+        ParentSpecPlace::TopLevel
+    );
 }
 #[test]
 fn succeeds() {
@@ -169,8 +171,8 @@ fn worker_index_controls_nested_field_ownership() {
             },
             kit.clone(),
         );
-        let mut expected = Vec::new();
-        let mut actual = Vec::new();
+        let mut expected = OwnedFields::default();
+        let mut actual = OwnedFields::default();
         ordinary.owned_fields(file, &mut expected);
         linked.owned_fields(file, &mut actual);
         assert_eq!(actual, expected);
@@ -186,7 +188,7 @@ fn worker_index_controls_nested_field_ownership() {
         );
         assert_eq!(
             linked.parent_place(file, &actual, *inner),
-            Some(SpecOrdinal(0))
+            ParentSpecPlace::Nested(SpecOrdinal(0))
         );
         requests.borrow_mut().clear();
         let redirected = super::factory::new(

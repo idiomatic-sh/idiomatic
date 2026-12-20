@@ -8,7 +8,9 @@ use super::types::KeyedRowsInputs;
 
 use crate::domain::binding_facts::interface::BindingFactsServicePort;
 use crate::domain::lexical_facts::interface::LexicalFactsServicePort;
-use crate::domain::lexical_facts::types::ResolutionSource;
+use crate::domain::lexical_facts::types::{
+    ReferenceRowMatch, ResolutionSource, ResolvesRowMatch, ScopeRowMatch,
+};
 use crate::domain::lookup_path::interface::{
     LookupPathServicePort, ScopeProjectionServicePort as _,
 };
@@ -19,6 +21,7 @@ use crate::domain::model_view::interface::ModelViewServicePort;
 use crate::domain::model_view::types::PythonFile;
 use crate::domain::model_view::types::{ModelPart, ModelRead, QualifiedPath};
 use crate::domain::node::interface::NodeServicePort;
+use crate::domain::node::types::NodePosition;
 use ryo_language::BindingReadRow;
 use ryo_language::BindingShadowRow;
 use ryo_language::CellWord;
@@ -28,7 +31,6 @@ use ryo_language::LookupScopeRow;
 use ryo_language::Missing;
 use ryo_language::NameText;
 use ryo_language::PointName;
-use ryo_language::Position;
 use ryo_language::ReferenceRow;
 use ryo_language::ResolvesRow;
 use ryo_language::RowsServicePort as Rows;
@@ -119,11 +121,11 @@ impl<
 
     /// The node of the file's own tree a key cell names, by its place; none for a cell that names no node of it. The relations
     /// that state the file's own names have no row on a node of an embedded expression.
-    fn own_place(&self, read: ModelRead<'_>, key: CellWord) -> Option<Position> {
-        self.indexes
-            .nodes
-            .keyed_place(read.file, read.tree, key)
-            .filter(|at| *at < self.indexes.facts.own_count(read))
+    fn own_place(&self, read: ModelRead<'_>, key: CellWord) -> NodePosition {
+        NodePosition::from(
+            Option::from(self.indexes.nodes.keyed_place(read.file, read.tree, key))
+                .filter(|at| *at < self.indexes.facts.own_count(read)),
+        )
     }
 }
 
@@ -160,9 +162,8 @@ impl<
             stringify!(KeyedRowsService.scope_rows_of)
         )));
         let read = service.indexes.view.read(file, ModelPart::Lexical);
-        if let Some(row) = service
-            .own_place(read, key)
-            .and_then(|at| service.indexes.facts.scope_row(read, at))
+        if let NodePosition::Present(at) = service.own_place(read, key)
+            && let ScopeRowMatch::Row(row) = service.indexes.facts.scope_row(read, at)
         {
             rows.write(row);
         }
@@ -184,10 +185,10 @@ impl<
             stringify!(KeyedRowsService.reference_rows_of)
         )));
         let read = service.indexes.view.read(file, ModelPart::Lexical);
-        if let Some(at) = service.own_place(read, key) {
+        if let NodePosition::Present(at) = service.own_place(read, key) {
             let mut known = read.model.words.borrow_mut();
             let mut path = QualifiedPath(std::mem::take(&mut known.path.0));
-            if let Some(row) = service
+            if let ReferenceRowMatch::Row(row) = service
                 .indexes
                 .facts
                 .reference_row(read, words, &mut path, at)
@@ -214,9 +215,9 @@ impl<
             stringify!(KeyedRowsService.resolves_rows_of)
         )));
         let read = service.indexes.view.read(file, ModelPart::Lexical);
-        if let Some(at) = service.own_place(read, key) {
+        if let NodePosition::Present(at) = service.own_place(read, key) {
             let mut known = read.model.words.borrow_mut();
-            if let Some(row) = service.indexes.facts.resolves_row(
+            if let ResolvesRowMatch::Row(row) = service.indexes.facts.resolves_row(
                 read,
                 words,
                 &mut known,
@@ -249,7 +250,7 @@ impl<
             .flow_read(service.indexes.view.read(file, ModelPart::ReadsByName))
             .map_err(|report| rows.partial(report, Missing::Any))
             && let Some(name) = key_text(words, key)
-                .and_then(|text| service.indexes.names.find(&read.model.names, text))
+                .and_then(|text| Option::from(service.indexes.names.find(&read.model.names, text)))
         {
             let mut known = read.model.words.borrow_mut();
             for at in service
@@ -293,7 +294,8 @@ impl<
             .bindings
             .flow_read(service.indexes.view.read(file, ModelPart::ShadowsByBinding))
             .map_err(|report| rows.partial(report, Missing::Any))
-            && let Some(binding) = service.indexes.nodes.keyed_place(read.file, read.tree, key)
+            && let NodePosition::Present(binding) =
+                service.indexes.nodes.keyed_place(read.file, read.tree, key)
         {
             let mut known = read.model.words.borrow_mut();
             for at in service
@@ -334,7 +336,8 @@ impl<
             .bindings
             .flow_read(service.indexes.view.read(file, ModelPart::ReadsByNode))
             .map_err(|report| rows.partial(report, Missing::Any))
-            && let Some(reference) = service.indexes.nodes.keyed_place(read.file, read.tree, key)
+            && let NodePosition::Present(reference) =
+                service.indexes.nodes.keyed_place(read.file, read.tree, key)
         {
             let mut known = read.model.words.borrow_mut();
             for at in service

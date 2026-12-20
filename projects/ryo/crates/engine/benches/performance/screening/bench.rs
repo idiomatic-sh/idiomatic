@@ -2,8 +2,11 @@
 use crate::corpus::ALL_IDENTIFIERS;
 use crate::workers::Workers;
 use crate::{fake_store::Store, graph, prepare, worker};
+use compile::types::TargetOffers;
+use exact::types::ActivePlanNodes;
+use exact::types::ClauseCollectionMemo;
 use instrumentation::{Instruments, Off};
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 use ryo_engine::answers::interface::{AnswersServicePort, LocationsServicePort};
 use ryo_engine::answers::types::{
     AnswerPlace, AnswerWordsIndex, CertifiedLocationContext, RowKeeping,
@@ -372,7 +375,7 @@ where
     };
     let name = ColumnNumber::from(1_u32);
     let input = InputNumber::from(0_usize);
-    let offers = FxHashMap::default();
+    let offers = TargetOffers::default();
     if exact.find_source_column(plan, &source, &ColumnName::from("name".to_owned()))
         != Proof::Proven(SourceColumnInfo {
             column: name,
@@ -395,7 +398,7 @@ where
     {
         return Err(ReplayError::new("function.name must trace to the catalog"));
     }
-    verify_rule_clause_contracts(exact, plan, node, &offers)?;
+    verify_rule_clause_contracts(exact, plan, node, &offers.0)?;
     verify_projections(exact, plan, node)
 }
 
@@ -430,8 +433,8 @@ where
         exact,
         clause_ctx,
         node,
-        &mut FxHashMap::default(),
-        &mut FxHashSet::default(),
+        &mut ClauseCollectionMemo::default(),
+        &mut ActivePlanNodes::default(),
     );
     let dot = SegmentSeparator::DOT;
     let spelled = Option::<RawClause>::from(WordClausesServicePort::plain_spelled_clause(

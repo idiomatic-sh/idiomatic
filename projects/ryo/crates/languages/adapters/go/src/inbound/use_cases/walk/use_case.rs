@@ -321,7 +321,7 @@ where
                         source: request.source,
                         file: request.file,
                     },
-                    &mut fields,
+                    &mut fields.0,
                 );
                 tree.publish_fields(fields);
                 count

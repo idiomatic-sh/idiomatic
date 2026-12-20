@@ -41,7 +41,9 @@ ryo_language::fills! {
             let names = &mut file.buffers.text;
             for Numbered { id, .. } in owner.nodes.nodes_of_kind(&file.syntax, Kind::Extra(Extra::Decorator)) {
                 let ordinal = owner.writer.decorator_ordinal(&file.syntax, id);
-                if let Some(found) = owner.writer.decoration(&file.syntax, id, names) {
+                if let crate::domain::name_facts::types::DecorationMatch::Decorated(found) =
+                    owner.writer.decoration(&file.syntax, id, names)
+                {
                     rows.write(Row {
                         occurrence: owner.nodes.node_cell(&file.syntax, id),
                         declaration: owner.nodes.node_cell(&file.syntax, ryo_language::Element::from((file.syntax.table,id)).parent),

@@ -4,6 +4,7 @@ use crate::author::concepts::keys;
 use crate::author::concepts::keys::interface::KeysServicePort as _;
 use crate::author::concepts::keys::types::{
     KeyBatch, KeyState, KeyStep, KeyWordPush, RetainedKeyIndex, StructuralKeySlot,
+    StructuralKeySlots,
 };
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
 use ryo_table::table::types::{Count, Position};
@@ -53,7 +54,7 @@ fn reverse_key_pass_keeps_collisions_distinct_and_clears_skipped_scratch() {
     let worker = super::factory::new(probe.clone(), keys::factory::new(Off));
 
     let mut index = RetainedKeyIndex::default();
-    let mut classes = vec![StructuralKeySlot::Class(Position::from(88))];
+    let mut classes = StructuralKeySlots(vec![StructuralKeySlot::Class(Position::from(88))]);
     let mut visits = Vec::new();
     let answer = bind(&worker, &mut index, &mut classes, |at, index, assigned| {
         let raw = u32::from(at);
@@ -79,7 +80,7 @@ fn reverse_key_pass_keeps_collisions_distinct_and_clears_skipped_scratch() {
     assert_eq!(answer, KeyBatch::Complete);
     assert_eq!(visits, [3, 2, 1, 0]);
     assert_eq!(
-        classes,
+        classes.0,
         [
             StructuralKeySlot::Class(Position::from(0)),
             StructuralKeySlot::Class(Position::from(3)),
@@ -96,7 +97,7 @@ fn refused_key_pass_withholds_suffix_and_clears_on_the_next_empty_file() {
     let worker = super::factory::new(probe.clone(), keys::factory::new(Off));
 
     let mut index = RetainedKeyIndex::<Position, u32>::default();
-    let mut classes = Vec::new();
+    let mut classes = StructuralKeySlots::default();
     let result = bind(&worker, &mut index, &mut classes, |at, _, _| {
         if u32::from(at) == 0 {
             KeyStep::Refused
@@ -106,12 +107,12 @@ fn refused_key_pass_withholds_suffix_and_clears_on_the_next_empty_file() {
     })
     .classify(Count::from(2_usize));
     assert_eq!(result, KeyBatch::Partial);
-    assert_eq!(classes.len(), 0);
+    assert_eq!(classes.0.len(), 0);
     assert_eq!(index.state, KeyState::Partial);
     check(&mut bind(&worker, &mut index, &mut classes, |_, _, _| {
         panic!("invalid size")
     }));
-    assert_eq!(classes.len(), 0);
+    assert_eq!(classes.0.len(), 0);
     assert_eq!(
         bind(&worker, &mut index, &mut classes, |_, _, _| panic!(
             "empty file"
@@ -119,7 +120,7 @@ fn refused_key_pass_withholds_suffix_and_clears_on_the_next_empty_file() {
         .classify(Count::from(0_usize)),
         KeyBatch::Complete
     );
-    assert_eq!(classes.len(), 0);
+    assert_eq!(classes.0.len(), 0);
     assert_eq!(index.records.len(), 0);
     assert_eq!(probe.0.load(Ordering::SeqCst), 3);
 }
@@ -131,7 +132,7 @@ fn check(service: &mut impl ClassifyServicePort) {
 fn bind<'a, S, Word, B>(
     worker: &'a S,
     index: &'a mut RetainedKeyIndex<Position, Word>,
-    classes: &'a mut Vec<StructuralKeySlot>,
+    classes: &'a mut StructuralKeySlots,
     build: B,
 ) -> S::Session<'a, Word, B>
 where

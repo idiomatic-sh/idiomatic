@@ -14,6 +14,7 @@ use crate::partition::concepts::anchors::types::AnchorMode;
 use crate::partition::concepts::classify::interface::ClassifyServicePort;
 use crate::partition::concepts::classify::types::LocalClassCandidate;
 use crate::partition::concepts::columns::types::Locality;
+use crate::partition::concepts::columns::types::StepSet;
 use instrumentation::Off;
 use ryo_operators::steps::types::StepNumber;
 use std::collections::BTreeSet;
@@ -42,15 +43,17 @@ fn check(service: &impl ClassifyServicePort) {
         declared: &[],
         bound_observations: &[],
     });
-    let excluded = BTreeSet::new();
+    let excluded = StepSet::default();
     assert_eq!(
-        service.classify(
-            &expanded.steps,
-            AnchorMode::Ordinary,
-            &[],
-            &excluded,
-            LocalClassCandidate::Absent,
-        ),
+        service
+            .classify(
+                &expanded.steps,
+                AnchorMode::Ordinary,
+                &[],
+                &excluded,
+                LocalClassCandidate::Absent,
+            )
+            .0,
         [Locality::Local; 2]
     );
     let BaseUse::Catalog { scope, .. } = &mut expanded.steps.0.bases[0][0] else {
@@ -58,13 +61,15 @@ fn check(service: &impl ClassifyServicePort) {
     };
     *scope = RowScope::Project;
     assert_eq!(
-        service.classify(
-            &expanded.steps,
-            AnchorMode::Ordinary,
-            &[],
-            &BTreeSet::from([StepNumber::from(0_usize)]),
-            LocalClassCandidate::Absent
-        )[0],
+        service
+            .classify(
+                &expanded.steps,
+                AnchorMode::Ordinary,
+                &[],
+                &StepSet(BTreeSet::from([StepNumber::from(0_usize),])),
+                LocalClassCandidate::Absent
+            )
+            .0[0],
         Locality::Wide
     );
 }

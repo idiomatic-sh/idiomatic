@@ -1,13 +1,13 @@
 //! Contract for the `spec_lookup` domain concept.
 
-use super::types::{Declares, Underlying};
+use super::types::{SpecDeclaration, SpecNode, Underlying};
 use crate::domain::file_view::types::WalkedTree;
 use ryo_language::NodeId;
 use ryo_language::Position;
 /// Operations for reading Go `ValueSpec`, `TypeSpec`, and `ImportSpec` declarations.
 pub(crate) trait SpecLookupServicePort {
     /// Returns what the enclosing `GenDecl` of `spec` declares.
-    fn declares(&self, tree: &WalkedTree<'_>, spec: Position) -> Option<Declares>;
+    fn declares(&self, tree: &WalkedTree<'_>, spec: Position) -> SpecDeclaration;
     /// Iterates the names declared by a `ValueSpec`.
     fn names<'a>(
         &self,
@@ -15,19 +15,19 @@ pub(crate) trait SpecLookupServicePort {
         spec: Position,
     ) -> impl Iterator<Item = Position> + 'a;
     /// Returns the explicit type node of a `ValueSpec`, if present.
-    fn value_type(&self, tree: &WalkedTree<'_>, spec: Position) -> Option<Position>;
+    fn value_type(&self, tree: &WalkedTree<'_>, spec: Position) -> SpecNode;
     /// Returns the declared type node of a `TypeSpec`.
-    fn declared_type(&self, tree: &WalkedTree<'_>, spec: Position) -> Option<Position>;
+    fn declared_type(&self, tree: &WalkedTree<'_>, spec: Position) -> SpecNode;
     /// Classifies the underlying kind of a `TypeSpec` (`Structure`, `Interface`, `Alias`, `Other`).
     fn underlying(&self, tree: &WalkedTree<'_>, spec: Position) -> Underlying;
     /// Returns the leading identifier name of a `TypeSpec` or `ImportSpec`.
-    fn name(&self, tree: &WalkedTree<'_>, spec: Position) -> Option<Position>;
+    fn name(&self, tree: &WalkedTree<'_>, spec: Position) -> SpecNode;
     /// Returns the explicit package alias identifier of an `ImportSpec`.
-    fn import_name(&self, tree: &WalkedTree<'_>, spec: Position) -> Option<Position>;
+    fn import_name(&self, tree: &WalkedTree<'_>, spec: Position) -> SpecNode;
     /// Returns the import path string literal of an `ImportSpec`.
-    fn import_path(&self, tree: &WalkedTree<'_>, spec: Position) -> Option<Position>;
-    /// Returns `Some(ident)` when `ident` stands in a syntactic type position.
-    fn written_as_type(&self, tree: &WalkedTree<'_>, ident: Position) -> Option<Position>;
+    fn import_path(&self, tree: &WalkedTree<'_>, spec: Position) -> SpecNode;
+    /// Returns `Present(ident)` when `ident` stands in a syntactic type position.
+    fn written_as_type(&self, tree: &WalkedTree<'_>, ident: Position) -> SpecNode;
     /// Returns the owning `TypeSpec`, `FuncDecl`, or file `NodeId` enclosing `at`.
     fn holder(&self, tree: &WalkedTree<'_>, at: Position) -> NodeId;
 }

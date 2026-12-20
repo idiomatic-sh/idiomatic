@@ -71,6 +71,7 @@ use ryo_relations::description::types::LanguageName;
 use ryo_relations::rows::interface::RowsServicePort as Rows;
 use ryo_relations::terms::types::{AbsenceCause, UnknownName};
 use ryo_symbols::intern::interface::InternServicePort as Dictionaries;
+use ryo_symbols::intern::types::TextIds;
 use ryo_symbols::intern::types::{Dictionary, DictionaryRestoreFault, DictionarySnapshot};
 use ryo_symbols::lookup::interface::LookupServicePort as Lookup;
 use ryo_symbols::lookup::types::{
@@ -994,7 +995,7 @@ impl<D: Dictionaries<Instruments = RegistrationProbe>> Dictionaries
         &self,
         words: &mut Dictionary,
         input: impl IntoIterator<Item = Result<B, E>>,
-        ids: &mut Vec<TextId>,
+        ids: &mut TextIds,
     ) -> Result<(), E>
     where
         B: AsRef<[u8]>,

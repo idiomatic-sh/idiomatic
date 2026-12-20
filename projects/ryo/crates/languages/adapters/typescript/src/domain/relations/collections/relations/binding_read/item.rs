@@ -63,7 +63,9 @@ ryo_language::fills! {
             file,
             &[Kind::Node(Node::Identifier), Kind::Node(Node::JSXIdentifier)],
         ) {
-            let Some(context) = bindings.context(file, &mut words, at) else {
+            let crate::domain::bindings::types::ReferenceContext::Present(context) =
+                bindings.context(file, &mut words, at)
+            else {
                 continue;
             };
             {

@@ -38,8 +38,8 @@ fn decode_projection_within_output_budget() {
                 service.build_operator_call(
                     lookup,
                     given.operator,
-                    given.arguments,
-                    given.written_inputs
+                    ryo_plan::arguments::types::LoweredArgs(given.arguments),
+                    ryo_operators::operands::types::StepInputs(given.written_inputs)
                 ),
                 Ok(expected)
             );

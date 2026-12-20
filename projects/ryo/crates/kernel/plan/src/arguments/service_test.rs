@@ -90,7 +90,7 @@ fn last_value_replaces_the_first_argument_without_changing_its_position() {
     let point = "ryo_plan::expansion::concepts::arguments::service::deduplicate_args";
     assert_eq!(count_enters(&log.events(), point), 0);
     assert_eq!(
-        owner.deduplicate_args(&call.arguments),
+        owner.deduplicate_args(&call.arguments).0,
         vec![&call.arguments[2], &call.arguments[1]]
     );
     assert_eq!(count_enters(&log.events(), point), 1);
@@ -179,9 +179,15 @@ fn check(reader: &(impl ArgumentsServicePort + DeduplicationServicePort)) {
         reader.take_optional_column(&mut input(), key),
         Err(refusal())
     );
-    assert_eq!(reader.take_texts(&mut list(), key), Ok(vec![literal()]));
+    assert_eq!(
+        reader.take_texts(&mut list(), key),
+        Ok(super::types::LiteralTexts(vec![literal()]))
+    );
     assert_eq!(reader.take_texts(&mut scalar(), key), Err(refusal()));
-    assert_eq!(reader.take_columns(&mut list(), key), Ok(vec![column()]));
+    assert_eq!(
+        reader.take_columns(&mut list(), key),
+        Ok(super::types::ColumnNames(vec![column()]))
+    );
     assert_eq!(reader.take_columns(&mut scalar(), key), Err(refusal()));
     let n = WholeNumber::from(3_i64);
     let mut number = given(LoweredArgValue::Constant(PlanConstant::Number(
@@ -203,5 +209,5 @@ fn check(reader: &(impl ArgumentsServicePort + DeduplicationServicePort)) {
         panic!("project")
     };
     let writes = &call.arguments;
-    assert_eq!(reader.deduplicate_args(writes), [&writes[2], &writes[1]]);
+    assert_eq!(reader.deduplicate_args(writes).0, [&writes[2], &writes[1]]);
 }

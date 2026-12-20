@@ -2,9 +2,10 @@
 //! It visits in tree order, so parents and preceding siblings are available when a node opens.
 use super::constants::{MODULE, WILDCARD};
 use super::interface::{BuildLexicalServicePort, ModelLexicalServicePort};
+use super::types::FoundNode;
 use super::types::{
-    AnnotationMark, ImportLevel, ImportOrigin, ImportRename, LexicalModel, NameHazard, NameUse,
-    NodeClass, ScopeForm, SyntaxForm, TypedTree,
+    AliasOrigin, AnnotationMark, ImportLevel, ImportOrigin, ImportRename, LexicalModel, NameHazard,
+    NameUse, NodeClass, ScopeForm, ScopeOpening, SyntaxForm, TypedTree,
 };
 use crate::domain::model_names::constants::NO_NAME;
 use crate::domain::model_names::interface::InternNamesServicePort;
@@ -288,19 +289,18 @@ impl<I: Instruments, N: InternNamesServicePort> ModelLexicalServicePort
     }
 
     fn span_of(&self, tree: TypedTree<'_, '_>, at: Position) -> ByteSpan {
-        let (start, end) =
-            self.node_at(tree, at)
-                .map_or((Offset::from(0), Offset::from(0)), |node| {
-                    (
-                        Offset::from(node.start().to_u32()),
-                        Offset::from(node.end().to_u32()),
-                    )
-                });
+        let (start, end) = match self.node_at(tree, at) {
+            FoundNode::Present(node) => (
+                Offset::from(node.start().to_u32()),
+                Offset::from(node.end().to_u32()),
+            ),
+            FoundNode::Absent => (Offset::from(0), Offset::from(0)),
+        };
         ByteSpan { start, end }
     }
 
-    fn node_at<'a>(&self, tree: TypedTree<'_, 'a>, at: Position) -> Option<AnyNodeRef<'a>> {
-        tree.nodes.get(usize::from(self.index_of(at))).copied()
+    fn node_at<'a>(&self, tree: TypedTree<'_, 'a>, at: Position) -> FoundNode<'a> {
+        FoundNode::from(tree.nodes.get(usize::from(self.index_of(at))).copied())
     }
 
     fn entry<T>(&self, column: &[T], at: Position) -> T
@@ -335,25 +335,25 @@ impl<I: Instruments, N: InternNamesServicePort> ModelLexicalServicePort
             .unwrap_or(NO_NAME)
     }
 
-    fn scope_form(&self, class: NodeClass) -> Option<ScopeForm> {
+    fn scope_form(&self, class: NodeClass) -> ScopeOpening {
         if matches!(
             class,
             NodeClass::ListComp | NodeClass::SetComp | NodeClass::DictComp
         ) {
-            return Some(ScopeForm::Comprehension);
+            return ScopeOpening::Opens(ScopeForm::Comprehension);
         }
         if matches!(class, NodeClass::Module) {
-            Some(ScopeForm::Module)
+            ScopeOpening::Opens(ScopeForm::Module)
         } else if matches!(class, NodeClass::FunctionDef) {
-            Some(ScopeForm::Function)
+            ScopeOpening::Opens(ScopeForm::Function)
         } else if matches!(class, NodeClass::ClassDef) {
-            Some(ScopeForm::Class)
+            ScopeOpening::Opens(ScopeForm::Class)
         } else if matches!(class, NodeClass::Lambda) {
-            Some(ScopeForm::Lambda)
+            ScopeOpening::Opens(ScopeForm::Lambda)
         } else if matches!(class, NodeClass::Generator) {
-            Some(ScopeForm::Generator)
+            ScopeOpening::Opens(ScopeForm::Generator)
         } else {
-            None
+            ScopeOpening::NotScope
         }
     }
 
@@ -396,8 +396,9 @@ impl<I: Instruments, N: InternNamesServicePort> ModelLexicalServicePort
         tree: TypedTree<'_, '_>,
         at: Position,
         name: NameCode,
-        origin: Option<ImportOrigin>,
+        origin: AliasOrigin,
     ) {
+        let origin = Option::<ImportOrigin>::from(origin);
         let nodes = tree.nodes;
         let parents = tree.parents;
         let ends = tree.ends;
@@ -446,7 +447,7 @@ impl<I: Instruments, N: InternNamesServicePort> ModelLexicalServicePort
             .flatten()
         {
             self.scope_at(model, owner)
-        } else if self.scope_form(parent_class).is_some() {
+        } else if matches!(self.scope_form(parent_class), ScopeOpening::Opens(_)) {
             self.evaluated(model, parent, parent_class, class)
         } else {
             self.scope_at(model, parent)
@@ -488,18 +489,19 @@ impl<I: Instruments, N: InternNamesServicePort> BuildLexicalServicePort
                 let written = alias.name.as_str();
                 let head = written.split(DOT).next().unwrap_or_default();
                 let parent = self.parent_of(tree, at);
-                let (level, module) =
-                    if let Some(AnyNodeRef::StmtImportFrom(from)) = self.node_at(tree, parent) {
-                        (
-                            Some(ImportLevel(from.level)),
-                            from.module.as_ref().map_or(NO_NAME, |module| {
-                                self.names.intern(names, NameText::from(module.as_str()))
-                            }),
-                        )
-                    } else {
-                        (None, NO_NAME)
-                    };
-                Some(ImportOrigin {
+                let (level, module) = if let FoundNode::Present(AnyNodeRef::StmtImportFrom(from)) =
+                    self.node_at(tree, parent)
+                {
+                    (
+                        Some(ImportLevel(from.level)),
+                        from.module.as_ref().map_or(NO_NAME, |module| {
+                            self.names.intern(names, NameText::from(module.as_str()))
+                        }),
+                    )
+                } else {
+                    (None, NO_NAME)
+                };
+                AliasOrigin::Imported(ImportOrigin {
                     at,
                     level,
                     module,
@@ -512,7 +514,7 @@ impl<I: Instruments, N: InternNamesServicePort> BuildLexicalServicePort
                     },
                 })
             } else {
-                None
+                AliasOrigin::NotAlias
             };
             self.opened(model, tree, at, name, origin);
         }

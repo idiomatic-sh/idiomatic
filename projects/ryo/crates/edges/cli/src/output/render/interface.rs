@@ -1,8 +1,7 @@
 //! Private render contract selected once from `--format`.
 use crate::output::progress::ProgressMode;
-use crate::output::render::types::{AnswerForm, Document, EncodedAnswer, Opened};
+use crate::output::render::types::{AnswerForm, Document, EncodedAnswer, Opened, ProgressGuard};
 use std::io::Result as IoResult;
-use tracing::subscriber::DefaultGuard;
 
 /// How a command prints; one adapter per format (terminal, JSON, Markdown, quiet), picked once at
 /// composition so no other code matches on the format.
@@ -27,8 +26,8 @@ pub(crate) trait RenderOutboundPort: Send + Sync {
     fn progress_mode(&self) -> ProgressMode;
 
     /// Installs the scoped tracing progress layer for this invocation when drawn on a terminal.
-    #[must_use = "keep the returned DefaultGuard alive while the command runs"]
-    fn install_progress(&self) -> Option<DefaultGuard>;
+    #[must_use = "keep the returned ProgressGuard alive while the command runs"]
+    fn install_progress(&self) -> ProgressGuard;
 
     /// How an answer reaches stdout: [`Document::Whole`] for JSON, [`Document::Lines`] otherwise.
     fn document(&self) -> Document;

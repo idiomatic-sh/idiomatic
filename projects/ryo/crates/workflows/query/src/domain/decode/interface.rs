@@ -1,6 +1,9 @@
 //! Contract for pure decoding of engine answer tables and tabular `rows` projection.
 
-use super::types::{DecodedAnswer, EmittedRow, ProjectedRows, QueryPlurality, RowLimit};
+use super::types::{
+    DecodedAnswer, DecodedEmittedRows, EmittedRow, ProjectedRows, QueryColumnHeadings,
+    QueryPlurality, RowLimit,
+};
 use ryo_engine::answers::types::AnswerWords;
 use ryo_engine::cross_file::types::CrossFilePartial;
 use ryo_engine::scan::types::PartialRead;
@@ -9,7 +12,6 @@ use ryo_plan::expansion::types::PlanEmit;
 use ryo_plan::lower::schema::RuleId;
 use ryo_table::stored_read::interface::StoredReadServicePort;
 use ryo_table::table::schema::Shape;
-use ryo_table::table::types::ColumnName;
 
 /// Pure answer decoding and tabular row projection contract.
 pub(crate) trait DecodeServicePort: Send + Sync {
@@ -43,7 +45,7 @@ pub(crate) trait DecodeServicePort: Send + Sync {
     /// truncation.
     fn project_rows(
         &self,
-        query_headings: &[Vec<ColumnName>],
+        query_headings: &[QueryColumnHeadings],
         emitted: &[EmittedRow],
         limit: RowLimit,
         plurality: QueryPlurality,
@@ -59,7 +61,7 @@ pub(crate) trait DecodeTableServicePort {
         emit: &PlanEmit,
         shape: &Shape,
         words: &AnswerWords,
-    ) -> Vec<EmittedRow>;
+    ) -> DecodedEmittedRows;
 
     /// Decodes the bound `Rows` answer table and its partial reads into [`DecodedAnswer`].
     fn decode_rows_answer(

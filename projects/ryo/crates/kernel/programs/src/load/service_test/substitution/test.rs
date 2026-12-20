@@ -12,8 +12,8 @@ use crate::load::concepts::assembly;
 use crate::load::concepts::assembly::interface::AssemblyServicePort;
 use crate::load::concepts::catalog_parse;
 use crate::load::concepts::catalog_parse::interface::CatalogParseServicePort;
-use crate::load::concepts::catalog_parse::types::ParsedLoad;
 use crate::load::concepts::catalog_parse::types::RuleOrderEntry;
+use crate::load::concepts::catalog_parse::types::{ParsedLoad, PreRefusedRules};
 use crate::load::errors::RuleRefusal;
 use crate::load::types::Admission;
 use crate::load::types::CompactCatalog;
@@ -37,7 +37,6 @@ use ryo_relations::catalog::types::Relation;
 use ryo_relations::description::types::HostedRelation;
 
 use ryo_table::table::types::Count;
-use std::collections::HashMap;
 use std::sync::Mutex;
 use std::sync::atomic::Ordering;
 
@@ -81,7 +80,7 @@ impl<T: AdmissionServicePort> AdmissionServicePort for Traced<'_, T> {
         &self,
         plan: &Plan,
         order: &[RuleOrderEntry],
-        pre_refused: &HashMap<RuleOrdinal, RuleRefusal>,
+        pre_refused: &PreRefusedRules,
     ) -> ClassifiedCandidates {
         cases::lock(self.events).push(Stage::Classify);
         self.inner

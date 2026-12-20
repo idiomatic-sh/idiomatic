@@ -489,7 +489,7 @@ where
     let owned = tables.wrap_owned(
         shape.clone(),
         rows,
-        vec![vec![1_u64.into(); keys.len()], keys.to_vec()],
+        PoolColumns(vec![vec![1_u64.into(); keys.len()], keys.to_vec()]),
     );
     let mut columns = PoolColumns(Vec::new());
     let charge = tables.pool().take_retained(rows, 2.into(), &mut columns);
@@ -500,7 +500,7 @@ where
     {
         column.extend(data);
     }
-    let retained = tables.wrap_owned_with_retained(shape.clone(), rows, columns.0, charge);
+    let retained = tables.wrap_owned_with_retained(shape.clone(), rows, columns, charge);
     let cache = tables.columns().new_cache(Count::from(1));
     let cursor = tables.columns().lent_column(
         &cache,

@@ -1,18 +1,17 @@
 //! The `readiness` contract.
 
+use super::types::AdmittedFileIds;
+use super::types::CandidatePlaces;
 use super::types::LocateCache;
 use super::types::ReadinessRequest;
 use super::types::ReadinessVerdict;
-use crate::answers::types::AnswerPlace;
 use crate::completeness::types::IncompleteRead;
-use crate::cross_file::concepts::framing::types::FileSource;
+use crate::cross_file::concepts::framing::types::{CarriedNodeSet, FileSourceMap};
 use crate::cross_file::concepts::last_reader::interface::HandoverRetentionServicePort;
 use crate::cross_file::types::RequestFile;
 use crate::scan::errors::FileRefusal;
 use crate::source_read::interface::SourceReadServicePort;
 use instrumentation::Instruments;
-use rustc_hash::FxHashMap;
-use rustc_hash::FxHashSet;
 use ryo_language::author::types::FilePath;
 use ryo_operators::prepare::types::PreparedProgram;
 use ryo_operators::steps::types::PlanNodeId;
@@ -50,7 +49,7 @@ pub trait ReadinessServicePort: Send + Sync {
         files: &[RequestFile<'_>],
         inventory: &[FilePath],
         inventory_numbers: &[FileId],
-    ) -> Result<Vec<FileId>, FileRefusal>;
+    ) -> Result<AdmittedFileIds, FileRefusal>;
     /// Validates every demanded non-carried operator step in `plan` for cross-file scope safety.
     ///
     /// # Errors
@@ -61,7 +60,7 @@ pub trait ReadinessServicePort: Send + Sync {
         &self,
         plan: &PreparedProgram,
         root: PlanNodeId,
-        carried_nodes: &FxHashSet<PlanNodeId>,
+        carried_nodes: &CarriedNodeSet,
         incomplete: &[IncompleteRead],
     ) -> Result<(), FileRefusal>;
 }
@@ -94,6 +93,6 @@ pub trait CandidateServicePort<S: Tables> {
         table: &S::Table,
         shape: &Shape,
         emit: &BoundEmit,
-        file_sources: &FxHashMap<FileId, FileSource<'_>>,
-    ) -> Result<Vec<AnswerPlace>, FileRefusal>;
+        file_sources: &FileSourceMap<'_>,
+    ) -> Result<CandidatePlaces, FileRefusal>;
 }

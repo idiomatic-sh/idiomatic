@@ -1,19 +1,19 @@
 //! Join worker populations and resolve operator inputs.
 use super::types::InventoryPresence;
+use super::types::JoinedFrontierTables;
 use super::types::JoinedHandovers;
 use super::types::PhaseInputs;
 use super::types::PhaseResources;
 use super::types::ShardPaths;
+use crate::cross_file::concepts::framing::types::MissingFiles;
 use crate::cross_file::concepts::last_reader::interface::HandoverRetentionServicePort;
 use crate::cross_file::types::CollectedPopulation;
 use crate::scan::errors::FileRefusal;
 use crate::scan::types::BindingPlace;
 use crate::scan::types::RequestPlace;
 use instrumentation::Instruments;
-use rustc_hash::FxHashMap;
 use ryo_operators::file_resources::interface::FileResourcesServicePort as Resources;
 use ryo_operators::plan_inputs::interface::PlanInputsServicePort as PlanInputs;
-use ryo_operators::prepare::types::InputNumber;
 use ryo_operators::run::interface::RunServicePort;
 use ryo_plan::partition::types::Cut;
 use ryo_relations::catalog::types::Relation;
@@ -22,7 +22,6 @@ use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::tree_lookup::interface::TreeLookupServicePort;
-use std::collections::BTreeSet;
 
 /// Selected joining behavior for worker frames.
 pub trait JoinedServicePort: Send + Sync {
@@ -72,7 +71,7 @@ pub trait JoinedFrontiersServicePort<S: Tables> {
         binding: BindingPlace,
         request: RequestPlace,
         joined: &JoinedHandovers<S>,
-    ) -> Result<FxHashMap<InputNumber, S::Table>, FileRefusal>;
+    ) -> Result<JoinedFrontierTables<S::Table>, FileRefusal>;
 }
 
 /// Join one request's rows on the bound worker.
@@ -86,7 +85,7 @@ pub trait JoinedSessionServicePort<S: Tables> {
     fn build_inventory_table(
         self,
         admitted: &[FileId],
-        missing: &BTreeSet<FileId>,
+        missing: &MissingFiles,
         inventory_state: InventoryPresence,
     ) -> Result<S::Table, FileRefusal>;
     /// Re-numbers a packed closed project relation into the active worker's file and word numbering

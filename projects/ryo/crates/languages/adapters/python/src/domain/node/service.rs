@@ -2,9 +2,10 @@
 use super::interface::{
     InterpolationServicePort, NodeIndexServicePort, NodeServicePort, WriteNodeServicePort,
 };
-use super::types::{Numbered, SyntaxFile, TypedIndex, WalkedAstView};
+use super::types::{NodePosition, Numbered, SyntaxFile, TypedIndex, TypedNodes, WalkedAstView};
 use crate::domain::extras::types::Extra as TypedExtra;
 use crate::domain::labels::types::Field;
+use crate::domain::model_lexical::types::FoundNode;
 use crate::domain::model_lexical::types::{EmbeddedSite, TypedTree};
 use crate::domain::model_names::interface::NameBatchServicePort;
 use crate::domain::nodes::types::Node as TypedNode;
@@ -103,8 +104,8 @@ impl<C: CellsServicePort + Clone, I: Instruments> NodeServicePort for NodeServic
     fn instruments(&self) -> &I {
         &self.instruments
     }
-    fn id_of<'t>(&self, node: impl Into<AnyNodeRef<'t>>) -> Option<Position> {
-        node.into().node_index().load().as_u32().map(Position::from)
+    fn id_of<'t>(&self, node: impl Into<AnyNodeRef<'t>>) -> NodePosition {
+        NodePosition::from(node.into().node_index().load().as_u32().map(Position::from))
     }
 
     fn table_id(&self, segments: &[EmbeddedSite], place: Position) -> Position {
@@ -120,7 +121,7 @@ impl<C: CellsServicePort + Clone, I: Instruments> NodeServicePort for NodeServic
             })
     }
 
-    fn place_of_id(&self, tree: TypedTree<'_, '_>, id: Position) -> Option<Position> {
+    fn place_of_id(&self, tree: TypedTree<'_, '_>, id: Position) -> NodePosition {
         let after = tree.segments.partition_point(|segment| segment.root <= id);
         let place = after
             .checked_sub(1_usize)
@@ -131,29 +132,32 @@ impl<C: CellsServicePort + Clone, I: Instruments> NodeServicePort for NodeServic
                         .saturating_add(u32::from(id).saturating_sub(u32::from(segment.root))),
                 )
             });
-        (usize::from(self.index_of(place)) < tree.nodes.len()
-            && self.table_id(tree.segments, place) == id)
-            .then_some(place)
+        NodePosition::from(
+            (usize::from(self.index_of(place)) < tree.nodes.len()
+                && self.table_id(tree.segments, place) == id)
+                .then_some(place),
+        )
     }
 
-    fn keyed_id(&self, file: FileId, key: CellWord) -> Option<Position> {
+    fn keyed_id(&self, file: FileId, key: CellWord) -> NodePosition {
         let id = self.cells.node_position(NodeId::from(u64::from(key)));
-        (u64::from(self.cells.node_id(file, id)) == u64::from(key)).then_some(id)
+        NodePosition::from(
+            (u64::from(self.cells.node_id(file, id)) == u64::from(key)).then_some(id),
+        )
     }
 
-    fn keyed_place(
-        &self,
-        file: FileId,
-        tree: TypedTree<'_, '_>,
-        key: CellWord,
-    ) -> Option<Position> {
-        let id = self.keyed_id(file, key)?;
+    fn keyed_place(&self, file: FileId, tree: TypedTree<'_, '_>, key: CellWord) -> NodePosition {
+        let NodePosition::Present(id) = self.keyed_id(file, key) else {
+            return NodePosition::Absent;
+        };
         self.place_of_id(tree, id)
     }
 
-    fn keyed_node(&self, file: &SyntaxFile<'_>, key: CellWord) -> Option<Position> {
-        self.keyed_id(file.file, key)
-            .filter(|id| usize::from(self.index_of(*id)) < file.nodes.len())
+    fn keyed_node(&self, file: &SyntaxFile<'_>, key: CellWord) -> NodePosition {
+        NodePosition::from(
+            Option::from(self.keyed_id(file.file, key))
+                .filter(|id| usize::from(self.index_of(*id)) < file.nodes.len()),
+        )
     }
 
     fn own_end(&self, file: &SyntaxFile<'_>) -> Position {
@@ -168,8 +172,8 @@ impl<C: CellsServicePort + Clone, I: Instruments> NodeServicePort for NodeServic
         )
     }
 
-    fn node_at<'f>(&self, file: &SyntaxFile<'f>, id: Position) -> Option<AnyNodeRef<'f>> {
-        file.nodes.get(usize::from(self.index_of(id))).copied()
+    fn node_at<'f>(&self, file: &SyntaxFile<'f>, id: Position) -> FoundNode<'f> {
+        FoundNode::from(file.nodes.get(usize::from(self.index_of(id))).copied())
     }
 
     #[cfg(test)]
@@ -202,12 +206,16 @@ impl<C: CellsServicePort + Clone, I: Instruments> NodeServicePort for NodeServic
             })
     }
 
-    fn semantic_node<'f>(&self, file: &SyntaxFile<'f>, id: Position) -> Option<AnyNodeRef<'f>> {
-        let place = self.place_of_id(file.tree, id)?;
-        file.tree
-            .nodes
-            .get(usize::from(self.index_of(place)))
-            .copied()
+    fn semantic_node<'f>(&self, file: &SyntaxFile<'f>, id: Position) -> FoundNode<'f> {
+        let NodePosition::Present(place) = self.place_of_id(file.tree, id) else {
+            return FoundNode::Absent;
+        };
+        FoundNode::from(
+            file.tree
+                .nodes
+                .get(usize::from(self.index_of(place)))
+                .copied(),
+        )
     }
 
     fn semantic_nodes_of_kind<'f>(
@@ -220,9 +228,7 @@ impl<C: CellsServicePort + Clone, I: Instruments> NodeServicePort for NodeServic
         syntax.table[syntax_types::kind_bits(kind)]
             .iter()
             .filter_map(move |&id| {
-                reader
-                    .semantic_node(&syntax, id)
-                    .map(|node| Numbered { id, node })
+                Option::from(reader.semantic_node(&syntax, id)).map(|node| Numbered { id, node })
             })
     }
 
@@ -292,7 +298,7 @@ impl<C: CellsServicePort + Clone, I: Instruments> NodeServicePort for NodeServic
     }
 
     fn scope_id(&self, file: &SyntaxFile<'_>, scope_of: &[Position], id: Position) -> Position {
-        self.place_of_id(file.tree, id)
+        Option::from(self.place_of_id(file.tree, id))
             .and_then(|place| scope_of.get(usize::from(self.index_of(place))))
             .map_or(Position::from(0_u32), |&place| {
                 self.table_id(file.tree.segments, place)
@@ -307,22 +313,22 @@ impl<C: CellsServicePort + Clone, I: Instruments> NodeServicePort for NodeServic
         = NodeService<&'a Self, &'a I, &'a V, &'a mut O>
     where
         Self: 'a;
-    fn collect_mod_nodes<'t>(&self, module: &'t Mod, nodes: &mut Vec<AnyNodeRef<'t>>) {
+    fn collect_mod_nodes<'t>(&self, module: &'t Mod, nodes: &mut TypedNodes<'t>) {
         let mut collector = NodeService {
             cells: &self.cells,
             instruments: &self.instruments,
             spelling: (),
-            output: nodes,
+            output: &mut nodes.0,
         };
         collector.visit_mod(module);
     }
 
-    fn collect_expr_nodes<'t>(&self, exprs: &'t [ModExpression], nodes: &mut Vec<AnyNodeRef<'t>>) {
+    fn collect_expr_nodes<'t>(&self, exprs: &'t [ModExpression], nodes: &mut TypedNodes<'t>) {
         let mut collector = NodeService {
             cells: &self.cells,
             instruments: &self.instruments,
             spelling: (),
-            output: nodes,
+            output: &mut nodes.0,
         };
         for expr in exprs {
             collector.visit_expr(&expr.body);

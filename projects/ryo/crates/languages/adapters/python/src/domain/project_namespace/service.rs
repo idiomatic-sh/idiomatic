@@ -4,11 +4,12 @@ use super::constants::{
 };
 use super::interface::{NamespaceQueriesServicePort, ProjectNamespaceServicePort};
 use super::types::{
-    EntryKind, EntryPresence, EntryShape, FilesystemPath, ImportPath, ImportedRoot,
-    MembershipState, NamespaceMembership, NamespaceMemberships, Prefix, PrefixProbeOutcome,
-    ProbeBuffer,
+    CandidatePaths, EntryKind, EntryPresence, EntryShape, FileImportedRoots, FilesystemPath,
+    ImportPath, ImportedRoot, ImportedRoots, IncompleteNoteFiles, MembershipState,
+    NamespaceMembership, NamespaceMemberships, ObservedPresence, Prefix, PrefixProbeOutcome,
+    ProbeBuffer, SearchRoots,
 };
-use crate::domain::fact_notes::types::Note;
+use crate::domain::fact_notes::types::{Note, PythonFileNote};
 use ryo_language::FileId;
 use ryo_language::Instruments;
 use ryo_language::NameText;
@@ -90,17 +91,19 @@ impl<I: Instruments> ProjectNamespaceService<I> {
 }
 
 impl<I: Instruments> ProjectNamespaceServicePort for ProjectNamespaceService<I> {
-    fn imported_roots(&self, notes: &[Option<Note>]) -> Vec<ImportedRoot> {
+    fn imported_roots(&self, notes: &[PythonFileNote]) -> ImportedRoots {
         let mut roots = BTreeSet::new();
         for (number, note) in notes.iter().enumerate() {
-            let Some(note) = note else { continue };
+            let PythonFileNote::Recorded(note) = note else {
+                continue;
+            };
             let file_id = FileId::from(u32::try_from(number).unwrap_or(u32::MAX));
             roots.extend(self.imported_roots_of(file_id, note));
         }
-        roots.into_iter().collect()
+        ImportedRoots(roots.into_iter().collect())
     }
 
-    fn imported_roots_of(&self, number: FileId, note: &Note) -> BTreeSet<ImportedRoot> {
+    fn imported_roots_of(&self, number: FileId, note: &Note) -> FileImportedRoots {
         let mut roots = BTreeSet::new();
         for import in &note.imports {
             if import.level.0 != 0 {
@@ -121,18 +124,18 @@ impl<I: Instruments> ProjectNamespaceServicePort for ProjectNamespaceService<I> 
                 path: ImportPath(import.path.0.clone()),
             });
         }
-        roots
+        FileImportedRoots(roots)
     }
 
     type Session<'a, F>
         = ProjectNamespaceService<&'a I, F>
     where
         Self: 'a,
-        F: Fn(&FilePath, EntryShape) -> Option<EntryPresence>;
+        F: Fn(&FilePath, EntryShape) -> ObservedPresence;
 
     fn session<'a, F>(&'a self) -> impl FnOnce(F) -> Self::Session<'a, F>
     where
-        F: Fn(&FilePath, EntryShape) -> Option<EntryPresence>,
+        F: Fn(&FilePath, EntryShape) -> ObservedPresence,
     {
         move |lookup| ProjectNamespaceService {
             instruments: &self.instruments,
@@ -141,7 +144,7 @@ impl<I: Instruments> ProjectNamespaceServicePort for ProjectNamespaceService<I> 
     }
 }
 
-impl<I: Instruments, F: Fn(&FilePath, EntryShape) -> Option<EntryPresence>>
+impl<I: Instruments, F: Fn(&FilePath, EntryShape) -> ObservedPresence>
     ProjectNamespaceService<&I, F>
 {
     /// Classifies one prefix across all declared `search_roots`, skipping the five child probes under
@@ -150,12 +153,12 @@ impl<I: Instruments, F: Fn(&FilePath, EntryShape) -> Option<EntryPresence>>
     /// A parent answered `Unknown` (`None`) is still probed so uncertainty is never lost.
     fn classify(
         &self,
-        search_roots: Option<&[FilePath]>,
+        search_roots: SearchRoots<'_>,
         prefix: &Prefix,
         parent_directories: Option<&[Option<EntryPresence>]>,
         buf: &mut ProbeBuffer,
     ) -> PrefixProbeOutcome {
-        let Some(search_roots) = search_roots else {
+        let SearchRoots::Declared(search_roots) = search_roots else {
             return PrefixProbeOutcome {
                 kinds: vec![EntryKind::Unknown],
                 directories: Vec::new(),
@@ -175,18 +178,18 @@ impl<I: Instruments, F: Fn(&FilePath, EntryShape) -> Option<EntryPresence>>
                 dir_states.push(Some(EntryPresence::Absent));
                 continue;
             }
-            let module = (self.lookup)(
+            let module = Option::<EntryPresence>::from((self.lookup)(
                 &join_probe(buf, search, fs, NameText::from(MODULE_SUFFIX)),
                 EntryShape::File,
-            );
-            let stub = (self.lookup)(
+            ));
+            let stub = Option::<EntryPresence>::from((self.lookup)(
                 &join_probe(buf, search, fs, NameText::from(STUB_SUFFIX)),
                 EntryShape::File,
-            );
-            let directory = (self.lookup)(
+            ));
+            let directory = Option::<EntryPresence>::from((self.lookup)(
                 &join_probe(buf, search, fs, NameText::from(DIRECTORY_SUFFIX)),
                 EntryShape::Directory,
-            );
+            ));
             dir_states.push(directory);
             module_present |=
                 module == Some(EntryPresence::Present) || stub == Some(EntryPresence::Present);
@@ -194,14 +197,14 @@ impl<I: Instruments, F: Fn(&FilePath, EntryShape) -> Option<EntryPresence>>
                 unknown |= module.is_none() || stub.is_none();
                 continue;
             }
-            let initializer = (self.lookup)(
+            let initializer = Option::<EntryPresence>::from((self.lookup)(
                 &join_probe(buf, search, fs, NameText::from(INIT_SUFFIX)),
                 EntryShape::File,
-            );
-            let stub_initializer = (self.lookup)(
+            ));
+            let stub_initializer = Option::<EntryPresence>::from((self.lookup)(
                 &join_probe(buf, search, fs, NameText::from(STUB_INIT_SUFFIX)),
                 EntryShape::File,
-            );
+            ));
             package_present |= directory == Some(EntryPresence::Present)
                 && (initializer == Some(EntryPresence::Present)
                     || stub_initializer == Some(EntryPresence::Present));
@@ -236,16 +239,12 @@ impl<I: Instruments, F: Fn(&FilePath, EntryShape) -> Option<EntryPresence>>
     }
 }
 
-impl<I: Instruments, F: Fn(&FilePath, EntryShape) -> Option<EntryPresence>>
-    NamespaceQueriesServicePort for ProjectNamespaceService<&I, F>
+impl<I: Instruments, F: Fn(&FilePath, EntryShape) -> ObservedPresence> NamespaceQueriesServicePort
+    for ProjectNamespaceService<&I, F>
 {
-    fn candidates(
-        &self,
-        search_roots: Option<&[FilePath]>,
-        roots: &[ImportedRoot],
-    ) -> Vec<FilePath> {
-        let Some(search_roots) = search_roots else {
-            return Vec::new();
+    fn candidates(&self, search_roots: SearchRoots<'_>, roots: &[ImportedRoot]) -> CandidatePaths {
+        let SearchRoots::Declared(search_roots) = search_roots else {
+            return CandidatePaths::default();
         };
         let ordered = sorted_prefixes(roots);
         let mut directories: BTreeMap<ImportPath, Vec<Option<EntryPresence>>> = BTreeMap::new();
@@ -281,7 +280,8 @@ impl<I: Instruments, F: Fn(&FilePath, EntryShape) -> Option<EntryPresence>>
                     NameText::from(STUB_SUFFIX),
                 ));
                 let dir_path = join_probe(&mut buf, search, fs, NameText::from(DIRECTORY_SUFFIX));
-                let dir_state = (self.lookup)(&dir_path, EntryShape::Directory);
+                let dir_state =
+                    Option::<EntryPresence>::from((self.lookup)(&dir_path, EntryShape::Directory));
                 let _: bool = candidates.insert(dir_path);
                 dir_states.push(dir_state);
                 if dir_state != Some(EntryPresence::Absent) {
@@ -301,14 +301,14 @@ impl<I: Instruments, F: Fn(&FilePath, EntryShape) -> Option<EntryPresence>>
             }
             let _prev = directories.insert(prefix.dotted.clone(), dir_states);
         }
-        candidates.into_iter().collect()
+        CandidatePaths(candidates.into_iter().collect())
     }
 
     fn memberships(
         &self,
-        search_roots: Option<&[FilePath]>,
+        search_roots: SearchRoots<'_>,
         roots: &[ImportedRoot],
-        incomplete_notes: Vec<FileId>,
+        incomplete_notes: IncompleteNoteFiles,
     ) -> NamespaceMemberships {
         let start = self.instruments.enter(PointName::from(concat!(
             module_path!(),
@@ -387,7 +387,7 @@ impl<I: Instruments, F: Fn(&FilePath, EntryShape) -> Option<EntryPresence>>
             .collect();
         let answer = NamespaceMemberships {
             rows,
-            incomplete_notes,
+            incomplete_notes: incomplete_notes.0,
         };
         self.instruments.leave(start, &[]);
         answer

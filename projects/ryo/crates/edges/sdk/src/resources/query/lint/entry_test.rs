@@ -7,10 +7,14 @@ use instrumentation::Off;
 use ryo_engine::rule_budget::types::BudgetCheck;
 use ryo_plan::lower::schema::RuleId as CoreRuleId;
 use ryo_query::inbound::use_cases::query::errors::QueryError as CoreQueryError;
+use ryo_query::inbound::use_cases::query::errors::QueryError;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
+use ryo_query::inbound::use_cases::query::types::BatchQueryOutcomes;
+use ryo_query::inbound::use_cases::query::types::BatchQueryRequests;
+use ryo_query::inbound::use_cases::query::types::QueryKeptScopes;
 use ryo_query::inbound::use_cases::query::types::{
     BatchQueryRequest, FailedPort, QueryBatchReport, QueryBuildIdentity, QueryCacheKeepOutcome,
-    QueryCacheSnapshot, QueryKeptScope, QueryReport as CoreQueryReport, RunReport as CoreRunReport,
+    QueryCacheSnapshot, QueryReport as CoreQueryReport, RunReport as CoreRunReport,
     RunRequest as CoreRunRequest, SessionReportOutput,
 };
 use ryo_relations::description::types::{HostColumnName, HostKind, HostRelationName, LanguageName};
@@ -25,17 +29,11 @@ impl QueryUseCase for NoDispatch {
         panic!("an empty batch should never reach the workflow")
     }
 
-    fn query_batch(
-        &self,
-        _: Vec<BatchQueryRequest>,
-    ) -> Vec<Result<CoreQueryReport, CoreQueryError>> {
+    fn query_batch(&self, _: BatchQueryRequests) -> BatchQueryOutcomes<QueryError> {
         panic!("an empty batch should never reach the workflow")
     }
 
-    fn query_batch_with_tally(
-        &self,
-        _: Vec<BatchQueryRequest>,
-    ) -> QueryBatchReport<CoreQueryError> {
+    fn query_batch_with_tally(&self, _: BatchQueryRequests) -> QueryBatchReport<CoreQueryError> {
         panic!("an empty batch should never reach the workflow")
     }
 
@@ -55,7 +53,7 @@ impl QueryUseCase for NoDispatch {
         panic!("cache_read unused by lint entry test")
     }
 
-    fn cache_keep(&self, _: Vec<QueryKeptScope>) -> Result<QueryCacheKeepOutcome, CoreQueryError> {
+    fn cache_keep(&self, _: QueryKeptScopes) -> Result<QueryCacheKeepOutcome, CoreQueryError> {
         panic!("cache_keep unused by lint entry test")
     }
 

@@ -9,18 +9,16 @@ use crate::compare::concepts::scalar_evaluation::schema::OrderedScalar;
 use crate::compare::concepts::scalar_values::interface::ScalarValuesServicePort;
 use crate::compare::concepts::scalar_words::interface::ScalarWordsServicePort;
 use crate::compare::concepts::scalar_worker::interface::ScalarWorkerServicePort;
-use crate::compare::constants::{
-    DYNAMIC_PATTERN_CACHE_CAP, FALSE, SOFT_CAP_PAGE_EXCEPTIONS, SOFT_CAP_PAGE_SLOTS,
-    SOFT_CAP_TESTED_PAGES, TRUE,
-};
+use crate::compare::constants::{FALSE, TRUE};
 use crate::compare::schema::{
-    CachedVerdict, DynamicPatternScope, DynamicPatternSlot, DynamicPatternState, FileDecision,
-    MembershipHit, ScalarCell, SymbolAddress, WordSpelling,
+    AnswerCache, CachedPatternEvaluation, CachedVerdict, CellOrder, DynamicPatternScope,
+    DynamicPatternSlot, DynamicPatternState, FileDecision, MembershipHit, PatternSlotLookup,
+    ScalarCell, SymbolAddress, WordSpelling,
 };
 use crate::compare::types::{
-    AnswerBank, AnswerScope, BaseSymbolCount, BoundComparison, BoundPredicate,
-    CachedDynamicPattern, Comparator, DynamicPatternKey, FileVerdict, Function, Membership,
-    PageBits, PageSlab, PageSlot, PredicateOutcome, Scalar, SymbolSet, TestedPage,
+    AnswerBank, AnswerScope, BoundComparison, BoundPredicate, Comparator, DynamicPatternKey,
+    FileVerdict, Function, Membership, PageBits, PageSlab, PageSlot, PredicateOutcome, Scalar,
+    SourceColumns, SymbolSet, TestedPage,
 };
 use crate::observation::interface::ObservationServicePort;
 use crate::operands::types::FileDomain;
@@ -30,14 +28,15 @@ use crate::scalar_match::interface::ScalarMatchServicePort;
 use crate::scalar_selection::interface::ScalarSelectionServicePort;
 use crate::steps::types::SourceOrdinal;
 use instrumentation::Instruments;
-use ryo_symbols::intern::types::Dictionary;
-use ryo_symbols::lookup::types::{BodyMatch, TextBytes, TextCount, TextId};
+use ryo_symbols::lookup::types::{TextBytes, TextId};
 use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::{CellKind, CellWord, RowNumber};
 use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::num::NonZeroU32;
+
+mod cache;
 
 /// Retain owned policy choices between scans and borrow each for the active evaluator.
 #[derive(Clone)]
@@ -68,7 +67,7 @@ impl<I: Instruments, F> ObservationServicePort for ScalarEvaluationService<I, F>
         &self.kit
     }
 }
-impl<I, F> ScalarBindingsServicePort for ScalarEvaluationService<I, F> {
+impl<I, F: ScalarSelectionServicePort> ScalarBindingsServicePort for ScalarEvaluationService<I, F> {
     type Selection = F;
     fn selected_functions(&self) -> &F {
         &self.items
@@ -99,7 +98,9 @@ impl<I: Instruments, F, B, W> ObservationServicePort
         self.kit
     }
 }
-impl<I, F, B, W> ScalarBindingsServicePort for ScalarEvaluationService<&I, &F, &B, &mut W> {
+impl<I, F: ScalarSelectionServicePort, B, W> ScalarBindingsServicePort
+    for ScalarEvaluationService<&I, &F, &B, &mut W>
+{
     type Selection = F;
     fn selected_functions(&self) -> &F {
         self.items
@@ -132,7 +133,7 @@ impl<
         let kit = self.kit;
         let items = self.items;
         let binder = self.binder;
-        move |columns: &'a [Vec<C>], answers: &'a mut AnswerBank| {
+        move |columns: &'a [SourceColumns<C>], answers: &'a mut AnswerBank| {
             let mut scan = kit.measure_leaf(
                 concat!(module_path!(), stringify!(::), stringify!(row_evaluator)).into(),
                 || ScalarEvaluationService {
@@ -183,7 +184,8 @@ impl<
                 let mut hit = false;
                 for entry in items {
                     let alternative = self.evaluate_file(entry, file)?;
-                    if self.order_cells(subject, alternative) == Some(Ordering::Equal) {
+                    if self.order_cells(subject, alternative) == CellOrder::Ordered(Ordering::Equal)
+                    {
                         hit = true;
                         break;
                     }
@@ -196,7 +198,7 @@ impl<
             }
             Scalar::Test(test, left, scope) => {
                 let value = self.evaluate_file(left, file)?;
-                self.test_scalar(test, value, *scope, None)
+                self.test_scalar(test, value, *scope, AnswerCache::Disabled)
             }
             Scalar::RejectedPattern(pattern, reason, arguments) => {
                 for argument in arguments {
@@ -280,7 +282,9 @@ impl<
         right: ScalarCell,
         answers: &mut AnswerBank,
     ) -> Result<ScalarCell, OperatorFault> {
-        let Some(slot) = self.lookup_dynamic_pattern_slot(function, right, answers) else {
+        let PatternSlotLookup::Resolved(slot) =
+            self.lookup_dynamic_pattern_slot(function, right, answers)
+        else {
             let test = self
                 .binder
                 .bind_expression(function, self.spelling(right).0.as_ref().into())?;
@@ -290,11 +294,13 @@ impl<
             let compiled = self
                 .binder
                 .bind_expression(function, self.symbol(slot.key.symbol))?;
-            store_dynamic_pattern(answers, slot.key, slot.scope, compiled);
+            cache::store_dynamic_pattern(answers, slot.key, slot.scope, compiled);
         }
         // Even on eviction the chosen map must retain the just-resolved key.
-        self.eval_cached_dynamic_pattern(answers, slot.key, slot.scope, left)
-            .ok_or(OperatorFault::UnboundKey)
+        match self.eval_cached_dynamic_pattern(answers, slot.key, slot.scope, left) {
+            CachedPatternEvaluation::Evaluated(cell) => Ok(cell),
+            CachedPatternEvaluation::Miss => Err(OperatorFault::UnboundKey),
+        }
     }
 
     fn symbol(&self, id: TextId) -> TextBytes<'_> {
@@ -362,7 +368,7 @@ impl<
         } else {
             set.words.iter().any(|&word| {
                 self.order_cells(subject, ScalarCell(set_kind, word.0.into()))
-                    == Some(Ordering::Equal)
+                    == CellOrder::Ordered(Ordering::Equal)
             })
         };
         ScalarCell::from(match membership {
@@ -375,12 +381,12 @@ impl<
         test: &BoundComparison,
         value: ScalarCell,
         scope: AnswerScope,
-        answers: Option<&mut AnswerBank>,
+        answers: AnswerCache<'_>,
     ) -> ScalarCell {
-        if let (AnswerScope::Worker(slot), Some(bank)) = (scope, answers) {
+        if let (AnswerScope::Worker(slot), AnswerCache::Enabled(bank)) = (scope, answers) {
             if let Some(id) = Option::<TextId>::from(value) {
                 let dictionary = self.state.symbols();
-                sync_base(bank, dictionary);
+                cache::sync_base(bank, dictionary);
                 let raw_id = u32::from(id);
                 let base_count = bank.base_count.0;
                 let Some(pages) = bank.matchers.get_mut(slot.0) else {
@@ -438,11 +444,13 @@ impl<
         function: Function,
         right: ScalarCell,
         answers: &mut AnswerBank,
-    ) -> Option<DynamicPatternSlot> {
-        let symbol = Option::<TextId>::from(right)?;
-        sync_base(answers, self.state.symbols());
+    ) -> PatternSlotLookup {
+        let Some(symbol) = Option::<TextId>::from(right) else {
+            return PatternSlotLookup::Uncacheable;
+        };
+        cache::sync_base(answers, self.state.symbols());
         let key = DynamicPatternKey { function, symbol };
-        Some(DynamicPatternSlot::from((&*answers, key)))
+        PatternSlotLookup::Resolved(DynamicPatternSlot::from((&*answers, key)))
     }
     fn eval_cached_dynamic_pattern(
         &mut self,
@@ -450,16 +458,19 @@ impl<
         key: DynamicPatternKey,
         scope: DynamicPatternScope,
         left: ScalarCell,
-    ) -> Option<ScalarCell> {
+    ) -> CachedPatternEvaluation {
         let cached = match scope {
-            DynamicPatternScope::Base => answers.dynamic_base.get_mut(&key)?,
-            DynamicPatternScope::Local => answers.dynamic_local.get_mut(&key)?,
+            DynamicPatternScope::Base => answers.dynamic_base.get_mut(&key),
+            DynamicPatternScope::Local => answers.dynamic_local.get_mut(&key),
+        };
+        let Some(cached) = cached else {
+            return CachedPatternEvaluation::Miss;
         };
         if left.0 == CellKind::File {
             if let Some(prev) = cached.last_file
                 && prev.file == left.1
             {
-                return Some(ScalarCell::from(prev.outcome));
+                return CachedPatternEvaluation::Evaluated(ScalarCell::from(prev.outcome));
             }
             let was_clean = cached.last_file.is_none();
             let outcome = self
@@ -472,9 +483,9 @@ impl<
             if scope == DynamicPatternScope::Base && was_clean {
                 answers.dirty_dynamic_base.push(key);
             }
-            return Some(ScalarCell::from(outcome));
+            return CachedPatternEvaluation::Evaluated(ScalarCell::from(outcome));
         }
-        Some(ScalarCell::from(self.matched(
+        CachedPatternEvaluation::Evaluated(ScalarCell::from(self.matched(
             left.0,
             left.1,
             &cached.compiled,
@@ -498,23 +509,26 @@ impl<
             CellKind::Node | CellKind::Span => Cow::Borrowed(&[]),
         })
     }
-    fn order_cells(&mut self, left: ScalarCell, right: ScalarCell) -> Option<Ordering> {
+    fn order_cells(&mut self, left: ScalarCell, right: ScalarCell) -> CellOrder {
         if u64::from(left.1) == u64::MAX || u64::from(right.1) == u64::MAX {
-            return None;
+            return CellOrder::Incomparable;
         }
-        Some(match (left.0, right.0) {
+        CellOrder::Ordered(match (left.0, right.0) {
             (CellKind::Number, CellKind::Number) => {
                 (u64::from(left.1).cast_signed()).cmp(&(u64::from(right.1).cast_signed()))
             }
             (CellKind::Symbol, CellKind::Symbol) => {
                 if left.1 == right.1 {
-                    return Some(Ordering::Equal);
+                    return CellOrder::Ordered(Ordering::Equal);
                 }
                 let dictionary = self.state.symbols();
-                let left_text: &[u8] =
-                    TextBytes::from(&dictionary[Option::<TextId>::from(left)?]).into();
-                let right_text: &[u8] =
-                    TextBytes::from(&dictionary[Option::<TextId>::from(right)?]).into();
+                let (Some(left_id), Some(right_id)) =
+                    (Option::<TextId>::from(left), Option::<TextId>::from(right))
+                else {
+                    return CellOrder::Incomparable;
+                };
+                let left_text: &[u8] = TextBytes::from(&dictionary[left_id]).into();
+                let right_text: &[u8] = TextBytes::from(&dictionary[right_id]).into();
                 left_text.cmp(right_text)
             }
             (CellKind::Symbol, CellKind::File | CellKind::Number | CellKind::Flag)
@@ -618,7 +632,7 @@ impl<I, F, B, S, C: ColumnRead> ScalarEvaluationService<I, F, B, RowScan<'_, S, 
             .state
             .columns
             .get(table)
-            .and_then(|source_columns| source_columns.get(index))
+            .and_then(|source_columns| source_columns.0.get(index))
             .ok_or(OperatorFault::MissingInput)?;
         let row = *rows.get(table).ok_or(OperatorFault::MissingInput)?;
         Ok(ScalarCell(kind, cursor.at(row)))
@@ -665,7 +679,9 @@ impl<
                 let mut hit = false;
                 for entry in items {
                     let alt = self.evaluate_row(entry, rows)?;
-                    if self.state.scan.order_cells(subject, alt) == Some(Ordering::Equal) {
+                    if self.state.scan.order_cells(subject, alt)
+                        == CellOrder::Ordered(Ordering::Equal)
+                    {
                         hit = true;
                         break;
                     }
@@ -680,9 +696,12 @@ impl<
             }
             Scalar::Test(test, left, scope) => {
                 let value = self.evaluate_row(left, rows)?;
-                self.state
-                    .scan
-                    .test_scalar(test, value, *scope, Some(self.state.answers))
+                self.state.scan.test_scalar(
+                    test,
+                    value,
+                    *scope,
+                    AnswerCache::Enabled(self.state.answers),
+                )
             }
             Scalar::RejectedPattern(pattern, reason, arguments) => {
                 for argument in arguments {
@@ -737,64 +756,4 @@ impl<
             }
         })
     }
-}
-
-/// Store a freshly compiled dynamic pattern into `answers` under its bounded base/local map.
-fn store_dynamic_pattern(
-    answers: &mut AnswerBank,
-    key: DynamicPatternKey,
-    scope: DynamicPatternScope,
-    compiled: BoundComparison,
-) {
-    #[cfg(test)]
-    {
-        answers.dynamic_compilations.0 += 1;
-    }
-    let cache = match scope {
-        DynamicPatternScope::Base => &mut answers.dynamic_base,
-        DynamicPatternScope::Local => &mut answers.dynamic_local,
-    };
-    if cache.len() >= DYNAMIC_PATTERN_CACHE_CAP {
-        cache.clear();
-        if scope == DynamicPatternScope::Base {
-            answers.dirty_dynamic_base.clear();
-        }
-    }
-    let _previous = cache.insert(
-        key,
-        CachedDynamicPattern {
-            compiled,
-            last_file: None,
-        },
-    );
-}
-
-/// Ensure the worker's cached base verdicts belong to `dictionary`'s immutable frozen base.
-fn sync_base(bank: &mut AnswerBank, dictionary: &Dictionary) {
-    let current = dictionary.as_ref();
-    if bank
-        .base
-        .as_ref()
-        .is_some_and(|prev| BodyMatch::from((prev, current)) == BodyMatch::Shared)
-    {
-        return;
-    }
-    for pages in &mut bank.matchers {
-        for slab in [&mut pages.base, &mut pages.local] {
-            slab.slots.clear();
-            slab.tested.clear();
-            slab.exceptions.clear();
-            slab.slots.shrink_to(SOFT_CAP_PAGE_SLOTS);
-            slab.tested.shrink_to(SOFT_CAP_TESTED_PAGES);
-            slab.exceptions.shrink_to(SOFT_CAP_PAGE_EXCEPTIONS);
-        }
-        pages.last_file = None;
-    }
-    bank.dirty_local.clear();
-    bank.dynamic_base.clear();
-    bank.dynamic_local.clear();
-    bank.dirty_dynamic_base.clear();
-    bank.base_count =
-        BaseSymbolCount(u32::try_from(u64::from(TextCount::from(current))).unwrap_or(u32::MAX));
-    bank.base = Some(current.clone());
 }

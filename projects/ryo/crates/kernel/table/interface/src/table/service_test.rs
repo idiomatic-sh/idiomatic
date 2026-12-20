@@ -1,5 +1,6 @@
 use super::interface::TableServicePort;
 use super::types as table;
+use super::types::RowBuffer;
 use crate::row_key::interface::RowKeyServicePort as _;
 use crate::row_lookup::interface::RowLookupServicePort as _;
 use crate::row_lookup::types::{IndexKey, IndexSpare};
@@ -100,9 +101,11 @@ fn column_translation_preserves_duplicate_words_and_skips_empty_work() {
         WordRenumbering(&[Half::from(7)]),
         service.reserved_words(99.into()),
     );
-    assert_eq!(translator.translate(&map, &[]), Vec::<CellWord>::new());
+    assert_eq!(translator.translate(&map, &[]).0, Vec::<CellWord>::new());
     assert_eq!(
-        translator.translate(&map, &[0_u64, 1, 0].map(CellWord::from)),
+        translator
+            .translate(&map, &[0_u64, 1, 0].map(CellWord::from))
+            .0,
         [7_u64, 99, 7].map(CellWord::from)
     );
     let snapshot = recorder.snapshot().expect("closed spans");
@@ -242,7 +245,9 @@ fn check(service: impl TableServicePort, second: impl TableServicePort) {
     );
     assert_eq!(service.run_word(&initial, 7.into()), 13.into());
     assert_eq!(
-        service.translate(&appended, &[0, 1, 7, 10].map(CellWord::from)),
+        service
+            .translate(&appended, &[0, 1, 7, 10].map(CellWord::from))
+            .0,
         [11, 17, 9, 9].map(CellWord::from)
     );
     let shape = Shape::from(vec![ShapeColumn {
@@ -261,8 +266,8 @@ fn check(service: impl TableServicePort, second: impl TableServicePort) {
         service.row_key().first_rows(
             [[1, 1].map(CellWord::from).into_iter()].into_iter(),
             2.into(),
-            &mut Vec::new(),
-            &mut Vec::new()
+            &mut RowBuffer::default(),
+            &mut RowBuffer::default()
         ),
         1.into()
     );
@@ -297,17 +302,17 @@ fn configured_children_keep_independent_recorders() {
         crate::row_lookup::factory::new(indexes.clone(), IndexSpare::default()),
     );
     let input = [2, 7, 2];
-    let mut kept = Vec::new();
+    let mut kept = RowBuffer::default();
     assert_eq!(
         service.clone().row_key().first_rows(
             [input.map(CellWord::from).into_iter()].into_iter(),
             3.into(),
-            &mut Vec::new(),
+            &mut RowBuffer::default(),
             &mut kept
         ),
         2.into()
     );
-    assert_eq!(kept, [0, 1].map(table::RowNumber::from));
+    assert_eq!(kept.0, [0, 1].map(table::RowNumber::from));
     let mut lookup = service.row_lookup();
     let built = lookup.build(input.map(IndexKey::from).into_iter());
     assert_eq!(

@@ -1,6 +1,10 @@
 //! Import-root identities and their explicitly three-state membership.
 use ryo_language::FileId;
-use std::ops::Deref;
+use ryo_language::author::types::FilePath;
+use std::collections::BTreeSet;
+use std::collections::btree_set::IntoIter as BTreeSetIntoIter;
+use std::ops::{Deref, DerefMut};
+use std::vec::IntoIter as VecIntoIter;
 
 /// The first component of an absolute import path.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -168,5 +172,173 @@ pub(crate) enum EntryPresence {
 impl From<bool> for EntryPresence {
     fn from(exists: bool) -> Self {
         if exists { Self::Present } else { Self::Absent }
+    }
+}
+
+/// Outcome of observing one candidate path's presence.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ObservedPresence {
+    /// Presence or absence was observed at the candidate path.
+    Observed(EntryPresence),
+    /// Presence could not be observed at the candidate path.
+    Unobserved,
+}
+
+impl From<Option<EntryPresence>> for ObservedPresence {
+    fn from(value: Option<EntryPresence>) -> Self {
+        match value {
+            Some(presence) => Self::Observed(presence),
+            None => Self::Unobserved,
+        }
+    }
+}
+
+impl From<ObservedPresence> for Option<EntryPresence> {
+    fn from(value: ObservedPresence) -> Self {
+        match value {
+            ObservedPresence::Observed(presence) => Some(presence),
+            ObservedPresence::Unobserved => None,
+        }
+    }
+}
+
+/// Imported roots collected across files.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ImportedRoots(pub Vec<ImportedRoot>);
+
+impl Deref for ImportedRoots {
+    type Target = Vec<ImportedRoot>;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl DerefMut for ImportedRoots {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl From<Vec<ImportedRoot>> for ImportedRoots {
+    fn from(value: Vec<ImportedRoot>) -> Self {
+        Self(value)
+    }
+}
+
+impl From<ImportedRoots> for Vec<ImportedRoot> {
+    fn from(value: ImportedRoots) -> Self {
+        value.0
+    }
+}
+
+impl IntoIterator for ImportedRoots {
+    type Item = ImportedRoot;
+    type IntoIter = VecIntoIter<ImportedRoot>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+/// Distinct imported roots collected from one file's note.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct FileImportedRoots(pub BTreeSet<ImportedRoot>);
+
+impl Deref for FileImportedRoots {
+    type Target = BTreeSet<ImportedRoot>;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl DerefMut for FileImportedRoots {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl From<BTreeSet<ImportedRoot>> for FileImportedRoots {
+    fn from(value: BTreeSet<ImportedRoot>) -> Self {
+        Self(value)
+    }
+}
+
+impl IntoIterator for FileImportedRoots {
+    type Item = ImportedRoot;
+    type IntoIter = BTreeSetIntoIter<ImportedRoot>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+/// Project search roots supplied for namespace resolution, if declared.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SearchRoots<'a> {
+    /// Explicit search roots declared for the project.
+    Declared(&'a [FilePath]),
+    /// Search roots were not declared for the project.
+    Undeclared,
+}
+
+/// Candidate paths to probe for namespace membership.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct CandidatePaths(pub Vec<FilePath>);
+
+impl Deref for CandidatePaths {
+    type Target = Vec<FilePath>;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl DerefMut for CandidatePaths {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl From<Vec<FilePath>> for CandidatePaths {
+    fn from(value: Vec<FilePath>) -> Self {
+        Self(value)
+    }
+}
+
+impl IntoIterator for CandidatePaths {
+    type Item = FilePath;
+    type IntoIter = VecIntoIter<FilePath>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+/// Files whose import notes could not be decoded.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct IncompleteNoteFiles(pub Vec<FileId>);
+
+impl Deref for IncompleteNoteFiles {
+    type Target = Vec<FileId>;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl DerefMut for IncompleteNoteFiles {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl From<Vec<FileId>> for IncompleteNoteFiles {
+    fn from(value: Vec<FileId>) -> Self {
+        Self(value)
+    }
+}
+
+impl From<IncompleteNoteFiles> for Vec<FileId> {
+    fn from(value: IncompleteNoteFiles) -> Self {
+        value.0
     }
 }

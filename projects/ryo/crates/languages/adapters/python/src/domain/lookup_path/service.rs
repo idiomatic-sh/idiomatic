@@ -6,6 +6,7 @@
 //! over the semantic model, for the walk's fillers. The walk's contract holds the two to the same rows.
 use super::interface::{LookupPathServicePort, ScopeProjectionServicePort, ScopeStepsServicePort};
 use super::types::LookupPathInputs;
+use crate::domain::model_lexical::types::FoundNode;
 
 use crate::domain::lexical_facts::interface::LexicalFactsServicePort;
 use crate::domain::model_declarations::interface::ModelDeclarationsServicePort;
@@ -13,6 +14,7 @@ use crate::domain::model_definitions::interface::ModelDefinitionsServicePort;
 use crate::domain::model_flow::types::{FlowContext, FlowRead};
 use crate::domain::model_lexical::constants::MODULE;
 use crate::domain::model_lexical::interface::ModelLexicalServicePort;
+use crate::domain::model_lexical::types::RedirectTarget;
 use crate::domain::model_lexical::types::{NodeClass, ScopeRedirect};
 use crate::domain::model_names::interface::NameBatchServicePort;
 use crate::domain::model_names::types::FactWords;
@@ -78,7 +80,7 @@ impl<
         ) {
             return &[];
         }
-        let Some(node) = self.source.lexical.node_at(read.tree, owner) else {
+        let FoundNode::Present(node) = self.source.lexical.node_at(read.tree, owner) else {
             return &[];
         };
         let declared = if let AnyNodeRef::StmtFunctionDef(function) = node {
@@ -145,13 +147,14 @@ impl<
     ) {
         for parameter in parameters {
             let id = self.source.source.lexical.id_of(parameter);
-            if self
-                .source
-                .source
-                .definitions
-                .definition_of(&read.model.definitions, id)
-                .is_some_and(|found| found.name == each.name)
-            {
+            if matches!(
+                self.source
+                    .source
+                    .definitions
+                    .definition_of(&read.model.definitions, id),
+                crate::domain::model_definitions::types::FoundDefinition::Defined(found)
+                    if found.name == each.name
+            ) {
                 (self.consumer)(id, depth);
             }
         }
@@ -185,7 +188,7 @@ impl<
                 && defaulted != Some(above)
                 && !matches!(
                     self.source.source.lexical.node_at(tree, child),
-                    Some(AnyNodeRef::Decorator(_))
+                    FoundNode::Present(AnyNodeRef::Decorator(_))
                 )
             {
                 own = Integer::from(1);
@@ -226,7 +229,7 @@ impl<
                         .source
                         .declarations
                         .redirect_of(lexical, scope, each.name)
-                        == Some(ScopeRedirect::Global)
+                        == RedirectTarget::Redirected(ScopeRedirect::Global)
                 {
                     (self.consumer)(MODULE, depth);
                     return;
@@ -239,7 +242,7 @@ impl<
                     .source
                     .declarations
                     .redirect_of(lexical, scope, each.name)
-                    .is_none()
+                    == RedirectTarget::Unredirected
             {
                 return;
             }

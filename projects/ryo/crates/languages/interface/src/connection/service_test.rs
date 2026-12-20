@@ -20,6 +20,7 @@ use crate::connection::concepts::vocabulary::types::{
 use crate::connection::concepts::walk_engine::interface::{
     NumberedReaderServicePort as NumberedReader, WalkEngineServicePort as WalkEngine,
 };
+use crate::connection::concepts::walk_engine::types::OptionalCapabilities;
 use crate::connection::concepts::{languages, vocabulary};
 use crate::connection::errors::{ProjectError, WalkError};
 use crate::connection::interface::ConnectionServicePort;
@@ -31,7 +32,7 @@ use crate::project::concepts::linked::interface::LinkedServicePort as ProjectEng
 use instrumentation::Off;
 use ryo_operators::run::types::TextCarriage;
 use ryo_relations::{
-    catalog::types::{Expansions, OptionalCapability, Relation},
+    catalog::types::{Expansions, Relation},
     cells::types::FileId,
     description::types::LanguageName,
     terms::types::{AbsenceCause, UnknownName},
@@ -71,8 +72,8 @@ impl VisitServicePort for StubReader {
 
 impl WalkEngine for CountingWalk {
     type Reader<'a> = StubReader;
-    fn capabilities(&self) -> Vec<OptionalCapability> {
-        Vec::new()
+    fn capabilities(&self) -> OptionalCapabilities {
+        OptionalCapabilities::default()
     }
     fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> {
         ParseConfigurationIdentity::from("cfg-1")
@@ -264,7 +265,7 @@ fn shared_skip_directory() {
         Off,
     );
     let skipped = languages.skipped();
-    let owners = skipped.get(&SkippedDirectory::literal(b"vendor"));
+    let owners = skipped.0.get(&SkippedDirectory::literal(b"vendor"));
     let expected_first = LanguageName::from("alpha".to_owned());
     let expected_second = LanguageName::from("beta".to_owned());
     assert_eq!(

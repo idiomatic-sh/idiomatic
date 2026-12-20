@@ -7,12 +7,13 @@ use super::constants::{
 };
 use super::interface::PackagesServicePort;
 use super::types::{
-    Cause, FilePlacement, ManifestPath, Marker, Normalized, PackageLocation, PackageName,
-    PackageSet, Parsed, Reference, Specifier, Wired, WorkspaceMembership, Written,
+    Cause, FilePlacement, ManifestFileMatch, ManifestPath, Marker, Normalized, PackageLocation,
+    PackageName, PackageSet, Parsed, Reference, RefusalCauses, Specifier, Wired,
+    WorkspaceMembership, Written,
 };
 use crate::domain::patterns::constants::{HERE, SEPARATOR};
 use crate::domain::patterns::interface::PatternsServicePort;
-use crate::domain::patterns::types::{Directory, PackageMembership, PatternPart, WorkspaceEntry};
+use crate::domain::patterns::types::{Directory, PackageMemberships, PatternPart, WorkspaceEntry};
 use ryo_language::DependencyOrigin;
 use ryo_language::FileId;
 use ryo_language::Instruments;
@@ -161,31 +162,35 @@ impl<P: PatternsServicePort, I: Instruments> PackagesServicePort for PackagesSer
         Reference::Located(PackageLocation(location.into()))
     }
 
-    fn file_of(&self, files: &[FilePath], manifest: &ManifestPath) -> Option<FileId> {
+    fn file_of(&self, files: &[FilePath], manifest: &ManifestPath) -> ManifestFileMatch {
         match files.binary_search_by(|each| each.as_ref().cmp(&manifest.0)) {
-            Ok(place) => Some(FileId::from(u32::try_from(place).unwrap_or(u32::MAX))),
+            Ok(place) => {
+                ManifestFileMatch::Matched(FileId::from(u32::try_from(place).unwrap_or(u32::MAX)))
+            }
             // The search answers where the manifest would go: the run does not list it.
-            Err(_) => None,
+            Err(_) => ManifestFileMatch::Unlisted,
         }
     }
 
-    fn causes_of(&self, packages: &PackageSet) -> Vec<Cause> {
-        packages
-            .refused
-            .iter()
-            .map(|refusal| {
-                Cause(
-                    format!(
-                        "{}{CAUSE_SEPARATOR}{}",
-                        refusal.manifest.0, refusal.reason.0
+    fn causes_of(&self, packages: &PackageSet) -> RefusalCauses {
+        RefusalCauses(
+            packages
+                .refused
+                .iter()
+                .map(|refusal| {
+                    Cause(
+                        format!(
+                            "{}{CAUSE_SEPARATOR}{}",
+                            refusal.manifest.0, refusal.reason.0
+                        )
+                        .into(),
                     )
-                    .into(),
-                )
-            })
-            .collect()
+                })
+                .collect(),
+        )
     }
 
-    fn members_of(&self, packages: &PackageSet) -> Vec<PackageMembership<ManifestPath>> {
+    fn members_of(&self, packages: &PackageSet) -> PackageMemberships<ManifestPath> {
         self.patterns
             .members_of(packages.packages.iter().map(|package| WorkspaceEntry {
                 manifest: &package.manifest,
@@ -207,14 +212,14 @@ impl<P: PatternsServicePort, I: Instruments> PackagesServicePort for PackagesSer
             .into_iter()
             .filter_map(|membership| {
                 Some(WorkspaceMembership {
-                    workspace: self.file_of(files, &membership.workspace)?,
-                    package: self.file_of(files, &membership.package)?,
+                    workspace: Option::from(self.file_of(files, &membership.workspace))?,
+                    package: Option::from(self.file_of(files, &membership.package))?,
                 })
             })
             .collect();
         let result = Wired {
             rows,
-            refused: self.causes_of(packages),
+            refused: self.causes_of(packages).0,
         };
         self.instruments.leave(mark, &[]);
         result
@@ -245,7 +250,7 @@ impl<P: PatternsServicePort, I: Instruments> PackagesServicePort for PackagesSer
                 directory = above(directory);
             };
             if let Some(package) = owner
-                && let Some(manifest) = self.file_of(files, &package.manifest)
+                && let ManifestFileMatch::Matched(manifest) = self.file_of(files, &package.manifest)
             {
                 rows.push(FilePlacement {
                     path: FileId::from(u32::try_from(place).unwrap_or(u32::MAX)),
@@ -255,7 +260,7 @@ impl<P: PatternsServicePort, I: Instruments> PackagesServicePort for PackagesSer
         }
         let result = Wired {
             rows,
-            refused: self.causes_of(packages),
+            refused: self.causes_of(packages).0,
         };
         self.instruments.leave(mark, &[]);
         result

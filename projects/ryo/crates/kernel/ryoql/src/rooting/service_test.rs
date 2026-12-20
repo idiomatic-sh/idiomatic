@@ -7,6 +7,7 @@ use crate::check::interface::CheckServicePort as _;
 use crate::check::types::BoundObservationInput;
 use crate::checking::types::{ImportAlias, ImportIndex};
 use crate::linking::interface::LinkingServicePort as _;
+use crate::program::types::FragmentPrograms;
 use crate::program::types::LetStep;
 use crate::program::types::WrittenEmit;
 use crate::program::types::WrittenProgram;
@@ -147,7 +148,13 @@ fn invalid_import_leaves_earlier_observation_sources_untouched() {
         scope: StepScope::PerFile,
     };
     let failure = super::factory::new(cases::operators(Off), Off)
-        .bind_declared_sources(&mut root, &[observation], &imports, &BTreeMap::new(), &id)
+        .bind_declared_sources(
+            &mut root,
+            &[observation],
+            &imports,
+            &FragmentPrograms::default(),
+            &id,
+        )
         .expect_err("blank target");
     assert!(failure.to_string().contains("blank"));
     assert_eq!(root, before);

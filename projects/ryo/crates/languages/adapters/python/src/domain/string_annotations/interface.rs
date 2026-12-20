@@ -3,6 +3,7 @@
 use super::types::FormSource;
 use crate::domain::model_lexical::types::TypedTree;
 use crate::domain::model_view::types::FormImports;
+use crate::domain::node::types::HostPositions;
 use crate::domain::node::types::StringSite;
 use crate::domain::semantic_syntax::types::TypeContext;
 use ryo_language::Position;
@@ -25,6 +26,6 @@ pub(crate) trait StringAnnotationsServicePort {
         &self,
         source: &mut FormSource<'_, '_, '_>,
         sites: &[StringSite],
-        hosts: &mut Vec<Position>,
+        hosts: &mut HostPositions,
     );
 }

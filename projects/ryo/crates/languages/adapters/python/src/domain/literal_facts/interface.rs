@@ -1,10 +1,12 @@
 //! The `literal_facts` concept's interface.
-use super::types::{LiteralPiece, StringValue};
-use crate::domain::literal_facts::types::Properties;
+use super::types::{
+    BytesHexOutcome, LiteralPiece, LiteralPropertiesMatch, RawFormatBodyMatch, StringValueMatch,
+};
 use crate::domain::model::types::TextBuffer;
 use crate::domain::model_names::types::FixedWords;
 use crate::domain::node::types::SyntaxFile;
-use crate::domain::raw_format::types::{RawFormatBody, RawFormatToken};
+use crate::domain::node::types::TokenPositions;
+use crate::domain::raw_format::types::RawFormatToken;
 use ruff_python_ast::AnyNodeRef;
 use ryo_language::BytesLiteralRow;
 use ryo_language::Dictionary;
@@ -18,27 +20,27 @@ use ryo_language::StringLiteralRow;
 
 /// The `literal_facts` concept interface.
 pub(crate) trait LiteralFactsServicePort {
-    /// The kind of a primitive literal and whether it is zero, empty or true, from the parser's payload; none for any other node.
+    /// The kind of a primitive literal and whether it is zero, empty or true, from the parser's payload; not a primitive literal for any other node.
     #[must_use = "caller emits literal properties or resolves literal types from this value"]
-    fn properties(&self, node: AnyNodeRef<'_>) -> Option<Properties>;
+    fn properties(&self, node: AnyNodeRef<'_>) -> LiteralPropertiesMatch;
 
     /// What the string, f-string or t-string `node` holds: its decoded parts joined (through `buffer` when it has more than one), or
-    /// that it interpolates. None for any other node.
+    /// that it interpolates. Not a string for any other node.
     fn string_value<'b>(
         &self,
         node: AnyNodeRef<'b>,
         buffer: &'b mut TextBuffer,
-    ) -> Option<StringValue<'b>>;
+    ) -> StringValueMatch<'b>;
 
-    /// What the format spec of an interpolation holds: its literal text, or that it interpolates. None for any other node.
+    /// What the format spec of an interpolation holds: its literal text, or that it interpolates. Not a string for any other node.
     fn format_spec_value<'b>(
         &self,
         node: AnyNodeRef<'b>,
         buffer: &'b mut TextBuffer,
-    ) -> Option<StringValue<'b>>;
+    ) -> StringValueMatch<'b>;
 
-    /// The value of a bytes literal as lowercase hexadecimal octets, written into `hex`; nothing for any other node.
-    fn bytes_hex(&self, node: AnyNodeRef<'_>, hex: &mut TextBuffer) -> Option<()>;
+    /// The value of a bytes literal as lowercase hexadecimal octets, written into `hex`; not a bytes literal for any other node.
+    fn bytes_hex(&self, node: AnyNodeRef<'_>, hex: &mut TextBuffer) -> BytesHexOutcome;
     /// Observer shared with each projection.
     type Recorder: Instruments;
     /// Borrow the selected observer.
@@ -50,7 +52,7 @@ pub(crate) trait LiteralFactsServicePort {
         Out: 'a;
 
     /// Borrow an ordinary string's original body without its prefix and delimiters.
-    fn raw_body<'a>(&self, token: RawFormatToken<'a>) -> Option<RawFormatBody<'a>>;
+    fn raw_body<'a>(&self, token: RawFormatToken<'a>) -> RawFormatBodyMatch<'a>;
 
     /// The literal pieces of the f-string `node`, in the order they are written: its plain string parts and the literal text between
     /// the interpolations of its f-string parts (a format spec's pieces are its interpolation's, not the string's).
@@ -62,7 +64,7 @@ pub(crate) trait LiteralFactsServicePort {
         &self,
         file: &SyntaxFile<'_>,
         node: AnyNodeRef<'_>,
-        tokens: &mut Vec<Position>,
+        tokens: &mut TokenPositions,
     );
 
     /// Whether the string at `id` names a module a call loads: the first argument of `__import__(..)` or of

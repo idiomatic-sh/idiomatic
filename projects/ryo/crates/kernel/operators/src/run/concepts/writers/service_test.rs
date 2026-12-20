@@ -20,6 +20,7 @@ use std::sync::Arc;
 
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::Shape;
+use ryo_table::table::types::CellColumn;
 use ryo_table::table::types::RowCount;
 use ryo_table::table::types::{CellKind, ShapeColumn};
 use ryo_table::table_fill::interface::TableFillServicePort;
@@ -151,10 +152,10 @@ fn projection_batches_share_the_same_lazy_output() {
 fn check_projection(writer: &mut impl ProjectionWriterServicePort) {
     let mut left = writer.projection().take();
     let mut right = writer.projection().take();
-    left.push(13.into());
-    left.push(11.into());
-    right.push(7.into());
-    right.push(5.into());
+    left.0.push(13.into());
+    left.0.push(11.into());
+    right.0.push(7.into());
+    right.0.push(5.into());
     let sink = writer.projection();
     sink.column(left);
     sink.column(right);
@@ -400,8 +401,9 @@ where
     TableWriteServicePort::row(&mut retry, &[17.into(), 4.into()]);
     let before_retry = PORTS.replace(Some(Vec::new()));
     let completed = buffers.store.finish_output(retry.finish(), Ok(())).unwrap();
-    let NodeTable::Materialized(TableHandle::Owned(published)) =
-        buffers.store.publish_output(Some(completed))
+    let NodeTable::Materialized(TableHandle::Owned(published)) = buffers
+        .store
+        .publish_output(WrittenTable::Materialized(completed))
     else {
         panic!("the retry must publish an owned table");
     };
@@ -418,11 +420,13 @@ where
     let address = Arc::as_ptr(unused.as_ref()).addr();
     let before_publish = PORTS.replace(Some(Vec::new()));
     assert!(matches!(
-        buffers.store.publish_output(Some(unused)),
+        buffers
+            .store
+            .publish_output(WrittenTable::Materialized(unused)),
         NodeTable::Empty
     ));
     assert!(matches!(
-        buffers.store.publish_output(None),
+        buffers.store.publish_output(WrittenTable::Empty),
         NodeTable::Empty
     ));
     assert_eq!(
@@ -556,7 +560,7 @@ where
     let mut columns = W::Writer::from((service, &mut column_store, &shape, room));
     TableFillServicePort::column(
         columns.projection(),
-        [73.into(), 79.into(), 83.into()].into(),
+        CellColumn(vec![73.into(), 79.into(), 83.into()]),
     );
     assert_eq!(
         columns.finish_lazy_table(Ok(())).unwrap(),
@@ -565,7 +569,7 @@ where
 
     let mut failed_store = Store::<true>::default();
     let mut failed = W::Writer::from((service, &mut failed_store, &shape, room));
-    TableFillServicePort::column(failed.projection(), [89.into(), 97.into()].into());
+    TableFillServicePort::column(failed.projection(), CellColumn(vec![89.into(), 97.into()]));
     assert_eq!(
         failed.finish_lazy_table(Err(OperatorFault::WrongBinding)),
         Err(OperatorFault::WrongBinding)
@@ -697,8 +701,12 @@ where
         Ok(Some(TestTable::from_rows(&shape, &[&[3, 5], &[7, 11]])))
     );
     let mut columns = W::Writer::from((service, &mut store, &shape, room));
-    columns.projection().column(vec![19.into(), 23.into()]);
-    columns.projection().column(vec![29.into(), 31.into()]);
+    columns
+        .projection()
+        .column(vec![19.into(), 23.into()].into());
+    columns
+        .projection()
+        .column(vec![29.into(), 31.into()].into());
     assert_eq!(
         columns.finish_lazy_table(Ok(())),
         Ok(TestTable::from_rows(&shape, &[&[19, 29], &[23, 31]]))
@@ -782,7 +790,7 @@ where
     );
 
     let mut columns = W::Writer::from((worker, &mut store, &shape, room));
-    columns.projection().column(vec![31.into()]);
+    columns.projection().column(vec![31.into()].into());
     assert_eq!(
         columns.finish_lazy_table(Err(OperatorFault::WrongBinding)),
         Err(OperatorFault::WrongBinding)

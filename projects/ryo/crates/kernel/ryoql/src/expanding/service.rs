@@ -1,6 +1,7 @@
 //! Pure fragment-expansion helpers: hygienic identity allocation and contract recording.
 use super::interface::ExpandingServicePort;
 use super::types::PreparedRootLink;
+use super::types::StepIdentityMap;
 use crate::checking::types::ImportIndexes;
 use crate::fragment_binding::types::Bindings;
 use crate::linking::errors::LinkFault;
@@ -89,7 +90,7 @@ impl<I: Instruments> ExpandingServicePort for ExpandingService<I> {
         trace: &[QueryTraceSite],
         next: &mut StepIdentity,
         call_span: QuerySpan,
-    ) -> Result<BTreeMap<StepIdentity, StepIdentity>, LinkingError> {
+    ) -> Result<StepIdentityMap, LinkingError> {
         let result_identity =
             Option::<StepIdentity>::from(fragment.result.step.1).ok_or_else(|| {
                 LinkFailure::from(LinkRefusal {
@@ -140,7 +141,7 @@ impl<I: Instruments> ExpandingServicePort for ExpandingService<I> {
         }
 
         *next = available;
-        Ok(identities)
+        Ok(StepIdentityMap(identities))
     }
 
     /// Save the fragment's input and output contract for the plan consumer.

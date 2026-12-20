@@ -61,6 +61,23 @@ pub struct NodeReuseCandidate {
     pub(crate) deps: ReuseDeps,
 }
 
+/// Ordered candidate plan nodes eligible for [`NodeReuseMemo`] caching.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ReusableNodes(pub Vec<NodeReuseCandidate>);
+
+impl AsRef<[NodeReuseCandidate]> for ReusableNodes {
+    fn as_ref(&self) -> &[NodeReuseCandidate] {
+        &self.0
+    }
+}
+
+impl From<Vec<NodeReuseCandidate>> for ReusableNodes {
+    fn from(value: Vec<NodeReuseCandidate>) -> Self {
+        Self(value)
+    }
+}
+
 /// Whether [`NodeReuseMemo`] is active for the current program group.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ReuseToggle {

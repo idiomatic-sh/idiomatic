@@ -14,7 +14,7 @@ fn one_worker_observes_rows_and_rejections_in_order() {
     assert_eq!(calls, [vec![7.into(), 4.into()], vec![], vec![2.into()]]);
 }
 
-fn check(worker: &mut impl FlatRowsServicePort<Output = RowNumber>) {
+fn check(worker: &mut impl FlatRowsServicePort<RowNumber>) {
     assert_eq!(worker.evaluate(&[7.into(), 4.into()]), Ok(7.into()));
     assert_eq!(worker.evaluate(&[]), Err(OperatorFault::MissingInput));
     assert_eq!(worker.evaluate(&[2.into()]), Ok(2.into()));

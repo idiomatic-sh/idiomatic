@@ -274,23 +274,23 @@ impl<S: Tables> WriterGatherServicePort<S>
     ) -> Result<S::Table, OperatorFault> {
         let read = self.0.reader;
         let numbers = &mut self.0.frame.0.scratch.numbers;
-        numbers.clear();
+        numbers.0.clear();
         for key in keys {
-            numbers.extend(read.find(column, key));
+            numbers.0.extend(read.find(column, key));
         }
         let columns = (0..usize::from(read.width()))
             .map(|index| u32::try_from(index).map(ColumnNumber::from))
             .collect::<Result<Vec<_>, _>>()
             .map_err(|_overflow| OperatorFault::ShapeMismatch)?;
-        let room = numbers.len().into();
+        let room = numbers.0.len().into();
         let mut session = WritersService(WriterSession {
             frame: FrameLoan(&mut *self.0.frame.0),
         });
         let mut writer = session.temporary_writer(WriterSlot::Source, shape, room)?;
         RowWriteServicePort::gather(
             &mut writer,
-            read.gathered(&self.0.frame.0.scratch.numbers, &columns),
-            self.0.frame.0.scratch.numbers.len().into(),
+            read.gathered(&self.0.frame.0.scratch.numbers.0, &columns),
+            self.0.frame.0.scratch.numbers.0.len().into(),
         );
         Ok(writer.finish())
     }
@@ -303,29 +303,29 @@ impl<S: Tables> WriterGatherServicePort<S>
     ) -> Result<S::Table, OperatorFault> {
         let read = self.0.reader;
         let numbers = &mut self.0.frame.0.scratch.numbers;
-        numbers.clear();
+        numbers.0.clear();
         for key in keys {
             if policy == NullKeyPolicy::SkipNull && u64::from(key) == u64::MAX {
                 continue;
             }
-            numbers.extend(read.find(column, key));
+            numbers.0.extend(read.find(column, key));
         }
-        if numbers.len() > 1 {
-            numbers.sort_unstable();
+        if numbers.0.len() > 1 {
+            numbers.0.sort_unstable();
         }
         let columns = (0..usize::from(read.width()))
             .map(|index| u32::try_from(index).map(ColumnNumber::from))
             .collect::<Result<Vec<_>, _>>()
             .map_err(|_overflow| OperatorFault::ShapeMismatch)?;
-        let room = numbers.len().into();
+        let room = numbers.0.len().into();
         let mut session = WritersService(WriterSession {
             frame: FrameLoan(&mut *self.0.frame.0),
         });
         let mut writer = session.temporary_writer(WriterSlot::Source, shape, room)?;
         RowWriteServicePort::gather(
             &mut writer,
-            read.gathered(&self.0.frame.0.scratch.numbers, &columns),
-            self.0.frame.0.scratch.numbers.len().into(),
+            read.gathered(&self.0.frame.0.scratch.numbers.0, &columns),
+            self.0.frame.0.scratch.numbers.0.len().into(),
         );
         Ok(writer.finish())
     }
@@ -334,9 +334,9 @@ impl<S: Tables> WriterGatherServicePort<S>
 impl<S: Tables> WriterStoreServicePort for S {
     fn publish_output(
         &mut self,
-        value: Option<Self::Table>,
+        value: WrittenTable<Self::Table>,
     ) -> NodeTable<TableHandle<Self::Table>> {
-        let Some(table) = value else {
+        let WrittenTable::Materialized(table) = value else {
             return NodeTable::Empty;
         };
         if usize::from(self.read(&table).rows()) == 0 {

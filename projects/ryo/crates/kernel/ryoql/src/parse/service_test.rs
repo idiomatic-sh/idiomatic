@@ -4,6 +4,7 @@ use crate::cases_test::FRAGMENT;
 use crate::cases_test::ROOT;
 use crate::parse::interface::ParseServicePort;
 use crate::parse::types::RuleProgram;
+use crate::parse::types::RulePrograms;
 use crate::parse::types::RuleText;
 use crate::parse::types::UnreadFragment;
 use crate::query_tokens::types::QueryOrigin;
@@ -31,7 +32,7 @@ fn ordered_rules_keep_parser_diagnostic_and_skip_missing_text() {
         RuleProgram::Parsed(root),
         RuleProgram::Unread(invalid),
         RuleProgram::Unread(missing),
-    ] = answers.as_slice()
+    ] = answers.0.as_slice()
     else {
         panic!("rule order or variants changed: {answers:?}");
     };
@@ -81,9 +82,9 @@ enum RuleAnswer {
     Missing,
 }
 
-impl PartialEq<RuleAnswer> for Vec<RuleProgram> {
+impl PartialEq<RuleAnswer> for RulePrograms {
     fn eq(&self, other: &RuleAnswer) -> bool {
-        match (self.as_slice(), other) {
+        match (self.0.as_slice(), other) {
             ([RuleProgram::Parsed(root)], RuleAnswer::Hits) => {
                 root.as_ref().emit.step.0.to_string() == "hits"
             }

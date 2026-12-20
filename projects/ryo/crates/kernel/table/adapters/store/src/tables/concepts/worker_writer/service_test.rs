@@ -37,8 +37,8 @@ fn reset_reclaims_a_local_population_even_if_the_visit_failed_before_index() {
     c1.push(CellWord::from(2_u64));
     let saved_ptr_0 = c0.as_ptr();
     let saved_ptr_1 = c1.as_ptr();
-    first_fill.column(c0);
-    first_fill.column(c1);
+    first_fill.column(c0.into());
+    first_fill.column(c1.into());
     let first_slot = match first_fill.filled() {
         Ok(slot) => slot,
         Err(error) => panic!("first fill failed: {error:?}"),
@@ -51,7 +51,7 @@ fn reset_reclaims_a_local_population_even_if_the_visit_failed_before_index() {
     //    returns its unused available spares back to the bounded column pool.
     let writers = super::factory::new(types_test::context(pool.clone()), Off);
     let mut bad_fill = writers.open_filler(&prepared);
-    bad_fill.column(vec![CellWord::from(99_u64)]);
+    bad_fill.column(vec![CellWord::from(99_u64)].into());
     let refused = bad_fill.filled();
     assert_eq!(
         refused.err(),
@@ -65,11 +65,11 @@ fn reset_reclaims_a_local_population_even_if_the_visit_failed_before_index() {
     let mut second_fill = store.write_filled(&prepared);
     let mut reused_0 = second_fill.take();
     let mut reused_1 = second_fill.take();
-    assert!(reused_0.as_ptr() == saved_ptr_0 || reused_0.as_ptr() == saved_ptr_1);
-    assert!(reused_1.as_ptr() == saved_ptr_0 || reused_1.as_ptr() == saved_ptr_1);
-    assert_ne!(reused_0.as_ptr(), reused_1.as_ptr());
-    reused_0.push(CellWord::from(7_u64));
-    reused_1.push(CellWord::from(8_u64));
+    assert!(reused_0.0.as_ptr() == saved_ptr_0 || reused_0.0.as_ptr() == saved_ptr_1);
+    assert!(reused_1.0.as_ptr() == saved_ptr_0 || reused_1.0.as_ptr() == saved_ptr_1);
+    assert_ne!(reused_0.0.as_ptr(), reused_1.0.as_ptr());
+    reused_0.0.push(CellWord::from(7_u64));
+    reused_1.0.push(CellWord::from(8_u64));
     second_fill.column(reused_0);
     second_fill.column(reused_1);
     let second_slot = match second_fill.filled() {
@@ -97,12 +97,12 @@ fn write_take_column_reuses_pre_acquired_buffer_and_returns_displaced() {
     let mut first = store.write(&prepared, RowCount::from(64));
     let mut c0 = TableFillServicePort::take(&mut first);
     let mut c1 = TableFillServicePort::take(&mut first);
-    assert!(c0.capacity() >= 64);
-    assert!(c1.capacity() >= 64);
-    let ptr0 = c0.as_ptr();
-    let ptr1 = c1.as_ptr();
-    c0.push(CellWord::from(10_u64));
-    c1.push(CellWord::from(20_u64));
+    assert!(c0.0.capacity() >= 64);
+    assert!(c1.0.capacity() >= 64);
+    let ptr0 = c0.0.as_ptr();
+    let ptr1 = c1.0.as_ptr();
+    c0.0.push(CellWord::from(10_u64));
+    c1.0.push(CellWord::from(20_u64));
     TableFillServicePort::column(&mut first, c0);
     TableFillServicePort::column(&mut first, c1);
     let table1 = first.finish();
@@ -112,11 +112,11 @@ fn write_take_column_reuses_pre_acquired_buffer_and_returns_displaced() {
     let mut second = store.write(&prepared, RowCount::from(64));
     let mut r0 = TableFillServicePort::take(&mut second);
     let mut r1 = TableFillServicePort::take(&mut second);
-    assert!(r0.as_ptr() == ptr0 || r0.as_ptr() == ptr1);
-    assert!(r1.as_ptr() == ptr0 || r1.as_ptr() == ptr1);
-    assert_ne!(r0.as_ptr(), r1.as_ptr());
-    r0.push(CellWord::from(30_u64));
-    r1.push(CellWord::from(40_u64));
+    assert!(r0.0.as_ptr() == ptr0 || r0.0.as_ptr() == ptr1);
+    assert!(r1.0.as_ptr() == ptr0 || r1.0.as_ptr() == ptr1);
+    assert_ne!(r0.0.as_ptr(), r1.0.as_ptr());
+    r0.0.push(CellWord::from(30_u64));
+    r1.0.push(CellWord::from(40_u64));
     TableFillServicePort::column(&mut second, r0);
     TableFillServicePort::column(&mut second, r1);
     let table2 = second.finish();
@@ -130,7 +130,7 @@ fn write_take_column_reuses_pre_acquired_buffer_and_returns_displaced() {
 
     // Displacing a pre-acquired slot with a fresh Vec returns the displaced buffer to the pool.
     let mut third = store.write(&prepared, RowCount::from(64));
-    TableWriteServicePort::column(&mut third, vec![CellWord::from(1_u64)]);
+    TableWriteServicePort::column(&mut third, vec![CellWord::from(1_u64)].into());
     drop(third);
 }
 
@@ -201,17 +201,17 @@ where
     let empty_prefix = before_prefix.finish();
     assert_eq!(RowCount::from(&*empty_prefix), empty);
     let mut prefix = service.open_prefix(&prepared, width, one);
-    TableWriteServicePort::column(&mut prefix, copied_cells);
+    TableWriteServicePort::column(&mut prefix, copied_cells.into());
     let prefix_table = prefix.finish();
     assert_eq!(RowCount::from(&*prefix_table), one);
     assert_single_column(&prefix_table, CellWord::from(5_u64), Count::from(0));
     let empty_column = Vec::<CellWord>::new();
-    assert_eq!(service.open_retained(&prepared, two).take(), empty_column);
-    assert_eq!(service.open_filler(&prepared).take(), empty_column);
+    assert_eq!(service.open_retained(&prepared, two).take().0, empty_column);
+    assert_eq!(service.open_filler(&prepared).take().0, empty_column);
     let mut cells = service.open_retained(&prepared, two).take();
-    assert_eq!(cells, Vec::<CellWord>::new());
-    assert_eq!(cells.capacity(), 2);
-    cells.push(4_u64.into());
+    assert_eq!(cells.0, Vec::<CellWord>::new());
+    assert_eq!(cells.0.capacity(), 2);
+    cells.0.push(4_u64.into());
     let before_retained = service.open_retained(&prepared, two);
     let empty_retained = before_retained.finish();
     assert_eq!(RowCount::from(&*empty_retained), empty);
@@ -224,7 +224,7 @@ where
     let blank = service.open_filler(&prepared);
     assert_eq!(blank.filled().map(|table| table.as_ref().rows), Ok(empty));
     let mut single_fill = service.open_filler(&prepared);
-    single_fill.column(submitted);
+    single_fill.column(submitted.into());
     assert_eq!(
         single_fill.filled().map(|table| table.as_ref().rows),
         Ok(one)
@@ -232,19 +232,19 @@ where
     let pair = types_test::test_shape(&[("left", CellKind::Number), ("right", CellKind::Number)]);
     let two_columns = shapes.open(&pair);
     let mut balanced = service.open_filler(&two_columns);
-    balanced.column(vec![single_word]);
-    balanced.column(vec![gathered_words[0]]);
+    balanced.column(vec![single_word].into());
+    balanced.column(vec![gathered_words[0]].into());
     assert_eq!(balanced.filled().map(|table| table.as_ref().rows), Ok(one));
     let mut uneven = service.open_filler(&two_columns);
-    uneven.column(vec![single_word]);
-    uneven.column(gathered_words.to_vec());
+    uneven.column(vec![single_word].into());
+    uneven.column(gathered_words.to_vec().into());
     assert_eq!(
         uneven.filled().map(|table| table.as_ref().rows),
         Err(TableError::UnequalColumnLengths)
     );
     let mut excess = service.open_filler(&prepared);
-    excess.column(vec![1_u64.into()]);
-    excess.column(vec![2_u64.into()]);
+    excess.column(vec![1_u64.into()].into());
+    excess.column(vec![2_u64.into()].into());
     assert_eq!(
         excess.filled().map(|table| table.as_ref().rows),
         Err(TableError::WrongColumnCount {
@@ -301,9 +301,9 @@ fn provider_recovers_the_abandoned_pooled_buffer() {
     // A fresh provider writer must recover the buffer from an abandoned write.
     drop(service.open_pooled(&prepared, 17.into()));
     let mut input = service.open_filler(&prepared).take();
-    assert_eq!(input, Vec::<CellWord>::new());
-    assert!(input.capacity() >= 17);
-    input.push(8_u64.into());
+    assert_eq!(input.0, Vec::<CellWord>::new());
+    assert!(input.0.capacity() >= 17);
+    input.0.push(8_u64.into());
     let mut filler = service.open_filler(&prepared);
     filler.column(input);
     assert_eq!(

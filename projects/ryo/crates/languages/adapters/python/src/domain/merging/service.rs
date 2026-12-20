@@ -1,6 +1,6 @@
 //! Combines manifest declarations into packages grouped by directory.
 use super::interface::MergingServicePort;
-use crate::domain::packages::types::{Declared, Naming, Package};
+use crate::domain::packages::types::{Declared, Naming, Package, PackageList};
 use crate::domain::patterns::types::Directory;
 use ryo_language::DependencyKind;
 use ryo_language::Instruments;
@@ -68,7 +68,7 @@ impl<I: Instruments> MergingService<I> {
 }
 
 impl<I: Instruments> MergingServicePort for MergingService<I> {
-    fn merged(&self, mut found: Vec<Package>) -> Vec<Package> {
+    fn merged(&self, mut found: PackageList) -> PackageList {
         let mark = self.instruments.enter(PointName::from(concat!(
             module_path!(),
             stringify!(::),
@@ -99,6 +99,6 @@ impl<I: Instruments> MergingServicePort for MergingService<I> {
         });
         packages.sort_by(|left, right| left.manifest.cmp(&right.manifest));
         self.instruments.leave(mark, &[]);
-        packages
+        PackageList(packages)
     }
 }

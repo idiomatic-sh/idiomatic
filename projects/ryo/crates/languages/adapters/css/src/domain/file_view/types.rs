@@ -4,9 +4,11 @@
 use ryo_language::ByteSpan;
 use ryo_language::FileColumns;
 use ryo_language::FileId;
+use ryo_language::NameText;
 use ryo_language::Offset;
 use ryo_language::author::types::ByteSlice;
 use std::collections::HashMap;
+use std::ops::{Deref, DerefMut};
 
 /// Byte index inside a reusable text scratch buffer.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -24,6 +26,34 @@ pub(crate) struct TextRange {
 /// Reusable UTF-8 text scratch buffer kept across files to avoid per-file allocations.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct TextBuffer(pub(crate) String);
+
+/// Reusable list of byte ranges inside a `TextBuffer` kept across files to avoid allocations.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct TextRanges(pub(crate) Vec<TextRange>);
+
+impl Deref for TextRanges {
+    type Target = Vec<TextRange>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl DerefMut for TextRanges {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+/// Whether the parser recorded a decoded spelling for a CSS token.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DecodedToken<'f> {
+    /// Parser recorded a decoded spelling for this token.
+    Recorded(NameText<'f>),
+    /// No decoded spelling was recorded for this token.
+    Unrecorded,
+}
 
 /// A walked file's syntax: its finished file tree, raw bytes, file identifier, and decoded tokens.
 #[derive(Debug, Clone, Copy)]

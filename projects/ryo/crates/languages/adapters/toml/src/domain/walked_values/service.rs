@@ -1,8 +1,8 @@
 //! Decode TOML values and write their typed relation rows in document order.
 use super::interface::WalkedValuesServicePort;
-use super::types::DocumentEntry;
+use super::types::{DecodedSymbol, DocumentEntry, StringLiteralCandidate, ValuePosition};
 use crate::domain::file_view::interface::FileViewServicePort;
-use crate::domain::file_view::types::{ModelledFile, TomlSyntax};
+use crate::domain::file_view::types::{DecodedToken, ModelledFile, TomlSyntax};
 use crate::domain::model::constants::{DECIMAL, RADIX_PREFIXES};
 use crate::domain::model::types::Stringness;
 use crate::domain::nodes::types::Node;
@@ -55,8 +55,10 @@ where
 
         let ModelledFile { model, syntax } = document;
         let entries = model.entries.iter().map(move |fact| {
-            let value = fact.value;
-            let text = value.map_or(Symbol::NO_SYMBOL, |at| self.spanned(&syntax, words, at));
+            let value = fact.value.map_or(ValuePosition::Absent, ValuePosition::At);
+            let text = fact
+                .value
+                .map_or(Symbol::NO_SYMBOL, |at| self.spanned(&syntax, words, at));
             DocumentEntry {
                 readability: fact.readability,
                 row: EntryRow {
@@ -92,7 +94,7 @@ where
 
         let ModelledFile { model, syntax } = document;
         let entries = model.elements.iter().map(move |fact| {
-            let at = Some(fact.occurrence);
+            let at = ValuePosition::At(fact.occurrence);
             SequenceElementRow {
                 decoded: self.said(&syntax, words, at),
                 kind: fact.kind,
@@ -115,7 +117,7 @@ where
         &'a self,
         syntax: TomlSyntax<'a>,
         words: &'a mut Dictionary,
-    ) -> impl Iterator<Item = Option<StringLiteralRow>> + 'a {
+    ) -> impl Iterator<Item = StringLiteralCandidate> + 'a {
         let point = PointName::from(concat!(
             module_path!(),
             stringify!(::),
@@ -135,17 +137,16 @@ where
                 .copied()
         })
         .filter(move |&id| self.stringness(&syntax, id) == Stringness::Value)
-        .map(move |id| {
-            self.view
-                .decoded(&syntax, id)
-                .map(|value| StringLiteralRow {
-                    occurrence: self.view.node_cell(&syntax, id),
-                    owner: self.view.node_cell(&syntax, self.view.parent(&syntax, id)),
-                    value: self.view.word(words, NameText::from(value.0)),
-                    file: syntax.file,
-                    span: self.view.span_at(&syntax, id),
-                    import: Flag::Lowered,
-                })
+        .map(move |id| match self.view.decoded(&syntax, id) {
+            DecodedToken::Recorded(value) => StringLiteralCandidate::Row(StringLiteralRow {
+                occurrence: self.view.node_cell(&syntax, id),
+                owner: self.view.node_cell(&syntax, self.view.parent(&syntax, id)),
+                value: self.view.word(words, NameText::from(value.0)),
+                file: syntax.file,
+                span: self.view.span_at(&syntax, id),
+                import: Flag::Lowered,
+            }),
+            DecodedToken::Unrecorded => StringLiteralCandidate::Undecoded,
         });
         self.instruments.measure_pulls(point, entries)
     }
@@ -164,46 +165,55 @@ where
         syntax: &TomlSyntax<'_>,
         words: &mut Dictionary,
         at: Position,
-    ) -> Option<Symbol> {
-        self.view
-            .decoded(syntax, at)
-            .map(|slice| self.view.word(words, NameText::from(slice.0)))
+    ) -> DecodedSymbol {
+        match self.view.decoded(syntax, at) {
+            DecodedToken::Recorded(slice) => {
+                DecodedSymbol::Interned(self.view.word(words, NameText::from(slice.0)))
+            }
+            DecodedToken::Unrecorded => DecodedSymbol::Unrecorded,
+        }
     }
 
-    fn said(
-        &self,
-        syntax: &TomlSyntax<'_>,
-        words: &mut Dictionary,
-        at: Option<Position>,
-    ) -> Symbol {
-        at.filter(|each| {
-            Option::<ValueKind>::from(self.view.kind(syntax, *each)) == Some(ValueKind::String)
-        })
-        .and_then(|each| self.decoded_name(syntax, words, each))
-        .unwrap_or(Symbol::NO_SYMBOL)
+    fn said(&self, syntax: &TomlSyntax<'_>, words: &mut Dictionary, at: ValuePosition) -> Symbol {
+        let ValuePosition::At(each) = at else {
+            return Symbol::NO_SYMBOL;
+        };
+        if Option::<ValueKind>::from(self.view.kind(syntax, each)) != Some(ValueKind::String) {
+            return Symbol::NO_SYMBOL;
+        }
+        match self.decoded_name(syntax, words, each) {
+            DecodedSymbol::Interned(symbol) => symbol,
+            DecodedSymbol::Unrecorded => Symbol::NO_SYMBOL,
+        }
     }
 
-    fn boolean(&self, syntax: &TomlSyntax<'_>, at: Option<Position>) -> Flag {
-        let raised = at
-            .filter(|each| {
-                Option::<ValueKind>::from(self.view.kind(syntax, *each)) == Some(ValueKind::Boolean)
-            })
-            .and_then(|each| self.view.decoded(syntax, each))
-            // a decoded value that does not read as the kind its node says is no value, which the column holds as its default
-            .is_some_and(|slice| slice.0.parse::<bool>() == Ok(true));
-        if raised { Flag::Raised } else { Flag::Lowered }
+    fn boolean(&self, syntax: &TomlSyntax<'_>, at: ValuePosition) -> Flag {
+        let ValuePosition::At(each) = at else {
+            return Flag::Lowered;
+        };
+        if Option::<ValueKind>::from(self.view.kind(syntax, each)) != Some(ValueKind::Boolean) {
+            return Flag::Lowered;
+        }
+        // a decoded value that does not read as the kind its node says is no value, which the column holds as its default
+        match self.view.decoded(syntax, each) {
+            DecodedToken::Recorded(slice) if slice.0.parse::<bool>() == Ok(true) => Flag::Raised,
+            DecodedToken::Recorded(_) | DecodedToken::Unrecorded => Flag::Lowered,
+        }
     }
 
-    fn integer(&self, syntax: &TomlSyntax<'_>, at: Option<Position>) -> Integer {
-        let parsed = at
-            .filter(|each| {
-                Option::<ValueKind>::from(self.view.kind(syntax, *each)) == Some(ValueKind::Integer)
-            })
-            .and_then(|each| self.view.decoded(syntax, each))
-            .map(|slice| slice.0.parse::<i64>());
-        match parsed {
-            Some(Ok(value)) => Integer::from(value),
-            Some(Err(_)) | None => Integer::from(0_i64),
+    fn integer(&self, syntax: &TomlSyntax<'_>, at: ValuePosition) -> Integer {
+        let ValuePosition::At(each) = at else {
+            return Integer::from(0_i64);
+        };
+        if Option::<ValueKind>::from(self.view.kind(syntax, each)) != Some(ValueKind::Integer) {
+            return Integer::from(0_i64);
+        }
+        match self.view.decoded(syntax, each) {
+            DecodedToken::Recorded(slice) => match slice.0.parse::<i64>() {
+                Ok(value) => Integer::from(value),
+                Err(_) => Integer::from(0_i64),
+            },
+            DecodedToken::Unrecorded => Integer::from(0_i64),
         }
     }
 
@@ -211,26 +221,34 @@ where
         &self,
         syntax: &TomlSyntax<'_>,
         words: &mut Dictionary,
-        at: Option<Position>,
+        at: ValuePosition,
         wanted: ValueKind,
     ) -> Symbol {
-        at.filter(|each| Option::<ValueKind>::from(self.view.kind(syntax, *each)) == Some(wanted))
-            .and_then(|each| self.decoded_name(syntax, words, each))
-            .unwrap_or(Symbol::NO_SYMBOL)
+        let ValuePosition::At(each) = at else {
+            return Symbol::NO_SYMBOL;
+        };
+        if Option::<ValueKind>::from(self.view.kind(syntax, each)) != Some(wanted) {
+            return Symbol::NO_SYMBOL;
+        }
+        match self.decoded_name(syntax, words, each) {
+            DecodedSymbol::Interned(symbol) => symbol,
+            DecodedSymbol::Unrecorded => Symbol::NO_SYMBOL,
+        }
     }
 
-    fn radix(&self, syntax: &TomlSyntax<'_>, at: Option<Position>) -> Integer {
+    fn radix(&self, syntax: &TomlSyntax<'_>, at: ValuePosition) -> Integer {
+        let ValuePosition::At(each) = at else {
+            return Integer::from(0_i64);
+        };
+        if Option::<ValueKind>::from(self.view.kind(syntax, each)) != Some(ValueKind::Integer) {
+            return Integer::from(0_i64);
+        }
+        let text = self.view.written(syntax, each).0;
         Integer::from(
-            at.filter(|each| {
-                Option::<ValueKind>::from(self.view.kind(syntax, *each)) == Some(ValueKind::Integer)
-            })
-            .map_or(0_i64, |each| {
-                let text = self.view.written(syntax, each).0;
-                RADIX_PREFIXES
-                    .iter()
-                    .find(|(prefix, _)| text.starts_with(prefix))
-                    .map_or(DECIMAL, |(_, base)| *base)
-            }),
+            RADIX_PREFIXES
+                .iter()
+                .find(|(prefix, _)| text.starts_with(prefix))
+                .map_or(DECIMAL, |(_, base)| *base),
         )
     }
 

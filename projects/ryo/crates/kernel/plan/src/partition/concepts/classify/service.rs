@@ -16,7 +16,9 @@ use crate::partition::concepts::classify::types::{
     ClassifyContext, LiteralMix, LocalClassCandidate,
 };
 
-use crate::partition::concepts::columns::types::{Constantness, EqualityPair, Locality};
+use crate::partition::concepts::columns::types::{
+    Constantness, EqualityPair, Locality, StepLocalities, StepSet,
+};
 
 use crate::partition::concepts::subtree::types::NodeKeys;
 use crate::partition::types::BaseUse;
@@ -27,7 +29,6 @@ use ryo_operators::steps::types::StepNumber;
 use ryo_relations::catalog::types::Relation;
 use ryo_table::table::types::ColumnName;
 use ryo_table::table::types::NameText;
-use std::collections::BTreeSet;
 
 /// Classify a complete topological pass, including propagation of literal inputs.
 #[derive(Debug)]
@@ -301,7 +302,7 @@ impl<
             return Locality::Local;
         }
         let mut components: Vec<usize> = (0..select.sources.len()).collect();
-        for term in self.columns.flattened_condition(&select.condition) {
+        for term in self.columns.flattened_condition(&select.condition).0 {
             let Some(EqualityPair { left, right }) =
                 Option::<EqualityPair>::from(self.columns.equality_columns(steps, select, term))
             else {
@@ -405,9 +406,9 @@ impl<
         steps: &Steps,
         mode: AnchorMode,
         sliced_held: &[Relation],
-        excluded: &BTreeSet<StepNumber>,
+        excluded: &StepSet,
         local_class: LocalClassCandidate,
-    ) -> Vec<Locality> {
+    ) -> StepLocalities {
         let point = concat!(module_path!(), stringify!(::classify)).into();
         self.instruments.measure(point, || {
             let count = steps[..].len();
@@ -444,7 +445,7 @@ impl<
                         steps,
                         mode,
                         sliced_held,
-                        excluded,
+                        excluded: &excluded.0,
                         local_class,
                         local: &local,
                     };
@@ -452,7 +453,7 @@ impl<
                 };
                 local.push(here);
             }
-            local
+            StepLocalities(local)
         })
     }
 }

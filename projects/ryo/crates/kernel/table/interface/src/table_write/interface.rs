@@ -1,5 +1,6 @@
 //! The `table_write` contract.
 
+use crate::table::types::CellColumn;
 use crate::table::types::CellWord;
 use crate::table::types::RowCount;
 /// Writing one table, per set: a writer is filled by whole rows (`row`) or by columns: `gather`/`append` fill its
@@ -12,7 +13,7 @@ pub trait TableWriteServicePort {
     fn row(&mut self, cells: &[CellWord]);
     /// Moves the completed vector into the next column, as out.cols.push(col) does in finish.rs:2257–2263.
     /// M16 places those cells in the store (mechanisms.md:455–457). Taking the Vec avoids a second payload copy.
-    fn column(&mut self, cells: Vec<CellWord>);
+    fn column(&mut self, cells: CellColumn);
     /// Append selected rows supplied in destination column order.
     fn gather(
         &mut self,

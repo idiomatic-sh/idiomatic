@@ -33,6 +33,7 @@ use ryo_language::connection::concepts::typed_reader::interface::{
 use ryo_language::connection::concepts::typed_reader::types::NumberedFile;
 use ryo_language::connection::concepts::walk_engine::interface::NumberedReaderServicePort;
 use ryo_language::connection::errors::WalkError;
+use ryo_language::project::concepts::linked::interface::LinkedServicePort;
 use ryo_language::walk::concepts::numbered::interface::NumberedServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort as _;
@@ -52,6 +53,7 @@ use crate::outbound::manifest_reading::interface::RequirementPorts;
 use crate::outbound::module_context::interface::ModuleContextOutboundPort;
 use ryo_language::CatalogMembership;
 use ryo_language::CatalogServicePort as Catalog;
+use ryo_language::CellColumn;
 use ryo_language::CellWord;
 use ryo_language::CellsServicePort as Cells;
 use ryo_language::ColumnNumber;
@@ -230,12 +232,15 @@ impl ColumnSink {
 }
 
 impl TableFill for ColumnSink {
-    fn take(&mut self) -> Vec<CellWord> {
-        self.takes = self.takes.saturating_add(1_usize);
-        self.spare.pop().unwrap_or_default()
+    fn take(&mut self) -> CellColumn {
+        CellColumn({
+            self.takes = self.takes.saturating_add(1_usize);
+            self.spare.pop().unwrap_or_default()
+        })
     }
 
-    fn column(&mut self, cells: Vec<CellWord>) {
+    fn column(&mut self, cells: CellColumn) {
+        let cells = cells.0;
         self.puts = self.puts.saturating_add(1_usize);
         self.columns.push(cells);
     }
@@ -270,7 +275,9 @@ pub(crate) struct RelationProbe<C, D, W, P> {
     language: LanguageConnection<W, P>,
 }
 
-impl<C: Cells, D: Dictionaries, W: NumberedServicePort, P> RelationProbe<C, D, W, P> {
+impl<C: Cells, D: Dictionaries, W: NumberedServicePort, P: LinkedServicePort>
+    RelationProbe<C, D, W, P>
+{
     /// Bind worker and storage before selecting any input.
     pub(crate) fn new(dictionaries: D, language: LanguageConnection<W, P>, cells: C) -> Self {
         Self {
@@ -393,7 +400,7 @@ struct ReadingRequest<'a, C, D, W, P> {
     source: &'a str,
     result: Option<Reading>,
 }
-impl<C: Cells, D: Dictionaries, W: NumberedServicePort, P> Receive
+impl<C: Cells, D: Dictionaries, W: NumberedServicePort, P: LinkedServicePort> Receive
     for ReadingRequest<'_, C, D, W, P>
 {
     fn receive<F>(&mut self, file: NumberedFile<'_>, facts: &mut F, _symbols: &mut Symbols)

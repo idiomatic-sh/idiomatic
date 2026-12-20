@@ -3,8 +3,7 @@ use crate::scan::service_test as wiring;
 use crate::screen::concepts::clauses::types::{ClauseBinding, DerivedRequirements};
 use crate::screen::concepts::compile::interface::CompileServicePort;
 use crate::screen::concepts::compile::types::{
-    CompileInput, CompileState, CompileTarget, NodeWitness, RootCertificate, ScopeTag,
-    WitnessProgram,
+    CompileInput, CompileState, CompileTarget, NodeWitness, ScopeTag, WitnessProgram,
 };
 use crate::screen::concepts::compile::types::{PatternSlot, Polarity};
 use crate::screen::concepts::exact::interface::{BindingRequirementsServicePort, ExactServicePort};
@@ -17,13 +16,13 @@ use crate::screen::concepts::word_patterns::types::{
 };
 use crate::screen::concepts::{compact, compile, cost, roots};
 use crate::screen::types::{ScreenRequirements, ScreenTarget};
+use compile::types::RootCertificates;
 use instrumentation::Off;
-use rustc_hash::FxHashSet;
+use roots::types::WordInternBindings;
 use ryo_language::connection::concepts::source_words::interface::SourceWordsServicePort;
 use ryo_operators::compare::types::Function;
 use ryo_operators::prepare::types::RuleOrdinal;
 use ryo_operators::steps::types::PlanNodeId;
-use ryo_plan::lower::types::BindingNumber;
 use ryo_programs::bind::types::BoundPrograms;
 use ryo_programs::load::types::Programs;
 use ryo_relations::catalog::types::Relation;
@@ -70,10 +69,10 @@ impl<T: RootsServicePort> RootsServicePort for Certificates<'_, T> {
         &self,
         program: &WitnessProgram,
         bindings: &[AdmittedBinding],
-    ) -> FxHashSet<BindingNumber> {
+    ) -> WordInternBindings {
         self.1.collect_word_intern_bindings(program, bindings)
     }
-    fn finalize(&self, certificates: &mut Vec<RootCertificate>) {
+    fn finalize(&self, certificates: &mut RootCertificates) {
         self.0
             .lock()
             .expect("record certificates")
@@ -202,7 +201,7 @@ fn supplied_preparation_roles_handle_a_refused_pattern() {
         ]
     );
     assert_eq!(
-        screens.program.exact.len(),
+        screens.program.exact.0.len(),
         0,
         "a refused pattern cannot certify a root"
     );

@@ -13,6 +13,7 @@ use crate::domain::model::types::TextBuffer;
 use crate::domain::model_names::interface::NameBatchServicePort;
 use crate::inbound::use_cases::walk::readers::ProjectionReader;
 
+use crate::domain::literal_facts::types::StringValueMatch;
 use crate::domain::model_view::types::PythonFile;
 use crate::domain::node::interface::NodeServicePort;
 use crate::domain::node::types::{Numbered, SyntaxFile};
@@ -169,10 +170,12 @@ where
         std::iter::from_fn(move || {
             for Numbered { id, node } in candidates.by_ref() {
                 let value = match literals.format_spec_value(node, joined) {
-                    Some(spec) => spec,
-                    None => match literals.string_value(node, joined) {
-                        Some(text) => text,
-                        None => continue,
+                    StringValueMatch::Value(spec) => spec,
+                    StringValueMatch::NotString => match literals.string_value(node, joined) {
+                        StringValueMatch::Value(text) => text,
+                        StringValueMatch::NotString => {
+                            continue;
+                        }
                     },
                 };
                 return Some(match value {

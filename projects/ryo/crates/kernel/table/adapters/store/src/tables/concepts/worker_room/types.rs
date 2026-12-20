@@ -2,14 +2,26 @@
 
 use crate::tables::concepts::packed_table::types::{HomeFile, PackedId};
 use crate::tables::concepts::packed_words::types::{SequenceNumber, StoredWords};
+use instrumentation::Instruments;
 use rustc_hash::FxHashSet;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::CellWord;
 use ryo_table::table::types::Count;
+use ryo_table::table::types::RowBuffer;
 use ryo_table::table::types::RowCount;
 use ryo_table::table::types::RowNumber;
 use std::cell::OnceCell;
 use std::sync::Arc;
+
+/// Nominal span token wrapping an adapter's start state.
+#[repr(transparent)]
+#[derive(Debug)]
+pub struct RoomSpan<I: Instruments>(pub I::Start);
+
+/// Reusable key scratch buffers owned by one worker room.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default)]
+pub struct KeyScratchEntries(pub Vec<Vec<CellWord>>);
 
 /// Stable 128-bit identity for one worker room instance (zero global state).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -76,9 +88,9 @@ pub struct DistinctScratch {
     /// Seen words for single-column distinct.
     pub(crate) seen: FxHashSet<CellWord>,
     /// Row sort order for multi-column distinct.
-    pub(crate) order: Vec<RowNumber>,
+    pub(crate) order: RowBuffer,
     /// Surviving distinct row ordinals.
-    pub(crate) kept: Vec<RowNumber>,
+    pub(crate) kept: RowBuffer,
 }
 
 /// One cached empty `PackedTable` sharing its immutable schema, stable ID, and empty column slice.

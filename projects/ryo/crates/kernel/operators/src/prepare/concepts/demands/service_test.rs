@@ -9,7 +9,7 @@ use crate::operator_catalog::types::SelectArguments;
 use crate::operator_catalog::types::{OperatorCall, UnionArguments};
 use crate::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
 use crate::prepare::types::LogicalProgram;
-use crate::prepare::types::{Gate, InputSet, StepScope, StepTest};
+use crate::prepare::types::{AdmissionFaults, Gate, InputSet, StepScope, StepTest, StepTests};
 use crate::prepare::types::{PreparedProgram, Producer};
 use crate::prepare::types_test as prepared;
 use crate::run::service_test::Calls;
@@ -27,7 +27,7 @@ use ryo_table::table::types::{CellKind, ShapeColumn};
 fn collects_empty_demands_for_empty_program() {
     let logical = LogicalProgram::default();
     let mut prepared = PreparedProgram::default();
-    let faults = FxHashMap::default();
+    let faults = AdmissionFaults::default();
     let recorder = Recorder::default();
     let observation = super::factory::new(crate::kernel_fixture::symbols(Off), recorder.clone());
     observation
@@ -106,33 +106,33 @@ fn extracts_wildcard_free_equal_and_in_tests() {
             right: Box::new(eq(col("text"), lit("bar"))),
         })),
     });
-    let mut out = Vec::new();
+    let mut out = StepTests::default();
     binder.tests(&select, &[&shape], &expr, &mut symbols, &mut out);
-    assert_eq!(out.len(), 3);
-    assert_eq!(out[0].function, Function::GlobAny);
-    assert_eq!(out[0].column, 0.into());
+    assert_eq!(out.0.len(), 3);
+    assert_eq!(out.0[0].function, Function::GlobAny);
+    assert_eq!(out.0[0].column, 0.into());
     assert_eq!(
-        out[0]
+        out.0[0]
             .literals
             .iter()
             .map(|id| <&[u8]>::from(TextBytes::from(&symbols[*id])))
             .collect::<Vec<_>>(),
         vec![b"function_definition".as_slice()]
     );
-    assert_eq!(out[1].function, Function::GlobAny);
-    assert_eq!(out[1].column, 2.into());
+    assert_eq!(out.0[1].function, Function::GlobAny);
+    assert_eq!(out.0[1].column, 2.into());
     assert_eq!(
-        out[1]
+        out.0[1]
             .literals
             .iter()
             .map(|id| <&[u8]>::from(TextBytes::from(&symbols[*id])))
             .collect::<Vec<_>>(),
         vec![b"name".as_slice(), b"body".as_slice()]
     );
-    assert_eq!(out[2].function, Function::GlobAny);
-    assert_eq!(out[2].column, 1.into());
+    assert_eq!(out.0[2].function, Function::GlobAny);
+    assert_eq!(out.0[2].column, 1.into());
     assert_eq!(
-        out[2]
+        out.0[2]
             .literals
             .iter()
             .map(|id| <&[u8]>::from(TextBytes::from(&symbols[*id])))
@@ -171,7 +171,7 @@ fn skips_wildcard_literals_in_equal_and_in() {
     };
     let mut symbols = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
     for wildcard in ["a*b", "a?b", "a[0]", "a]b", "{a,b}", "a\\b"] {
-        let mut rejected = Vec::new();
+        let mut rejected = StepTests::default();
         binder.tests(
             &select,
             &[&shape],
@@ -179,7 +179,7 @@ fn skips_wildcard_literals_in_equal_and_in() {
             &mut symbols,
             &mut rejected,
         );
-        assert!(rejected.is_empty(), "wildcard {wildcard} must not emit");
+        assert!(rejected.0.is_empty(), "wildcard {wildcard} must not emit");
         binder.tests(
             &select,
             &[&shape],
@@ -188,7 +188,7 @@ fn skips_wildcard_literals_in_equal_and_in() {
             &mut rejected,
         );
         assert!(
-            rejected.is_empty(),
+            rejected.0.is_empty(),
             "In list containing {wildcard} must not emit"
         );
     }
@@ -203,12 +203,15 @@ fn collect_demands_rejects_missing_graph_inputs_and_retains_admission_faults() {
     let mut logical = LogicalProgram::default();
     let missing = u32::MAX.into();
     builder.emit(&mut logical, 0.into(), work.node, 0.into());
-    let faults = FxHashMap::default();
+    let faults = AdmissionFaults::default();
     assert_eq!(
         planner.collect_demands(&mut PreparedProgram::default(), &logical, &faults),
         Err(OperatorFault::MissingInput)
     );
-    let refused = FxHashMap::from_iter([(work.node, OperatorFault::ShapeMismatch)]);
+    let refused = AdmissionFaults(FxHashMap::from_iter([(
+        work.node,
+        OperatorFault::ShapeMismatch,
+    )]));
     planner
         .collect_demands(&mut work.plan, &logical, &refused)
         .unwrap();
@@ -290,7 +293,7 @@ fn check(
 ) {
     let mut graph = PreparedProgram::default();
     let mut program = LogicalProgram::default();
-    let faults = FxHashMap::default();
+    let faults = AdmissionFaults::default();
     assert_eq!(
         service.collect_demands(&mut graph, &program, &faults),
         Ok(())
@@ -319,26 +322,26 @@ fn check(
         function: Function::StartsWith,
         literals: Box::new([word]),
     });
-    let mut available: Vec<_> = earlier.iter().cloned().collect();
+    let mut available = StepTests(earlier.iter().cloned().collect());
     let appended = StepTest {
         input: 0.into(),
         column: 0.into(),
         function: Function::GlobAny,
         literals: Box::new([literal]),
     };
-    let expected = match earlier {
+    let expected = StepTests(match earlier {
         Some(first) => vec![first, appended],
         None => vec![appended],
-    };
-    let mut tests = Vec::new();
+    });
+    let mut tests = StepTests::default();
     // The same comparison cannot screen rows until its source shape is known.
     service.tests(&select, &[], &condition, dictionary, &mut tests);
-    assert_eq!(tests.len(), 0);
+    assert_eq!(tests.0.len(), 0);
     // Appending a second test must preserve the earlier predicate.
     assert_ne!(available, expected);
     service.tests(&select, &[&shape], &condition, dictionary, &mut available);
     assert_eq!(available, expected);
-    let actual = available.last().expect("appended test").literals[0];
+    let actual = available.0.last().expect("appended test").literals[0];
     assert_eq!(
         <&[u8]>::from(TextBytes::from(&dictionary[actual])),
         b"ident"

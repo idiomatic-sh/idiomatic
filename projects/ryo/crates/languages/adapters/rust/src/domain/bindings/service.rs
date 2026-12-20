@@ -3,6 +3,7 @@ use super::constants::NONE;
 use super::constants::SELF_VALUE;
 use super::interface::BindingsServicePort;
 use super::types::Annotated;
+use super::types::AssignedString;
 use super::types::Binding;
 use super::types::BindingSpread;
 use super::types::Constness;
@@ -10,10 +11,12 @@ use super::types::LetPattern;
 use super::types::Patternness;
 use super::types::PossibleConstant;
 use super::types::Preludeness;
+use super::types::SingleBoundName;
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::FileParts;
 use crate::domain::file_view::types::VisitScope;
 use crate::domain::navigation::interface::NavigationServicePort;
+use crate::domain::navigation::types::FoundPosition;
 use crate::domain::nodes::types::Node;
 use crate::domain::refinements::constants::POSITIONAL;
 use crate::domain::refinements::constants::RECEIVER;
@@ -137,12 +140,18 @@ impl<
     S: ScopesServicePort,
 > BindingsServicePort for BindingsService<I, V, E, C, A, S>
 {
-    fn bound_name(&self, tree: &Tree<'_>, owner: Position) -> Option<Position> {
-        let pattern = self.navigation.first_body(tree, owner)?;
+    fn bound_name(&self, tree: &Tree<'_>, owner: Position) -> SingleBoundName {
+        let FoundPosition::Found(pattern) = self.navigation.first_body(tree, owner) else {
+            return SingleBoundName::Unbound;
+        };
         if self.navigation.kind(tree, pattern) != Kind::Node(Node::IdentPat) {
-            return None;
+            return SingleBoundName::Unbound;
         }
-        self.navigation.child(tree, pattern, Kind::Node(Node::Name))
+        SingleBoundName::from(Option::from(self.navigation.child(
+            tree,
+            pattern,
+            Kind::Node(Node::Name),
+        )))
     }
     fn in_let_pattern(&self, tree: &Tree<'_>, at: Position) -> LetPattern {
         let mut up = at;
@@ -150,11 +159,10 @@ impl<
             up = self.navigation.parent(tree, up);
             let here = self.navigation.kind(tree, up);
             if here == Kind::Node(Node::LetStmt) {
-                return if self
-                    .navigation
-                    .first_body(tree, up)
-                    .is_some_and(|whole| whole != at)
-                {
+                return if matches!(
+                    self.navigation.first_body(tree, up),
+                    FoundPosition::Found(whole) if whole != at
+                ) {
                     LetPattern::In
                 } else {
                     LetPattern::Outside
@@ -182,27 +190,29 @@ impl<
             }
         })
     }
-    fn assigned_string(&self, tree: &Tree<'_>, at: Position) -> Option<Position> {
-        self.navigation
-            .node_after(tree, at, Kind::Token(Token::Eq))
-            .filter(|each| {
-                self.navigation.kind(tree, *each) == Kind::Node(Node::Literal)
-                    && self
-                        .navigation
-                        .child(tree, *each, Kind::Token(Token::String))
-                        .is_some()
-            })
+    fn assigned_string(&self, tree: &Tree<'_>, at: Position) -> AssignedString {
+        AssignedString::from(
+            Option::from(self.navigation.node_after(tree, at, Kind::Token(Token::Eq))).filter(
+                |each| {
+                    self.navigation.kind(tree, *each) == Kind::Node(Node::Literal)
+                        && matches!(
+                            self.navigation
+                                .child(tree, *each, Kind::Token(Token::String)),
+                            FoundPosition::Found(_)
+                        )
+                },
+            ),
+        )
     }
     fn names_a_possible_constant(&self, tree: &Tree<'_>, at: Position) -> PossibleConstant {
         if self.navigation.kind(tree, at) == Kind::Node(Node::IdentPat)
             && self.in_let_pattern(tree, at) == LetPattern::In
-            && self
-                .navigation
-                .child(tree, at, Kind::Node(Node::Name))
-                .is_some_and(|name| {
-                    self.looks_like_constant(tree, name) == Constness::Constant
+            && matches!(
+                self.navigation.child(tree, at, Kind::Node(Node::Name)),
+                FoundPosition::Found(name)
+                    if self.looks_like_constant(tree, name) == Constness::Constant
                         && self.is_prelude_variant(tree, name) == Preludeness::NotPrelude
-                })
+            )
         {
             PossibleConstant::Possible
         } else {
@@ -222,21 +232,19 @@ impl<
         })
     }
     fn spread(&self, tree: &Tree<'_>, parameter: Position) -> BindingSpread {
-        if self
-            .navigation
-            .child(tree, parameter, Kind::Token(Token::Dot3))
-            .is_some()
-        {
+        if matches!(
+            self.navigation
+                .child(tree, parameter, Kind::Token(Token::Dot3)),
+            FoundPosition::Found(_)
+        ) {
             BindingSpread::Rest
         } else {
             BindingSpread::One
         }
     }
     fn binding_of(&self, tree: &Tree<'_>, parameter: Position) -> Binding {
-        match self.bound_name(tree, parameter).and_then(|name| {
-            self.navigation
-                .name_text(tree, name)
-                .map(|text| (name, text))
+        match Option::from(self.bound_name(tree, parameter)).and_then(|name| {
+            Option::from(self.navigation.name_text(tree, name)).map(|text| (name, text))
         }) {
             Some((id, name)) => Binding { id, name },
             None => Binding {
@@ -252,12 +260,12 @@ impl<
     ) -> impl Iterator<Item = Annotated> + 'a {
         let element = self.navigation.kind(tree, at);
         let function = element == Kind::Node(Node::Fn)
-            && self
-                .navigation
-                .child(tree, at, Kind::Node(Node::Name))
-                .is_some();
+            && matches!(
+                self.navigation.child(tree, at, Kind::Node(Node::Name)),
+                FoundPosition::Found(_)
+            );
         let list = if function || element == Kind::Node(Node::ClosureExpr) {
-            self.navigation.child(tree, at, Kind::Node(Node::ParamList))
+            Option::from(self.navigation.child(tree, at, Kind::Node(Node::ParamList)))
         } else {
             None
         };
@@ -266,19 +274,18 @@ impl<
                 .filter(move |each| self.navigation.kind(tree, *each) == Kind::Node(Node::Param))
                 .filter_map(move |parameter| {
                     Some(Annotated {
-                        owner: self.bound_name(tree, parameter).unwrap_or(parameter),
-                        annotation: self.navigation.node_after(
+                        owner: Option::from(self.bound_name(tree, parameter)).unwrap_or(parameter),
+                        annotation: Option::from(self.navigation.node_after(
                             tree,
                             parameter,
                             Kind::Token(Token::Colon),
-                        )?,
+                        ))?,
                     })
                 })
         });
         let returned = if function {
-            self.navigation
-                .child(tree, at, Kind::Node(Node::RetType))
-                .and_then(|returned| self.navigation.first_node(tree, returned))
+            Option::from(self.navigation.child(tree, at, Kind::Node(Node::RetType)))
+                .and_then(|returned| Option::from(self.navigation.first_node(tree, returned)))
         } else {
             None
         }
@@ -287,19 +294,22 @@ impl<
             annotation,
         });
         let declared = if element == Kind::Node(Node::LetStmt) {
-            self.bound_name(tree, at)
-                .or_else(|| self.navigation.first_body(tree, at))
-                .zip(
-                    self.navigation
-                        .node_after(tree, at, Kind::Token(Token::Colon)),
-                )
+            Option::from(self.bound_name(tree, at))
+                .or_else(|| Option::from(self.navigation.first_body(tree, at)))
+                .zip(Option::from(self.navigation.node_after(
+                    tree,
+                    at,
+                    Kind::Token(Token::Colon),
+                )))
         } else {
             None
         }
         .map(|(owner, annotation)| Annotated { owner, annotation });
         let item = if matches!(element, Kind::Node(Node::Const | Node::Static)) {
-            self.navigation
-                .node_after(tree, at, Kind::Token(Token::Colon))
+            Option::from(
+                self.navigation
+                    .node_after(tree, at, Kind::Token(Token::Colon)),
+            )
         } else {
             None
         }
@@ -335,9 +345,11 @@ impl<
                 if self.scopes.is_nameless_function(tree, at) != Namelessness::Named {
                     return None;
                 }
-                let list = self
-                    .navigation
-                    .child(tree, at, Kind::Node(Node::ParamList))?;
+                let FoundPosition::Found(list) =
+                    self.navigation.child(tree, at, Kind::Node(Node::ParamList))
+                else {
+                    return None;
+                };
                 Some((at, list))
             })
             .flat_map(move |(at, list)| {
@@ -453,8 +465,12 @@ impl<
                 if self.elements.kind_at(tree.elements, at) != let_kind {
                     return None;
                 }
-                let name = self.bound_name(tree, at)?;
-                let literal = self.assigned_string(tree, at)?;
+                let SingleBoundName::Named(name) = self.bound_name(tree, at) else {
+                    return None;
+                };
+                let AssignedString::Literal(literal) = self.assigned_string(tree, at) else {
+                    return None;
+                };
                 Some(AssignsRow {
                     occurrence: self.cells.node_id(tree.file, literal),
                     binding: self.cells.node_id(tree.file, name),

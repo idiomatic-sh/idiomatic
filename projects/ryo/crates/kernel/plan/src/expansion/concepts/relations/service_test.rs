@@ -182,7 +182,7 @@ fn check(service: &impl RelationsServicePort) {
     );
     assert_eq!(
         service.observation_producer_steps(&graph, &observation),
-        Vec::new()
+        state::types::ProducerSteps(Vec::new())
     );
     let key = ObservedOutputKey {
         rule: RuleOrdinal::from(1_u32),
@@ -191,7 +191,7 @@ fn check(service: &impl RelationsServicePort) {
     let step = StepNumber::from(2_usize);
     let _previous = graph.observed.insert(key, step);
     assert_eq!(
-        service.observation_producer_steps(&graph, &observation),
+        service.observation_producer_steps(&graph, &observation).0,
         vec![step]
     );
     let select = OperatorCall::Select(SelectArguments {

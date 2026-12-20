@@ -1,8 +1,9 @@
 //! The `file_view` service's cases: decoded text storage, slice extraction, target resolution, and heading level reads.
 use super::interface::{FileViewReadServicePort, FileViewServicePort};
 use super::types::{
-    DecodedTokenTexts, Decodings, JoinedTarget, MarkdownFile, MarkdownScratch, MarkdownSyntax,
-    Modelled, RowText, TextSlice, TokenSpan,
+    DecodedTokenTexts, Decodings, HeadingLevel, JoinedTarget, MarkdownDecodedText, MarkdownFile,
+    MarkdownScratch, MarkdownSyntax, MarkerName, Modelled, RowText, TextSlice, TextSlices,
+    TokenSpan,
 };
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
@@ -143,7 +144,10 @@ fn check_heading_level() -> Value {
     };
     let heading = Position::from(1_u32);
     let text = <&str>::from(view.written(&syntax, heading));
-    let level = view.level_of(&syntax, heading).map_or(0, |lvl| lvl.0);
+    let level = match view.level_of(&syntax, heading) {
+        HeadingLevel::Level(lvl) => lvl.0,
+        HeadingLevel::NotHeading => 0,
+    };
     Cow::Owned(format!("{text}|{level}"))
 }
 
@@ -185,7 +189,10 @@ fn check_decoded_span() -> Value {
         decodings: &decodings,
     };
     let code = Position::from(1_u32);
-    let value = view.decoded(&syntax, code).map_or("", <&str>::from);
+    let value = match view.decoded(&syntax, code) {
+        MarkdownDecodedText::Recorded(text) => <&str>::from(text),
+        MarkdownDecodedText::Unrecorded => "",
+    };
     Cow::Owned(value.to_owned())
 }
 
@@ -197,7 +204,7 @@ fn subject(scenario: Input) -> Value {
         Scenario::RelativeTarget => {
             let mut out = RowText::default();
             let mut joined = JoinedTarget::default();
-            let mut parts = Vec::new();
+            let mut parts = TextSlices::default();
             crate::fixtures::contracts::build_view(
                 QuietKit,
                 ryo_provider_fixtures::dictionaries(QuietKit),
@@ -277,8 +284,7 @@ fn check<V>(service: &V)
 where
     V: FileViewServicePort<Instruments = QuietKit>,
 {
-    let start = Offset::from(0_u32);
-    let end = Offset::from(2_u32);
+    let (start, end) = (Offset::from(0_u32), Offset::from(2_u32));
     let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
     let sink = TreeRead::writer(&mut tree, Count::from(16_usize));
     sink.enter_node(
@@ -344,9 +350,16 @@ where
     assert_eq!(service.parent(syntax, marker), heading);
     assert_eq!(service.between(syntax, start, end), NameText::from("##"));
     assert_eq!(service.written(syntax, heading), NameText::from("##"));
-    assert_eq!(service.decoded(syntax, marker), Some(NameText::from("2")));
-    assert_eq!(service.named_by(syntax, heading), Some(NameText::from("2")));
-    assert_eq!(service.level_of(syntax, heading), Some(Level(2)));
+    let two = NameText::from("2");
+    assert_eq!(
+        service.decoded(syntax, marker),
+        MarkdownDecodedText::Recorded(two)
+    );
+    assert_eq!(service.named_by(syntax, heading), MarkerName::Named(two));
+    assert_eq!(
+        service.level_of(syntax, heading),
+        HeadingLevel::Level(Level(2))
+    );
     assert_eq!(service.span_at(syntax, heading), ByteSpan { start, end });
     assert_eq!(
         service.node_cell(syntax, heading),
@@ -368,7 +381,7 @@ where
         NameText::from("b.md"),
         &mut out,
         &mut JoinedTarget::default(),
-        &mut Vec::new(),
+        &mut TextSlices::default(),
     );
     assert_eq!(out, target);
 }
@@ -422,13 +435,13 @@ impl<V: FileViewServicePort<Instruments = QuietKit>> FileViewServicePort for Obs
         let _prior = self.calls.written.fetch_add(1, Ordering::Relaxed);
         self.inner.written(syntax, at)
     }
-    fn decoded<'f>(&self, syntax: &MarkdownSyntax<'f>, at: Position) -> Option<NameText<'f>> {
+    fn decoded<'f>(&self, syntax: &MarkdownSyntax<'f>, at: Position) -> MarkdownDecodedText<'f> {
         self.inner.decoded(syntax, at)
     }
-    fn named_by<'f>(&self, syntax: &MarkdownSyntax<'f>, at: Position) -> Option<NameText<'f>> {
+    fn named_by<'f>(&self, syntax: &MarkdownSyntax<'f>, at: Position) -> MarkerName<'f> {
         self.inner.named_by(syntax, at)
     }
-    fn level_of(&self, syntax: &MarkdownSyntax<'_>, at: Position) -> Option<Level> {
+    fn level_of(&self, syntax: &MarkdownSyntax<'_>, at: Position) -> HeadingLevel {
         let _prior = self.calls.levels.fetch_add(1, Ordering::Relaxed);
         self.inner.level_of(syntax, at)
     }
@@ -454,7 +467,7 @@ impl<V: FileViewServicePort<Instruments = QuietKit>> FileViewServicePort for Obs
         written: NameText<'_>,
         out: &mut RowText,
         joined: &mut JoinedTarget,
-        parts: &mut Vec<TextSlice>,
+        parts: &mut TextSlices,
     ) {
         let _prior = self.calls.resolutions.fetch_add(1, Ordering::Relaxed);
         self.inner

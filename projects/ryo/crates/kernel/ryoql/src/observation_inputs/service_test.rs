@@ -7,6 +7,7 @@ use crate::check::types::BoundObservationInput;
 use crate::check::types::ObservationBindingName;
 use crate::check::types::ObservationColumn;
 use crate::observation_inputs::interface::ObservationInputsServicePort as _;
+use crate::observation_inputs::types::SeenObservationBindings;
 use crate::query_tokens::types::QueryView;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
@@ -15,7 +16,6 @@ use ryo_relations::description::types::HostRelationName;
 use ryo_relations::description::types::HostedRelation;
 use ryo_table::table::types::CellKind;
 use ryo_table::table::types::ColumnName;
-use std::collections::BTreeSet;
 
 #[derive(Clone, Copy)]
 enum Scenario {
@@ -70,7 +70,7 @@ fn subject(input: Input) -> Result<Value, Failure> {
         Input::BlankColumn => vec![declaration("observed", &[" "])],
         Input::DuplicateColumn => vec![declaration("observed", &["id", "id"])],
     };
-    let mut seen = BTreeSet::new();
+    let mut seen = SeenObservationBindings::default();
     let owner = crate::observation_inputs::factory::new(Off);
     for entry in &inputs {
         owner.validate_local_input(&mut seen, &[], &hosted, entry)?;

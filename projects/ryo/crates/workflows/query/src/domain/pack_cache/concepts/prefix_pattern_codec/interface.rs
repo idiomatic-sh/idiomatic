@@ -1,7 +1,7 @@
 //! Contract for binary wire encoding and decoding of [`TreePatternSnapshot`] and prefix conditions.
 
 use super::super::pack_wire::types::{WireBytes, WireOwnedBytes};
-use crate::domain::pack_cache::types::PackDecodeFault;
+use crate::domain::pack_cache::types::{DecodedSnapshotWords, PackDecodeFault};
 use instrumentation::Instruments;
 use ryo_operators::snapshot::schema::{PrefixConditionSnapshot, SnapshotWord, TreePatternSnapshot};
 
@@ -18,7 +18,10 @@ pub(crate) trait PrefixPatternCodecServicePort: Send + Sync {
     /// # Errors
     ///
     /// Returns [`PackDecodeFault`] on truncated input.
-    fn dec_words(&self, unread: &mut WireBytes<'_>) -> Result<Vec<SnapshotWord>, PackDecodeFault>;
+    fn dec_words(
+        &self,
+        unread: &mut WireBytes<'_>,
+    ) -> Result<DecodedSnapshotWords, PackDecodeFault>;
 
     /// Write the node kinds and condition for a single-node matcher.
     fn enc_node_filter(

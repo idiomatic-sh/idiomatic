@@ -129,9 +129,9 @@ impl<I: Instruments, R: ReachabilityServicePort> SelectMarksServicePort
     fn mark_semijoins(&self, steps: &mut Steps) {
         let start = self.instruments.enter(PlanPoint::PassSemijoins.into());
         let patches = self.analysis.find_probes(steps);
-        apply_probes(steps, &patches, CountMark::Unmarked);
+        apply_probes(steps, &patches.0, CountMark::Unmarked);
         self.instruments
-            .leave(start, &[MarkCount(patches.len()).into()]);
+            .leave(start, &[MarkCount(patches.0.len()).into()]);
     }
     /// Mark every eligible select feeding a non-distinct `group-count` as counted.
     fn mark_counts(&self, steps: &mut Steps) -> MarkCount {

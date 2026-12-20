@@ -2,6 +2,7 @@
 
 use super::super::errors::PathGlobsError;
 use super::super::interface::PathGlobsOutboundPort;
+use super::super::types::SelectedGlobPaths;
 use crate::outbound::path_globs::types::{
     Glob, GlobPathOrdinal, GlobRefusal, GlobSchema, SortedPaths,
 };
@@ -160,7 +161,7 @@ impl PathGlobsOutboundPort for PathGlobsFake {
         paths: &SortedPaths,
         includes: &[&Self::Compiled],
         exclude: &Self::Compiled,
-        out: &mut Vec<GlobPathOrdinal>,
+        out: &mut SelectedGlobPaths,
     ) {
         out.clear();
         for (index, path) in paths.as_ref().iter().enumerate() {

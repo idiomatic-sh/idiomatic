@@ -133,18 +133,25 @@ where
 {
     let words = ryo_provider_fixtures::dictionaries(kit.clone());
     let lookup = FileTrees::lookup(&ryo_provider_fixtures::trees(storage)).clone();
-    let selected = ryo_language::factory::new(kit.clone(), (), move |observer: I| TextRoles {
-        dictionaries: words.clone(),
-        lookup: lookup.clone(),
-        cells: ryo_provider_fixtures::cells(observer.clone()),
-        source: wiring::source(observer.clone()),
-        diagnostics: ryo_language::author::concepts::diagnostics::factory::new(
-            observer.clone(),
-            words.clone(),
-            ryo_provider_fixtures::cells(observer.clone()),
-        ),
-        relations: ryo_provider_fixtures::terms(observer.clone()),
-    });
+    let selected = ryo_language::factory::new(
+        kit.clone(),
+        || ProjectDependencies {
+            files: ryo_language::author::concepts::files::factory::new(QuietKit),
+            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+        },
+        move |observer: I| TextRoles {
+            dictionaries: words.clone(),
+            lookup: lookup.clone(),
+            cells: ryo_provider_fixtures::cells(observer.clone()),
+            source: wiring::source(observer.clone()),
+            diagnostics: ryo_language::author::concepts::diagnostics::factory::new(
+                observer.clone(),
+                words.clone(),
+                ryo_provider_fixtures::cells(observer.clone()),
+            ),
+            relations: ryo_provider_fixtures::terms(observer.clone()),
+        },
+    );
     WalkFactoryServicePort::worker(&crate::factory::build_walk(
         kit,
         ProjectServicePort::into_worker(selected).worker,

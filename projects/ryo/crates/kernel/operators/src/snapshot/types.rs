@@ -549,3 +549,8 @@ pub enum PreparedRestoreFault {
     /// Prefix node mapping length did not match `0` or `nodes.len()`.
     InvalidNodeCount,
 }
+
+/// Ordered snapshots of bound plan nodes.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BoundNodeSnapshots(pub Vec<BoundNodeSnapshot>);

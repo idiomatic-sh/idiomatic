@@ -5,7 +5,7 @@ use crate::domain::labels::types::Field;
 use crate::domain::model::types::TextBuffer;
 use crate::domain::model::types::{AnnotatedDeclarations, BindingAnnotationTiming};
 use crate::domain::model_lexical::types::{EmbeddedSite, TypedTree};
-use ruff_python_ast::{AnyNodeRef, Mod, ModExpression};
+use ruff_python_ast::{AnyNodeRef, Expr, Mod, ModExpression};
 use ryo_language::Count;
 use ryo_language::FileColumns;
 use ryo_language::FileId;
@@ -13,6 +13,8 @@ use ryo_language::NameText;
 use ryo_language::Offset;
 use ryo_language::Position;
 use ryo_language::author::types::SyntaxCompleteness;
+use std::ops::Deref;
+use std::ops::DerefMut;
 
 /// Whether the parser read the whole file, and whether its lexer did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,7 +29,7 @@ pub(crate) struct Wholeness {
 #[derive(Debug)]
 pub(crate) struct WalkedTree<'t> {
     /// The typed node of each syntax node, by its id.
-    pub(crate) nodes: Vec<AnyNodeRef<'t>>,
+    pub(crate) nodes: TypedNodes<'t>,
     /// The parent of each syntax node, by its id; the root is its own.
     pub(crate) parents: Vec<Position>,
     /// Where the subtree of each syntax node ends, by its id: the id after its last descendant.
@@ -129,7 +131,7 @@ pub(crate) struct WalkBuffers {
     /// Open node end offsets during syntax walking.
     pub(crate) open_ends: Vec<Offset>,
     /// Reusable host list for string-annotation expansion rounds.
-    pub(crate) hosts: Vec<Position>,
+    pub(crate) hosts: HostPositions,
 }
 
 /// Completed syntax AST lent after walking a file, with token streams and temporary walk buffers
@@ -195,3 +197,94 @@ pub(crate) struct TokenInputs<N, Voc, Q> {
     /// Selected nodes.
     pub(crate) nodes: N,
 }
+
+/// Outcome of locating a syntax node position.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) enum NodePosition {
+    /// A syntax node position was resolved.
+    Present(Position),
+    /// No syntax node position exists for the query.
+    Absent,
+}
+
+impl From<Option<Position>> for NodePosition {
+    fn from(value: Option<Position>) -> Self {
+        match value {
+            Some(position) => Self::Present(position),
+            None => Self::Absent,
+        }
+    }
+}
+
+impl From<NodePosition> for Option<Position> {
+    fn from(value: NodePosition) -> Self {
+        match value {
+            NodePosition::Present(position) => Some(position),
+            NodePosition::Absent => None,
+        }
+    }
+}
+
+/// Reusable buffer of pre-order typed syntax nodes.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct TypedNodes<'t>(pub Vec<AnyNodeRef<'t>>);
+
+impl<'t> Deref for TypedNodes<'t> {
+    type Target = Vec<AnyNodeRef<'t>>;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl DerefMut for TypedNodes<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+/// Reusable buffer of child nodes paired with their grammar fields.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct ChildFields<'t>(pub Vec<ChildField<'t>>);
+
+impl<'t> Deref for ChildFields<'t> {
+    type Target = Vec<ChildField<'t>>;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl DerefMut for ChildFields<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+/// Optional child expression passed to expression-field placement helpers.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum OptionalExpr<'t> {
+    /// A child expression is present.
+    Present(&'t Expr),
+    /// No child expression is present.
+    Absent,
+}
+
+impl<'t> From<Option<&'t Expr>> for OptionalExpr<'t> {
+    fn from(value: Option<&'t Expr>) -> Self {
+        match value {
+            Some(expr) => Self::Present(expr),
+            None => Self::Absent,
+        }
+    }
+}
+
+/// Reusable list of string-literal host positions classified as type expressions.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct HostPositions(pub Vec<Position>);
+
+/// Reusable list of token positions collected during literal scanning.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct TokenPositions(pub Vec<Position>);

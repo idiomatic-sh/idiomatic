@@ -81,11 +81,14 @@ impl<I, C: CatalogEntriesServicePort> ManifestReadingBunAdapter<I, C> {
         }
         Ok(Declared {
             catalogs: CatalogTable {
-                default: self.catalogs.catalog(default),
+                default: self.catalogs.catalog(default.into()),
                 named: named
                     .into_iter()
                     .map(|(name, entries)| {
-                        (CatalogName(name.into()), self.catalogs.catalog(entries))
+                        (
+                            CatalogName(name.into()),
+                            self.catalogs.catalog(entries.into()),
+                        )
                     })
                     .collect(),
             },

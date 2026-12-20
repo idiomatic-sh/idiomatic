@@ -1,6 +1,8 @@
 //! Physical native-token link data; no retained parser or cache state.
 use crate::domain::tokens::types::Token;
 use ryo_language::Position;
+use std::ops::Deref;
+use std::ops::DerefMut;
 
 /// Three independent structural edge families.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,4 +51,22 @@ pub(crate) struct TokenAt {
     pub id: Position,
     /// Its kind.
     pub token: Token,
+}
+
+/// Reusable stack of unmatched opening delimiters.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct OpenerStack(pub Vec<Opener>);
+
+impl Deref for OpenerStack {
+    type Target = Vec<Opener>;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl DerefMut for OpenerStack {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
 }

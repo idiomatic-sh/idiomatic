@@ -22,7 +22,7 @@ fn check(reader: &(impl ArgumentsServicePort + DeduplicationServicePort)) {
         "../../fixtures/lower/django/controls/repeated.ryoql"
     ));
     let retained = reader.deduplicate_args(&written);
-    assert_eq!(retained, [&written[2], &written[1]]);
+    assert_eq!(retained.0, [&written[2], &written[1]]);
     let (mut given, _, _) = inputs::projection_of(&["span", "file"]);
     assert_eq!(
         reader.take_step(&mut given, ArgKeyRef("from")),

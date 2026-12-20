@@ -1,6 +1,9 @@
 //! The `lexical_facts` concept's interface.
 
-use super::types::{NameProvenance, ProvenanceWords, ResolutionSource};
+use super::types::{
+    NameProvenance, ProvenanceWords, QualifiedNameRowMatch, ReferenceRowMatch, ResolutionSource,
+    ResolvesRowMatch, ScopeRowMatch,
+};
 use crate::domain::model_names::types::FactWords;
 use crate::domain::model_view::types::PythonFile;
 use crate::domain::model_view::types::QualifiedPath;
@@ -43,9 +46,9 @@ pub(crate) trait LexicalFactsServicePort {
     /// expressions out, which follow them.
     fn own_count(&self, read: ModelRead<'_>) -> Position;
 
-    /// The row of the scope `at`: the scope and the scope it is evaluated in (the module is in itself); none when `at` opens no
+    /// The row of the scope `at`: the scope and the scope it is evaluated in (the module is in itself); not a scope when `at` opens no
     /// namespace.
-    fn scope_row(&self, read: ModelRead<'_>, at: Position) -> Option<ScopeRow>;
+    fn scope_row(&self, read: ModelRead<'_>, at: Position) -> ScopeRowMatch;
 
     /// The row of the name or attribute expression `at`, when it is read or deleted and is not the object of an attribute that is
     /// read: the dotted name it writes, left in `path`.
@@ -55,7 +58,7 @@ pub(crate) trait LexicalFactsServicePort {
         words: &mut Dictionary,
         path: &mut QualifiedPath,
         at: Position,
-    ) -> Option<ReferenceRow>;
+    ) -> ReferenceRowMatch;
 
     /// The row of the name expression `at`, when it is read and resolution gives its name a definition of the file: the model's
     /// resolution part for every name, or the static rule asked of this name alone.
@@ -66,7 +69,7 @@ pub(crate) trait LexicalFactsServicePort {
         known: &mut FactWords,
         at: Position,
         source: ResolutionSource,
-    ) -> Option<ResolvesRow>;
+    ) -> ResolvesRowMatch;
 
     /// Where the name or attribute expression `at` comes from, with its path left in `path` when it has one. It reads the model's
     /// lexical part and its static resolution, and no node table.
@@ -86,7 +89,7 @@ pub(crate) trait LexicalFactsServicePort {
         labels: ProvenanceWords,
         path: &mut QualifiedPath,
         at: Position,
-    ) -> Option<QualifiedNameRow>;
+    ) -> QualifiedNameRowMatch;
 }
 
 /// Measured projections for the implicit and qualified name catalogs.

@@ -67,7 +67,7 @@ impl<
     fn dec_edge_keys(&self, unread: &mut WireBytes<'_>) -> Result<EdgeKeys, PackDecodeFault> {
         match self.wire.read_tag(unread)?.0 {
             0_u8 => Ok(EdgeKeys::Unwritten),
-            1_u8 => Ok(EdgeKeys::Written(self.arguments.dec_cols(unread)?)),
+            1_u8 => Ok(EdgeKeys::Written(self.arguments.dec_cols(unread)?.0)),
             _ => Err(PackDecodeFault::InvalidPayload),
         }
     }
@@ -177,7 +177,7 @@ impl<
     /// Read [`OrderArguments`].
     fn dec_order(&self, unread: &mut WireBytes<'_>) -> Result<OrderArguments, PackDecodeFault> {
         let from = self.operators.dec_step(unread)?;
-        let keys = self.arguments.dec_cols(unread)?;
+        let keys = self.arguments.dec_cols(unread)?.0;
         let header = self.wire.read_vec_header(unread)?;
         let mut by = Vec::with_capacity(header.prealloc.0);
         for _ in 0..header.count.0 {
@@ -231,7 +231,7 @@ impl<
             from: self.operators.dec_step(unread)?,
             path: ColumnName::from(self.wire.read_string(unread)?.0),
             pattern: LiteralText::from(self.wire.read_string(unread)?.0),
-            captures: self.arguments.dec_cols(unread)?,
+            captures: self.arguments.dec_cols(unread)?.0,
             separator: match self.wire.read_tag(unread)?.0 {
                 0_u8 => CaptureSeparator::Unwritten,
                 1_u8 => {
@@ -498,7 +498,7 @@ impl<
         unread: &mut WireBytes<'_>,
     ) -> Result<OperatorCall, PackDecodeFault> {
         let from = self.operators.dec_step(unread)?;
-        let texts = self.arguments.dec_cols(unread)?;
+        let texts = self.arguments.dec_cols(unread)?.0;
         let header = self.wire.read_vec_header(unread)?;
         let mut literals = Vec::with_capacity(header.prealloc.0);
         for _ in 0..header.count.0 {
@@ -529,7 +529,7 @@ impl<
             }
             rows.push(ConstantRow { cells });
         }
-        let columns = self.arguments.dec_cols(unread)?;
+        let columns = self.arguments.dec_cols(unread)?.0;
         Ok(OperatorCall::Rows(SharedRows::from(RowsArguments {
             rows,
             columns,
@@ -577,8 +577,8 @@ impl<
             0_u8 => Ok(OperatorCall::Antijoin(AntijoinArguments {
                 left: self.operators.dec_step(unread)?,
                 right: self.operators.dec_step(unread)?,
-                left_on: self.arguments.dec_cols(unread)?,
-                right_on: self.arguments.dec_cols(unread)?,
+                left_on: self.arguments.dec_cols(unread)?.0,
+                right_on: self.arguments.dec_cols(unread)?.0,
             })),
             1_u8 => Ok(OperatorCall::AsOf(self.arguments.dec_as_of(unread)?)),
             2_u8 => Ok(OperatorCall::Axis(AxisArguments {
@@ -614,15 +614,15 @@ impl<
             26_u8 => Ok(OperatorCall::OrderedMatch(OrderedMatchArguments {
                 left: self.operators.dec_step(unread)?,
                 right: self.operators.dec_step(unread)?,
-                left_on: self.arguments.dec_cols(unread)?,
-                right_on: self.arguments.dec_cols(unread)?,
+                left_on: self.arguments.dec_cols(unread)?.0,
+                right_on: self.arguments.dec_cols(unread)?.0,
                 left_order: ColumnName::from(self.wire.read_string(unread)?.0),
                 right_order: ColumnName::from(self.wire.read_string(unread)?.0),
-                output: self.arguments.dec_output_cols(unread)?,
+                output: self.arguments.dec_output_cols(unread)?.0,
             })),
             27_u8 => Ok(OperatorCall::Project(ProjectArguments {
                 from: self.operators.dec_step(unread)?,
-                columns: self.arguments.dec_cols(unread)?,
+                columns: self.arguments.dec_cols(unread)?.0,
             })),
             28_u8 => self.dec_rows(unread),
             29_u8 => Ok(OperatorCall::Select(self.arguments.dec_select(unread)?)),

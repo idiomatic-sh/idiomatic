@@ -1,6 +1,6 @@
 //! The `column_access` contract.
 
-use super::schema::WholeColumns;
+use super::schema::{ColumnCursors, WholeColumns};
 use crate::kernels::concepts::columns::schema::{
     BoundCursors, INLINE_COLUMNS, OpenedColumn, OpenedColumns,
 };
@@ -22,7 +22,7 @@ pub(crate) trait ColumnAccessServicePort: TableColumns + Sized {
     ) -> impl ExactSizeIterator<Item = impl Iterator<Item = CellWord>>;
 
     /// Open each requested column once; kernels keep the cursors through their complete scan.
-    fn cursors(&self, ordinals: &[ColumnNumber]) -> Vec<Self::Cursor<'_>>;
+    fn cursors(&self, ordinals: &[ColumnNumber]) -> ColumnCursors<Self::Cursor<'_>>;
     /// Bind every declared position once in caller order, deduplicating repeated column ordinals.
     fn bind_columns(&self, columns: &[ColumnNumber]) -> BoundCursors<Self::Cursor<'_>>;
     /// Open the complete row in its original column order.
@@ -61,11 +61,13 @@ impl<T: TableColumns> ColumnAccessServicePort for T {
             rows.iter().copied().map(move |row| cursor.at(row))
         })
     }
-    fn cursors(&self, ordinals: &[ColumnNumber]) -> Vec<Self::Cursor<'_>> {
-        ordinals
-            .iter()
-            .map(|ordinal| self.column(*ordinal))
-            .collect::<Vec<<T as TableColumns>::Cursor<'_>>>()
+    fn cursors(&self, ordinals: &[ColumnNumber]) -> ColumnCursors<Self::Cursor<'_>> {
+        ColumnCursors(
+            ordinals
+                .iter()
+                .map(|ordinal| self.column(*ordinal))
+                .collect::<Vec<<T as TableColumns>::Cursor<'_>>>(),
+        )
     }
     fn bind_columns(&self, columns: &[ColumnNumber]) -> BoundCursors<Self::Cursor<'_>> {
         let Some((&first, rest)) = columns.split_first() else {

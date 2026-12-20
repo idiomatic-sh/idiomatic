@@ -1,10 +1,9 @@
 //! Batch inputs, retained programs and individual parser refusals.
-use crate::program::types::FragmentProgram;
+use crate::program::types::FragmentPrograms;
 use crate::program::types::WrittenProgram;
 use crate::query_tokens::types::QuerySourceId;
 use crate::query_tokens::types::QueryText;
 use crate::ryo_ql_syntax::errors::SyntaxError;
-use std::collections::BTreeMap;
 use std::sync::Arc;
 /// Source presence of one rule.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -22,6 +21,30 @@ pub enum RuleProgram {
     /// Parser refusal or missing query.
     Unread(UnreadQuery),
 }
+
+/// Ordered parsing outcomes for a batch of rules.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default)]
+pub struct RulePrograms(pub Vec<RuleProgram>);
+
+impl From<Vec<RuleProgram>> for RulePrograms {
+    fn from(value: Vec<RuleProgram>) -> Self {
+        Self(value)
+    }
+}
+
+impl From<RulePrograms> for Vec<RuleProgram> {
+    fn from(value: RulePrograms) -> Self {
+        value.0
+    }
+}
+
+impl AsRef<[RuleProgram]> for RulePrograms {
+    fn as_ref(&self) -> &[RuleProgram] {
+        &self.0
+    }
+}
+
 /// Immutable shared parsed root.
 #[derive(Clone, Debug)]
 pub struct SharedProgram(pub(super) Arc<WrittenProgram>);
@@ -33,9 +56,9 @@ impl AsRef<WrittenProgram> for SharedProgram {
 
 /// Immutable parsed fragment collection.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct ParsedModules(pub(super) Arc<BTreeMap<QuerySourceId, FragmentProgram>>);
-impl AsRef<BTreeMap<QuerySourceId, FragmentProgram>> for ParsedModules {
-    fn as_ref(&self) -> &BTreeMap<QuerySourceId, FragmentProgram> {
+pub struct ParsedModules(pub(super) Arc<FragmentPrograms>);
+impl AsRef<FragmentPrograms> for ParsedModules {
+    fn as_ref(&self) -> &FragmentPrograms {
         &self.0
     }
 }

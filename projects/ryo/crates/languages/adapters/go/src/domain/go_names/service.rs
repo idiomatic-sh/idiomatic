@@ -2,7 +2,9 @@
 
 use super::constants::{BLANK, DOT};
 use super::interface::GoNamesServicePort;
-use super::types::{Blankness, Callee, Dottedness, NameAdjacency, Placement, Unresolved};
+use super::types::{
+    Blankness, Callee, Dottedness, NameAdjacency, Placement, ResolvedSymbol, Unresolved,
+};
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::types::{DottedBuffer, WalkWords, WalkedTree};
 use crate::domain::literals::interface::LiteralsServicePort;
@@ -179,8 +181,7 @@ impl<
         loop {
             match Kind::from((tree.table, current)) {
                 Kind::Node(Node::Ident) => {
-                    return self
-                        .name_of(tree, symbols, current)
+                    return Option::from(self.name_of(tree, symbols, current))
                         .unwrap_or(Symbol::NO_SYMBOL);
                 }
                 Kind::Node(Node::ParenExpr | Node::StarExpr) => {}
@@ -245,11 +246,9 @@ impl<
         at: Position,
     ) -> Option<Symbol> {
         let path = ChildNodes::from((tree.table, at)).last()?;
-        let decoded = self
-            .tokens
-            .string_token(tree, path)
+        let decoded = Option::from(self.tokens.string_token(tree, path))
             .map(|tok| Written(Text::from((tree.table, tree.source, tok)).0))
-            .and_then(|literal| self.decoder.unquoted(literal));
+            .and_then(|literal| Option::from(self.decoder.unquoted(literal)));
         Some(self.string_or_unknown(symbols, decoded))
     }
 }
@@ -302,9 +301,9 @@ impl<
         tree: &WalkedTree<'_>,
         symbols: &WalkWords<'_>,
         at: Position,
-    ) -> Option<Symbol> {
+    ) -> ResolvedSymbol {
         if self.dottedness(tree, at) == Dottedness::Other {
-            return None;
+            return ResolvedSymbol::Absent;
         }
         if Kind::from((tree.table, at)) == Kind::Node(Node::Ident) {
             return Element::from((tree.table, at))
@@ -313,12 +312,13 @@ impl<
                 .copied()
                 .find(|each| Leaf::from((tree.table, *each)) == Leaf::Token)
                 .map(|each| NameText::from(Text::from((tree.table, tree.source, each)).0))
-                .map(|text| self.named(symbols, text));
+                .map(|text| self.named(symbols, text))
+                .into();
         }
         let mut name = symbols.dotted.borrow_mut();
         name.0.clear();
         push_dotted(tree, &mut name, at);
-        Some(self.named(symbols, NameText::from(name.0.as_str())))
+        ResolvedSymbol::Present(self.named(symbols, NameText::from(name.0.as_str())))
     }
 
     fn import_binding(
@@ -361,7 +361,7 @@ impl<
         tree: &WalkedTree<'_>,
         symbols: &WalkWords<'_>,
         ident: Position,
-    ) -> Option<Symbol> {
+    ) -> ResolvedSymbol {
         (Kind::from((tree.table, ident)) == Kind::Node(Node::Ident))
             .then(|| {
                 Element::from((tree.table, ident))
@@ -373,6 +373,7 @@ impl<
                     .map(|text| self.named(symbols, text))
             })
             .flatten()
+            .into()
     }
 
     fn blankness(&self, tree: &WalkedTree<'_>, ident: Position) -> Blankness {
@@ -388,10 +389,14 @@ impl<
         tree: &WalkedTree<'_>,
         symbols: &WalkWords<'_>,
         at: Position,
-    ) -> Option<Symbol> {
-        let at = base(tree, at)?;
+    ) -> ResolvedSymbol {
+        let Some(at) = base(tree, at) else {
+            return ResolvedSymbol::Absent;
+        };
         if Kind::from((tree.table, at)) == Kind::Node(Node::SelectorExpr) {
-            let each = ChildNodes::from((tree.table, at)).last()?;
+            let Some(each) = ChildNodes::from((tree.table, at)).last() else {
+                return ResolvedSymbol::Absent;
+            };
             self.name_of(tree, symbols, each)
         } else {
             self.name_of(tree, symbols, at)
@@ -403,8 +408,10 @@ impl<
         tree: &WalkedTree<'_>,
         symbols: &WalkWords<'_>,
         at: Position,
-    ) -> Option<Symbol> {
-        let at = base(tree, at)?;
+    ) -> ResolvedSymbol {
+        let Some(at) = base(tree, at) else {
+            return ResolvedSymbol::Absent;
+        };
         self.dotted(tree, symbols, at)
     }
 
@@ -501,7 +508,7 @@ impl<
                 let _span = &measurement;
                 let callee = ChildNodes::from((tree.table, at)).next()?;
                 let target = match self.callee_of(tree, callee) {
-                    Callee::Named => self.dotted(tree, words, callee)?,
+                    Callee::Named => Option::from(self.dotted(tree, words, callee))?,
                     Callee::Dynamic => self.unknown(Unresolved::DynamicCallee),
                     Callee::Conversion => return None,
                 };
@@ -558,7 +565,7 @@ impl<
         let strings = tree.table[syntax_types::kind_bits(Kind::Node(Node::BasicLit))]
             .iter()
             .filter_map(move |&at| {
-                let token = self.tokens.string_token(tree, at)?;
+                let token = Option::from(self.tokens.string_token(tree, at))?;
                 Some(StringOccurrence {
                     at,
                     literal: Written(Text::from((tree.table, tree.source, token)).0),

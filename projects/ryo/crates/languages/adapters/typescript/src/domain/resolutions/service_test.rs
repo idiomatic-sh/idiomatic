@@ -70,9 +70,7 @@ fn subject(service: &impl ResolutionsServicePort, (): ()) -> Option<u32> {
         patterns: None,
         decoded: &decoded,
     };
-    service
-        .plain_type_name(&file, Position::from(1_u32))
-        .map(u32::from)
+    Option::<Position>::from(service.plain_type_name(&file, Position::from(1_u32))).map(u32::from)
 }
 
 #[test]
@@ -104,7 +102,7 @@ where
     let mut words = fixture::dictionary(QuietKit, &["X"]);
     assert_eq!(
         service.plain_type_name(&input, 5_u32.into()),
-        Some(6_u32.into())
+        super::types::PlainTypeName::Present(6_u32.into())
     );
     assert_eq!(service.holder(&input, 5_u32.into()), 3_u64.into());
     let mut resolves_out = fixture::rows([]);

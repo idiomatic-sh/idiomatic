@@ -1,6 +1,6 @@
 //! The `definitions` service's cases: the definitions a parsed source makes of a name in its module, in source order.
 use super::interface::ModelDefinitionsServicePort;
-use super::types::{DefinitionCode, DefinitionWord, NameDefinition};
+use super::types::{DefinitionCode, DefinitionWord, FoundDefinition, NameDefinition};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::model_declarations::interface::BuildDeclarationsServicePort as _;
@@ -10,6 +10,7 @@ use crate::domain::model_lexical::interface::{
     BuildLexicalServicePort as _, ModelLexicalServicePort as _,
 };
 use crate::domain::model_names::interface::FindNameServicePort as _;
+use crate::domain::model_names::types::FoundName;
 
 use crate::domain::model_view::types::{ModelPart, SemanticModel};
 use crate::fixtures::contract::QuietKit;
@@ -78,7 +79,7 @@ fn subject((source, name): Input) -> Value {
         FileId::from(0),
         &mut |view| {
             let model = view.semantics(ModelPart::Lexical).model;
-            let Some(code) =
+            let FoundName::Code(code) =
                 crate::fixtures::contracts::spelling().find(&model.names, NameText::from(name))
             else {
                 return;
@@ -125,7 +126,7 @@ fn check(service: &impl ModelDefinitionsServicePort) {
     let codes = [DefinitionCode(0), DefinitionCode(1)];
     assert_eq!(
         service.definition_of(&model.definitions, at),
-        Some(&expected)
+        FoundDefinition::Defined(&expected)
     );
     assert_eq!(
         service.definitions_of(&model.definitions, MODULE, name),

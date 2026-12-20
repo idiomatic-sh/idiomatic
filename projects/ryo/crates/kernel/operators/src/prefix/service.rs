@@ -1,5 +1,6 @@
 //! Public and internal orchestration entry points for fused single-pass syntax prefix execution.
 use super::interface::{PrefixSelectionServicePort, PrefixServicePort};
+use super::types::PositionStack;
 use super::types::{
     MatcherEvalStatus, PrefixEpoch, PrefixKindDispatch, PrefixScratch, PrefixSuspendDepth,
     SpanEpochs,
@@ -62,7 +63,7 @@ impl Default for PrefixScratch {
             pattern_active: Vec::default(),
             union_active: Vec::default(),
             span_epochs: SpanEpochs::default(),
-            desc_stack: Vec::default(),
+            desc_stack: PositionStack::default(),
             dispatch_cache: PrefixKindDispatch::default(),
             root_cache_fp: PrefixFingerprint::default(),
             root_matchers: FxHashMap::default(),

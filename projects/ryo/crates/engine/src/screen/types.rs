@@ -383,7 +383,7 @@ pub struct ScreenScratch {
     /// Per-binding slice ranges into [`Self::exact_masks`] for `Verdict::ExactCandidate`.
     pub(crate) exact: FxHashMap<BindingNumber, ExactMaskRange>,
     /// Reusable per-file `Symbol -> TextId` cache for `project_position_words` (`TextId(u32::MAX)` = unmapped).
-    pub(crate) symbol_word_cache: Vec<TextId>,
+    pub(crate) symbol_word_cache: PositionWordBuffer,
     /// Whether this file contains a bare non-ASCII identifier-like token.
     pub(crate) non_ascii_bare_word: NonAsciiBareWord,
 }
@@ -459,3 +459,8 @@ pub struct RootColumnsIter<'a> {
     /// Remaining roots in emit order.
     pub(super) roots: Iter<'a, RootIndex>,
 }
+
+/// Reusable per-file buffer of projected dictionary [`TextId`] words.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PositionWordBuffer(pub Vec<TextId>);

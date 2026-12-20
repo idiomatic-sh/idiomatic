@@ -214,7 +214,7 @@ fn field_request<'a>(shown: &'a str, bytes: &'a [u8], file_id: FileId) -> VisitR
 }
 
 /// Demand chosen by the replay case before visiting a file.
-trait Selection {
+trait Selection: Sized {
     /// Translate a recorded key to the restored file's numbering.
     fn demand(
         &self,
@@ -1108,7 +1108,7 @@ impl<Owner: ?Sized> Counterexample<Owner> for Cell {
 }
 
 /// Verify the selected relation output while the provider lends this file.
-struct ReplayRows<'a, S: Selection + ?Sized> {
+struct ReplayRows<'a, S: Selection> {
     /// Decoded rows or the reason for failure.
     output: &'a mut Result<Vec<Vec<Cell>>, ReplayError>,
     /// Observed file id.
@@ -1126,7 +1126,7 @@ struct ReplayRows<'a, S: Selection + ?Sized> {
     /// Selected grammar names.
     vocabulary: Option<WalkVocabulary>,
 }
-impl<S: Selection + ?Sized> CheckFile for ReplayRows<'_, S> {
+impl<S: Selection> CheckFile for ReplayRows<'_, S> {
     fn inspect(
         self,
         file: NumberedFile<'_>,

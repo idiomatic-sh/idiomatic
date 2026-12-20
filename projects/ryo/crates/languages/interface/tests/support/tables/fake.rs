@@ -5,6 +5,8 @@ use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
 use ryo_table::pack_tables::interface::PackTablesServicePort;
 use ryo_table::stored_read::interface::StoredReadServicePort as StoredRead;
 use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::CellColumn;
+use ryo_table::table::types::RowBuffer;
 use ryo_table::table::types::{
     AnswerLocation, CellKind, CellWord, Count, DirectSlice, MatchedRows, RowCount, RowNumber,
 };
@@ -157,9 +159,9 @@ impl TableColumns for TestReader<'_> {
 }
 
 impl TableRead for TestReader<'_> {
-    fn matching(&self, column: ColumnNumber, key: CellWord, into: &mut Vec<RowNumber>) {
-        into.clear();
-        into.extend_from_slice(self.rows_of(column, key).0);
+    fn matching(&self, column: ColumnNumber, key: CellWord, into: &mut RowBuffer) {
+        into.0.clear();
+        into.0.extend_from_slice(self.rows_of(column, key).0);
     }
 
     fn rows_of(&self, column: ColumnNumber, key: CellWord) -> MatchedRows<'_> {
@@ -337,7 +339,7 @@ impl<I: Instruments> TestWriter<I> {
 }
 
 impl<I: Instruments> TableFill for TestWriter<I> {
-    fn take(&mut self) -> Vec<CellWord> {
+    fn take(&mut self) -> CellColumn {
         let start = self.instruments.enter(POINT_FILL_TAKE);
         let mut buf = lock_mutex(&self.buffers, "TableFill::take buffers mutex poisoned")
             .columns
@@ -348,15 +350,15 @@ impl<I: Instruments> TableFill for TestWriter<I> {
             buf.reserve(self.room);
         }
         self.instruments.leave(start, &[]);
-        buf
+        CellColumn(buf)
     }
 
-    fn column(&mut self, cells: Vec<CellWord>) {
+    fn column(&mut self, cells: CellColumn) {
         let start = self.instruments.enter(POINT_FILL_COLUMN);
         if self.columns.is_empty() {
-            self.rows = cells.len();
+            self.rows = cells.0.len();
         }
-        self.columns.push(cells);
+        self.columns.push(cells.0);
         self.instruments.leave(start, &[]);
     }
 }
@@ -375,7 +377,7 @@ impl<I: Instruments> TableWrite for TestWriter<I> {
         if self.columns.is_empty() {
             for _ in 0..self.width {
                 let buf = self.take();
-                self.columns.push(buf);
+                self.columns.push(buf.0);
             }
         }
         for (col, &word) in self.columns.iter_mut().zip(cells.iter()) {
@@ -384,7 +386,7 @@ impl<I: Instruments> TableWrite for TestWriter<I> {
         self.rows = self.rows.saturating_add(1_usize);
     }
 
-    fn column(&mut self, cells: Vec<CellWord>) {
+    fn column(&mut self, cells: CellColumn) {
         TableFill::column(self, cells);
     }
 
@@ -404,7 +406,7 @@ impl<I: Instruments> TableWrite for TestWriter<I> {
         if self.columns.is_empty() {
             for _ in 0..self.width {
                 let buf = self.take();
-                self.columns.push(buf);
+                self.columns.push(buf.0);
             }
         }
         for (dst, source) in self.columns.iter_mut().zip(columns) {

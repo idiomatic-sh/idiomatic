@@ -2,8 +2,9 @@
 use crate::domain::language::types::PythonSourceKind;
 use crate::domain::model::types::{AnnotatedDeclarations, BindingAnnotationTiming};
 use crate::domain::model_lexical::types::EmbeddedSite;
-use crate::domain::node::types::{ChildField, StringSite, WalkBuffers, Wholeness};
+use crate::domain::node::types::{ChildFields, StringSite, WalkBuffers, Wholeness};
 
+use crate::domain::node::types::HostPositions;
 use ruff_python_ast::token::{Token as RuffToken, Tokens};
 use ruff_python_ast::{AnyNodeRef, ModExpression};
 use ruff_python_parser::Parsed;
@@ -190,7 +191,7 @@ pub(super) struct WalkState<'t> {
     /// The imported names met: the places of the aliases.
     pub imports: Vec<Position>,
     /// The fields the open nodes hand their children, one run for each open node.
-    pub fields: Vec<ChildField<'t>>,
+    pub fields: ChildFields<'t>,
     /// Whether the caller requested grammar field codes on emitted tree elements.
     pub emit_fields: FieldRequest,
 }
@@ -283,5 +284,5 @@ pub(super) struct ModuleWalkOutput {
     /// Reusable embedded-site scratch buffer.
     pub(super) segments: Vec<EmbeddedSite>,
     /// Reusable host-position scratch buffer.
-    pub(super) hosts: Vec<Position>,
+    pub(super) hosts: HostPositions,
 }

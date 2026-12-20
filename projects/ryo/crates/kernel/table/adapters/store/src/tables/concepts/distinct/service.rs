@@ -5,6 +5,7 @@ use crate::tables::concepts::packed_population::interface::PackedPopulationServi
 use crate::tables::concepts::packed_words::types::{PackedPrefix, Words};
 use crate::tables::concepts::worker_column::types::NodeWord;
 use crate::tables::concepts::worker_room::interface::WorkerRoomServicePort as _;
+use crate::tables::concepts::worker_room::types::RoomSpan;
 use crate::tables::concepts::worker_table::interface::WorkerTableServicePort;
 use crate::tables::concepts::worker_table::types::TableView;
 use crate::tables::concepts::worker_table::types::{FilledInner, TableStorage};
@@ -13,8 +14,10 @@ use crate::tables::types::StorePoint;
 use instrumentation::Instruments;
 use rustc_hash::FxHashSet;
 use ryo_table::column_pool::interface::ColumnPoolServicePort as _;
+use ryo_table::column_pool::types::PoolColumns;
 use ryo_table::row_key::interface::RowKeyServicePort;
 use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::RowBuffer;
 use ryo_table::table::types::{CellKind, CellWord, Count, RowCount, RowNumber};
 use std::rc::Rc;
 
@@ -131,10 +134,10 @@ where
         if kept.capacity() <= MAX_DISTINCT_SCRATCH_CAP {
             let mut returned = kept;
             returned.clear();
-            scratch.kept = returned;
+            scratch.kept = RowBuffer(returned);
         }
-        if scratch.order.capacity() > MAX_DISTINCT_SCRATCH_CAP {
-            scratch.order = Vec::new();
+        if scratch.order.0.capacity() > MAX_DISTINCT_SCRATCH_CAP {
+            scratch.order = RowBuffer::default();
         }
         if scratch.seen.capacity() > MAX_DISTINCT_SCRATCH_CAP {
             scratch.seen = FxHashSet::default();
@@ -152,12 +155,12 @@ where
         let col_len = usize::from(width);
         let row_len = usize::from(rows);
         let mut scratch = self.context.rooms().borrow_distinct();
-        scratch.kept.clear();
+        scratch.kept.0.clear();
         if col_len == 0 {
             if row_len > 0 {
-                scratch.kept.push(RowNumber::from(0));
+                scratch.kept.0.push(RowNumber::from(0));
             }
-            return core::mem::take(&mut scratch.kept);
+            return core::mem::take(&mut scratch.kept.0);
         }
         if col_len == 1 {
             scratch.seen.clear();
@@ -167,10 +170,10 @@ where
                     .seen
                     .insert(view.cell(ColumnNumber::from(0), row_num))
                 {
-                    scratch.kept.push(row_num);
+                    scratch.kept.0.push(row_num);
                 }
             }
-            return core::mem::take(&mut scratch.kept);
+            return core::mem::take(&mut scratch.kept.0);
         }
         let scratch = &mut *scratch;
         let cells = (0..col_len).map(|i| ColumnWords {
@@ -184,10 +187,10 @@ where
             .first_rows(cells, rows, &mut scratch.order, &mut scratch.kept);
         debug_assert_eq!(
             usize::from(kept),
-            scratch.kept.len(),
+            scratch.kept.0.len(),
             "group count agrees with retained rows"
         );
-        core::mem::take(&mut scratch.kept)
+        core::mem::take(&mut scratch.kept.0)
     }
 
     /// Copies the kept distinct row ordinals into a pooled output `WorkerTable`.
@@ -213,7 +216,8 @@ where
             let col_num = ColumnNumber::from(u32::try_from(col_idx).unwrap_or(u32::MAX));
             dst.extend(kept.iter().map(|&row| view.cell(col_num, row)));
         }
-        self.context.wrap_owned(shape.clone(), out_rows, dst_cols)
+        self.context
+            .wrap_owned(shape.clone(), out_rows, PoolColumns(dst_cols))
     }
 
     /// Fast path for `DistinctKeys` over a single packed column (`Constant` / `Sequence` avoid sorting).
@@ -232,7 +236,7 @@ where
                 len: Count::from(row_len),
             }),
             Words::Byte(_, _) | Words::Short(_, _) | Words::Int(_, _) | Words::Full(_) => {
-                let mut buf = self.context.rooms().take_key_scratch();
+                let mut buf = self.context.rooms().take_key_scratch().0;
                 buf.reserve(row_len);
                 buf.extend([PackedPrefix(words, rows)]);
                 self.finalize_sorted_keys(buf)
@@ -261,7 +265,7 @@ where
     type Table = C::Table;
     fn distinct(&self, table: Self::Table) -> Self::Table {
         let rows_in = RowCount::from(&*table);
-        let start = self.instruments.enter(StorePoint::TablesDistinct.into());
+        let start = RoomSpan(self.instruments.enter(StorePoint::TablesDistinct.into()));
         let result = match TableView::from(&*table) {
             TableView::Attached(inner) => self.deduplicate_storage(&inner.storage).unwrap_or(table),
             TableView::Released => table,
@@ -286,7 +290,7 @@ where
                     self.keys_from_packed_words(words, rows)
                 }),
             TableStorage::Owned(owned) => {
-                let mut buf = self.context.rooms().take_key_scratch();
+                let mut buf = self.context.rooms().take_key_scratch().0;
                 let row_len = usize::from(owned.rows);
                 if let Some(col) = owned.columns.get(col_idx) {
                     buf.extend_from_slice(col.get(..row_len).unwrap_or(col));
@@ -294,7 +298,7 @@ where
                 self.finalize_sorted_keys(buf)
             }
             TableStorage::Filled(filled) => {
-                let mut buf = self.context.rooms().take_key_scratch();
+                let mut buf = self.context.rooms().take_key_scratch().0;
                 let row_len = usize::from(filled.rows);
                 buf.reserve(row_len);
                 for row in 0..row_len {
@@ -307,7 +311,7 @@ where
                 self.finalize_sorted_keys(buf)
             }
             TableStorage::Population(pop) => {
-                let mut buf = self.context.rooms().take_key_scratch();
+                let mut buf = self.context.rooms().take_key_scratch().0;
                 buf.reserve(usize::from(pop.rows));
                 for piece in &pop.pieces {
                     if let Some(stored) = piece.columns.get(col_idx) {

@@ -9,16 +9,18 @@
 use super::interface::{
     BuildResolutionServicePort, ModelResolutionServicePort, ResolveNameServicePort,
 };
-use super::types::{Bound, OriginProof, ResolutionInputs, ResolutionModel};
+use super::types::{Bound, OriginProof, ResolutionInputs, ResolutionModel, ResolvedBinding};
 use crate::domain::model_declarations::interface::ModelDeclarationsServicePort;
 use crate::domain::model_definitions::interface::ModelDefinitionsServicePort;
-use crate::domain::model_definitions::types::DefinitionModel;
+use crate::domain::model_definitions::types::{DefinitionModel, FoundDefinition};
 use crate::domain::model_lexical::constants::{MODULE, NO_NODE};
 use crate::domain::model_lexical::interface::ModelLexicalServicePort;
-use crate::domain::model_lexical::types::{LexicalModel, NameUse, NodeClass, ScopeForm, TypedTree};
+use crate::domain::model_lexical::types::{
+    LexicalModel, NameUse, NodeClass, ScopeForm, ScopeOpening, TypedTree,
+};
 use crate::domain::model_names::constants::NO_NAME;
 use crate::domain::model_names::interface::ModelNamesServicePort;
-use crate::domain::model_names::types::{NameCode, NameTable};
+use crate::domain::model_names::types::{BuiltinVersion, NameCode, NameTable};
 use ryo_language::Instruments;
 use ryo_language::PointName;
 use ryo_language::Position;
@@ -116,12 +118,14 @@ impl<
         Kit: Instruments,
     > = ModelResolutionService<Kit, Lex, B>;
 
-    fn resolved_at(&self, model: &ResolutionModel, at: Position) -> Option<Position> {
-        model
-            .resolved
-            .get(usize::from(self.lexical.index_of(at)))
-            .copied()
-            .filter(|found| *found != NO_NODE)
+    fn resolved_at(&self, model: &ResolutionModel, at: Position) -> ResolvedBinding {
+        ResolvedBinding::from(
+            model
+                .resolved
+                .get(usize::from(self.lexical.index_of(at)))
+                .copied()
+                .filter(|found| *found != NO_NODE),
+        )
     }
 
     fn proof_of(
@@ -131,18 +135,23 @@ impl<
         names: &NameTable,
         at: Position,
         name: NameCode,
-        binding: Option<Position>,
+        binding: ResolvedBinding,
     ) -> OriginProof {
         if lexical.hazards.is_empty() {
             return OriginProof::Proven;
         }
-        let owner = binding.and_then(|found| {
-            self.policy
-                .definitions
-                .definition_of(model, found)
-                .map(|definition| definition.owner)
-        });
-        let builtin = self.policy.names.builtin_of(names, name).is_some();
+        let binding = Option::from(binding);
+        let owner =
+            binding.and_then(
+                |found| match self.policy.definitions.definition_of(model, found) {
+                    FoundDefinition::Defined(definition) => Some(definition.owner),
+                    FoundDefinition::Undefined => None,
+                },
+            );
+        let builtin = matches!(
+            self.policy.names.builtin_of(names, name),
+            BuiltinVersion::Introduced(_)
+        );
         let initial = self.lexical.scope_at(lexical, at);
         let mut scope = initial;
         let mut deferred = false;
@@ -150,7 +159,7 @@ impl<
             let form = self
                 .lexical
                 .scope_form(self.lexical.entry(&lexical.class, scope));
-            if scope == initial || form != Some(ScopeForm::Class) {
+            if scope == initial || form != ScopeOpening::Opens(ScopeForm::Class) {
                 for hazard in &lexical.hazards {
                     if hazard.scope != scope || !(deferred || hazard.at < at) {
                         continue;
@@ -170,7 +179,7 @@ impl<
             }
             if matches!(
                 form,
-                Some(ScopeForm::Function | ScopeForm::Lambda | ScopeForm::Generator)
+                ScopeOpening::Opens(ScopeForm::Function | ScopeForm::Lambda | ScopeForm::Generator)
             ) {
                 deferred = true;
             }
@@ -213,7 +222,7 @@ impl<I: Instruments, L: ModelLexicalServicePort, B: ResolveNameServicePort>
                     .resolved
                     .get_mut(usize::from(self.lexical.index_of(at)))
                 {
-                    *slot = found.unwrap_or(NO_NODE);
+                    *slot = Option::from(found).unwrap_or(NO_NODE);
                 }
             }
         }
@@ -236,7 +245,7 @@ impl<
         tree: TypedTree<'_, '_>,
         at: Position,
         name: NameCode,
-    ) -> Option<Position> {
+    ) -> ResolvedBinding {
         self.instruments.measure_leaf(
             PointName::from(concat!(
                 module_path!(),
@@ -252,17 +261,19 @@ impl<
                     let scope_runs_later = matches!(
                         self.lexical
                             .scope_form(self.lexical.entry(&lexical.class, scope)),
-                        Some(ScopeForm::Function | ScopeForm::Lambda | ScopeForm::Generator)
+                        ScopeOpening::Opens(
+                            ScopeForm::Function | ScopeForm::Lambda | ScopeForm::Generator
+                        )
                     );
                     delayed |= lookup != scope && scope_runs_later;
                     let form = self
                         .lexical
                         .scope_form(self.lexical.entry(&lexical.class, lookup));
-                    if form != Some(ScopeForm::Class) || scope == initial {
+                    if form != ScopeOpening::Opens(ScopeForm::Class) || scope == initial {
                         let range = self.policy.definitions.definitions_of(model, lookup, name);
                         let local = matches!(
                             form,
-                            Some(
+                            ScopeOpening::Opens(
                                 ScopeForm::Function
                                     | ScopeForm::Lambda
                                     | ScopeForm::Comprehension
@@ -293,15 +304,19 @@ impl<
                                         ) == Bound::Yes
                                 });
                         if let Some(code) = found {
-                            return Some(self.policy.definitions.place_of(model, *code));
+                            return ResolvedBinding::Bound(
+                                self.policy.definitions.place_of(model, *code),
+                            );
                         }
                         if local && let Some(first) = range.first() {
-                            return Some(self.policy.definitions.place_of(model, *first));
+                            return ResolvedBinding::Bound(
+                                self.policy.definitions.place_of(model, *first),
+                            );
                         }
                     }
                     delayed |= scope_runs_later;
                     if lookup == MODULE {
-                        return None;
+                        return ResolvedBinding::Unresolved;
                     }
                     scope = self.lexical.scope_at(lexical, scope);
                 }

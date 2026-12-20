@@ -74,7 +74,6 @@ use ryo_language::connection::concepts::typed_reader::types::NumberedFile;
 use ryo_language::connection::concepts::vocabulary::types::FieldNames;
 use ryo_language::connection::types::FactAnswer;
 use ryo_language::connection::types::FileCompleteness;
-use ryo_language::connection::types::FileRows;
 use ryo_language::connection::types::FillCompleteness;
 use ryo_language::connection::types::FillExtent;
 use ryo_language::connection::types::LanguageNaming;
@@ -109,6 +108,8 @@ use ryo_relations::catalog::types::Relation;
 use ryo_relations::cells::types::FileId;
 use ryo_relations::description::types::LanguageName;
 
+use crate::screen::types::PositionWordBuffer;
+use ryo_language::connection::concepts::facts::types::NamedFillOutcomes;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::interface::LookupServicePort as _;
@@ -624,8 +625,8 @@ fn run_word_projection(
             None => Symbol::NO_SYMBOL,
         })
         .collect();
-    let mut cache = Vec::new();
-    let mut out = Vec::new();
+    let mut cache = PositionWordBuffer::default();
+    let mut out = PositionWordBuffer::default();
     let flag = pass.project_position_words(
         &word_syms,
         &syms,
@@ -637,7 +638,7 @@ fn run_word_projection(
         &mut cache,
         &mut out,
     );
-    (flag, out)
+    (flag, out.0)
 }
 
 #[test]
@@ -817,15 +818,15 @@ impl<T: TableFill> CatalogFillServicePort for LazyWriter<'_, &mut T> {
         facts.fills += 1_usize;
         for _ in service_test::catalog(Off).kinds(relation) {
             let mut col = out.take();
-            col.push(CellWord::from(0_u64));
+            col.0.push(CellWord::from(0_u64));
             out.column(col);
         }
         FactAnswer::Answered(FillExtent::Whole)
     }
 }
 impl<T: TableFill> NamedFillServicePort for LazyWriter<'_, &mut [&mut T]> {
-    fn named(self, _: NamedRequest<'_, '_>) -> Vec<Result<FileRows, WalkError>> {
-        Vec::new()
+    fn named(self, _: NamedRequest<'_, '_>) -> NamedFillOutcomes {
+        NamedFillOutcomes::default()
     }
 }
 

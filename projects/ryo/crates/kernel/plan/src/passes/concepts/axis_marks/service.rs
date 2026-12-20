@@ -174,6 +174,7 @@ impl<I: Instruments, E: PlanExpressionsServicePort, R: ReachabilityServicePort>
         let joined_on_id = self
             .expressions
             .conjuncts(cond.as_ref())
+            .0
             .into_iter()
             .any(|conj| {
                 let PlanExpression::Compare(RowComparison {

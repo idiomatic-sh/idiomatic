@@ -5,11 +5,12 @@ use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::format_syntax::types::FormatCharacter;
 use crate::domain::model::types::TextBuffer;
 use crate::domain::model_names::types::FixedWords;
+use crate::domain::spec_facts::types::OwnedFields;
 use crate::domain::standard_format_spec::interface::{
     StandardFormatSpecProjectionServicePort as _, StandardFormatSpecServicePort,
 };
 use crate::domain::standard_format_spec::types::{
-    FStringInput, FormatSpecText, PresentationCharacter, StandardSpecOutcome,
+    ConversionChoice, FStringInput, FormatSpecText, PresentationCharacter, StandardSpecOutcome,
 };
 use crate::fixtures::SyntaxFixture;
 use crate::fixtures::contract::QuietKit;
@@ -112,7 +113,7 @@ where
     let invalid = Symbol::from(u32::from(
         dictionaries.intern(&mut words, TextBytes::from(b"y".as_slice())),
     ));
-    let conversion = Some(FormatCharacter('r'));
+    let conversion = ConversionChoice::Explicit(FormatCharacter('r'));
     assert_eq!(service.conversion_word(&mut words, conversion), converted);
     assert_eq!(service.invalid_type_word(&mut words, outcome), invalid);
     let source = "f'{x:03d}'\n";
@@ -124,7 +125,7 @@ where
     let input = FStringInput {
         syntax: &file,
         target,
-        owned: &mut Vec::new(),
+        owned: &mut OwnedFields::default(),
         memo: &mut FixedWords::default(),
         text: &mut TextBuffer::default(),
     };

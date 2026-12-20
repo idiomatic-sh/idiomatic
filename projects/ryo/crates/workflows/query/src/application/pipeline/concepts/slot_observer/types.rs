@@ -1,10 +1,67 @@
 //! Plain data controls and initialization payloads for the narrow per-slot observer service.
 
-use crate::application::pipeline::types::{DiskAccess, HeldFile, ObservationCompleteness};
+use crate::application::pipeline::types::{
+    DiskAccess, HeldFile, HeldReadFailure, ObservationCompleteness,
+};
+use crate::domain::answer_codec::types::ContentDigest;
+use crate::domain::route::types::FileIndex;
+use core::ops::{Deref, DerefMut};
 use ryo_language::author::types::{
     EntryObservation, FilePath, GivenProjectInventory, ProjectSearchScope, RootPath,
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Per-file scanned content digests passed to
+/// [`super::interface::SlotObserverSessionServicePort::set_scanned_digests`].
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ScannedDigests(pub BTreeMap<FileIndex, ContentDigest>);
+
+impl Deref for ScannedDigests {
+    type Target = BTreeMap<FileIndex, ContentDigest>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl DerefMut for ScannedDigests {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl From<BTreeMap<FileIndex, ContentDigest>> for ScannedDigests {
+    fn from(value: BTreeMap<FileIndex, ContentDigest>) -> Self {
+        Self(value)
+    }
+}
+
+/// Lazy read failures accumulated into
+/// [`super::interface::SlotObserverSessionServicePort::finish_entries`].
+#[repr(transparent)]
+#[derive(Default)]
+pub(crate) struct WorkerReadFailures(pub BTreeMap<FileIndex, HeldReadFailure>);
+
+impl Deref for WorkerReadFailures {
+    type Target = BTreeMap<FileIndex, HeldReadFailure>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl DerefMut for WorkerReadFailures {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl From<BTreeMap<FileIndex, HeldReadFailure>> for WorkerReadFailures {
+    fn from(value: BTreeMap<FileIndex, HeldReadFailure>) -> Self {
+        Self(value)
+    }
+}
 
 /// Whether a corpus read performed through [`super::interface::SlotObserverServicePort::read_entry`]
 /// should record the `query.query.read` measuring point.

@@ -1,6 +1,7 @@
 //! Bind the restricted pair descent and its unwind frames.
 use crate::kernels::concepts::execute::schema::{
-    PairDescent, PairProbeOutcome, PairProbeState, RestrictedSelectFrame,
+    ExecuteNodeDemand, PairDescent, PairProbeState, PairUnwindStep, PartnerTableRef,
+    RestrictedSelectFrame, RestrictedTable,
 };
 use crate::kernels::concepts::keyed::schema::SelectedKey;
 use crate::kernels::concepts::selection_scan::types::SelectSpec;
@@ -18,21 +19,21 @@ pub(in crate::kernels) trait PartnerDescentServicePort<'r, Store: Tables + 'r> {
         probe: &mut PairProbeState<'r, Store>,
         descent: PairDescent<'r, Store>,
         anti_args: &'r AntijoinArguments,
-    ) -> Result<Option<PlanNodeId>, OperatorFault>;
+    ) -> Result<ExecuteNodeDemand, OperatorFault>;
     /// Descend one two-source `Form::Select` node during `Select` keyed partner restriction.
     fn descend_pair_select(
         &mut self,
         probe: &mut PairProbeState<'r, Store>,
         descent: PairDescent<'r, Store>,
         sel_key: SelectedKey<'r>,
-    ) -> Result<Option<PlanNodeId>, OperatorFault>;
+    ) -> Result<ExecuteNodeDemand, OperatorFault>;
     /// Execute one restricted derived two-source select frame into a temporary owned table.
     fn run_restricted_pair_table(
         &mut self,
         frame: RestrictedSelectFrame<'_>,
         spec: SelectSpec<'_>,
         filtered_source: &Store::Table,
-        other: Option<&Store::Table>,
+        other: PartnerTableRef<'_, Store::Table>,
     ) -> Result<Store::Table, OperatorFault>;
     /// Unwind one `PendingPairFrame::Anti` frame, releasing its owned restricted tables.
     fn unwind_pair_anti(
@@ -41,19 +42,19 @@ pub(in crate::kernels) trait PartnerDescentServicePort<'r, Store: Tables + 'r> {
         node: &BoundNode,
         args: &AntijoinArguments,
         filtered_left: Store::Table,
-        current: Option<Store::Table>,
+        current: RestrictedTable<Store::Table>,
     ) -> Result<Store::Table, OperatorFault>;
     /// Unwind one `PendingPairFrame::Select` frame, releasing its owned restricted tables.
     fn unwind_pair_select(
         &mut self,
         frame: RestrictedSelectFrame<'_>,
         filtered_source: Store::Table,
-        current: Option<Store::Table>,
+        current: RestrictedTable<Store::Table>,
     ) -> Result<Store::Table, OperatorFault>;
     /// Unwind one top frame of `probe.stack`, returning `NeedNode` if a fallback input is absent.
     fn unwind_one_pair_frame(
         &mut self,
         probe: &mut PairProbeState<'r, Store>,
-        current: Option<Store::Table>,
-    ) -> Result<Option<PairProbeOutcome<Store::Table>>, OperatorFault>;
+        current: RestrictedTable<Store::Table>,
+    ) -> Result<PairUnwindStep<Store::Table>, OperatorFault>;
 }

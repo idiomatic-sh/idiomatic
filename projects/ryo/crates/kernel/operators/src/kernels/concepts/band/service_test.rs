@@ -5,7 +5,7 @@ use super::schema::{BandHandled, BandRequest, PairPhase};
 use crate::compare::schema::ScalarCell;
 use crate::compare::types::{
     Comparator, ExpressionColumn, ExpressionPair, PlanExpression, PlanNumber, RowComparison,
-    Scalar, SourceAlias, WholeNumber,
+    Scalar, SourceAlias, SourceColumns, WholeNumber,
 };
 use crate::kernels::concepts::band_binding::interface::BandBindingServicePort;
 use crate::kernels::concepts::band_paths::interface::BandPathsServicePort;
@@ -33,6 +33,7 @@ use instrumentation::recording::Recorder;
 use ryo_table::column_read::interface::ColumnReadServicePort;
 use ryo_table::stored_read::interface::StoredReadServicePort;
 use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::RowBuffer;
 use ryo_table::table::types::{
     CellKind, CellWord, Count, DirectSlice, KeyReach, MatchedRows, RowCount, RowNumber, ShapeColumn,
 };
@@ -517,17 +518,18 @@ impl TableColumnsServicePort for NoRowsOfTable<'_> {
 }
 
 impl TableReadServicePort for NoRowsOfTable<'_> {
-    fn matching(&self, column: ColumnNumber, key: CellWord, into: &mut Vec<RowNumber>) {
+    fn matching(&self, column: ColumnNumber, key: CellWord, into: &mut RowBuffer) {
         assert!(
             matches!(self.lookup, PieceLookup::All),
             "only exhaustive piece lookups may fill a match buffer"
         );
-        into.clear();
+        into.0.clear();
         let target = u64::from(key);
         let col = self.cols[usize::try_from(u32::from(column)).expect("col fits usize")];
         for (idx, &word) in col.iter().enumerate() {
             if word == target {
-                into.push(RowNumber::from(u32::try_from(idx).expect("idx fits u32")));
+                into.0
+                    .push(RowNumber::from(u32::try_from(idx).expect("idx fits u32")));
             }
         }
     }
@@ -587,8 +589,8 @@ fn run_no_rows_of_join(
         ],
     };
     let columns = vec![
-        vec![lhs.column(0.into()), lhs.column(1.into())],
-        vec![rhs.column(0.into()), rhs.column(1.into())],
+        SourceColumns(vec![lhs.column(0.into()), lhs.column(1.into())]),
+        SourceColumns(vec![rhs.column(0.into()), rhs.column(1.into())]),
     ];
     let ctx = PairContext {
         columns: &columns,
@@ -731,7 +733,7 @@ fn run_pair_keeps_fallback_distinct_from_invalid_sources_and_callback_errors() {
     let readers = [table.reader(), table.reader()];
     let columns = readers
         .each_ref()
-        .map(|reader| vec![reader.column(0.into())]);
+        .map(|reader| SourceColumns(vec![reader.column(0.into())]));
     let run = |count, condition| {
         let select = Selection {
             admission: None,
@@ -823,7 +825,7 @@ fn retry_uses_the_same_bound_evaluator_and_sink_and_keeps_the_recording_balanced
     let readers = [left.reader(), right.reader()];
     let columns = readers
         .each_ref()
-        .map(|reader| vec![reader.column(0.into())]);
+        .map(|reader| SourceColumns(vec![reader.column(0.into())]));
     let ctx = PairContext {
         columns: &columns,
         bucketed: [None, None],
@@ -892,7 +894,7 @@ fn factory_retries_the_failed_row_before_advancing() {
     let readers = [left.reader(), right.reader()];
     let columns = readers
         .each_ref()
-        .map(|reader| vec![reader.column(0.into())]);
+        .map(|reader| SourceColumns(vec![reader.column(0.into())]));
     let ctx = PairContext {
         columns: &columns,
         bucketed: [None, None],

@@ -3,6 +3,7 @@
 use crate::domain::signature_lookup::types::SignatureRefinement;
 use ryo_language::DeclarationKind;
 use ryo_language::Position;
+use ryo_language::Symbol;
 /// What the element a reader is given declares, by its kind: the readers branch on it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DeclarationShape {
@@ -97,4 +98,58 @@ pub(crate) struct DeclarationReaders<R, C, H, P> {
     pub(crate) signatures: H,
     /// Bindings in a declaration specification.
     pub(crate) specs: P,
+}
+
+/// Extracted Go declaration at a syntax element, or absent when no declaration applies.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FoundDeclaration {
+    /// Declaration extracted from the syntax element.
+    Present(Declaration),
+    /// The syntax element does not produce a declaration.
+    Absent,
+}
+
+impl From<Option<Declaration>> for FoundDeclaration {
+    fn from(value: Option<Declaration>) -> Self {
+        match value {
+            Some(declaration) => Self::Present(declaration),
+            None => Self::Absent,
+        }
+    }
+}
+
+impl From<FoundDeclaration> for Option<Declaration> {
+    fn from(value: FoundDeclaration) -> Self {
+        match value {
+            FoundDeclaration::Present(declaration) => Some(declaration),
+            FoundDeclaration::Absent => None,
+        }
+    }
+}
+
+/// Resolved interned name symbol for a Go declaration, or absent when unnamed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DeclaredName {
+    /// Interned name symbol written by the declaration.
+    Present(Symbol),
+    /// The declaration yields no interned name symbol.
+    Absent,
+}
+
+impl From<Option<Symbol>> for DeclaredName {
+    fn from(value: Option<Symbol>) -> Self {
+        match value {
+            Some(symbol) => Self::Present(symbol),
+            None => Self::Absent,
+        }
+    }
+}
+
+impl From<DeclaredName> for Option<Symbol> {
+    fn from(value: DeclaredName) -> Self {
+        match value {
+            DeclaredName::Present(symbol) => Some(symbol),
+            DeclaredName::Absent => None,
+        }
+    }
 }

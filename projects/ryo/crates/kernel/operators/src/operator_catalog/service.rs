@@ -19,7 +19,9 @@ pub(super) struct OperatorCatalogService<I, Ops> {
     /// Operations for this catalog.
     operators: Ops,
 }
-impl<I, Ops> OperatorSelectionServicePort for OperatorCatalogService<I, Ops> {
+impl<I, Ops: OperatorBindingsServicePort> OperatorSelectionServicePort
+    for OperatorCatalogService<I, Ops>
+{
     type Items = Ops;
     fn selected_operators(&self) -> &Self::Items {
         &self.operators

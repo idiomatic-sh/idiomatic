@@ -1,6 +1,6 @@
 //! The `merging` concept's interface.
 
-use crate::domain::packages::types::Package;
+use crate::domain::packages::types::PackageList;
 
 /// The `merging` concept interface.
 pub(crate) trait MergingServicePort {
@@ -9,5 +9,5 @@ pub(crate) trait MergingServicePort {
     /// all of theirs, the manifest's own first and then those of the others in the order of their paths, each once. A directory that names
     /// no package and holds no workspace and needs nothing but to build is not a package.
     #[must_use = "returns a value that should be used by the caller"]
-    fn merged(&self, found: Vec<Package>) -> Vec<Package>;
+    fn merged(&self, found: PackageList) -> PackageList;
 }

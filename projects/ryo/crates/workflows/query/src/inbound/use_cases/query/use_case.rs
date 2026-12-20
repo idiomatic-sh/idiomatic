@@ -4,29 +4,34 @@
 use super::constants::EMPTY_PIPELINE_RESULT_MESSAGE;
 use super::errors::QueryError;
 use super::interface::QueryUseCase;
+use super::types::QueryKeptScopes;
 use super::types::{
-    BatchQueryRequest, Boundary, FailedPort, MaxRows, PlannedRowsRequest, QueryBatchReport,
-    QueryBuildIdentity, QueryBuildTag, QueryCacheKeepOutcome, QueryCacheSnapshot, QueryDiagnostic,
-    QueryKeptScope, QueryNumber, QueryReport, QueryRoundTally, QuerySessionLine,
-    QueryUseCaseOutcome, QueryUseCasePoint, RowsCount, RunReport, RunRequest, SelectedHeadings,
-    SessionReportOutput,
+    BatchQueryOutcomes, BatchQueryRequest, BatchQueryRequests, Boundary, FailedPort, MaxRows,
+    PlannedRowsRequest, QueryBatchReport, QueryBuildIdentity, QueryBuildTag, QueryCacheKeepOutcome,
+    QueryCacheSnapshot, QueryDiagnostic, QueryNumber, QueryReport, QueryRoundTally,
+    QuerySessionLine, QueryUseCaseOutcome, QueryUseCasePoint, RowsCount, RunReport, RunRequest,
+    SelectedHeadings, SessionReportOutput,
 };
 use crate::application::budget::interface::{BudgetScopeServicePort as _, BudgetServicePort};
 use crate::application::budget::types::{BudgetCapturePolicy, BudgetGateFailure, BudgetGateMode};
 use crate::application::pipeline::interface::{
     CheckedPipelineServicePort as _, PipelineServicePort,
 };
+use crate::application::pipeline::types::CorpusQueryRequests;
 use crate::application::pipeline::types::{
     Corpus, CorpusQueryRequest, NamedQuery, PipelineReport, UnclaimedPolicy,
 };
 use crate::domain::admit::types::{QueryApplicability, SourceLanguage};
 use crate::domain::decode::interface::DecodeServicePort;
+use crate::domain::decode::types::QueryColumnHeadings;
 use crate::domain::decode::types::{QueryPlurality, RowLimit};
+use crate::outbound::cache::types::BuildIdentityLookup;
 use crate::outbound::cache::types::{CachePersistence, Kept};
 use crate::outbound::corpus::types::{
     ClosedInventory, CorpusListing, ProjectAuthorityInputs, RepositorySource,
 };
 use crate::outbound::query_headings::interface::QueryHeadingsOutboundPort;
+use crate::outbound::session_report::types::FormattedSessionReport;
 use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
 };
@@ -121,7 +126,7 @@ impl<E: QueryEnv> QueryUseCaseImpl<E> {
                 for (idx, query) in request.queries.iter().enumerate() {
                     let ordinal = idx.saturating_add(1_usize);
                     match self.resolve_query_headings(query) {
-                        Ok(headings) => heading_names.push(headings),
+                        Ok(headings) => heading_names.push(QueryColumnHeadings(headings)),
                         Err(err) => {
                             let reason = match plurality {
                                 QueryPlurality::One => err.0,
@@ -191,7 +196,7 @@ impl<E: QueryEnv> QueryUseCaseImpl<E> {
     /// Converts a completed pipeline report and checked headings into a finished [`RunReport`].
     fn finish_report(
         &self,
-        heading_names: &[Vec<ColumnName>],
+        heading_names: &[QueryColumnHeadings],
         report: PipelineReport,
         limit: MaxRows,
         plurality: QueryPlurality,
@@ -274,7 +279,7 @@ impl<E: QueryEnv> QueryUseCaseImpl<E> {
 
         let gate = self.budget.publish_gate(gate_mode);
         let checked = <E::Pipeline as PipelineServicePort>::Checked::from((&self.pipeline, gate))
-            .execute_checked(vec![planned.query_request]);
+            .execute_checked(CorpusQueryRequests(vec![planned.query_request]));
         let round_tally = Boundary::from(checked.round_tally).0;
         let mut answers = checked.results;
         let Some(first) = answers.pop() else {
@@ -323,7 +328,7 @@ impl<E: QueryEnv> QueryUseCaseImpl<E> {
         }
         let gate = self.budget.publish_gate(gate_mode);
         let checked = <E::Pipeline as PipelineServicePort>::Checked::from((&self.pipeline, gate))
-            .execute_checked(internal_requests);
+            .execute_checked(CorpusQueryRequests(internal_requests));
         let gate_err = match checked.publish_gate {
             Ok(()) => None,
             Err(BudgetGateFailure::Unreadable(err)) => Some(QueryError::Io {
@@ -380,7 +385,7 @@ impl<E: QueryEnv> QueryUseCaseImpl<E> {
 impl<E: QueryEnv> QueryUseCase for QueryUseCaseImpl<E> {
     fn query(&self, request: BatchQueryRequest) -> Result<QueryReport, QueryError> {
         match self
-            .query_batch_with_tally(vec![request])
+            .query_batch_with_tally(BatchQueryRequests(vec![request]))
             .results
             .into_iter()
             .next()
@@ -392,17 +397,12 @@ impl<E: QueryEnv> QueryUseCase for QueryUseCaseImpl<E> {
         }
     }
 
-    fn query_batch(
-        &self,
-        requests: Vec<BatchQueryRequest>,
-    ) -> Vec<Result<QueryReport, QueryError>> {
-        self.query_batch_with_tally(requests).results
+    fn query_batch(&self, requests: BatchQueryRequests) -> BatchQueryOutcomes<QueryError> {
+        BatchQueryOutcomes(self.query_batch_with_tally(requests).results)
     }
 
-    fn query_batch_with_tally(
-        &self,
-        requests: Vec<BatchQueryRequest>,
-    ) -> QueryBatchReport<QueryError> {
+    fn query_batch_with_tally(&self, requests: BatchQueryRequests) -> QueryBatchReport<QueryError> {
+        let requests = requests.0;
         let point = PointName::from(QueryUseCasePoint::Call);
         let start = self.instruments.enter(point);
         let batch_len = requests.len();
@@ -501,8 +501,10 @@ impl<E: QueryEnv> QueryUseCase for QueryUseCaseImpl<E> {
 
     fn session_report(&self) -> SessionReportOutput {
         match self.pipeline.session_report() {
-            Some(line) => SessionReportOutput::Line(QuerySessionLine(line.as_ref().to_owned())),
-            None => SessionReportOutput::Absent,
+            FormattedSessionReport::Text(line) => {
+                SessionReportOutput::Line(QuerySessionLine(line.as_ref().to_owned()))
+            }
+            FormattedSessionReport::Silent => SessionReportOutput::Absent,
         }
     }
 
@@ -526,9 +528,9 @@ impl<E: QueryEnv> QueryUseCase for QueryUseCaseImpl<E> {
         }
     }
 
-    fn cache_keep(&self, scopes: Vec<QueryKeptScope>) -> Result<QueryCacheKeepOutcome, QueryError> {
+    fn cache_keep(&self, scopes: QueryKeptScopes) -> Result<QueryCacheKeepOutcome, QueryError> {
         let persistence = self.pipeline.cache_persistence();
-        let kept = Kept::from(scopes);
+        let kept = Kept::from(scopes.0);
         match self.pipeline.cache_keep(&kept) {
             Ok(()) => Ok(match persistence {
                 CachePersistence::Active => QueryCacheKeepOutcome::Kept,
@@ -543,10 +545,10 @@ impl<E: QueryEnv> QueryUseCase for QueryUseCaseImpl<E> {
 
     fn cache_build_identity(&self) -> Result<QueryBuildIdentity, QueryError> {
         match self.pipeline.cache_build_identity() {
-            Ok(Some(identity)) => Ok(QueryBuildIdentity::Tagged(QueryBuildTag(
-                identity.as_ref().to_owned(),
-            ))),
-            Ok(None) => Ok(QueryBuildIdentity::Unscoped),
+            Ok(BuildIdentityLookup::Present(identity)) => Ok(QueryBuildIdentity::Tagged(
+                QueryBuildTag(identity.as_ref().to_owned()),
+            )),
+            Ok(BuildIdentityLookup::Absent) => Ok(QueryBuildIdentity::Unscoped),
             Err(err) => Err(QueryError::Io {
                 what: FailedPort::Cache,
                 reason: err.to_string(),

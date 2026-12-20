@@ -755,7 +755,7 @@ where
             &framed.carried_nodes,
         );
         let mut missed_nodes = Vec::new();
-        for &candidate in &reuse_candidates {
+        for &candidate in &reuse_candidates.0 {
             let lookup = RepeatMemoServicePort::reuse_get(
                 &<Owner::Repeats as RepeatsServicePort>::Session::<'_, F::Store, _>::from((
                     owner.repeats(),
@@ -1059,7 +1059,7 @@ where
                                     project: req.project_for_memo,
                                     hosted: req.hosted_for_memo,
                                     output: &table,
-                                    answer_rows: Count::from(places.len()),
+                                    answer_rows: Count::from(places.0.len()),
                                 },
                             );
                 }
@@ -1085,7 +1085,7 @@ where
                     },
                     absent: req.absent_word,
                     paths: &source_paths,
-                    places: AnswerPlaces::Indexed(&places),
+                    places: AnswerPlaces::Indexed(&places.0),
                 })?;
                 Ok(Some(published))
             })();

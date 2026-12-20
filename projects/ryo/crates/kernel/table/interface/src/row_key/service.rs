@@ -3,7 +3,7 @@
 use super::constants::INLINE;
 use super::interface::RowKeyServicePort;
 use super::types::{GroupingPoint, InlineKey, InlineLength, Storage};
-use crate::table::types::{CellWord, Half, RowCount, RowNumber};
+use crate::table::types::{CellWord, Half, RowBuffer, RowCount, RowNumber};
 use core::borrow::Borrow;
 use core::cmp::Ordering;
 use core::fmt::{Debug, Formatter, Result as FmtResult};
@@ -79,10 +79,10 @@ impl<I: Instruments> RowKeyServicePort for RowKeyService<I> {
         &self,
         columns: impl ExactSizeIterator<Item = impl Iterator<Item = CellWord> + Clone> + Clone,
         rows: RowCount,
-        order: &mut Vec<RowNumber>,
-        kept: &mut Vec<RowNumber>,
+        order: &mut RowBuffer,
+        kept: &mut RowBuffer,
     ) -> RowCount {
-        kept.clear();
+        kept.0.clear();
         let row_len = usize::from(rows);
         let col_len = columns.len();
         assert!(
@@ -90,19 +90,19 @@ impl<I: Instruments> RowKeyServicePort for RowKeyService<I> {
             "key dimensions exceed the address range"
         );
         if row_len <= 1 || col_len == 0 {
-            order.clear();
+            order.0.clear();
             if row_len > 0 {
-                kept.push(RowNumber::from(0));
+                kept.0.push(RowNumber::from(0));
             }
-            return kept.len().into();
+            return kept.0.len().into();
         }
         self.instruments
             .measure(GroupingPoint::FirstRows.into(), || {
-                order.clear();
-                order.extend(
+                order.0.clear();
+                order.0.extend(
                     (0..row_len).map(|row| RowNumber::from(u32::try_from(row).unwrap_or(u32::MAX))),
                 );
-                order.sort_unstable_by(|&left_row, &right_row| {
+                order.0.sort_unstable_by(|&left_row, &right_row| {
                     for col in columns.clone() {
                         match cell(col.clone(), left_row).cmp(&cell(col, right_row)) {
                             Ordering::Equal => {}
@@ -114,21 +114,21 @@ impl<I: Instruments> RowKeyServicePort for RowKeyService<I> {
                 });
                 let mut prev: Option<RowNumber> = None;
 
-                for &row in order.iter() {
+                for &row in &order.0 {
                     let same = prev.is_some_and(|prior| {
                         columns
                             .clone()
                             .all(|col| cell(col.clone(), prior) == cell(col, row))
                     });
                     if !same {
-                        kept.push(row);
+                        kept.0.push(row);
                         prev = Some(row);
                     }
                 }
 
-                kept.sort_unstable();
+                kept.0.sort_unstable();
             });
-        kept.len().into()
+        kept.0.len().into()
     }
 }
 

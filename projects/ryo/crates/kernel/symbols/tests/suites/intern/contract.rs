@@ -7,6 +7,7 @@ use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_replay::Capture;
 use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::intern::types::TextIds;
 use ryo_symbols::lookup::interface::LookupServicePort;
 use ryo_symbols::lookup::types::{DictionaryView, FrozenDictionary, TextBytes, TextId, TextLookup};
 use std::path::Path;
@@ -181,9 +182,9 @@ fn exercise(service: &impl InternServicePort) {
         assert_eq!(service.text(&words, id), value);
     }
     let input = [Ok(b"fresh"), Ok(b"fresh"), Err("stop"), Ok(b"later")];
-    let mut ids = Vec::new();
+    let mut ids = TextIds::default();
     assert_eq!(service.intern_all(&mut words, input, &mut ids), Err("stop"));
-    assert_eq!(ids, [TextId::from(3), TextId::from(3)]);
+    assert_eq!(ids.0.as_slice(), [TextId::from(3), TextId::from(3)]);
     assert_eq!(
         service.find(&words, b"later".as_slice().into()),
         TextLookup::Missing

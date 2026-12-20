@@ -1,14 +1,12 @@
 //! Statement lowering helpers: named arguments, fragment lookup, and fragment scoping.
+use super::types::FragmentParameters;
 use crate::arguments::types::ArgKeyRef;
 use crate::expansion::concepts::state::types::ModuleRef;
 use crate::expansion::concepts::state::types::{FragmentInstance, ProgramScope};
 use crate::expansion::types::ExpandedFailure;
-use ryo_operators::compare::types::PlanConstant;
-use ryo_ryoql::program::types::FragmentProgram;
+use ryo_ryoql::program::types::{FragmentProgram, FragmentPrograms};
 use ryo_ryoql::query_syntax::types::Argument;
 use ryo_ryoql::query_syntax::types::ArgumentValue;
-use ryo_ryoql::query_tokens::types::QuerySourceId;
-use std::collections::BTreeMap;
 
 /// Statement lowering helpers: named arguments, fragment lookup, and fragment scoping.
 pub trait FragmentStatementsServicePort: Send + Sync {
@@ -27,7 +25,7 @@ pub trait FragmentStatementsServicePort: Send + Sync {
     /// Returns a refusal when the imported fragment cannot be resolved.
     fn lookup_fragment<'f>(
         &self,
-        fragments: &'f BTreeMap<QuerySourceId, FragmentProgram>,
+        fragments: &'f FragmentPrograms,
         fragment_id: ModuleRef<'_>,
     ) -> Result<&'f FragmentProgram, ExpandedFailure>;
     /// Build the inner [`ProgramScope`] for an instantiated fragment.
@@ -45,5 +43,5 @@ pub trait FragmentStatementsServicePort: Send + Sync {
         fragment: &FragmentProgram,
         arguments: &[Argument],
         caller: &ProgramScope<'_>,
-    ) -> Result<Vec<PlanConstant>, ExpandedFailure>;
+    ) -> Result<FragmentParameters, ExpandedFailure>;
 }

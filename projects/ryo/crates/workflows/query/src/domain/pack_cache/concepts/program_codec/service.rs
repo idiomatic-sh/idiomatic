@@ -2,8 +2,8 @@
 
 //! Direct binary wire encoding and decoding for [`ProgramsSnapshot`].
 
-use super::super::super::constants::{V1_PAYLOAD, VERSION_BYTES};
-use super::super::super::types::{CallPool, PackDecodeFault};
+use super::super::super::constants::V1_PAYLOAD;
+use super::super::super::types::{CallPool, PackDecodeFault, VersionLabel};
 use super::super::call_codec::interface::CallCodecServicePort;
 use super::super::operator_codec::interface::OperatorCodecServicePort;
 use super::super::pack_wire::interface::PackWireServicePort;
@@ -673,7 +673,7 @@ impl<
 > ProgramCodecServicePort for ProgramCodecService<W, O, L, D, X, I>
 {
     type Instruments = I;
-    const PAYLOAD_VERSION: [u8; VERSION_BYTES] = V1_PAYLOAD;
+    const PAYLOAD_VERSION: VersionLabel = VersionLabel(V1_PAYLOAD);
 
     fn encode_programs_payload(
         &self,

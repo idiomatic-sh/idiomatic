@@ -2,6 +2,7 @@
 //! `Generic`); a starred base has the unknown value of a star base, any other the unknown value of a dynamic base. A keyword such as
 //! `metaclass=` is no base.
 use crate::domain::model_lexical::interface::ModelLexicalServicePort;
+use crate::domain::model_lexical::types::FoundNode;
 
 use crate::domain::model_names::interface::NameBatchServicePort;
 use crate::domain::model_view::types::PythonFile;
@@ -55,12 +56,18 @@ ryo_language::fills! {
                     continue;
                 };
                 for expression in &arguments.args {
-                    let Some(at) = owner.nodes.id_of(expression) else {
+                    let crate::domain::node::types::NodePosition::Present(at) =
+                        owner.nodes.id_of(expression)
+                    else {
                         continue;
                     };
                     let target = match owner.names.base(expression, name) {
-                        Some(reason) => owner.spelling.unknown(reason),
-                        None => owner.spelling.word(words, NameText::from(name.0.as_ref())),
+                        crate::domain::name_facts::types::ClassBaseOutcome::Unresolved(reason) => {
+                            owner.spelling.unknown(reason)
+                        }
+                        crate::domain::name_facts::types::ClassBaseOutcome::Resolved => {
+                            owner.spelling.word(words, NameText::from(name.0.as_ref()))
+                        }
                     };
                     rows.write(InheritsRow {
                         occurrence: owner.nodes.node_cell(&file.syntax, at),
@@ -73,29 +80,41 @@ ryo_language::fills! {
             }
         }
         key(ryo_language::Column::Inherits(ryo_language::InheritsColumn::Occurrence)) |file, words, key, rows, owner| {
-            let Some(at) = owner.nodes.keyed_node(&file.syntax, key) else {
+            let crate::domain::node::types::NodePosition::Present(at) =
+                owner.nodes.keyed_node(&file.syntax, key)
+            else {
                 return;
             };
             let arguments = owner.scope.parent_of(file.syntax.tree, at);
             let class_id = owner.scope.parent_of(file.syntax.tree, arguments);
-            let Some(AnyNodeRef::StmtClassDef(class)) = owner.nodes.node_at(&file.syntax, class_id) else {
+            let FoundNode::Present(AnyNodeRef::StmtClassDef(class)) =
+                owner.nodes.node_at(&file.syntax, class_id)
+            else {
                 return;
             };
             if !matches!(
                 owner.nodes.node_at(&file.syntax, arguments),
-                Some(AnyNodeRef::Arguments(_))
+                FoundNode::Present(AnyNodeRef::Arguments(_))
             ) {
                 return;
             }
             let name = &mut file.buffers.text;
             let bases = class.arguments.iter().flat_map(|args| &args.args);
-            for expression in bases.filter(|expression| owner.nodes.id_of(*expression) == Some(at)) {
-                let Some(base_at) = owner.nodes.id_of(expression) else {
+            for expression in bases.filter(|expression| {
+                owner.nodes.id_of(*expression) == crate::domain::node::types::NodePosition::Present(at)
+            }) {
+                let crate::domain::node::types::NodePosition::Present(base_at) =
+                    owner.nodes.id_of(expression)
+                else {
                     continue;
                 };
                 let target = match owner.names.base(expression, name) {
-                    Some(reason) => owner.spelling.unknown(reason),
-                    None => owner.spelling.word(words, NameText::from(name.0.as_ref())),
+                    crate::domain::name_facts::types::ClassBaseOutcome::Unresolved(reason) => {
+                        owner.spelling.unknown(reason)
+                    }
+                    crate::domain::name_facts::types::ClassBaseOutcome::Resolved => {
+                        owner.spelling.word(words, NameText::from(name.0.as_ref()))
+                    }
                 };
                 rows.write(InheritsRow {
                     occurrence: owner.nodes.node_cell(&file.syntax, base_at),

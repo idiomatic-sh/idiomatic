@@ -1,5 +1,5 @@
 //! The description contract.
-use super::types::ColumnDescription;
+use super::types::ColumnDescriptions;
 use crate::catalog::types::{
     CatalogField, Class, Column, Folder, Provenance, Relation, RelationNotes, RelationPromise,
 };
@@ -36,10 +36,7 @@ pub trait DescriptionServicePort {
     /// Whether the column's symbols are open names or words of a closed block.
     fn vocabulary_of(&self, column: Column) -> Vocabulary;
     /// Keep declaration order and resolve the vocabulary of every field.
-    fn describe(
-        &self,
-        fields: impl ExactSizeIterator<Item = CatalogField>,
-    ) -> Vec<ColumnDescription>
+    fn describe(&self, fields: impl ExactSizeIterator<Item = CatalogField>) -> ColumnDescriptions
     where
         Self: Sized;
 }

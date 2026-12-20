@@ -2,10 +2,77 @@
 use crate::operator_catalog::concepts::row_write::schema::{
     InternalRow, JoinedFields, ProjectedRow,
 };
+use core::ops::Deref;
+use core::ops::DerefMut;
 use ryo_table::column_read::interface::ColumnReadServicePort;
 use ryo_table::table::types::{CellKind, CellWord, RowNumber};
 use std::iter::{self, Once};
 use std::slice::Iter;
+use std::vec::IntoIter as VecIntoIter;
+
+/// Ordered column cursors opened together for one table scan.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ColumnCursors<C>(pub(crate) Vec<C>);
+
+impl<C> Deref for ColumnCursors<C> {
+    type Target = Vec<C>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl<C> DerefMut for ColumnCursors<C> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl<C> From<Vec<C>> for ColumnCursors<C> {
+    fn from(value: Vec<C>) -> Self {
+        Self(value)
+    }
+}
+
+impl<C> From<ColumnCursors<C>> for Vec<C> {
+    fn from(value: ColumnCursors<C>) -> Self {
+        value.0
+    }
+}
+
+impl<C> AsRef<[C]> for ColumnCursors<C> {
+    fn as_ref(&self) -> &[C] {
+        &self.0
+    }
+}
+
+impl<C> IntoIterator for ColumnCursors<C> {
+    type Item = C;
+    type IntoIter = VecIntoIter<C>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl<'a, C> IntoIterator for &'a ColumnCursors<C> {
+    type Item = &'a C;
+    type IntoIter = Iter<'a, C>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
+impl<C> FromIterator<C> for ColumnCursors<C> {
+    fn from_iter<T>(iter: T) -> Self
+    where
+        T: IntoIterator<Item = C>,
+    {
+        Self(iter.into_iter().collect())
+    }
+}
 
 /// Only column access can produce a complete view. A key subset is never a whole row.
 pub(crate) struct WholeColumns<K, C> {

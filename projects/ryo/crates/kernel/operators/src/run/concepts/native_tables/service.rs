@@ -438,13 +438,13 @@ where
                             .into()
                     }
                 };
-                field.push(word);
+                field.0.push(word);
             }
             Ok(())
         });
         for mut field in fields {
             if written.is_err() {
-                field.clear();
+                field.0.clear();
             }
             TableFillServicePort::column(&mut out, field);
         }

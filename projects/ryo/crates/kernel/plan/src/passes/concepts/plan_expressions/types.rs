@@ -49,3 +49,8 @@ pub(super) enum PushdownTotality {
     /// Contains a function call or non-scalar literal that may fail or require dynamic dispatch.
     Fallible,
 }
+
+/// Flattened left-to-right conjunct expressions of an `and` tree.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PlanConjuncts<'e>(pub Vec<&'e PlanExpression>);

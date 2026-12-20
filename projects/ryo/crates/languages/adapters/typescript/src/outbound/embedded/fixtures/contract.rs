@@ -3,6 +3,7 @@ use super::super::interface::EmbeddedOutboundPort;
 use super::super::types::Markup;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::syntax::types::ScriptStretches;
 use crate::domain::syntax::types::Written;
 use ryo_language::author::types::SourcePath;
 use ryo_language::connection::types::Recognition;
@@ -47,11 +48,11 @@ const CLAIMS: &[Case<Input, Recognition, Failure>] = &[Case {
 /// Run the contract over `adapter`, which claims files ending in `own`.
 pub(crate) fn check(adapter: &impl EmbeddedOutboundPort, own: Input) {
     cases::run(BLOCKS, Word::Succeeds, |text| {
-        let mut blocks = Vec::new();
+        let mut blocks = ScriptStretches::default();
         adapter.blocks(Markup(text), &mut blocks);
         Ok((
-            blocks.len(),
-            blocks.first().map_or(0, |block| usize::from(block.start)),
+            blocks.0.len(),
+            blocks.0.first().map_or(0, |block| usize::from(block.start)),
         ))
     });
     cases::run(CLAIMS, Word::Succeeds, |path| {
@@ -63,23 +64,23 @@ pub(crate) fn check(adapter: &impl EmbeddedOutboundPort, own: Input) {
         Recognition::Reads,
         "the adapter claims a file with its own ending"
     );
-    let mut typed = Vec::new();
+    let mut typed = ScriptStretches::default();
     adapter.blocks(Markup(r#"<script lang="ts">a</script>"#), &mut typed);
     assert_eq!(
-        typed.first().map(|block| block.written),
+        typed.0.first().map(|block| block.written),
         Some(Written::TypeScript),
         "a block marked `lang=\"ts\"` is read as typed"
     );
-    let storage = typed.as_ptr();
+    let storage = typed.0.as_ptr();
     adapter.blocks(Markup("<script>next</script>"), &mut typed);
-    assert_eq!(typed.len(), 1);
-    assert_eq!(typed.as_ptr(), storage);
-    let block = typed.first().expect("replacement script");
+    assert_eq!(typed.0.len(), 1);
+    assert_eq!(typed.0.as_ptr(), storage);
+    let block = typed.0.first().expect("replacement script");
     assert_eq!(usize::from(block.start), 8);
     assert_eq!(usize::from(block.end), 12);
     assert_eq!(block.written, Written::Script);
     adapter.blocks(Markup(""), &mut typed);
-    assert_eq!(typed, []);
-    assert_eq!(typed.as_ptr(), storage);
+    assert_eq!(typed.0, []);
+    assert_eq!(typed.0.as_ptr(), storage);
     ryo_replay::report::contract_subject(module_path!(), adapter);
 }

@@ -1,5 +1,8 @@
 //! Write validated project rows into worker tables and per-file slices.
+use super::types::CollectedPartials;
+use super::types::PackedProjectTables;
 use super::types::VisitRowPlan;
+use crate::cross_file::concepts::population::types::RelationFileSlices;
 use crate::cross_file::concepts::population::types::{
     PopulationCatalog, RelationFileSlice, VisitContext, VisitDrainTarget, VisitReadRequest,
 };
@@ -335,8 +338,8 @@ where
         let null_cell = CellWord::from(NULL_WORD);
         for (col_idx, &kind) in kinds.iter().enumerate() {
             let mut column_cells = self.sink.take();
-            column_cells.clear();
-            column_cells.reserve(row_count);
+            column_cells.0.clear();
+            column_cells.0.reserve(row_count);
             if let Some(block) = self.packed {
                 let col_num = ColumnNumber::from(u32::try_from(col_idx).unwrap_or(u32::MAX));
                 for row_idx in 0_usize..row_count {
@@ -358,7 +361,7 @@ where
                         }
                         CellKind::Node | CellKind::Span | CellKind::Number | CellKind::Flag => raw,
                     };
-                    column_cells.push(out_cell);
+                    column_cells.0.push(out_cell);
                 }
             }
             self.sink.column(column_cells);
@@ -401,7 +404,7 @@ where
         symbols: &Symbols,
         paths: &[FilePath],
         words: &mut Dictionary,
-        partials_out: &mut Vec<CollectedPartial>,
+        partials_out: &mut CollectedPartials,
     ) -> Result<(), FileRefusal> {
         let no_file_raw = u64::from(u32::from(FileId::NO_FILE));
         let mut word_offset = 0_usize;
@@ -459,7 +462,7 @@ where
                     PartialPlace::File(path.clone())
                 }
             };
-            partials_out.push(CollectedPartial {
+            partials_out.0.push(CollectedPartial {
                 relation: partial.relation,
                 at: place,
                 cause: partial.cause,
@@ -484,8 +487,8 @@ where
     fn pack_relations(
         mut self,
         wanted: &[Relation],
-    ) -> Result<BTreeMap<Relation, S::Packed>, FileRefusal> {
-        let mut packed_tables = BTreeMap::new();
+    ) -> Result<PackedProjectTables<S::Packed>, FileRefusal> {
+        let mut packed_tables = PackedProjectTables(BTreeMap::new());
         for &rel in wanted {
             if let Some(entry) = self.writers.remove(&rel) {
                 let table = entry.writer.finish();
@@ -502,7 +505,7 @@ where
                     }
                 };
                 self.store.release(table);
-                let _prev = packed_tables.insert(rel, packed);
+                let _prev = packed_tables.0.insert(rel, packed);
             }
         }
         Ok(packed_tables)
@@ -512,7 +515,7 @@ where
         mut self,
         kept: &[Relation],
         all_paths: &[FilePath],
-    ) -> Result<Vec<RelationFileSlice<S::Packed>>, SliceFailure> {
+    ) -> Result<RelationFileSlices<S::Packed>, SliceFailure> {
         let mut sliced = Vec::with_capacity(kept.len());
         for &rel in kept {
             let Some(entry) = self.writers.remove(&rel) else {
@@ -593,7 +596,7 @@ where
                 slices: blocks,
             });
         }
-        Ok(sliced)
+        Ok(RelationFileSlices(sliced))
     }
 }
 
@@ -609,7 +612,7 @@ where
             };
             for _ in self.catalog.kinds.get(&rel).copied().unwrap_or(&[]) {
                 let mut buf = sink.take();
-                buf.clear();
+                buf.0.clear();
                 sink.column(buf);
             }
         }
@@ -705,15 +708,15 @@ where
                                 visit::catalog_kinds(self.catalog, rel).iter().enumerate()
                             {
                                 let mut buf = sink.take();
-                                buf.clear();
-                                buf.reserve(row_offsets.len());
+                                buf.0.clear();
+                                buf.0.reserve(row_offsets.len());
                                 for &row_start in row_offsets {
                                     let raw = collector
                                         .words
                                         .get(usize::from(row_start).saturating_add(col_idx))
                                         .copied()
                                         .unwrap_or(RawWord(NULL_WORD));
-                                    buf.push(self.owner.encode_visit_cell(
+                                    buf.0.push(self.owner.encode_visit_cell(
                                         kind,
                                         raw,
                                         &symbols,

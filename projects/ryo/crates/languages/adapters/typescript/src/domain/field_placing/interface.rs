@@ -1,4 +1,5 @@
 //! Contract for child placement and marker-based sibling queries during numbered field classification.
+use super::types::OperatorChild;
 use crate::domain::fields::types::{
     ChildFamily, ChildIndex, Field, KindRole, Marker, MarkerRole, Ordinal, Precedence, Returning,
     Setting, Sharing, Standing,
@@ -43,5 +44,5 @@ pub(crate) trait FieldPlacingServicePort: Clone + Send + Sync + 'static {
         otherwise: Field,
     ) -> Field;
     /// Index of the operator token for unary/binary/assignment expressions, if any.
-    fn operator_of(&self, family: &ChildFamily<'_>) -> Option<ChildIndex>;
+    fn operator_of(&self, family: &ChildFamily<'_>) -> OperatorChild;
 }

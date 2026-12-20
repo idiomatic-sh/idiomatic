@@ -3,7 +3,7 @@ use instrumentation::Off;
 use ryo_operators::prepare::types::StepScope;
 use ryo_ryoql::check::types::BoundObservationInput;
 use ryo_ryoql::observation_inputs::interface::ObservationInputsServicePort as _;
-use std::collections::BTreeSet;
+use ryo_ryoql::observation_inputs::types::SeenObservationBindings;
 
 #[test]
 fn public_contract() {
@@ -13,12 +13,12 @@ fn public_contract() {
         columns: vec![],
         scope: StepScope::PerFile,
     };
-    let mut seen = BTreeSet::new();
+    let mut seen = SeenObservationBindings::default();
     let answer = {
         service
             .validate_local_input(&mut seen, &[], &[], &input)
             .expect("unique");
-        seen.len()
+        seen.0.len()
     };
     assert_eq!(answer, 1);
 }

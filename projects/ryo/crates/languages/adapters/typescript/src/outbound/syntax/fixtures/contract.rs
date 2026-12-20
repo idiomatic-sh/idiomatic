@@ -2,6 +2,8 @@
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::extras::types::Extra;
+use crate::domain::file_view::types::FlowSemanticsOutput;
+use crate::domain::file_view::types::PatternSemantics;
 use crate::domain::file_view::types::{FlowInput, FlowScope, ParserScratch, ScriptInput};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types as syntax_types;
@@ -169,7 +171,7 @@ where
         finalized,
         scratch,
         &mut buffers.flow,
-        None,
+        FlowSemanticsOutput::Skip,
     );
     adapter.read_flow(
         FlowInput {
@@ -179,13 +181,13 @@ where
         finalized,
         scratch,
         &mut buffers.flow,
-        None,
+        FlowSemanticsOutput::Skip,
     );
     adapter.read_patterns(
         script.text,
         finalized,
         &buffers.decoded,
-        Some(&buffers.semantics),
+        PatternSemantics::Present(&buffers.semantics),
         &mut buffers.patterns,
     );
     adapter.release()(scratch);

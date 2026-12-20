@@ -3,6 +3,7 @@
 use super::interface::DeclarationsServicePort;
 use super::types::Grouping;
 use crate::domain::grammar::interface::GrammarServicePort;
+use crate::domain::grammar::types::GrammarNode;
 use crate::domain::grammar::types::{ByteIndex, Concrete, GrammarForm, Index, Role};
 use crate::domain::nodes::types::Node;
 use crate::domain::pieces::interface::NodePiecesServicePort;
@@ -33,9 +34,8 @@ impl<I: Instruments, G: GrammarServicePort, P: NodePiecesServicePort> Declaratio
 
     /// Where the function type of the signature at `at` ends: after its results, or its parameters.
     fn signature_end(&self, tree: &Concrete<'_>, at: Index) -> ByteIndex {
-        self.grammar
-            .field(tree, at, Role::Result)
-            .or_else(|| self.grammar.field(tree, at, Role::Parameters))
+        Option::from(self.grammar.field(tree, at, Role::Result))
+            .or_else(|| Option::from(self.grammar.field(tree, at, Role::Parameters)))
             .map_or_else(
                 || self.grammar.ending(tree, at),
                 |each| self.grammar.ending(tree, each),
@@ -45,7 +45,7 @@ impl<I: Instruments, G: GrammarServicePort, P: NodePiecesServicePort> Declaratio
     /// Finds the results of a function type, which `go/ast` holds in a `FieldList` and a `Field` even when they are one type without
     /// parentheses.
     fn results(&self, tree: &Concrete<'_>, pieces: &mut AstPieces, signature: Index) {
-        if let Some(result) = self.grammar.field(tree, signature, Role::Result)
+        if let GrammarNode::Present(result) = self.grammar.field(tree, signature, Role::Result)
             && self.grammar.form(tree, result) != GrammarForm::Parameters
         {
             self.nodes.over(pieces, tree, Node::FieldList, result);
@@ -55,22 +55,22 @@ impl<I: Instruments, G: GrammarServicePort, P: NodePiecesServicePort> Declaratio
 
     /// Whether the declaration at `at` is a parameter written as a bare type name ahead of named fields sharing its type.
     fn bare(&self, tree: &Concrete<'_>, at: Index, last_named: ByteIndex) -> Option<ByteIndex> {
-        let type_is_name = self
-            .grammar
-            .field(tree, at, Role::Type)
+        let type_is_name = Option::from(self.grammar.field(tree, at, Role::Type))
             .map(|each| self.grammar.form(tree, each))
             == Some(GrammarForm::TypeName);
         (self.grammar.form(tree, at) == GrammarForm::Node(Node::Field)
             && self.grammar.start(tree, at) < last_named
-            && self.grammar.field(tree, at, Role::Name).is_none()
+            && matches!(
+                self.grammar.field(tree, at, Role::Name),
+                GrammarNode::Absent
+            )
             && type_is_name)
             .then(|| self.grammar.start(tree, at))
     }
 
     /// Whether the declaration at `at` is a statement of a block.
     fn is_statement(&self, tree: &Concrete<'_>, at: Index) -> Option<GrammarForm> {
-        self.grammar
-            .parent_form(tree, at)
+        Option::from(self.grammar.parent_form(tree, at))
             .filter(|each| matches!(each, GrammarForm::StatementList | GrammarForm::Labeled))
     }
 }
@@ -133,9 +133,7 @@ impl<I: Instruments, G: GrammarServicePort, P: NodePiecesServicePort> Declaratio
             self.grammar.start(tree, at),
             self.grammar.ending(tree, at),
         );
-        let parameters = self
-            .grammar
-            .field(tree, at, Role::Parameters)
+        let parameters = Option::from(self.grammar.field(tree, at, Role::Parameters))
             .map_or(self.grammar.start(tree, at), |each| {
                 self.grammar.start(tree, each)
             });
@@ -149,7 +147,7 @@ impl<I: Instruments, G: GrammarServicePort, P: NodePiecesServicePort> Declaratio
     }
 
     fn variadic(&self, tree: &Concrete<'_>, pieces: &mut AstPieces, at: Index) {
-        if let (Some(dots), Some(kind)) = (
+        if let (GrammarNode::Present(dots), GrammarNode::Present(kind)) = (
             self.grammar.spelled(tree, at, Token::Ellipsis),
             self.grammar.field(tree, at, Role::Type),
         ) {
@@ -170,7 +168,10 @@ impl<I: Instruments, G: GrammarServicePort, P: NodePiecesServicePort> Declaratio
                 matches!(
                     self.grammar.form(tree, *each),
                     GrammarForm::Node(Node::Field) | GrammarForm::Variadic
-                ) && self.grammar.field(tree, *each, Role::Name).is_some()
+                ) && matches!(
+                    self.grammar.field(tree, *each, Role::Name),
+                    GrammarNode::Present(_)
+                )
             })
             .last()
             .map(|each| self.grammar.start(tree, each));

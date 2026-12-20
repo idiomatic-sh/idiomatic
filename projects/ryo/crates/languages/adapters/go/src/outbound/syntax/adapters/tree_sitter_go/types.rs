@@ -1,8 +1,8 @@
 //! The types of the `tree_sitter_go` adapter: plain data, public fields and derives, with no constructor and no inherent impl.
 
-use crate::domain::grammar::types::{ByteIndex, Index, Raw};
+use crate::domain::grammar::types::{ByteIndex, Index, RawNodes};
 use crate::domain::pieces::types::AstPieces;
-use crate::domain::tree_shapes::types::ShapeVisit;
+use crate::domain::tree_shapes::types::ShapeVisitStack;
 use ryo_language::Count;
 use ryo_language::Offset;
 use ryo_language::author::types::ByteSlice;
@@ -82,7 +82,7 @@ pub(crate) struct TreeSitterBuffers {
     /// Lazily initialized tree-sitter Go parser reused across files.
     pub(crate) parser: Option<Parser>,
     /// Reusable concrete syntax node table (retained up to a bounded high-water mark).
-    pub(crate) nodes: Vec<Raw>,
+    pub(crate) nodes: RawNodes,
     /// Reusable cursor parent stack during concrete tree construction.
     pub(crate) open_concrete: Vec<Index>,
     /// Reusable parser diagnostics buffer.
@@ -90,7 +90,7 @@ pub(crate) struct TreeSitterBuffers {
     /// Reusable arranged AST pieces buffer (retained up to a bounded high-water mark).
     pub(crate) pieces: AstPieces,
     /// Reusable DFS stack for `domain::shapes::service::find_into`.
-    pub(crate) pending: Vec<ShapeVisit>,
+    pub(crate) pending: ShapeVisitStack,
     /// Reusable open-node end-offset stack during tree emission.
     pub(crate) open_write: Vec<Offset>,
 }

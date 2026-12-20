@@ -15,6 +15,7 @@ use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::errors::TableError;
 use ryo_table::table::interface::TableServicePort as _;
 use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::RowBuffer;
 use ryo_table::table::types::{
     CellKind, CellWord, Count, DirectSlice, Half, MatchedRows, RowCount, RowNumber, WordBinding,
     WordRenumbering,
@@ -64,12 +65,9 @@ fn file_columns_match_owned_cells_in_the_executor_namespace() {
 
     // Filled table with file-half encoded nodes and file-local symbols.
     let mut filler = store.write_filled(&prepared);
-    filler.column(vec![
-        types_test::test_node(9, 4),
-        types_test::test_node(9, 11),
-    ]);
-    filler.column(vec![CellWord::from(0_u64), CellWord::from(1_u64)]);
-    filler.column(vec![CellWord::from(100_u64), CellWord::from(200_u64)]);
+    filler.column(vec![types_test::test_node(9, 4), types_test::test_node(9, 11)].into());
+    filler.column(vec![CellWord::from(0_u64), CellWord::from(1_u64)].into());
+    filler.column(vec![CellWord::from(100_u64), CellWord::from(200_u64)].into());
     let slot = match filler.filled() {
         Ok(validated) => validated,
         Err(error) => panic!("filled failed: {error:?}"),
@@ -128,7 +126,7 @@ fn reserved_cells_are_not_file_dictionary_offsets() {
     let file_local_0 = CellWord::from(0_u64);
 
     let mut filler = store.write_filled(&prepared);
-    filler.column(vec![file_local_0, unknown_23, no_symbol]);
+    filler.column(vec![file_local_0, unknown_23, no_symbol].into());
     let slot = match filler.filled() {
         Ok(validated) => validated,
         Err(error) => panic!("filled failed: {error:?}"),
@@ -171,16 +169,16 @@ fn validated_slot_preserves_bind_order() {
     let node_b = types_test::test_node(5, 3);
 
     let mut fill_a = store.write_filled(&prepared);
-    fill_a.column(vec![CellWord::from(0_u64)]);
-    fill_a.column(vec![node_a]);
+    fill_a.column(vec![CellWord::from(0_u64)].into());
+    fill_a.column(vec![node_a].into());
     let slot_a = match fill_a.filled() {
         Ok(slot) => slot,
         Err(error) => panic!("slot_a failed: {error:?}"),
     };
 
     let mut fill_b = store.write_filled(&prepared);
-    fill_b.column(vec![CellWord::from(0_u64)]);
-    fill_b.column(vec![node_b]);
+    fill_b.column(vec![CellWord::from(0_u64)].into());
+    fill_b.column(vec![node_b].into());
     let slot_b = match fill_b.filled() {
         Ok(slot) => slot,
         Err(error) => panic!("slot_b failed: {error:?}"),
@@ -248,15 +246,15 @@ fn validated_slot_preserves_bind_order() {
 
     // Malformed fills refuse with UnequalColumnLengths and WrongColumnCount.
     let mut unequal = store.write_filled(&prepared);
-    unequal.column(Vec::new());
-    unequal.column(vec![CellWord::from(1_u64)]);
+    unequal.column(Vec::new().into());
+    unequal.column(vec![CellWord::from(1_u64)].into());
     assert_eq!(
         unequal.filled().err(),
         Some(TableError::UnequalColumnLengths)
     );
 
     let mut narrow = store.write_filled(&prepared);
-    narrow.column(vec![CellWord::from(1_u64)]);
+    narrow.column(vec![CellWord::from(1_u64)].into());
     assert_eq!(
         narrow.filled().err(),
         Some(TableError::WrongColumnCount {
@@ -280,7 +278,7 @@ fn real_fact_access_borrows_the_submitted_buffer() {
         let submitted_ptr = submitted.as_ptr();
 
         let mut filler = store.write_filled(&prepared);
-        filler.column(submitted);
+        filler.column(submitted.into());
         let slot = match filler.filled() {
             Ok(validated) => validated,
             Err(error) => panic!("filled failed: {error:?}"),
@@ -422,17 +420,17 @@ where
             .collect::<Vec<_>>(),
         expected
     );
-    let mut found = vec![RowNumber::from(1)];
-    assert_ne!(found, expected);
+    let mut found = RowBuffer(vec![RowNumber::from(1)]);
+    assert_ne!(found.0, expected);
     service
         .open(&table)
         .matching(0.into(), 7_u64.into(), &mut found);
-    assert_eq!(found, expected);
+    assert_eq!(found.0, expected);
     let absent = Vec::<RowNumber>::new();
     service
         .open(&table)
         .matching(0.into(), 11_u64.into(), &mut found);
-    assert_eq!(found, absent);
+    assert_eq!(found.0, absent);
     assert_eq!(
         service.open(&table).rows_of(0.into(), 7_u64.into()),
         MatchedRows(&expected)

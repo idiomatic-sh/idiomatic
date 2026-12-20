@@ -1,10 +1,12 @@
 //! `PlanInputs`, `Resources`, `RenderRows` implementations and joined population construction.
 use super::schema::{CheckedFileId, CrossFileExtent};
+use super::types::JoinedFrontierTables;
 use super::types::MappedCell;
 use super::types::{
     BlockKey, DispatchPresence, FrontierSlotKey, InventoryPresence, JoinedHandovers, PhaseInputs,
     PhaseResources, ShardPaths,
 };
+use crate::cross_file::concepts::framing::types::MissingFiles;
 use crate::cross_file::concepts::joined::interface::{
     JoinedFrontiersServicePort, JoinedServicePort, JoinedSessionServicePort,
 };
@@ -57,7 +59,6 @@ use ryo_table::table_write::interface::TableWriteServicePort as _;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::tree_lookup::interface::TreeLookupServicePort;
 use ryo_tree::tree_read::types::FileColumns;
-use std::collections::BTreeSet;
 use std::iter::Chain;
 use std::ops::Deref;
 use std::path::Path;
@@ -559,7 +560,7 @@ where
         binding: BindingPlace,
         request: RequestPlace,
         joined: &JoinedHandovers<S>,
-    ) -> Result<FxHashMap<InputNumber, S::Table>, FileRefusal> {
+    ) -> Result<JoinedFrontierTables<S::Table>, FileRefusal> {
         let (buffers, retention) = (self.buffers, self.retention);
         let crossing_count = cut.crossing.len();
         let mut per_crossing: Vec<Vec<RetainedHandle<S::Packed>>> =
@@ -618,7 +619,7 @@ where
             }
         }
 
-        let mut out = FxHashMap::default();
+        let mut out = JoinedFrontierTables(FxHashMap::default());
         for (cross_idx, (crossing, pieces)) in
             cut.crossing.iter().zip(per_crossing.iter()).enumerate()
         {
@@ -636,7 +637,7 @@ where
                     .population(&prepared, &piece_refs)
                     .map_err(FileRefusal::Table)?
             };
-            let _prev = out.insert(InputNumber::from(cross_idx), table);
+            let _prev = out.0.insert(InputNumber::from(cross_idx), table);
         }
         Ok(out)
     }
@@ -652,7 +653,7 @@ where
     fn build_inventory_table(
         self,
         admitted: &[FileId],
-        missing: &BTreeSet<FileId>,
+        missing: &MissingFiles,
         inventory_state: InventoryPresence,
     ) -> Result<S::Table, FileRefusal> {
         let buffers = self.buffers;
@@ -669,7 +670,7 @@ where
         let present: Vec<FileId> = admitted
             .iter()
             .copied()
-            .filter(|id| !missing.contains(id))
+            .filter(|id| !missing.0.contains(id))
             .collect();
         let mut writer = buffers
             .writes()

@@ -10,6 +10,8 @@ use crate::kernels::concepts::execution_policies::service_test::{Loans, TracePol
 use crate::kernels::concepts::flat_eval::interface::{
     FlatCompilerServicePort, FlatEvalServicePort, FlatRowsConstructorServicePort,
 };
+use crate::kernels::concepts::flat_eval::schema::CompiledChecks;
+use crate::kernels::concepts::flat_eval::schema::CompiledProjections;
 use crate::kernels::concepts::flat_eval::schema::{
     FlatCheck, FlatProj, FlatVerdict, ScanFilter, SelectScanPlan,
 };
@@ -185,13 +187,13 @@ impl<B: FlatEvalServicePort> FlatEvalServicePort for TracePolicy<B> {
         Self: 'a;
 }
 impl<'a, C, T: FlatCompilerServicePort<'a, C>> FlatCompilerServicePort<'a, C> for Opened<T> {
-    fn compile_checks<'expr>(&self, preds: &[&'expr Scalar]) -> Vec<FlatCheck<'expr, C>>
+    fn compile_checks<'expr>(&self, preds: &[&'expr Scalar]) -> CompiledChecks<'expr, C>
     where
         'a: 'expr,
     {
         self.0.compile_checks(preds)
     }
-    fn compile_projections<'expr>(&self, values: &'expr [Scalar]) -> Vec<FlatProj<'expr, C>>
+    fn compile_projections<'expr>(&self, values: &'expr [Scalar]) -> CompiledProjections<'expr, C>
     where
         'a: 'expr,
     {

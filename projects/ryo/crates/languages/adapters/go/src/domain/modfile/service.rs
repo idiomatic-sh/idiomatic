@@ -3,7 +3,7 @@
 use super::constants::{COMMENT_OPEN, UNCLOSED};
 use super::interface::ModfileServicePort;
 use super::interface::ModuleReadServicePort;
-use super::types::{OpenedDirective, Piece, PieceKind};
+use super::types::{DecodedToken, OpenedDirective, Piece, PieceKind};
 use crate::domain::extras::types::Extra;
 use crate::domain::grammar::types::ByteIndex;
 use crate::domain::modfile::interface::TreeOutputServicePort as Output;
@@ -22,19 +22,13 @@ impl<Tree: TreeRead> Output for Tree {
         self.enter_node(syntax_types::kind_bits(kind), FieldCode::from(0_u16), start);
     }
 
-    fn emit_token(
-        &mut self,
-        kind: Kind,
-        start: Offset,
-        end: Offset,
-        decoded: Option<NameText<'_>>,
-    ) {
+    fn emit_token(&mut self, kind: Kind, start: Offset, end: Offset, decoded: DecodedToken<'_>) {
         let field = FieldCode::from(0_u16);
         match decoded {
-            Some(text) => {
+            DecodedToken::Decoded(text) => {
                 self.decoded_token(syntax_types::kind_bits(kind), field, start, end, text);
             }
-            None => self.token(syntax_types::kind_bits(kind), field, start, end),
+            DecodedToken::Raw => self.token(syntax_types::kind_bits(kind), field, start, end),
         }
     }
 
@@ -226,7 +220,7 @@ impl<I: Instruments, O: Output> ModuleReadServicePort for ModfileService<&I, &mu
                     PieceKind::Comment => Extra::ModComment,
                 };
                 self.output
-                    .emit_token(extra(kind), piece.start, piece.end, None);
+                    .emit_token(extra(kind), piece.start, piece.end, DecodedToken::Raw);
                 if last == Some(index) && !opening {
                     self.output.leave(piece.end);
                     if closing {

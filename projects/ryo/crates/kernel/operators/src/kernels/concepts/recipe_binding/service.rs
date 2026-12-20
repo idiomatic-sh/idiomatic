@@ -28,6 +28,9 @@ use crate::kernels::concepts::selection_access::{
     types::{AccessPath, PredicateAdmission},
 };
 use crate::kernels::concepts::selection_compiler::interface::SelectionCompilerServicePort;
+use crate::kernels::concepts::selection_compiler::types::{
+    BoundProjectionValues, DeferredAdmission,
+};
 use crate::kernels::types::KernelRun;
 use crate::kernels::types::SelectionPolicies;
 use crate::operator_catalog::collections::operators::select::types::{
@@ -488,15 +491,15 @@ impl<
         node: PlanNodeId,
         shapes: &[&Shape],
         condition: Scalar,
-        values: Vec<Scalar>,
-        admission: Option<Box<OperatorFault>>,
+        values: BoundProjectionValues,
+        admission: DeferredAdmission,
     ) -> Selection {
         let projection = BoundProjectionFacts {
             program,
             node,
             shapes,
             condition: &condition,
-            values: &values,
+            values: &values.0,
         };
         let multiplicity = match self
             .uniqueness
@@ -507,6 +510,10 @@ impl<
         };
         let SelectionPolicies { planner, access } = &self.select;
         let candidates = planner.plan_candidates(&condition, shapes.len().into());
+        let admission = match admission {
+            DeferredAdmission::Admitted => None,
+            DeferredAdmission::Deferred(fault) => Some(fault),
+        };
         let state = if admission.is_some() {
             PredicateAdmission::Deferred
         } else {
@@ -519,7 +526,7 @@ impl<
         Selection {
             admission,
             candidates,
-            values,
+            values: values.0,
             condition,
             multiplicity,
         }
@@ -562,14 +569,18 @@ where
                         BoundColumns::All => all_selected_columns(inputs)?,
                         BoundColumns::Items(items) => items,
                     };
-                    break Ok(BoundOperation::Select(self.build_selection(
-                        program,
-                        node,
-                        inputs,
-                        bound.condition,
-                        values,
-                        bound.admission,
-                    )));
+                    break Ok(BoundOperation::Select(
+                        self.build_selection(
+                            program,
+                            node,
+                            inputs,
+                            bound.condition,
+                            BoundProjectionValues(values),
+                            bound
+                                .admission
+                                .map_or(DeferredAdmission::Admitted, DeferredAdmission::Deferred),
+                        ),
+                    ));
                 }
                 Ok(SelectBindStep::NeedGlobs(patterns)) => {
                     let bound = if let Some(cached) = self.lookup_cached_globs(scope, &patterns) {

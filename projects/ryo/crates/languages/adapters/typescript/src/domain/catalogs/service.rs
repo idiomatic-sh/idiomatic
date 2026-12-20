@@ -1,5 +1,8 @@
 //! Catalog entries, overrides and resolution.
 use super::interface::{CatalogEntriesServicePort, CatalogsServicePort};
+use super::types::CatalogEntries;
+use super::types::CatalogRefusals;
+use super::types::OverriddenPackage;
 use crate::domain::packages::constants::UNRESOLVED_CATALOG;
 use crate::domain::packages::interface::PackageLocationsServicePort;
 use crate::domain::packages::types::{
@@ -14,7 +17,6 @@ use ryo_language::author::types::FilePath;
 use ryo_language::author::types::ToolMessage;
 use ryo_language::connection::concepts::manifest::types::Refused;
 use ryo_language::{DependencyOrigin, Flag, Instruments, PointName};
-use std::collections::BTreeMap;
 
 /// The selected project policies for catalogs.
 #[derive(Clone)]
@@ -103,20 +105,20 @@ impl From<&Version> for Flag {
 }
 
 impl<I, P, R> CatalogEntriesServicePort for CatalogsService<I, P, R> {
-    fn overridden(&self, key: Binding<'_>) -> Option<PackageName> {
+    fn overridden(&self, key: Binding<'_>) -> OverriddenPackage {
         let name = key.0.strip_prefix(ANYWHERE).unwrap_or(key.0);
         let rest = match name.strip_prefix('@') {
             Some(scoped) => match scoped.split_once('/') {
                 Some((scope, rest)) if !scope.is_empty() => rest,
-                Some(_) | None => return None,
+                Some(_) | None => return OverriddenPackage::Other,
             },
             None => name,
         };
         let plain = !rest.is_empty() && !rest.contains(['@', '/', '>', '*', ' ']);
-        plain.then(|| PackageName(name.into()))
+        plain.then(|| PackageName(name.into())).into()
     }
 
-    fn catalog<Name, Range>(&self, entries: BTreeMap<Name, Range>) -> Catalog
+    fn catalog<Name, Range>(&self, entries: CatalogEntries<Name, Range>) -> Catalog
     where
         Name: Into<Box<str>>,
         Range: Into<Box<str>>,
@@ -133,7 +135,7 @@ impl<I, P, R> CatalogEntriesServicePort for CatalogsService<I, P, R> {
 impl<I: Instruments, P: PackageLocationsServicePort, R: RequirementsServicePort> CatalogsServicePort
     for CatalogsService<I, P, R>
 {
-    fn resolved(&self, packages: &mut PackageSet) -> Vec<Refused> {
+    fn resolved(&self, packages: &mut PackageSet) -> CatalogRefusals {
         let start = self.instruments.enter(PointName::from(concat!(
             module_path!(),
             stringify!(::),
@@ -187,6 +189,6 @@ impl<I: Instruments, P: PackageLocationsServicePort, R: RequirementsServicePort>
             }
         }
         self.instruments.leave(start, &[]);
-        refused
+        CatalogRefusals(refused)
     }
 }

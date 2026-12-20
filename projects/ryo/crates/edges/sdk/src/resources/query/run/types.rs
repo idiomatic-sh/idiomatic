@@ -11,10 +11,14 @@ use instrumentation::PointName;
 use ryo_engine::rule_budget::types::BudgetCheck;
 use ryo_language::connection::types::LanguageConnection;
 use ryo_query::inbound::use_cases::query::errors::QueryError as CoreQueryError;
+use ryo_query::inbound::use_cases::query::errors::QueryError;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
+use ryo_query::inbound::use_cases::query::types::BatchQueryOutcomes;
+use ryo_query::inbound::use_cases::query::types::BatchQueryRequests;
+use ryo_query::inbound::use_cases::query::types::QueryKeptScopes;
 use ryo_query::inbound::use_cases::query::types::{
     BatchQueryRequest, FailedPort, MaxRows, MemorySelection, QueryBasisPoints, QueryBatchReport,
-    QueryBuildIdentity, QueryCacheKeepOutcome, QueryCacheSnapshot, QueryDiagnostic, QueryKeptScope,
+    QueryBuildIdentity, QueryCacheKeepOutcome, QueryCacheSnapshot, QueryDiagnostic,
     QueryMemoryBytes, QueryReport as CoreQueryReport, QueryRoundTally, RunReport as CoreRunReport,
     RunRequest as CoreRunRequest, SchedulerSelection, SessionReportOutput, UnreadFile,
 };
@@ -364,16 +368,13 @@ impl<U: QueryUseCase> QueryUseCase for RepositoryRowsUseCaseImpl<U> {
         inner.query(request)
     }
 
-    fn query_batch(
-        &self,
-        requests: Vec<BatchQueryRequest>,
-    ) -> Vec<Result<CoreQueryReport, CoreQueryError>> {
-        self.query_batch_with_tally(requests).results
+    fn query_batch(&self, requests: BatchQueryRequests) -> BatchQueryOutcomes<QueryError> {
+        BatchQueryOutcomes(self.query_batch_with_tally(requests).results)
     }
 
     fn query_batch_with_tally(
         &self,
-        mut requests: Vec<BatchQueryRequest>,
+        mut requests: BatchQueryRequests,
     ) -> QueryBatchReport<CoreQueryError> {
         let inner = match self.inner.as_ref() {
             Ok(inner) => inner,
@@ -389,7 +390,7 @@ impl<U: QueryUseCase> QueryUseCase for RepositoryRowsUseCaseImpl<U> {
                 };
             }
         };
-        for request in &mut requests {
+        for request in &mut requests.0 {
             if let Some(canonical) = connections::canonical_root_key(&request.root) {
                 request.root = PathBuf::from(canonical.as_ref());
             }
@@ -443,10 +444,7 @@ impl<U: QueryUseCase> QueryUseCase for RepositoryRowsUseCaseImpl<U> {
         inner.cache_read()
     }
 
-    fn cache_keep(
-        &self,
-        scopes: Vec<QueryKeptScope>,
-    ) -> Result<QueryCacheKeepOutcome, CoreQueryError> {
+    fn cache_keep(&self, scopes: QueryKeptScopes) -> Result<QueryCacheKeepOutcome, CoreQueryError> {
         let inner = self
             .inner
             .as_ref()

@@ -174,7 +174,7 @@ impl<F: FactSource> ConsumeServicePort for Bound<'_, OnFile, F> {
             words: file.named_words,
         };
         let replies = F::Named::from((self.1, &mut [&mut tag_fill][..])).named(named_req);
-        assert_eq!(replies, vec![Ok(FileRows::Complete)], "named fills");
+        assert_eq!(replies.0, vec![Ok(FileRows::Complete)], "named fills");
         release_filled(&mut store, tag_fill);
     }
 }
@@ -369,7 +369,7 @@ fn multi_language_linking_and_shared_skips() {
         (&FIXTURE_SKIP, vec![&alpha], "fixture skip"),
         (&SECOND_SKIP, vec![&beta], "second skip"),
     ] {
-        let got = skipped.get(dir).map(Vec::as_slice);
+        let got = skipped.0.get(dir).map(Vec::as_slice);
         assert_eq!(got, Some(expected.as_slice()), "{label}");
     }
 

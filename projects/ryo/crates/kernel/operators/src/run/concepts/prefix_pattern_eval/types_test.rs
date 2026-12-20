@@ -17,10 +17,10 @@ fn pattern_updates_reach_the_file_without_retiring_other_worklists() {
     loan.states[0].status = MatcherEvalStatus::HitsOwn;
     loan.hit_positions.push(7_u32.into());
     loan.pattern_active.clear();
-    loan.desc_stack.push(2_u32.into());
+    loan.desc_stack.0.push(2_u32.into());
     assert_eq!(file.states[0].status, MatcherEvalStatus::HitsOwn);
     assert_eq!(file.hit_positions, [7_u32.into()]);
     assert_eq!(file.pattern_active, []);
     assert_eq!(file.union_active, [PrefixMatcherId(1)]);
-    assert_eq!(file.desc_stack, [2_u32.into()]);
+    assert_eq!(file.desc_stack.0, [2_u32.into()]);
 }

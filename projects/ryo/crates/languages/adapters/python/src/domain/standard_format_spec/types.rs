@@ -1,8 +1,9 @@
 //! A standard mini-language observation; custom `__format__` may interpret the same text differently.
+use crate::domain::format_syntax::types::FormatCharacter;
 use crate::domain::model::types::TextBuffer;
 use crate::domain::model_names::types::FixedWords;
 use crate::domain::node::types::SyntaxFile;
-use crate::domain::spec_facts::types::OwnedField;
+use crate::domain::spec_facts::types::OwnedFields;
 use crate::domain::standard_library::types::TargetVersion;
 use std::fmt::{Display, Formatter, Result as FmtResult};
 use unicode_properties::{GeneralCategory, UnicodeGeneralCategory as _};
@@ -113,7 +114,7 @@ pub(crate) struct FStringInput<'b, 'f> {
     /// Version of the format grammar.
     pub(crate) target: StandardFormatTarget,
     /// Interpolation order scratch space.
-    pub(crate) owned: &'b mut Vec<OwnedField>,
+    pub(crate) owned: &'b mut OwnedFields,
     /// Per-file cache for fixed labels.
     pub(crate) memo: &'b mut FixedWords,
     /// Joined literal scratch space.
@@ -130,4 +131,31 @@ pub(super) struct StandardFormatSpecInputs<G, F, Voc, Lit> {
     pub(super) literals: Lit,
     /// Selected facts.
     pub(super) facts: F,
+}
+
+/// Optional conversion character specified on a replacement field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ConversionChoice {
+    /// Explicit conversion character (`!r`, `!s`, `!a`).
+    Explicit(FormatCharacter),
+    /// No explicit conversion character.
+    Default,
+}
+
+impl From<Option<FormatCharacter>> for ConversionChoice {
+    fn from(value: Option<FormatCharacter>) -> Self {
+        match value {
+            Some(character) => Self::Explicit(character),
+            None => Self::Default,
+        }
+    }
+}
+
+impl From<ConversionChoice> for Option<FormatCharacter> {
+    fn from(value: ConversionChoice) -> Self {
+        match value {
+            ConversionChoice::Explicit(character) => Some(character),
+            ConversionChoice::Default => None,
+        }
+    }
 }

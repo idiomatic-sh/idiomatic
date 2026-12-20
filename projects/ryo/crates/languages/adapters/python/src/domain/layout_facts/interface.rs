@@ -1,9 +1,8 @@
 //! The `layout_facts` concept's interface.
 
-use super::types::{FileLines, LinePlace, LinkIndex};
-use crate::domain::layout_facts::types::IndentationRegion;
+use super::types::{FileLines, IndentationRegions, LinePlace, LinkIndex};
 use crate::domain::node::types::SyntaxFile;
-use crate::domain::token_links::types::{Opener, Pairing, TokenAt, TokenLink};
+use crate::domain::token_links::types::{OpenerStack, Pairing, TokenAt, TokenLink};
 use ryo_language::Count;
 use ryo_language::Instruments;
 use ryo_language::Offset;
@@ -28,7 +27,7 @@ pub(crate) trait LayoutFactsServicePort {
 
     /// Writes into `index` what each token of the file is linked to, in one pass over its tokens: the links are the ones
     /// `token_links` hands, kept by token.
-    fn link_index(&self, file: &SyntaxFile<'_>, stack: &mut Vec<Opener>, index: &mut LinkIndex);
+    fn link_index(&self, file: &SyntaxFile<'_>, stack: &mut OpenerStack, index: &mut LinkIndex);
 
     /// Returns the links whose source is the token `id`, in the order `token_links` hands them: the bracket around it, the
     /// token after it, and its closing bracket when it opens one. Three reads of the index.
@@ -59,8 +58,8 @@ pub(crate) trait LayoutFactsServicePort {
     fn indent_regions(
         &self,
         file: &SyntaxFile<'_>,
-        regions: &mut Vec<IndentationRegion>,
-        open: &mut Vec<IndentationRegion>,
+        regions: &mut IndentationRegions,
+        open: &mut IndentationRegions,
     ) -> SyntaxCompleteness;
 }
 
@@ -69,5 +68,5 @@ pub(crate) trait LayoutScanServicePort {
     /// Emits every link between the tokens of the file, in the order of the file: a token's next token, an opening bracket's
     /// matching closer, and the innermost open bracket around a token. Says whether the pairing held to the end: a token the lexer
     /// could not read or a bracket that closes nothing loses it from there on, and a bracket left open loses it at the end.
-    fn token_links(&mut self, file: &SyntaxFile<'_>, stack: &mut Vec<Opener>) -> Pairing;
+    fn token_links(&mut self, file: &SyntaxFile<'_>, stack: &mut OpenerStack) -> Pairing;
 }

@@ -2,6 +2,7 @@
 //! declaration.
 use super::adapter::ManifestReadingNpmAdapter;
 use crate::domain::catalogs::interface::CatalogEntriesServicePort;
+use crate::domain::catalogs::types::OverriddenPackage;
 use crate::domain::packages::interface::ManifestPathsServicePort;
 use crate::domain::packages::types::{
     Binding, Declared, Directory, ManifestKind, ManifestPath, PackageName, RepositoryPath, Spec,
@@ -138,7 +139,7 @@ impl<I, P: ManifestPathsServicePort, C: CatalogEntriesServicePort, R: Requiremen
             .chain(resolutions)
             .chain(pnpm.into_iter().flat_map(|settings| settings.overrides));
         for (key, spec) in written {
-            if let Some(name) = self.catalogs.overridden(Binding(&key.0)) {
+            if let OverriddenPackage::Named(name) = self.catalogs.overridden(Binding(&key.0)) {
                 let _: &mut Version = found.entry(name).or_insert(Version(spec.0.into()));
             }
         }

@@ -1,6 +1,7 @@
 //! Pooled `TableFill` and `Rows` test doubles owned by integration tests.
 
 use super::observe::QuietKit;
+use ryo_language::CellColumn;
 use ryo_language::CellWord;
 use ryo_language::CellsServicePort;
 use ryo_language::Demand;
@@ -44,11 +45,12 @@ impl ColumnSink {
 }
 
 impl TableFill for ColumnSink {
-    fn take(&mut self) -> Vec<CellWord> {
-        self.pool.pop().unwrap_or_default()
+    fn take(&mut self) -> CellColumn {
+        CellColumn(self.pool.pop().unwrap_or_default())
     }
 
-    fn column(&mut self, cells: Vec<CellWord>) {
+    fn column(&mut self, cells: CellColumn) {
+        let cells = cells.0;
         self.column_calls += 1;
         self.columns.push(cells);
     }

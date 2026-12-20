@@ -5,7 +5,7 @@ use super::types::{Note, NoteName, NotePath};
 use crate::domain::module_tree::constants::{CRATE, SELF, SUPER};
 use crate::domain::module_tree::types::{
     Body, Cleanliness, EnclosingBlock, Exposure, ModDeclaration, ModuleFacts, ModuleSegment,
-    ModuleSpelling, TestGate, WrittenPathRef,
+    ModuleSegmentSet, ModuleSpelling, TestGate, WrittenPathRef,
 };
 use crate::domain::paths::types::Section;
 use crate::domain::rust_targets::types::WrittenPath;
@@ -176,7 +176,7 @@ impl<I: Instruments> FactNotesServicePort for FactNotesService<I> {
         note_of(facts)
     }
 
-    fn facts_of(&self, note: &Note<'_>, names: &BTreeSet<ModuleSegment>) -> ModuleFacts {
+    fn facts_of(&self, note: &Note<'_>, names: &ModuleSegmentSet) -> ModuleFacts {
         let mark = self.instruments.enter(PointName::from(concat!(
             module_path!(),
             stringify!(::),

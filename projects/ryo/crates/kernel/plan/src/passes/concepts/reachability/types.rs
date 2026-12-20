@@ -80,3 +80,8 @@ pub struct ProbePatch {
     /// Source ordinal to probe.
     pub probed: SourceOrdinal,
 }
+
+/// Eligible probe patches collected before mutating `Steps`.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ProbePatches(pub Vec<ProbePatch>);

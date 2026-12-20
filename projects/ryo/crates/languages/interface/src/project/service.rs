@@ -26,7 +26,7 @@ impl<I: Instruments, P, W> ProjectService<I, P, W> {
     }
 }
 
-impl<I: Instruments, P, W> ProjectServicePort<I> for ProjectService<I, P, W> {
+impl<I: Instruments, P, W> ProjectServicePort<I, P, W> for ProjectService<I, P, W> {
     type Project = P;
     type Worker = W;
     fn into_worker(self) -> WorkerSelection<I, W> {

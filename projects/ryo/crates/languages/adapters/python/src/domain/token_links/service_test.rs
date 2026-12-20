@@ -1,7 +1,7 @@
 //! The `token_links` service's cases: the name each kind of link is stated by.
 use super::interface::TokenLinksServicePort;
 use super::interface::TokenScanServicePort as _;
-use super::types::{LinkKind, Opener, Pairing, TokenAt, TokenLink};
+use super::types::{LinkKind, Opener, OpenerStack, Pairing, TokenAt, TokenLink};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::tokens::types::Token;
@@ -79,10 +79,10 @@ where
         },
     ];
     // Admission must discard an opener left by a previous file.
-    let mut stack = vec![Opener {
+    let mut stack = OpenerStack(vec![Opener {
         token: Token::Lsqb,
         at: Position::from(1),
-    }];
+    }]);
     let mut links = Vec::new();
     assert_eq!(
         S::Scan::from((service, &mut |link| links.push(link))).scan(tokens.into_iter(), &mut stack),
@@ -120,7 +120,7 @@ where
         Pairing::Lost
     );
     assert_eq!(links, Vec::<TokenLink>::new());
-    assert_eq!(stack, Vec::<Opener>::new());
+    assert_eq!(stack, OpenerStack::default());
 
     // A different destination sees only its own stream, even with reused stack storage.
     let after = Position::from(6);
@@ -157,5 +157,5 @@ where
         }]
     );
     assert_eq!(links, Vec::<TokenLink>::new());
-    assert_eq!(stack, Vec::<Opener>::new());
+    assert_eq!(stack, OpenerStack::default());
 }

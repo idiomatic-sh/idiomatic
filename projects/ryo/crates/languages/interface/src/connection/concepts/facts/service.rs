@@ -3,6 +3,7 @@ use super::interface::{
     CatalogFillServicePort, FactsServicePort, FileFactsServicePort, NamedFillServicePort,
     WorkerFactsServicePort,
 };
+use super::types::NamedFillOutcomes;
 use crate::author::concepts::token_words::types::TokenWordSpelling;
 use crate::author::types::{ByteSlice, Bytes};
 use crate::connection::concepts::fill_dispatch::interface::FillDispatchServicePort as FillDispatch;
@@ -22,7 +23,7 @@ use crate::connection::concepts::points::types::{LanguageCount, LanguageOutcome,
 use crate::connection::constants::UNRENDERED_LANGUAGE_REASON;
 use crate::connection::errors::WalkError;
 use crate::connection::types::{
-    FactAnswer, FileCompleteness, FileRows, Fill, FillCompleteness, FillExtent, NamedRequest,
+    FactAnswer, FileCompleteness, Fill, FillCompleteness, FillExtent, NamedRequest,
 };
 use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
@@ -323,7 +324,7 @@ impl<W: Fillers<Instruments = I>, E: FillerWriterServicePort, I: Instruments, T:
 impl<W: Fillers<Instruments = I>, E: FillerWriterServicePort, I: Instruments, T: TableFill>
     NamedFillServicePort for NamedBatchWriter<'_, '_, FileFactsReader<'_, '_, W, E, I>, T>
 {
-    fn named(self, request: NamedRequest<'_, '_>) -> Vec<Result<FileRows, WalkError>> {
+    fn named(self, request: NamedRequest<'_, '_>) -> NamedFillOutcomes {
         let point = PointName::from(LanguagePoint::Named);
         let start = self.facts.instruments.enter(point);
         let expected = request.relations.len();
@@ -349,7 +350,7 @@ impl<W: Fillers<Instruments = I>, E: FillerWriterServicePort, I: Instruments, T:
                 value: CountAmount::from(count),
             }],
         );
-        replies
+        NamedFillOutcomes(replies)
     }
 }
 /// Checks the worker vocabulary before linking the walk and project engines.

@@ -1,6 +1,8 @@
 //! Call arguments shared by the reader, parser and operator builder.
+use ryo_operators::compare::types::LiteralText;
 use ryo_operators::compare::types::PlanConstant;
 use ryo_operators::steps::types::StepNumber;
+use ryo_table::table::types::ColumnName;
 
 /// Owned call argument name stored in a lowered argument bag.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -54,3 +56,18 @@ pub struct GivenArgs<'a> {
     /// Relation input steps in written order.
     pub written_inputs: Vec<StepNumber>,
 }
+
+/// Ordered list of literal text arguments.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LiteralTexts(pub Vec<LiteralText>);
+
+/// Ordered list of column names.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ColumnNames(pub Vec<ColumnName>);
+
+/// Ordered lowered call arguments submitted to an operator builder.
+#[repr(transparent)]
+#[derive(Debug, Default)]
+pub struct LoweredArgs(pub Vec<LoweredArg>);

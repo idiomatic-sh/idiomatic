@@ -1,6 +1,6 @@
 //! `CheckServicePort` the linked program against its original request.
 use super::errors::ValidationError;
-use crate::check::types::PlanParameter;
+use super::types::PlanParameters;
 use crate::check::types::QueryRequest;
 use crate::program::types::WrittenProgram;
 /// Validate all steps, outputs and parameter declarations before planning.
@@ -13,5 +13,5 @@ pub trait ValidationServicePort: Send + Sync {
         &self,
         program: &WrittenProgram,
         request: &QueryRequest,
-    ) -> Result<Vec<PlanParameter>, ValidationError>;
+    ) -> Result<PlanParameters, ValidationError>;
 }

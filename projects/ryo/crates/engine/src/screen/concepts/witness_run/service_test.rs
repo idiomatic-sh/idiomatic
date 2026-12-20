@@ -344,7 +344,7 @@ fn fixture_screens() -> Screens {
     state.needs.push(ScreenNeed::Some(kind_dom));
     let exact_root = RootIndex(state.roots.len());
     state.roots.push(kind_need);
-    state.exact.push(RootCertificate {
+    state.exact.0.push(RootCertificate {
         root: exact_root,
         nodes: kind_dom,
         guard: NEED_EMPTY,

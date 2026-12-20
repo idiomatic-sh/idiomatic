@@ -13,6 +13,7 @@ use ryo_replay::{
 };
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::intern::types::TextIds;
 use ryo_symbols::lookup::interface::LookupServicePort as _;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextId, TextLookup};
 use std::hint;
@@ -167,7 +168,7 @@ pub(crate) fn intern_all(bench: Bencher<'_, '_>, count: u32) {
         .with_inputs(|| {
             (
                 symbols.layer(&FrozenDictionary::default()),
-                Vec::with_capacity(words.len()),
+                TextIds::from(Vec::with_capacity(words.len())),
             )
         })
         .bench_local_refs(|(dict, ids)| {

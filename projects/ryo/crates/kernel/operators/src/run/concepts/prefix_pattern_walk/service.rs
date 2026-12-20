@@ -3,6 +3,7 @@ use super::interface::PrefixPatternWalkServicePort;
 use super::types::{AxisState, AxisTarget, PatternEvalCtx, ProbeOutcome, WalkOutcome};
 use crate::compare::types::LiteralWord;
 use crate::operands::types::ExistsMark;
+use crate::prefix::types::PositionStack;
 use crate::prefix::types::{MatcherFileState, PrefixEpoch, PrefixKindDispatch, SpanEpochs};
 use crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS;
 use crate::prepare::concepts::prefix::types::FieldConstraint;
@@ -325,7 +326,7 @@ impl<I: Instruments, M: PrefixMatchServicePort> PrefixPatternWalkServicePort
         frame: &PatternEvalCtx<'_>,
         check: &ExistentialCheck,
         host_pos: Position,
-        desc_stack: &mut Vec<Position>,
+        desc_stack: &mut PositionStack,
     ) -> EvalOutcome {
         let witness = match self.check(frame, &check.host_cond, host_pos) {
             EvalOutcome::Fallback => ProbeOutcome::Fallback,
@@ -348,7 +349,7 @@ impl<I: Instruments, M: PrefixMatchServicePort> PrefixPatternWalkServicePort
         direction: AxisPatternDir,
         domain: &'a NodeCheck,
         exists: ExistsMark,
-        desc_stack: &'a mut Vec<Position>,
+        desc_stack: &'a mut PositionStack,
     ) -> impl Iterator<Item = ControlFlow<WalkOutcome, Position>> + 'a {
         let target = AxisTarget {
             direction,
@@ -381,8 +382,8 @@ impl<I: Instruments, M: PrefixMatchServicePort> PrefixPatternWalkServicePort
                 children,
                 pending: None,
                 done: Presence::Absent,
-                base: desc_stack.len().into(),
-                stack: desc_stack,
+                base: desc_stack.0.len().into(),
+                stack: &mut desc_stack.0,
                 open_children: Self::children,
             },
         })
@@ -473,7 +474,7 @@ impl<I: Instruments, M: PrefixMatchServicePort> PrefixPatternWalkService<WalkPol
         frame: &PatternEvalCtx<'_>,
         steps: &[ProbeStep],
         cur: Position,
-        desc_stack: &mut Vec<Position>,
+        desc_stack: &mut PositionStack,
     ) -> ProbeOutcome {
         let Some((first, rest)) = steps.split_first() else {
             return ProbeOutcome::Found;
@@ -576,7 +577,7 @@ impl<I: Instruments, M: PrefixMatchServicePort> PrefixPatternWalkService<WalkPol
         step: &ProbeStep,
         rest: &[ProbeStep],
         cur: Position,
-        desc_stack: &mut Vec<Position>,
+        desc_stack: &mut PositionStack,
     ) -> ProbeOutcome {
         let ProbeStep::ToSibling {
             self_field,

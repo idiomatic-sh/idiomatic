@@ -3,8 +3,9 @@ use super::interface::ModelDeclarationsServicePort;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::model_lexical::interface::ModelLexicalServicePort as _;
-use crate::domain::model_lexical::types::{NodeClass, ScopeRedirect};
+use crate::domain::model_lexical::types::{NodeClass, RedirectTarget, ScopeRedirect};
 use crate::domain::model_names::interface::FindNameServicePort as _;
+use crate::domain::model_names::types::FoundName;
 
 use crate::domain::model_view::types::ModelPart;
 use crate::fixtures::contract::QuietKit;
@@ -75,12 +76,12 @@ fn subject((source, name): Input) -> Value {
                 .rposition(|class| *class == NodeClass::FunctionDef);
             let code =
                 crate::fixtures::contracts::spelling().find(&model.names, NameText::from(name));
-            if let (Some(function), Some(code)) = (function, code) {
-                answer = lookups.declarations.redirect_of(
+            if let (Some(function), FoundName::Code(code)) = (function, code) {
+                answer = Option::from(lookups.declarations.redirect_of(
                     &model.lexical,
                     Position::from(u32::try_from(function).unwrap_or(u32::MAX)),
                     code,
-                );
+                ));
             }
         },
     );
@@ -145,7 +146,7 @@ fn bound_in((source, name): Input) -> Where {
                 .rposition(|class| *class == NodeClass::FunctionDef);
             let code =
                 crate::fixtures::contracts::spelling().find(&model.names, NameText::from(name));
-            if let (Some(function), Some(code)) = (function, code) {
+            if let (Some(function), FoundName::Code(code)) = (function, code) {
                 let scope = lookups.declarations.redirected(
                     &model.lexical,
                     Position::from(u32::try_from(function).unwrap_or(u32::MAX)),
@@ -195,7 +196,7 @@ fn check(service: &impl ModelDeclarationsServicePort) {
     assert_eq!(service.function_around(&model.lexical, function), module);
     assert_eq!(
         service.redirect_of(&model.lexical, function, name),
-        Some(ScopeRedirect::Global)
+        RedirectTarget::Redirected(ScopeRedirect::Global)
     );
     assert_eq!(service.redirected(&model.lexical, function, name), module);
     assert_eq!(

@@ -4,6 +4,7 @@ use crate::outbound::scheduler::errors::SchedulerError;
 use crate::outbound::scheduler::interface::{
     OwnerRunServicePort, SchedulerOutboundPort, SpreadRunServicePort, WorkersRunServicePort,
 };
+use crate::outbound::scheduler::types::ScheduledJobs;
 use crate::outbound::scheduler::types::{
     JobCount, JobNumber, SchedulerCount, SchedulerOutcome, SchedulerPoint, Spread,
 };
@@ -66,7 +67,7 @@ where
     T: Send,
     F: Fn(JobNumber, J) -> T + Sync,
 {
-    fn spread(mut self, jobs: Vec<J>) -> Result<Spread<T>, SchedulerError> {
+    fn spread(mut self, jobs: ScheduledJobs<J>) -> Result<Spread<T>, SchedulerError> {
         let job_count = JobCount::from(u32::try_from(jobs.len()).unwrap_or(u32::MAX));
         let counts = [
             MeasurementCount {

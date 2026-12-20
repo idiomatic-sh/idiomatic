@@ -126,12 +126,24 @@ fn check(service: &impl GoNamesServicePort) {
         ryo_provider_fixtures::terms(QuietKit).unknown_symbol(UnknownReason::from(35))
     );
     assert_eq!(service.named(&words, NameText::from("fmt")), path);
-    assert_eq!(service.name_of(&tree, &words, x), Some(argument));
+    assert_eq!(
+        service.name_of(&tree, &words, x),
+        super::types::ResolvedSymbol::Present(argument)
+    );
     assert_eq!(service.blankness(&tree, x), Blankness::Named);
     assert_eq!(service.dottedness(&tree, selector), Dottedness::Dotted);
-    assert_eq!(service.dotted(&tree, &words, selector), Some(callee));
-    assert_eq!(service.base_of(&tree, &words, selector), Some(callee));
-    assert_eq!(service.embedded_name(&tree, &words, x), Some(argument));
+    assert_eq!(
+        service.dotted(&tree, &words, selector),
+        super::types::ResolvedSymbol::Present(callee)
+    );
+    assert_eq!(
+        service.base_of(&tree, &words, selector),
+        super::types::ResolvedSymbol::Present(callee)
+    );
+    assert_eq!(
+        service.embedded_name(&tree, &words, x),
+        super::types::ResolvedSymbol::Present(argument)
+    );
     assert_eq!(service.import_binding(&tree, &words, import), alias);
     assert_eq!(
         service

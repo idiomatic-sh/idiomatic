@@ -155,3 +155,110 @@ pub(crate) struct FrameCursor<'s, F, I: Instruments> {
     /// Current deferred phase, if any.
     pub(crate) phase: Option<BindingPhaseKind>,
 }
+
+/// Parent frame passed when opening a new evaluation frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ParentFrame {
+    /// Opened as a child of an existing frame.
+    Within(FrameCode),
+    /// Opened as a root frame without a parent.
+    Root,
+}
+
+impl From<Option<FrameCode>> for ParentFrame {
+    fn from(value: Option<FrameCode>) -> Self {
+        match value {
+            Some(frame) => Self::Within(frame),
+            None => Self::Root,
+        }
+    }
+}
+
+impl From<ParentFrame> for Option<FrameCode> {
+    fn from(value: ParentFrame) -> Self {
+        match value {
+            ParentFrame::Within(frame) => Some(frame),
+            ParentFrame::Root => None,
+        }
+    }
+}
+
+/// Outcome of advancing a frame schedule traversal by one step.
+pub(crate) enum FrameStep {
+    /// Produced the next frame action or completion marker.
+    Action(FrameAction),
+    /// Schedule traversal could not proceed due to missing frame state.
+    Halted,
+}
+
+impl From<Option<FrameAction>> for FrameStep {
+    fn from(value: Option<FrameAction>) -> Self {
+        match value {
+            Some(action) => Self::Action(action),
+            None => Self::Halted,
+        }
+    }
+}
+
+impl From<FrameStep> for Option<FrameAction> {
+    fn from(value: FrameStep) -> Self {
+        match value {
+            FrameStep::Action(action) => Some(action),
+            FrameStep::Halted => None,
+        }
+    }
+}
+
+/// Outcome of looking up a namespace key across active frames.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FrameLookup {
+    /// A reaching binding slot was found.
+    Found(Reaching),
+    /// No frame holds a slot for the key.
+    Unbound,
+}
+
+impl From<Option<Reaching>> for FrameLookup {
+    fn from(value: Option<Reaching>) -> Self {
+        match value {
+            Some(reaching) => Self::Found(reaching),
+            None => Self::Unbound,
+        }
+    }
+}
+
+impl From<FrameLookup> for Option<Reaching> {
+    fn from(value: FrameLookup) -> Self {
+        match value {
+            FrameLookup::Found(reaching) => Some(reaching),
+            FrameLookup::Unbound => None,
+        }
+    }
+}
+
+/// Outcome of locating the frame where a wildcard import wrote a scope's namespace.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WildcardFrame {
+    /// A wildcard import wrote the scope's namespace in this frame.
+    Recorded(FrameCode),
+    /// No frame recorded a wildcard import for the scope.
+    Absent,
+}
+
+impl From<Option<FrameCode>> for WildcardFrame {
+    fn from(value: Option<FrameCode>) -> Self {
+        match value {
+            Some(frame) => Self::Recorded(frame),
+            None => Self::Absent,
+        }
+    }
+}
+
+impl From<WildcardFrame> for Option<FrameCode> {
+    fn from(value: WildcardFrame) -> Self {
+        match value {
+            WildcardFrame::Recorded(frame) => Some(frame),
+            WildcardFrame::Absent => None,
+        }
+    }
+}

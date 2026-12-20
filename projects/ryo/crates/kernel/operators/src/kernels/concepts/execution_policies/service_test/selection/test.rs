@@ -4,6 +4,7 @@ use crate::compare::concepts::evaluation_binding::interface::{
 };
 use crate::compare::concepts::scalar_words::interface::ScalarWordsServicePort;
 use crate::compare::schema::ScalarCell;
+use crate::compare::types::SourceColumns;
 use crate::compare::types::{Scalar, SourceAlias};
 use crate::kernels::concepts::band::interface::BandServicePort;
 use crate::kernels::concepts::band::schema::{BandHandled, BandRequest, PairPhase};
@@ -40,6 +41,8 @@ use crate::test_tables::{TestTable, TestWriter};
 use crate::{run_factory, test_dispatch, test_operations};
 use candidate_cursor::{interface::CandidateRowsServicePort, schema::CandidateStep};
 use flat_eval::interface::{FlatCompilerServicePort, FlatRowsConstructorServicePort};
+use flat_eval::schema::CompiledChecks;
+use flat_eval::schema::CompiledProjections;
 use flat_eval::schema::{FlatCheck, FlatProj, FlatVerdict, ScanFilter, SelectScanPlan};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
@@ -398,21 +401,21 @@ impl<W: FlatEvalServicePort> FlatEvalServicePort for Reversed<W> {
 }
 
 impl<'a, W: FlatEvalServicePort, C: ColumnReadServicePort + 'a>
-    From<(&'a Reversed<W>, &'a [Vec<C>])> for Reversed<W::Compiler<'a, C>>
+    From<(&'a Reversed<W>, &'a [SourceColumns<C>])> for Reversed<W::Compiler<'a, C>>
 {
-    fn from((worker, columns): (&'a Reversed<W>, &'a [Vec<C>])) -> Self {
+    fn from((worker, columns): (&'a Reversed<W>, &'a [SourceColumns<C>])) -> Self {
         Self(W::Compiler::from((&worker.0, columns)))
     }
 }
 
 impl<'a, C, T: FlatCompilerServicePort<'a, C>> FlatCompilerServicePort<'a, C> for Reversed<T> {
-    fn compile_checks<'expr>(&self, preds: &[&'expr Scalar]) -> Vec<FlatCheck<'expr, C>>
+    fn compile_checks<'expr>(&self, preds: &[&'expr Scalar]) -> CompiledChecks<'expr, C>
     where
         'a: 'expr,
     {
         self.0.compile_checks(preds)
     }
-    fn compile_projections<'expr>(&self, values: &'expr [Scalar]) -> Vec<FlatProj<'expr, C>>
+    fn compile_projections<'expr>(&self, values: &'expr [Scalar]) -> CompiledProjections<'expr, C>
     where
         'a: 'expr,
     {

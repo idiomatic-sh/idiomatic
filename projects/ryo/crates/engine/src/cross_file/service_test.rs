@@ -11,7 +11,6 @@ use super::concepts::last_reader::types::{
 use super::concepts::population::interface::PopulationLayoutServicePort;
 use super::concepts::population::types::{
     PopulationBuild, PopulationCatalog, PopulationParts, PopulationStaging, ProjectSourceParts,
-    RuleProjectRelations,
 };
 use super::concepts::{
     carry, evaluate, framing, joined, last_reader, packing, population, project_collect,
@@ -70,6 +69,8 @@ use crate::scan::types::{
 };
 use instrumentation::Instruments;
 use instrumentation::Off;
+use population::types::RuleReachMap;
+use population::types::SelectedProjectRelations;
 use ryo_language::author::concepts::symbol_table::types::Symbols;
 use ryo_language::connection::concepts::file_project::interface::FileProjectServicePort as FileProject;
 use ryo_language::connection::concepts::language_port::errors::LanguageError;
@@ -341,14 +342,14 @@ impl<T: PopulationServicePort> PopulationServicePort for RecordingBuilder<T> {
         &self,
         programs: &Programs,
         selected: &[RuleOrdinal],
-    ) -> Vec<RuleProjectRelations> {
+    ) -> SelectedProjectRelations {
         self.inner.selected_project_relations(programs, selected)
     }
 
     fn finish_population(
         &self,
         inputs: &ProjectInputs<'_>,
-        reach: FxHashMap<RuleOrdinal, ProjectReach>,
+        reach: RuleReachMap,
         build: PopulationStaging<Self::Packed>,
         catalog: PopulationCatalog,
     ) -> Self::Population {

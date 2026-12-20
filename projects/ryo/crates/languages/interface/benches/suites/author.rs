@@ -58,6 +58,7 @@ use ryo_table::table::types::{CellWord, NameText, Offset, Position};
 use ryo_tree::tree_read::types::DiagnosticRows as FileDiagnostics;
 use ryo_tree::tree_read::types::{ExpansionId, FieldCode, KindBits, PropertyId};
 use ryo_tree::trees::interface::TreesServicePort as FileTrees;
+use token_words::types::TokenWordBuffer;
 
 /// Exercises `ShapesService` and `KeysService` over the built `elements` of one file.
 pub(crate) fn index_shapes_and_keys(
@@ -658,7 +659,7 @@ impl<const CLEAR: bool> KeyReplay<CLEAR> {
             language_capture::describe_key(&keys, elements, at, index, assigned)
         })
         .classify(*count);
-        (state, classes)
+        (state, &classes.0)
     }
 }
 
@@ -782,7 +783,7 @@ fn verify_vocabulary() -> Result<(), ReplayError> {
             "first spelling was not assigned the first symbol",
         ));
     }
-    let mut buffer = Vec::new();
+    let mut buffer = TokenWordBuffer::default();
     let batch = token_words::factory::new(author_fixture::table(), Off).collect_words(
         &mut vocabulary,
         source,

@@ -1,7 +1,8 @@
 //! The `model_names` concept's interface.
 
-use super::types::{FactWords, FixedWords, NameCode, NameTable, NameWords};
-use crate::domain::qualification::types::Version;
+use super::types::{
+    BuiltinVersion, FactWords, FixedWords, FoundName, NameCode, NameSpelling, NameTable, NameWords,
+};
 
 use crate::domain::unresolved_names::types::Unresolved;
 use ryo_language::Dictionary;
@@ -12,13 +13,13 @@ use ryo_language::Symbol;
 pub(crate) trait ModelNamesServicePort:
     InternNamesServicePort + FindNameServicePort + NameBatchServicePort
 {
-    /// The text of the name `code`; none for the code of no name and for the unknown names of a wildcard import.
+    /// The text of the name `code`; unnamed for the code of no name and for the unknown names of a wildcard import.
     #[must_use = "returns a value that should be used by the caller"]
-    fn text_of<'a>(&self, table: &'a NameTable, code: NameCode) -> Option<NameText<'a>>;
+    fn text_of<'a>(&self, table: &'a NameTable, code: NameCode) -> NameSpelling<'a>;
 
     /// The language version whose builtins first have the name `code`, when they have it.
     #[must_use = "returns a value that should be used by the caller"]
-    fn builtin_of(&self, table: &NameTable, code: NameCode) -> Option<Version>;
+    fn builtin_of(&self, table: &NameTable, code: NameCode) -> BuiltinVersion;
 
     /// Forgets the words of the last file's names, keeping the buffers. The handles of the fixed texts hold for the run.
     fn clear_words(&self, known: &mut FactWords);
@@ -73,5 +74,5 @@ pub(crate) trait InternNamesServicePort {
 pub(crate) trait FindNameServicePort {
     /// The code `text` has in the table, when it is a name of the file.
     #[must_use = "returns a value that should be used by the caller"]
-    fn find(&self, table: &NameTable, text: NameText<'_>) -> Option<NameCode>;
+    fn find(&self, table: &NameTable, text: NameText<'_>) -> FoundName;
 }

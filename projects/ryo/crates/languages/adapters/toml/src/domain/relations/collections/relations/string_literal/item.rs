@@ -4,6 +4,7 @@
 use crate::domain::file_view::types::TomlFile;
 use crate::domain::walked_values::constants::UNDECODED;
 use crate::domain::walked_values::interface::WalkedValuesServicePort;
+use crate::domain::walked_values::types::StringLiteralCandidate;
 use ryo_language::Missing;
 use ryo_language::ReportText;
 use ryo_language::StringLiteral;
@@ -31,8 +32,10 @@ ryo_language::fills! {
     file<'f>(TomlFile<'f>) |file, words, rows, _kit, owner| {
         for entry in owner.values.string_literal_rows(file.syntax, words) {
             match entry {
-                Some(row) => rows.write(row),
-                None => rows.partial(ReportText::from(UNDECODED), Missing::Any),
+                StringLiteralCandidate::Row(row) => rows.write(row),
+                StringLiteralCandidate::Undecoded => {
+                    rows.partial(ReportText::from(UNDECODED), Missing::Any);
+                }
             }
         }
     }

@@ -68,7 +68,7 @@ pub(crate) fn fill(
     let mut writer = store.write_filled(schema);
     for col in cols {
         let mut data = TableFillServicePort::take(&mut writer);
-        data.extend_from_slice(col);
+        data.0.extend_from_slice(col);
         TableFillServicePort::column(&mut writer, data);
     }
     writer.filled()

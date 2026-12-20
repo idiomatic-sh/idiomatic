@@ -1,5 +1,8 @@
 //! Evaluate scalar cells against the selected worker's actual symbols and paths.
-use crate::compare::schema::{DynamicPatternScope, DynamicPatternSlot, ScalarCell, WordSpelling};
+use crate::compare::schema::{
+    AnswerCache, CachedPatternEvaluation, CellOrder, DynamicPatternScope, PatternSlotLookup,
+    ScalarCell, WordSpelling,
+};
 use crate::compare::types::{
     AnswerBank, AnswerScope, BoundComparison, Comparator, DynamicPatternKey, Function, Membership,
     Scalar, SymbolSet,
@@ -8,7 +11,6 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::scalar_match::interface::ScalarMatchServicePort;
 use ryo_symbols::lookup::types::{TextBytes, TextId};
 use ryo_table::table::types::CellKind;
-use std::cmp::Ordering;
 
 /// Native single-cell operations used by the row and file evaluator.
 pub(crate) trait ScalarValuesServicePort: ScalarMatchServicePort {
@@ -46,7 +48,7 @@ pub(crate) trait ScalarValuesServicePort: ScalarMatchServicePort {
         test: &BoundComparison,
         value: ScalarCell,
         scope: AnswerScope,
-        answers: Option<&mut AnswerBank>,
+        answers: AnswerCache<'_>,
     ) -> ScalarCell;
     /// Resolve the dynamic-pattern cache slot for `right` when it carries a `TextId`, syncing `answers`.
     fn lookup_dynamic_pattern_slot(
@@ -54,7 +56,7 @@ pub(crate) trait ScalarValuesServicePort: ScalarMatchServicePort {
         function: Function,
         right: ScalarCell,
         answers: &mut AnswerBank,
-    ) -> Option<DynamicPatternSlot>;
+    ) -> PatternSlotLookup;
     /// Evaluate `left` against a dynamic pattern already stored in `answers`, updating the last-file memo.
     fn eval_cached_dynamic_pattern(
         &mut self,
@@ -62,11 +64,11 @@ pub(crate) trait ScalarValuesServicePort: ScalarMatchServicePort {
         key: DynamicPatternKey,
         scope: DynamicPatternScope,
         left: ScalarCell,
-    ) -> Option<ScalarCell>;
+    ) -> CachedPatternEvaluation;
     /// Render the signed cell domain exactly as the native executor does.
     fn spelling(&self, value: ScalarCell) -> WordSpelling<'_>;
     /// Compare two present words using their signed, textual or positional domains.
-    fn order_cells(&mut self, left: ScalarCell, right: ScalarCell) -> Option<Ordering>;
+    fn order_cells(&mut self, left: ScalarCell, right: ScalarCell) -> CellOrder;
     /// Borrow a resolved symbol in this worker's dictionary.
     fn symbol(&self, id: TextId) -> TextBytes<'_>;
     /// Produce one spelling and retain it in the same worker's dictionary.

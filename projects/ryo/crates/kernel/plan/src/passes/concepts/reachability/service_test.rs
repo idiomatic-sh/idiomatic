@@ -55,7 +55,7 @@ fn check(owner: &impl ReachabilityServicePort, log: &TestEventLog) {
     let point = "ryo_plan::passes::concepts::reachability::service::find_probes";
     assert_eq!(count_enters(&log.events(), point), 0);
     assert_eq!(
-        owner.find_probes(&expanded.steps),
+        owner.find_probes(&expanded.steps).0,
         [ProbePatch {
             step: StepNumber::from(join_idx),
             probed: SourceOrdinal::from(1_usize)

@@ -12,7 +12,6 @@ use crate::prefix::types::{
 use crate::prepare::concepts::prefix::types::{
     MatcherPlan, PrefixCondition, PrefixMatcherId, SyntaxPrefixProgram,
 };
-use crate::run::concepts::prefix_epoch::interface::PrefixEpochServicePort as _;
 use crate::run::concepts::prefix_match::interface::PrefixMatchServicePort;
 use crate::run::concepts::prefix_match::types::ConditionOutcome;
 use crate::run::concepts::prefix_match::types::EvalOutcome;
@@ -271,11 +270,11 @@ impl<
     F: FnMut(RelationInput) -> NativeExtent,
 > ActivePassServicePort for ActivePassService<'_, I, PrefixEvalService<I, M, P, U>, F>
 {
-    fn run_active_pass(mut self, program: &SyntaxPrefixProgram, input: &PrefixPassInput<'_>) {
+    fn run_active_pass(self, program: &SyntaxPrefixProgram, input: &PrefixPassInput<'_>) {
         self.instruments.measure(
             concat!(module_path!(), stringify!(::run_active_pass)).into(),
             || {
-                let file_epoch = self.file.bump_file_epoch();
+                let file_epoch = bump_file_epoch(self.file);
                 self.file.evaluated_fingerprint = program.fingerprint;
                 self.file.hit_positions.clear();
                 self.file.multi_hits.clear();
@@ -767,4 +766,27 @@ impl<
             }
         }
     }
+}
+
+/// Advance the prefix file epoch, invalidating cached stamps on 32-bit wraparound.
+fn bump_file_epoch(scratch: &mut PrefixScratch) -> PrefixEpoch {
+    let next = scratch.file_epoch.0.wrapping_add(1);
+    if next == 0 {
+        for state in &mut scratch.states {
+            state.epoch = PrefixEpoch(0);
+        }
+        let spans = &mut scratch.span_epochs;
+        spans.spans_valid_own.fill(PrefixEpoch(0));
+        spans.spans_invalid_own.fill(PrefixEpoch(0));
+        spans.spans_valid_whole.fill(PrefixEpoch(0));
+        spans.spans_invalid_whole.fill(PrefixEpoch(0));
+        spans.all_spans_valid_own = PrefixEpoch(0);
+        spans.all_spans_invalid_own = PrefixEpoch(0);
+        spans.all_spans_valid_whole = PrefixEpoch(0);
+        spans.all_spans_invalid_whole = PrefixEpoch(0);
+        scratch.file_epoch = PrefixEpoch(1);
+    } else {
+        scratch.file_epoch = PrefixEpoch(next);
+    }
+    scratch.file_epoch
 }

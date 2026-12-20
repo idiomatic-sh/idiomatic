@@ -2,9 +2,8 @@
 use crate::kernels::types::BoundCondition;
 use crate::operands::types::ProbeMark;
 use crate::prepare::types::{BoundNode, PreparedProgram};
-use crate::steps::types::RelationInput;
+use crate::run::types::FilledRelations;
 use crate::steps::types::SourceOrdinal;
-use rustc_hash::FxHashSet;
 
 /// Choose evaluation order without changing which faults are observable.
 pub trait SelectOrderServicePort {
@@ -19,7 +18,7 @@ pub trait SelectOrderServicePort {
         &self,
         program: &PreparedProgram,
         node: &BoundNode,
-        fills: &FxHashSet<RelationInput>,
+        fills: &FilledRelations,
         condition: BoundCondition<'_>,
         probe: &ProbeMark,
     ) -> SourceOrdinal;
@@ -28,6 +27,6 @@ pub trait SelectOrderServicePort {
         &self,
         program: &PreparedProgram,
         node: &BoundNode,
-        fills: &FxHashSet<RelationInput>,
+        fills: &FilledRelations,
     ) -> SourceOrdinal;
 }

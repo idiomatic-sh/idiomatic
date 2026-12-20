@@ -3,7 +3,7 @@
 //! silently losing a row.
 use super::constants::LIST_SEPARATOR;
 use super::interface::RenderingServicePort;
-use super::types::{RenderRead, RenderRole, RenderedText};
+use super::types::{RenderMatch, RenderRead, RenderRole, RenderedText};
 use crate::domain::model_names::interface::NameBatchServicePort;
 use crate::domain::node::types::SyntaxFile;
 use ruff_python_ast::{ExprContext, ExprList, ExprRef, ExprTuple};
@@ -101,10 +101,12 @@ impl<Voc: NameBatchServicePort, I: Instruments> RenderingServicePort for Renderi
             return RenderOutcome::NotApplicable;
         }
         match self.render(expr, role, syntax.text) {
-            Some(text) => RenderOutcome::Rendered(TextId::from(u32::from(
+            RenderMatch::Rendered(text) => RenderOutcome::Rendered(TextId::from(u32::from(
                 self.spelling.word(words, NameText::from(text.0.as_str())),
             ))),
-            None => RenderOutcome::Unsupported(RenderReason::from(NoSyntaxRenderer)),
+            RenderMatch::Unproven => {
+                RenderOutcome::Unsupported(RenderReason::from(NoSyntaxRenderer))
+            }
         }
     }
 
@@ -147,19 +149,14 @@ impl<Voc: NameBatchServicePort, I: Instruments> RenderingServicePort for Renderi
         if stored { Flag::Raised } else { Flag::Lowered }
     }
 
-    fn render(
-        &self,
-        expr: ExprRef<'_>,
-        role: RenderRole,
-        source: NameText<'_>,
-    ) -> Option<RenderedText> {
+    fn render(&self, expr: ExprRef<'_>, role: RenderRole, source: NameText<'_>) -> RenderMatch {
         self.instruments.measure(
             PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
                 stringify!(RenderingService.render)
             )),
-            || render_expression(expr, role, source),
+            || RenderMatch::from(render_expression(expr, role, source)),
         )
     }
 }

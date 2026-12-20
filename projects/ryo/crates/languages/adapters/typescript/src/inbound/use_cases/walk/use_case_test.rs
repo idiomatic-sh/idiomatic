@@ -4,11 +4,14 @@ use super::fixtures::WalkQuietInstruments;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::buffers::constants::{SOFT_CAP_TEXT_BYTES, SOFT_CAP_WALK_ITEMS};
+use crate::domain::file_view::types::FlowSemanticsOutput;
+use crate::domain::file_view::types::PatternSemantics;
 use crate::domain::file_view::types::{
     FlowFacts, FlowInput, FlowScope, PatternFacts, ScriptInput, SemanticFacts, TokenSpellings,
 };
 use crate::domain::model::interface::ModelServicePort;
 use crate::domain::model::types::{ReadIndexes, ShapeTable};
+use crate::domain::syntax::types::ScriptStretches;
 use crate::domain::syntax::types::{Dialect, Stretch, Written};
 use crate::fixtures::contract::{ColumnSink, QuietKit};
 use crate::lib_test::observe::Observe as _;
@@ -44,7 +47,6 @@ use ryo_language::Instruments;
 use ryo_language::InternServicePort as Dictionaries;
 use ryo_language::LookupServicePort as Lookup;
 use ryo_language::NameText;
-use ryo_language::Offset;
 use ryo_language::Relation;
 use ryo_language::Symbol;
 use ryo_language::TextBytes;
@@ -77,6 +79,7 @@ use ryo_language::connection::types::VisitRequest;
 use ryo_language::connection::types::WalkRequest;
 use ryo_language::connection::types::WordRequest;
 
+use crate::domain::model::types::LineStarts;
 use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort;
 use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
@@ -613,6 +616,7 @@ fn mixed_hosts() -> Result<Outcome, WalkError> {
             scratch
                 .as_mut()
                 .blocks
+                .0
                 .iter()
                 .map(|block| block.written)
                 .collect::<Vec<_>>(),
@@ -633,15 +637,15 @@ impl EmbeddedOutboundPort for InvalidHost {
         EmbeddedFake.claims(path)
     }
 
-    fn blocks(&self, text: Markup<'_>, out: &mut Vec<Stretch>) {
+    fn blocks(&self, text: Markup<'_>, out: &mut ScriptStretches) {
         assert_eq!(text.0, "x;y;");
-        out.clear();
-        out.push(Stretch {
+        out.0.clear();
+        out.0.push(Stretch {
             start: 0_usize.into(),
             end: 2_usize.into(),
             written: Written::Script,
         });
-        out.push(self.0);
+        out.0.push(self.0);
     }
 }
 
@@ -677,7 +681,7 @@ fn bad_range(start: usize, end: usize) -> Result<Outcome, WalkError> {
     });
     assert_eq!(visits.count, 0);
     scratch.reset_after_file();
-    assert_eq!(scratch.as_mut().blocks, []);
+    assert_eq!(scratch.as_mut().blocks.0, []);
     assert_eq!(scratch.as_mut().script.0, b"");
     result.map(|()| Outcome::Visits(visits.count))
 }
@@ -711,16 +715,16 @@ fn warm_host() -> Result<Outcome, WalkError> {
         scratch.as_mut().script.0,
         b"                  long;\r\n         "
     );
-    assert_eq!(scratch.as_mut().blocks.len(), 1);
-    let ranges = scratch.as_mut().blocks.as_ptr();
+    assert_eq!(scratch.as_mut().blocks.0.len(), 1);
+    let ranges = scratch.as_mut().blocks.0.as_ptr();
     let bytes = scratch.as_mut().script.0.as_ptr();
     scratch.reset_after_file();
-    assert_eq!(scratch.as_mut().blocks, []);
+    assert_eq!(scratch.as_mut().blocks.0, []);
     assert_eq!(scratch.as_mut().script.0, b"");
     read(b"<script>x;</script>", &mut scratch)?;
     assert_eq!(scratch.as_mut().script.0, b"        x;         ");
-    assert_eq!(scratch.as_mut().blocks.len(), 1);
-    assert_eq!(scratch.as_mut().blocks.as_ptr(), ranges);
+    assert_eq!(scratch.as_mut().blocks.0.len(), 1);
+    assert_eq!(scratch.as_mut().blocks.0.as_ptr(), ranges);
     assert_eq!(scratch.as_mut().script.0.as_ptr(), bytes);
     scratch.reset_after_file();
     assert_eq!(
@@ -728,15 +732,15 @@ fn warm_host() -> Result<Outcome, WalkError> {
         Err(WalkError::Unsupported)
     );
     scratch.reset_after_file();
-    assert_eq!(scratch.as_mut().blocks, []);
+    assert_eq!(scratch.as_mut().blocks.0, []);
     assert_eq!(scratch.as_mut().script.0, b"");
-    assert_eq!(scratch.as_mut().blocks.as_ptr(), ranges);
+    assert_eq!(scratch.as_mut().blocks.0.as_ptr(), ranges);
     assert_eq!(scratch.as_mut().script.0.as_ptr(), bytes);
     scratch.as_mut().script.0.reserve(4 * SOFT_CAP_TEXT_BYTES);
-    scratch.as_mut().blocks.reserve(4 * SOFT_CAP_WALK_ITEMS);
+    scratch.as_mut().blocks.0.reserve(4 * SOFT_CAP_WALK_ITEMS);
     scratch.reset_after_file();
     assert!(scratch.as_mut().script.0.capacity() <= SOFT_CAP_TEXT_BYTES);
-    assert!(scratch.as_mut().blocks.capacity() <= SOFT_CAP_WALK_ITEMS);
+    assert!(scratch.as_mut().blocks.0.capacity() <= SOFT_CAP_WALK_ITEMS);
     Ok(Outcome::Visits(visits.count))
 }
 
@@ -853,7 +857,7 @@ where
         tree: &FileColumns,
         buffers: &mut Self::Projection,
         out: &mut FlowFacts,
-        semantics_out: Option<&mut SemanticFacts>,
+        semantics_out: FlowSemanticsOutput<'_>,
     ) {
         match input.scope {
             FlowScope::GraphOnly => {
@@ -875,7 +879,7 @@ where
         text: ByteSlice<'_>,
         tree: &FileColumns,
         decoded: &TokenSpellings,
-        semantics: Option<&SemanticFacts>,
+        semantics: PatternSemantics<'_>,
         out: &mut PatternFacts,
     ) {
         let _prev = self.counts.patterns.fetch_add(1_usize, Ordering::Relaxed);
@@ -1197,10 +1201,10 @@ where
     fn release_shapes(&self, shapes: &mut ShapeTable) {
         self.inner.release_shapes(shapes);
     }
-    fn release_lines(&self, lines: &mut Vec<Offset>) {
+    fn release_lines(&self, lines: &mut LineStarts) {
         self.inner.release_lines(lines);
     }
-    fn line_starts(&self, source: ByteSlice<'_>, starts: &mut Vec<Offset>) {
+    fn line_starts(&self, source: ByteSlice<'_>, starts: &mut LineStarts) {
         let _previous = self.counts.lines.fetch_add(1, Ordering::Relaxed);
         self.inner.line_starts(source, starts);
     }

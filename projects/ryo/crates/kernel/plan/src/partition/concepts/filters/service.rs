@@ -243,7 +243,7 @@ impl<ColumnsOps: ColumnsServicePort, I: Instruments> FiltersService<I, ColumnsOp
                     continue;
                 }
                 let target = Count::from(alias);
-                let found = terms.iter().find_map(|term| {
+                let found = terms.0.iter().find_map(|term| {
                     Option::<CrossingKey>::from(
                         self.columns
                             .symbol_literal_equality(steps, select, term, target),

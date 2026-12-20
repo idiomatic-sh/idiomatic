@@ -1,6 +1,6 @@
 //! Pure kernel readiness checks, pull planning, and standard operator execution over opened readers.
 use super::interface::{ExecuteServicePort, ExecuteSessionServicePort};
-use super::schema::PullRequest;
+use super::schema::{ExtraReaders, PrimaryReader, PullRequest};
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::frame_owner::types::FrameLoan;
 use crate::kernel_prepare::types::PreparedStep;
@@ -32,6 +32,7 @@ use crate::operator_catalog::types::{
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::BoundNode;
 use crate::run::concepts::worker_output::interface::WorkerOutputServicePort as _;
+use crate::run::concepts::worker_output::types::WrittenTable;
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::concepts::writers::interface::WriterSessionServicePort as _;
 use crate::run::concepts::writers::interface::WritersServicePort as Writers;
@@ -204,8 +205,8 @@ impl<I: Instruments, V: TraversalServicePort> ExecuteServicePort for ExecuteServ
         &'a V,
         &'a T,
         &'a mut Evaluation<'frame, D, S, P, R>,
-        Option<&'a S::Reader<'p>>,
-        [Option<S::Reader<'r>>; 3],
+        PrimaryReader<'a, S::Reader<'p>>,
+        ExtraReaders<S::Reader<'r>>,
     >
     where
         Self: 'a,
@@ -232,8 +233,8 @@ impl<'a, 'p, 'r, 'frame, I: Instruments, V: TraversalServicePort, T, D, S, P, R>
         &'a V,
         &'a T,
         &'a mut Evaluation<'frame, D, S, P, R>,
-        Option<&'a S::Reader<'p>>,
-        [Option<S::Reader<'r>>; 3],
+        PrimaryReader<'a, S::Reader<'p>>,
+        ExtraReaders<S::Reader<'r>>,
     >
 where
     'frame: 'a,
@@ -259,8 +260,8 @@ where
             traversal,
             worker,
             frame,
-            primary,
-            extras,
+            primary: PrimaryReader(primary),
+            extras: ExtraReaders(extras),
         }
     }
 }
@@ -271,8 +272,8 @@ impl<'a, 'p, 'r, 'frame, I: Instruments, V: TraversalServicePort, T, D, S, P, R>
         &'a V,
         &'a T,
         &'a mut Evaluation<'frame, D, S, P, R>,
-        Option<&'a S::Reader<'p>>,
-        [Option<S::Reader<'r>>; 3],
+        PrimaryReader<'a, S::Reader<'p>>,
+        ExtraReaders<S::Reader<'r>>,
     >
 where
     'frame: 'a,
@@ -363,7 +364,7 @@ where
                 if primary_nonempty
                     && count == 1
                     && axis_plan == AxisPlan::Filled
-                    && extras[0]
+                    && extras.0[0]
                         .as_ref()
                         .is_some_and(|reader| usize::from(reader.rows()) > 0) =>
             {
@@ -431,7 +432,10 @@ where
             .render(args, shape)?;
             out.finish()
         };
-        run.output = run.buffers.store.publish_output(Some(result));
+        run.output = run
+            .buffers
+            .store
+            .publish_output(WrittenTable::Materialized(result));
         Ok(())
     }
 
@@ -445,7 +449,7 @@ where
         let worker = self.worker;
         let run = &mut *self.frame;
         let source = self.primary.ok_or(OperatorFault::MissingInput)?;
-        let [domain, edge_rows, _] = self.extras;
+        let [domain, edge_rows, _] = self.extras.0;
         let result = {
             let writers = worker.writers();
             let slot =
@@ -470,7 +474,7 @@ where
                     &mut out,
                 ))
                 .run_axis(axis_plan, node, args);
-            out.finish_lazy(outcome)?.into()
+            out.finish_lazy(outcome)?
         };
         run.output = run.buffers.store.publish_output(result);
         Ok(())
@@ -483,7 +487,7 @@ where
         self.kit.measure_result(
             concat!(module_path!(), stringify!(::run_unary)).into(),
             || {
-                let Some(source) = self.primary else {
+                let Some(source) = self.primary.0 else {
                     return Err(OperatorFault::MissingInput);
                 };
                 let Some(shape) = node.source_shapes.first() else {
@@ -533,7 +537,10 @@ where
                     ))
                     .columns(unary, shape)?;
                     let result = TableWriteServicePort::finish(out);
-                    run.output = run.buffers.store.publish_output(Some(result));
+                    run.output = run
+                        .buffers
+                        .store
+                        .publish_output(WrittenTable::Materialized(result));
                     return Ok(());
                 }
                 let state = &mut run.buffers.scratch;
@@ -566,7 +573,7 @@ where
                         scratch,
                     ))
                     .rows(unary, &ctx);
-                    out.finish_lazy(outcome)?.into()
+                    out.finish_lazy(outcome)?
                 };
                 run.output = run.buffers.store.publish_output(result);
                 Ok(())
@@ -592,7 +599,8 @@ where
                 } else {
                     RowHit::Miss
                 };
-                let (Some(left), [Some(right), None, None]) = (self.primary, &self.extras) else {
+                let (Some(left), [Some(right), None, None]) = (self.primary.0, &self.extras.0)
+                else {
                     return Err(OperatorFault::MissingInput);
                 };
                 <Sets<T> as OrderedSetsBindingServicePort>::PairSession::from((
@@ -605,8 +613,8 @@ where
                 self.traversal.walk_policy(),
                 self.worker,
                 &mut *self.frame,
-                self.primary,
-                self.extras,
+                self.primary.0,
+                self.extras.0,
             ))
             .traverse(node),
             Call::Axis(args) => self.publish_axis(axis_plan, node, args),

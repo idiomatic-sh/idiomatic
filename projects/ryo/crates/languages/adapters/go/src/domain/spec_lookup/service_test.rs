@@ -6,6 +6,7 @@ use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::file_view::types::WalkedTree;
 use crate::domain::modfile::interface::TreeOutputServicePort as _;
+use crate::domain::modfile::types::DecodedToken;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
@@ -41,14 +42,14 @@ fn subject(keyword: Input) -> Value {
         Kind::Token(keyword),
         Offset::from(0_u32),
         Offset::from(4_u32),
-        None,
+        DecodedToken::Raw,
     );
     out.enter(Kind::Node(Node::TypeSpec), Offset::from(5_u32));
     out.emit_token(
         Kind::Token(Token::Assign),
         Offset::from(7_u32),
         Offset::from(8_u32),
-        None,
+        DecodedToken::Raw,
     );
     out.leave(Offset::from(12_u32));
     out.leave(Offset::from(12_u32));
@@ -60,7 +61,7 @@ fn subject(keyword: Input) -> Value {
     };
     let spec = Position::from(1_u32);
     (
-        service.declares(&tree, spec),
+        Option::from(service.declares(&tree, spec)),
         service.underlying(&tree, spec),
     )
 }
@@ -83,21 +84,39 @@ fn check(service: &impl SpecLookupServicePort) {
     let alias = node(Node::TypeSpec, 0);
     let import = node(Node::ImportSpec, 0);
     let ident = |i| node(Node::Ident, i);
-    assert_eq!(service.declares(&tree, values), Some(Declares::Variables));
+    assert_eq!(
+        service.declares(&tree, values),
+        super::types::SpecDeclaration::Present(Declares::Variables)
+    );
     assert_eq!(
         service.names(&tree, values).collect::<Vec<_>>(),
         [ident(4), ident(5)]
     );
-    assert_eq!(service.value_type(&tree, values), Some(ident(6)));
-    assert_eq!(service.declared_type(&tree, alias), Some(ident(3)));
+    assert_eq!(
+        service.value_type(&tree, values),
+        super::types::SpecNode::Present(ident(6))
+    );
+    assert_eq!(
+        service.declared_type(&tree, alias),
+        super::types::SpecNode::Present(ident(3))
+    );
     assert_eq!(service.underlying(&tree, alias), Underlying::Alias);
-    assert_eq!(service.name(&tree, alias), Some(ident(2)));
-    assert_eq!(service.import_name(&tree, import), Some(ident(1)));
+    assert_eq!(
+        service.name(&tree, alias),
+        super::types::SpecNode::Present(ident(2))
+    );
+    assert_eq!(
+        service.import_name(&tree, import),
+        super::types::SpecNode::Present(ident(1))
+    );
     assert_eq!(
         service.import_path(&tree, import),
-        Some(node(Node::BasicLit, 0))
+        super::types::SpecNode::Present(node(Node::BasicLit, 0))
     );
-    assert_eq!(service.written_as_type(&tree, ident(6)), Some(ident(6)));
+    assert_eq!(
+        service.written_as_type(&tree, ident(6)),
+        super::types::SpecNode::Present(ident(6))
+    );
     assert_eq!(
         service.holder(&tree, ident(3)),
         ryo_provider_fixtures::cells(QuietKit).node_id(tree.file, alias)

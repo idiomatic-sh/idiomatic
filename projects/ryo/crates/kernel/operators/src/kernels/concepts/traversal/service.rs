@@ -2,6 +2,7 @@
 use super::interface::{TraversalServicePort, TraversalSessionServicePort};
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::frame_owner::types::FrameLoan;
+use crate::kernels::concepts::execute::schema::{ExtraReaders, PrimaryReader};
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
 use crate::kernels::concepts::physical_bindings::interface::PhysicalBindingsServicePort;
 use crate::kernels::concepts::scan_bindings::interface::ScanBindingsServicePort;
@@ -24,6 +25,7 @@ use crate::operator_catalog::types::SubtreeClassArguments;
 use crate::operator_catalog::types::WorklistArguments;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::BoundNode;
+use crate::run::concepts::worker_output::types::WrittenTable;
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::concepts::writers::interface::WriterSessionServicePort as _;
 use instrumentation::Instruments;
@@ -76,8 +78,8 @@ impl<I: Instruments> TraversalServicePort for TraversalService<I> {
         &'a I,
         &'a T,
         &'a mut Evaluation<'frame, D, S, P, R>,
-        Option<&'a S::Reader<'p>>,
-        [Option<S::Reader<'r>>; 3],
+        PrimaryReader<'a, S::Reader<'p>>,
+        ExtraReaders<S::Reader<'r>>,
     >
     where
         Self: 'a,
@@ -103,8 +105,8 @@ impl<'a, 'p, 'r, 'frame, I: Instruments, T, D, S, P, R>
         &'a I,
         &'a T,
         &'a mut Evaluation<'frame, D, S, P, R>,
-        Option<&'a S::Reader<'p>>,
-        [Option<S::Reader<'r>>; 3],
+        PrimaryReader<'a, S::Reader<'p>>,
+        ExtraReaders<S::Reader<'r>>,
     >
 where
     'p: 'a,
@@ -129,8 +131,8 @@ where
             kit: policy,
             worker,
             frame,
-            primary,
-            extras,
+            primary: PrimaryReader(primary),
+            extras: ExtraReaders(extras),
         }
     }
 }
@@ -140,8 +142,8 @@ impl<'a, 'p, 'r, 'frame, I: Instruments, T, D, S, P, R> TraversalSessionServiceP
         &'a I,
         &'a T,
         &'a mut Evaluation<'frame, D, S, P, R>,
-        Option<&'a S::Reader<'p>>,
-        [Option<S::Reader<'r>>; 3],
+        PrimaryReader<'a, S::Reader<'p>>,
+        ExtraReaders<S::Reader<'r>>,
     >
 where
     'p: 'a,
@@ -170,8 +172,8 @@ impl<'a, 'p, 'r, 'frame, I: Instruments, T, D, S, P, R>
         &'a I,
         &'a T,
         &'a mut Evaluation<'frame, D, S, P, R>,
-        Option<&'a S::Reader<'p>>,
-        [Option<S::Reader<'r>>; 3],
+        PrimaryReader<'a, S::Reader<'p>>,
+        ExtraReaders<S::Reader<'r>>,
     >
 where
     'p: 'a,
@@ -189,10 +191,10 @@ where
         node: &BoundNode,
         arguments: &SubtreeClassArguments,
     ) -> Result<(), OperatorFault> {
-        let Some(input) = self.primary else {
+        let Some(input) = self.primary.0 else {
             return Err(OperatorFault::MissingInput);
         };
-        let rest = match &self.extras {
+        let rest = match &self.extras.0 {
             [None, None, None] => None,
             [Some(edges), Some(nodes), Some(leaves)] => Some([edges, nodes, leaves]),
             _ => return Err(OperatorFault::MissingInput),
@@ -218,7 +220,10 @@ where
             }
             out.finish()
         };
-        run.output = run.buffers.store.publish_output(Some(result));
+        run.output = run
+            .buffers
+            .store
+            .publish_output(WrittenTable::Materialized(result));
         Ok(())
     }
 
@@ -230,7 +235,7 @@ where
     ) -> Result<(), OperatorFault> {
         let worker = self.worker;
         let run = self.frame;
-        let (Some(roots), [Some(edges), None, None]) = (self.primary, &self.extras) else {
+        let (Some(roots), [Some(edges), None, None]) = (self.primary.0, &self.extras.0) else {
             return Err(OperatorFault::MissingInput);
         };
         self.kit.measure_result(
@@ -266,7 +271,10 @@ where
                     }
                     out.finish()
                 };
-                run.output = run.buffers.store.publish_output(Some(result));
+                run.output = run
+                    .buffers
+                    .store
+                    .publish_output(WrittenTable::Materialized(result));
                 Ok(())
             },
         )
@@ -286,7 +294,7 @@ where
             WrittenStep::try_from((&arguments.written_inputs, arguments.edges))?.ordinal,
             WrittenStep::try_from((&arguments.written_inputs, arguments.lattice))?.ordinal,
         ];
-        let [Some(edges), Some(lattice), Some(roots)] = &self.extras else {
+        let [Some(edges), Some(lattice), Some(roots)] = &self.extras.0 else {
             return Err(OperatorFault::MissingInput);
         };
         let result = {
@@ -314,7 +322,10 @@ where
             }
             out.finish()
         };
-        run.output = run.buffers.store.publish_output(Some(result));
+        run.output = run
+            .buffers
+            .store
+            .publish_output(WrittenTable::Materialized(result));
         Ok(())
     }
 }

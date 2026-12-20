@@ -1,6 +1,7 @@
 //! The types of the `validation` concept: plain data, public fields and derives, with no constructor and no inherent impl.
 use crate::check::types::BoundObservationInput;
 use crate::check::types::NamedRelationSchema;
+use crate::check::types::PlanParameter;
 use crate::query_tokens::types::Linking;
 use crate::query_tokens::types::QuerySpan;
 use crate::query_tokens::types::StepName;
@@ -31,3 +32,8 @@ pub(crate) enum DeclaredRelationStatus {
     /// Must be looked up in the built-in catalog.
     NeedsCatalog,
 }
+
+/// Resolved plan parameters validated against a linked program.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PlanParameters(pub Vec<PlanParameter>);

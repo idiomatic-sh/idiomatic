@@ -1,7 +1,7 @@
 //! What the `cache` port asks of a findings store.
 
 use super::errors::CacheError;
-use super::types::{BuildIdentity, CachePersistence, Kept};
+use super::types::{BuildIdentityLookup, CachePersistence, Kept};
 
 /// Store of request-scoped findings kept between runs.
 pub(crate) trait CacheOutboundPort: Send + Sync {
@@ -24,12 +24,12 @@ pub(crate) trait CacheOutboundPort: Send + Sync {
     /// or [`CacheError::Unidentified`] when the binary build identity is unavailable.
     fn keep(&self, updates: &Kept) -> Result<(), CacheError>;
 
-    /// Returns the resolved binary build identity scoping this cache store (`None` for in-memory
-    /// or discard caches).
+    /// Returns the resolved binary build identity scoping this cache store ([`BuildIdentityLookup::Absent`]
+    /// for in-memory or discard caches).
     ///
     /// # Errors
     ///
     /// Returns [`CacheError::Unidentified`] when a file-backed store's build identity could not be
     /// resolved.
-    fn build_identity(&self) -> Result<Option<BuildIdentity>, CacheError>;
+    fn build_identity(&self) -> Result<BuildIdentityLookup, CacheError>;
 }

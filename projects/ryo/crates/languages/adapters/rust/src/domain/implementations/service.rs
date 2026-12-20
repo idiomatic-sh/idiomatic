@@ -3,9 +3,11 @@ use super::constants::MANY;
 use super::constants::OMITTED;
 use super::interface::ImplementationsServicePort;
 use super::types::Header;
-
+use super::types::ImplHeader;
 use super::types::Opening;
+use super::types::UniqueDeclaration;
 use crate::domain::navigation::interface::NavigationServicePort;
+use crate::domain::navigation::types::FoundPosition;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Gap;
 use crate::domain::syntax::types::Kind;
@@ -94,27 +96,30 @@ impl<I: Instruments, E: ElementReads, A: NavigationServicePort, N: Names, O: Not
 impl<I: Instruments, E: ElementReads, A: NavigationServicePort, N: Names, O: Notes>
     ImplementationsServicePort for ImplementationsService<I, E, A, N, O>
 {
-    fn implemented(&self, tree: &Tree<'_>, symbols: &mut Symbols, at: Position) -> Option<Header> {
+    fn implemented(&self, tree: &Tree<'_>, symbols: &mut Symbols, at: Position) -> ImplHeader {
         let begun = Names::begin_name(&self.names, symbols);
         let mut gap = Gap::Start;
         self.header(tree, symbols, at, &mut Opening::Before, &mut gap);
         let name = Names::end_name(&self.names, symbols, tree.source, begun);
         if gap == Gap::Start {
-            return None;
+            return ImplHeader::Absent;
         }
-        let keyword = self
+        let FoundPosition::Found(keyword) =
+            self.navigation.child(tree, at, Kind::Token(Token::ImplKw))
+        else {
+            return ImplHeader::Absent;
+        };
+        let to = match self
             .navigation
-            .child(tree, at, Kind::Token(Token::ImplKw))?;
-        Some(Header {
+            .child(tree, at, Kind::Node(Node::AssocItemList))
+        {
+            FoundPosition::Found(body) => self.navigation.start(tree, body),
+            FoundPosition::Absent => self.navigation.end(tree, at),
+        };
+        ImplHeader::Found(Header {
             name,
             from: self.navigation.start(tree, keyword),
-            to: self
-                .navigation
-                .child(tree, at, Kind::Node(Node::AssocItemList))
-                .map_or_else(
-                    || self.navigation.end(tree, at),
-                    |body| self.navigation.start(tree, body),
-                ),
+            to,
         })
     }
     fn declared_once(
@@ -122,7 +127,7 @@ impl<I: Instruments, E: ElementReads, A: NavigationServicePort, N: Names, O: Not
         tree: &Tree<'_>,
         symbols: &mut Symbols,
         name: Symbol,
-    ) -> Option<Position> {
+    ) -> UniqueDeclaration {
         if Notes::has_noted_words(&self.notes, symbols) == Noted::Nothing {
             let mark = self.instruments.enter(PointName::from(concat!(
                 module_path!(),
@@ -137,10 +142,9 @@ impl<I: Instruments, E: ElementReads, A: NavigationServicePort, N: Names, O: Not
                 ) {
                     continue;
                 }
-                let Some(declared) = self
-                    .navigation
-                    .child(tree, at, Kind::Node(Node::Name))
-                    .and_then(|each| self.navigation.name_text(tree, each))
+                let Some(declared) =
+                    Option::from(self.navigation.child(tree, at, Kind::Node(Node::Name)))
+                        .and_then(|each| Option::from(self.navigation.name_text(tree, each)))
                 else {
                     continue;
                 };
@@ -160,9 +164,9 @@ impl<I: Instruments, E: ElementReads, A: NavigationServicePort, N: Names, O: Not
         }
         let recorded = Notes::note_of(&self.notes, symbols, name);
         if recorded == NameNote::from(0) || recorded == MANY {
-            None
+            UniqueDeclaration::Absent
         } else {
-            Some(Position::from(u32::from(recorded) - 1))
+            UniqueDeclaration::Unique(Position::from(u32::from(recorded) - 1))
         }
     }
 }

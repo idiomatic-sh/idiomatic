@@ -3,10 +3,8 @@
 use crate::expansion::types::Steps;
 use crate::partition::concepts::anchors::types::AnchorMode;
 use crate::partition::concepts::classify::types::LocalClassCandidate;
-use crate::partition::concepts::columns::types::Locality;
-use ryo_operators::steps::types::StepNumber;
+use crate::partition::concepts::columns::types::{StepLocalities, StepSet};
 use ryo_relations::catalog::types::Relation;
-use std::collections::BTreeSet;
 
 /// Per-operator locality classification for steps whose inputs are already classified.
 pub trait ClassifyServicePort: Send + Sync {
@@ -16,7 +14,7 @@ pub trait ClassifyServicePort: Send + Sync {
         steps: &Steps,
         mode: AnchorMode,
         sliced_held: &[Relation],
-        excluded: &BTreeSet<StepNumber>,
+        excluded: &StepSet,
         local_class: LocalClassCandidate,
-    ) -> Vec<Locality>;
+    ) -> StepLocalities;
 }

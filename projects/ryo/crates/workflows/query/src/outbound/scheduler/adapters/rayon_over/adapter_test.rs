@@ -7,6 +7,7 @@ use crate::outbound::scheduler::fixtures::fake::NoopInstruments;
 use crate::outbound::scheduler::interface::{
     OwnerRunServicePort as _, SchedulerOutboundPort, SpreadRunServicePort as _,
 };
+use crate::outbound::scheduler::types::ScheduledJobs;
 use crate::outbound::scheduler::types::{
     JobNumber, SchedulerFailure, SchedulerPoint, Spread, WorkersAsked,
 };
@@ -26,7 +27,7 @@ where
     T: Send,
     F: Fn(JobNumber, J) -> T + Sync,
 {
-    S::SpreadSession::from((scheduler, work)).spread(jobs)
+    S::SpreadSession::from((scheduler, work)).spread(ScheduledJobs(jobs))
 }
 
 /// Helper invoking `on_owner` through the [`SchedulerOutboundPort`] session contract.

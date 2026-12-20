@@ -2,7 +2,7 @@
 use crate::checking::types::ImportIndex;
 use crate::fragment_binding::types::BoundArguments;
 use crate::program::types::FragmentContract;
-use crate::program::types::FragmentProgram;
+use crate::program::types::FragmentPrograms;
 use crate::program::types::ParameterDeclaration;
 use crate::query_syntax::types::Call;
 use crate::query_tokens::types::QueryOrigin;
@@ -12,10 +12,15 @@ use crate::query_tokens::types::StepIdentity;
 use crate::query_tokens::types::StepName;
 use std::collections::BTreeMap;
 use std::sync::Arc;
+/// Mapping from fragment-local step identities to hygienic linked identities.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StepIdentityMap(pub BTreeMap<StepIdentity, StepIdentity>);
+
 /// Mutable work and immutable source lookup shared by all fragment expansions of one root.
 pub(crate) struct ExpansionState<'a> {
     /// Parsed declarations indexed by source.
-    pub fragments: &'a BTreeMap<QuerySourceId, FragmentProgram>,
+    pub fragments: &'a FragmentPrograms,
     /// Import bindings in each document.
     pub imports: &'a BTreeMap<QuerySourceId, ImportIndex>,
     /// Parameter declarations in the root scope.
@@ -33,7 +38,7 @@ pub(crate) struct ExpansionState<'a> {
 /// Call-site arguments for remapping one fragment step.
 pub(crate) struct RemapContext<'a> {
     /// Local-to-hygienic step identity map for the current fragment invocation.
-    pub identities: &'a BTreeMap<StepIdentity, StepIdentity>,
+    pub identities: &'a StepIdentityMap,
     /// Bound relation inputs and scalar parameters.
     pub bindings: &'a BoundArguments,
     /// Fragment source id for diagnostic attribution.

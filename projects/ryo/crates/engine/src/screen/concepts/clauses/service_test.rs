@@ -1,5 +1,7 @@
 //! Tests for `ClausesService`, clause interning, B1 gate narrowing, B2 plain-glob provenance, and early skip.
 use super::interface::ClausesServicePort;
+use super::types::ShapeClauseDedup;
+use super::types::WordClauseDedup;
 use super::types::{
     BindingClausePlan, BoundWordClause, ClauseId, ClauseList, ClauseSpelling, ClauseTable,
     CutStatus, DerivedBindingRequirements, DerivedRequirements, EarlyRetireEligibility, RawClause,
@@ -11,6 +13,8 @@ use crate::screen::concepts::clause_binding::{
 };
 use crate::screen::concepts::clauses::interface::ClausesSessionServicePort as _;
 use crate::screen::concepts::compile::types::{ClauseCollectionInput, WitnessProgram};
+use crate::screen::concepts::exact::types::ActivePlanNodes;
+use crate::screen::concepts::exact::types::ClauseCollectionMemo;
 use crate::screen::concepts::rule_clauses::interface::RuleClausesServicePort as _;
 use crate::screen::interface::ScreenFileServicePort;
 use crate::screen::service_test::RecordingKit;
@@ -357,8 +361,8 @@ fn clause_count(calls: &[(&OperatorCall, &[usize])]) -> usize {
                 word_columns: &[],
             },
             root,
-            &mut FxHashMap::default(),
-            &mut FxHashSet::default(),
+            &mut ClauseCollectionMemo::default(),
+            &mut ActivePlanNodes::default(),
         )
         .words
         .items
@@ -526,8 +530,8 @@ fn b2_word_clauses_only_for_wildcard_free_glob_on_proven_source_text() {
 #[test]
 fn a_missing_shape_leaves_word_projection_unasked_and_reads_no_facts() {
     let mut table = ClauseTable::default();
-    let mut shape_dedup = FxHashMap::default();
-    let mut word_dedup = FxHashMap::default();
+    let mut shape_dedup = ShapeClauseDedup::default();
+    let mut word_dedup = WordClauseDedup::default();
     let mut dict = wiring::dictionaries(Off).layer(&FrozenDictionary::default());
     let kinds_vocab = [NameText::from("alpha"), NameText::from("beta")];
     let fields_vocab = [NameText::from("body")];
@@ -612,7 +616,7 @@ fn incomplete_alternatives_cannot_prove_absence_and_sparse_field_codes_work() {
 
 fn check(service: &impl ClausesServicePort) {
     let mut table = ClauseTable::default();
-    let mut shape_dedup = FxHashMap::default();
+    let mut shape_dedup = ShapeClauseDedup::default();
     let kinds_vocab = [NameText::from("left")];
     let mut fields_vocab = vec![NameText::from("pad"); 301_usize];
     if let Some(slot) = fields_vocab.get_mut(300_usize) {
@@ -975,7 +979,7 @@ fn fact_column_word_clause_bypasses_exclusion_on_non_ascii_bare_word_file() {
     let mut table = ClauseTable::default();
     let word_id = TextId::from(7_u32);
     let fact_clause_id = ClauseId(0);
-    table.word_clauses.push(BoundWordClause {
+    table.word_clauses.0.push(BoundWordClause {
         id: fact_clause_id,
         words: Box::new([word_id]),
         has_unknown: Presence::Absent,

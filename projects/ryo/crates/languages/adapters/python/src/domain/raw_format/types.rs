@@ -167,3 +167,21 @@ pub(crate) struct RawSegment {
     /// Grammar answer for the original token spelling.
     pub(crate) result: FormatParseResult,
 }
+
+/// One item in a stream of raw format segments across string literals.
+#[derive(Debug)]
+pub(crate) enum RawSegmentItem {
+    /// A complete raw format segment.
+    Segment(RawSegment),
+    /// A literal whose raw format grammar answers were incomplete.
+    Missing,
+}
+
+impl From<Option<RawSegment>> for RawSegmentItem {
+    fn from(value: Option<RawSegment>) -> Self {
+        match value {
+            Some(segment) => Self::Segment(segment),
+            None => Self::Missing,
+        }
+    }
+}

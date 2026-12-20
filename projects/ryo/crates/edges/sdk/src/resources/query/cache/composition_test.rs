@@ -25,6 +25,9 @@ use ryo_engine::rule_budget::types::BudgetCheck;
 use ryo_language::author::types::{FilePath, GivenProjectInventory, ProjectSearchScope, RootPath};
 use ryo_query::inbound::use_cases::query::errors::QueryError as CoreQueryError;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
+use ryo_query::inbound::use_cases::query::types::BatchQueryOutcomes;
+use ryo_query::inbound::use_cases::query::types::BatchQueryRequests;
+use ryo_query::inbound::use_cases::query::types::QueryKeptScopes;
 use ryo_query::inbound::use_cases::query::types::{
     BatchQueryRequest, QueryBatchReport, QueryBuildIdentity, QueryCacheKeepOutcome,
     QueryCachePersistence, QueryCacheSnapshot, QueryDiagnostic, QueryKeptScope,
@@ -724,17 +727,11 @@ impl QueryUseCase for FakeCacheWorkflow {
         panic!("query unused by cache composition test")
     }
 
-    fn query_batch(
-        &self,
-        _: Vec<BatchQueryRequest>,
-    ) -> Vec<Result<CoreQueryReport, CoreQueryError>> {
+    fn query_batch(&self, _: BatchQueryRequests) -> BatchQueryOutcomes<CoreQueryError> {
         panic!("query_batch unused by cache composition test")
     }
 
-    fn query_batch_with_tally(
-        &self,
-        _: Vec<BatchQueryRequest>,
-    ) -> QueryBatchReport<CoreQueryError> {
+    fn query_batch_with_tally(&self, _: BatchQueryRequests) -> QueryBatchReport<CoreQueryError> {
         panic!("query_batch_with_tally unused by cache composition test")
     }
 
@@ -765,14 +762,11 @@ impl QueryUseCase for FakeCacheWorkflow {
         })
     }
 
-    fn cache_keep(
-        &self,
-        scopes: Vec<QueryKeptScope>,
-    ) -> Result<QueryCacheKeepOutcome, CoreQueryError> {
+    fn cache_keep(&self, scopes: QueryKeptScopes) -> Result<QueryCacheKeepOutcome, CoreQueryError> {
         match self.persistence {
             QueryCachePersistence::Discard => Ok(QueryCacheKeepOutcome::Discarded),
             QueryCachePersistence::Active => {
-                *self.scopes.lock().unwrap_or_else(PoisonError::into_inner) = scopes;
+                *self.scopes.lock().unwrap_or_else(PoisonError::into_inner) = scopes.0;
                 Ok(QueryCacheKeepOutcome::Kept)
             }
         }

@@ -1,5 +1,5 @@
 //! Open, mutate and publish dictionaries.
-use super::types::{Dictionary, DictionaryRestoreFault, DictionarySnapshot};
+use super::types::{Dictionary, DictionaryRestoreFault, DictionarySnapshot, TextIds};
 use crate::lookup::interface::LookupServicePort;
 use crate::lookup::types::{FrozenDictionary, TextBytes, TextId};
 use instrumentation::Instruments as InstrumentationInstruments;
@@ -42,7 +42,7 @@ pub trait InternServicePort: LookupServicePort {
         &self,
         words: &mut Dictionary,
         input: impl IntoIterator<Item = Result<B, E>>,
-        ids: &mut Vec<TextId>,
+        ids: &mut TextIds,
     ) -> Result<(), E>
     where
         B: AsRef<[u8]>;

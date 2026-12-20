@@ -1,7 +1,8 @@
 //! Inspect a single go.mod syntax tree in source order.
+use super::types::FoundModuleMapping;
 use crate::domain::file_view::types::WalkedTree;
 use crate::domain::literals::types::Unquoted;
-use crate::domain::modules::types::{ModuleMapping, RequiredLine};
+use crate::domain::modules::types::RequiredLine;
 use ryo_language::Position;
 /// Read the manifest rows from a walked file.
 pub(crate) trait ModuleLinesServicePort {
@@ -14,5 +15,5 @@ pub(crate) trait ModuleLinesServicePort {
         tree: &'a WalkedTree<'_>,
     ) -> impl Iterator<Item = RequiredLine> + 'a;
     /// Returns the `Mapping` row info for a `go.mod` file or `require` block.
-    fn mapping_of(&self, tree: &WalkedTree<'_>, at: Position) -> Option<ModuleMapping>;
+    fn mapping_of(&self, tree: &WalkedTree<'_>, at: Position) -> FoundModuleMapping;
 }

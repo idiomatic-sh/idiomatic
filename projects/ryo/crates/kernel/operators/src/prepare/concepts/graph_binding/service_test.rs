@@ -5,7 +5,7 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::concepts::demands::interface::DemandsServicePort as _;
 use crate::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
 use crate::prepare::interface::PrepareServicePort as _;
-use crate::prepare::types::LogicalProgram;
+use crate::prepare::types::{AdmissionFaults, LogicalProgram};
 use crate::prepare::types::{ColumnOrigin, EmissionMode, Gate, InputSet, RowFailure, StepSummary};
 use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList, StepScope};
 use crate::prepare::types::{PreparedNode, PreparedProgram};
@@ -13,7 +13,6 @@ use crate::run::service_test::{Calls, ScanRecorder};
 use crate::{operator_catalog::types::OperatorCall, operator_catalog::types::ProjectArguments};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
-use rustc_hash::FxHashMap;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::table::schema::Shape;
@@ -258,17 +257,18 @@ fn check(service: &impl GraphBindingServicePort, words: &impl InternServicePort)
     );
     let mut empty = PreparedProgram::default();
     let mut program = LogicalProgram::default();
+    let empty_faults = AdmissionFaults::default();
     assert_eq!(
         service
             .demands()
-            .collect_demands(&mut empty, &program, &FxHashMap::default()),
+            .collect_demands(&mut empty, &program, &empty_faults),
         Ok(())
     );
     builder.emit(&mut program, 0.into(), 0.into(), 0.into());
     assert_eq!(
         service
             .demands()
-            .collect_demands(&mut empty, &program, &FxHashMap::default()),
+            .collect_demands(&mut empty, &program, &empty_faults),
         Err(OperatorFault::MissingInput)
     );
     assert_eq!(

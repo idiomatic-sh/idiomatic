@@ -9,6 +9,7 @@ use crate::outcome::remedy::Next;
 use crate::output::progress::{ProgressMode, ProgressService};
 use crate::output::render::factory as render_factory;
 use crate::output::render::interface::RenderOutboundPort;
+use crate::output::render::types::ProgressGuard;
 use crate::output::render::types::{
     AnswerForm, DestinationService, DestinationServicePort as _, Document, EncodedAnswer, Format,
     Held, Opened,
@@ -31,11 +32,14 @@ use ryo_plan::lower::errors::WrittenText;
 use ryo_plan::lower::schema::RuleId;
 use ryo_query::inbound::use_cases::query::errors::QueryError;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
+use ryo_query::inbound::use_cases::query::types::BatchQueryOutcomes;
+use ryo_query::inbound::use_cases::query::types::BatchQueryRequests;
+use ryo_query::inbound::use_cases::query::types::QueryKeptScopes;
 use ryo_query::inbound::use_cases::query::types::{
     BatchQueryRequest, MaxRows as RowLimit, MemorySelection, QueryBatchReport, QueryBuildIdentity,
-    QueryCacheKeepOutcome, QueryCacheSnapshot, QueryCell as Cell, QueryCorpus, QueryKeptScope,
-    QueryLanguage, QueryNumber as CellNumber, QueryProjectScope, QueryReport, QueryRoundTally,
-    QueryRule, QuerySlot as Slot, QueryTableRow as TabularRow, QueryWorkers as WorkerCount,
+    QueryCacheKeepOutcome, QueryCacheSnapshot, QueryCell as Cell, QueryCorpus, QueryLanguage,
+    QueryNumber as CellNumber, QueryProjectScope, QueryReport, QueryRoundTally, QueryRule,
+    QuerySlot as Slot, QueryTableRow as TabularRow, QueryWorkers as WorkerCount,
     RefusalAttribution, RuleApplicability, RulePathFilter, RunReport, RunRequest,
     SchedulerSelection, SessionReportOutput,
 };
@@ -58,7 +62,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tempfile::TempDir;
-use tracing::subscriber::DefaultGuard;
 
 /// What a row gives the command: either a command line or a focused seam/contract proof.
 enum CaseInput {
@@ -902,14 +905,14 @@ impl QueryUseCase for FakeRows {
         })
     }
 
-    fn query_batch(
-        &self,
-        requests: Vec<BatchQueryRequest>,
-    ) -> Vec<Result<QueryReport, QueryError>> {
-        requests
-            .into_iter()
-            .map(|request| self.query(request))
-            .collect()
+    fn query_batch(&self, requests: BatchQueryRequests) -> BatchQueryOutcomes<QueryError> {
+        BatchQueryOutcomes(
+            requests
+                .0
+                .into_iter()
+                .map(|request| self.query(request))
+                .collect(),
+        )
     }
 
     fn rows(&self, _request: RunRequest) -> Result<RunReport, QueryError> {
@@ -925,12 +928,9 @@ impl QueryUseCase for FakeRows {
         SessionReportOutput::Absent
     }
 
-    fn query_batch_with_tally(
-        &self,
-        requests: Vec<BatchQueryRequest>,
-    ) -> QueryBatchReport<QueryError> {
+    fn query_batch_with_tally(&self, requests: BatchQueryRequests) -> QueryBatchReport<QueryError> {
         QueryBatchReport {
-            results: self.query_batch(requests),
+            results: self.query_batch(requests).0,
             round_tally: QueryRoundTally::default(),
         }
     }
@@ -941,10 +941,7 @@ impl QueryUseCase for FakeRows {
         })
     }
 
-    fn cache_keep(
-        &self,
-        _scopes: Vec<QueryKeptScope>,
-    ) -> Result<QueryCacheKeepOutcome, QueryError> {
+    fn cache_keep(&self, _scopes: QueryKeptScopes) -> Result<QueryCacheKeepOutcome, QueryError> {
         Err(QueryError::Execution {
             reason: "fake rows double handles rows() only".to_owned(),
         })
@@ -1089,8 +1086,8 @@ impl RenderOutboundPort for CountingRender {
         ProgressMode::Silent
     }
 
-    fn install_progress(&self) -> Option<DefaultGuard> {
-        None
+    fn install_progress(&self) -> ProgressGuard {
+        ProgressGuard::Inactive
     }
 
     fn document(&self) -> Document {

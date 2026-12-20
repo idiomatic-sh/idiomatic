@@ -1,10 +1,11 @@
 //! Construct per-file project tables from the selected rules and available language support.
-use super::types::{PopulationBuild, PopulationCatalog, PopulationStaging, RuleProjectRelations};
+use super::types::{
+    PopulationBuild, PopulationCatalog, PopulationStaging, RuleReachMap, SelectedProjectRelations,
+};
 use crate::cross_file::interface::PopulationReachServicePort;
 use crate::cross_file::types::{ProjectInputs, ProjectReach};
 use crate::project_tables::interface::ProjectTablesServicePort;
 use instrumentation::Instruments;
-use rustc_hash::FxHashMap;
 use ryo_language::author::types::FilePath;
 use ryo_language::connection::concepts::file_project::interface::FileProjectServicePort as FileProject;
 use ryo_language::project::concepts::linked::interface::LinkedServicePort;
@@ -52,12 +53,12 @@ pub trait PopulationServicePort {
         &self,
         programs: &Programs,
         selected: &[RuleOrdinal],
-    ) -> Vec<RuleProjectRelations>;
+    ) -> SelectedProjectRelations;
     /// Finalize built per-file parts and reachability into an owned project population handle.
     fn finish_population(
         &self,
         inputs: &ProjectInputs<'_>,
-        reach: FxHashMap<RuleOrdinal, ProjectReach>,
+        reach: RuleReachMap,
         build: PopulationStaging<Self::Packed>,
         catalog: PopulationCatalog,
     ) -> Self::Population;

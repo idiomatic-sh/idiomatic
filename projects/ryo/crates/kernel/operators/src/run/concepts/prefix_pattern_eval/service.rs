@@ -2,6 +2,7 @@
 use super::interface::{PatternFileServicePort, PrefixPatternEvalServicePort};
 use super::types::{AnchorBudget, PatternState};
 use crate::operator_catalog::errors::OperatorFault;
+use crate::prefix::types::PositionStack;
 use crate::prefix::types::{MatcherEvalStatus, MatcherFileState, PrefixHitOffset, SpanEpochs};
 use crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS;
 use crate::prepare::concepts::prefix::types::{
@@ -36,7 +37,7 @@ struct HopExecState<'a> {
     /// Hit tuples shared with the active pattern.
     hit_positions: &'a mut Vec<Position>,
     /// Stack for nested descendants.
-    desc_stack: &'a mut Vec<Position>,
+    desc_stack: &'a mut PositionStack,
     /// Span validation for each kind and extent.
     span_epochs: &'a mut SpanEpochs,
 }

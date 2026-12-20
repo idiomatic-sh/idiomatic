@@ -7,10 +7,14 @@ use crate::domain::query::types::RyoQlQuery;
 use instrumentation::recording::Recorder;
 use ryo_engine::rule_budget::types::BudgetCheck;
 use ryo_query::inbound::use_cases::query::errors::QueryError as CoreQueryError;
+use ryo_query::inbound::use_cases::query::errors::QueryError;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
+use ryo_query::inbound::use_cases::query::types::BatchQueryOutcomes;
+use ryo_query::inbound::use_cases::query::types::BatchQueryRequests;
+use ryo_query::inbound::use_cases::query::types::QueryKeptScopes;
 use ryo_query::inbound::use_cases::query::types::{
     BatchQueryRequest, QueryBatchReport, QueryBuildIdentity, QueryCacheKeepOutcome,
-    QueryCacheSnapshot, QueryKeptScope, QueryReport as CoreQueryReport, RunReport as CoreRunReport,
+    QueryCacheSnapshot, QueryReport as CoreQueryReport, RunReport as CoreRunReport,
     RunRequest as CoreRunRequest, SessionReportOutput,
 };
 use std::path::PathBuf;
@@ -33,17 +37,11 @@ impl QueryUseCase for CountRows {
         panic!("query unused by run composition test")
     }
 
-    fn query_batch(
-        &self,
-        _: Vec<BatchQueryRequest>,
-    ) -> Vec<Result<CoreQueryReport, CoreQueryError>> {
+    fn query_batch(&self, _: BatchQueryRequests) -> BatchQueryOutcomes<QueryError> {
         panic!("query_batch unused by run composition test")
     }
 
-    fn query_batch_with_tally(
-        &self,
-        _: Vec<BatchQueryRequest>,
-    ) -> QueryBatchReport<CoreQueryError> {
+    fn query_batch_with_tally(&self, _: BatchQueryRequests) -> QueryBatchReport<CoreQueryError> {
         panic!("query_batch_with_tally unused by run composition test")
     }
 
@@ -67,7 +65,7 @@ impl QueryUseCase for CountRows {
         panic!("cache_read unused by run composition test")
     }
 
-    fn cache_keep(&self, _: Vec<QueryKeptScope>) -> Result<QueryCacheKeepOutcome, CoreQueryError> {
+    fn cache_keep(&self, _: QueryKeptScopes) -> Result<QueryCacheKeepOutcome, CoreQueryError> {
         panic!("cache_keep unused by run composition test")
     }
 

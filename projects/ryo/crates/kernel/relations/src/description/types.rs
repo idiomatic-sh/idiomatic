@@ -199,6 +199,29 @@ pub struct ColumnDescription {
     pub words: Vocabulary,
 }
 
+/// Ordered column declarations resolved with their vocabularies.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ColumnDescriptions(pub Vec<ColumnDescription>);
+
+impl From<Vec<ColumnDescription>> for ColumnDescriptions {
+    fn from(value: Vec<ColumnDescription>) -> Self {
+        Self(value)
+    }
+}
+
+impl From<ColumnDescriptions> for Vec<ColumnDescription> {
+    fn from(value: ColumnDescriptions) -> Self {
+        value.0
+    }
+}
+
+impl AsRef<[ColumnDescription]> for ColumnDescriptions {
+    fn as_ref(&self) -> &[ColumnDescription] {
+        &self.0
+    }
+}
+
 /// Ordered projection of a schema's complete field descriptions.
 #[derive(strum::IntoStaticStr)]
 pub(super) enum DescriptionPoint {

@@ -233,7 +233,7 @@ fn check(engine_plan: &impl EnginePlanServicePort) {
         let enabled = routed
             .selections
             .get(usize::try_from(u32::from(sel)).unwrap_or(usize::MAX))
-            .map_or(&[][..], Vec::as_slice);
+            .map_or(&[][..], |sel| sel.as_slice());
         let bindings: Vec<BindingPlace> = enabled.iter().map(|rule| rule.binding).collect();
         assert_eq!(
             bindings,
@@ -259,10 +259,10 @@ fn build_scan_targets_prunes_bindings_per_language_in_deterministic_order() {
         request: RequestPlace::from(0_u32),
     };
     let selections = vec![
-        Vec::new(),
-        vec![enabled(0_usize), enabled(2_usize)],
-        vec![enabled(1_usize)],
-        vec![enabled(2_usize), enabled(3_usize)],
+        super::types::EnabledRuleSelection(Vec::new()),
+        super::types::EnabledRuleSelection(vec![enabled(0_usize), enabled(2_usize)]),
+        super::types::EnabledRuleSelection(vec![enabled(1_usize)]),
+        super::types::EnabledRuleSelection(vec![enabled(2_usize), enabled(3_usize)]),
     ];
 
     let empty = engine_plan.build_scan_targets(&[], &[], &selections, NotesRequirement::Unwanted);

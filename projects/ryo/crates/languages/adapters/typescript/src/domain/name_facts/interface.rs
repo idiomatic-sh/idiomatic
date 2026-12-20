@@ -1,5 +1,7 @@
 //! Contract for extracting names, bindings, parameters, comments, and bases from TypeScript trees.
-use super::types::{Assignment, NameReference, TokenSpelling};
+use super::types::{
+    FoundAssignment, FoundIdentifier, FoundString, FoundToken, NameReference, TokenSpelling,
+};
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::syntax_reading::types::WordSink;
 use ryo_language::AnnotatesRow;
@@ -48,7 +50,7 @@ pub(crate) trait NameFactsServicePort: Clone + Send + Sync + 'static {
         tree: &TypeScriptFile<'_>,
         symbols: &mut WordSink<'_>,
         at: Position,
-    ) -> Option<Symbol>;
+    ) -> FoundString;
     /// Comment body with leading/trailing delimiters stripped.
     fn comment_content<'a>(&self, raw: NameText<'a>) -> NameText<'a>;
     /// Direct child token of `at` matching `spelling`.
@@ -57,14 +59,14 @@ pub(crate) trait NameFactsServicePort: Clone + Send + Sync + 'static {
         tree: &TypeScriptFile<'_>,
         at: Position,
         spelling: TokenSpelling<'_>,
-    ) -> Option<Position>;
+    ) -> FoundToken;
     /// First identifier child of `at` starting before `before`.
     fn name_before(
         &self,
         tree: &TypeScriptFile<'_>,
         at: Position,
-        before: Option<Position>,
-    ) -> Option<Position>;
+        before: FoundToken,
+    ) -> FoundIdentifier;
     /// Static dotted target symbol for calls, decorators, and heritage clauses.
     fn target(&self, tree: &TypeScriptFile<'_>, symbols: &mut WordSink<'_>, at: Position)
     -> Symbol;
@@ -98,7 +100,7 @@ pub(crate) trait NameFactsServicePort: Clone + Send + Sync + 'static {
     /// Whether identifier `at` is a reference use or a binding/property key.
     fn referenced(&self, tree: &TypeScriptFile<'_>, at: Position) -> NameReference;
     /// Direct string literal assignment pair at `at`, if any.
-    fn assignment(&self, tree: &TypeScriptFile<'_>, at: Position) -> Option<Assignment>;
+    fn assignment(&self, tree: &TypeScriptFile<'_>, at: Position) -> FoundAssignment;
     /// Explicit base class/interface heritage nodes of `at`.
     fn bases<'a>(
         &'a self,

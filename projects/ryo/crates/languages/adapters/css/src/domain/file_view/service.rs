@@ -1,6 +1,8 @@
 //! Implementation of `FileViewServicePort` over a walked CSS file's `FileColumns` and `Decodings`.
 use super::interface::{FileViewReadServicePort, FileViewServicePort};
-use super::types::{CssFile, CssScratch, Decodings, Syntax, TextIndex, TextRange, ViewPorts};
+use super::types::{
+    CssFile, CssScratch, DecodedToken, Decodings, Syntax, TextIndex, TextRange, ViewPorts,
+};
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
 use ryo_language::ByteSpan;
@@ -75,15 +77,19 @@ impl<
         self.between(syntax, span.start, span.end)
     }
 
-    fn decoded<'f>(&self, syntax: &Syntax<'f>, at: Position) -> Option<NameText<'f>> {
+    fn decoded<'f>(&self, syntax: &Syntax<'f>, at: Position) -> DecodedToken<'f> {
         let span = Element::from((syntax.table, at)).span;
-        let range = *syntax.decodings.places.get(&span)?;
+        let Some(&range) = syntax.decodings.places.get(&span) else {
+            return DecodedToken::Unrecorded;
+        };
         syntax
             .decodings
             .text
             .0
             .get(range.start.0..range.end.0)
-            .map(NameText::from)
+            .map_or(DecodedToken::Unrecorded, |text| {
+                DecodedToken::Recorded(NameText::from(text))
+            })
     }
 
     fn span_at(&self, syntax: &Syntax<'_>, at: Position) -> ByteSpan {

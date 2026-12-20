@@ -272,9 +272,9 @@ where
         let mut filler = self.store.write_filled(&prepared);
         for col_idx in 0_usize..width {
             let mut col = filler.take();
-            col.reserve(rows.len());
+            col.0.reserve(rows.len());
             for row in rows {
-                col.push(row.as_ref()[col_idx]);
+                col.0.push(row.as_ref()[col_idx]);
             }
             TableFillServicePort::column(&mut filler, col);
         }

@@ -76,7 +76,7 @@ where
                             return Err(OperatorFault::WrongBinding);
                         }
                     };
-                    writer.column(vec![value.into(); usize::from(count)]);
+                    writer.column(vec![value.into(); usize::from(count)].into());
                 }
                 Ok(())
             },

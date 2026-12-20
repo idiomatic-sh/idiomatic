@@ -1,6 +1,6 @@
 //! Classify CSS nodes and stream only decoded rows, in traversal order.
 use super::interface::NodesServicePort;
-use super::types::{Category, Node};
+use super::types::{Category, Node, StringRowCandidate};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::fixtures::contract::QuietKit;
@@ -42,7 +42,12 @@ fn check(service: &impl NodesServicePort) {
         ..first
     };
     let expected = vec![first, last];
-    let candidates = [Some(first), None, Some(last)].into_iter();
+    let candidates = [
+        StringRowCandidate::Row(first),
+        StringRowCandidate::Skip,
+        StringRowCandidate::Row(last),
+    ]
+    .into_iter();
     assert_eq!(
         service
             .emit_owned_string_rows(candidates)
@@ -56,7 +61,11 @@ fn check(service: &impl NodesServicePort) {
 fn check_pulls(first: StringLiteralRow, last: StringLiteralRow) {
     let point = PointProbe::new("ryo_css::domain::nodes::service::emit_owned_string_rows");
     let service = super::factory::new(point.worker());
-    let items = [Some(first), None, Some(last)];
+    let items = [
+        StringRowCandidate::Row(first),
+        StringRowCandidate::Skip,
+        StringRowCandidate::Row(last),
+    ];
     let mut rows = service.emit_owned_string_rows(items.into_iter());
     assert_eq!(
         point

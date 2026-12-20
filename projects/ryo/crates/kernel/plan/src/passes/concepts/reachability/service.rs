@@ -6,8 +6,8 @@ use crate::lower::types::SchemaResolution;
 use crate::passes::concepts::plan_expressions::interface::PlanExpressionsServicePort;
 use crate::passes::concepts::plan_expressions::types::ReadAlias;
 use crate::passes::concepts::reachability::types::{
-    Distinctness, InputRole, JoinTestPolicy, KeptSource, MultiplicityView, ProbePatch, RowBehavior,
-    Worked,
+    Distinctness, InputRole, JoinTestPolicy, KeptSource, MultiplicityView, ProbePatch,
+    ProbePatches, RowBehavior, Worked,
 };
 use hashbrown::HashSet;
 use instrumentation::Instruments;
@@ -324,6 +324,7 @@ impl<I: Instruments, E: PlanExpressionsServicePort> ReachabilityServicePort
                 RowCondition::Tested(condition) => self
                     .expressions
                     .conjuncts(condition.as_ref())
+                    .0
                     .into_iter()
                     .any(|test| {
                         let reads = self.expressions.aliases_read(test);
@@ -346,33 +347,35 @@ impl<I: Instruments, E: PlanExpressionsServicePort> ReachabilityServicePort
         }
     }
     /// Follow readers once per pack and return only eligible probe sides.
-    fn find_probes(&self, steps: &Steps) -> Vec<ProbePatch> {
+    fn find_probes(&self, steps: &Steps) -> ProbePatches {
         let point = concat!(module_path!(), stringify!(::find_probes)).into();
         self.instruments.measure(point, || {
             let all_calls = &steps[..];
             let mut memo = vec![Worked::Open; all_calls.len()];
-            all_calls
-                .iter()
-                .enumerate()
-                .filter_map(|(place, step)| {
-                    let OperatorCall::Select(select) = step else {
-                        return None;
-                    };
-                    let step_number = StepNumber::from(place);
-                    let kept = Option::<KeptSource>::from(
-                        self.kept_source(select, JoinTestPolicy::Required),
-                    )?;
-                    if self.multiplicity_view(steps, &mut memo, step_number)
-                        != MultiplicityView::Blind
-                    {
-                        return None;
-                    }
-                    Some(ProbePatch {
-                        step: step_number,
-                        probed: self.probed_source(kept),
+            ProbePatches(
+                all_calls
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(place, step)| {
+                        let OperatorCall::Select(select) = step else {
+                            return None;
+                        };
+                        let step_number = StepNumber::from(place);
+                        let kept = Option::<KeptSource>::from(
+                            self.kept_source(select, JoinTestPolicy::Required),
+                        )?;
+                        if self.multiplicity_view(steps, &mut memo, step_number)
+                            != MultiplicityView::Blind
+                        {
+                            return None;
+                        }
+                        Some(ProbePatch {
+                            step: step_number,
+                            probed: self.probed_source(kept),
+                        })
                     })
-                })
-                .collect()
+                    .collect::<Vec<_>>(),
+            )
         })
     }
 }

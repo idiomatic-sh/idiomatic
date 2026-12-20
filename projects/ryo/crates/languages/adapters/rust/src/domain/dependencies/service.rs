@@ -1,7 +1,10 @@
 //! The `dependencies` service: the dependencies of a package on packages of the repository, with no IO and no ports.
 use super::constants::INHERITED;
 use super::interface::{BatchServicePort, DependenciesServicePort, ReadDeclarationsServicePort};
-use super::types::{DeclaredDependency, Dependency, ExternCrate, Externs, Shared};
+use super::types::{
+    DeclaredDependencies, DeclaredDependency, Dependency, ExternCrate, Externs, PackageLibraries,
+    Shared,
+};
 use crate::domain::conditions::interface::ConditionsServicePort as Conditions;
 use crate::domain::conditions::types::PlatformCondition;
 use crate::domain::module_tree::types::ModuleSegment;
@@ -9,13 +12,12 @@ use crate::domain::paths::interface::PathsServicePort as Paths;
 use crate::domain::paths::types::{Asked, Relative, RepoPath, Section};
 use crate::domain::rust_targets::interface::CrateNamesServicePort as RustTargets;
 use crate::domain::rust_targets::types::{
-    Inheritance, Library, Manifest, PackageName, Platform, Replacement, Revision, Version,
+    Inheritance, Manifest, PackageName, Platform, Replacement, Revision, Version,
 };
 use ryo_language::Flag;
 use ryo_language::Instruments;
 use ryo_language::NameText;
 use ryo_language::PointName;
-use std::collections::BTreeMap;
 
 /// Resolve Cargo dependencies with the selected worker policies.
 #[derive(Debug)]
@@ -62,7 +64,7 @@ impl<P: Paths, C: Conditions, T: RustTargets, I: Instruments> ReadDeclarationsSe
         manifest: &Manifest,
         shared: Shared<'_>,
         platforms: &mut Asked<Platform, PlatformCondition>,
-    ) -> Vec<DeclaredDependency> {
+    ) -> DeclaredDependencies {
         self.instruments.measure(
             PointName::from(concat!(
                 module_path!(),
@@ -114,11 +116,14 @@ impl<P: Paths, C: Conditions, T: RustTargets, I: Instruments> ReadDeclarationsSe
                             .find(|patch| &patch.source == source && patch.package == package),
                     };
                     let target = match path {
-                        Section::Present(path) => self.paths.join(base, &Relative(path.0.clone())),
+                        Section::Present(path) => {
+                            Option::from(self.paths.join(base, &Relative(path.0.clone())))
+                        }
                         Section::Absent => patching.and_then(|patch| match &patch.replacement {
-                            Replacement::Directory(written) => self
-                                .paths
-                                .join(shared.directory, &Relative(written.0.clone())),
+                            Replacement::Directory(written) => Option::from(
+                                self.paths
+                                    .join(shared.directory, &Relative(written.0.clone())),
+                            ),
                             Replacement::Repository(_) => None,
                         }),
                     };
@@ -131,10 +136,10 @@ impl<P: Paths, C: Conditions, T: RustTargets, I: Instruments> ReadDeclarationsSe
                         package,
                         kind: each.kind,
                         condition: match &each.platform {
-                            Section::Present(platform) => self
-                                .paths
-                                .told(platforms, platform)
-                                .unwrap_or_else(|| PlatformCondition(platform.0.clone())),
+                            Section::Present(platform) => {
+                                Option::from(self.paths.told(platforms, platform))
+                                    .unwrap_or_else(|| PlatformCondition(platform.0.clone()))
+                            }
                             Section::Absent => self.conditions.unconditional(),
                         },
                         optional: each.optional,
@@ -146,7 +151,7 @@ impl<P: Paths, C: Conditions, T: RustTargets, I: Instruments> ReadDeclarationsSe
                         }),
                     });
                 }
-                found
+                DeclaredDependencies(found)
             },
         )
     }
@@ -215,11 +220,7 @@ fn exactness(requirement: &Section<Version>) -> Flag {
 impl<P: Paths, C: Conditions, T: RustTargets, I: Instruments> BatchServicePort
     for DependenciesService<P, C, T, I>
 {
-    fn visit_externs(
-        &self,
-        dependencies: &[Dependency],
-        libraries: &BTreeMap<RepoPath, Library>,
-    ) -> Externs {
+    fn visit_externs(&self, dependencies: &[Dependency], libraries: &PackageLibraries) -> Externs {
         self.instruments.measure(
             PointName::from(concat!(
                 module_path!(),

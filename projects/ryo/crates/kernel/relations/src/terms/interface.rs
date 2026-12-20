@@ -1,7 +1,8 @@
 //! The terms contract.
 
 use crate::terms::types::{
-    AbsenceCause, DeclaredTerm, Symbol, SymbolMeaning, UnknownReason, WordBlock, Wordness,
+    AbsenceCause, DeclaredTerm, Symbol, SymbolMeaning, UnknownReason, WordBlock, WordTexts,
+    Wordness,
 };
 use ryo_table::table::types::NameText;
 use ryo_tree::tree_read::types::ChildOrdinal;
@@ -31,7 +32,7 @@ pub trait TermsServicePort {
     /// The name of an absence cause, as reports write it.
     fn reason_name(&self, cause: AbsenceCause) -> NameText<'static>;
     /// The texts of one word block, in order; Judge traverses this block for each eligible comparison.
-    fn words_of(&self, block: WordBlock) -> Vec<NameText<'static>>;
+    fn words_of(&self, block: WordBlock) -> WordTexts;
     /// The name of the block's owner, as reports write it.
     fn owner_of(&self, block: WordBlock) -> NameText<'static>;
 }

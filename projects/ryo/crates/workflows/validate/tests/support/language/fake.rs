@@ -19,13 +19,14 @@ use ryo_language::connection::concepts::vocabulary::types::{
 use ryo_language::connection::concepts::walk_engine::interface::{
     NumberedReaderServicePort, WalkEngineServicePort,
 };
+use ryo_language::connection::concepts::walk_engine::types::OptionalCapabilities;
 use ryo_language::connection::errors::{ProjectError, WalkError};
 use ryo_language::connection::types::{
     Coverage, FileRelation, ProjectUse, Recognition, RenderSupport, VisitRequest,
 };
 use ryo_language::project::concepts::linked::interface::LinkedServicePort;
 use ryo_operators::run::types::TextCarriage;
-use ryo_relations::catalog::types::{Expansions, OptionalCapability, Relation};
+use ryo_relations::catalog::types::{Expansions, Relation};
 use ryo_relations::cells::types::FileId;
 use ryo_relations::terms::types::{AbsenceCause, UnknownName};
 use ryo_table::table::types::{Count, NameText};
@@ -63,8 +64,8 @@ pub(crate) struct StubWalk;
 impl WalkEngineServicePort for StubWalk {
     type Reader<'a> = StubReader;
 
-    fn capabilities(&self) -> Vec<OptionalCapability> {
-        Vec::new()
+    fn capabilities(&self) -> OptionalCapabilities {
+        OptionalCapabilities::default()
     }
 
     fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> {

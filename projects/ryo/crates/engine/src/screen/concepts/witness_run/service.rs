@@ -1653,11 +1653,12 @@ impl<I: Instruments, G: ProbeServicePort, M: FactWordsServicePort, F: ScreenFile
         for root_idx in &plan.roots {
             let Ok(cert_pos) = prog_state
                 .exact
+                .0
                 .binary_search_by_key(root_idx, |cert| cert.root)
             else {
                 return Presence::Absent;
             };
-            let Some(cert) = prog_state.exact.get(cert_pos) else {
+            let Some(cert) = prog_state.exact.0.get(cert_pos) else {
                 return Presence::Absent;
             };
             if WitnessSessionWriter::with(self.owner, self.file, &mut *self.buffers)

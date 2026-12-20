@@ -1,5 +1,7 @@
 //! Per-file group partitioning and grammar field-word projection service.
 use super::interface::WordProjectionServicePort;
+use super::types::GroupedRuleEntries;
+use crate::file_visit::types::PreparedGroups;
 use crate::file_visit::types::{GroupKey, PreparedGroup};
 use crate::scan::concepts::file_inputs::types::WordSlice;
 use crate::scan::concepts::screening_pass::types::FieldVocabulary;
@@ -69,12 +71,12 @@ impl<D: InternServicePort, I: Instruments> WordProjectionServicePort
     fn group(
         &self,
         bindings: &[ScanBinding],
-        groups: &BTreeMap<GroupKey, PreparedGroup>,
+        groups: &PreparedGroups,
         file: &ScanFile<'_>,
-    ) -> BTreeMap<GroupKey, Vec<GroupRuleEntry>> {
+    ) -> GroupedRuleEntries {
         self.instruments
             .measure(ScanPoint::ScanGroupEntries.into(), || {
-                group_entries_for_file(bindings, groups, file)
+                GroupedRuleEntries(group_entries_for_file(bindings, &groups.0, file))
             })
     }
 

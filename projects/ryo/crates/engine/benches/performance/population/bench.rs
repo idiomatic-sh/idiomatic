@@ -543,6 +543,7 @@ where
     ProjectTablesWriterServicePort::open(&mut writer_session, &[Relation::WorkspaceMember]);
     if !ProjectTablesWriterServicePort::pack_relations(writer_session, &[Relation::WorkspaceMember])
         .map_err(|err| ReplayError::new(format!("pack_relations failed: {err:?}")))?
+        .0
         .contains_key(&Relation::WorkspaceMember)
     {
         return Err(ReplayError::new("pack_relations missing WorkspaceMember"));
@@ -574,7 +575,7 @@ where
         programs,
         &[RuleOrdinal::from(2)],
     );
-    let [first] = selected.as_slice() else {
+    let [first] = selected.0.as_slice() else {
         return Err(ReplayError::new(
             "selected_project_relations expected 1 rule",
         ));

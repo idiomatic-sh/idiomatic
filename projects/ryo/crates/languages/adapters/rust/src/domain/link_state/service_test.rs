@@ -2,12 +2,14 @@
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::conditions::types::PlatformCondition;
-use crate::domain::dependencies::types::Dependency;
+use crate::domain::dependencies::types::{Dependency, PackageLibraries};
 use crate::domain::link_state::interface::LinkStateServicePort;
 use crate::domain::packages::interface::PackagesServicePort as _;
 use crate::domain::packages::types::{Located, Packages, WorkspacePackageMembership};
-use crate::domain::paths::types::{RepoPath, Section};
-use crate::domain::rust_targets::types::{BindingName, Checkout, Inheritance, PackageName};
+use crate::domain::paths::types::{RepoPath, RepoPathSet, Section};
+use crate::domain::rust_targets::types::{
+    BindingName, Checkout, Inheritance, PackageName, PackageTargetRoots,
+};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::Optionality;
 use ryo_language::author::types::FilePath;
@@ -40,11 +42,11 @@ fn declared() -> Packages {
             inheritance: Inheritance::Own,
             replacement: Section::Absent,
         }],
-        roots: BTreeMap::from([(
+        roots: PackageTargetRoots(BTreeMap::from([(
             RepoPath("a".into()),
             BTreeSet::from([RepoPath("a/src/lib.rs".into())]),
-        )]),
-        libraries: BTreeMap::new(),
+        )])),
+        libraries: PackageLibraries::default(),
         outputs: vec![RepoPath("target".into())],
         refused: Vec::new(),
     }
@@ -120,7 +122,7 @@ fn subject(scenario: Input) -> Value {
 
 /// Check a single measured call with no matching project names.
 fn check(service: &impl LinkStateServicePort) {
-    let located = service.located_of(&files(), BTreeSet::new(), declared());
+    let located = service.located_of(&files(), RepoPathSet::default(), declared());
     assert_eq!(located.packages, declared());
     assert!(located.listed.is_some_and(|names| names.is_empty()));
 }

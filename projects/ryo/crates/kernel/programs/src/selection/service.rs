@@ -1,5 +1,5 @@
 //! Measure construction of the chosen graph.
-use super::interface::SelectionServicePort;
+use super::interface::{SelectedServicePort, SelectionServicePort};
 use crate::bind::interface::BindServicePort;
 use crate::load::interface::LoadServicePort;
 use crate::program_snapshot::interface::ProgramSnapshotServicePort;
@@ -17,7 +17,9 @@ impl<I: Instruments, F> SelectionService<I, F> {
         Self { kit, build }
     }
 }
-impl<I: Instruments, F: FnOnce() -> T, T> SelectionServicePort for SelectionService<I, F> {
+impl<I: Instruments, F: FnOnce() -> T, T: SelectedServicePort> SelectionServicePort
+    for SelectionService<I, F>
+{
     type Output = T;
     fn loader(self) -> T
     where

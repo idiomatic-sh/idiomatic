@@ -8,6 +8,29 @@ use ryo_relations::catalog::types::NodeExtent;
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::{CellWord, Count, Position, RowCount};
 
+/// Ordered syntax-tree node positions returned by crossing origin and filter queries.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CrossingNodePositions(pub Vec<Position>);
+
+impl AsRef<[Position]> for CrossingNodePositions {
+    fn as_ref(&self) -> &[Position] {
+        &self.0
+    }
+}
+
+impl From<Vec<Position>> for CrossingNodePositions {
+    fn from(value: Vec<Position>) -> Self {
+        Self(value)
+    }
+}
+
+impl From<CrossingNodePositions> for Vec<Position> {
+    fn from(value: CrossingNodePositions) -> Self {
+        value.0
+    }
+}
+
 /// Deduplicated crossing projection number assigned within one worker and target.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct CrossingOutput(pub u32);

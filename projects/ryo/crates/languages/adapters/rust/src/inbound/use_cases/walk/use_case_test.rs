@@ -4,13 +4,13 @@ use super::fixtures;
 use super::fixtures::{CountingKit, FillProbe, FillSummary, UnsupportedNamedVisitor};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Matched, Word};
-use crate::domain::file_view::interface::FileViewServicePort;
+use crate::domain::file_view::interface::{FileViewServicePort, RelationScopeServicePort};
 use crate::domain::file_view::types::{FileParts, RustFile, VisitScope};
 use crate::domain::mention::constants::MENTION;
 use crate::domain::navigation::interface::NavigationServicePort as _;
 use crate::domain::nodes::types::Node;
 use crate::domain::scopes::interface::ScopesServicePort;
-use crate::domain::scopes::types::Namelessness;
+use crate::domain::scopes::types::{EnclosingFunction, Namelessness};
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
@@ -543,7 +543,10 @@ impl<V: FileViewServicePort> FileViewServicePort for ObservedView<V> {
         self.view.cell(value, symbols, source, words)
     }
 
-    fn fill_relation<'a>(&'a self, file: &'a mut RustFile<'_>) -> impl AsMut<FileParts<'a>> + 'a {
+    fn fill_relation<'a>(
+        &'a self,
+        file: &'a mut RustFile<'_>,
+    ) -> impl RelationScopeServicePort<'a> + 'a {
         self.view.fill_relation(file)
     }
 }
@@ -568,7 +571,7 @@ impl<S: ScopesServicePort> ScopesServicePort for WithoutFunctionNames<S> {
         self.0.function_rows(file, words)
     }
 
-    fn enclosing_function(&self, tree: &Tree<'_>, at: Position) -> Option<Position> {
+    fn enclosing_function(&self, tree: &Tree<'_>, at: Position) -> EnclosingFunction {
         self.0.enclosing_function(tree, at)
     }
 

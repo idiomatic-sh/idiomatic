@@ -4,6 +4,7 @@ use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::module_context::factory;
 use crate::domain::module_context::interface::ModuleContextServicePort;
+use crate::domain::module_context::types::ExtractedBasenames;
 use crate::fixtures::contract::QuietKit;
 use std::path::Path;
 
@@ -159,9 +160,9 @@ fn subject(given: Input) -> &'static str {
 }
 
 fn check(service: &impl ModuleContextServicePort) {
-    let names = service
-        .basenames(Path::new("pkg/sample.py"))
-        .expect("a source below a package");
+    let ExtractedBasenames::Found(names) = service.basenames(Path::new("pkg/sample.py")) else {
+        panic!("a source below a package");
+    };
     assert_eq!(<&str>::from(names.module), "sample");
     assert_eq!(<&str>::from(names.package), "pkg");
 }

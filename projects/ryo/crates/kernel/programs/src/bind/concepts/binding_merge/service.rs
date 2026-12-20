@@ -3,13 +3,13 @@ use super::interface::BindingMergeServicePort;
 use super::types::EffectiveCut;
 use super::types::GraphReuse;
 use super::types::{
-    BindingSlot, EngineSupply, FingerprintHasher, MergedBuild, PublishedEntry, PublishedTailSplit,
-    StepPhase,
+    BindingSlot, BindingSlots, EngineSupply, FingerprintHasher, MergedBuild, PublishedEntries,
+    PublishedEntry, PublishedTailSplit, StepPhase,
 };
 use crate::bind::concepts::binding_merge::types::PublishedReads;
 use crate::bind::concepts::classification::types::TreePartition;
 use crate::bind::concepts::classification::types::{
-    BindStepReach, FilledCandidate, PreparedAttempt,
+    BindStepReach, FilledCandidate, PreparedAttempt, PreparedAttempts,
 };
 use crate::bind::types::{
     BindEntry, BoundEmit, BoundRule, FilledRead, RuleReads, SlicePlanFingerprint, TreeNeed,
@@ -283,10 +283,10 @@ impl<I: Instruments> BindingMergeService<I> {
 impl<I: Instruments> BindingMergeServicePort for BindingMergeService<I> {
     fn publish_entries(
         &self,
-        slots: Vec<BindingSlot>,
-        attempts: Vec<PreparedAttempt>,
+        slots: BindingSlots,
+        attempts: PreparedAttempts,
         build: &MergedBuild,
-    ) -> Vec<PublishedEntry> {
+    ) -> PublishedEntries {
         self.instruments
             .measure(super::constants::PUBLISH_ENTRIES.into(), || {
                 let merged = &build.prepared;
@@ -302,6 +302,7 @@ impl<I: Instruments> BindingMergeServicePort for BindingMergeService<I> {
                 }
 
                 let mut attempt_results: Vec<Option<PublishedEntry>> = attempts
+                    .0
                     .into_iter()
                     .enumerate()
                     .map(|(dense_index, attempt)| {
@@ -319,8 +320,8 @@ impl<I: Instruments> BindingMergeServicePort for BindingMergeService<I> {
                     })
                     .collect();
 
-                let mut published = Vec::with_capacity(slots.len());
-                for slot in slots {
+                let mut published = Vec::with_capacity(slots.0.len());
+                for slot in slots.0 {
                     let item = match slot {
                         BindingSlot::Refused {
                             rule,
@@ -352,7 +353,7 @@ impl<I: Instruments> BindingMergeServicePort for BindingMergeService<I> {
                     };
                     published.push(item);
                 }
-                published
+                PublishedEntries(published)
             })
     }
 }

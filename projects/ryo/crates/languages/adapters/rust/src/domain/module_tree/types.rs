@@ -7,7 +7,8 @@ use ryo_language::author::types::FilePath;
 use std::borrow::Borrow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{Display, Formatter, Result as FmtResult};
-use std::ops::Deref;
+use std::ops::{Deref, DerefMut};
+use std::vec::IntoIter as VecIntoIter;
 
 /// One crate's declared module tree, discovered from its root file. A module path is relative to the crate root; the root module is the empty path.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -260,4 +261,133 @@ pub(crate) struct ModuleSources<'a> {
     pub files: &'a [FilePath],
     /// A missing entry denotes a source with no module facts.
     pub facts: &'a [Option<ModuleFacts>],
+}
+
+/// Result of resolving a written module path to the file(s) owning its longest prefix.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ModuleResolution<'a> {
+    /// Resolved to these owning file(s).
+    Resolved(&'a [RepoPath]),
+    /// Starts outside the crate or does not resolve in this tree.
+    Unresolved,
+}
+
+impl<'a> From<Option<&'a [RepoPath]>> for ModuleResolution<'a> {
+    fn from(value: Option<&'a [RepoPath]>) -> Self {
+        match value {
+            Some(files) => Self::Resolved(files),
+            None => Self::Unresolved,
+        }
+    }
+}
+
+impl<'a> From<ModuleResolution<'a>> for Option<&'a [RepoPath]> {
+    fn from(value: ModuleResolution<'a>) -> Self {
+        match value {
+            ModuleResolution::Resolved(files) => Some(files),
+            ModuleResolution::Unresolved => None,
+        }
+    }
+}
+
+/// Ordered set of known module segment names across a project.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ModuleSegmentSet(pub(crate) BTreeSet<ModuleSegment>);
+
+impl Deref for ModuleSegmentSet {
+    type Target = BTreeSet<ModuleSegment>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl DerefMut for ModuleSegmentSet {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl From<BTreeSet<ModuleSegment>> for ModuleSegmentSet {
+    fn from(value: BTreeSet<ModuleSegment>) -> Self {
+        Self(value)
+    }
+}
+
+impl FromIterator<ModuleSegment> for ModuleSegmentSet {
+    fn from_iter<I>(iter: I) -> Self
+    where
+        I: IntoIterator<Item = ModuleSegment>,
+    {
+        Self(iter.into_iter().collect())
+    }
+}
+
+/// Ordered sequence of declared module segment names.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ModuleSegmentList(pub(crate) Vec<ModuleSegment>);
+
+impl Deref for ModuleSegmentList {
+    type Target = Vec<ModuleSegment>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl DerefMut for ModuleSegmentList {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl IntoIterator for ModuleSegmentList {
+    type Item = ModuleSegment;
+    type IntoIter = VecIntoIter<ModuleSegment>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl From<Vec<ModuleSegment>> for ModuleSegmentList {
+    fn from(value: Vec<ModuleSegment>) -> Self {
+        Self(value)
+    }
+}
+
+/// Deduplicated sequence of unfollowed module declarations.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct UnfollowedModules(pub(crate) Vec<Unfollowed>);
+
+impl Deref for UnfollowedModules {
+    type Target = Vec<Unfollowed>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl DerefMut for UnfollowedModules {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl IntoIterator for UnfollowedModules {
+    type Item = Unfollowed;
+    type IntoIter = VecIntoIter<Unfollowed>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl From<Vec<Unfollowed>> for UnfollowedModules {
+    fn from(value: Vec<Unfollowed>) -> Self {
+        Self(value)
+    }
 }

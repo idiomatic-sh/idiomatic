@@ -18,6 +18,8 @@ use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::errors::TableError;
 use ryo_table::table::interface::TableServicePort as _;
 use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::CellColumn;
+use ryo_table::table::types::RowBuffer;
 use ryo_table::table::types::{
     AnswerLocation, CellKind, CellWord, Count, DirectSlice, FileRenumbering, Half, KeyReach,
     PackedColumn, PopulationEquality, RowCount, RowNumber, ShapeColumn, WordBinding,
@@ -111,9 +113,9 @@ where
                     let rows = reader.rows();
                     let mut replies = Vec::with_capacity(probes.len());
                     for &probe in probes {
-                        let mut matched = Vec::new();
+                        let mut matched = RowBuffer::default();
                         reader.matching(ColumnNumber::from(1), probe, &mut matched);
-                        replies.push(matched);
+                        replies.push(matched.0);
                     }
                     let distinct_keys = store.each_key(&pop, ColumnNumber::from(1)).len();
                     store.release(pop);
@@ -465,7 +467,7 @@ where
                     .map_err(|err| ReplayError::new(err.to_string()))
             })
             .collect::<Result<_, _>>()?;
-        filler.column(column);
+        filler.column(CellColumn(column));
         let slot = filler
             .filled()
             .map_err(|err| ReplayError::new(err.to_string()))?;
@@ -662,10 +664,12 @@ where
         )
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        let mut out = RowBuffer(core::mem::take(&mut state.3));
         state
             .0
             .read(&state.1)
-            .matching(ColumnNumber::from(1), state.2, &mut state.3);
+            .matching(ColumnNumber::from(1), state.2, &mut out);
+        state.3 = out.0;
         &state.3
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)

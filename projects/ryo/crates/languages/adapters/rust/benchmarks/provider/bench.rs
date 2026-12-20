@@ -5,6 +5,7 @@ use core::fmt::Write as _;
 use core::time::Duration;
 use divan::{Bencher, Divan};
 use ryo_language::CatalogServicePort as Catalog;
+use ryo_language::CellColumn;
 use ryo_language::CellWord;
 use ryo_language::ColumnNumber;
 use ryo_language::ColumnSet;
@@ -115,11 +116,12 @@ impl BenchSink {
 }
 
 impl TableFill for BenchSink {
-    fn take(&mut self) -> Vec<CellWord> {
-        self.pool.pop().unwrap_or_default()
+    fn take(&mut self) -> CellColumn {
+        CellColumn(self.pool.pop().unwrap_or_default())
     }
 
-    fn column(&mut self, cells: Vec<CellWord>) {
+    fn column(&mut self, cells: CellColumn) {
+        let cells = cells.0;
         let _measured = std::hint::black_box(&cells);
         self.columns.push(cells);
     }
@@ -169,7 +171,7 @@ impl<F: FactSource> ConsumeServicePort for BenchSession<'_, F> {
         };
         let answers = F::Named::from((facts, &mut [&mut visit.sink])).named(request);
         assert!(
-            matches!(answers.as_slice(), [Ok(FileRows::Complete)]),
+            matches!(answers.0.as_slice(), [Ok(FileRows::Complete)]),
             "benchmark mention fill failed: {answers:?}"
         );
         rows_total += visit.sink.columns.first().map_or(0, Vec::len);

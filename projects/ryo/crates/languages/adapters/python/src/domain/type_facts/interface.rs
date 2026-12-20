@@ -1,6 +1,6 @@
 //! The `type_facts` concept's interface.
 
-use crate::domain::expression_types::types::Resolution;
+use crate::domain::expression_types::types::{Resolution, TypeResolutions};
 use crate::domain::node::types::SyntaxFile;
 use crate::domain::nodes::types::Node;
 use ruff_python_ast::AnyNodeRef;
@@ -18,5 +18,5 @@ pub(crate) trait TypeFactsServicePort {
 
     /// Writes the basic type of every syntax node of `file` into `types`, by place: one pass from the last node to the first, so an
     /// operand's type is known before the operation's is asked.
-    fn resolutions(&self, file: &SyntaxFile<'_>, types: &mut Vec<Resolution>);
+    fn resolutions(&self, file: &SyntaxFile<'_>, types: &mut TypeResolutions);
 }

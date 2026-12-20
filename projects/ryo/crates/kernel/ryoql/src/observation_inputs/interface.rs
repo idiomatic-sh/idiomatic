@@ -1,10 +1,9 @@
 //! Admit observation bindings to the local source namespace.
 use super::errors::ObservationInputsError;
+use super::types::SeenObservationBindings;
 use crate::check::types::BoundObservationInput;
 use crate::check::types::NamedRelationSchema;
-use crate::check::types::ObservationBindingName;
 use ryo_relations::description::types::HostedRelation;
-use std::collections::BTreeSet;
 /// Admit observation bindings to the local source namespace.
 pub trait ObservationInputsServicePort: Send + Sync {
     /// Validates non-catalog collisions and column uniqueness for one observation input.
@@ -13,7 +12,7 @@ pub trait ObservationInputsServicePort: Send + Sync {
     /// Returns the first invalid declaration or name collision.
     fn validate_local_input<'a>(
         &self,
-        seen_bindings: &mut BTreeSet<&'a ObservationBindingName>,
+        seen_bindings: &mut SeenObservationBindings<'a>,
         named: &[NamedRelationSchema],
         hosted: &[HostedRelation],
         input: &'a BoundObservationInput,

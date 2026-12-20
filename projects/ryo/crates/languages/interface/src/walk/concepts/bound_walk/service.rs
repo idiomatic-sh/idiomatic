@@ -22,9 +22,9 @@ impl<I: Instruments, W, C> BoundWalkService<I, W, C> {
         }
     }
 }
-impl<I: Instruments, C: Copy, W: Fn(I) -> R, R> BoundWalkServicePort for BoundWalkService<I, W, C> {
-    type Roles = R;
-    type Constructors = C;
+impl<I: Instruments, C: Copy, W: Fn(I) -> R, R> BoundWalkServicePort<R, C>
+    for BoundWalkService<I, W, C>
+{
     fn parts(&self) -> WalkParts<R, C> {
         self.instruments.measure_leaf(
             PointName::from(concat!(

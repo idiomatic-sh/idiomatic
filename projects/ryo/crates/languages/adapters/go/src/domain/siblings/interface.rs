@@ -1,9 +1,10 @@
 //! Contract for the `siblings` domain concept.
 
-use super::types::{DeclarationPart, Match, Standing, Triviality, WantedSibling};
+use super::types::{
+    DeclarationPart, Match, OpeningToken, PreviousSibling, Standing, Triviality, WantedSibling,
+};
 use crate::domain::file_view::types::WalkedTree;
 use crate::domain::syntax::types::Kind;
-use crate::domain::tokens::types::Token;
 use ryo_language::Count;
 use ryo_language::Position;
 /// Operations for inspecting non-trivia siblings of a walked Go syntax tree element.
@@ -25,13 +26,13 @@ pub(crate) trait SiblingsServicePort {
     /// Counts non-trivia node siblings after `at`.
     fn nodes_after(&self, tree: &WalkedTree<'_>, at: Position) -> Count;
     /// Returns the kind of the immediately preceding non-trivia sibling of `at`.
-    fn previous(&self, tree: &WalkedTree<'_>, at: Position) -> Option<Kind>;
+    fn previous(&self, tree: &WalkedTree<'_>, at: Position) -> PreviousSibling;
     /// Reports whether `at` is the first non-trivia sibling.
     fn first(&self, tree: &WalkedTree<'_>, at: Position) -> Standing;
     /// Reports whether `at` is the last non-trivia sibling.
     fn last(&self, tree: &WalkedTree<'_>, at: Position) -> Standing;
     /// Returns the opening delimiter token of a field list, if any.
-    fn opening(&self, tree: &WalkedTree<'_>, list: Position) -> Option<Token>;
+    fn opening(&self, tree: &WalkedTree<'_>, list: Position) -> OpeningToken;
     /// Distinguish each name from a type following the name list.
     fn name_or_type(&self, tree: &WalkedTree<'_>, at: Position) -> DeclarationPart;
 }

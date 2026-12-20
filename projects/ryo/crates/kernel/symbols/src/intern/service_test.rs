@@ -1,4 +1,5 @@
 //! Numbering and layer lifetime tests.
+use super::types::TextIds;
 use super::types::{
     DictionaryBytes, DictionaryRestoreFault, DictionarySnapshot, PublishedView, ReadPrefix,
     SlotEndOffset,
@@ -219,16 +220,16 @@ fn stream_keeps_prefix_on_error() {
     let input = stream
         .into_iter()
         .inspect(|_| events.borrow_mut().push("poll"));
-    let mut ids = Vec::new();
+    let mut ids = TextIds::default();
     let result = symbols.intern_all(&mut words, input, &mut ids);
     assert_eq!(result, Err(3));
-    assert_eq!(ids, [0.into(), 0.into()]);
+    assert_eq!(ids.0.as_slice(), [0.into(), 0.into()]);
     assert_eq!(*events.borrow(), ["poll", "poll", "poll"]);
-    let mut empty = Vec::new();
+    let mut empty = TextIds::default();
     symbols
         .intern_all(&mut words, Vec::<Result<Vec<u8>, u8>>::new(), &mut empty)
         .unwrap();
-    assert_eq!(empty, []);
+    assert_eq!(empty.0.as_slice(), []);
 }
 
 /// Retained versions share membership roots and expose only their own visible IDs.
@@ -732,17 +733,17 @@ fn check(service: &impl InternServicePort) {
     assert_eq!(service.intern(&mut words, red), TextId::from(0));
     assert_eq!(service.reserve(&mut words, red), TextId::from(1));
     let ids = vec![TextId::from(0), TextId::from(2)];
-    let mut assigned = Vec::new();
+    let mut assigned = TextIds::default();
     assert_eq!(
         service.intern_all(&mut words, [Ok(b"red"), Ok(b"fox")], &mut assigned),
         Ok::<(), u8>(())
     );
-    assert_eq!(assigned, ids);
+    assert_eq!(assigned.0.as_slice(), ids.as_slice());
     assert_eq!(
         service.intern_all(&mut words, [Err(9_u8), Ok(b"owe")], &mut assigned),
         Err(9_u8)
     );
-    assert_eq!(assigned, ids);
+    assert_eq!(assigned.0.as_slice(), ids.as_slice());
     let snapshot = DictionarySnapshot {
         bytes: DictionaryBytes(b"redredfox".to_vec()),
         ends: vec![SlotEndOffset(3), SlotEndOffset(6), SlotEndOffset(9)],

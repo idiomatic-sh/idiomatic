@@ -59,7 +59,7 @@ fn classified_function(service: &impl FieldsServicePort<Instruments = QuietKit>)
     writer.leave_node(4_u32.into());
     writer.leave_node(9_u32.into());
     let mut fields = writer.take_fields();
-    for (index, field) in (0_u32..=u32::MAX).zip(&mut fields) {
+    for (index, field) in (0_u32..=u32::MAX).zip(&mut fields.0) {
         *field = service.classify(&[])(writer.as_ref(), Position::from(index));
     }
     writer.publish_fields(fields);

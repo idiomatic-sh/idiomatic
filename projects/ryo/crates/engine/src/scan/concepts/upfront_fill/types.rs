@@ -6,6 +6,7 @@ use crate::scan::types::{BindingLayout, ScanFile};
 use crate::screen::types::Verdict;
 
 use ryo_plan::lower::types::BindingNumber;
+use ryo_relations::catalog::types::Relation;
 use ryo_relations::description::types::LanguageName;
 use ryo_table::table::types::Count;
 
@@ -48,3 +49,8 @@ pub enum FillStage {
     /// Populate surviving deferred relations.
     Tail,
 }
+
+/// Ordered catalog relations selected for eager upfront filling before screening checks.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct UpfrontRelations(pub Vec<Relation>);

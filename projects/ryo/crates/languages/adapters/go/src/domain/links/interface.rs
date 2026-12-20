@@ -1,7 +1,7 @@
 //! Contract for the `links` domain concept.
 
-use super::types::{GoFileIndex, ImportOutcome, Layout, Linked, Owner};
-use crate::domain::fact_notes::types::{ImportPath, Note};
+use super::types::{GoFileIndex, GoFileNote, ImportOutcome, Layout, Linked, Owner};
+use crate::domain::fact_notes::types::ImportPath;
 use crate::domain::modules::types::{Directory, GoModules, Manifest};
 use ryo_language::FileId;
 use ryo_language::author::types::FilePath;
@@ -21,5 +21,5 @@ pub(crate) trait LinksServicePort: Send + Sync {
         path: &ImportPath,
     ) -> ImportOutcome<'a>;
     /// Computes all cross-file source dependencies and unlinked files for the run.
-    fn linked(&self, files: &[FilePath], notes: &[Option<Note>], modules: GoModules) -> Linked;
+    fn linked(&self, files: &[FilePath], notes: &[GoFileNote], modules: GoModules) -> Linked;
 }

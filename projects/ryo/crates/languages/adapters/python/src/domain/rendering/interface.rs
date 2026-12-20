@@ -1,6 +1,6 @@
 //! The `rendering` concept's interface.
 
-use super::types::{RenderRole, RenderedText};
+use super::types::{RenderMatch, RenderRole};
 use crate::domain::node::types::SyntaxFile;
 use ruff_python_ast::ExprRef;
 use ryo_language::Dictionary;
@@ -28,12 +28,7 @@ pub(crate) trait RenderingServicePort {
     #[must_use = "returns a value that should be used by the caller"]
     fn target(&self, expr: ExprRef<'_>) -> Flag;
 
-    /// The text of `expr` embedded in `role`; none for a form whose embedding the tree does not prove.
+    /// The text of `expr` embedded in `role`; unproven for a form whose embedding the tree does not prove.
     #[must_use = "returns a value that should be used by the caller"]
-    fn render(
-        &self,
-        expr: ExprRef<'_>,
-        role: RenderRole,
-        source: NameText<'_>,
-    ) -> Option<RenderedText>;
+    fn render(&self, expr: ExprRef<'_>, role: RenderRole, source: NameText<'_>) -> RenderMatch;
 }

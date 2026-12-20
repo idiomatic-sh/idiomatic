@@ -14,6 +14,7 @@ use instrumentation::{Instruments, MeasurementCount};
 use rustc_hash::FxHasher;
 use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
 use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::RowBuffer;
 use ryo_table::table::types::{CellWord, DirectSlice, RowHit, RowNumber};
 use std::hash::Hasher as _;
 
@@ -393,14 +394,14 @@ impl<I: Instruments, C: ColumnRead> GroupKeysServicePort for RowGroupsService<&I
         &self,
         keys: &mut DistinctRows,
         input: impl Iterator<Item = RowNumber>,
-        output: &'out mut Vec<RowNumber>,
+        output: &'out mut RowBuffer,
     ) -> &'out [RowNumber] {
         let kit = self.instruments;
         let point = concat!(module_path!(), stringify!(::first_rows)).into();
         let start = kit.enter(point);
 
         keys.clear();
-        output.clear();
+        output.0.clear();
         let columns = self.binding;
         match columns {
             [c0] => {
@@ -409,13 +410,13 @@ impl<I: Instruments, C: ColumnRead> GroupKeysServicePort for RowGroupsService<&I
                         if insert_single_bijective(keys, slice_at(s0, row), row)
                             == Occurrence::First
                         {
-                            output.push(row);
+                            output.0.push(row);
                         }
                     }
                 } else {
                     for row in input {
                         if insert_single_bijective(keys, c0.at(row), row) == Occurrence::First {
-                            output.push(row);
+                            output.0.push(row);
                         }
                     }
                 }
@@ -440,7 +441,7 @@ impl<I: Instruments, C: ColumnRead> GroupKeysServicePort for RowGroupsService<&I
                             if slot.epoch != epoch {
                                 *slot = DistinctSlot { epoch, row, hash };
                                 keys.len += 1;
-                                output.push(row);
+                                output.0.push(row);
                                 break;
                             }
                             if slot.hash == hash
@@ -453,21 +454,25 @@ impl<I: Instruments, C: ColumnRead> GroupKeysServicePort for RowGroupsService<&I
                         }
                     }
                 } else {
-                    output.extend(input.filter(|&row| self.first(keys, row) == Occurrence::First));
+                    output
+                        .0
+                        .extend(input.filter(|&row| self.first(keys, row) == Occurrence::First));
                 }
             }
             _ => {
-                output.extend(input.filter(|&row| self.first(keys, row) == Occurrence::First));
+                output
+                    .0
+                    .extend(input.filter(|&row| self.first(keys, row) == Occurrence::First));
             }
         }
         kit.leave(
             start,
             &[MeasurementCount {
                 name: crate::run::constants::ROWS_OUT.into(),
-                value: u64::try_from(output.len()).unwrap_or(u64::MAX).into(),
+                value: u64::try_from(output.0.len()).unwrap_or(u64::MAX).into(),
             }],
         );
-        output
+        &output.0
     }
 }
 /// Odd 64-bit multiplicative constant for bijective single-word mixing (`ODD_K_64 & 1 == 1`).

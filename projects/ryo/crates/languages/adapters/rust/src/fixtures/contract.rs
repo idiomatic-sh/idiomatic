@@ -3,6 +3,7 @@
 use super::decode;
 use super::decode::{Cell, DecodeContext, Point};
 use ryo_language::CatalogServicePort as _;
+use ryo_language::CellColumn;
 use ryo_language::CellKind;
 use ryo_language::CellWord;
 use ryo_language::CellsServicePort as _;
@@ -627,11 +628,12 @@ pub(crate) struct ColumnSink {
 }
 
 impl TableFill for ColumnSink {
-    fn take(&mut self) -> Vec<CellWord> {
-        Vec::new()
+    fn take(&mut self) -> CellColumn {
+        CellColumn(Vec::new())
     }
 
-    fn column(&mut self, cells: Vec<CellWord>) {
+    fn column(&mut self, cells: CellColumn) {
+        let cells = cells.0;
         self.columns
             .push(cells.into_iter().map(u64::from).collect());
     }

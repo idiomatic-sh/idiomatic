@@ -81,3 +81,30 @@ pub(crate) struct AnnotationScratch {
     /// The comprehension clauses of one generator.
     pub(crate) clauses: Vec<Position>,
 }
+
+/// Optional `from __future__ import annotations` module flag supplied for target classification.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FutureAnnotationsFlag {
+    /// The module reported this flag value.
+    Reported(Flag),
+    /// The module did not report a future-annotations flag.
+    Unreported,
+}
+
+impl From<Option<Flag>> for FutureAnnotationsFlag {
+    fn from(value: Option<Flag>) -> Self {
+        match value {
+            Some(flag) => Self::Reported(flag),
+            None => Self::Unreported,
+        }
+    }
+}
+
+impl From<FutureAnnotationsFlag> for Option<Flag> {
+    fn from(value: FutureAnnotationsFlag) -> Self {
+        match value {
+            FutureAnnotationsFlag::Reported(flag) => Some(flag),
+            FutureAnnotationsFlag::Unreported => None,
+        }
+    }
+}

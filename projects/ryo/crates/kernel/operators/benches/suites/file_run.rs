@@ -47,6 +47,7 @@ use ryo_replay::{
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::table::schema::Shape;
+use ryo_table::table::types::RowBuffer;
 use ryo_table::table::types::{CellKind, ShapeColumn};
 use ryo_tree::tree_read::interface::TreeReadServicePort;
 use std::collections::BTreeMap;
@@ -283,7 +284,7 @@ impl<G: RowGroupsServicePort + 'static> ReplayCase<RecordingKit, (RecordingKit, 
                 let mut aggregate = Groups::<u64>::default();
                 let mut keys = DistinctRows::default();
                 let mut field_keys = DistinctRows::default();
-                let mut bulk = Vec::new();
+                let mut bulk = RowBuffer::default();
                 let mut incremental = Vec::new();
                 let mut emitted = Vec::new();
                 let mut probes = Vec::new();
@@ -318,7 +319,7 @@ impl<G: RowGroupsServicePort + 'static> ReplayCase<RecordingKit, (RecordingKit, 
                 let counts = aggregate.into_iter().map(|record| record.value).collect();
                 Ok(GroupObservations {
                     after_reset,
-                    bulk,
+                    bulk: bulk.0,
                     incremental,
                     emitted,
                     counts,

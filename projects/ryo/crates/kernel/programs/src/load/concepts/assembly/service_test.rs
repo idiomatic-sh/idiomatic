@@ -9,8 +9,8 @@ use crate::cases::base;
 use crate::cases::catalog_rel;
 use crate::cases::simple_rule;
 use crate::composition::LoadParts;
-use crate::load::concepts::catalog_parse::types::ParsedLoad;
 use crate::load::concepts::catalog_parse::types::RuleOrderEntry;
+use crate::load::concepts::catalog_parse::types::{ParsedLoad, PreRefusedRules};
 use crate::load::interface::LoadServicePort as _;
 use crate::load::types::ProgramAbsentWordView;
 use crate::load::types::ProgramBasesView;
@@ -69,6 +69,7 @@ use ryo_relations::terms::types::SymbolMeaning;
 use ryo_relations::terms::types::UnknownReason;
 use ryo_relations::terms::types::Wordness;
 
+use ryo_relations::terms::types::WordTexts;
 use ryo_ryoql::parse::types::RuleText;
 use ryo_ryoql::query_tokens::types::Attribution;
 use ryo_ryoql::query_tokens::types::ByteOffset;
@@ -82,13 +83,12 @@ use ryo_symbols::lookup::types::TextLookup;
 use ryo_table::table::types::ColumnName;
 use ryo_table::table::types::Count;
 use ryo_table::table::types::NameText;
-use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 
 /// Custom [`Terms`] mock returning explicit declared terms.
 struct SampleTerms;
 impl Terms for SampleTerms {
-    fn words_of(&self, block: WordBlock) -> Vec<NameText<'static>> {
+    fn words_of(&self, block: WordBlock) -> WordTexts {
         crate::graph::terms(Off).words_of(block)
     }
     fn owner_of(&self, block: WordBlock) -> NameText<'static> {
@@ -579,7 +579,7 @@ fn check_empty(service: &impl AssemblyServicePort) {
         ParsedLoad {
             packs: Vec::new(),
             order: Vec::new(),
-            pre_refused: HashMap::new(),
+            pre_refused: PreRefusedRules::default(),
         },
     );
     assert_eq!(loaded.refused.len(), 0);
@@ -607,7 +607,7 @@ fn check(service: &impl AssemblyServicePort) {
     let empty = ParsedLoad {
         packs: Vec::new(),
         order: Vec::new(),
-        pre_refused: HashMap::new(),
+        pre_refused: PreRefusedRules::default(),
     };
     let missing = ParsedLoad {
         packs: Vec::new(),
@@ -615,7 +615,7 @@ fn check(service: &impl AssemblyServicePort) {
             ordinal,
             role: RuleRole::Emits,
         }],
-        pre_refused: HashMap::new(),
+        pre_refused: PreRefusedRules::default(),
     };
     assert_eq!(service.build(&request, empty), ExpectedLoad::Empty);
     assert_eq!(

@@ -7,12 +7,15 @@ use query_fixture::QueryScenario;
 use ryo_engine::rule_budget::types::BudgetCheck;
 use ryo_query::inbound::use_cases::query::errors::QueryError;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
+use ryo_query::inbound::use_cases::query::types::BatchQueryOutcomes;
+use ryo_query::inbound::use_cases::query::types::BatchQueryRequests;
+use ryo_query::inbound::use_cases::query::types::QueryKeptScopes;
 use ryo_query::inbound::use_cases::query::types::{
     BatchQueryRequest, CacheSelection, CorpusSelection, EmptyHeadings, MaxRows, MemorySelection,
     QueryBasisPoints, QueryBatchReport, QueryBuildIdentity, QueryBuildTag, QueryCacheKeepOutcome,
-    QueryCacheSnapshot, QueryConfig, QueryHeadingsSelection, QueryKeptScope, QueryMemoryBytes,
-    QueryReport, QueryRow, QueryWorkers, RefusalSelection, RunReport, RunRequest,
-    SchedulerSelection, SessionReportOutput, SessionReportSelection, UnspannedRefusal,
+    QueryCacheSnapshot, QueryConfig, QueryHeadingsSelection, QueryMemoryBytes, QueryReport,
+    QueryRow, QueryWorkers, RefusalSelection, RunReport, RunRequest, SchedulerSelection,
+    SessionReportOutput, SessionReportSelection, UnspannedRefusal,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -53,17 +56,11 @@ impl<U: QueryUseCase> QueryUseCase for Measured<U> {
         self.0.query(request)
     }
 
-    fn query_batch(
-        &self,
-        requests: Vec<BatchQueryRequest>,
-    ) -> Vec<Result<QueryReport, QueryError>> {
+    fn query_batch(&self, requests: BatchQueryRequests) -> BatchQueryOutcomes<QueryError> {
         self.0.query_batch(requests)
     }
 
-    fn query_batch_with_tally(
-        &self,
-        requests: Vec<BatchQueryRequest>,
-    ) -> QueryBatchReport<QueryError> {
+    fn query_batch_with_tally(&self, requests: BatchQueryRequests) -> QueryBatchReport<QueryError> {
         self.0.query_batch_with_tally(requests)
     }
 
@@ -83,7 +80,7 @@ impl<U: QueryUseCase> QueryUseCase for Measured<U> {
         self.0.cache_read()
     }
 
-    fn cache_keep(&self, scopes: Vec<QueryKeptScope>) -> Result<QueryCacheKeepOutcome, QueryError> {
+    fn cache_keep(&self, scopes: QueryKeptScopes) -> Result<QueryCacheKeepOutcome, QueryError> {
         self.0.cache_keep(scopes)
     }
 

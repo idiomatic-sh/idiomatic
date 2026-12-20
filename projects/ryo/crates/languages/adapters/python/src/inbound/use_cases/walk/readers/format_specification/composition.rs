@@ -10,6 +10,7 @@ use crate::domain::spec_facts::constants::BRACE_STRING;
 use crate::domain::standard_format_spec::interface::{
     StandardFormatSpecProjectionServicePort as _, StandardFormatSpecServicePort,
 };
+use crate::domain::standard_format_spec::types::ConversionChoice;
 use crate::domain::standard_format_spec::types::{
     FStringInput, FormatSpecText, StandardFormatTarget,
 };
@@ -71,7 +72,8 @@ where
                     outcome: spelling.fixed_word(words, memo, writer.label(outcome)),
                     invalid_type: writer.invalid_type_word(words, outcome),
                     selector: spelling.word(words, NameText::from(field.selector_text.0.as_ref())),
-                    conversion: writer.conversion_word(words, field.conversion),
+                    conversion: writer
+                        .conversion_word(words, ConversionChoice::from(field.conversion)),
                     file: syntax.file,
                     span: nodes.span_at(&syntax, id),
                 });

@@ -498,6 +498,35 @@ pub(crate) struct ScalarText<'a>(pub &'a str);
 #[derive(Debug, Default)]
 #[cfg_attr(test, derive(PartialEq, Eq))]
 pub struct MadeText(pub Vec<u8>);
+
+/// Pre-opened column readers for one input source in plan order.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SourceColumns<C>(pub Vec<C>);
+
+impl<C> From<Vec<C>> for SourceColumns<C> {
+    fn from(value: Vec<C>) -> Self {
+        Self(value)
+    }
+}
+
+impl<C> From<SourceColumns<C>> for Vec<C> {
+    fn from(value: SourceColumns<C>) -> Self {
+        value.0
+    }
+}
+
+impl<C> AsRef<[C]> for SourceColumns<C> {
+    fn as_ref(&self) -> &[C] {
+        &self.0
+    }
+}
+
+impl<C> AsMut<[C]> for SourceColumns<C> {
+    fn as_mut(&mut self) -> &mut [C] {
+        &mut self.0
+    }
+}
 /// The binary64 numeric domain of build 139.
 #[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
 pub(crate) struct NumericValue(pub f64);

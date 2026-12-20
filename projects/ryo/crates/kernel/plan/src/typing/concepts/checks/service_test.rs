@@ -60,7 +60,8 @@ fn output_checks_preserve_field_order_and_require_subject_and_every_key() {
     assert_eq!(
         owner
             .output_headings(&fields, &file, std::slice::from_ref(&id), span)
-            .expect("valid emit"),
+            .expect("valid emit")
+            .0,
         [id.clone(), file.clone()]
     );
     assert!(matches!(
@@ -93,7 +94,10 @@ fn check(service: &impl ChecksServicePort) {
     };
     assert_eq!(
         service.output_headings(&fields, &file, std::slice::from_ref(&id), span),
-        Ok(vec![file.clone(), id.clone()])
+        Ok(crate::arguments::types::ColumnNames(vec![
+            file.clone(),
+            id.clone()
+        ]))
     );
     assert_eq!(
         service.output_headings(&fields[..1], &file, &[id], span),

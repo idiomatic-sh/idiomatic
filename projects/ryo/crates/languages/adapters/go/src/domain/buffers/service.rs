@@ -25,10 +25,13 @@ impl<I: Instruments> BuffersService<(I, PointName)> {
     }
 }
 impl<I: Instruments> BuffersServicePort for BuffersService<(I, PointName)> {
+    type Instruments = I;
     type Storage<B: Send + 'static> = BuffersService<Self, B, fn(&mut B)>;
-    fn measure_reset(&self) -> impl Drop + '_ {
-        let (observer, point) = &self.policy;
-        observer.span(*point)
+    fn instruments(&self) -> &Self::Instruments {
+        &self.policy.0
+    }
+    fn reset_point(&self) -> PointName {
+        self.policy.1
     }
 }
 impl<P: BuffersServicePort, B, R> From<(P, B, R)> for BuffersService<P, B, R> {
@@ -49,7 +52,7 @@ impl<I: BuffersServicePort, B: Send + 'static, R: Fn(&mut B) + Send + 'static>
     WalkScratchServicePort for BuffersService<I, B, R>
 {
     fn reset_after_file(&mut self) {
-        let _span = self.policy.measure_reset();
+        let _span = self.policy.instruments().span(self.policy.reset_point());
         (self.reset)(&mut self.state);
     }
 }

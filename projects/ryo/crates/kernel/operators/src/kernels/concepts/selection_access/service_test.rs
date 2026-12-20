@@ -8,6 +8,9 @@ use crate::kernels::concepts::select_uniqueness::interface::SelectUniquenessServ
 use crate::kernels::concepts::select_uniqueness::types::ProjectionFacts;
 use crate::kernels::concepts::select_uniqueness::types::RowDelivery;
 use crate::kernels::concepts::selection_compiler::interface::SelectionCompilerServicePort as _;
+use crate::kernels::concepts::selection_compiler::types::{
+    BoundProjectionValues, DeferredAdmission,
+};
 use crate::kernels::types::SelectionPolicies;
 use crate::operands::types::{
     CountMark, ProbeMark, RowCondition, SelectItem, SelectSource, SelectedColumns,
@@ -131,8 +134,10 @@ fn build_selection_preserves_deferred_fault_and_records_both_decisions() {
             work.node,
             &[&bound.source_shapes[0]],
             Scalar::Value(CellKind::Flag, 1.into()),
-            vec![Scalar::Column(0.into(), 0.into(), CellKind::Node)],
-            fault.clone(),
+            BoundProjectionValues(vec![Scalar::Column(0.into(), 0.into(), CellKind::Node)]),
+            fault
+                .clone()
+                .map_or(DeferredAdmission::Admitted, DeferredAdmission::Deferred),
         );
         assert_eq!(result.admission, fault);
         assert!(matches!(result.candidates, Candidates::All));
@@ -237,8 +242,8 @@ fn the_worker_accepts_independent_candidate_and_duplicate_policies() {
         work.node,
         &source,
         condition(),
-        vec![Scalar::Value(CellKind::Flag, 1.into())],
-        None,
+        BoundProjectionValues(vec![Scalar::Value(CellKind::Flag, 1.into())]),
+        DeferredAdmission::Admitted,
     );
     assert!(matches!(baseline.candidates, Candidates::Literal { .. }));
     assert_eq!(baseline.multiplicity, Multiplicity::All);
@@ -247,8 +252,8 @@ fn the_worker_accepts_independent_candidate_and_duplicate_policies() {
         work.node,
         &source,
         condition(),
-        vec![Scalar::Value(CellKind::Flag, 1.into())],
-        None,
+        BoundProjectionValues(vec![Scalar::Value(CellKind::Flag, 1.into())]),
+        DeferredAdmission::Admitted,
     );
     assert!(matches!(custom.candidates, Candidates::All));
     assert_eq!(custom.multiplicity, Multiplicity::Distinct);

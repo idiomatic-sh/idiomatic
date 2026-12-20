@@ -2,8 +2,7 @@
 use super::types::{PatternEvalCtx, WalkOutcome};
 use crate::compare::types::LiteralWord;
 use crate::operands::types::ExistsMark;
-use crate::prefix::types::PrefixKindDispatch;
-use crate::prefix::types::{MatcherFileState, SpanEpochs};
+use crate::prefix::types::{MatcherFileState, PositionStack, PrefixKindDispatch, SpanEpochs};
 use crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS;
 use crate::prepare::concepts::prefix::types::{
     AxisPatternDir, ChildCountSpec, ExistentialCheck, NodeCheck, PatternGuard, PrefixMatcherId,
@@ -82,7 +81,7 @@ pub trait PrefixPatternWalkServicePort {
         frame: &PatternEvalCtx<'_>,
         check: &ExistentialCheck,
         host_pos: Position,
-        desc_stack: &mut Vec<Position>,
+        desc_stack: &mut PositionStack,
     ) -> EvalOutcome;
     /// Yield matches in the original traversal order and stop at the first invalid span.
     fn axis<'a>(
@@ -92,7 +91,7 @@ pub trait PrefixPatternWalkServicePort {
         direction: AxisPatternDir,
         domain: &'a NodeCheck,
         exists: ExistsMark,
-        desc_stack: &'a mut Vec<Position>,
+        desc_stack: &'a mut PositionStack,
     ) -> impl Iterator<Item = ControlFlow<WalkOutcome, Position>> + 'a;
     /// Iterate the direct children admitted by the current extent.
     fn children<'a>(

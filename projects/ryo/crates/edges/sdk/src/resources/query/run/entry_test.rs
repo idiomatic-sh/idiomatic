@@ -4,6 +4,7 @@
 use super::super::cache::types::CacheAdapter;
 use super::super::lint::errors::LintError as QueryError;
 use super::super::lint::interface::LintEntryServicePort as _;
+use super::super::lint::types::QueryRequests;
 use super::super::lint::types::{
     ClosedInventory, Corpus, CorpusListing, Linter, NamedQuery, ProjectAuthorityInputs,
     QueryApplicability, QueryReport, QueryRequest, RepositorySource, RuleId, RuleIdSchema,
@@ -68,9 +69,12 @@ use ryo_operators::run::types::{StepCount, TextCarriage};
 use ryo_plan::lower::schema::RuleId as CoreRuleId;
 use ryo_query::inbound::use_cases::query::errors::QueryError as CoreQueryError;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
+use ryo_query::inbound::use_cases::query::types::BatchQueryOutcomes;
+use ryo_query::inbound::use_cases::query::types::BatchQueryRequests;
+use ryo_query::inbound::use_cases::query::types::QueryKeptScopes;
 use ryo_query::inbound::use_cases::query::types::{
     BatchQueryRequest, FailedPort, MemorySelection, QueryBatchReport, QueryBuildIdentity,
-    QueryCacheKeepOutcome, QueryCacheSnapshot, QueryDiagnostic, QueryKeptScope, QueryMemoryBytes,
+    QueryCacheKeepOutcome, QueryCacheSnapshot, QueryDiagnostic, QueryMemoryBytes,
     QueryReport as CoreQueryReport, QueryRoundTally, RefusalAttribution,
     RunReport as CoreRunReport, RunRequest as CoreRunRequest, SessionReportOutput,
 };
@@ -170,32 +174,32 @@ impl QueryUseCase for ScriptedQueryUseCase {
         panic!("LintEntryService dispatches through query_batch")
     }
 
-    fn query_batch(
-        &self,
-        requests: Vec<BatchQueryRequest>,
-    ) -> Vec<Result<CoreQueryReport, CoreQueryError>> {
+    fn query_batch(&self, requests: BatchQueryRequests) -> BatchQueryOutcomes<CoreQueryError> {
         let _prev = self.calls.fetch_add(1_usize, Ordering::Relaxed);
-        requests
-            .into_iter()
-            .enumerate()
-            .map(|(idx, _)| {
-                if idx == 0_usize {
-                    Ok(CoreQueryReport::default())
-                } else {
-                    Err(CoreQueryError::Execution {
-                        reason: String::from("scripted refusal"),
-                    })
-                }
-            })
-            .collect()
+        BatchQueryOutcomes(
+            requests
+                .0
+                .into_iter()
+                .enumerate()
+                .map(|(idx, _)| {
+                    if idx == 0_usize {
+                        Ok(CoreQueryReport::default())
+                    } else {
+                        Err(CoreQueryError::Execution {
+                            reason: String::from("scripted refusal"),
+                        })
+                    }
+                })
+                .collect(),
+        )
     }
 
     fn query_batch_with_tally(
         &self,
-        requests: Vec<BatchQueryRequest>,
+        requests: BatchQueryRequests,
     ) -> QueryBatchReport<CoreQueryError> {
         QueryBatchReport {
-            results: self.query_batch(requests),
+            results: self.query_batch(requests).0,
             round_tally: QueryRoundTally::default(),
         }
     }
@@ -216,7 +220,7 @@ impl QueryUseCase for ScriptedQueryUseCase {
         panic!("cache_read unused by scripted lint double")
     }
 
-    fn cache_keep(&self, _: Vec<QueryKeptScope>) -> Result<QueryCacheKeepOutcome, CoreQueryError> {
+    fn cache_keep(&self, _: QueryKeptScopes) -> Result<QueryCacheKeepOutcome, CoreQueryError> {
         panic!("cache_keep unused by scripted lint double")
     }
 
@@ -237,16 +241,13 @@ impl QueryUseCase for PanickingQueryUseCase {
         panic!("simulated inner query panic")
     }
 
-    fn query_batch(
-        &self,
-        _requests: Vec<BatchQueryRequest>,
-    ) -> Vec<Result<CoreQueryReport, CoreQueryError>> {
+    fn query_batch(&self, _requests: BatchQueryRequests) -> BatchQueryOutcomes<CoreQueryError> {
         panic!("simulated inner query panic")
     }
 
     fn query_batch_with_tally(
         &self,
-        _requests: Vec<BatchQueryRequest>,
+        _requests: BatchQueryRequests,
     ) -> QueryBatchReport<CoreQueryError> {
         panic!("simulated inner query panic")
     }
@@ -267,7 +268,7 @@ impl QueryUseCase for PanickingQueryUseCase {
         panic!("simulated inner query panic")
     }
 
-    fn cache_keep(&self, _: Vec<QueryKeptScope>) -> Result<QueryCacheKeepOutcome, CoreQueryError> {
+    fn cache_keep(&self, _: QueryKeptScopes) -> Result<QueryCacheKeepOutcome, CoreQueryError> {
         panic!("simulated inner query panic")
     }
 
@@ -743,14 +744,14 @@ fn check_measured_forwarding_and_panic_guard() -> RunVerdict {
         },
         kit.clone(),
     );
-    assert_eq!(measured.lint(Vec::new()).len(), 0_usize);
+    assert_eq!(measured.lint(QueryRequests(Vec::new())).0.len(), 0_usize);
     assert_eq!(calls.load(Ordering::Relaxed), 0_usize);
 
     let batch = vec![
         empty_request(PathBuf::from("."), Corpus::Given(Vec::new())),
         empty_request(PathBuf::from("."), Corpus::Given(Vec::new())),
     ];
-    let answers = measured.lint(batch);
+    let answers = measured.lint(QueryRequests(batch)).0;
     assert_eq!(answers[0], Ok(QueryReport::default()));
     assert!(matches!(answers[1], Err(QueryError::Execution { .. })));
 
@@ -772,10 +773,10 @@ fn check_measured_forwarding_and_panic_guard() -> RunVerdict {
     let panicking =
         super::super::lint::composition::build(PanickingQueryUseCase, panic_kit.clone());
     let caught = std::panic::catch_unwind(AssertUnwindSafe(|| {
-        drop(panicking.lint(vec![empty_request(
+        drop(panicking.lint(QueryRequests(vec![empty_request(
             PathBuf::from("."),
             Corpus::Given(Vec::new()),
-        )]));
+        )])));
     }));
     assert!(
         matches!(&caught, Err(payload) if payload.downcast_ref::<&str>().is_some()),

@@ -1,11 +1,11 @@
 //! The `dependencies` service's cases, on values alone.
 use super::interface::BatchServicePort as _;
 use super::interface::ReadDeclarationsServicePort as _;
-use super::types::{Dependency, Shared};
+use super::types::{Dependency, PackageLibraries, Shared};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::conditions::interface::ConditionsServicePort as Conditions;
-use crate::domain::conditions::types::PlatformCondition;
+use crate::domain::conditions::types::{PendingPlatforms, PlatformCondition};
 use crate::domain::dependencies::interface::DependenciesServicePort;
 use crate::domain::paths::types::{Asked, RepoPath, Section};
 use crate::domain::rust_targets::interface::CrateNamesServicePort as RustTargets;
@@ -21,7 +21,6 @@ use ryo_language::DependencyOrigin;
 use ryo_language::Flag;
 use ryo_language::Optionality;
 use std::collections::BTreeMap;
-use std::collections::BTreeSet;
 
 /// What a row of the cases does.
 #[derive(Clone, Copy)]
@@ -318,7 +317,10 @@ fn externs() -> Value {
         root: RepoPath("dep/src/lib.rs".into()),
         name: TargetName("library".into()),
     };
-    let libraries = BTreeMap::from([(source.clone(), library.clone()), (target.clone(), library)]);
+    let libraries = PackageLibraries(BTreeMap::from([
+        (source.clone(), library.clone()),
+        (target.clone(), library),
+    ]));
     let local = Dependency {
         source: source.clone(),
         target: Some(target),
@@ -376,8 +378,8 @@ fn externs() -> Value {
 /// Use a recognizable spelling for the default dependency condition.
 struct AlternateConditions;
 impl Conditions for AlternateConditions {
-    fn pending(&self, asked: &mut Asked<Platform, PlatformCondition>) -> BTreeSet<Platform> {
-        std::mem::take(&mut asked.wanted)
+    fn pending(&self, asked: &mut Asked<Platform, PlatformCondition>) -> PendingPlatforms {
+        PendingPlatforms(std::mem::take(&mut asked.wanted))
     }
     fn unconditional(&self) -> PlatformCondition {
         PlatformCondition("selected".into())

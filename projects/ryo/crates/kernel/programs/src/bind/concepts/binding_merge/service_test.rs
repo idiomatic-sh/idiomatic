@@ -584,7 +584,16 @@ fn check(owner: &impl BindingMergeServicePort, kit: &Recorder) {
         ExpectedEntry::MissingEmit(rule, binding),
         ExpectedEntry::Unresolved(rule, BindingNumber(1.into())),
     ];
-    assert_eq!(owner.publish_entries(slots, Vec::new(), &build), expected);
+    assert_eq!(
+        owner
+            .publish_entries(
+                slots.into(),
+                crate::bind::concepts::classification::types::PreparedAttempts(Vec::new()),
+                &build
+            )
+            .0,
+        expected
+    );
     let recording = kit.snapshot().unwrap();
     let points = &recording.threads[&std::thread::current().id()].points;
     assert_eq!(

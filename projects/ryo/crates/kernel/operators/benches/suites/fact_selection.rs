@@ -34,7 +34,7 @@ use ryo_operators::operator_catalog::concepts::ordered_dfs_kernel::{
 };
 use ryo_operators::operator_catalog::concepts::output_binding::{
     factory as output_binding,
-    interface::{OutputBindingServicePort, RowsOutput},
+    interface::{OutputBindingServicePort, RowsOutputServicePort},
 };
 use ryo_operators::operator_catalog::errors::OperatorFault;
 use ryo_operators::operator_catalog::interface::OperatorCatalogServicePort as _;
@@ -516,8 +516,11 @@ impl<P: OutputBindingServicePort + 'static, const REVERSE: bool, const POLICIES:
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         let mut out = TestWriter::new(&state.shape);
-        <P::Rows as RowsOutput<_>>::Writer::from((state.worker.output_policy(), &mut out))
-            .write_rows(&state.rows);
+        <P::Rows as RowsOutputServicePort<_>>::Writer::from((
+            state.worker.output_policy(),
+            &mut out,
+        ))
+        .write_rows(&state.rows);
         TableWrite::finish(out)
     }
 

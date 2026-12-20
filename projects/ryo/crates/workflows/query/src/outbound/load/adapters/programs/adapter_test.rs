@@ -53,7 +53,7 @@ fn forwards_groups_in_order_and_records_points() {
     let metered = fixtures::uncached_adapter(mock.clone(), recorder.clone());
 
     let empty = metered.load(LoadGroups { groups: &[] });
-    assert!(empty.is_empty());
+    assert!(empty.0.is_empty());
     assert!(
         mock.seen
             .lock()
@@ -114,7 +114,7 @@ fn forwards_groups_in_order_and_records_points() {
     ];
 
     let loaded = metered.load(LoadGroups { groups: &groups });
-    assert_eq!(loaded.len(), 2_usize);
+    assert_eq!(loaded.0.len(), 2_usize);
 
     let captured = mock.seen.lock().unwrap_or_else(PoisonError::into_inner);
     assert_eq!(
@@ -171,7 +171,7 @@ fn project_and_file_inputs_have_distinct_programs() {
             languages: &[],
         };
         let results = adapter.load(LoadGroups { groups: &[group] });
-        let [item] = results.as_slice() else {
+        let [item] = results.0.as_slice() else {
             panic!("expected a single group")
         };
         assert!(item.refused.is_empty(), "{:?}", item.refused);
@@ -228,7 +228,7 @@ fn unavailable_or_disabled_cache_loads_without_computing_a_key() {
             Arc::clone(&key_calls),
             recorder.clone(),
         );
-        assert_eq!(adapter.load(LoadGroups { groups: &groups }).len(), 1);
+        assert_eq!(adapter.load(LoadGroups { groups: &groups }).0.len(), 1);
         assert_eq!(loader.seen.lock().expect("seen loads").len(), 1);
         assert_eq!(key_calls.load(Ordering::SeqCst), 0_usize);
         let snapshot = recorder.snapshot().expect("balanced load spans");
@@ -284,7 +284,7 @@ fn miss_writes_pack_hit_skips_loader_and_corrupt_pack_recovers() {
     };
 
     let first = adapter.load(LoadGroups { groups: &[group] });
-    assert!(first[0].refused.is_empty());
+    assert!(first.0[0].refused.is_empty());
     assert_eq!(calls.load(Ordering::SeqCst), 1_usize);
     assert_eq!(
         fixtures::group_outcome_count(&recorder, LoadOutcome::Miss),
@@ -300,7 +300,7 @@ fn miss_writes_pack_hit_skips_loader_and_corrupt_pack_recovers() {
     let frame = fs::read(&pack_path).expect("persisted pack");
 
     let second = adapter.load(LoadGroups { groups: &[group] });
-    assert!(second[0].refused.is_empty());
+    assert!(second.0[0].refused.is_empty());
     assert_eq!(calls.load(Ordering::SeqCst), 1_usize);
     assert_eq!(
         fixtures::group_outcome_count(&recorder, LoadOutcome::Hit),
@@ -311,7 +311,7 @@ fn miss_writes_pack_hit_skips_loader_and_corrupt_pack_recovers() {
     fs::write(&pack_path, b"corrupted bytes").expect("corrupt pack file");
     let third = adapter.load(LoadGroups { groups: &[group] });
     assert_eq!(calls.load(Ordering::SeqCst), 2_usize);
-    assert!(third[0].refused.is_empty());
+    assert!(third.0[0].refused.is_empty());
     assert_eq!(fs::read(&pack_path).expect("repaired pack"), frame);
 
     let _fourth = adapter.load(LoadGroups { groups: &[group] });
@@ -361,7 +361,7 @@ fn refused_rules_are_never_cached() {
         groups: &[bad_group],
     });
     assert!(
-        !res[0].refused.is_empty(),
+        !res.0[0].refused.is_empty(),
         "missing rule text must be refused"
     );
     assert!(

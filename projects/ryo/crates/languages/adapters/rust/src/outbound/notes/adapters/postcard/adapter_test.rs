@@ -5,8 +5,8 @@ use crate::cases::{Case, CaseName, Expect, Matched, Word};
 use crate::domain::fact_notes::interface::FactNotesServicePort as _;
 use crate::domain::fact_notes::types::{Note, NoteFlag};
 use crate::domain::module_tree::types::{
-    Body, Cleanliness, EnclosingBlock, ModDeclaration, ModuleFacts, ModuleSegment, ModuleSpelling,
-    WrittenPathRef,
+    Body, Cleanliness, EnclosingBlock, ModDeclaration, ModuleFacts, ModuleSegment,
+    ModuleSegmentSet, ModuleSpelling, WrittenPathRef,
 };
 use crate::domain::paths::types::Section;
 use crate::domain::rust_targets::types::WrittenPath;
@@ -90,7 +90,10 @@ fn read_back() -> Result<String, NotesError> {
     note.map(|each| {
         (crate::domain::fact_notes::factory::new(QuietKit).facts_of(
             &each,
-            &BTreeSet::from([ModuleSegment("serde".into()), ModuleSegment("leaf".into())]),
+            &ModuleSegmentSet(BTreeSet::from([
+                ModuleSegment("serde".into()),
+                ModuleSegment("leaf".into()),
+            ])),
         ) == facts())
         .to_string()
     })

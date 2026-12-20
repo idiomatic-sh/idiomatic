@@ -3,15 +3,18 @@ use super::constants::NAME_LIKE_CONSTANT;
 use super::constants::NAMED;
 use super::types::Declaration;
 use super::types::DeclarationReaders;
-use super::types::IncompleteDeclaration;
-
+use super::types::FoundDeclaration;
 use super::types::Implementation;
+use super::types::ImplementationMatch;
+use super::types::IncompleteDeclaration;
+use super::types::NamedKind;
 use crate::domain::bindings::types::Constness;
 use crate::domain::bindings::types::LetPattern;
 use crate::domain::bindings::types::PossibleConstant;
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::FileParts;
 use crate::domain::file_view::types::VisitScope;
+use crate::domain::navigation::types::FoundPosition;
 use crate::domain::nodes::types::Node;
 use crate::domain::references::interface::ReferencesServicePort;
 use crate::domain::refinements::interface::RefinementsServicePort;
@@ -44,6 +47,7 @@ use ryo_language::author::concepts::element_reads::types::Tree;
 use super::interface::DeclarationsServicePort;
 use crate::domain::bindings::interface::BindingsServicePort;
 use crate::domain::implementations::interface::ImplementationsServicePort;
+use crate::domain::implementations::types::ImplHeader;
 use crate::domain::navigation::interface::NavigationServicePort;
 use ryo_language::author::concepts::symbol_table::types::Symbols;
 /// Rust declarations and their worker-bound policies.
@@ -116,14 +120,15 @@ impl<
         if self.navigation.kind(tree, self.navigation.parent(tree, at))
             == Kind::Node(Node::AssocItemList)
         {
-            let receives = self
-                .navigation
-                .child(tree, at, Kind::Node(Node::ParamList))
-                .is_some_and(|list| {
-                    self.navigation
-                        .child(tree, list, Kind::Node(Node::SelfParam))
-                        .is_some()
-                });
+            let receives = matches!(
+                self.navigation.child(tree, at, Kind::Node(Node::ParamList)),
+                FoundPosition::Found(list)
+                    if matches!(
+                        self.navigation
+                            .child(tree, list, Kind::Node(Node::SelfParam)),
+                        FoundPosition::Found(_)
+                    )
+            );
             if receives {
                 Declared::Method
             } else {
@@ -137,7 +142,7 @@ impl<
     fn written(&self, tree: &Tree<'_>, declared: Declared, named: Position) -> Option<Declaration> {
         Some(Declaration {
             declared,
-            name: self.navigation.name_text(tree, named)?,
+            name: Option::from(self.navigation.name_text(tree, named))?,
             named,
             from: self.navigation.start(tree, named),
             to: self.navigation.end(tree, named),
@@ -171,7 +176,7 @@ impl<
     /// Find a type path through enclosing parentheses.
     fn path_of(&self, tree: &Tree<'_>, ty: Position) -> Option<Position> {
         if self.navigation.kind(tree, ty) == Kind::Node(Node::PathType) {
-            self.navigation.child(tree, ty, Kind::Node(Node::Path))
+            Option::from(self.navigation.child(tree, ty, Kind::Node(Node::Path)))
         } else {
             None
         }
@@ -212,102 +217,127 @@ impl<
             Declared::Label => DeclarationKind::Label,
         }
     }
-    fn named_kind(&self, node: Kind) -> Option<Declared> {
-        NAMED
-            .iter()
-            .find(|(each, _)| *each == node)
-            .map(|(_, declared)| *declared)
+    fn named_kind(&self, node: Kind) -> NamedKind {
+        NamedKind::from(
+            NAMED
+                .iter()
+                .find(|(each, _)| *each == node)
+                .map(|(_, declared)| *declared),
+        )
     }
-    fn imported(&self, tree: &Tree<'_>, node: Position) -> Option<Declaration> {
-        if self
-            .navigation
-            .child(tree, node, Kind::Node(Node::UseTreeList))
-            .is_some()
-            || self
-                .navigation
-                .child(tree, node, Kind::Token(Token::Star))
-                .is_some()
-        {
-            return None;
+    fn imported(&self, tree: &Tree<'_>, node: Position) -> FoundDeclaration {
+        if matches!(
+            self.navigation
+                .child(tree, node, Kind::Node(Node::UseTreeList)),
+            FoundPosition::Found(_)
+        ) || matches!(
+            self.navigation.child(tree, node, Kind::Token(Token::Star)),
+            FoundPosition::Found(_)
+        ) {
+            return FoundDeclaration::Absent;
         }
-        if let Some(rename) = self.navigation.child(tree, node, Kind::Node(Node::Rename)) {
-            return self.written(
-                tree,
-                Declared::Use,
-                self.navigation
-                    .child(tree, rename, Kind::Node(Node::Name))?,
+        if let FoundPosition::Found(rename) =
+            self.navigation.child(tree, node, Kind::Node(Node::Rename))
+        {
+            return FoundDeclaration::from(
+                Option::from(self.navigation.child(tree, rename, Kind::Node(Node::Name)))
+                    .and_then(|name| self.written(tree, Declared::Use, name)),
             );
         }
-        let segment = self.navigation.child(
-            tree,
-            self.navigation.child(tree, node, Kind::Node(Node::Path))?,
-            Kind::Node(Node::PathSegment),
-        )?;
-        let mut name = self
-            .navigation
-            .child(tree, segment, Kind::Node(Node::NameRef))?;
+        let FoundPosition::Found(path) = self.navigation.child(tree, node, Kind::Node(Node::Path))
+        else {
+            return FoundDeclaration::Absent;
+        };
+        let FoundPosition::Found(segment) =
+            self.navigation
+                .child(tree, path, Kind::Node(Node::PathSegment))
+        else {
+            return FoundDeclaration::Absent;
+        };
+        let FoundPosition::Found(mut name) =
+            self.navigation
+                .child(tree, segment, Kind::Node(Node::NameRef))
+        else {
+            return FoundDeclaration::Absent;
+        };
         if ElementReads::children(&self.elements, tree.elements, name).any(|token| {
             (self.navigation.is_token(tree, token) == Leaf::Token)
                 && self.navigation.kind(tree, token) == Kind::Token(Token::SelfKw)
         }) {
-            let outer = self
+            let Some(outer) = self
                 .navigation
                 .ancestors(tree, node)
-                .find(|each| self.navigation.kind(tree, *each) == Kind::Node(Node::UseTree))?;
-            name = self.navigation.child(
-                tree,
-                self.navigation.child(
-                    tree,
-                    self.navigation.child(tree, outer, Kind::Node(Node::Path))?,
-                    Kind::Node(Node::PathSegment),
-                )?,
-                Kind::Node(Node::NameRef),
-            )?;
+                .find(|each| self.navigation.kind(tree, *each) == Kind::Node(Node::UseTree))
+            else {
+                return FoundDeclaration::Absent;
+            };
+            let FoundPosition::Found(outer_path) =
+                self.navigation.child(tree, outer, Kind::Node(Node::Path))
+            else {
+                return FoundDeclaration::Absent;
+            };
+            let FoundPosition::Found(outer_segment) =
+                self.navigation
+                    .child(tree, outer_path, Kind::Node(Node::PathSegment))
+            else {
+                return FoundDeclaration::Absent;
+            };
+            let FoundPosition::Found(outer_name) =
+                self.navigation
+                    .child(tree, outer_segment, Kind::Node(Node::NameRef))
+            else {
+                return FoundDeclaration::Absent;
+            };
+            name = outer_name;
         }
-        self.written(tree, Declared::Use, name)
+        FoundDeclaration::from(self.written(tree, Declared::Use, name))
     }
     fn declaration(
         &self,
         tree: &Tree<'_>,
         symbols: &mut Symbols,
         at: Position,
-    ) -> Option<Declaration> {
+    ) -> FoundDeclaration {
         let element = self.navigation.kind(tree, at);
         if element == Kind::Node(Node::LetStmt) {
-            return self.written(
-                tree,
-                Declared::Variable,
-                self.bindings.bound_name(tree, at)?,
+            return FoundDeclaration::from(
+                Option::from(self.bindings.bound_name(tree, at))
+                    .and_then(|name| self.written(tree, Declared::Variable, name)),
             );
         }
         // A name bound by a destructuring `let`, unless it is written as a constant is: it may be one.
         if element == Kind::Node(Node::IdentPat) {
             if self.bindings.in_let_pattern(tree, at) == LetPattern::Outside {
-                return None;
+                return FoundDeclaration::Absent;
             }
-            let name = self.navigation.child(tree, at, Kind::Node(Node::Name))?;
+            let FoundPosition::Found(name) =
+                self.navigation.child(tree, at, Kind::Node(Node::Name))
+            else {
+                return FoundDeclaration::Absent;
+            };
             if self.bindings.looks_like_constant(tree, name) == Constness::Constant {
-                return None;
+                return FoundDeclaration::Absent;
             }
-            return self.written(tree, Declared::Variable, name);
+            return FoundDeclaration::from(self.written(tree, Declared::Variable, name));
         }
         if element == Kind::Node(Node::Fn) {
             let declared = self.function_kind(tree, at);
-            return self.written(
-                tree,
-                declared,
-                self.navigation.child(tree, at, Kind::Node(Node::Name))?,
+            return FoundDeclaration::from(
+                Option::from(self.navigation.child(tree, at, Kind::Node(Node::Name)))
+                    .and_then(|name| self.written(tree, declared, name)),
             );
         }
         if element == Kind::Node(Node::TupleField) {
-            let index = ElementReads::children(
+            let Some(index) = ElementReads::children(
                 &self.elements,
                 tree.elements,
                 self.navigation.parent(tree, at),
             )
             .filter(|each| self.navigation.is_token(tree, *each) == Leaf::Node)
-            .position(|each| each == at)?;
-            return Some(Declaration {
+            .position(|each| each == at) else {
+                return FoundDeclaration::Absent;
+            };
+            return FoundDeclaration::Declared(Declaration {
                 declared: Declared::TupleField,
                 name: self.number(
                     tree,
@@ -320,50 +350,47 @@ impl<
             });
         }
         if element == Kind::Node(Node::Label) {
-            return self.written(
-                tree,
-                Declared::Label,
-                self.navigation
-                    .child(tree, at, Kind::Node(Node::Lifetime))?,
+            return FoundDeclaration::from(
+                Option::from(self.navigation.child(tree, at, Kind::Node(Node::Lifetime)))
+                    .and_then(|name| self.written(tree, Declared::Label, name)),
             );
         }
         if element == Kind::Node(Node::LifetimeParam) {
-            return self.written(
-                tree,
-                Declared::LifetimeParameter,
-                self.navigation
-                    .child(tree, at, Kind::Node(Node::Lifetime))?,
+            return FoundDeclaration::from(
+                Option::from(self.navigation.child(tree, at, Kind::Node(Node::Lifetime)))
+                    .and_then(|name| self.written(tree, Declared::LifetimeParameter, name)),
             );
         }
         if element == Kind::Node(Node::UseTree) {
             return self.imported(tree, at);
         }
         if element == Kind::Node(Node::Impl) {
-            return self
-                .implementations
-                .implemented(tree, symbols, at)
-                .map(|header| Declaration {
+            return match self.implementations.implemented(tree, symbols, at) {
+                ImplHeader::Found(header) => FoundDeclaration::Declared(Declaration {
                     declared: Declared::Implementation,
                     name: header.name,
                     named: at,
                     from: header.from,
                     to: header.to,
-                });
+                }),
+                ImplHeader::Absent => FoundDeclaration::Absent,
+            };
         }
         if element == Kind::Node(Node::ExternCrate) {
             let name = match self.navigation.child(tree, at, Kind::Node(Node::Rename)) {
-                Some(rename) => self
-                    .navigation
-                    .child(tree, rename, Kind::Node(Node::Name))?,
-                None => self.navigation.child(tree, at, Kind::Node(Node::NameRef))?,
+                FoundPosition::Found(rename) => {
+                    self.navigation.child(tree, rename, Kind::Node(Node::Name))
+                }
+                FoundPosition::Absent => self.navigation.child(tree, at, Kind::Node(Node::NameRef)),
             };
-            return self.written(tree, Declared::ExternCrate, name);
+            return FoundDeclaration::from(
+                Option::from(name).and_then(|name| self.written(tree, Declared::ExternCrate, name)),
+            );
         }
-        self.written(
-            tree,
-            self.named_kind(element)?,
-            self.navigation.child(tree, at, Kind::Node(Node::Name))?,
-        )
+        FoundDeclaration::from(Option::from(self.named_kind(element)).and_then(|declared| {
+            let name = Option::from(self.navigation.child(tree, at, Kind::Node(Node::Name)))?;
+            self.written(tree, declared, name)
+        }))
     }
     fn identity(&self, declaration: &Declaration, at: Position) -> Position {
         if declaration.declared == Declared::Variable {
@@ -383,31 +410,46 @@ impl<
         tree: &'a Tree<'a>,
         at: Position,
     ) -> impl Iterator<Item = Position> + 'a {
-        self.navigation
-            .child(tree, at, Kind::Node(Node::TypeBoundList))
-            .into_iter()
-            .flat_map(move |bounds| {
-                ElementReads::children(&self.elements, tree.elements, bounds).filter(move |each| {
-                    self.navigation.kind(tree, *each) == Kind::Node(Node::TypeBound)
-                })
+        Option::from(
+            self.navigation
+                .child(tree, at, Kind::Node(Node::TypeBoundList)),
+        )
+        .into_iter()
+        .flat_map(move |bounds| {
+            ElementReads::children(&self.elements, tree.elements, bounds).filter(move |each| {
+                self.navigation.kind(tree, *each) == Kind::Node(Node::TypeBound)
             })
+        })
     }
     fn implementation(
         &self,
         tree: &Tree<'_>,
         symbols: &mut Symbols,
         at: Position,
-    ) -> Option<Implementation> {
-        let written_for = self.navigation.child(tree, at, Kind::Token(Token::ForKw))?;
-        let before = ElementReads::children(&self.elements, tree.elements, at)
+    ) -> ImplementationMatch {
+        let FoundPosition::Found(written_for) =
+            self.navigation.child(tree, at, Kind::Token(Token::ForKw))
+        else {
+            return ImplementationMatch::Absent;
+        };
+        let Some(before) = ElementReads::children(&self.elements, tree.elements, at)
             .take_while(|each| *each != written_for)
-            .find(|each| self.navigation.is_type(tree, *each) == Typeness::Type)?;
-        let after = ElementReads::children(&self.elements, tree.elements, at)
+            .find(|each| self.navigation.is_type(tree, *each) == Typeness::Type)
+        else {
+            return ImplementationMatch::Absent;
+        };
+        let Some(after) = ElementReads::children(&self.elements, tree.elements, at)
             .skip_while(|each| *each != written_for)
-            .find(|each| self.navigation.is_type(tree, *each) == Typeness::Type)?;
-        let target = self
-            .references
-            .name(tree, symbols, self.path_of(tree, before)?)?;
+            .find(|each| self.navigation.is_type(tree, *each) == Typeness::Type)
+        else {
+            return ImplementationMatch::Absent;
+        };
+        let Some(before_path) = self.path_of(tree, before) else {
+            return ImplementationMatch::Absent;
+        };
+        let Some(target) = Option::from(self.references.name(tree, symbols, before_path)) else {
+            return ImplementationMatch::Absent;
+        };
         let only = self
             .path_of(tree, after)
             .and_then(|path| {
@@ -416,12 +458,10 @@ impl<
                 parts.next().is_none().then_some(first)
             })
             .unwrap_or(Symbol::NO_SYMBOL);
-        Some(Implementation {
+        ImplementationMatch::TraitImpl(Implementation {
             contract: before,
             target,
-            declaration: self
-                .implementations
-                .declared_once(tree, symbols, only)
+            declaration: Option::from(self.implementations.declared_once(tree, symbols, only))
                 .unwrap_or(at),
         })
     }
@@ -470,7 +510,7 @@ impl<
                     return None;
                 }
                 match self.declaration(tree, symbols, at) {
-                    Some(declared) => {
+                    FoundDeclaration::Declared(declared) => {
                         let refinement = self.navigation.interned(
                             tree,
                             symbols,
@@ -487,7 +527,7 @@ impl<
                             span: self.declaration_span(&declared),
                         }))
                     }
-                    None => (self.bindings.names_a_possible_constant(tree, at)
+                    FoundDeclaration::Absent => (self.bindings.names_a_possible_constant(tree, at)
                         == PossibleConstant::Possible)
                         .then(|| {
                             Err(IncompleteDeclaration {
@@ -541,17 +581,19 @@ impl<
             })
             .filter_map(move |(at, bound)| {
                 let edge = if let Some(bound) = bound {
-                    let contract = self.navigation.first_node(tree, bound)?;
-                    let target =
-                        self.references
-                            .name(tree, symbols, self.path_of(tree, contract)?)?;
+                    let contract = Option::from(self.navigation.first_node(tree, bound))?;
+                    let target = Option::from(self.references.name(
+                        tree,
+                        symbols,
+                        self.path_of(tree, contract)?,
+                    ))?;
                     Implementation {
                         contract,
                         target,
                         declaration: at,
                     }
                 } else {
-                    self.implementation(tree, symbols, at)?
+                    Option::from(self.implementation(tree, symbols, at))?
                 };
                 Some(InheritsRow {
                     occurrence: self.cells.node_id(tree.file, edge.contract),

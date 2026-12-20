@@ -1,7 +1,7 @@
 //! Typed relation operations and the readers selected by the composition root.
 
 use crate::domain::file_view::types::TypeScriptFile;
-use crate::domain::syntax::types::Stretch;
+use crate::domain::syntax::types::ScriptStretches;
 use ryo_language::Demand;
 use ryo_language::Dictionary;
 use ryo_language::Instruments;
@@ -202,7 +202,7 @@ pub(crate) trait EmbeddedReadersServicePort: Send + Sync + 'static {
         &self,
         path: SourcePath<'_>,
         source: ByteSlice<'_>,
-        out: &mut Vec<Stretch>,
+        out: &mut ScriptStretches,
     ) -> Recognition;
 }
 

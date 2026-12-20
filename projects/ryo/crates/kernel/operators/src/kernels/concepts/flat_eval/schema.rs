@@ -2,9 +2,13 @@
 use crate::compare::types::{Comparator, Scalar, SymbolSet, WholeNumber};
 use crate::operator_catalog::collections::operators::select::types::{Candidates, Selection};
 use crate::steps::types::SourceOrdinal;
+use core::ops::Deref;
+use core::ops::DerefMut;
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::CellWord;
 use ryo_table::table::types::Count;
+use std::slice::Iter as SliceIter;
+use std::vec::IntoIter as VecIntoIter;
 
 /// Outcome of evaluating a flat compiled check slice against a row tuple.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -238,11 +242,151 @@ impl<'a> From<(&'a Selection, Count, Option<ColumnNumber>)> for SelectionFilter<
     }
 }
 
+/// Compiled predicate checks for a single scan.
+#[repr(transparent)]
+#[derive(Debug)]
+pub struct CompiledChecks<'a, C>(pub Vec<FlatCheck<'a, C>>);
+
+impl<C> Default for CompiledChecks<'_, C> {
+    fn default() -> Self {
+        Self(Vec::new())
+    }
+}
+
+impl<'a, C> Deref for CompiledChecks<'a, C> {
+    type Target = Vec<FlatCheck<'a, C>>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl<C> DerefMut for CompiledChecks<'_, C> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl<'a, C> From<Vec<FlatCheck<'a, C>>> for CompiledChecks<'a, C> {
+    fn from(value: Vec<FlatCheck<'a, C>>) -> Self {
+        Self(value)
+    }
+}
+
+impl<'a, C> From<CompiledChecks<'a, C>> for Vec<FlatCheck<'a, C>> {
+    fn from(value: CompiledChecks<'a, C>) -> Self {
+        value.0
+    }
+}
+
+impl<'a, C> AsRef<[FlatCheck<'a, C>]> for CompiledChecks<'a, C> {
+    fn as_ref(&self) -> &[FlatCheck<'a, C>] {
+        &self.0
+    }
+}
+
+impl<'a, C> IntoIterator for CompiledChecks<'a, C> {
+    type Item = FlatCheck<'a, C>;
+    type IntoIter = VecIntoIter<FlatCheck<'a, C>>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl<'b, 'a, C> IntoIterator for &'b CompiledChecks<'a, C> {
+    type Item = &'b FlatCheck<'a, C>;
+    type IntoIter = SliceIter<'b, FlatCheck<'a, C>>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
+impl<'a, C> FromIterator<FlatCheck<'a, C>> for CompiledChecks<'a, C> {
+    fn from_iter<T>(iter: T) -> Self
+    where
+        T: IntoIterator<Item = FlatCheck<'a, C>>,
+    {
+        Self(iter.into_iter().collect())
+    }
+}
+
+/// Compiled output column projections for a single scan.
+#[repr(transparent)]
+#[derive(Debug)]
+pub struct CompiledProjections<'a, C>(pub Vec<FlatProj<'a, C>>);
+
+impl<C> Default for CompiledProjections<'_, C> {
+    fn default() -> Self {
+        Self(Vec::new())
+    }
+}
+
+impl<'a, C> Deref for CompiledProjections<'a, C> {
+    type Target = Vec<FlatProj<'a, C>>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl<C> DerefMut for CompiledProjections<'_, C> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl<'a, C> From<Vec<FlatProj<'a, C>>> for CompiledProjections<'a, C> {
+    fn from(value: Vec<FlatProj<'a, C>>) -> Self {
+        Self(value)
+    }
+}
+
+impl<'a, C> From<CompiledProjections<'a, C>> for Vec<FlatProj<'a, C>> {
+    fn from(value: CompiledProjections<'a, C>) -> Self {
+        value.0
+    }
+}
+
+impl<'a, C> AsRef<[FlatProj<'a, C>]> for CompiledProjections<'a, C> {
+    fn as_ref(&self) -> &[FlatProj<'a, C>] {
+        &self.0
+    }
+}
+
+impl<'a, C> IntoIterator for CompiledProjections<'a, C> {
+    type Item = FlatProj<'a, C>;
+    type IntoIter = VecIntoIter<FlatProj<'a, C>>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl<'b, 'a, C> IntoIterator for &'b CompiledProjections<'a, C> {
+    type Item = &'b FlatProj<'a, C>;
+    type IntoIter = SliceIter<'b, FlatProj<'a, C>>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
+impl<'a, C> FromIterator<FlatProj<'a, C>> for CompiledProjections<'a, C> {
+    fn from_iter<T>(iter: T) -> Self
+    where
+        T: IntoIterator<Item = FlatProj<'a, C>>,
+    {
+        Self(iter.into_iter().collect())
+    }
+}
+
 /// Prepared candidate scan choice and residual compiled checks for a non-band select.
 #[derive(Debug)]
 pub struct SelectScanPlan<'a, C> {
     /// Effective candidate scan (falls back to `Candidates::All` when already bucketed).
     pub candidates: &'a Candidates,
     /// Compiled residual predicate checks.
-    pub checks: Vec<FlatCheck<'a, C>>,
+    pub checks: CompiledChecks<'a, C>,
 }

@@ -59,7 +59,10 @@ ryo_language::fills! {
                 rows.partial(ReportText::from(STORAGE_REFUSED), Missing::Any);
                 return;
             }
-            W::Projection::from((&owner.writer,&mut *rows)).expression_shape_rows(&file.syntax, &file.buffers.shapes.classes);
+            W::Projection::from((&owner.writer, &mut *rows)).expression_shape_rows(
+                &file.syntax,
+                crate::domain::expression_shapes::types::ExpressionShapeClasses(&file.buffers.shapes.classes),
+            );
         }
         key(ryo_language::Column::ExpressionShape(ryo_language::ExpressionShapeColumn::Id)) |file, words, key, rows, owner| {
             if file.syntax.completeness.syntax == SyntaxCompleteness::Incomplete {
@@ -82,7 +85,15 @@ ryo_language::fills! {
                 rows.partial(ReportText::from(STORAGE_REFUSED), Missing::Any);
                 return;
             }
-            if let Some(row) = owner.writer.keyed_shape(&file.syntax, key, &file.buffers.shapes.classes) {
+            if let crate::domain::expression_shapes::types::ExpressionShapeRowMatch::Row(row) =
+                owner.writer.keyed_shape(
+                    &file.syntax,
+                    key,
+                    crate::domain::expression_shapes::types::ExpressionShapeClasses(
+                        &file.buffers.shapes.classes,
+                    ),
+                )
+            {
                 rows.write(row);
             }
         }

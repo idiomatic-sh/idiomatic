@@ -1,6 +1,7 @@
 //! Table storage belongs to the worker across successful and refused probes.
 use super::interface::RestrictedServicePort;
 use crate::kernels::concepts::execute::schema::AntiPhase;
+use crate::kernels::concepts::keyed::schema::PendingAntiStack;
 use crate::kernels::concepts::keyed::schema::{PendingAnti, RestrictedTarget};
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
 use crate::kernels::concepts::restricted_binding::interface::RestrictedBindingServicePort;
@@ -130,7 +131,7 @@ fn check(service: &mut impl RestrictedServicePort<Store>) {
         column: 3.into(),
         keys: Store::<false>::default().each_key(&TestTable::from_rows(&shape, keys), 3.into()),
     };
-    let mut stack = Vec::new();
+    let mut stack = PendingAntiStack(Vec::new());
     assert_eq!(
         service.apply_anti_probe(target(invalid, &[FIRST]), args, &mut stack),
         Err(OperatorFault::MissingInput)
@@ -145,13 +146,13 @@ fn check(service: &mut impl RestrictedServicePort<Store>) {
             current: Some(TestTable::from_rows(&shape, &[]))
         })
     );
-    assert!(stack.is_empty());
+    assert!(stack.0.is_empty());
     assert_eq!(
         service.apply_anti_probe(target(node, &[SECOND]), args, &mut stack),
         Ok(AntiPhase::Probe { owner: id, args })
     );
-    let frame = stack.pop().unwrap();
-    assert!(stack.is_empty());
+    let frame = stack.0.pop().unwrap();
+    assert!(stack.0.is_empty());
     assert_eq!(frame.id, id);
     assert!(std::ptr::eq(frame.node, node));
     assert!(std::ptr::eq(frame.args, args));

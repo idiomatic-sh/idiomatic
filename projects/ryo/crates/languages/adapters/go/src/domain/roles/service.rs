@@ -5,6 +5,7 @@ use super::types::{AstField, Holding};
 use crate::domain::file_view::types::WalkedTree;
 use crate::domain::nodes::types::Node;
 use crate::domain::siblings::interface::SiblingsServicePort;
+use crate::domain::siblings::types::OpeningToken;
 use crate::domain::siblings::types::{DeclarationPart, Match, Standing, WantedSibling};
 use crate::domain::syntax::types::{Kind, Leaf, Rootness};
 use crate::domain::tokens::types::Token;
@@ -172,12 +173,12 @@ impl<I: Instruments, S: SiblingsServicePort> RolesService<I, S> {
         {
             return AstField::Recv;
         }
-        if self.siblings.opening(tree, at) == Some(Token::Lbrack) {
+        if self.siblings.opening(tree, at) == OpeningToken::Present(Token::Lbrack) {
             return AstField::TypeParams;
         }
         let unbracketed = |each: &Position| {
             Kind::from((tree.table, *each)) == Kind::Node(Node::FieldList)
-                && self.siblings.opening(tree, *each) != Some(Token::Lbrack)
+                && self.siblings.opening(tree, *each) != OpeningToken::Present(Token::Lbrack)
         };
         let lists = self
             .siblings

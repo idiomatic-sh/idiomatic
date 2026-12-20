@@ -12,7 +12,9 @@ use crate::outbound::load::types::{
 use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
 };
-use ryo_programs::load::types::{LoadRequest, LoadedRules, PackSource, Programs, RuleSource};
+use ryo_programs::load::types::{
+    LoadRequest, LoadedRuleGroups, LoadedRules, PackSource, Programs, RuleSource,
+};
 
 /// Adapter forwarding each compatible group in order, optionally caching refusal-free compiled
 /// [`Programs`] on disk as `.ryopack` files.
@@ -158,7 +160,7 @@ where
         + Sync,
     I: Instruments,
 {
-    fn load(&self, groups: LoadGroups<'_>) -> Vec<LoadedRules> {
+    fn load(&self, groups: LoadGroups<'_>) -> LoadedRuleGroups {
         let envelope_point = PointName::from(LoadPoint::Groups);
         let envelope_start = self.instruments.enter(envelope_point);
 
@@ -188,6 +190,6 @@ where
             value: CountAmount::from(u64::try_from(results.len()).unwrap_or(u64::MAX)),
         }];
         self.instruments.leave(envelope_start, &counts);
-        results
+        LoadedRuleGroups(results)
     }
 }

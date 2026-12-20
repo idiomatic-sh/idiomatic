@@ -9,6 +9,7 @@ use super::types::{
 use instrumentation::Instruments;
 use ryo_language::author::types::RootPath;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
+use ryo_query::inbound::use_cases::query::types::QueryKeptScopes;
 use ryo_query::inbound::use_cases::query::types::{
     CacheSelection, PackCacheSelection, QueryWorkers,
 };
@@ -53,7 +54,7 @@ impl<Q: QueryUseCase> CacheEntryServicePort for CacheEntryService<Q> {
         let scopes = updates.to_query_scopes();
         let status = self.spec.build_status();
         self.workflow
-            .cache_keep(scopes)
+            .cache_keep(QueryKeptScopes(scopes))
             .map(|_outcome| ())
             .map_err(|err| CacheError::from(err).for_build_status(status))
     }

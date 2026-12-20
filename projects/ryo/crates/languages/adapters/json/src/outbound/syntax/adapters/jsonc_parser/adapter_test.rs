@@ -7,7 +7,7 @@ use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::interface::{FileViewReadServicePort, FileViewServicePort};
 use crate::domain::file_view::types::{
-    DecodedString, Decodings, ElementText, JsonFile, JsonScratch, JsonSyntax,
+    DecodedString, DecodedToken, Decodings, ElementText, JsonFile, JsonScratch, JsonSyntax,
 };
 use crate::domain::syntax::types::{Dialect, Kind};
 use crate::fixtures::contract::QuietKit;
@@ -459,7 +459,7 @@ where
     fn written<'f>(&self, syntax: &JsonSyntax<'f>, at: Position) -> ElementText<'f> {
         self.inner.written(syntax, at)
     }
-    fn decoded<'f>(&self, syntax: &JsonSyntax<'f>, at: Position) -> Option<DecodedString<'f>> {
+    fn decoded<'f>(&self, syntax: &JsonSyntax<'f>, at: Position) -> DecodedToken<'f> {
         self.inner.decoded(syntax, at)
     }
     fn span_at(&self, syntax: &JsonSyntax<'_>, at: Position) -> ByteSpan {

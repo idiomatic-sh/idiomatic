@@ -754,3 +754,37 @@ impl AsRef<OperatorCall> for BoundNode {
         &self.call
     }
 }
+
+/// Deferred admission faults recorded per plan node during graph construction.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AdmissionFaults(pub FxHashMap<PlanNodeId, OperatorFault>);
+
+impl From<FxHashMap<PlanNodeId, OperatorFault>> for AdmissionFaults {
+    fn from(value: FxHashMap<PlanNodeId, OperatorFault>) -> Self {
+        Self(value)
+    }
+}
+
+/// Conservative literal screening tests collected for one selection step.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StepTests(pub Vec<StepTest>);
+
+impl From<Vec<StepTest>> for StepTests {
+    fn from(value: Vec<StepTest>) -> Self {
+        Self(value)
+    }
+}
+
+impl From<StepTests> for Vec<StepTest> {
+    fn from(value: StepTests) -> Self {
+        value.0
+    }
+}
+
+impl AsRef<[StepTest]> for StepTests {
+    fn as_ref(&self) -> &[StepTest] {
+        &self.0
+    }
+}

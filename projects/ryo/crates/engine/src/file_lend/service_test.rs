@@ -61,6 +61,7 @@ use ryo_language::connection::concepts::facts::interface::FileFactsServicePort a
 use ryo_language::connection::concepts::facts::interface::{
     CatalogFillServicePort, NamedFillServicePort,
 };
+use ryo_language::connection::concepts::facts::types::NamedFillOutcomes;
 use ryo_language::connection::concepts::file_project::interface::FileProjectServicePort as FileProject;
 use ryo_language::connection::concepts::language_port::types::LanguageNumber;
 use ryo_language::connection::concepts::manifest::types::ManifestText;
@@ -76,7 +77,6 @@ use ryo_language::connection::concepts::vocabulary::types::WordForm;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::connection::types::FactAnswer;
 use ryo_language::connection::types::FileCompleteness;
-use ryo_language::connection::types::FileRows;
 use ryo_language::connection::types::FillCompleteness;
 use ryo_language::connection::types::FillExtent;
 use ryo_language::connection::types::LanguageNaming;
@@ -843,8 +843,8 @@ impl CatalogFillServicePort for DummyFacts {
     }
 }
 impl NamedFillServicePort for DummyFacts {
-    fn named(self, _: NamedRequest<'_, '_>) -> Vec<Result<FileRows, WalkError>> {
-        Vec::new()
+    fn named(self, _: NamedRequest<'_, '_>) -> NamedFillOutcomes {
+        NamedFillOutcomes::default()
     }
 }
 impl FactSource for DummyFacts {

@@ -549,3 +549,8 @@ pub struct SyntaxPrefixSnapshot {
     /// Per-graph-node matcher index (`len == node_count`, or empty when disabled).
     pub node_matchers: Vec<OptionalMatcherIndex>,
 }
+
+/// Ordered snapshots of compiled prefix matchers.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PrefixMatcherSnapshots(pub Vec<PrefixMatcherSnapshot>);

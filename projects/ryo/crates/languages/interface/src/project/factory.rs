@@ -8,7 +8,7 @@ pub(crate) fn new<I, P, W>(
     instruments: I,
     project: P,
     worker: W,
-) -> impl ProjectServicePort<I, Project = P, Worker = W>
+) -> impl ProjectServicePort<I, P, W, Project = P, Worker = W>
 where
     I: Instruments,
 {

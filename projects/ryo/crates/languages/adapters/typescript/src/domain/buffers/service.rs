@@ -26,8 +26,9 @@ impl<I: Instruments> BuffersService<I> {
     }
 }
 impl<I: Instruments> BuffersServicePort for BuffersService<I> {
+    type Instruments = I;
     type Storage<P: Send + 'static> = BuffersService<Self, TypeScriptBuffers<P>, fn(&mut P)>;
-    fn instruments(&self) -> &impl Instruments {
+    fn instruments(&self) -> &Self::Instruments {
         &self.policy
     }
 }
@@ -108,8 +109,8 @@ impl<I: BuffersServicePort, P: Send + 'static, R: Fn(&mut P) + Send + 'static>
 
         let buffers = &mut self.storage;
         // The walk releases model indexes while it still has the active worker.
-        buffers.blocks.clear();
-        shrink_vec(&mut buffers.blocks, Count::from(SOFT_CAP_WALK_ITEMS));
+        buffers.blocks.0.clear();
+        shrink_vec(&mut buffers.blocks.0, Count::from(SOFT_CAP_WALK_ITEMS));
         buffers.script.0.clear();
         shrink_vec(&mut buffers.script.0, Count::from(SOFT_CAP_TEXT_BYTES));
         clear_and_shrink_walk_buffers(&mut buffers.parser.walk);

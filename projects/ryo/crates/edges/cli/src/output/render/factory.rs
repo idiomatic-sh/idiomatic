@@ -6,12 +6,12 @@ use crate::output::render::adapters::markdown::adapter::RenderMarkdownAdapter;
 use crate::output::render::adapters::quiet::adapter::RenderQuietAdapter;
 use crate::output::render::adapters::terminal::adapter::RenderTerminalAdapter;
 use crate::output::render::interface::RenderOutboundPort;
+use crate::output::render::types::ProgressGuard;
 use crate::output::render::types::{
     AnswerForm, DestinationServicePort, Document, EncodedAnswer, Format, Opened,
 };
 use instrumentation::Instruments;
 use std::io::Result as IoResult;
-use tracing::subscriber::DefaultGuard;
 
 /// Compose each render with the invocation's answer destination.
 #[must_use = "store the chosen RenderOutboundPort in Edge"]
@@ -96,7 +96,7 @@ where
         }
     }
 
-    fn install_progress(&self) -> Option<DefaultGuard> {
+    fn install_progress(&self) -> ProgressGuard {
         match self {
             Self::Terminal(render) => render.install_progress(),
             Self::Json(render) => render.install_progress(),

@@ -12,10 +12,12 @@ use ryo_engine::rule_budget::types::BudgetCheck;
 use ryo_language::author::types::RootPath;
 use ryo_query::inbound::use_cases::query::errors::QueryError;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
+use ryo_query::inbound::use_cases::query::types::BatchQueryOutcomes;
+use ryo_query::inbound::use_cases::query::types::BatchQueryRequests;
+use ryo_query::inbound::use_cases::query::types::QueryKeptScopes;
 use ryo_query::inbound::use_cases::query::types::{
     BatchQueryRequest, QueryBatchReport, QueryBuildIdentity, QueryCacheKeepOutcome,
-    QueryCacheSnapshot, QueryKeptScope, QueryReport, QueryRoundTally, RunReport, RunRequest,
-    SessionReportOutput,
+    QueryCacheSnapshot, QueryReport, QueryRoundTally, RunReport, RunRequest, SessionReportOutput,
 };
 
 /// A selected answer for the same checked request.
@@ -28,14 +30,14 @@ impl QueryUseCase for SelectedRows {
         })
     }
 
-    fn query_batch(
-        &self,
-        requests: Vec<BatchQueryRequest>,
-    ) -> Vec<Result<QueryReport, QueryError>> {
-        requests
-            .into_iter()
-            .map(|request| self.query(request))
-            .collect()
+    fn query_batch(&self, requests: BatchQueryRequests) -> BatchQueryOutcomes<QueryError> {
+        BatchQueryOutcomes(
+            requests
+                .0
+                .into_iter()
+                .map(|request| self.query(request))
+                .collect(),
+        )
     }
 
     fn rows(&self, request: RunRequest) -> Result<RunReport, QueryError> {
@@ -51,12 +53,9 @@ impl QueryUseCase for SelectedRows {
         SessionReportOutput::Absent
     }
 
-    fn query_batch_with_tally(
-        &self,
-        requests: Vec<BatchQueryRequest>,
-    ) -> QueryBatchReport<QueryError> {
+    fn query_batch_with_tally(&self, requests: BatchQueryRequests) -> QueryBatchReport<QueryError> {
         QueryBatchReport {
-            results: self.query_batch(requests),
+            results: self.query_batch(requests).0,
             round_tally: QueryRoundTally::default(),
         }
     }
@@ -67,10 +66,7 @@ impl QueryUseCase for SelectedRows {
         })
     }
 
-    fn cache_keep(
-        &self,
-        _scopes: Vec<QueryKeptScope>,
-    ) -> Result<QueryCacheKeepOutcome, QueryError> {
+    fn cache_keep(&self, _scopes: QueryKeptScopes) -> Result<QueryCacheKeepOutcome, QueryError> {
         Err(QueryError::Execution {
             reason: "selected rows double handles rows() only".to_owned(),
         })

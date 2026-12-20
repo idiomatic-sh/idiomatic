@@ -1,8 +1,8 @@
 //! Relation lowering: context table calls, declared/bound descriptions, and interning.
 use super::interface::RelationsServicePort;
 use crate::expansion::concepts::state::types::{
-    ObservationVisibility, ObservedOutputKey, PackExpander, RelationDescriptor, RelationKeyRef,
-    ResolvedRelation, ShapeSlot, StepBinding, UnboundStepKind,
+    ObservationVisibility, ObservedOutputKey, PackExpander, ProducerSteps, RelationDescriptor,
+    RelationKeyRef, ResolvedRelation, ShapeSlot, StepBinding, UnboundStepKind,
 };
 use crate::expansion::types::ExpandedFailure;
 use crate::expansion::types::PlanRelation;
@@ -242,17 +242,19 @@ impl<C: CatalogServicePort + Send + Sync, I: Instruments> RelationsServicePort
         &self,
         expander: &PackExpander<'_>,
         seen: &ContextObservation,
-    ) -> Vec<StepNumber> {
-        seen.producers
-            .iter()
-            .filter_map(|producer| {
-                let key = ObservedOutputKey {
-                    rule: producer.rule,
-                    output: producer.output.clone(),
-                };
-                expander.observed.get(&key).copied()
-            })
-            .collect()
+    ) -> ProducerSteps {
+        ProducerSteps(
+            seen.producers
+                .iter()
+                .filter_map(|producer| {
+                    let key = ObservedOutputKey {
+                        rule: producer.rule,
+                        output: producer.output.clone(),
+                    };
+                    expander.observed.get(&key).copied()
+                })
+                .collect(),
+        )
     }
     /// Build the constant [`OperatorCall::Rows`] step for a [`ContextTable`].
     fn context_table_call(&self, table: &ContextTable) -> OperatorCall {

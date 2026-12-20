@@ -3,8 +3,8 @@ use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::fact_notes::interface::FactNotesServicePort;
 use crate::domain::module_tree::types::{
-    Body, Cleanliness, EnclosingBlock, ModDeclaration, ModuleFacts, ModuleSegment, ModuleSpelling,
-    WrittenPathRef,
+    Body, Cleanliness, EnclosingBlock, ModDeclaration, ModuleFacts, ModuleSegment,
+    ModuleSegmentSet, ModuleSpelling, WrittenPathRef,
 };
 use crate::domain::paths::types::Section;
 use crate::domain::rust_targets::types::WrittenPath;
@@ -73,7 +73,10 @@ fn read_back() -> String {
     let notes = crate::domain::fact_notes::factory::new(QuietKit);
     (notes.facts_of(
         &notes.note_of(&facts()),
-        &BTreeSet::from([ModuleSegment("serde".into()), ModuleSegment("leaf".into())]),
+        &ModuleSegmentSet(BTreeSet::from([
+            ModuleSegment("serde".into()),
+            ModuleSegment("leaf".into()),
+        ])),
     ) == facts())
     .to_string()
 }
@@ -82,7 +85,7 @@ fn unnamed_paths() -> String {
     let notes = crate::domain::fact_notes::factory::new(QuietKit);
     let kept = notes.facts_of(
         &notes.note_of(&facts()),
-        &BTreeSet::from([ModuleSegment("leaf".into())]),
+        &ModuleSegmentSet(BTreeSet::from([ModuleSegment("leaf".into())])),
     );
     let first: Vec<&str> = kept.written.iter().map(|each| &*each.segments[0]).collect();
     format!("{} {}", first.join(" "), kept.declared == facts().declared)
@@ -113,7 +116,7 @@ fn subject(scenario: Input) -> Value {
 fn check(service: &impl FactNotesServicePort) {
     let original = facts();
     let note = service.note_of(&original);
-    let result = service.facts_of(&note, &BTreeSet::new());
+    let result = service.facts_of(&note, &ModuleSegmentSet::default());
     assert_eq!(result.declared, original.declared);
     assert_eq!(result.written, original.written[..1]);
 }

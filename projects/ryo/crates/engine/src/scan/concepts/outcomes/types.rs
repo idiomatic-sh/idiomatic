@@ -3,6 +3,11 @@ use crate::file_visit::types::GroupKey;
 use crate::scan::errors::FileRefusal;
 use crate::scan::types::{BindingPlace, CarriedInput, PartialRead, RequestPlace};
 
+/// Ordered pending frontiers queued during file evaluation and emitted after `Carry`.
+#[repr(transparent)]
+#[derive(Debug, Default)]
+pub struct QueuedFrontiers(pub Vec<QueuedFrontier>);
+
 /// A failed carry supersedes any rows gathered before the failure.
 #[derive(Debug)]
 pub enum CutCarry {

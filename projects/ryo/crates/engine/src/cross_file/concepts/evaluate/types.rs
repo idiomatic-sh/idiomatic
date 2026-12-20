@@ -3,7 +3,8 @@
 use crate::answers::types::AnswerWordsIndex;
 use crate::answers::types::{AbsentWord, RowKeeping};
 use crate::completeness::types::IncompleteRead;
-use crate::cross_file::concepts::framing::types::{FileSource, WorkEntry};
+use crate::cross_file::concepts::framing::types::FileSourceMap;
+use crate::cross_file::concepts::framing::types::WorkEntry;
 use crate::cross_file::concepts::joined::types::{JoinedHandovers, ShardPaths};
 use crate::cross_file::concepts::last_reader::types::WorkScope;
 use crate::cross_file::concepts::repeats::types::{
@@ -12,7 +13,6 @@ use crate::cross_file::concepts::repeats::types::{
 use crate::cross_file::types::CollectedPopulation;
 use crate::cross_file::types::CrossFileRequest;
 use crate::scan::types::ScanBinding;
-use rustc_hash::FxHashMap;
 use ryo_language::author::types::FilePath;
 use ryo_operators::prepare::types::PreparedProgram;
 use ryo_plan::partition::types::RuleCut;
@@ -104,7 +104,7 @@ where
     /// Borrowed shard path table indexed by joined file ordinal.
     pub(crate) paths: &'a ShardPaths<'a>,
     /// Resident bytes or deferred disk paths keyed by joined `FileId`.
-    pub(crate) file_sources: &'a FxHashMap<FileId, FileSource<'a>>,
+    pub(crate) file_sources: &'a FileSourceMap<'a>,
     /// Worker symbol dictionary used to decode emitted words.
     pub(crate) words: &'a Dictionary,
     /// Shared answer-side word table reused across published answers.

@@ -13,8 +13,12 @@ use ryo_language::Instruments;
 use ryo_language::NodeId;
 
 use super::interface::ResolutionsServicePort;
+use super::types::LexicalBinding;
+use super::types::PlainTypeName;
 use crate::domain::declarations::interface::DeclarationsServicePort;
+use crate::domain::declarations::types::FoundDeclaration;
 use crate::domain::navigation::interface::NavigationServicePort;
+use crate::domain::navigation::types::FoundPosition;
 use ryo_language::PointName;
 use ryo_language::Position;
 use ryo_language::ResolvesRow;
@@ -123,8 +127,12 @@ impl<
                 if self.elements.kind_at(tree.elements, at) != path_type_kind {
                     return None;
                 }
-                let name = self.plain_type_name(&tree, at)?;
-                let definition = self.binding_of(&tree, at, name)?;
+                let PlainTypeName::Plain(name) = self.plain_type_name(&tree, at) else {
+                    return None;
+                };
+                let LexicalBinding::Bound(definition) = self.binding_of(&tree, at, name) else {
+                    return None;
+                };
                 let owner = self.holder(&tree, at);
                 Some(ResolvesRow {
                     occurrence: self.cells.node_id(tree.file, at),
@@ -139,18 +147,26 @@ impl<
                 })
             })
     }
-    fn plain_type_name(&self, tree: &Tree<'_>, at: Position) -> Option<Symbol> {
-        let path = self.navigation.child(tree, at, Kind::Node(Node::Path))?;
+    fn plain_type_name(&self, tree: &Tree<'_>, at: Position) -> PlainTypeName {
+        let FoundPosition::Found(path) = self.navigation.child(tree, at, Kind::Node(Node::Path))
+        else {
+            return PlainTypeName::Absent;
+        };
         let mut parts = self.references.segments(tree, path);
-        let name = parts.next()?;
-        parts.next().is_none().then_some(name)
+        let Some(name) = parts.next() else {
+            return PlainTypeName::Absent;
+        };
+        if parts.next().is_none() {
+            PlainTypeName::Plain(name)
+        } else {
+            PlainTypeName::Absent
+        }
     }
-    fn binding_of(&self, tree: &Tree<'_>, at: Position, name: Symbol) -> Option<Position> {
-        self.navigation.ancestors(tree, at).find_map(|scope| {
+    fn binding_of(&self, tree: &Tree<'_>, at: Position, name: Symbol) -> LexicalBinding {
+        LexicalBinding::from(self.navigation.ancestors(tree, at).find_map(|scope| {
             let named = |item: Position| {
-                self.navigation
-                    .child(tree, item, Kind::Node(Node::Name))
-                    .and_then(|each| self.navigation.name_text(tree, each))
+                Option::from(self.navigation.child(tree, item, Kind::Node(Node::Name)))
+                    .and_then(|each| Option::from(self.navigation.name_text(tree, each)))
                     == Some(name)
             };
             match self.navigation.kind(tree, scope) {
@@ -166,10 +182,10 @@ impl<
                             .map(Position::from)
                             .find(|each| {
                                 self.navigation.kind(tree, *each) == Kind::Node(Node::UseTree)
-                                    && self
-                                        .declarations
-                                        .imported(tree, *each)
-                                        .is_some_and(|bound| bound.name == name)
+                                    && matches!(
+                                        self.declarations.imported(tree, *each),
+                                        FoundDeclaration::Declared(bound) if bound.name == name
+                                    )
                             }),
                         Kind::Node(_) | Kind::Token(_) | Kind::Extra(_) => None,
                     }),
@@ -182,9 +198,11 @@ impl<
                     | Node::TypeAlias
                     | Node::Impl,
                 ) => {
-                    let list =
-                        self.navigation
-                            .child(tree, scope, Kind::Node(Node::GenericParamList))?;
+                    let list = Option::from(self.navigation.child(
+                        tree,
+                        scope,
+                        Kind::Node(Node::GenericParamList),
+                    ))?;
                     self.elements.children(tree.elements, list).find(|each| {
                         self.navigation.kind(tree, *each) == Kind::Node(Node::TypeParam)
                             && named(*each)
@@ -192,6 +210,6 @@ impl<
                 }
                 Kind::Node(_) | Kind::Token(_) | Kind::Extra(_) => None,
             }
-        })
+        }))
     }
 }

@@ -618,6 +618,7 @@ where
         && walk.uses_project() == ProjectUse::Ignores
         && walk
             .capabilities()
+            .0
             .contains(&OptionalCapability::Identifier)
         && connection.as_ref().project.primary_role(path) == PrimaryFileRole::Configuration
 }
@@ -653,7 +654,7 @@ where
     F: FileFactsServicePort,
     T: TableFill,
 {
-    F::Named::from((facts, output)).named(request)
+    F::Named::from((facts, output)).named(request).0
 }
 
 /// Register a checked pair of engines for the selected identity.
@@ -738,7 +739,7 @@ fn count_renders(
 fn check_registry(registry: &impl LanguagesServicePort) {
     let languages = LanguagesServicePort::connections(registry).len();
     assert_eq!(languages, 1, "one language was registered");
-    let skipped = LanguagesServicePort::skipped(registry).is_empty();
+    let skipped = LanguagesServicePort::skipped(registry).0.is_empty();
     assert!(skipped, "no directory is skipped");
     let reads = LanguagesServicePort::reads(registry, SourcePath::from("Cargo.toml"));
     assert_eq!(

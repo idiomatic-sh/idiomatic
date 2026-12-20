@@ -12,6 +12,7 @@ use super::{RuffPasses, RuffReader};
 use crate::domain::extras::types::Extra;
 use crate::domain::labels::types::Field;
 use crate::domain::node::interface::{InterpolationServicePort as _, NodeServicePort};
+use crate::domain::node::types::ChildFields;
 use crate::domain::node::types::WalkBuffers;
 use crate::domain::node::types::{AnnotationSeed, Placed, StringSite};
 use crate::domain::node_fields::interface::NodeFieldsServicePort;
@@ -382,7 +383,7 @@ impl<
         buffers.imports.clear();
         buffers.segments.clear();
         buffers.open_ends.clear();
-        buffers.hosts.clear();
+        buffers.hosts.0.clear();
         let fields_capacity = if input.emit_fields == FieldRequest::Wanted {
             64_usize
         } else {
@@ -409,7 +410,7 @@ impl<
             parents: buffers.parents,
             subtree_ends: buffers.ends,
             open: Vec::with_capacity(32),
-            fields: Vec::with_capacity(fields_capacity),
+            fields: ChildFields(Vec::with_capacity(fields_capacity)),
             origin: Offset::from(0),
             host: None,
             annotating: Depth(0),

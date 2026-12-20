@@ -2,6 +2,7 @@
 use crate::domain::file_view::types::{
     FlowFacts, FlowInput, ParserScratch, PatternFacts, ScriptInput, SemanticFacts, TokenSpellings,
 };
+use crate::domain::file_view::types::{FlowSemanticsOutput, PatternSemantics};
 use crate::domain::syntax::types::Dialect;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::concepts::source_words::types::SourceWords;
@@ -37,7 +38,7 @@ pub(crate) trait SyntaxOutboundPort: Send + Sync + 'static {
 
     /// Lazily computes `oxc_semantic` control-flow graph facts (`with_cfg(true)`,
     /// `with_build_nodes(true)`) at the granularity specified by `input.scope`, reusing `scratch`.
-    /// When `semantics_out` is `Some`, also populates binding facts and semantic early errors in
+    /// When `semantics_out` is `Collect`, also populates binding facts and semantic early errors in
     /// the same `oxc_semantic` pass.
     fn read_flow(
         &self,
@@ -45,7 +46,7 @@ pub(crate) trait SyntaxOutboundPort: Send + Sync + 'static {
         tree: &FileColumns,
         buffers: &mut Self::Projection,
         out: &mut FlowFacts,
-        semantics_out: Option<&mut SemanticFacts>,
+        semantics_out: FlowSemanticsOutput<'_>,
     );
 
     /// Lazily parses regular-expression patterns from `tree` and `text`, assigning synthetic
@@ -55,7 +56,7 @@ pub(crate) trait SyntaxOutboundPort: Send + Sync + 'static {
         text: ByteSlice<'_>,
         tree: &FileColumns,
         decoded: &TokenSpellings,
-        semantics: Option<&SemanticFacts>,
+        semantics: PatternSemantics<'_>,
         out: &mut PatternFacts,
     );
 

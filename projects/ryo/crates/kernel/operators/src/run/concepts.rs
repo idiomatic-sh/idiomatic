@@ -11,7 +11,6 @@ pub mod native_rows;
 pub mod native_tables;
 /// Publication of completed node tables.
 pub mod node_publication;
-pub(crate) mod prefix_epoch;
 /// Run an active prefix scan.
 pub mod prefix_eval;
 /// Match tree nodes and choose pattern anchors.

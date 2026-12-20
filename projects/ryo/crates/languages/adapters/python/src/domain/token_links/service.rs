@@ -2,7 +2,7 @@
 use super::constants;
 use super::interface::TokenLinksServicePort;
 use super::interface::TokenScanServicePort;
-use super::types::{LinkKind, Opener, Pairing, TokenAt, TokenLink};
+use super::types::{LinkKind, Opener, OpenerStack, Pairing, TokenAt, TokenLink};
 use crate::domain::tokens::types::Token;
 use ryo_language::Instruments;
 use ryo_language::NameText;
@@ -73,7 +73,7 @@ impl<'a, I: Instruments, Worker: TokenLinksServicePort<Recorder = I>, Out>
 impl<I: Instruments, Out: FnMut(TokenLink)> TokenScanServicePort
     for TokenLinksService<&I, &mut Out>
 {
-    fn scan(&mut self, tokens: impl Iterator<Item = TokenAt>, stack: &mut Vec<Opener>) -> Pairing {
+    fn scan(&mut self, tokens: impl Iterator<Item = TokenAt>, stack: &mut OpenerStack) -> Pairing {
         let mark = self.instruments.enter(PointName::from(concat!(
             module_path!(),
             stringify!(::),

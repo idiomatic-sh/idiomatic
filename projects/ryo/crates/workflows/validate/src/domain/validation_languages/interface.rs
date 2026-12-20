@@ -1,8 +1,8 @@
 //! Vocabulary and schemas available when checking one query.
 
+use super::types::NamedDeclarations;
 use instrumentation::Instruments;
 use ryo_relations::description::types::KindVocabularies;
-use ryo_ryoql::check::types::NamedRelationSchema;
 
 /// Resolve query inputs against the selected languages.
 pub(crate) trait ValidationLanguagesServicePort: Send + Sync {
@@ -16,5 +16,5 @@ pub(crate) trait ValidationLanguagesServicePort: Send + Sync {
 
     /// Keep the first schema per name, preferring explicit declarations to linked ones.
     /// Production resolvers measure this work once as `validate.declarations` on the bound kit.
-    fn declarations(&self, explicit: Vec<NamedRelationSchema>) -> Vec<NamedRelationSchema>;
+    fn declarations(&self, explicit: NamedDeclarations) -> NamedDeclarations;
 }

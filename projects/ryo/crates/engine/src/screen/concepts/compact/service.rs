@@ -245,7 +245,7 @@ fn group_associative_needs(state: &mut WitnessProgram, costs: &[Count]) {
     for &root in &state.roots {
         bump(root);
     }
-    for cert in &state.exact {
+    for cert in &state.exact.0 {
         bump(cert.guard);
     }
     let mut work = Vec::new();
@@ -427,7 +427,7 @@ fn compact_and_optimize(state: &mut WitnessProgram, need_costs: &[Count]) {
         .keep(Count::from(NEED_EMPTY.0), ScreenNeed::Empty);
     compactor.need_origins.push(Count::from(NEED_EMPTY.0));
 
-    for cert in &mut state.exact {
+    for cert in &mut state.exact.0 {
         cert.nodes = compactor.compact_domain(cert.nodes);
         cert.guard = compactor.compact_need(cert.guard);
     }

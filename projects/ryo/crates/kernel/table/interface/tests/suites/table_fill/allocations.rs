@@ -35,10 +35,10 @@ fn a_fill_reuses_its_spare() {
         for _ in 0_i32..3_i32 {
             let mut cells = TableFillServicePort::take(&mut writer);
             assert!(
-                buffers.contains(&(cells.as_ptr(), cells.capacity())),
+                buffers.contains(&(cells.0.as_ptr(), cells.0.capacity())),
                 "same payload allocation"
             );
-            cells.resize(count, 7.into());
+            cells.0.resize(count, 7.into());
             TableFillServicePort::column(&mut writer, cells);
         }
         assert_eq!(crate::blocks(), before, "take/submit warm payload");

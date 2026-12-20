@@ -212,7 +212,7 @@ pub(crate) fn load_inputs(capture: &Capture) -> Result<CorpusInputs, ReplayError
     let text_refs: Vec<&RuleText> = rule_texts.iter().collect();
     let parsed_rules = parser.rules(&text_refs);
     let mut pack_rules = Vec::with_capacity(roots.len());
-    for (index, ((id, _, _), program)) in roots.into_iter().zip(parsed_rules).enumerate() {
+    for (index, ((id, _, _), program)) in roots.into_iter().zip(parsed_rules.0).enumerate() {
         let rule_id = RuleId::try_from(WrittenText::from(id.clone()))
             .map_err(|error| ReplayError::new(error.to_string()))?;
         let ordinal = RuleOrdinal::from(
@@ -409,7 +409,7 @@ pub(crate) fn control_programs(
             text(capture, path).map(|source| RuleText::Written(QueryText::from(source.to_owned())))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(parser.rules(&roots.iter().collect::<Vec<_>>()))
+    Ok(parser.rules(&roots.iter().collect::<Vec<_>>()).into())
 }
 
 /// Replace the captured roots in order, keeping the corpus fragments and vocabulary.

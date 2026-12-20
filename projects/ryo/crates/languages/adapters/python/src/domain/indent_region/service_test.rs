@@ -11,6 +11,7 @@ use super::constants::INDENT_REGION;
 use super::interface::IndentRegionServicePort;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::layout_facts::types::IndentationRegions;
 use crate::fixtures::SyntaxFixture;
 use crate::fixtures::contract::{ColumnSink, QuietKit, Receive};
 use ruff_python_ast::PySourceType;
@@ -147,8 +148,8 @@ where
 {
     let mut result = None;
     crate::fixtures::with_file("if True:\n    pass\n", &mut |syntax| {
-        let mut regions = Vec::new();
-        let mut open = Vec::new();
+        let mut regions = IndentationRegions::default();
+        let mut open = IndentationRegions::default();
         let mut words = Dictionaries::layer(
             &ryo_provider_fixtures::dictionaries(QuietKit),
             &FrozenDictionary::default(),
@@ -198,8 +199,8 @@ where
     let mut file = fixture.file();
     let mut words = crate::fixtures::contracts::projection_words();
     let mut sink = ColumnSink::default();
-    let mut regions = Vec::new();
-    let mut open = Vec::new();
+    let mut regions = IndentationRegions::default();
+    let mut open = IndentationRegions::default();
     assert_eq!(
         S::Projection::from((service, &mut sink)).fill(&file, &mut regions, &mut open, &mut words),
         FileRows::Complete
@@ -247,10 +248,10 @@ impl Receive for IndentCounts {
             words: &mut words,
         };
         let results = F::Named::from((facts, &mut sinks[..])).named(named_req);
-        assert_eq!(results.len(), 1_usize);
-        self.complete = Some(matches!(results.first(), Some(Ok(FileRows::Complete))));
+        assert_eq!(results.0.len(), 1_usize);
+        self.complete = Some(matches!(results.0.first(), Some(Ok(FileRows::Complete))));
         assert!(matches!(
-            results.first(),
+            results.0.first(),
             Some(Ok(FileRows::Complete | FileRows::Partial(_)))
         ));
         self.column_count = sink.columns.len();

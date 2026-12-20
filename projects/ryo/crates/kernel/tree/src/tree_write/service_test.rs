@@ -310,7 +310,7 @@ fn classification_and_repeated_completion_build_indexes_once_per_file() {
         sink.token(kind.into(), 0.into(), 0.into(), 1.into());
         sink.leave_node(1.into());
         let mut fields = sink.take_fields();
-        fields.fill(0.into());
+        fields.0.fill(0.into());
         sink.publish_fields(fields);
         for _ in 0_u8..2 {
             let read = sink.finished();

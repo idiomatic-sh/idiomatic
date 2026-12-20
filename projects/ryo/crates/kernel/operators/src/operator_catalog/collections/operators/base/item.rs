@@ -7,10 +7,13 @@ use crate::kernels::concepts::base_kernel::interface::BaseKernelServicePort;
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::operator_bindings::types::SelectedRecipe;
-use crate::operator_catalog::concepts::output_binding::interface::{BaseOutput, OutputPolicies};
+use crate::operator_catalog::concepts::output_binding::interface::{
+    BaseOutputServicePort, OutputPolicies,
+};
 use crate::operator_catalog::concepts::paired_columns::schema::InputShapes;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorName;
+use crate::run::concepts::worker_output::types::WrittenTable;
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::types::FileBuffers;
 use crate::run::types::{NodeTable, Publication, TableHandle};
@@ -52,16 +55,18 @@ impl OperatorsItem for BaseItem<'_> {
     }
 }
 
-impl<I: Instruments, R, U> BaseOutput<OutputPolicies<I, BaseWriter, R, U>> for BaseWriter {
+impl<I: Instruments, R, U> BaseOutputServicePort<OutputPolicies<I, BaseWriter, R, U>>
+    for BaseWriter
+{
     type Writer<'a, S>
-        = BaseWriter<&'a OutputPolicies<I, BaseWriter, R, U>, FrameLoan<&'a mut FileBuffers<S>>>
+        = BaseWriter<&'a I, FrameLoan<&'a mut FileBuffers<S>>>
     where
         OutputPolicies<I, BaseWriter, R, U>: 'a,
         S: Tables + 'a;
 }
 
-impl<I: Instruments, R, U, S: Tables> BaseKernelServicePort
-    for BaseWriter<&OutputPolicies<I, BaseWriter, R, U>, FrameLoan<&mut FileBuffers<S>>>
+impl<I: Instruments, S: Tables> BaseKernelServicePort
+    for BaseWriter<&I, FrameLoan<&mut FileBuffers<S>>>
 {
     type Table = S::Table;
     fn finish_base(
@@ -70,14 +75,15 @@ impl<I: Instruments, R, U, S: Tables> BaseKernelServicePort
         rows: RowCount,
         mark: Count,
     ) -> Result<Publication<S::Table>, OperatorFault> {
-        let Self(policies, FrameLoan(buffers)) = self;
-        let instruments = &policies.observer;
+        let Self(instruments, FrameLoan(buffers)) = self;
         instruments.measure(concat!(module_path!(), stringify!(::run)).into(), || {
             let result = slot.into_inner().ok_or(OperatorFault::NotRun)?;
             Ok(Publication(
                 if buffers.scratch.temporaries.len() > usize::from(mark) {
                     drop(buffers.scratch.temporaries.pop());
-                    buffers.store.publish_output(Some(result))
+                    buffers
+                        .store
+                        .publish_output(WrittenTable::Materialized(result))
                 } else if usize::from(rows) == 0 {
                     NodeTable::Empty
                 } else {
@@ -88,10 +94,10 @@ impl<I: Instruments, R, U, S: Tables> BaseKernelServicePort
     }
 }
 
-impl<'a, Worker, S: Tables> From<(&'a Worker, FrameLoan<&'a mut FileBuffers<S>>)>
-    for BaseWriter<&'a Worker, FrameLoan<&'a mut FileBuffers<S>>>
+impl<'a, I, W: AsRef<I>, S: Tables> From<(&'a W, FrameLoan<&'a mut FileBuffers<S>>)>
+    for BaseWriter<&'a I, FrameLoan<&'a mut FileBuffers<S>>>
 {
-    fn from((worker, buffers): (&'a Worker, FrameLoan<&'a mut FileBuffers<S>>)) -> Self {
-        Self(worker, buffers)
+    fn from((worker, buffers): (&'a W, FrameLoan<&'a mut FileBuffers<S>>)) -> Self {
+        Self(worker.as_ref(), buffers)
     }
 }

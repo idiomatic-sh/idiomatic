@@ -1,11 +1,12 @@
 //! Tests for `AssignmentsService`.
 
 use super::interface::AssignmentsServicePort;
-use super::types::Operator;
+use super::types::{AssignmentOperator, Operator};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::file_view::types::WalkedTree;
 use crate::domain::modfile::interface::TreeOutputServicePort as _;
+use crate::domain::modfile::types::DecodedToken;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
@@ -42,21 +43,21 @@ fn subject(op: Input) -> Value {
         Kind::Token(Token::Ident),
         Offset::from(0_u32),
         Offset::from(1_u32),
-        None,
+        DecodedToken::Raw,
     );
     out.leave(Offset::from(1_u32));
     out.emit_token(
         Kind::Token(op),
         Offset::from(2_u32),
         Offset::from(4_u32),
-        None,
+        DecodedToken::Raw,
     );
     out.enter(Kind::Node(Node::BasicLit), Offset::from(5_u32));
     out.emit_token(
         Kind::Token(Token::Int),
         Offset::from(5_u32),
         Offset::from(6_u32),
-        None,
+        DecodedToken::Raw,
     );
     out.leave(Offset::from(6_u32));
     out.leave(Offset::from(6_u32));
@@ -94,7 +95,7 @@ fn check(service: &impl AssignmentsServicePort) {
     let tree = reading::walked(table.as_ref(), source);
     let node = |kind, index| reading::position(&tree, Kind::Node(kind), index);
     let statement = node(Node::AssignStmt, 0);
-    let expected_operator = Some(Operator {
+    let expected_operator = AssignmentOperator::Present(Operator {
         at: reading::position(&tree, Kind::Token(Token::Define), 0),
         token: Token::Define,
     });

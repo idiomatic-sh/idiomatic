@@ -21,7 +21,7 @@ fn retained_program_shares_its_storage() {
             .into(),
     );
     let results = parser.rules(&[&source]);
-    let [RuleProgram::Parsed(root)] = results.as_slice() else {
+    let [RuleProgram::Parsed(root)] = results.0.as_slice() else {
         panic!("expected one parsed rule");
     };
     let _profiler = Profiler::builder().testing().build();

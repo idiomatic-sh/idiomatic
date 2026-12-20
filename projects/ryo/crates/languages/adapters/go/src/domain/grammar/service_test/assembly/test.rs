@@ -38,7 +38,11 @@ fn check(service: &impl GrammarAssemblyServicePort) {
         ..node
     });
     assert_eq!(
-        service.assemble(input.text, &mut Vec::new(), records),
+        service.assemble(
+            input.text,
+            &mut super::super::super::types::RawNodes::default(),
+            records
+        ),
         input
     );
 }

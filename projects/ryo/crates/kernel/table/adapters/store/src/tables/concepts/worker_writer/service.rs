@@ -19,6 +19,8 @@ use ryo_table::table_fill::interface::TableFillServicePort;
 use ryo_table::table_write::interface::TableWriteServicePort;
 use std::cell::OnceCell;
 
+use crate::tables::concepts::worker_room::types::RoomSpan;
+use ryo_table::table::types::CellColumn;
 use std::rc::Rc;
 
 /// A computed or retained table being written; unfinished drops return acquired columns through `P::give`.
@@ -87,11 +89,11 @@ impl<C: WorkerTableServicePort> Drop for FillWriter<C> {
         let mut unused = core::mem::take(&mut self.available);
         if !unused.is_empty() {
             unused.reverse();
-            self.context.return_fill_columns(unused);
+            self.context.return_fill_columns(PoolColumns(unused));
         }
         let unsubmitted = core::mem::take(&mut self.submitted);
         if !unsubmitted.is_empty() {
-            self.context.return_fill_columns(unsubmitted);
+            self.context.return_fill_columns(PoolColumns(unsubmitted));
         }
     }
 }
@@ -299,7 +301,7 @@ impl<C: WorkerTableServicePort> FillWriter<C> {
         let mut unused = core::mem::take(&mut self.available);
         if !unused.is_empty() {
             unused.reverse();
-            self.context.return_fill_columns(unused);
+            self.context.return_fill_columns(PoolColumns(unused));
         }
         FillerParts {
             shape: self.shape.clone(),
@@ -341,7 +343,7 @@ where
     type Filler = FillWriter<C>;
     /// Opens a pooled `WorkerWriter` for the full width of `prepared`.
     fn open_pooled(&self, prepared: &PreparedShape, room: RowCount) -> Self::Writer {
-        let start = self.instruments.enter(StorePoint::TablesWrite.into());
+        let start = RoomSpan(self.instruments.enter(StorePoint::TablesWrite.into()));
         let width = Count::from(prepared.shape.as_ref().len());
         let mut cols = self.context.pool().list(width);
         if usize::from(width) > 0 {
@@ -402,7 +404,7 @@ where
     /// Opens a `FillWriter` backed by the worker's bounded `ColumnPoolServicePort`.
     fn open_filler(&self, prepared: &PreparedShape) -> Self::Filler {
         let width = Count::from(prepared.shape.as_ref().len());
-        let mut available = self.context.take_fill_columns(width);
+        let mut available = self.context.take_fill_columns(width).0;
         available.reverse();
         Self::Filler::from_parts(
             prepared.shape.clone(),
@@ -428,13 +430,10 @@ impl<C: WorkerTableServicePort> TableWriteServicePort for WorkerWriter<C> {
         self.set_rows(RowCount::from(usize::from(self.rows()).saturating_add(1)));
     }
 
-    fn column(&mut self, cells: Vec<CellWord>) {
-        let len = RowCount::from(cells.len());
-        let start = self
-            .context()
-            .instruments()
-            .enter(StorePoint::WriterColumn.into());
-        self.install_column(cells);
+    fn column(&mut self, cells: CellColumn) {
+        let len = RowCount::from(cells.0.len());
+        let start = self.context().rooms().enter(StorePoint::WriterColumn);
+        self.install_column(cells.0);
         self.context().rooms().leave_rows(start, len, len);
     }
 
@@ -443,10 +442,7 @@ impl<C: WorkerTableServicePort> TableWriteServicePort for WorkerWriter<C> {
         columns: impl ExactSizeIterator<Item = impl Iterator<Item = CellWord>>,
         rows: RowCount,
     ) {
-        let start = self
-            .context()
-            .instruments()
-            .enter(StorePoint::WriterGather.into());
+        let start = self.context().rooms().enter(StorePoint::WriterGather);
         self.extend_columns(columns, rows);
         self.context().rooms().leave_rows(start, rows, rows);
     }
@@ -455,19 +451,13 @@ impl<C: WorkerTableServicePort> TableWriteServicePort for WorkerWriter<C> {
         columns: impl ExactSizeIterator<Item = impl Iterator<Item = CellWord>>,
         rows: RowCount,
     ) {
-        let start = self
-            .context()
-            .instruments()
-            .enter(StorePoint::WriterAppend.into());
+        let start = self.context().rooms().enter(StorePoint::WriterAppend);
         self.extend_columns(columns, rows);
         self.context().rooms().leave_rows(start, rows, rows);
     }
     fn finish(mut self) -> C::Table {
         let rows = self.rows();
-        let start = self
-            .context()
-            .instruments()
-            .enter(StorePoint::WriterFinish.into());
+        let start = self.context().rooms().enter(StorePoint::WriterFinish);
         let width = self.shape().as_ref().len();
         if self.columns_mut().len() < width {
             self.columns_mut().resize_with(width, Vec::new);
@@ -489,7 +479,9 @@ impl<C: WorkerTableServicePort> TableWriteServicePort for WorkerWriter<C> {
             if !oversized.is_empty() {
                 match self.retention {
                     RetentionMode::Retained => drop(oversized),
-                    RetentionMode::Pooled => self.context().return_fill_columns(oversized),
+                    RetentionMode::Pooled => {
+                        self.context().return_fill_columns(PoolColumns(oversized));
+                    }
                 }
             }
         }
@@ -505,16 +497,16 @@ impl<C: WorkerTableServicePort> TableWriteServicePort for WorkerWriter<C> {
             }
             RetentionMode::Pooled => Count::from(0),
         };
-        let table = self
-            .context()
-            .wrap_owned_with_retained(shape, rows, cols, retained);
+        let table =
+            self.context()
+                .wrap_owned_with_retained(shape, rows, PoolColumns(cols), retained);
         self.context().rooms().leave_rows(start, rows, rows);
         table
     }
 }
 
 impl<C: WorkerTableServicePort> TableFillServicePort for WorkerWriter<C> {
-    fn take(&mut self) -> Vec<CellWord> {
+    fn take(&mut self) -> CellColumn {
         let start = self
             .context()
             .instruments()
@@ -540,30 +532,30 @@ impl<C: WorkerTableServicePort> TableFillServicePort for WorkerWriter<C> {
         };
         self.set_next_take(Count::from(idx.saturating_add(1)));
         self.context().instruments().leave(start, &[]);
-        buffer
+        CellColumn(buffer)
     }
 
-    fn column(&mut self, cells: Vec<CellWord>) {
+    fn column(&mut self, cells: CellColumn) {
         let start = self
             .context()
             .instruments()
             .enter(StorePoint::FillColumn.into());
-        self.install_column(cells);
+        self.install_column(cells.0);
         self.context().instruments().leave(start, &[]);
     }
 }
 
 impl<C: WorkerTableServicePort> TableFillServicePort for FillWriter<C> {
-    fn take(&mut self) -> Vec<CellWord> {
+    fn take(&mut self) -> CellColumn {
         let start = self.instruments().enter(StorePoint::FillTake.into());
         let buffer = self.pop_available();
         self.instruments().leave(start, &[]);
-        buffer
+        CellColumn(buffer)
     }
 
-    fn column(&mut self, cells: Vec<CellWord>) {
+    fn column(&mut self, cells: CellColumn) {
         let start = self.instruments().enter(StorePoint::FillColumn.into());
-        self.push_submitted(cells);
+        self.push_submitted(cells.0);
         self.instruments().leave(start, &[]);
     }
 }
@@ -573,7 +565,7 @@ impl<C: WorkerTableServicePort> FillWriterServicePort for FillWriter<C> {
     fn filled(self) -> Result<Self::Validated, TableError> {
         let context = Rc::clone(&self.context);
         let parts = self.into_parts();
-        let start = context.instruments().enter(StorePoint::TablesFilled.into());
+        let start = context.rooms().enter(StorePoint::TablesFilled);
         let FillerParts {
             shape,
             mut submitted,

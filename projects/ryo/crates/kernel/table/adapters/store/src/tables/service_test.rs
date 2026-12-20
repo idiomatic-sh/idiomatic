@@ -11,6 +11,7 @@ use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::errors::TableError;
 use ryo_table::table::interface::TableServicePort as _;
 use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::RowBuffer;
 use ryo_table::table::types::{
     CellKind, CellWord, Count, KeyReach, PackedColumn, PopulationEquality, RowCount, RowNumber,
 };
@@ -358,12 +359,12 @@ fn a_population_hands_its_pieces_in_hand() {
         Ok(table) => table,
         Err(error) => panic!("second population failed: {error:?}"),
     };
-    let mut rows_out = vec![RowNumber::from(999)];
+    let mut rows_out = RowBuffer(vec![RowNumber::from(999)]);
     store
         .read(&pop_again)
         .matching(ColumnNumber::from(0), CellWord::from(2_u64), &mut rows_out);
     assert_eq!(
-        rows_out,
+        rows_out.0,
         vec![RowNumber::from(2), RowNumber::from(3), RowNumber::from(4)]
     );
     let piece_2_again = store

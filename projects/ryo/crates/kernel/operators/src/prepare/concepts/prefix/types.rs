@@ -542,3 +542,49 @@ pub(crate) enum FieldConstraint {
     /// The field must be inspected to determine the result.
     Conditional,
 }
+
+/// Compiled output column expressions appended by a prefix `Extend` step.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PrefixOutputColumns(pub Vec<PrefixOutCol>);
+
+impl From<Vec<PrefixOutCol>> for PrefixOutputColumns {
+    fn from(value: Vec<PrefixOutCol>) -> Self {
+        Self(value)
+    }
+}
+
+impl From<PrefixOutputColumns> for Vec<PrefixOutCol> {
+    fn from(value: PrefixOutputColumns) -> Self {
+        value.0
+    }
+}
+
+impl AsRef<[PrefixOutCol]> for PrefixOutputColumns {
+    fn as_ref(&self) -> &[PrefixOutCol] {
+        &self.0
+    }
+}
+
+/// Bound per-register node checks for a compiled syntax tree pattern.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BoundNodeChecks(pub Vec<NodeCheck>);
+
+impl From<Vec<NodeCheck>> for BoundNodeChecks {
+    fn from(value: Vec<NodeCheck>) -> Self {
+        Self(value)
+    }
+}
+
+impl From<BoundNodeChecks> for Vec<NodeCheck> {
+    fn from(value: BoundNodeChecks) -> Self {
+        value.0
+    }
+}
+
+impl AsRef<[NodeCheck]> for BoundNodeChecks {
+    fn as_ref(&self) -> &[NodeCheck] {
+        &self.0
+    }
+}

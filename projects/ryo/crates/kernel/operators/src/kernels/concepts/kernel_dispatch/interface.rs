@@ -1,6 +1,6 @@
 //! Advance the selected operation and roll back unfinished work.
 use crate::kernel_prepare::types::PreparedStep;
-use crate::kernels::concepts::execute::schema::{KernelProgress, KernelState};
+use crate::kernels::concepts::execute::schema::{ExecuteNodeDemand, KernelProgress, KernelState};
 use crate::operator_catalog::collections::operators::select::types::Selection;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::AntijoinArguments;
@@ -18,7 +18,7 @@ pub(in crate::kernels) trait KernelDispatchServicePort<'r, Store: Tables + 'r, I
         node: &'r BoundNode,
         select: &Selection,
         args: &SelectArguments,
-        state: &mut KernelState<'r, Store, I::Start>,
+        state: &mut KernelState<'r, Store, I>,
     ) -> Result<KernelProgress, OperatorFault>;
     /// Advance `Call::Select` (seeded closure, paired probe, or general multi-source).
     fn step_select(
@@ -26,39 +26,39 @@ pub(in crate::kernels) trait KernelDispatchServicePort<'r, Store: Tables + 'r, I
         node: &'r BoundNode,
         step: &PreparedStep,
         args: &SelectArguments,
-        state: &mut KernelState<'r, Store, I::Start>,
+        state: &mut KernelState<'r, Store, I>,
     ) -> Result<KernelProgress, OperatorFault>;
-    /// Execute one probe step of `step_antijoin`, returning `Some(NeedNode)` if suspended.
+    /// Execute one probe step of `step_antijoin`, returning `NeedNode` if suspended.
     fn probe_one_anti(
         &mut self,
         cur_owner: PlanNodeId,
         cur_args: &'r AntijoinArguments,
         left_table: &Store::Table,
-        state: &mut KernelState<'r, Store, I::Start>,
-    ) -> Result<Option<PlanNodeId>, OperatorFault>;
+        state: &mut KernelState<'r, Store, I>,
+    ) -> Result<ExecuteNodeDemand, OperatorFault>;
     /// Advance `Call::Antijoin` including iterative keyed right-producer probing and unwind.
     fn step_antijoin(
         &mut self,
         node: &BoundNode,
         args: &'r AntijoinArguments,
-        state: &mut KernelState<'r, Store, I::Start>,
+        state: &mut KernelState<'r, Store, I>,
     ) -> Result<KernelProgress, OperatorFault>;
     /// Advance an N-ary `Call::Union` over two or more inputs in a single deduplicating pass.
     fn step_union(
         &mut self,
         node: &BoundNode,
         step: &PreparedStep,
-        state: &mut KernelState<'_, Store, I::Start>,
+        state: &mut KernelState<'_, Store, I>,
     ) -> Result<KernelProgress, OperatorFault>;
     /// Advance one non-recursive step of kernel execution, returning `NeedNode` when an upstream run is needed.
     fn step_kernel(
         &mut self,
         node: &'r BoundNode,
         step: &PreparedStep,
-        state: &mut KernelState<'r, Store, I::Start>,
+        state: &mut KernelState<'r, Store, I>,
     ) -> Result<KernelProgress, OperatorFault>;
     /// Release pending antijoin resources and close any open probe span on error.
-    fn abort_kernel(&mut self, state: KernelState<'_, Store, I::Start>)
+    fn abort_kernel(&mut self, state: KernelState<'_, Store, I>)
     where
         Store: Tables;
 }

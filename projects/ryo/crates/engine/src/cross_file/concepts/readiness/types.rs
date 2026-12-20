@@ -7,6 +7,7 @@ use crate::cross_file::types::CollectedPopulation;
 use crate::cross_file::types::{CrossFilePartial, RequestFile};
 use crate::scan::types::BindingPlace;
 
+use crate::answers::types::AnswerPlace;
 use crate::scan::types::RequestPlace;
 use rustc_hash::FxHashMap;
 use ryo_language::author::types::Bytes;
@@ -26,6 +27,40 @@ pub(crate) enum CutPresence {
     Uncut,
     /// Rule has a split cut consuming per-file frontiers.
     Split,
+}
+
+/// Ordered admitted file identifiers resolved against the sorted project inventory.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AdmittedFileIds(pub Vec<FileId>);
+
+impl AsRef<[FileId]> for AdmittedFileIds {
+    fn as_ref(&self) -> &[FileId] {
+        &self.0
+    }
+}
+
+impl From<Vec<FileId>> for AdmittedFileIds {
+    fn from(value: Vec<FileId>) -> Self {
+        Self(value)
+    }
+}
+
+/// Ordered source places located for each candidate row of a cross-file emit table.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CandidatePlaces(pub Vec<AnswerPlace>);
+
+impl AsRef<[AnswerPlace]> for CandidatePlaces {
+    fn as_ref(&self) -> &[AnswerPlace] {
+        &self.0
+    }
+}
+
+impl From<Vec<AnswerPlace>> for CandidatePlaces {
+    fn from(value: Vec<AnswerPlace>) -> Self {
+        Self(value)
+    }
 }
 
 /// Readiness outcome of inspecting a request's frontiers, project partials, and skipped files.

@@ -169,6 +169,9 @@ impl<'a, Worker, Source, File, Writer>
 impl<'a, Worker, Source, File, Writer> UnaryInputsServicePort<'a>
     for UnaryBindingService<&'a Worker, Scan<'a, Source, File, Writer>>
 where
+    Worker: UnaryBindingServicePort,
+    Source: TableReadServicePort,
+    File: FileResourcesServicePort,
     Writer: RowWriteServicePort,
 {
     type Worker = Worker;

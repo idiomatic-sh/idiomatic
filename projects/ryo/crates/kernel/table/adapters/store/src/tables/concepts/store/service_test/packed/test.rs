@@ -7,6 +7,7 @@ use crate::tables::concepts::worker_table::types::WorkerTable;
 use crate::tables::types_test;
 use crate::tables::types_test::SpanProbe;
 use ryo_table::column_pool::interface::ColumnPoolServicePort as _;
+use ryo_table::column_pool::types::PoolColumns;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::pack_tables::interface::PackTablesServicePort;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
@@ -35,7 +36,7 @@ fn checks_the_source_and_encoded_column_against_the_same_fixture() {
     let table = context.wrap_owned(
         declaration,
         3.into(),
-        vec![vec![3_u64.into(), 2_u64.into(), 3_u64.into()]],
+        PoolColumns(vec![vec![3_u64.into(), 2_u64.into(), 3_u64.into()]]),
     );
     check(
         &mut super::super::super::factory::new(context, probe.clone(), operations, storage),

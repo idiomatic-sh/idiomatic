@@ -173,7 +173,7 @@ where
             self.tokens
                 .collect_words(self.state.symbols, source, spellings, self.state.words)
         } else {
-            self.state.words.clear();
+            self.state.words.0.clear();
             &[]
         };
         self.state.notes.as_mut().clear();

@@ -3,12 +3,11 @@
 use crate::expansion::types::Steps;
 use crate::partition::concepts::columns::types::Locality;
 use crate::partition::concepts::columns::types::StepReach;
-use crate::partition::concepts::partition_demand::types::KeyedDemand;
-use crate::partition::types::NodeDemand;
+use crate::partition::concepts::columns::types::StepSet;
+use crate::partition::concepts::partition_demand::types::{
+    AncestorDomains, KeyedDomains, ReachDomains,
+};
 use ryo_operators::prepare::types::RuleOrdinal;
-use ryo_operators::steps::types::StepNumber;
-use std::collections::BTreeMap;
-use std::collections::BTreeSet;
 
 /// Crossing demand proofs: join domains, walk domains, ancestor domains, and reach bounds.
 pub trait PartitionDemandServicePort: Send + Sync {
@@ -19,8 +18,8 @@ pub trait PartitionDemandServicePort: Send + Sync {
         rule: RuleOrdinal,
         local: &[Locality],
         reached: &[StepReach],
-        inputs: &BTreeSet<StepNumber>,
-    ) -> BTreeMap<StepNumber, StepNumber>;
+        inputs: &StepSet,
+    ) -> AncestorDomains;
 
     /// Prove keyed node domains for crossing inputs read by cross-file selects and/or native hierarchy axes.
     fn collect_keyed_domains(
@@ -29,8 +28,8 @@ pub trait PartitionDemandServicePort: Send + Sync {
         rule: RuleOrdinal,
         local: &[Locality],
         reached: &[StepReach],
-        inputs: &BTreeSet<StepNumber>,
-    ) -> BTreeMap<StepNumber, KeyedDemand>;
+        inputs: &StepSet,
+    ) -> KeyedDomains;
     /// Prove `Reachable` node bounds for sources read only as `from` or `domain` of native hierarchy axes.
     fn collect_reach_domains(
         &self,
@@ -38,6 +37,6 @@ pub trait PartitionDemandServicePort: Send + Sync {
         rule: RuleOrdinal,
         local: &[Locality],
         reached: &[StepReach],
-        inputs: &BTreeSet<StepNumber>,
-    ) -> BTreeMap<StepNumber, NodeDemand>;
+        inputs: &StepSet,
+    ) -> ReachDomains;
 }

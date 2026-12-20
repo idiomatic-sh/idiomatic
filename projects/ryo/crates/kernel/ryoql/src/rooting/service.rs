@@ -8,6 +8,7 @@ use crate::linking::types::{LinkFailure, LinkRefusal};
 use crate::operation_shapes::types::ArgumentRole;
 use crate::operation_shapes::types::OperationShape;
 use crate::program::types::FragmentProgram;
+use crate::program::types::FragmentPrograms;
 use crate::program::types::WrittenProgram;
 use crate::query_syntax::types::ArgumentValue;
 use crate::query_syntax::types::Call;
@@ -26,7 +27,6 @@ use crate::query_tokens::types::WrittenRelation;
 use instrumentation::Instruments;
 use ryo_operators::operator_catalog::interface::OperatorCatalogServicePort;
 use ryo_operators::operator_catalog::types::OperatorLookup;
-use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 
 /// Attribute root expressions without replacing fragment origins.
@@ -170,7 +170,7 @@ impl<O: OperatorCatalogServicePort + Send + Sync, I: Instruments> RootingService
         root: &mut WrittenProgram,
         observations: &[BoundObservationInput],
         imports: &ImportIndex,
-        fragments: &BTreeMap<QuerySourceId, FragmentProgram>,
+        fragments: &FragmentPrograms,
         source: &QuerySourceId,
     ) -> Result<(), LinkingError> {
         let names: BTreeSet<_> = observations.iter().map(|input| &input.name).collect();
@@ -198,7 +198,7 @@ impl<O: OperatorCatalogServicePort + Send + Sync, I: Instruments> RootingService
                         .get(call.name.as_ref())
                         .map(|import| import.target.as_ref().map_err(Clone::clone))
                         .transpose()?
-                        .and_then(|id| fragments.get(id));
+                        .and_then(|id| fragments.0.get(id));
                     rewrite_call_declared_arguments(call, shape, fragment, &names);
                 }
             }

@@ -8,6 +8,7 @@ use super::types::{ModulePath, ReleaseCatalog, StandardLibraryMembership, Target
 use crate::domain::model::types::TextBuffer;
 use crate::domain::model_names::interface::NameBatchServicePort;
 use crate::domain::name_facts::interface::NameFactsServicePort;
+use crate::domain::name_facts::types::ImportedNameMatch;
 use crate::domain::node::interface::NodeServicePort;
 use crate::domain::node::types::{Numbered, SyntaxFile};
 use crate::domain::nodes::types::Node;
@@ -145,7 +146,8 @@ impl<
             stringify!(StandardImportWriter.standard_library_import_rows)
         )));
         for Numbered { id, .. } in inputs.nodes.nodes_of_kind(syntax, Kind::Node(Node::Alias)) {
-            let Some(found) = inputs.names.imported(syntax, id, names) else {
+            let ImportedNameMatch::Imported(found) = inputs.names.imported(syntax, id, names)
+            else {
                 continue;
             };
             match worker.contains(target, ModulePath(<&str>::from(found.target))) {

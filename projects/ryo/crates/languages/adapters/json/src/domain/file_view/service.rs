@@ -1,8 +1,8 @@
 //! Worker service implementing `FileViewServicePort` over a walked JSON file tree.
 use super::interface::{FileViewReadServicePort, FileViewServicePort};
 use super::types::{
-    ByteBounds, DecodedString, Decodings, ElementText, JsonFile, JsonScratch, JsonSyntax, Modelled,
-    TextSliceBounds, ViewPorts,
+    ByteBounds, DecodedString, DecodedToken, Decodings, ElementText, JsonFile, JsonScratch,
+    JsonSyntax, Modelled, TextSliceBounds, ViewPorts,
 };
 use crate::domain::syntax::types::Kind;
 use ryo_language::ByteSpan;
@@ -82,18 +82,22 @@ where
         self.between(syntax, span.start, span.end)
     }
 
-    fn decoded<'f>(&self, syntax: &JsonSyntax<'f>, at: Position) -> Option<DecodedString<'f>> {
+    fn decoded<'f>(&self, syntax: &JsonSyntax<'f>, at: Position) -> DecodedToken<'f> {
         let span = Element::from((syntax.table, at)).span;
-        let bounds = *syntax.decodings.places.get(&ByteBounds {
+        let Some(&bounds) = syntax.decodings.places.get(&ByteBounds {
             start: span.start,
             end: span.end,
-        })?;
+        }) else {
+            return DecodedToken::Unrecorded;
+        };
         syntax
             .decodings
             .text
             .0
             .get(usize::from(bounds.from)..usize::from(bounds.to))
-            .map(DecodedString)
+            .map_or(DecodedToken::Unrecorded, |text| {
+                DecodedToken::Recorded(DecodedString(text))
+            })
     }
 
     fn span_at(&self, syntax: &JsonSyntax<'_>, at: Position) -> ByteSpan {

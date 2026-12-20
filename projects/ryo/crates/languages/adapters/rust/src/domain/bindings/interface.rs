@@ -1,10 +1,12 @@
 //! Contract for the `bindings` domain concept.
 use super::types::Annotated;
+use super::types::AssignedString;
 use super::types::Binding;
 use super::types::BindingSpread;
 use super::types::Constness;
 use super::types::LetPattern;
 use super::types::PossibleConstant;
+use super::types::SingleBoundName;
 use crate::domain::file_view::types::FileParts;
 use ryo_language::AnnotatesRow;
 use ryo_language::AssignsRow;
@@ -18,7 +20,7 @@ use ryo_language::author::concepts::element_reads::types::Tree;
 pub(crate) trait BindingsServicePort {
     /// The `NAME` node a `let` or a parameter at `owner` binds: its pattern is one name, and not a
     /// destructuring or a wildcard.
-    fn bound_name(&self, tree: &Tree<'_>, owner: Position) -> Option<Position>;
+    fn bound_name(&self, tree: &Tree<'_>, owner: Position) -> SingleBoundName;
 
     /// Whether the name pattern at `at` is nested in the pattern of a `let`, and not the whole pattern: it binds one of the names a
     /// destructuring `let` binds.
@@ -29,7 +31,7 @@ pub(crate) trait BindingsServicePort {
     fn looks_like_constant(&self, tree: &Tree<'_>, name: Position) -> Constness;
 
     /// The value a single-name `let` at `at` binds, when it is a string literal.
-    fn assigned_string(&self, tree: &Tree<'_>, at: Position) -> Option<Position>;
+    fn assigned_string(&self, tree: &Tree<'_>, at: Position) -> AssignedString;
 
     /// Whether the element at `at` is a name in a destructuring `let` that starts as a constant does: it may be one, and then it binds
     /// nothing.

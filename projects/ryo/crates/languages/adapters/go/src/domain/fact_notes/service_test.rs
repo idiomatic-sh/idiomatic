@@ -6,8 +6,10 @@ use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::file_view::types::WalkedTree;
 use crate::domain::modfile::interface::TreeOutputServicePort as _;
+use crate::domain::modfile::types::DecodedToken;
 use crate::domain::nodes::types::Node;
 use crate::domain::string_token::interface::StringTokenServicePort;
+use crate::domain::string_token::types::FoundStringToken;
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
@@ -53,7 +55,7 @@ fn check(service: &impl FactNotesServicePort) {
         Kind::Token(Token::String),
         Offset::from(0_u32),
         Offset::from(8_u32),
-        None,
+        DecodedToken::Raw,
     );
     out.leave(Offset::from(8_u32));
     out.leave(Offset::from(8_u32));
@@ -84,8 +86,8 @@ fn check(service: &impl FactNotesServicePort) {
 struct MissingToken;
 
 impl StringTokenServicePort for MissingToken {
-    fn string_token(&self, _tree: &WalkedTree<'_>, _at: Position) -> Option<Position> {
-        None
+    fn string_token(&self, _tree: &WalkedTree<'_>, _at: Position) -> FoundStringToken {
+        FoundStringToken::Absent
     }
 }
 

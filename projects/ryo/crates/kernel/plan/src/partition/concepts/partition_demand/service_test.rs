@@ -21,9 +21,9 @@ use ryo_operators::operator_catalog::types::OperatorCall;
 use ryo_operators::prepare::types::RuleOrdinal;
 use ryo_operators::steps::types::StepNumber;
 
+use crate::partition::concepts::columns::types::StepSet;
 use ryo_table::table::schema::ColumnNumber;
 use ryo_tree::tree_read::types::Presence;
-use std::collections::BTreeSet;
 
 #[test]
 fn demand_collectors_return_empty_when_no_crossing_inputs_exist() {
@@ -52,19 +52,20 @@ fn check(service: &impl PartitionDemandServicePort) {
     let local =
         setup::locality(Off).compute_local_steps(&expanded.steps, rule, AnchorMode::Ordinary, &[]);
     let reached = vec![StepReach::Reached; expanded.steps[..].len()];
-    let empty_cut = BTreeSet::new();
+    let empty_cut = StepSet::default();
     assert_eq!(
-        service.collect_keyed_domains(&expanded.steps, rule, &local, &reached, &empty_cut),
-        std::collections::BTreeMap::new()
+        service.collect_keyed_domains(&expanded.steps, rule, &local.0, &reached, &empty_cut),
+        crate::partition::concepts::partition_demand::types::KeyedDomains::default()
     );
     assert!(
         service
-            .collect_ancestor_domains(&expanded.steps, rule, &local, &reached, &empty_cut)
+            .collect_ancestor_domains(&expanded.steps, rule, &local.0, &reached, &empty_cut)
+            .0
             .is_empty()
     );
     assert_eq!(
-        service.collect_reach_domains(&expanded.steps, rule, &local, &reached, &empty_cut),
-        std::collections::BTreeMap::new()
+        service.collect_reach_domains(&expanded.steps, rule, &local.0, &reached, &empty_cut),
+        crate::partition::concepts::partition_demand::types::ReachDomains::default()
     );
 }
 
@@ -208,8 +209,8 @@ fn axis_from_equal_to_source_is_refused() {
 
     let local = vec![Locality::Local, Locality::Local, Locality::Wide];
     let reached = vec![StepReach::Reached; inner.calls.len()];
-    let mut inputs = BTreeSet::new();
-    let _ins = inputs.insert(base_step);
+    let mut inputs = StepSet::default();
+    let _ins = inputs.0.insert(base_step);
     let keyed = setup::partition_demand(Off).collect_keyed_domains(
         &expanded.steps,
         RuleOrdinal::from(99_u32),
@@ -218,7 +219,7 @@ fn axis_from_equal_to_source_is_refused() {
         &inputs,
     );
     assert!(
-        !keyed.contains_key(&base_step),
+        !keyed.0.contains_key(&base_step),
         "Axis with from == relation must be refused"
     );
 }

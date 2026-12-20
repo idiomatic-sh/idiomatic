@@ -128,18 +128,22 @@ use ryo_programs::program_snapshot::interface::ProgramSnapshotServicePort;
 use ryo_programs::selection::interface::SelectionServicePort as _;
 use ryo_query::inbound::use_cases::query::errors::QueryError;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
+use ryo_query::inbound::use_cases::query::types::BatchQueryOutcomes;
+use ryo_query::inbound::use_cases::query::types::BatchQueryRequests;
+use ryo_query::inbound::use_cases::query::types::QueryKeptScopes;
 use ryo_query::inbound::use_cases::query::types::{
     BatchQueryRequest, CacheSelection, ClosedWorkersLimit, CorpusSelection, MemorySelection,
     PackCacheSelection, QueryBatchReport, QueryBuildIdentity, QueryCacheKeepOutcome,
     QueryCacheSnapshot, QueryConfig, QueryCrossFileWiring, QueryDiagnostic, QueryEvaluateWiring,
-    QueryHeadingsSelection, QueryKeptScope, QueryReport, QueryRoundTally, QueryWiring,
-    QueryWorkers, RefusalAttribution, RefusalSelection, RunReport, RunRequest, SchedulerSelection,
+    QueryHeadingsSelection, QueryReport, QueryRoundTally, QueryWiring, QueryWorkers,
+    RefusalAttribution, RefusalSelection, RunReport, RunRequest, SchedulerSelection,
     SessionReportOutput, SessionReportSelection, UnclaimedFiles,
 };
 use ryo_relations::catalog::interface::CatalogServicePort;
 use ryo_relations::description::interface::DescriptionServicePort;
 use ryo_relations::description::types::{HostedRelation, KindVocabularies, RelationName};
 use ryo_relations::terms::interface::{Term, TermsServicePort};
+use ryo_relations::terms::types::WordTexts;
 use ryo_relations::terms::types::{
     AbsenceCause, DeclaredTerm, Symbol, SymbolMeaning, UnknownReason, WordBlock, Wordness,
 };
@@ -156,6 +160,7 @@ use ryo_store::tables::concepts::{
     answer_rows, distinct, kept_indexes, packed_population, packed_table, packed_words,
     prepared_shape, store, worker_column, worker_reader, worker_room, worker_table, worker_writer,
 };
+use ryo_symbols::intern::types::TextIds;
 use ryo_symbols::intern::types::{Dictionary, DictionaryRestoreFault, DictionarySnapshot};
 use ryo_symbols::lookup::interface::LookupServicePort;
 use ryo_symbols::lookup::types::{
@@ -246,7 +251,7 @@ impl<I: Instruments> TermsServicePort for CliTermsService<I> {
         raw_terms(Off).reason_name(cause)
     }
 
-    fn words_of(&self, block: WordBlock) -> Vec<NameText<'static>> {
+    fn words_of(&self, block: WordBlock) -> WordTexts {
         raw_terms(self.kit.clone()).words_of(block)
     }
 
@@ -325,7 +330,7 @@ impl<I: Instruments> InternServicePort for CliInternService<I> {
         &self,
         words: &mut Dictionary,
         input: impl IntoIterator<Item = Result<B, E>>,
-        ids: &mut Vec<TextId>,
+        ids: &mut TextIds,
     ) -> Result<(), E>
     where
         B: AsRef<[u8]>,
@@ -721,13 +726,12 @@ where
         rows(&self.project, self.memory.clone())?.query(request)
     }
 
-    fn query_batch(
-        &self,
-        requests: Vec<BatchQueryRequest>,
-    ) -> Vec<Result<QueryReport, QueryError>> {
+    fn query_batch(&self, requests: BatchQueryRequests) -> BatchQueryOutcomes<QueryError> {
         match rows(&self.project, self.memory.clone()) {
             Ok(use_case) => use_case.query_batch(requests),
-            Err(error) => requests.into_iter().map(|_| Err(error.clone())).collect(),
+            Err(error) => {
+                BatchQueryOutcomes(requests.0.into_iter().map(|_| Err(error.clone())).collect())
+            }
         }
     }
 
@@ -743,10 +747,7 @@ where
         SessionReportOutput::Absent
     }
 
-    fn query_batch_with_tally(
-        &self,
-        requests: Vec<BatchQueryRequest>,
-    ) -> QueryBatchReport<QueryError> {
+    fn query_batch_with_tally(&self, requests: BatchQueryRequests) -> QueryBatchReport<QueryError> {
         match rows(&self.project, self.memory.clone()) {
             Ok(use_case) => use_case.query_batch_with_tally(requests),
             Err(error) => QueryBatchReport {
@@ -760,7 +761,7 @@ where
         rows(&self.project, self.memory.clone())?.cache_read()
     }
 
-    fn cache_keep(&self, scopes: Vec<QueryKeptScope>) -> Result<QueryCacheKeepOutcome, QueryError> {
+    fn cache_keep(&self, scopes: QueryKeptScopes) -> Result<QueryCacheKeepOutcome, QueryError> {
         rows(&self.project, self.memory.clone())?.cache_keep(scopes)
     }
 

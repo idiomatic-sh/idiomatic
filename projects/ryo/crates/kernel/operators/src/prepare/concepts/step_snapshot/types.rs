@@ -2,6 +2,7 @@
 use crate::compare::concepts::glob_pattern::types::TextGlobProgram;
 use crate::compare::types::SymbolSet;
 use crate::operator_catalog::types::OperatorCall;
+use crate::prepare::types::BoundNode;
 use crate::snapshot::schema::{GlobPoolId, RegexPoolId};
 use crate::snapshot::types::{
     CallPoolId, GlobPoolEntry, PatternString, ShapePoolId, SymbolSetPoolId, WordList,
@@ -56,3 +57,8 @@ pub struct RestoredPools {
     /// Total node count for validating `PlanNodeId` references.
     pub(crate) node_count: Count,
 }
+
+/// Restored bound plan nodes in topological execution order.
+#[repr(transparent)]
+#[derive(Debug, Default)]
+pub struct RestoredNodes(pub Vec<BoundNode>);

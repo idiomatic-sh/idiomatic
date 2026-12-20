@@ -28,6 +28,7 @@ use crate::{
 use instrumentation::Off;
 use rustc_hash::FxHasher;
 use ryo_relations::catalog::types::Relation;
+use ryo_table::table::types::RowBuffer;
 use ryo_table::table::types::{CellKind, Count, RowHit, RowNumber};
 use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 use std::hash::Hasher as _;
@@ -106,7 +107,7 @@ fn stored_side() {
     let asked_read = asked.reader();
     let right = [asked_read.column(0.into())];
     let mut keys = DistinctRows::default();
-    let mut retained = Vec::new();
+    let mut retained = RowBuffer::default();
     let groups = crate::run::concepts::row_groups::factory::new(Off, ProjectWriter::default());
     let projected = grouping::project_keys(&groups, &left);
     let selected = projected.first_rows(&mut keys, (0..4_u32).map(Into::into), &mut retained);
@@ -120,7 +121,7 @@ fn stored_side() {
             vec![0, 1, 3],
             [RowHit::Hit, RowHit::Hit, RowHit::Hit, RowHit::Miss],
         ),
-        &(retained.into_iter().map(u32::from).collect(), answers),
+        &(retained.0.into_iter().map(u32::from).collect(), answers),
     );
 }
 
@@ -457,6 +458,7 @@ fn ended_shrinks_oversized_scratch_buffers_and_preserves_subsequent_use() {
         state.spelling.0.resize(SOFT_CAP_SPELLING_BYTES * 4, b'a');
         state
             .numbers
+            .0
             .resize(SOFT_CAP_NUMBERS * 4, RowNumber::from(0_u32));
         state
             .graph
@@ -476,7 +478,7 @@ fn ended_shrinks_oversized_scratch_buffers_and_preserves_subsequent_use() {
     let state = &worker.view().0.scratch;
     assert!(state.lines.capacity() <= SOFT_CAP_LINES);
     assert!(state.spelling.0.capacity() <= SOFT_CAP_SPELLING_BYTES);
-    assert!(state.numbers.capacity() <= SOFT_CAP_NUMBERS);
+    assert!(state.numbers.0.capacity() <= SOFT_CAP_NUMBERS);
     assert!(state.graph.reached_rows.capacity() <= SOFT_CAP_GRAPH);
     assert!(state.projected.slots.is_empty());
     assert_eq!(state.projected.len, 0_usize);
@@ -495,7 +497,7 @@ fn retained_projection_starts_fresh_in_the_next_file() {
     let reader = table.reader();
     let columns = [reader.column(0.into())];
     let projection = grouping::project_keys(&groups, &columns);
-    let mut rows = Vec::new();
+    let mut rows = RowBuffer::default();
     let [first, second, third] = [0, 1, 2].map(RowNumber::from);
     assert_eq!(
         projection.first_rows(

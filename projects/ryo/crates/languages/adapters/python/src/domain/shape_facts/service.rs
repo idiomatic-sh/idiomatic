@@ -5,7 +5,7 @@
 //! in the file, and a node that holds a node with no shape has none.
 use super::interface::ShapeFactsServicePort;
 use super::types::{Pending, ShapeBuild, ShapeReading};
-use crate::domain::expression_shapes::types::ShapeToken;
+use crate::domain::expression_shapes::types::{ShapeToken, ShapeTokenMatch};
 use crate::domain::extras::types::Extra;
 use crate::domain::labels::types::Field;
 use crate::domain::model::interface::ModelServicePort;
@@ -13,7 +13,7 @@ use crate::domain::model::interface::ModelServicePort;
 use crate::domain::model::types::KeyTableState;
 use crate::domain::model_names::interface::NameBatchServicePort;
 use crate::domain::node::interface::NodeServicePort;
-use crate::domain::node::types::SyntaxFile;
+use crate::domain::node::types::{NodePosition, SyntaxFile};
 use crate::domain::syntax::constants::{
     BOOLEAN_SCALAR, BYTES_SCALAR, COMPLEX_SCALAR, ELLIPSIS_SCALAR, FLOAT_SCALAR, INTEGER_SCALAR,
     INTERPOLATION_CONVERSION, INTERPOLATION_DEBUG, NONE_SCALAR, SCALAR_IMAGINARY, SCALAR_KIND,
@@ -229,10 +229,8 @@ impl<
                 }
                 InterpolatedStringElement::Interpolation(_) => {
                     self.flush(build, pending);
-                    if let Some(class) = self
-                        .nodes
-                        .id_of(element)
-                        .and_then(|id| self.class_of(build, id))
+                    if let NodePosition::Present(id) = self.nodes.id_of(element)
+                        && let Some(class) = self.class_of(build, id)
                     {
                         let _room = self.keys.push_key_word(
                             &mut build.index.index,
@@ -322,7 +320,7 @@ impl<
         if kind == Kind::Extra(Extra::CallArguments) {
             for wanted in [Field::Args, Field::Keywords] {
                 for child in listed {
-                    if let Some(place) = self.nodes.place_of_id(file.tree, *child)
+                    if let NodePosition::Present(place) = self.nodes.place_of_id(file.tree, *child)
                         && Element::from((file.table, *child)).field
                             == self.nodes.field_code(wanted)
                         && let Some(class) = self.class_of(build, place)
@@ -341,7 +339,7 @@ impl<
         }
         for child in listed {
             let bits = Element::from((file.table, *child)).kind;
-            if let Some(place) = self.nodes.place_of_id(file.tree, *child) {
+            if let NodePosition::Present(place) = self.nodes.place_of_id(file.tree, *child) {
                 if let Some(class) = self.class_of(build, place) {
                     let field = Element::from((file.table, *child)).field;
                     let _room = self.keys.push_key_word(
@@ -353,7 +351,7 @@ impl<
                     );
                 }
             } else if let Kind::Token(token) = syntax_types::kind_of(bits)
-                && self.shape_token(token).is_some()
+                && matches!(self.shape_token(token), ShapeTokenMatch::Token(_))
             {
                 let spelling = match self.lookup.decoded_of(file.table, *child) {
                     TokenText::Decoded(decoded) => decoded,
@@ -381,33 +379,35 @@ impl<
 > ShapeFactsServicePort for ShapeFactsService<I, G, Voc, Q, K, M>
 {
     /// Operators are meaningful; separators, redundant parentheses and lexical trivia are not.
-    fn shape_token(&self, token: Token) -> Option<ShapeToken> {
-        matches!(
-            token,
-            Token::Name
-                | Token::Plus
-                | Token::Minus
-                | Token::Star
-                | Token::Slash
-                | Token::Vbar
-                | Token::Amper
-                | Token::Less
-                | Token::Greater
-                | Token::Percent
-                | Token::Eqequal
-                | Token::Notequal
-                | Token::Lessequal
-                | Token::Greaterequal
-                | Token::Tilde
-                | Token::Circumflex
-                | Token::Leftshift
-                | Token::Rightshift
-                | Token::Doublestar
-                | Token::Doubleslash
-                | Token::At
-                | Token::Ellipsis
+    fn shape_token(&self, token: Token) -> ShapeTokenMatch {
+        ShapeTokenMatch::from(
+            matches!(
+                token,
+                Token::Name
+                    | Token::Plus
+                    | Token::Minus
+                    | Token::Star
+                    | Token::Slash
+                    | Token::Vbar
+                    | Token::Amper
+                    | Token::Less
+                    | Token::Greater
+                    | Token::Percent
+                    | Token::Eqequal
+                    | Token::Notequal
+                    | Token::Lessequal
+                    | Token::Greaterequal
+                    | Token::Tilde
+                    | Token::Circumflex
+                    | Token::Leftshift
+                    | Token::Rightshift
+                    | Token::Doublestar
+                    | Token::Doubleslash
+                    | Token::At
+                    | Token::Ellipsis
+            )
+            .then_some(ShapeToken(token)),
         )
-        .then_some(ShapeToken(token))
     }
 
     fn shapes(&self, file: &SyntaxFile<'_>, build: &mut ShapeBuild<'_>) {
@@ -437,8 +437,7 @@ impl<
                     .children
                     .iter()
                     .all(|child| {
-                        self.nodes
-                            .place_of_id(file.tree, *child)
+                        Option::from(self.nodes.place_of_id(file.tree, *child))
                             .is_none_or(|place| self.class_of(build, place).is_some())
                     });
             if !whole {

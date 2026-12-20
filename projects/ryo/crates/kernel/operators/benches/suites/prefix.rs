@@ -24,7 +24,7 @@ use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::{
     compare::types::Comparator,
     operands::types::ExistsMark,
-    prefix::types::{PrefixEpoch, SpanEpochs},
+    prefix::types::{PositionStack, PrefixEpoch, SpanEpochs},
     prepare::concepts::{
         prefix::{
             constants::MAX_PATTERN_REGS,
@@ -693,13 +693,13 @@ fn identifiers(
                 AxisPatternDir::Parent,
                 &NodeCheck::default(),
                 ExistsMark::Unmarked,
-                &mut Vec::new(),
+                &mut PositionStack::default(),
             )
             .collect();
         if parents != [ControlFlow::Continue(root)]
             || witnesses.len() != 4
             || witnesses.iter().any(|check| {
-                walk.eval_existential_check(&frame, check, child, &mut Vec::new())
+                walk.eval_existential_check(&frame, check, child, &mut PositionStack::default())
                     != EvalOutcome::Match
             })
         {

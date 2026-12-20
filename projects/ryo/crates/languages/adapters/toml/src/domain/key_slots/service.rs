@@ -5,13 +5,12 @@
 use super::constants::{OCCUPIED_SLOTS, REMAINING_SLOTS};
 use super::interface::KeySlotsServicePort;
 
-use super::types::{Child, ChildKey, KeyDigestKind, KeyId, KeySlot, KeyText, NamedKey};
+use super::types::{Child, ChildKeyMap, KeyDigestKind, KeyId, KeySlot, KeyText, NamedKey};
 use ryo_language::CountName;
 use ryo_language::Instruments;
 use ryo_language::MeasurementCount;
 use ryo_language::PointName;
 use ryo_language::Position;
-use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 
 /// Hash and clear slots for this worker.
@@ -37,19 +36,13 @@ impl<I: Instruments> KeySlotsServicePort for KeySlotsService<I> {
         }
     }
 
-    fn put(
-        &self,
-        children: &mut HashMap<ChildKey, NamedKey>,
-        slot: KeySlot,
-        part: Position,
-        child: Child,
-    ) {
+    fn put(&self, children: &mut ChildKeyMap, slot: KeySlot, part: Position, child: Child) {
         let at = children.get(&slot.key).map_or(part, |named| named.at);
         // What the key named before is replaced: the key now names `child`, at the part that first said it.
         let _: Option<NamedKey> = children.insert(slot.key, NamedKey { at, child });
     }
 
-    fn clear(&self, children: &mut HashMap<ChildKey, NamedKey>) {
+    fn clear(&self, children: &mut ChildKeyMap) {
         if children.is_empty() {
             return;
         }
@@ -71,7 +64,7 @@ impl<I: Instruments> KeySlotsServicePort for KeySlotsService<I> {
 }
 
 /// Snapshot the index occupancy independently of its retained capacity.
-fn slot_count(children: &HashMap<ChildKey, NamedKey>, name: CountName) -> MeasurementCount {
+fn slot_count(children: &ChildKeyMap, name: CountName) -> MeasurementCount {
     MeasurementCount {
         name,
         value: u64::try_from(children.len()).unwrap_or(u64::MAX).into(),

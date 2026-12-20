@@ -6,7 +6,9 @@ use crate::domain::labels::types::Field;
 use crate::domain::node::interface::NodeIndexServicePort;
 use crate::domain::node::types::SyntaxFile;
 use crate::domain::nodes::types::Node;
-use crate::domain::spec_facts::types::{OwnedField, SpecOrdinal};
+use crate::domain::spec_facts::types::{
+    OwnedField, OwnedFields, ParentSpecPlace, SpecOrdinal, SpecOwner,
+};
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
 use ryo_language::Element;
@@ -31,7 +33,7 @@ impl<I: Instruments, G: NodeIndexServicePort> SpecFactsService<I, G> {
 }
 
 impl<I: Instruments, G: NodeIndexServicePort> SpecFactsServicePort for SpecFactsService<I, G> {
-    fn owner(&self, file: &SyntaxFile<'_>, at: Position) -> Option<Position> {
+    fn owner(&self, file: &SyntaxFile<'_>, at: Position) -> SpecOwner {
         let mut below = at;
         let mut above = Element::from((file.table, at)).parent;
         while above != below {
@@ -40,15 +42,15 @@ impl<I: Instruments, G: NodeIndexServicePort> SpecFactsServicePort for SpecFacts
                 && Element::from((file.table, above)).field
                     != self.nodes.field_code(Field::FormatSpec)
             {
-                return Some(above);
+                return SpecOwner::Owned(above);
             }
             below = above;
             above = Element::from((file.table, above)).parent;
         }
-        None
+        SpecOwner::Outside
     }
 
-    fn owned_fields(&self, file: &SyntaxFile<'_>, owned: &mut Vec<OwnedField>) {
+    fn owned_fields(&self, file: &SyntaxFile<'_>, owned: &mut OwnedFields) {
         let mark = self.instruments.enter(PointName::from(concat!(
             module_path!(),
             stringify!(::),
@@ -56,7 +58,7 @@ impl<I: Instruments, G: NodeIndexServicePort> SpecFactsServicePort for SpecFacts
         )));
         owned.clear();
         for field in &file.table[syntax_types::kind_bits(Kind::Node(Node::FormattedValue))] {
-            if let Some(owner) = self.owner(file, *field) {
+            if let SpecOwner::Owned(owner) = self.owner(file, *field) {
                 owned.push(OwnedField {
                     owner,
                     field: *field,
@@ -72,18 +74,18 @@ impl<I: Instruments, G: NodeIndexServicePort> SpecFactsServicePort for SpecFacts
         file: &SyntaxFile<'_>,
         group: &[OwnedField],
         field: OwnedField,
-    ) -> Option<SpecOrdinal> {
+    ) -> ParentSpecPlace {
         let mut above = Element::from((file.table, field.field)).parent;
         loop {
             if above == field.owner {
-                return None;
+                return ParentSpecPlace::TopLevel;
             }
             if let Some(found) = group.iter().position(|each| each.field == above) {
-                return Some(SpecOrdinal(found));
+                return ParentSpecPlace::Nested(SpecOrdinal(found));
             }
             let next = Element::from((file.table, above)).parent;
             if next == above {
-                return None;
+                return ParentSpecPlace::TopLevel;
             }
             above = next;
         }

@@ -41,6 +41,7 @@ fn check(service: &impl CrossingsServicePort) {
     let local =
         setup::locality(Off).compute_local_steps(&expanded.steps, rule, AnchorMode::Ordinary, &[]);
     let scopes: Vec<StepScope> = local
+        .0
         .iter()
         .map(|&loc| match loc {
             Locality::Local => StepScope::PerFile,
@@ -48,7 +49,7 @@ fn check(service: &impl CrossingsServicePort) {
         })
         .collect();
     assert_eq!(
-        service.compute_rule_cut(&expanded.steps, rule, &local, &scopes),
+        service.compute_rule_cut(&expanded.steps, rule, &local.0, &scopes),
         RuleCut::FileLocal
     );
 }

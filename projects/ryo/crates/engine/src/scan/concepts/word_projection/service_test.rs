@@ -1,5 +1,6 @@
 //! Contract and unit tests for per-file grouping and field vocabulary refresh.
 use super::interface::WordProjectionServicePort;
+use crate::file_visit::types::PreparedGroups;
 use crate::scan::concepts::file_inputs::types::WordSlice;
 use crate::scan::concepts::screening_pass::types::FieldVocabulary;
 use crate::scan::service_test;
@@ -14,7 +15,6 @@ use ryo_language::connection::types::LanguageNaming;
 use ryo_relations::cells::types::FileId;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
-use std::collections::BTreeMap;
 
 fn check(service: &impl WordProjectionServicePort) {
     let mut dict = service_test::dictionaries(Off).layer(&FrozenDictionary::default());
@@ -48,8 +48,8 @@ fn check(service: &impl WordProjectionServicePort) {
         project: ProjectNotes::Unwanted,
         root: &root,
     };
-    let grouped = service.group(&[], &BTreeMap::new(), &file);
-    assert!(grouped.is_empty());
+    let grouped = service.group(&[], &PreparedGroups::default(), &file);
+    assert!(grouped.0.is_empty());
 }
 
 #[test]

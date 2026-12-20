@@ -27,7 +27,7 @@ fn decode_rows_within_output_budget() {
             let before = crate::blocks();
             assert_eq!(
                 service.take_constant_rows(&mut given, &columns),
-                Ok(expected)
+                Ok(ryo_plan::parsers::types::ConstantRows(expected))
             );
             assert!(
                 crate::blocks() - before <= 5,
@@ -35,8 +35,14 @@ fn decode_rows_within_output_budget() {
             );
             let (mut mapping, captures) = inputs::captures();
             let prior = crate::blocks();
-            assert_eq!(service.take_capture_texts(&mut mapping), Ok(captures));
-            assert_eq!(service.take_capture_texts(&mut mapping), Ok(Vec::new()));
+            assert_eq!(
+                service.take_capture_texts(&mut mapping),
+                Ok(ryo_plan::captures::types::CapturedTexts(captures))
+            );
+            assert_eq!(
+                service.take_capture_texts(&mut mapping),
+                Ok(ryo_plan::captures::types::CapturedTexts(Vec::new()))
+            );
             assert!(
                 crate::blocks() - prior <= 1,
                 "only the capture vector may allocate"

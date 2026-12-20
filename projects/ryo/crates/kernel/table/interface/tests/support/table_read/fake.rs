@@ -15,6 +15,7 @@ use crate::subject::table_read::interface::TableReadServicePort;
 use instrumentation::Off;
 use ryo_table::row_lookup::interface::RowLookupServicePort as _;
 use ryo_table::table::types::DirectSlice;
+use ryo_table::table::types::RowBuffer;
 use std::cell::{Cell, OnceCell};
 use std::cmp::Ordering;
 use std::rc::Rc;
@@ -201,9 +202,9 @@ impl TableColumnsServicePort for CountingReader<'_> {
     }
 }
 impl TableReadServicePort for CountingReader<'_> {
-    fn matching(&self, column: ColumnNumber, key: CellWord, into: &mut Vec<RowNumber>) {
-        into.clear();
-        into.extend_from_slice(self.rows_of(column, key).0);
+    fn matching(&self, column: ColumnNumber, key: CellWord, into: &mut RowBuffer) {
+        into.0.clear();
+        into.0.extend_from_slice(self.rows_of(column, key).0);
     }
     fn rows_of(&self, column: ColumnNumber, key: CellWord) -> MatchedRows<'_> {
         let column = fake::slot(u32::from(column));

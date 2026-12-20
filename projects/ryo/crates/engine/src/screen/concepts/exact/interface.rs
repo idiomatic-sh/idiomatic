@@ -5,10 +5,9 @@ use super::types::{
 use crate::screen::concepts::clauses::types::{ClauseBinding, DerivedRequirements};
 use crate::screen::concepts::compile::types::{
     DomainId, ExactProjectionSpec, ExactRowState, FactSlot, NeedId, RootCertificate, RootIndex,
-    TargetOffer, WitnessProgram,
+    TargetOffers, WitnessProgram,
 };
 use crate::screen::types::{ScreenRequirements, ScreenTarget};
-use rustc_hash::FxHashMap;
 use ryo_language::connection::concepts::source_words::interface::SourceWordsServicePort;
 use ryo_operators::operator_catalog::types::OperatorCall;
 use ryo_operators::operator_catalog::types::OperatorName;
@@ -76,7 +75,7 @@ pub trait ColumnAnalysisServicePort {
         node: PlanNodeId,
         input: InputNumber,
         column: ColumnNumber,
-        offers: &FxHashMap<Relation, TargetOffer>,
+        offers: &TargetOffers,
     ) -> ColumnProvenance;
     /// Checks whether `test_column` and `domain_column` on `(node, input)` trace along the exact
     /// same upstream branch path to the same own-tree node or edge row.
@@ -88,7 +87,7 @@ pub trait ColumnAnalysisServicePort {
         input: InputNumber,
         test_column: ColumnNumber,
         domain_column: ColumnNumber,
-        offers: &FxHashMap<Relation, TargetOffer>,
+        offers: &TargetOffers,
     ) -> DomainColumnAlignment;
 }
 

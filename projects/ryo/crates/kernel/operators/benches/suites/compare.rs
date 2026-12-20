@@ -18,6 +18,7 @@ use op::compare::concepts::glob_compiler::interface::GlobCompilerServicePort;
 use op::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort as _;
 use op::compare::concepts::{glob_matching, glob_pattern};
 use op::compare::schema::FileDecision;
+use op::compare::types::SourceColumns;
 use op::compare::types::{AnswerBank, AnswerScope, Scalar};
 use op::match_binding::interface::MatchBindingServicePort;
 use op::operands::types::FileDomain;
@@ -731,7 +732,7 @@ impl<W: InternServicePort, C: CompareServicePort + EvaluationBindingServicePort 
         })
     }
     fn run((service, context, cells): &mut Self::Prepared) -> Self::Output<'_> {
-        let columns: &[Vec<TestCursor<'_>>] = &[];
+        let columns: &[SourceColumns<TestCursor<'_>>] = &[];
         let mut answers = AnswerBank::default();
         cells
             .iter()

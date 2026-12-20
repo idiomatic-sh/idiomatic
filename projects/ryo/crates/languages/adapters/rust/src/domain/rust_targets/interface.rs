@@ -1,8 +1,9 @@
 //! Contract for the `targets` domain concept.
-use crate::domain::paths::types::{Asked, Entry, RepoPath};
-use crate::domain::rust_targets::types::Package;
-use crate::domain::rust_targets::types::{Manifest, PackageName, PackageSection, TargetName};
-use std::collections::{BTreeMap, BTreeSet};
+use crate::domain::paths::types::{Asked, DirectoryEntries, RepoPath, RepoPathSet};
+use crate::domain::rust_targets::types::{
+    Manifest, PackageLibraryRoot, PackageName, PackageSection, PackageTargetRoots, TargetName,
+    TargetPackages,
+};
 
 /// Operations provided by the `targets` domain concept.
 pub(crate) trait RustTargetsServicePort:
@@ -20,11 +21,7 @@ pub(crate) trait CrateNamesServicePort {
 /// Visit target roots across a retained project.
 pub(crate) trait BatchServicePort {
     /// Return retained packages with their declared target roots in manifest order.
-    fn visit_roots(
-        &self,
-        files: &BTreeSet<RepoPath>,
-        roots: &BTreeMap<RepoPath, BTreeSet<RepoPath>>,
-    ) -> Vec<Package>;
+    fn visit_roots(&self, files: &RepoPathSet, roots: &PackageTargetRoots) -> TargetPackages;
 }
 
 /// Discover Cargo package targets using repository path semantics.
@@ -35,8 +32,8 @@ pub(crate) trait DiscoverTargetsServicePort {
         directory: &RepoPath,
         manifest: &Manifest,
         package: &PackageSection,
-        entries: &mut Asked<RepoPath, Vec<Entry>>,
-    ) -> Option<RepoPath>;
+        entries: &mut Asked<RepoPath, DirectoryEntries>,
+    ) -> PackageLibraryRoot;
 
     /// The name the code of a dependent writes for the library of a package it does not rename: `[lib] name`, or else the package's
     /// name with each `-` as `_`.
@@ -48,6 +45,6 @@ pub(crate) trait DiscoverTargetsServicePort {
         directory: &RepoPath,
         manifest: &Manifest,
         package: &PackageSection,
-        entries: &mut Asked<RepoPath, Vec<Entry>>,
-    ) -> BTreeSet<RepoPath>;
+        entries: &mut Asked<RepoPath, DirectoryEntries>,
+    ) -> RepoPathSet;
 }

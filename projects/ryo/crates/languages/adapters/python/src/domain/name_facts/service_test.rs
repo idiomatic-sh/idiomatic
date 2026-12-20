@@ -1,5 +1,8 @@
 //! The `name_facts` service's cases: the names the nodes of a source write.
 use super::interface::NameFactsServicePort;
+use super::types::{
+    ClassBaseOutcome, DecorationMatch, ImportedNameMatch, ParameterPlaceMatch, PassedName,
+};
 
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
@@ -47,11 +50,11 @@ fn subject(writer: &impl NameFactsServicePort, source: Input) -> &'static str {
     syntax_files::with_file(source, &mut |file| {
         let mut names = TextBuffer::default();
         for Numbered { id, node } in crate::fixtures::contracts::nodes().typed_nodes(file) {
-            if let Some(found) = writer.imported(file, id, &mut names) {
+            if let ImportedNameMatch::Imported(found) = writer.imported(file, id, &mut names) {
                 let binding = found.binding.map_or("*", |name| <&str>::from(name));
                 shown.push(format!("{binding}={}", <&str>::from(found.target)));
             }
-            if let Some(found) = writer.decoration(file, id, &mut names) {
+            if let DecorationMatch::Decorated(found) = writer.decoration(file, id, &mut names) {
                 let target = found.target.map_or("?", |name| <&str>::from(name));
                 let ordinal = i64::from(writer.decorator_ordinal(file, id));
                 shown.push(format!(
@@ -62,8 +65,10 @@ fn subject(writer: &impl NameFactsServicePort, source: Input) -> &'static str {
             if let AnyNodeRef::StmtClassDef(class) = node {
                 for expression in class.arguments.iter().flat_map(|arguments| &arguments.args) {
                     match writer.base(expression, &mut names) {
-                        Some(reason) => shown.push(format!("base {reason:?}")),
-                        None => shown.push(format!("base {}", names.0)),
+                        ClassBaseOutcome::Unresolved(reason) => {
+                            shown.push(format!("base {reason:?}"));
+                        }
+                        ClassBaseOutcome::Resolved => shown.push(format!("base {}", names.0)),
                     }
                 }
             }
@@ -73,15 +78,14 @@ fn subject(writer: &impl NameFactsServicePort, source: Input) -> &'static str {
                         ArgOrKeyword::Arg(expression) => expression,
                         ArgOrKeyword::Keyword(keyword) => &keyword.value,
                     };
-                    shown.push(format!(
-                        "passes {}",
-                        writer
-                            .passed(expression)
-                            .map_or("-", |name| <&str>::from(name))
-                    ));
+                    let passed = match writer.passed(expression) {
+                        PassedName::Named(name) => <&str>::from(name),
+                        PassedName::NotSimpleName => "-",
+                    };
+                    shown.push(format!("passes {passed}"));
                 }
             }
-            if let Some(place) = writer.parameter_place(file, id) {
+            if let ParameterPlaceMatch::Placed(place) = writer.parameter_place(file, id) {
                 shown.push(format!("{} #{}", place.word.0, i64::from(place.ordinal)));
             }
         }

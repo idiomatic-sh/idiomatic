@@ -6,9 +6,9 @@ use super::schema::{ImpliedPositions, Spelling, TextRecord};
 use super::types::{
     AttachedRoot, ChildOrdinal, Completion, Diagnostic, DiagnosticMetadata, DiagnosticPhase,
     DiagnosticRows, Element, ElementForm, EmbeddedRoot, EmbeddedSpan, EmbeddedSpans, EmbeddedText,
-    FieldCode, FileColumns, FileSummary, FileTreePoint, Flags, Implied, KindBits, KindSet,
-    KindsPresent, Presence, PropertyId, PropertyKey, PropertyText, ReportRecord, SyntaxAcceptance,
-    TokenText, TreeImpact,
+    FieldCode, FieldColumn, FileColumns, FileSummary, FileTreePoint, Flags, Implied, KindBits,
+    KindSet, KindsPresent, Presence, PropertyId, PropertyKey, PropertyText, ReportRecord,
+    SyntaxAcceptance, TokenText, TreeImpact,
 };
 use crate::numbering::interface::NumberingServicePort;
 use crate::numbering::types::{ActiveNode, StagedToken};
@@ -169,13 +169,13 @@ impl<I: Instruments, N: NumberingServicePort, T: TreeLookupServicePort, P: TreeW
         }
         self
     }
-    fn take_fields(&mut self) -> Vec<FieldCode> {
+    fn take_fields(&mut self) -> FieldColumn {
         assert!(
             self.state != Completion::Classifying,
             "field column already taken"
         );
         if self.state == Completion::Finished {
-            return Vec::new();
+            return FieldColumn::default();
         }
         let _published = self.numbering.publish(&mut self.columns);
         self.state = Completion::Classifying;
@@ -185,9 +185,9 @@ impl<I: Instruments, N: NumberingServicePort, T: TreeLookupServicePort, P: TreeW
             .by_field
             .iter_mut()
             .for_each(Vec::clear);
-        fields
+        FieldColumn(fields)
     }
-    fn publish_fields(&mut self, fields: Vec<FieldCode>) {
+    fn publish_fields(&mut self, fields: FieldColumn) {
         if self.state == Completion::Finished {
             return;
         }
@@ -196,21 +196,21 @@ impl<I: Instruments, N: NumberingServicePort, T: TreeLookupServicePort, P: TreeW
             "take fields before publishing"
         );
         assert_eq!(
-            fields.len(),
+            fields.0.len(),
             self.columns.kind.len(),
             "one field per element"
         );
         for index in retire(&mut self.columns) {
             self.lookup.recycle(index);
         }
-        for (index, field) in fields.iter().copied().enumerate() {
+        for (index, field) in fields.0.iter().copied().enumerate() {
             list(
                 &mut self.columns.topology.by_field,
                 usize::from(u16::from(field)),
                 position(index),
             );
         }
-        self.columns.field = fields;
+        self.columns.field = fields.0;
         self.state = Completion::Open;
     }
     fn kinds(&self) -> impl Iterator<Item = KindBits> + '_ {

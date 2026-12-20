@@ -1,6 +1,7 @@
 //! Deduplicating pool encoder/decoder and [`PreparedStep`] snapshot helpers.
 
 use super::interface::StepSnapshotServicePort;
+use super::types::RestoredNodes;
 use super::types::{PoolEncoder, RestoredPools, SnapshotShapeKey};
 use crate::compare::concepts::glob_pattern::types::{
     AuthoredGlob, GlobIndex, OwnedGlobText, TextGlobProgram,
@@ -20,6 +21,7 @@ use crate::prepare::types::{
     BoundNode, BoundSource, Consumers, NodeProfile, Producer, StopDeps, StopFlags,
 };
 use crate::snapshot::schema::{GlobPoolId, RegexPoolId, SnapshotBytes, SnapshotWord};
+use crate::snapshot::types::BoundNodeSnapshots;
 use crate::snapshot::types::SnapshotNodeProfile;
 use crate::snapshot::types::{
     BoundNodeSnapshot, BoundOperationSnapshot, BoundPredicateSnapshot, CallPoolId,
@@ -715,14 +717,10 @@ impl<I: Instruments> StepSnapshotService<I> {
     }
 }
 impl<I: Instruments> StepSnapshotServicePort for StepSnapshotService<I> {
-    fn snapshot_nodes(
-        &self,
-        nodes: &[BoundNode],
-        pools: &mut PoolEncoder,
-    ) -> Vec<BoundNodeSnapshot> {
+    fn snapshot_nodes(&self, nodes: &[BoundNode], pools: &mut PoolEncoder) -> BoundNodeSnapshots {
         self.instruments.measure(
             concat!(module_path!(), stringify!(::snapshot_nodes)).into(),
-            || nodes.iter().map(|node| snap_node(node, pools)).collect(),
+            || BoundNodeSnapshots(nodes.iter().map(|node| snap_node(node, pools)).collect()),
         )
     }
 
@@ -770,13 +768,14 @@ impl<I: Instruments> StepSnapshotServicePort for StepSnapshotService<I> {
     }
     fn restore_nodes(
         &self,
-        nodes: Vec<BoundNodeSnapshot>,
+        nodes: BoundNodeSnapshots,
         pools: &RestoredPools,
-    ) -> Result<Vec<BoundNode>, PreparedRestoreFault> {
+    ) -> Result<RestoredNodes, PreparedRestoreFault> {
         self.instruments.measure_result(
             concat!(module_path!(), stringify!(::restore_nodes)).into(),
             || {
                 nodes
+                    .0
                     .into_iter()
                     .enumerate()
                     .map(|(idx, node)| {
@@ -786,7 +785,8 @@ impl<I: Instruments> StepSnapshotServicePort for StepSnapshotService<I> {
                         );
                         restore_node(own, node, pools)
                     })
-                    .collect()
+                    .collect::<Result<Vec<_>, _>>()
+                    .map(RestoredNodes)
             },
         )
     }

@@ -9,7 +9,7 @@ use crate::expansion::types::Readers;
 use crate::expansion::types::StepReplacement;
 use crate::expansion::types::Steps;
 use crate::passes::concepts::plan_expressions::types::{
-    ColumnTarget, MarkCount, Mention, PushdownPatch, PushdownTotality, ReadAlias,
+    ColumnTarget, MarkCount, Mention, PlanConjuncts, PushdownPatch, PushdownTotality, ReadAlias,
 };
 use crate::passes::constants::LEGACY_COL_TAG;
 use crate::passes::constants::POINT_MARK_PUSHDOWNS;
@@ -269,7 +269,7 @@ impl<I: Instruments> PlanExpressionsService<I> {
             columns: items,
         };
         let mut pushed: Option<PlanExpression> = None;
-        for conjunct in self.conjuncts(filter_expr) {
+        for conjunct in self.conjuncts(filter_expr).0 {
             let mut source = None;
             let translated = translate_expression(conjunct, &projection, &mut source)
                 .filter(|_| source.is_some())
@@ -307,11 +307,11 @@ impl<I: Instruments> PlanExpressionsServicePort for PlanExpressionsService<I> {
         found
     }
     /// Flatten an `and` tree into its left-to-right conjuncts.
-    fn conjuncts<'e>(&self, expr: &'e PlanExpression) -> Vec<&'e PlanExpression> {
+    fn conjuncts<'e>(&self, expr: &'e PlanExpression) -> PlanConjuncts<'e> {
         match expr {
             PlanExpression::And(pair) => {
                 let mut all = self.conjuncts(&pair.left);
-                all.extend(self.conjuncts(&pair.right));
+                all.0.extend(self.conjuncts(&pair.right).0);
                 all
             }
             other @ (PlanExpression::Column(_)
@@ -323,7 +323,7 @@ impl<I: Instruments> PlanExpressionsServicePort for PlanExpressionsService<I> {
             | PlanExpression::In(_)
             | PlanExpression::NotIn(_)
             | PlanExpression::Or(_)
-            | PlanExpression::Not(_)) => vec![other],
+            | PlanExpression::Not(_)) => PlanConjuncts(vec![other]),
         }
     }
     /// Whether any text argument of `step` equals `column`.

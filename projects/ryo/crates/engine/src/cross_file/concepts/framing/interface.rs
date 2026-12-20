@@ -1,10 +1,12 @@
 //! The `framing` contract.
 
+use super::types::BoundHostTables;
 use super::types::BoundRequestFacts;
 use super::types::FactBindInput;
 use super::types::FrameEntryInput;
 use super::types::FramedEval;
 use super::types::HostBindRequest;
+use super::types::RuleRelations;
 use super::types::ShardScratch;
 use super::types::ShardTableCache;
 use super::types::WorkPlan;
@@ -17,13 +19,10 @@ use crate::cross_file::types::ProjectPopulationSlot;
 use crate::host_tables::interface::HostTablesServicePort as HostTables;
 use crate::scan::errors::FileRefusal;
 use instrumentation::Instruments;
-use rustc_hash::FxHashMap;
-use ryo_operators::prepare::types::HostedNumber;
 use ryo_operators::prepare::types::RuleOrdinal;
 use ryo_operators::run::interface::RunServicePort;
 
 use ryo_programs::load::types::Programs;
-use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
@@ -34,7 +33,7 @@ pub trait FramingServicePort<I: Instruments>: Send + Sync {
     /// Borrow the joined table synthesis policy.
     fn joined(&self) -> &Self::Joined;
     /// Collects project-scope catalog relations read by `rule` in `programs`.
-    fn project_relations_for_rule(&self, programs: &Programs, rule: RuleOrdinal) -> Vec<Relation>;
+    fn project_relations_for_rule(&self, programs: &Programs, rule: RuleOrdinal) -> RuleRelations;
     /// Gathers flat work entries, counts frontier/block readers, and groups deterministically by
     /// `(load_index, rule, binding)`.
     fn plan_work_groups<S, H, O>(
@@ -93,7 +92,7 @@ pub trait BoundHostsServicePort<S: Tables> {
         self,
         words: &mut Dictionary,
         table_cache: &mut ShardTableCache<S>,
-    ) -> Result<FxHashMap<HostedNumber, S::Table>, FileRefusal>;
+    ) -> Result<BoundHostTables<S::Table>, FileRefusal>;
 }
 /// Execute the selected worker pass.
 pub trait BoundFactsServicePort<S: Tables> {

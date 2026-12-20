@@ -49,7 +49,7 @@ where
             String::from("relation provider refused").into()
         ))
     );
-    assert!(!buffers.scratch.fills.contains(&relation));
+    assert!(!buffers.scratch.fills.0.contains(&relation));
     assert!(slot.get().is_none());
     let retry = F::Session::from((
         selection,
@@ -61,7 +61,7 @@ where
     .unwrap();
     assert_eq!(usize::from(retry.rows()), 2);
     assert!(slot.get().is_some());
-    assert!(buffers.scratch.fills.contains(&relation));
+    assert!(buffers.scratch.fills.0.contains(&relation));
     work.input.fail_next_fill = true;
     let fresh = OnceCell::new();
     let cached = F::Session::from((

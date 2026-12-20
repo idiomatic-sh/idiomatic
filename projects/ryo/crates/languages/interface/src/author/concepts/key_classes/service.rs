@@ -1,7 +1,9 @@
 //! Child-first classification with all-or-nothing publication.
 use super::interface::{ClassifyServicePort, KeyClassesServicePort};
 use crate::author::concepts::keys::interface::KeysServicePort;
-use crate::author::concepts::keys::types::{KeyStep, RetainedKeyIndex, StructuralKeySlot};
+use crate::author::concepts::keys::types::{
+    KeyStep, RetainedKeyIndex, StructuralKeySlot, StructuralKeySlots,
+};
 use ryo_table::table::types::Position;
 use std::hash::Hash;
 
@@ -49,7 +51,7 @@ impl<I: Instruments, K: KeysServicePort> KeyClassesServicePort for KeyClassesSer
         &'a I,
         &'a K,
         &'a mut RetainedKeyIndex<Position, Word>,
-        &'a mut Vec<StructuralKeySlot>,
+        &'a mut StructuralKeySlots,
         Builder,
     >
     where
@@ -62,14 +64,14 @@ impl<'a, S: KeyClassesServicePort, Word, B>
     From<(
         &'a S,
         &'a mut RetainedKeyIndex<Position, Word>,
-        &'a mut Vec<StructuralKeySlot>,
+        &'a mut StructuralKeySlots,
         B,
     )>
     for KeyClassesService<
         &'a S::Recorder,
         &'a S::Keys,
         &'a mut RetainedKeyIndex<Position, Word>,
-        &'a mut Vec<StructuralKeySlot>,
+        &'a mut StructuralKeySlots,
         B,
     >
 {
@@ -77,7 +79,7 @@ impl<'a, S: KeyClassesServicePort, Word, B>
         (owner, index, classes, build): (
             &'a S,
             &'a mut RetainedKeyIndex<Position, Word>,
-            &'a mut Vec<StructuralKeySlot>,
+            &'a mut StructuralKeySlots,
             B,
         ),
     ) -> Self {
@@ -91,13 +93,7 @@ impl<'a, S: KeyClassesServicePort, Word, B>
     }
 }
 impl<I, K, Word, B> ClassifyServicePort
-    for KeyClassesService<
-        &I,
-        &K,
-        &mut RetainedKeyIndex<Position, Word>,
-        &mut Vec<StructuralKeySlot>,
-        B,
-    >
+    for KeyClassesService<&I, &K, &mut RetainedKeyIndex<Position, Word>, &mut StructuralKeySlots, B>
 where
     I: Instruments,
     K: KeysServicePort,
@@ -109,24 +105,24 @@ where
             .instruments
             .enter(PointName::from(LanguagePoint::KeyClasses));
         self.keys.clear_keys(self.index);
-        self.classes.clear();
+        self.classes.0.clear();
         let assigned = (|| -> Option<()> {
             let index = &mut *self.index;
             let classes = &mut *self.classes;
             let count = usize::from(count);
             if u32::try_from(count.saturating_sub(1)).is_err()
-                || classes.try_reserve(count).is_err()
+                || classes.0.try_reserve(count).is_err()
             {
                 return None;
             }
-            classes.resize(count, StructuralKeySlot::Skipped);
+            classes.0.resize(count, StructuralKeySlot::Skipped);
             for raw in (0..count).rev() {
                 let Ok(position) = u32::try_from(raw) else {
                     return None;
                 };
                 let at = Position::from(position);
                 index.scratch.clear();
-                let action = (self.build)(at, index, classes);
+                let action = (self.build)(at, index, &classes.0);
                 if index.state == KeyState::Partial {
                     return None;
                 }
@@ -134,7 +130,7 @@ where
                     KeyStep::Skipped => {}
                     KeyStep::Refused => return None,
                     KeyStep::Built => {
-                        *classes.get_mut(raw)? = match self.keys.intern_key(index, at) {
+                        *classes.0.get_mut(raw)? = match self.keys.intern_key(index, at) {
                             InternedKey::Representative(rep) => StructuralKeySlot::Class(rep),
                             InternedKey::Refused => return None,
                         }
@@ -147,7 +143,7 @@ where
             self.index.state = KeyState::Complete;
             KeyBatch::Complete
         } else {
-            self.classes.clear();
+            self.classes.0.clear();
             self.index.state = KeyState::Partial;
             KeyBatch::Partial
         };

@@ -3,8 +3,8 @@
 //! case's: each function here works on one package, one file or one note.
 use super::interface::LinksServicePort;
 use super::types::{
-    BindingKey, Drawn, Examination, LinkRun, Linked, Placed, SourceDependencyLink, TargetRole,
-    UnplacedLink,
+    BindingKey, Drawn, Examination, FileExaminations, LinkRun, Linked, PackageModuleTrees, Placed,
+    PlacedFiles, SourceDependencyLink, TargetRole, UnplacedLink,
 };
 use crate::domain::dependencies::interface::BatchServicePort as Batch;
 use crate::domain::dependencies::types::{ExternCrate, Externs};
@@ -12,12 +12,12 @@ use crate::domain::fact_notes::interface::FactNotesServicePort as FactNotes;
 use crate::domain::fact_notes::types::Note;
 use crate::domain::module_tree::constants::{CRATE, SOURCE};
 use crate::domain::module_tree::interface::ModuleTreeServicePort as ResolveModules;
-use crate::domain::module_tree::types::ModuleSources;
 use crate::domain::module_tree::types::{
-    Cleanliness, ModuleFacts, ModulePath, ModuleSegment, ModuleTree, Unfollowed, WrittenPathRef,
+    Cleanliness, ModuleFacts, ModulePath, ModuleResolution, ModuleSegment, ModuleSegmentList,
+    ModuleSegmentSet, ModuleSources, ModuleTree, Unfollowed, UnfollowedModules, WrittenPathRef,
 };
 use crate::domain::package_index::interface::PackageIndexServicePort as PackageIndex;
-use crate::domain::package_index::types::{Index, IndexedProject, ListIndex};
+use crate::domain::package_index::types::{Index, IndexedProject, ListIndex, OwningPackage};
 use crate::domain::packages::types::Packages;
 use crate::domain::paths::constants::SEPARATOR;
 use crate::domain::paths::interface::PathsServicePort as Paths;
@@ -236,47 +236,52 @@ impl<I: Instruments, N: FactNotes, P: Paths, D: Batch, X: PackageIndex, M: Resol
 impl<I: Instruments, N: FactNotes, P: Paths, D: Batch, X: PackageIndex, M: ResolveModules>
     LinksServicePort for LinksService<I, N, P, D, X, M>
 {
-    fn gaps_in(&self, trees: &BTreeMap<RepoPath, Vec<ModuleTree>>) -> Vec<Unfollowed> {
+    fn gaps_in(&self, trees: &PackageModuleTrees) -> UnfollowedModules {
         self.instruments.measure(
             PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
                 stringify!(LinksService.gaps_in)
             )),
-            || gaps_in(trees),
+            || UnfollowedModules(gaps_in(trees)),
         )
     }
 
-    fn declared_in(&self, note: &Note<'_>) -> Vec<ModuleSegment> {
+    fn declared_in(&self, note: &Note<'_>) -> ModuleSegmentList {
         self.instruments.measure(
             PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
                 stringify!(LinksService.declared_in)
             )),
-            || declared_in(note),
+            || ModuleSegmentList(declared_in(note)),
         )
     }
     /// The package of each file of the repository, from what the manifests declared: the innermost one that holds it, by its manifest.
-    fn packaged_in(&self, files: &[FilePath], indexed: IndexedProject) -> Vec<Placed> {
+    fn packaged_in(&self, files: &[FilePath], indexed: IndexedProject) -> PlacedFiles {
         let IndexedProject {
             kept,
             owners: index,
         } = indexed;
-        files
-            .iter()
-            .enumerate()
-            .filter(|(_, file)| kept.contains(&RepoPath(file.as_ref().into())))
-            .filter_map(|(place, file)| {
-                let directory = self
-                    .index
-                    .package_of(&index, &RepoPath(file.as_ref().into()))?;
-                Some(Placed {
-                    place: ListIndex(place),
-                    package: self.paths.manifest_in(directory),
+        PlacedFiles(
+            files
+                .iter()
+                .enumerate()
+                .filter(|(_, file)| kept.contains(&RepoPath(file.as_ref().into())))
+                .filter_map(|(place, file)| {
+                    let OwningPackage::Owned(directory) = self
+                        .index
+                        .package_of(&index, &RepoPath(file.as_ref().into()))
+                    else {
+                        return None;
+                    };
+                    Some(Placed {
+                        place: ListIndex(place),
+                        package: self.paths.manifest_in(directory),
+                    })
                 })
-            })
-            .collect()
+                .collect(),
+        )
     }
 
     /// The dependencies of one file and whether it was analyzed. `files` are in the order of their places, and `facts` are the facts of
@@ -286,7 +291,7 @@ impl<I: Instruments, N: FactNotes, P: Paths, D: Batch, X: PackageIndex, M: Resol
         &self,
         run: LinkRun<'_>,
         packages: &Index,
-        trees: &BTreeMap<RepoPath, Vec<ModuleTree>>,
+        trees: &PackageModuleTrees,
         externs: &Externs,
         place: ListIndex,
         file: &FilePath,
@@ -296,7 +301,7 @@ impl<I: Instruments, N: FactNotes, P: Paths, D: Batch, X: PackageIndex, M: Resol
         if !file.ends_with(SOURCE) || !run.kept.contains(&file) {
             return nothing;
         }
-        let Some(own) = self.index.package_of(packages, &file) else {
+        let OwningPackage::Owned(own) = self.index.package_of(packages, &file) else {
             return nothing;
         };
         let memberships: Vec<(&ModuleTree, &ModulePath)> = trees
@@ -342,14 +347,22 @@ impl<I: Instruments, N: FactNotes, P: Paths, D: Batch, X: PackageIndex, M: Resol
                     target_role
                 };
                 let segments = through_uses(&bindings, written);
-                let Some(targets) = self.modules.resolve(each, &current, &segments).or_else(|| {
-                    let (first, rest) = segments.split_first()?;
-                    let tree = external_library(externs.by_package.get(own), role, trees, first)?;
-                    let mut from_root = Vec::with_capacity(segments.len());
-                    from_root.push(ModuleSegment(CRATE.into()));
-                    from_root.extend(self.modules.exported(tree, rest).iter().cloned());
-                    self.modules.resolve(tree, &[], &from_root)
-                }) else {
+                let targets = match self.modules.resolve(each, &current, &segments) {
+                    ModuleResolution::Resolved(targets) => Some(targets),
+                    ModuleResolution::Unresolved => (|| {
+                        let (first, rest) = segments.split_first()?;
+                        let tree =
+                            external_library(externs.by_package.get(own), role, trees, first)?;
+                        let mut from_root = Vec::with_capacity(segments.len());
+                        from_root.push(ModuleSegment(CRATE.into()));
+                        from_root.extend(self.modules.exported(tree, rest).iter().cloned());
+                        match self.modules.resolve(tree, &[], &from_root) {
+                            ModuleResolution::Resolved(targets) => Some(targets),
+                            ModuleResolution::Unresolved => None,
+                        }
+                    })(),
+                };
+                let Some(targets) = targets else {
                     continue;
                 };
                 for target in targets.iter().filter(|target| *target != &file) {
@@ -392,7 +405,7 @@ impl<I: Instruments, N: FactNotes, P: Paths, D: Batch, X: PackageIndex, M: Resol
             .visit_externs(&packages.dependencies, &packages.libraries)
     }
 
-    fn facts_in(&self, note: &Note<'_>, names: &BTreeSet<ModuleSegment>) -> ModuleFacts {
+    fn facts_in(&self, note: &Note<'_>, names: &ModuleSegmentSet) -> ModuleFacts {
         self.notes.facts_of(note, names)
     }
 
@@ -419,15 +432,15 @@ impl<I: Instruments, N: FactNotes, P: Paths, D: Batch, X: PackageIndex, M: Resol
     fn merged(
         &self,
         run: LinkRun<'_>,
-        gaps: Vec<Unfollowed>,
-        examined: Vec<Examination>,
+        gaps: UnfollowedModules,
+        examined: FileExaminations,
     ) -> Linked {
         let start = self.instruments.enter(PointName::from(concat!(
             module_path!(),
             stringify!(::),
             stringify!(LinkMerger.merged)
         )));
-        let linked = merged(run, gaps, examined);
+        let linked = merged(run, gaps.0, examined.0);
         self.instruments.leave(start, &[]);
         linked
     }

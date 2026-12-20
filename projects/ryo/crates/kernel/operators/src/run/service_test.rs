@@ -220,7 +220,7 @@ fn only_publishing_the_first_dictionary_records_the_worker_write() {
         .writes()
         .prepare(&worker_shape(&[("name", CellKind::Symbol)]));
     let mut fill = worker.writes().write_filled(&layout);
-    TableFill::column(&mut fill, vec![1.into(), 0.into(), 1.into()]);
+    TableFill::column(&mut fill, vec![1.into(), 0.into(), 1.into()].into());
     let slot = FillWriterServicePort::filled(fill).unwrap();
     let tables = kernel_fixture::tables(Off);
     // Merely borrowing a write does not install a map or count a publication.
@@ -512,13 +512,13 @@ fn worker_storage_retains_column_order_and_bind_identity() {
         .writes()
         .prepare(&worker_shape(&[("name", CellKind::Symbol)]));
     let mut bad = buffers.writes().write_filled(&one);
-    assert_eq!(bad.take().len(), 0);
+    assert_eq!(bad.take().0.len(), 0);
     assert!(matches!(
         FillWriterServicePort::filled(bad),
         Err(ryo_table::table::errors::TableError::WrongColumnCount { .. })
     ));
     let mut filled = buffers.writes().write_filled(&one);
-    TableFill::column(&mut filled, vec![1.into(), 0.into()]);
+    TableFill::column(&mut filled, vec![1.into(), 0.into()].into());
     let slot = FillWriterServicePort::filled(filled).expect("one complete column");
     let raw = buffers.as_ref().raw(&slot);
     assert_eq!(raw.cell(0.into(), 0.into()), 1.into());
@@ -574,7 +574,7 @@ fn worker_storage_retains_column_order_and_bind_identity() {
         .store
         .write_prefix(&two, reader.width(), reader.rows());
     RowWriteServicePort::append(&mut prefix, reader.batches(), reader.rows());
-    TableWrite::column(&mut prefix, vec![11.into(), 13.into()]);
+    TableWrite::column(&mut prefix, vec![11.into(), 13.into()].into());
     let extended = TableWrite::finish(prefix);
     assert_eq!(extended.rows_as_words(), [vec![31, 11], vec![47, 13]]);
     let _mismatch = buffers.writes().population(&one, &[&extended]).unwrap_err();

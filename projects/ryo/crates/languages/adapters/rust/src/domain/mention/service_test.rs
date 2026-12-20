@@ -97,7 +97,7 @@ impl<D: Dictionaries<Instruments = CountingKit>, W: Fillers<Instruments = Counti
             relations: &[&MENTION],
             words: &mut words,
         });
-        self.complete = matches!(results.as_slice(), [Ok(FileRows::Complete)]);
+        self.complete = matches!(results.0.as_slice(), [Ok(FileRows::Complete)]);
         self.columns = sink.columns.len();
         let lookup = words;
         self.rows =

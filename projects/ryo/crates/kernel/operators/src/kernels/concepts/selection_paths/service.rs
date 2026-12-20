@@ -2,7 +2,7 @@
 use super::interface::SelectionPathsServicePort;
 use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
 use crate::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort as _;
-use crate::compare::types::Scalar;
+use crate::compare::types::{Scalar, SourceColumns};
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::band::interface::BandServicePort as _;
 use crate::kernels::concepts::band::schema::{BandHandled, BandRequest, PairPhase};
@@ -239,10 +239,14 @@ where
     }
 
     /// Open each source's cursors in the same order for both selection paths.
-    fn input_columns(&self) -> Result<Vec<Vec<S::Cursor<'scan>>>, OperatorFault> {
+    fn input_columns(&self) -> Result<Vec<SourceColumns<S::Cursor<'scan>>>, OperatorFault> {
         self.inputs
             .iter()
-            .map(|reader| reader.all_columns().map(Vec::from))
+            .map(|reader| {
+                reader
+                    .all_columns()
+                    .map(|cols| SourceColumns(Vec::from(cols)))
+            })
             .collect()
     }
 
@@ -347,7 +351,9 @@ where
                         output.resize_with(width, || TableFillServicePort::take(out));
                     }
                     for (field, proj) in output.iter_mut().zip(projs.iter()) {
-                        field.push(compiler.projection()(proj, eval_fn).evaluate(&rows)?);
+                        field
+                            .0
+                            .push(compiler.projection()(proj, eval_fn).evaluate(&rows)?);
                     }
                     Ok(())
                 };
@@ -376,7 +382,7 @@ where
                                 groups.reset_distinct(seen);
                                 ActiveDedupCols::collect(&select.values, spec.phase)
                             });
-                            let row_index = fields.first().map_or(0_usize, Vec::len);
+                            let row_index = fields.first().map_or(0_usize, |col| col.0.len());
                             append(rows, eval_fn, &mut fields)?;
                             let next = RowNumber::from(
                                 u32::try_from(row_index)
@@ -386,7 +392,7 @@ where
                                 == Occurrence::Repeated
                             {
                                 for field in &mut fields {
-                                    let _discarded = field.pop();
+                                    let _discarded = field.0.pop();
                                 }
                             }
                             Ok(())
@@ -401,7 +407,7 @@ where
                     let out = writer.projection();
                     for mut field in fields {
                         if outcome.is_err() {
-                            field.clear();
+                            field.0.clear();
                         }
                         TableFillServicePort::column(out, field);
                     }
@@ -479,9 +485,11 @@ where
                         std::iter::repeat_with(|| TableFillServicePort::take(out)).take(width),
                     );
                 }
-                let row_index = fields.first().map_or(0_usize, Vec::len);
+                let row_index = fields.first().map_or(0_usize, |col| col.0.len());
                 for (field, proj) in fields.iter_mut().zip(projs.iter()) {
-                    field.push(compiler.projection()(proj, &mut eval).evaluate(current)?);
+                    field
+                        .0
+                        .push(compiler.projection()(proj, &mut eval).evaluate(current)?);
                 }
                 if multi_distinct {
                     let &() = reset.get_or_init(|| groups.reset_distinct(scratch.seen));
@@ -495,7 +503,7 @@ where
                         == Occurrence::Repeated
                     {
                         for field in &mut fields {
-                            let _discarded = field.pop();
+                            let _discarded = field.0.pop();
                         }
                     }
                 }
@@ -506,7 +514,7 @@ where
             let out = writer.projection();
             for mut field in fields {
                 if outcome.is_err() {
-                    field.clear();
+                    field.0.clear();
                 }
                 TableFillServicePort::column(out, field);
             }

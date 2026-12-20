@@ -11,6 +11,7 @@ use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::pack_tables::interface::PackTablesServicePort as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::RowBuffer;
 use ryo_table::table::types::{
     CellKind, CellWord, Count, FileRenumbering, Half, KeyReach, PackedColumn, PopulationEquality,
     RowCount, RowNumber, WordRenumbering,
@@ -88,16 +89,16 @@ fn check(service: &impl PackedPopulationServicePort) {
             .collect::<Vec<_>>(),
         vec![RowNumber::from(0), RowNumber::from(1)]
     );
-    let mut rows = Vec::new();
+    let mut rows = RowBuffer::default();
     let expected = vec![RowNumber::from(2_u32)];
-    assert_ne!(rows, expected);
+    assert_ne!(rows.0, expected);
     service.matching_rows(
         &pop,
         ColumnNumber::from(0_u32),
         CellWord::from(2_u64),
         &mut rows,
     );
-    assert_eq!(rows, expected);
+    assert_eq!(rows.0, expected);
     assert_eq!(service.materialize(&pop).rows, RowCount::from(3));
     let pop2 = match service.assemble(&decl, &[&p1, &p2]) {
         Ok(assembled) => assembled,
@@ -463,13 +464,13 @@ fn population_multi_piece_column_cell_and_file_pieces_do_not_materialize() {
         ryo_table::table::types::DirectSlice::Translated
     ));
 
-    let mut matched = Vec::new();
+    let mut matched = RowBuffer::default();
     reader.matching(
         ColumnNumber::from(1),
         CellWord::from((2_u64 << 32_u32) + 9),
         &mut matched,
     );
-    assert_eq!(matched, vec![RowNumber::from(4)]);
+    assert_eq!(matched.0, vec![RowNumber::from(4)]);
     let seen = reader.find(0.into(), 2.into()).next();
     assert_eq!(seen, Some(RowNumber::from(3)));
     assert_eq!(

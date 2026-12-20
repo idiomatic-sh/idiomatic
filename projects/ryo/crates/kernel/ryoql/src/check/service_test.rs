@@ -44,7 +44,7 @@ fn check_parsed_equals_check_and_reads_only_the_root() {
     let check = cases::checker(kit.clone());
     let modules = cases::catalog(&[("fragment", FRAGMENT)]);
     let parsed = parser.modules(&modules).expect("fragment");
-    assert_eq!(parsed.as_ref().len(), 1);
+    assert_eq!(parsed.as_ref().0.len(), 1);
     let raw = cases::request(IMPORT, &modules);
     let from_bundle = check.check(raw.clone()).expect("valid imported root");
     let from_parsed = check
@@ -75,7 +75,7 @@ fn check_parsed_equals_check_and_reads_only_the_root() {
     );
     let skipped = parser.rules(&[&RuleText::Missing]);
     assert!(matches!(
-        skipped.as_slice(),
+        skipped.0.as_slice(),
         [crate::parse::types::RuleProgram::Unread(_)]
     ));
     let snapshot = kit.snapshot().expect("balanced nested spans");

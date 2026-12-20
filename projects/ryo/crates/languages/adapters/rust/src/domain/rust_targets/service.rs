@@ -8,11 +8,13 @@ use super::interface::{
     BatchServicePort, CrateNamesServicePort, DiscoverTargetsServicePort, RustTargetsServicePort,
 };
 use crate::domain::paths::interface::PathsServicePort as Paths;
-use crate::domain::paths::types::{Asked, Entry, EntryKind, Relative, RepoPath, Section};
-use crate::domain::rust_targets::types::Package;
+use crate::domain::paths::types::{
+    Asked, DirectoryEntries, Entry, EntryKind, JoinedPath, KnownAnswer, Relative, RepoPath,
+    RepoPathSet, Section,
+};
 use crate::domain::rust_targets::types::{
-    Build, Discovery, LibrarySection, Manifest, PackageName, PackageSection, SourcePresence,
-    TargetName, TargetSection,
+    Build, Discovery, LibrarySection, Manifest, Package, PackageLibraryRoot, PackageName,
+    PackageSection, PackageTargetRoots, SourcePresence, TargetName, TargetPackages, TargetSection,
 };
 use ryo_language::Instruments;
 use ryo_language::NameText;
@@ -32,24 +34,34 @@ impl<I: Instruments, P: Paths> DiscoverTargetsServicePort for RustTargetsService
         directory: &RepoPath,
         manifest: &Manifest,
         package: &PackageSection,
-        entries: &mut Asked<RepoPath, Vec<Entry>>,
-    ) -> Option<RepoPath> {
+        entries: &mut Asked<RepoPath, DirectoryEntries>,
+    ) -> PackageLibraryRoot {
         if let Section::Present(lib) = &manifest.lib
             && let Section::Present(path) = &lib.path
         {
-            return self.paths.join(directory, &Relative(path.0.clone()));
+            return PackageLibraryRoot::from(Option::from(
+                self.paths.join(directory, &Relative(path.0.clone())),
+            ));
         }
         // SOURCE is a single relative segment. Joining also normalizes repeated
         // directory separators before we consult the repository.
-        let source = self.paths.join(directory, &Relative(SOURCE.into()))?;
+        let JoinedPath::Within(source) = self.paths.join(directory, &Relative(SOURCE.into()))
+        else {
+            return PackageLibraryRoot::Absent;
+        };
         match &manifest.lib {
-            Section::Present(_) => Some(self.paths.written(&source, &Relative(LIBRARY.into()))),
-            Section::Absent => (package.autolib == Discovery::Automatic
-                && in_source(
-                    self.paths.told(entries, &source).as_deref().unwrap_or(&[]),
-                    LIBRARY.into(),
-                ) == SourcePresence::Present)
+            Section::Present(_) => {
+                PackageLibraryRoot::Found(self.paths.written(&source, &Relative(LIBRARY.into())))
+            }
+            Section::Absent => PackageLibraryRoot::from(
+                (package.autolib == Discovery::Automatic
+                    && matches!(
+                        self.paths.told(entries, &source),
+                        KnownAnswer::Known(DirectoryEntries(listed))
+                            if in_source(&listed, LIBRARY.into()) == SourcePresence::Present
+                    ))
                 .then(|| self.paths.written(&source, &Relative(LIBRARY.into()))),
+            ),
         }
     }
 
@@ -72,8 +84,8 @@ impl<I: Instruments, P: Paths> DiscoverTargetsServicePort for RustTargetsService
         directory: &RepoPath,
         manifest: &Manifest,
         package: &PackageSection,
-        entries: &mut Asked<RepoPath, Vec<Entry>>,
-    ) -> BTreeSet<RepoPath> {
+        entries: &mut Asked<RepoPath, DirectoryEntries>,
+    ) -> RepoPathSet {
         // A named declaration takes precedence over any automatically discovered target.
         let of_kind = |declared: &[TargetSection],
                        found: &BTreeMap<TargetName, RepoPath>,
@@ -85,7 +97,9 @@ impl<I: Instruments, P: Paths> DiscoverTargetsServicePort for RustTargetsService
             for each in declared {
                 let name = target_name(each, default_name);
                 paths.extend(match &each.path {
-                    Section::Present(path) => self.paths.join(directory, &Relative(path.0.clone())),
+                    Section::Present(path) => {
+                        Option::from(self.paths.join(directory, &Relative(path.0.clone())))
+                    }
                     Section::Absent => found.get(&name).cloned(),
                 });
                 named.extend([name]);
@@ -102,18 +116,24 @@ impl<I: Instruments, P: Paths> DiscoverTargetsServicePort for RustTargetsService
         };
         let mut targets = BTreeSet::new();
         // The library.
-        targets.extend(self.library_of(directory, manifest, package, &mut *entries));
+        targets.extend(Option::from(self.library_of(
+            directory,
+            manifest,
+            package,
+            &mut *entries,
+        )));
         // The binaries: `src/main.rs` is the one named for the package.
         let mut bins = self.inferred(
             directory,
             &[Relative(SOURCE.into()), Relative(BIN.into())],
             &mut *entries,
         );
-        if let Some(source) = self.paths.join(directory, &Relative(SOURCE.into()))
-            && in_source(
-                self.paths.told(entries, &source).as_deref().unwrap_or(&[]),
-                MAIN.into(),
-            ) == SourcePresence::Present
+        if let JoinedPath::Within(source) = self.paths.join(directory, &Relative(SOURCE.into()))
+            && matches!(
+                self.paths.told(entries, &source),
+                KnownAnswer::Known(DirectoryEntries(listed))
+                    if in_source(&listed, MAIN.into()) == SourcePresence::Present
+            )
         {
             bins.extend([(
                 TargetName(package.name.0.clone()),
@@ -133,22 +153,21 @@ impl<I: Instruments, P: Paths> DiscoverTargetsServicePort for RustTargetsService
         match &package.build {
             Build::Disabled => {}
             Build::At(path) => {
-                targets.extend(self.paths.join(directory, &Relative(path.0.clone())));
+                targets.extend(Option::from(
+                    self.paths.join(directory, &Relative(path.0.clone())),
+                ));
             }
             Build::Found => {
-                if in_source(
-                    self.paths
-                        .told(entries, directory)
-                        .as_deref()
-                        .unwrap_or(&[]),
-                    BUILD.into(),
-                ) == SourcePresence::Present
-                {
+                if matches!(
+                    self.paths.told(entries, directory),
+                    KnownAnswer::Known(DirectoryEntries(listed))
+                        if in_source(&listed, BUILD.into()) == SourcePresence::Present
+                ) {
                     targets.extend([self.paths.written(directory, &Relative(BUILD.into()))]);
                 }
             }
         }
-        targets
+        RepoPathSet(targets)
     }
 }
 
@@ -167,33 +186,36 @@ impl<I: Instruments, P: Paths> RustTargetsService<I, P> {
         &self,
         directory: &RepoPath,
         sub: &[Relative],
-        directories: &mut Asked<RepoPath, Vec<Entry>>,
+        directories: &mut Asked<RepoPath, DirectoryEntries>,
     ) -> BTreeMap<TargetName, RepoPath> {
-        let Some(folder) = sub
-            .iter()
-            .try_fold(directory.clone(), |at, part| self.paths.join(&at, part))
+        let Some(folder) = sub.iter().try_fold(directory.clone(), |at, part| {
+            Option::from(self.paths.join(&at, part))
+        }) else {
+            return BTreeMap::new();
+        };
+        let KnownAnswer::Known(DirectoryEntries(listed)) = self.paths.told(directories, &folder)
         else {
             return BTreeMap::new();
         };
-        self.paths
-            .told(directories, &folder)
+        listed
             .into_iter()
-            .flatten()
             .filter(|entry| !entry.name.starts_with(HIDDEN))
             .filter_map(|Entry { name, kind }| {
                 if kind == EntryKind::Directory {
                     let inside = self.paths.written(&folder, &Relative(name.0.clone()));
-                    self.paths
-                        .told(directories, &inside)
-                        .into_iter()
-                        .flatten()
-                        .any(|each| &*each.name == MAIN && each.kind == EntryKind::File)
-                        .then(|| {
-                            (
-                                TargetName(name.0.clone()),
-                                self.paths.written(&inside, &Relative(MAIN.into())),
-                            )
-                        })
+                    let has_main = matches!(
+                        self.paths.told(directories, &inside),
+                        KnownAnswer::Known(DirectoryEntries(sub_entries))
+                            if sub_entries
+                                .iter()
+                                .any(|each| &*each.name == MAIN && each.kind == EntryKind::File)
+                    );
+                    has_main.then(|| {
+                        (
+                            TargetName(name.0.clone()),
+                            self.paths.written(&inside, &Relative(MAIN.into())),
+                        )
+                    })
                 } else {
                     name.strip_suffix(EXTENSION).map(|stem| {
                         (
@@ -227,11 +249,7 @@ impl<I: Instruments, P: Paths> CrateNamesServicePort for RustTargetsService<I, P
 }
 
 impl<I: Instruments, P: Paths> BatchServicePort for RustTargetsService<I, P> {
-    fn visit_roots(
-        &self,
-        files: &BTreeSet<RepoPath>,
-        roots: &BTreeMap<RepoPath, BTreeSet<RepoPath>>,
-    ) -> Vec<Package> {
+    fn visit_roots(&self, files: &RepoPathSet, roots: &PackageTargetRoots) -> TargetPackages {
         self.instruments.measure(
             PointName::from(concat!(
                 module_path!(),
@@ -249,8 +267,10 @@ impl<I: Instruments, P: Paths> BatchServicePort for RustTargetsService<I, P> {
                         .into_iter()
                         .flatten()
                         .filter_map(|root| {
-                            self.paths
-                                .join(&RepoPath(Box::default()), &Relative(root.0.clone()))
+                            Option::from(
+                                self.paths
+                                    .join(&RepoPath(Box::default()), &Relative(root.0.clone())),
+                            )
                         })
                         .filter(|root| files.contains(root))
                         .collect();
@@ -260,7 +280,7 @@ impl<I: Instruments, P: Paths> BatchServicePort for RustTargetsService<I, P> {
                         roots: declared,
                     });
                 }
-                packages
+                TargetPackages(packages)
             },
         )
     }

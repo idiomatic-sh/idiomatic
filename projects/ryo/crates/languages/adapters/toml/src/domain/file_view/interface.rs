@@ -1,5 +1,7 @@
 //! Contract for reading a walked TOML file tree, decoding spans, and interning words.
-use super::types::{DecodedSlice, Decodings, TomlFile, TomlScratch, TomlSyntax, WrittenSlice};
+use super::types::{
+    DecodedSlice, DecodedToken, Decodings, TomlFile, TomlScratch, TomlSyntax, WrittenSlice,
+};
 use crate::domain::key_slots::types::KeyText;
 use crate::domain::syntax::types::Kind;
 use ryo_language::ByteSpan;
@@ -43,7 +45,7 @@ pub(crate) trait FileViewServicePort: Clone + Send + Sync + 'static {
     fn written<'f>(&self, syntax: &TomlSyntax<'f>, at: Position) -> WrittenSlice<'f>;
 
     /// What the library decoded of the token `at`; nothing for a token it did not decode, or refused.
-    fn decoded<'f>(&self, syntax: &TomlSyntax<'f>, at: Position) -> Option<DecodedSlice<'f>>;
+    fn decoded<'f>(&self, syntax: &TomlSyntax<'f>, at: Position) -> DecodedToken<'f>;
 
     /// Where an element is, as a row's span.
     fn span_at(&self, syntax: &TomlSyntax<'_>, at: Position) -> ByteSpan;

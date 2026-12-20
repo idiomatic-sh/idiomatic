@@ -3,6 +3,7 @@ use super::constants::TALLY_BUFFER;
 use super::types::TallyBuffer;
 use crate::outbound::session_report::fixtures::fake::NoopInstruments;
 use crate::outbound::session_report::interface::SessionReportOutboundPort as _;
+use crate::outbound::session_report::types::SessionReportText;
 use crate::outbound::session_report::types::{RoundTally, SessionFailureReason};
 use instrumentation::recording::Recorder;
 use ryo_table::table::types::Count;
@@ -68,8 +69,7 @@ fn tally_buffer_enforces_bound_and_formats_expected_lines() {
         });
     }
 
-    let text = adapter
-        .report()
+    let text = Option::<SessionReportText>::from(adapter.report())
         .expect("check_session_line adapter returns formatted report");
     let expected = format!(
         "UNANSWERED\t1\tearly line break error\n\
@@ -91,8 +91,7 @@ fn tally_buffer_enforces_bound_and_formats_expected_lines() {
         "all cumulative totals and last-round fields"
     );
     assert_eq!(
-        adapter
-            .report()
+        Option::<SessionReportText>::from(adapter.report())
             .expect("repeated report retains tallies")
             .as_ref(),
         expected,

@@ -44,6 +44,29 @@ pub(super) enum SlotOperation {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DictionaryBytes(pub Vec<u8>);
 
+/// Contiguous buffer of interned text IDs written by batch interning.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TextIds(pub Vec<TextId>);
+
+impl From<Vec<TextId>> for TextIds {
+    fn from(value: Vec<TextId>) -> Self {
+        Self(value)
+    }
+}
+
+impl From<TextIds> for Vec<TextId> {
+    fn from(value: TextIds) -> Self {
+        value.0
+    }
+}
+
+impl AsRef<[TextId]> for TextIds {
+    fn as_ref(&self) -> &[TextId] {
+        &self.0
+    }
+}
+
 /// Exclusive end byte offset of one slot inside [`DictionaryBytes`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct SlotEndOffset(pub u32);

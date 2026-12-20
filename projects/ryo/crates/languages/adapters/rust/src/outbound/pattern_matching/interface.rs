@@ -1,6 +1,7 @@
 //! What the `pattern_matching` port asks of the outside: whether a path matches a pattern a manifest writes.
 
 use super::errors::PatternMatchingError;
+use super::types::PatternMatches;
 use crate::domain::paths::types::EntryName;
 use crate::domain::paths::types::Matching;
 use crate::domain::rust_targets::types::Pattern;
@@ -28,5 +29,5 @@ pub(crate) trait PatternMatchingOutboundPort: Send + Sync {
         &self,
         pattern: &Pattern,
         names: &[&EntryName],
-    ) -> Result<Vec<Matching>, PatternMatchingError>;
+    ) -> Result<PatternMatches, PatternMatchingError>;
 }

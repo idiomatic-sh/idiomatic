@@ -7,6 +7,7 @@ use crate::prepare::concepts::prefix::schema::{
     BuiltPattern, ChainLink, ChainState, PredKey, PrefixCompiler,
 };
 use crate::prepare::concepts::prefix::schema::{RestoredPrefix, RestoredSyntaxPrefix};
+use crate::prepare::concepts::prefix::types::BoundNodeChecks;
 use crate::prepare::concepts::prefix::types::Lowering;
 use crate::prepare::concepts::prefix::types::{
     AnchorPlan, AnchorWeight, BytePredicate, HopOp, MatcherPlan, NodeCheck, PatternAxisIdx,
@@ -700,7 +701,10 @@ impl<I: Instruments, F: PrefixFieldsServicePort> PrefixAnchorsServicePort
                 return None;
             }
             let _rel = chain.elements_rel?;
-            assemble_pattern(chain, Option::from(self.fields.bind_nodes(&chain.regs))?)
+            assemble_pattern(
+                chain,
+                Option::<BoundNodeChecks>::from(self.fields.bind_nodes(&chain.regs))?.0,
+            )
         })();
         result.map_or(Lowering::Declined, Lowering::Compiled)
     }

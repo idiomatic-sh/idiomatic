@@ -14,6 +14,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::{Field, Kind};
 use crate::domain::tokens::interface::TokensServicePort;
+use crate::domain::tokens::types::MirrorToken;
 use crate::domain::walked_targets::interface::WalkedTargetsServicePort;
 use cssparser::{
     AtRuleParser, BasicParseErrorKind, CowRcStr, DeclarationParser, ParseError, Parser,
@@ -616,7 +617,7 @@ impl<
             }
             last = end;
             if let Kind::Token(lexeme) = kind
-                && let Some(closed) = self.parser.tokens.mirror(lexeme)
+                && let MirrorToken::Closing(closed) = self.parser.tokens.mirror(lexeme)
             {
                 let closing = Kind::Token(closed);
                 let mut inside = None;

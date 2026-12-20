@@ -20,6 +20,7 @@ use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::row_lookup::types::IndexKey;
 use ryo_table::stored_read::interface::StoredReadServicePort;
 use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::RowBuffer;
 use ryo_table::table::types::{
     CellKind, CellWord, Count, KeyReach, MatchedRows, RowCount, RowNumber,
 };
@@ -243,14 +244,15 @@ impl<C: WorkerTableServicePort> TableColumnsServicePort for WorkerReader<'_, C> 
 }
 
 impl<C: WorkerTableServicePort> TableReadServicePort for WorkerReader<'_, C> {
-    fn matching(&self, column: ColumnNumber, key: CellWord, into: &mut Vec<RowNumber>) {
+    fn matching(&self, column: ColumnNumber, key: CellWord, into: &mut RowBuffer) {
         match self.source() {
-            ReaderSource::Empty => into.clear(),
+            ReaderSource::Empty => into.0.clear(),
             ReaderSource::Piece { block, rooms, .. } => {
                 let start = rooms.enter(StorePoint::ReaderMatching);
-                into.clear();
-                into.extend_from_slice(rooms.rows_of_piece(block, column, key).0);
-                rooms.leave_matches(start, RowCount::from(into.len()));
+                into.0.clear();
+                into.0
+                    .extend_from_slice(rooms.rows_of_piece(block, column, key).0);
+                rooms.leave_matches(start, RowCount::from(into.0.len()));
             }
             ReaderSource::Table(inner) => {
                 let start = inner.context.rooms.enter(StorePoint::ReaderMatching);
@@ -266,14 +268,14 @@ impl<C: WorkerTableServicePort> TableReadServicePort for WorkerReader<'_, C> {
                     TableStorage::Owned(_)
                     | TableStorage::Filled(_)
                     | TableStorage::Population(_) => {
-                        into.clear();
-                        into.extend_from_slice(self.rows_of(column, key).0);
+                        into.0.clear();
+                        into.0.extend_from_slice(self.rows_of(column, key).0);
                     }
                 }
                 inner
                     .context
                     .rooms
-                    .leave_matches(start, RowCount::from(into.len()));
+                    .leave_matches(start, RowCount::from(into.0.len()));
             }
         }
     }

@@ -1,8 +1,11 @@
 //! Data types for column lookup, step indexing, and select expression resolution.
 
+use ryo_operators::compare::types::PlanExpression;
+use ryo_operators::steps::types::StepNumber;
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::CellKind;
 use ryo_table::table::types::Count;
+use std::collections::BTreeSet;
 
 /// Locality classification for one step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,3 +73,23 @@ pub enum SubjectUse {
     /// Every downstream use preserves this file column.
     File(ColumnNumber),
 }
+
+/// Ordered set of step ordinals used for partition cuts, exclusions, and crossing inputs.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StepSet(pub BTreeSet<StepNumber>);
+
+/// Per-step locality classifications indexed by step ordinal.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StepLocalities(pub Vec<Locality>);
+
+/// Top-level conjunct expressions flattened from a select condition.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FlattenedCondition<'v>(pub Vec<&'v PlanExpression>);
+
+/// Per-step file-subject propagation results indexed by step ordinal.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SubjectUses(pub Vec<SubjectUse>);

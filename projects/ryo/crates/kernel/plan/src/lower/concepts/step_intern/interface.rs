@@ -1,14 +1,11 @@
 //! Intern operations for the selected lowering graph.
 use crate::expansion::types::ExpandedFailure;
 use crate::expansion::types::ExpandedPack;
-use crate::expansion::types::PlanRelation;
-use crate::lower::concepts::step_intern::types::RelationKey;
+use crate::lower::concepts::step_intern::types::{PlanRelations, RelationIndexMap};
 use crate::lower::errors::PlanError;
 use crate::lower::types::SharedPlanData;
 use crate::lower::types::{PackPrograms, Plan};
-use rustc_hash::FxHashMap;
 use ryo_operators::operator_catalog::types::OperatorCall;
-use ryo_operators::steps::types::RelationInput;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::Count;
 
@@ -34,7 +31,7 @@ pub trait StepInternServicePort {
     fn remap_pack_relations(
         &self,
         expanded: &mut ExpandedPack,
-        plan_relations: &mut Vec<PlanRelation>,
-        relation_map: &mut FxHashMap<RelationKey, RelationInput>,
+        plan_relations: &mut PlanRelations,
+        relation_map: &mut RelationIndexMap,
     );
 }

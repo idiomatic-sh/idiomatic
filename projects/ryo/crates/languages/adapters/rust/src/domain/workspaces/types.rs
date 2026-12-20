@@ -1,7 +1,7 @@
 //! The types of the `workspaces` concept: plain data, public fields and derives, with no constructor and no inherent impl.
 use crate::domain::conditions::types::PlatformCondition;
 use crate::domain::paths::types::{
-    Asked, Entry, EntryName, Matching, Placement, RepoPath, Section,
+    Asked, DirectoryEntries, EntryName, Matching, Placement, RepoPath, Section,
 };
 use crate::domain::rust_targets::types::{Manifest, Pattern, Platform};
 use std::collections::BTreeSet;
@@ -33,7 +33,7 @@ pub(crate) struct Looking {
     /// The manifest at a path, or why it cannot be read.
     pub manifests: Asked<RepoPath, Result<Manifest, Reason>>,
     /// What a directory holds.
-    pub directories: Asked<RepoPath, Vec<Entry>>,
+    pub directories: Asked<RepoPath, DirectoryEntries>,
     /// Whether a name matches a pattern of one segment, or why the pattern is invalid.
     pub matches: Asked<SegmentMatch, Result<Matching, Reason>>,
     /// The configurations above a directory of the repository, nearest first.
@@ -85,4 +85,31 @@ pub(crate) struct WorkspaceMembers {
     pub root: Manifest,
     /// Files declared or discovered as members.
     pub members: BTreeSet<RepoPath>,
+}
+
+/// Result of locating the workspace root manifest owning a package manifest.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum WorkspaceRoot {
+    /// Owned by the workspace manifest at this path.
+    Found(RepoPath),
+    /// No workspace manifest owns this package.
+    Absent,
+}
+
+impl From<Option<RepoPath>> for WorkspaceRoot {
+    fn from(value: Option<RepoPath>) -> Self {
+        match value {
+            Some(path) => Self::Found(path),
+            None => Self::Absent,
+        }
+    }
+}
+
+impl From<WorkspaceRoot> for Option<RepoPath> {
+    fn from(value: WorkspaceRoot) -> Self {
+        match value {
+            WorkspaceRoot::Found(path) => Some(path),
+            WorkspaceRoot::Absent => None,
+        }
+    }
 }

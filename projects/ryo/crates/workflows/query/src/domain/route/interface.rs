@@ -2,16 +2,13 @@
 //! tables construction.
 
 use super::types::{
-    BindingCount, ByteLength, MergedOverlay, OverlayEntry, RouteFile, Shard, ShardBudget,
-    ShardWeight,
+    BindingCount, ByteLength, FilePathIndex, HostRelations, MergedOverlay, OverlayEntry,
+    PackedShards, RouteFile, ShardBudget, ShardWeight,
 };
-use crate::domain::admit::types::HostRelation;
 use core::fmt::Debug;
 use ryo_engine::host_tables::interface::HostTablesServicePort;
 use ryo_engine::scan_family::interface::ScanFamilyServicePort;
 use ryo_language::author::types::FilePath;
-use ryo_relations::cells::types::FileId;
-use std::collections::BTreeMap;
 
 /// Pure routing operations for overlay merging, shard bin packing, and host-table building.
 pub(crate) trait RouteServicePort: Send + Sync {
@@ -41,12 +38,12 @@ pub(crate) trait RouteServicePort: Send + Sync {
 
     /// Packs `files` into at most `budget.max(1)` non-empty shards using descending weight order
     /// (with original `index` as tie-breaker) and least-loaded bin assignment.
-    fn pack_shards(&self, files: &[RouteFile], budget: ShardBudget) -> Vec<Shard>;
+    fn pack_shards(&self, files: &[RouteFile], budget: ShardBudget) -> PackedShards;
 
     /// Builds a host table provider with precomputed shapes from validated relations and file IDs.
     fn build_request_hosts(
         &self,
-        relations: Vec<HostRelation>,
-        path_index: BTreeMap<FilePath, FileId>,
+        relations: HostRelations,
+        path_index: FilePathIndex,
     ) -> Self::Host;
 }

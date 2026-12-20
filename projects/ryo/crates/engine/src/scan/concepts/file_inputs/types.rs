@@ -232,6 +232,23 @@ pub struct FileResources<'a> {
 #[derive(Debug)]
 pub(crate) struct FailedRelations(pub Vec<Relation>);
 
+/// Catalog relations newly demanded by operator evaluation since the previous drain.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DemandedRelations(pub Vec<Relation>);
+
+impl AsRef<[Relation]> for DemandedRelations {
+    fn as_ref(&self) -> &[Relation] {
+        &self.0
+    }
+}
+
+impl From<Vec<Relation>> for DemandedRelations {
+    fn from(value: Vec<Relation>) -> Self {
+        Self(value)
+    }
+}
+
 /// An unfilled slot whose declared inputs permit a worker fill.
 pub(super) struct FillTarget {
     /// Catalog relation used to resolve demand.

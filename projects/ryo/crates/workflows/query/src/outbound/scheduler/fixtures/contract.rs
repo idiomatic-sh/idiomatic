@@ -4,7 +4,7 @@ use super::super::interface::{
     OwnerRunServicePort as _, SchedulerOutboundPort, SpreadRunServicePort as _,
     WorkersRunServicePort as _,
 };
-use super::super::types::{JobCount, Spread};
+use super::super::types::{JobCount, ScheduledJobs, Spread};
 
 /// Runs the shared `SchedulerOutboundPort` contract against any healthy implementation.
 pub(crate) fn check<S>(adapter: &S)
@@ -17,7 +17,7 @@ where
     );
 
     let empty: Spread<u32> = S::SpreadSession::from((adapter, |_number, value| value))
-        .spread(Vec::<u32>::new())
+        .spread(ScheduledJobs(Vec::<u32>::new()))
         .expect("empty job batch succeeds");
     assert!(
         empty.values.is_empty(),
@@ -33,7 +33,7 @@ where
         );
         value.wrapping_mul(3_u32).wrapping_add(1_u32)
     }))
-    .spread(inputs)
+    .spread(ScheduledJobs(inputs))
     .expect("non-empty batch succeeds");
     let expected: Vec<u32> = (0_u32..32_u32)
         .map(|value| value.wrapping_mul(3_u32).wrapping_add(1_u32))
@@ -50,7 +50,7 @@ where
 
     let nested = S::OwnerSession::from((adapter, || {
         S::SpreadSession::from((adapter, |number, value| value + u32::from(number)))
-            .spread(vec![10_u32, 20_u32, 30_u32])
+            .spread(ScheduledJobs(vec![10_u32, 20_u32, 30_u32]))
             .expect("nested spread inside on_owner succeeds")
     }))
     .on_owner()

@@ -173,6 +173,8 @@ fn check(owner: &impl PrefixFieldsServicePort) {
     });
     assert_eq!(
         owner.bind_nodes(&[reg(9), reg(1)]),
-        Lowering::Compiled(expected.to_vec())
+        Lowering::Compiled(crate::prepare::concepts::prefix::types::BoundNodeChecks(
+            expected.to_vec()
+        ))
     );
 }

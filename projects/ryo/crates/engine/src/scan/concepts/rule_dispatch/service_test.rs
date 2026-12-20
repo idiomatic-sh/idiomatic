@@ -4,9 +4,11 @@ use super::types::{PopulatedLayouts, RuleDispatchState, RuleLoopContext};
 use crate::answers::interface::AnswersServicePort;
 use crate::answers::types::{AbsentWord, AnswerPlace, RowKeeping};
 use crate::completeness::interface::CompletenessServicePort;
+use crate::completeness::types::RulePartials;
 use crate::file_visit::interface::{
     FilePreparationServicePort as _, FileVisitServicePort, LanguageGroupsServicePort as _,
 };
+use crate::file_visit::types::PreparedGroups;
 use crate::file_visit::types::{
     FilePreparation, FrozenScan, GroupKey, GroupPreparation, GroupWorkerState, PreparedGroup,
     ReleaseSchedule, ScanScratchCore, SharedHostTables, SharedScan, UpfrontRelationIndex,
@@ -49,6 +51,7 @@ use crate::screen::types::{
     ExactMaskRange, ScreenRequirements, ScreenScratch, ScreenTarget, Screens, Verdict,
 };
 use instrumentation::Off;
+use outcomes::types::QueuedFrontiers;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::author::types::{RootPath, SourcePath};
 use ryo_language::connection::concepts::facts::interface::FileFactsServicePort as FactAccess;
@@ -381,7 +384,7 @@ fn evaluate_enabled_rule_records_initial_refusal_and_never_drops_slots() {
         targets: &[],
         paths: &[],
     });
-    assert!(empty_prepared.frozen.groups.is_empty());
+    assert!(empty_prepared.frozen.groups.0.is_empty());
     let init_place = BindingPlace(Count::from(0_usize));
     let cut_place = BindingPlace(Count::from(7_usize));
     let non_cut_place = BindingPlace(Count::from(8_usize));
@@ -392,7 +395,7 @@ fn evaluate_enabled_rule_records_initial_refusal_and_never_drops_slots() {
         vocabularies: Box::new([]),
         paths: &[],
         catalog: catalog_snapshot::service_test::snapshot(),
-        groups: BTreeMap::new(),
+        groups: PreparedGroups::default(),
         target_languages: FxHashSet::default(),
         cut_bindings,
         open_counters: OpenCounters::default(),
@@ -594,7 +597,7 @@ fn external_replacement_drives_scoped_dispatch_turn_contract() {
         vocabularies: Box::new([]),
         paths: &[],
         catalog: catalog_snapshot::service_test::snapshot(),
-        groups: BTreeMap::new(),
+        groups: PreparedGroups::default(),
         target_languages: FxHashSet::default(),
         cut_bindings: FxHashSet::default(),
         open_counters: OpenCounters::default(),
@@ -720,20 +723,20 @@ impl NodeEvalServicePort<TestStore> for RefusingWorker<'_> {
     fn evaluate_cut_step(
         self,
         node: PlanNodeId,
-        partials: &mut Vec<PartialRead>,
+        partials: &mut RulePartials,
     ) -> Result<CutStep<<TestStore as PackTablesServicePort>::Table>, FileRefusal> {
         assert_eq!(node, PlanNodeId::from(0_u32));
-        assert_eq!(partials.len(), 0);
+        assert_eq!(partials.0.len(), 0);
         self.0.borrow_mut().push("cut");
         Err(FileRefusal::Operator(OperatorFault::Interrupted))
     }
     fn evaluate_local_emit(
         self,
         target: LocalEmitTarget<'_>,
-        partials: Vec<PartialRead>,
+        partials: RulePartials,
     ) -> Result<RuleAnswer<<TestStore as Tables>::Answers>, FileRefusal> {
         assert_eq!(target.emit_desc.node, PlanNodeId::from(0_u32));
-        assert_eq!(partials, []);
+        assert_eq!(partials.0, []);
         self.0.borrow_mut().push("local");
         Err(FileRefusal::Operator(OperatorFault::Interrupted))
     }
@@ -829,7 +832,7 @@ fn dispatch_group() -> PreparedGroup {
             has_late_reads: Presence::Absent,
         },
     );
-    screens.program.exact.push(RootCertificate {
+    screens.program.exact.0.push(RootCertificate {
         root: RootIndex(0),
         nodes: DOMAIN_EMPTY,
         guard: NEED_EMPTY,
@@ -890,7 +893,7 @@ fn dispatch_turns(
         vocabularies: Box::new([]),
         paths: &[SourcePath::from("a.src")],
         catalog: catalog_snapshot::service_test::snapshot(),
-        groups: BTreeMap::from([(key, group)]),
+        groups: PreparedGroups(BTreeMap::from([(key, group)])),
         target_languages: FxHashSet::default(),
         cut_bindings: [BindingPlace(Count::from(1_usize))].into_iter().collect(),
         open_counters: OpenCounters::default(),
@@ -979,7 +982,7 @@ where
     D: RuleDispatchServicePort<TestStore>,
 {
     let mut lent: LentFileLoan<'_, NoFactSource> = LentFileLoan::Absent;
-    let mut frontiers = Vec::new();
+    let mut frontiers = QueuedFrontiers::default();
     let mut findings = FileAnswers::default();
     let mut counters = ScanCounters::default();
     let mut state = RuleDispatchState {
@@ -1016,7 +1019,7 @@ where
         D::Turn::from((dispatch, loop_ctx, &mut lent, &mut state, &mut locate))
             .evaluate_enabled_rule(Count::from(idx), enabled);
     }
-    (findings, counters, frontiers)
+    (findings, counters, frontiers.0)
 }
 
 fn check_dispatch(calls: Arc<AtomicU32>, nodes: impl RuleEvalServicePort<TestStore, Off>) {

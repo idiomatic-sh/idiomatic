@@ -1,6 +1,6 @@
 //! The `dependencies` concept's interface.
 use crate::domain::packages::types::{
-    Checkout, Dependency, PackageSet, Revision, Specifier, Wired, Wiring, Written,
+    Checkout, PackageDependencies, PackageSet, Revision, Specifier, Wired, Wiring, Written,
 };
 use crate::domain::patterns::types::PatternPart;
 use ryo_language::Flag;
@@ -30,7 +30,7 @@ pub(crate) trait DependenciesServicePort {
     /// The requirements of the packages, each on the package of the repository found by the normalized name or by the directory the
     /// manifest names, or on none when the repository holds no such package.
     #[must_use = "returns a value that should be used by the caller"]
-    fn dependencies_of(&self, packages: &PackageSet) -> Vec<Dependency>;
+    fn dependencies_of(&self, packages: &PackageSet) -> PackageDependencies;
 
     /// The requirements between the manifests of the run, as the rows of `package_dependency`.
     #[must_use = "returns a value that should be used by the caller"]

@@ -39,8 +39,9 @@ use ryo_table::tables::interface::TablesServicePort as _;
 use ryo_table::tables::types::WorkerShare;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 
+use crate::cross_file::concepts::framing::types::MissingFiles;
 use ryo_tree::trees::interface::TreesServicePort as _;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 type TestStore = Store;
@@ -144,8 +145,8 @@ where
     let factory = Store::default();
     let mut buffers =
         crate::scan::service_test::worker(factory.worker(WorkerShare(Count::from(1_usize))));
-    let mut missing = BTreeSet::new();
-    let _ins = missing.insert(FileId::from(1_u32));
+    let mut missing = MissingFiles::default();
+    let _ins = missing.0.insert(FileId::from(1_u32));
 
     let admitted = [
         FileId::from(0_u32),
@@ -170,7 +171,7 @@ where
     buffers.writes().release(table);
 
     let err = J::Session::<'_, TestStore, _>::from((service, &mut buffers))
-        .build_inventory_table(&[], &BTreeSet::new(), InventoryPresence::NonEmpty)
+        .build_inventory_table(&[], &MissingFiles::default(), InventoryPresence::NonEmpty)
         .expect_err("must refuse");
     assert!(err.to_string().contains("all file partitions excluded"));
 }

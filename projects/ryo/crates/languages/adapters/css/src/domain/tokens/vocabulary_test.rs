@@ -1,7 +1,7 @@
 //! The `tokens` vocabulary cases: an opening token's mirror closes its block.
 use super::constants::STANDARD;
 use super::interface::TokensServicePort as _;
-use super::types::Token;
+use super::types::{MirrorToken, Token};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::fixtures::contract::QuietKit;
@@ -9,7 +9,7 @@ use crate::fixtures::contract::QuietKit;
 /// A token.
 type Input = Token;
 /// Its mirror.
-type Value = Option<Token>;
+type Value = MirrorToken;
 /// Infallible unit test.
 type Failure = ();
 
@@ -19,19 +19,19 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("a_function_closes_with_a_parenthesis"),
         word: Word::Succeeds,
         input: || Token::Function,
-        expect: Expect::Value(Some(Token::RightParenthesis)),
+        expect: Expect::Value(MirrorToken::Closing(Token::RightParenthesis)),
     },
     Case {
         name: CaseName("a_curly_bracket_closes_with_its_own"),
         word: Word::Succeeds,
         input: || Token::LeftCurly,
-        expect: Expect::Value(Some(Token::RightCurly)),
+        expect: Expect::Value(MirrorToken::Closing(Token::RightCurly)),
     },
     Case {
         name: CaseName("an_ident_opens_nothing"),
         word: Word::Succeeds,
         input: || Token::Ident,
-        expect: Expect::Value(None),
+        expect: Expect::Value(MirrorToken::Unpaired),
     },
 ];
 

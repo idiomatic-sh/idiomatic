@@ -5,6 +5,7 @@ use crate::compare::types::{
 use crate::operands::types::{CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns};
 use crate::operator_catalog::types::SelectArguments;
 use crate::prepare::concepts::demands::interface::DemandsServicePort as _;
+use crate::prepare::types::StepTests;
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
@@ -41,10 +42,10 @@ fn extracts_literal_glob_and_prefix_tests_from_select() {
         ],
     });
     let mut symbols = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
-    let mut out = Vec::new();
+    let mut out = StepTests::default();
     binder.tests(&select, &[&shape], &expr, &mut symbols, &mut out);
-    assert_eq!(out.len(), 1);
-    assert_eq!(out[0].input, 0.into());
-    assert_eq!(out[0].column, 0.into());
-    assert_eq!(out[0].function, Function::StartsWith);
+    assert_eq!(out.0.len(), 1);
+    assert_eq!(out.0[0].input, 0.into());
+    assert_eq!(out.0[0].column, 0.into());
+    assert_eq!(out.0[0].function, Function::StartsWith);
 }

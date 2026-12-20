@@ -313,3 +313,61 @@ pub enum WordBinding {
     /// A dictionary is already installed.
     Bound,
 }
+
+/// Reusable contiguous buffer of row ordinals passed across table boundaries.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RowBuffer(pub Vec<RowNumber>);
+
+impl From<Vec<RowNumber>> for RowBuffer {
+    fn from(value: Vec<RowNumber>) -> Self {
+        Self(value)
+    }
+}
+
+impl From<RowBuffer> for Vec<RowNumber> {
+    fn from(value: RowBuffer) -> Self {
+        value.0
+    }
+}
+
+impl AsRef<[RowNumber]> for RowBuffer {
+    fn as_ref(&self) -> &[RowNumber] {
+        &self.0
+    }
+}
+
+impl AsMut<[RowNumber]> for RowBuffer {
+    fn as_mut(&mut self) -> &mut [RowNumber] {
+        &mut self.0
+    }
+}
+
+/// Owned contiguous column of cell words moved across table boundaries without copying.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CellColumn(pub Vec<CellWord>);
+
+impl From<Vec<CellWord>> for CellColumn {
+    fn from(value: Vec<CellWord>) -> Self {
+        Self(value)
+    }
+}
+
+impl From<CellColumn> for Vec<CellWord> {
+    fn from(value: CellColumn) -> Self {
+        value.0
+    }
+}
+
+impl AsRef<[CellWord]> for CellColumn {
+    fn as_ref(&self) -> &[CellWord] {
+        &self.0
+    }
+}
+
+impl AsMut<[CellWord]> for CellColumn {
+    fn as_mut(&mut self) -> &mut [CellWord] {
+        &mut self.0
+    }
+}

@@ -329,3 +329,21 @@ pub(crate) struct ParserScratch<P> {
     /// Parser-specific storage also used for semantic analysis.
     pub(crate) projection: P,
 }
+
+/// Optional output destination for populating semantic facts during a flow pass.
+#[derive(Debug)]
+pub(crate) enum FlowSemanticsOutput<'a> {
+    /// Populate binding facts and semantic early errors in the same pass.
+    Collect(&'a mut SemanticFacts),
+    /// Skip semantic fact population during the flow pass.
+    Skip,
+}
+
+/// Optional precomputed semantic facts supplied to regex pattern parsing.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum PatternSemantics<'a> {
+    /// Precomputed semantic facts for the file.
+    Present(&'a SemanticFacts),
+    /// No precomputed semantic facts are available.
+    Absent,
+}

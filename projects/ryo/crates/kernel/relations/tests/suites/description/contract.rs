@@ -27,7 +27,7 @@ fn requested_order_and_duplicate_fields_are_preserved() {
         words: Vocabulary::Open,
     };
     assert_eq!(
-        catalog.description().describe(fields.into_iter()),
+        catalog.description().describe(fields.into_iter()).0,
         [kind.clone(), name, kind]
     );
 }

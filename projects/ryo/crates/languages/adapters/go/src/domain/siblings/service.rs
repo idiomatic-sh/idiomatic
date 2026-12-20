@@ -1,7 +1,9 @@
 //! Implementation of `SiblingsServicePort`.
 
 use super::interface::SiblingsServicePort;
-use super::types::{DeclarationPart, Match, Standing, Triviality, WantedSibling};
+use super::types::{
+    DeclarationPart, Match, OpeningToken, PreviousSibling, Standing, Triviality, WantedSibling,
+};
 use crate::domain::file_view::types::WalkedTree;
 use crate::domain::syntax::types::{Kind, Leaf};
 use crate::domain::tokens::types::Token;
@@ -105,11 +107,12 @@ impl<I: Instruments> SiblingsServicePort for SiblingsService<I> {
         )
     }
 
-    fn previous(&self, tree: &WalkedTree<'_>, at: Position) -> Option<Kind> {
+    fn previous(&self, tree: &WalkedTree<'_>, at: Position) -> PreviousSibling {
         self.siblings(tree, at)
             .take_while(|each| *each != at)
             .last()
             .map(|each| Kind::from((tree.table, each)))
+            .into()
     }
 
     fn first(&self, tree: &WalkedTree<'_>, at: Position) -> Standing {
@@ -128,17 +131,22 @@ impl<I: Instruments> SiblingsServicePort for SiblingsService<I> {
         }
     }
 
-    fn opening(&self, tree: &WalkedTree<'_>, list: Position) -> Option<Token> {
-        let first = Element::from((tree.table, list))
+    fn opening(&self, tree: &WalkedTree<'_>, list: Position) -> OpeningToken {
+        let Some(first) = Element::from((tree.table, list))
             .children
             .iter()
             .copied()
             .find(|each| {
                 self.triviality(Kind::from((tree.table, *each))) == Triviality::Significant
-            })?;
+            })
+        else {
+            return OpeningToken::Absent;
+        };
         match Kind::from((tree.table, first)) {
-            Kind::Token(spelled @ (Token::Lparen | Token::Lbrace | Token::Lbrack)) => Some(spelled),
-            Kind::Token(_) | Kind::Node(_) | Kind::Extra(_) => None,
+            Kind::Token(spelled @ (Token::Lparen | Token::Lbrace | Token::Lbrack)) => {
+                OpeningToken::Present(spelled)
+            }
+            Kind::Token(_) | Kind::Node(_) | Kind::Extra(_) => OpeningToken::Absent,
         }
     }
     fn name_or_type(&self, tree: &WalkedTree<'_>, at: Position) -> DeclarationPart {
@@ -148,7 +156,7 @@ impl<I: Instruments> SiblingsServicePort for SiblingsService<I> {
             stringify!(DeclarationReader.name_or_type)
         )));
         let part = if usize::from(self.before(tree, at, WantedSibling::Node)) == 0
-            || self.previous(tree, at) == Some(Kind::Token(Token::Comma))
+            || self.previous(tree, at) == PreviousSibling::Present(Kind::Token(Token::Comma))
         {
             DeclarationPart::Name
         } else {

@@ -3,7 +3,8 @@ use super::super::super::interface::{
     NamespaceQueriesServicePort as _, ProjectNamespaceServicePort,
 };
 use crate::domain::project_namespace::types::{
-    EntryKind, EntryPresence, EntryShape, ImportedRoot, MembershipState,
+    EntryKind, EntryPresence, EntryShape, ImportedRoot, IncompleteNoteFiles, MembershipState,
+    ObservedPresence, SearchRoots,
 };
 use crate::fixtures::contract::QuietKit;
 use ryo_language::FileId;
@@ -18,8 +19,12 @@ fn namespace() -> impl ProjectNamespaceServicePort {
 /// Adapt an observation written over booleans (is it a file, does it exist) to the typed callback.
 pub(super) fn typed(
     observe: impl Fn(&FilePath, bool) -> Option<bool>,
-) -> impl Fn(&FilePath, EntryShape) -> Option<EntryPresence> {
-    move |candidate, shape| observe(candidate, shape == EntryShape::File).map(EntryPresence::from)
+) -> impl Fn(&FilePath, EntryShape) -> ObservedPresence {
+    move |candidate, shape| {
+        ObservedPresence::from(
+            observe(candidate, shape == EntryShape::File).map(EntryPresence::from),
+        )
+    }
 }
 
 pub(super) fn path(value: &str) -> FilePath {
@@ -45,8 +50,11 @@ pub(super) fn dotted(file: u32, name: &str) -> ImportedRoot {
 pub(super) fn imported_root_membership_requires_complete_scope_or_positive_observation() -> String {
     let mut checks: Vec<String> = Vec::new();
     let imported = [root(0, "pkg"), root(1, "pkg")];
-    let undeclared =
-        bound(&namespace(), typed(|_, _| None)).memberships(None, &imported, Vec::new());
+    let undeclared = bound(&namespace(), typed(|_, _| None)).memberships(
+        SearchRoots::Undeclared,
+        &imported,
+        IncompleteNoteFiles::default(),
+    );
     checks.push(format!(
         "{:?}",
         undeclared
@@ -55,15 +63,22 @@ pub(super) fn imported_root_membership_requires_complete_scope_or_positive_obser
             .map(|row| row.state)
             .collect::<Vec<_>>()
     ));
-    let declared_empty =
-        bound(&namespace(), typed(|_, _| None)).memberships(Some(&[]), &imported, Vec::new());
+    let declared_empty = bound(&namespace(), typed(|_, _| None)).memberships(
+        SearchRoots::Declared(&[]),
+        &imported,
+        IncompleteNoteFiles::default(),
+    );
     checks.push(format!("{:?}", declared_empty.rows[0].state));
     let search = [path("src"), path("vendor")];
     let partly = bound(
         &namespace(),
         typed(|candidate, _| (AsRef::<str>::as_ref(candidate) == "src/pkg.py").then_some(false)),
     )
-    .memberships(Some(&search), &imported, Vec::new());
+    .memberships(
+        SearchRoots::Declared(&search),
+        &imported,
+        IncompleteNoteFiles::default(),
+    );
     checks.push(format!("{:?}", partly.rows[0].state));
     let present = bound(
         &namespace(),
@@ -71,7 +86,11 @@ pub(super) fn imported_root_membership_requires_complete_scope_or_positive_obser
             (AsRef::<str>::as_ref(candidate) == "src/pkg.py" && file).then_some(true)
         }),
     )
-    .memberships(Some(&search), &imported, Vec::new());
+    .memberships(
+        SearchRoots::Declared(&search),
+        &imported,
+        IncompleteNoteFiles::default(),
+    );
     checks.push(format!(
         "{:?}",
         present.rows.iter().map(|row| row.state).collect::<Vec<_>>()
@@ -85,15 +104,19 @@ pub(super) fn namespace_directory_and_missing_child_have_distinct_memberships() 
     let search = [path("src")];
     checks.push(format!(
         "{:?}",
-        bound(&namespace(), |_: &FilePath, _| None)
-            .candidates(Some(&search), &imported)
+        bound(&namespace(), |_: &FilePath, _| ObservedPresence::Unobserved)
+            .candidates(SearchRoots::Declared(&search), &imported)
             .len()
     ));
     let rows = bound(
         &namespace(),
         typed(|candidate, file| Some(AsRef::<str>::as_ref(candidate) == "src/pkg" && !file)),
     )
-    .memberships(Some(&search), &imported, Vec::new())
+    .memberships(
+        SearchRoots::Declared(&search),
+        &imported,
+        IncompleteNoteFiles::default(),
+    )
     .rows;
     checks.push(format!(
         "{:?}",
@@ -115,7 +138,8 @@ pub(super) fn namespace_root_stays_present_while_dotted_children_are_observed_se
     let mut checks: Vec<String> = Vec::new();
     let imported = [dotted(0, "acme.storage"), dotted(0, "acme.billing")];
     let search = [path("src")];
-    let planned = bound(&namespace(), |_: &FilePath, _| None).candidates(Some(&search), &imported);
+    let planned = bound(&namespace(), |_: &FilePath, _| ObservedPresence::Unobserved)
+        .candidates(SearchRoots::Declared(&search), &imported);
     checks.push(format!("{}", planned.contains(&path("src/acme/storage"))));
     checks.push(format!(
         "{}",
@@ -129,7 +153,11 @@ pub(super) fn namespace_root_stays_present_while_dotted_children_are_observed_se
         })
     };
     let rows = bound(&namespace(), typed(observed))
-        .memberships(Some(&search), &imported, Vec::new())
+        .memberships(
+            SearchRoots::Declared(&search),
+            &imported,
+            IncompleteNoteFiles::default(),
+        )
         .rows;
     let kind = |path: &str| {
         rows.iter()
@@ -155,7 +183,11 @@ pub(super) fn namespace_root_stays_present_while_dotted_children_are_observed_se
             }
         }),
     )
-    .memberships(Some(&search), &imported, Vec::new());
+    .memberships(
+        SearchRoots::Declared(&search),
+        &imported,
+        IncompleteNoteFiles::default(),
+    );
     checks.push(format!(
         "{:?}",
         incomplete
@@ -178,7 +210,11 @@ pub(super) fn module_file_and_directory_collision_preserves_both_observed_prefix
         _ => Some(false),
     };
     let rows = bound(&namespace(), typed(observe))
-        .memberships(Some(&search), &imported, Vec::new())
+        .memberships(
+            SearchRoots::Declared(&search),
+            &imported,
+            IncompleteNoteFiles::default(),
+        )
         .rows;
     let kind = |path: &str| {
         rows.iter()
@@ -221,7 +257,11 @@ pub(super) fn dotted_child_add_delete_type_change_and_partial_observation_change
                 },
             ),
         )
-        .memberships(Some(&search), &imported, Vec::new())
+        .memberships(
+            SearchRoots::Declared(&search),
+            &imported,
+            IncompleteNoteFiles::default(),
+        )
         .rows
         .into_iter()
         .find(|row| row.path.as_ref() == "acme.billing")
@@ -246,7 +286,11 @@ pub(super) fn observed_package_in_another_declared_root_remains_a_real_project_e
     };
     for roots in [[path("a"), path("b")], [path("b"), path("a")]] {
         let rows = bound(&namespace(), typed(observe))
-            .memberships(Some(&roots), &imported, Vec::new())
+            .memberships(
+                SearchRoots::Declared(&roots),
+                &imported,
+                IncompleteNoteFiles::default(),
+            )
             .rows;
         checks.push(format!(
             "{:?}",
@@ -266,7 +310,11 @@ pub(super) fn missing_or_conflicting_entry_cannot_prove_absence() -> String {
         &namespace(),
         typed(|candidate, _| (AsRef::<str>::as_ref(candidate) != "local.py").then_some(false)),
     )
-    .memberships(Some(&search), &imported, Vec::new())
+    .memberships(
+        SearchRoots::Declared(&search),
+        &imported,
+        IncompleteNoteFiles::default(),
+    )
     .rows;
     checks.push(format!("{:?}", rows[0].state));
     checks.join("|")
@@ -291,7 +339,11 @@ pub(super) fn positive_entries_keep_uncertainty_from_an_unobserved_search_root()
                 }
             }),
         )
-        .memberships(Some(&search), &imported, Vec::new())
+        .memberships(
+            SearchRoots::Declared(&search),
+            &imported,
+            IncompleteNoteFiles::default(),
+        )
         .rows;
         checks.push(format!(
             "{:?}",
@@ -326,16 +378,24 @@ pub(super) fn absent_parent_skips_child_probes() -> String {
         let path = candidate.as_ref().to_owned();
         probed.borrow_mut().push(path.clone());
         match (path.as_str(), shape) {
-            ("root_absent/pkg", EntryShape::Directory) => Some(EntryPresence::Absent),
-            (candidate_path, _) if candidate_path.starts_with("root_absent/") => {
-                Some(EntryPresence::Absent)
+            ("root_absent/pkg", EntryShape::Directory) => {
+                ObservedPresence::Observed(EntryPresence::Absent)
             }
-            ("root_unknown/pkg", EntryShape::Directory) => None,
-            (candidate_path, _) if candidate_path.starts_with("root_unknown/") => None,
-            _ => Some(EntryPresence::Absent),
+            (candidate_path, _) if candidate_path.starts_with("root_absent/") => {
+                ObservedPresence::Observed(EntryPresence::Absent)
+            }
+            ("root_unknown/pkg", EntryShape::Directory) => ObservedPresence::Unobserved,
+            (candidate_path, _) if candidate_path.starts_with("root_unknown/") => {
+                ObservedPresence::Unobserved
+            }
+            _ => ObservedPresence::Observed(EntryPresence::Absent),
         }
     })
-    .memberships(Some(&search), &roots, Vec::new());
+    .memberships(
+        SearchRoots::Declared(&search),
+        &roots,
+        IncompleteNoteFiles::default(),
+    );
     let calls = probed.into_inner();
     let absent_child_probes = calls
         .iter()
@@ -378,12 +438,16 @@ pub(super) fn absent_in_one_root_preserves_present_in_another_root() -> String {
         match (path.as_str(), shape) {
             ("root_present/pkg", EntryShape::Directory)
             | ("root_present/pkg/__init__.py" | "root_present/pkg/sub.py", EntryShape::File) => {
-                Some(EntryPresence::Present)
+                ObservedPresence::Observed(EntryPresence::Present)
             }
-            _ => Some(EntryPresence::Absent),
+            _ => ObservedPresence::Observed(EntryPresence::Absent),
         }
     })
-    .memberships(Some(&search), &roots, Vec::new());
+    .memberships(
+        SearchRoots::Declared(&search),
+        &roots,
+        IncompleteNoteFiles::default(),
+    );
     let calls = probed.into_inner();
     let absent_child_probes = calls
         .iter()
@@ -421,12 +485,17 @@ pub(super) fn candidates_prunes_child_probes_under_absent_parent() -> String {
         path: "pkg.sub.leaf".into(),
     }];
     let pruned = bound(&namespace(), |dir: &FilePath, _| match dir.as_ref() {
-        "root_present/pkg" | "root_present/pkg/sub" => Some(EntryPresence::Present),
-        "root_absent/pkg" | "root_present/pkg/sub/leaf" => Some(EntryPresence::Absent),
-        _ => None,
+        "root_present/pkg" | "root_present/pkg/sub" => {
+            ObservedPresence::Observed(EntryPresence::Present)
+        }
+        "root_absent/pkg" | "root_present/pkg/sub/leaf" => {
+            ObservedPresence::Observed(EntryPresence::Absent)
+        }
+        _ => ObservedPresence::Unobserved,
     })
-    .candidates(Some(&search), &roots);
-    let unpruned = bound(&namespace(), |_: &FilePath, _| None).candidates(Some(&search), &roots);
+    .candidates(SearchRoots::Declared(&search), &roots);
+    let unpruned = bound(&namespace(), |_: &FilePath, _| ObservedPresence::Unobserved)
+        .candidates(SearchRoots::Declared(&search), &roots);
     let absent_children = pruned
         .iter()
         .filter(|path| {
@@ -441,9 +510,9 @@ pub(super) fn candidates_prunes_child_probes_under_absent_parent() -> String {
         .iter()
         .any(|path| path.as_ref() == "root_unknown/pkg/sub/leaf.py");
 
-    let truth = |path: &FilePath, shape: EntryShape| -> Option<EntryPresence> {
+    let truth = |path: &FilePath, shape: EntryShape| -> ObservedPresence {
         if path.as_ref().starts_with("root_unknown/") {
-            return None;
+            return ObservedPresence::Unobserved;
         }
         match (path.as_ref(), shape) {
             ("root_present/pkg" | "root_present/pkg/sub", EntryShape::Directory)
@@ -452,8 +521,8 @@ pub(super) fn candidates_prunes_child_probes_under_absent_parent() -> String {
                 | "root_present/pkg/sub/__init__.py"
                 | "root_present/pkg/sub/leaf.py",
                 EntryShape::File,
-            ) => Some(EntryPresence::Present),
-            _ => Some(EntryPresence::Absent),
+            ) => ObservedPresence::Observed(EntryPresence::Present),
+            _ => ObservedPresence::Observed(EntryPresence::Absent),
         }
     };
     let pruned_set: BTreeSet<&str> = pruned.iter().map(AsRef::as_ref).collect();
@@ -462,19 +531,27 @@ pub(super) fn candidates_prunes_child_probes_under_absent_parent() -> String {
         if pruned_set.contains(path.as_ref()) {
             truth(path, shape)
         } else {
-            None
+            ObservedPresence::Unobserved
         }
     })
-    .memberships(Some(&search), &roots, Vec::new())
+    .memberships(
+        SearchRoots::Declared(&search),
+        &roots,
+        IncompleteNoteFiles::default(),
+    )
     .rows;
     let rows_unpruned = bound(&namespace(), |path: &FilePath, shape: EntryShape| {
         if unpruned_set.contains(path.as_ref()) {
             truth(path, shape)
         } else {
-            None
+            ObservedPresence::Unobserved
         }
     })
-    .memberships(Some(&search), &roots, Vec::new())
+    .memberships(
+        SearchRoots::Declared(&search),
+        &roots,
+        IncompleteNoteFiles::default(),
+    )
     .rows;
     let equivalent = rows_pruned == rows_unpruned;
     format!("{absent_children}|{present_leaf}|{unknown_leaf}|{equivalent}")
@@ -484,7 +561,7 @@ pub(super) fn candidates_prunes_child_probes_under_absent_parent() -> String {
 pub(super) fn bound<S, F>(service: &S, lookup: F) -> S::Session<'_, F>
 where
     S: ProjectNamespaceServicePort,
-    F: Fn(&FilePath, EntryShape) -> Option<EntryPresence>,
+    F: Fn(&FilePath, EntryShape) -> ObservedPresence,
 {
     service.session()(lookup)
 }

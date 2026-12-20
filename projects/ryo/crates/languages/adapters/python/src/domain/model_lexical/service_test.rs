@@ -1,7 +1,7 @@
 //! The `lexical` service's cases: what a class of node is to the name rules, on values, and the scope a node of a parsed
 //! source is evaluated in.
 use super::interface::{BuildLexicalServicePort as _, ModelLexicalServicePort};
-use super::types::{LexicalModel, NodeClass, ScopeForm, SyntaxForm};
+use super::types::{LexicalModel, NodeClass, ScopeForm, ScopeOpening, SyntaxForm};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::model_names::interface::InternNamesServicePort;
@@ -120,9 +120,10 @@ impl InternNamesServicePort for ImportNames<'_> {
 
 fn subject(service: &impl ModelLexicalServicePort, input: Input) -> Value {
     match input {
-        Question::Class(class) => {
-            Answer::Class(service.scope_form(class), service.syntax_form(class))
-        }
+        Question::Class(class) => Answer::Class(
+            Option::from(service.scope_form(class)),
+            service.syntax_form(class),
+        ),
         Question::Wildcard => {
             let calls = RefCell::new(Vec::new());
             let builder = super::factory::new(ImportNames(&calls), QuietKit);
@@ -181,7 +182,7 @@ fn subject(service: &impl ModelLexicalServicePort, input: Input) -> Value {
 fn check(service: &impl ModelLexicalServicePort) {
     assert_eq!(
         service.scope_form(NodeClass::ClassDef),
-        Some(ScopeForm::Class)
+        ScopeOpening::Opens(ScopeForm::Class)
     );
     assert_eq!(
         service.syntax_form(NodeClass::ClassDef),
@@ -189,7 +190,7 @@ fn check(service: &impl ModelLexicalServicePort) {
     );
     assert_eq!(
         service.scope_form(NodeClass::Lambda),
-        Some(ScopeForm::Lambda)
+        ScopeOpening::Opens(ScopeForm::Lambda)
     );
     assert_eq!(
         service.syntax_form(NodeClass::Lambda),

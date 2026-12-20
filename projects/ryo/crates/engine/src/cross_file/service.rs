@@ -695,7 +695,8 @@ where
                 wanted.extend(
                     workers
                         .framing
-                        .project_relations_for_rule(req.programs, rule.rule),
+                        .project_relations_for_rule(req.programs, rule.rule)
+                        .0,
                 );
             }
             wanted.sort_unstable();

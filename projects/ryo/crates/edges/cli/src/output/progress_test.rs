@@ -52,7 +52,10 @@ fn settle_succeeds_leaving_no_line() {
         "quiet render always selects ProgressMode::Silent"
     );
     assert!(
-        quiet.install_progress().is_none(),
+        matches!(
+            quiet.install_progress(),
+            crate::output::render::types::ProgressGuard::Inactive
+        ),
         "quiet render installs no progress guard"
     );
 }

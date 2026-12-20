@@ -83,7 +83,7 @@ impl<F: TreesServicePort> ReplayCase<RecordingKit, F> for PostingsReplay {
         let sink = state.0.writer(state.1.into());
         factory::emit(sink, &state.2);
         let mut fields = sink.take_fields();
-        for (index, field) in (0_u32..).zip(&mut fields) {
+        for (index, field) in (0_u32..).zip(&mut fields.0) {
             *field = u16::from(sink.kind_of(index.into())).into();
         }
         sink.publish_fields(fields);

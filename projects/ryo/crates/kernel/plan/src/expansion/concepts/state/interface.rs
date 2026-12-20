@@ -1,4 +1,5 @@
 //! Scope helpers, view extractors, and hash-consed step appending for pack expansion.
+use super::types::ExpansionBaseUses;
 use super::types::StepRemap;
 use super::types::{PackExpander, StepBinding, StepLookup};
 use crate::expansion::concepts::state::types::ProgramScope;
@@ -7,7 +8,6 @@ use crate::expansion::types::SharedSteps;
 use crate::expansion::types::StepHash;
 use crate::lower::errors::PlanLoweringError;
 use crate::lower::types::PackRule;
-use crate::partition::types::BaseUse;
 use ryo_operators::operands::types::StepInputs;
 use ryo_operators::operator_catalog::types::OperatorCall;
 use ryo_operators::steps::types::StepNumber;
@@ -59,7 +59,7 @@ pub trait StateServicePort: Send + Sync {
         call: OperatorCall,
         step_inputs: StepInputs,
         admitted_shape: Shape,
-        bases: Vec<BaseUse>,
+        bases: ExpansionBaseUses,
     ) -> StepNumber;
     /// Bind a rule's imports and declared parameter values into a fresh [`ProgramScope`].
     ///

@@ -1,12 +1,13 @@
 //! Implementation of `TreeShapesServicePort`: walks a concrete Go syntax tree and extracts `go/ast` pieces.
 
 use super::interface::TreeShapesServicePort;
-use super::types::{Descent, ShapeVisit, Silence};
+use super::types::{Descent, ShapeVisit, ShapeVisitStack, Silence};
 use crate::domain::declarations::interface::DeclarationsServicePort;
 use crate::domain::declarations::types::Grouping;
 use crate::domain::expressions::interface::ExpressionsServicePort;
 use crate::domain::expressions::types::Conversion;
 use crate::domain::grammar::interface::GrammarServicePort;
+use crate::domain::grammar::types::ParentForm;
 use crate::domain::grammar::types::{ByteIndex, Concrete, GrammarForm, Index, NodePresence};
 use crate::domain::nodes::types::Node;
 use crate::domain::pieces::interface::PiecesServicePort;
@@ -85,7 +86,7 @@ impl<
             return Descent::Below;
         }
         let kind = if kind == Node::CaseClause
-            && self.grammar.parent_form(tree, at) == Some(GrammarForm::Select)
+            && self.grammar.parent_form(tree, at) == ParentForm::Present(GrammarForm::Select)
         {
             Node::CommClause
         } else {
@@ -272,7 +273,7 @@ impl<
         &self,
         tree: &Concrete<'_>,
         pieces: &mut AstPieces,
-        pending: &mut Vec<ShapeVisit>,
+        pending: &mut ShapeVisitStack,
     ) {
         let mark = self.instruments.enter(PointName::from(concat!(
             module_path!(),

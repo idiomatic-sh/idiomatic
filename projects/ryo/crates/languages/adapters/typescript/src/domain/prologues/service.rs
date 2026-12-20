@@ -2,6 +2,7 @@
 use super::constants::NO_ARGUMENT;
 use super::interface::DirectiveRowsServicePort;
 use super::interface::ProloguesServicePort;
+use super::types::PrologueDirective;
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::name_facts::interface::NameFactsServicePort;
@@ -107,8 +108,10 @@ where
         tree: &TypeScriptFile<'_>,
         symbols: &mut WordSink<'_>,
         at: Position,
-    ) -> Option<Symbol> {
-        let literal = self.literal_of(tree, at)?;
+    ) -> PrologueDirective {
+        let Some(literal) = self.literal_of(tree, at) else {
+            return PrologueDirective::Absent;
+        };
         let enclosing = self.syntax.parent(tree, at);
         let holds_prologue = match self.syntax.kind(tree, enclosing) {
             Kind::Node(Node::Program) => true,
@@ -123,7 +126,7 @@ where
             Kind::Node(_) | Kind::Token(_) | Kind::Extra(_) | Kind::Pattern(_) => false,
         };
         if !holds_prologue {
-            return None;
+            return PrologueDirective::Absent;
         }
         if !self
             .directive_names
@@ -131,9 +134,9 @@ where
             .take_while(|statement| *statement != at)
             .all(|statement| self.literal_of(tree, statement).is_some())
         {
-            return None;
+            return PrologueDirective::Absent;
         }
-        self.written(tree, symbols, literal)
+        self.written(tree, symbols, literal).into()
     }
 
     fn argument(&self, symbols: &mut WordSink<'_>) -> Symbol {
@@ -165,7 +168,8 @@ where
                 .views
                 .of_kinds(file, &[Kind::Node(Node::ExpressionStatement)])
             {
-                let Some(word) = reader.directive(file, &mut words, at) else {
+                let PrologueDirective::Present(word) = reader.directive(file, &mut words, at)
+                else {
                     continue;
                 };
                 rows.write(DirectiveRow {

@@ -1,4 +1,5 @@
 //! The `scopes` service's cases, on trees written by hand: each answers what the service said, in full.
+use super::types::EnclosingFunction;
 use super::types::Namelessness;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
@@ -58,11 +59,10 @@ fn subject((source, question): Input) -> Result<Value, Failure> {
     };
     let scopes = crate::fixtures::contracts::scopes(QuietKit);
     Ok(match question {
-        Question::Enclosing(of) => scopes
-            .enclosing_function(&tree, first(of)?)
-            .map_or(Answer::Free, |function| {
-                Answer::Enclosed(u32::from(function))
-            }),
+        Question::Enclosing(of) => match scopes.enclosing_function(&tree, first(of)?) {
+            EnclosingFunction::Enclosed(function) => Answer::Enclosed(u32::from(function)),
+            EnclosingFunction::TopLevel => Answer::Free,
+        },
         Question::Nameless(of) => {
             Answer::Namelessness(scopes.is_nameless_function(&tree, first(of)?))
         }
@@ -106,7 +106,10 @@ fn check(service: &impl ScopesServicePort) {
         file: FileId::from(2_u32),
     };
     let function = Position::from(1_u32);
-    assert_eq!(service.enclosing_function(&tree, function), None);
+    assert_eq!(
+        service.enclosing_function(&tree, function),
+        EnclosingFunction::TopLevel
+    );
     assert_eq!(
         service.enclosing_scope(&tree, function),
         Position::from(0_u32)

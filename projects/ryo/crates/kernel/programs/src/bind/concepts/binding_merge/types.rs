@@ -148,6 +148,52 @@ pub struct PublishedEntry {
     pub tail_split: PublishedReads,
 }
 
+/// Ordered binding slots prior to merged preparation.
+#[repr(transparent)]
+#[derive(Debug, Default)]
+pub struct BindingSlots(pub Vec<BindingSlot>);
+
+impl From<Vec<BindingSlot>> for BindingSlots {
+    fn from(value: Vec<BindingSlot>) -> Self {
+        Self(value)
+    }
+}
+
+impl From<BindingSlots> for Vec<BindingSlot> {
+    fn from(value: BindingSlots) -> Self {
+        value.0
+    }
+}
+
+impl AsRef<[BindingSlot]> for BindingSlots {
+    fn as_ref(&self) -> &[BindingSlot] {
+        &self.0
+    }
+}
+
+/// Published binding entries reconciled in original request order.
+#[repr(transparent)]
+#[derive(Debug, Default)]
+pub struct PublishedEntries(pub Vec<PublishedEntry>);
+
+impl From<Vec<PublishedEntry>> for PublishedEntries {
+    fn from(value: Vec<PublishedEntry>) -> Self {
+        Self(value)
+    }
+}
+
+impl From<PublishedEntries> for Vec<PublishedEntry> {
+    fn from(value: PublishedEntries) -> Self {
+        value.0
+    }
+}
+
+impl AsRef<[PublishedEntry]> for PublishedEntries {
+    fn as_ref(&self) -> &[PublishedEntry] {
+        &self.0
+    }
+}
+
 /// Cut after selecting the complete or file-only slice.
 pub(crate) struct EffectiveCut(pub RuleCut);
 

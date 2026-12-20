@@ -115,7 +115,7 @@ impl<
                                     ProjectedValue::Origin => origin,
                                     ProjectedValue::Destination => reached,
                                 };
-                                field.push(word);
+                                field.0.push(word);
                             }
                         }))
                         .reachable_from(&[], origin)?;

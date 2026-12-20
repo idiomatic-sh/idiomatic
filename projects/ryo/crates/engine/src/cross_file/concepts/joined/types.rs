@@ -134,3 +134,8 @@ pub struct PhaseResources<'a, I> {
 
 /// One collected cell in the active file and text numbering.
 pub(super) struct MappedCell(pub(super) CellWord);
+
+/// Joined crossing frontier tables keyed by crossing ordinal (`InputNumber`).
+#[repr(transparent)]
+#[derive(Debug)]
+pub struct JoinedFrontierTables<T>(pub FxHashMap<InputNumber, T>);

@@ -4,11 +4,13 @@ use crate::expansion::types::Steps;
 use crate::lower::types::SchemaResolution;
 use crate::partition::concepts::columns::types::Constantness;
 use crate::partition::concepts::columns::types::EqualityPair;
+use crate::partition::concepts::columns::types::FlattenedCondition;
 use crate::partition::concepts::columns::types::Locality;
 use crate::partition::concepts::columns::types::ResolvedColumn;
 use crate::partition::concepts::columns::types::ShapeMatch;
 use crate::partition::concepts::columns::types::StepReach;
-use crate::partition::concepts::columns::types::SubjectUse;
+use crate::partition::concepts::columns::types::StepSet;
+use crate::partition::concepts::columns::types::SubjectUses;
 use crate::partition::types::CrossingKey;
 use ryo_operators::compare::types::ExpressionColumn;
 use ryo_operators::compare::types::PlanExpression;
@@ -22,7 +24,6 @@ use ryo_table::table::types::CellKind;
 use ryo_table::table::types::Count;
 use ryo_table::table::types::NameText;
 use ryo_table::table::types::ShapeColumn;
-use std::collections::BTreeSet;
 
 /// Shared column lookup, step indexing, and select expression resolution helpers.
 pub trait ColumnsServicePort: Send + Sync {
@@ -43,7 +44,7 @@ pub trait ColumnsServicePort: Send + Sync {
     /// Read a step's constantness mark without indexing panic.
     fn constant_at(&self, literal: &[Constantness], step: StepNumber) -> Constantness;
     /// Flatten top-level `And` conjuncts of a select condition.
-    fn flattened_condition<'v>(&self, condition: &'v RowCondition) -> Vec<&'v PlanExpression>;
+    fn flattened_condition<'v>(&self, condition: &'v RowCondition) -> FlattenedCondition<'v>;
     /// Match a column-to-column equality comparison and resolve both sides.
     fn equality_columns(
         &self,
@@ -93,6 +94,6 @@ pub trait ColumnsServicePort: Send + Sync {
         &self,
         steps: &Steps,
         rule: RuleOrdinal,
-        cut: &BTreeSet<StepNumber>,
-    ) -> Vec<SubjectUse>;
+        cut: &StepSet,
+    ) -> SubjectUses;
 }

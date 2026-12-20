@@ -1,6 +1,8 @@
 //! Normalize parser-provided numeric literals into exact, hashable constant-key numbers.
 use super::interface::ConstantNumbersServicePort;
-use crate::domain::constant_numbers::types::{Binary64, ExactInteger, FloatPayload, RealKey};
+use crate::domain::constant_numbers::types::{
+    Binary64, ExactInteger, FloatPayload, NegatedKey, RealKey,
+};
 use core::cmp::Ordering;
 use num_traits::ToPrimitive as _;
 use ryo_language::Instruments;
@@ -54,13 +56,15 @@ impl<I: Instruments> ConstantNumbersServicePort for ConstantNumbersService<I> {
         )
     }
 
-    fn negate(&self, value: RealKey) -> Option<RealKey> {
+    fn negate(&self, value: RealKey) -> NegatedKey {
         match value {
-            RealKey::Integer(value) => value
-                .0
-                .checked_neg()
-                .map(|negated| RealKey::Integer(ExactInteger(negated))),
-            RealKey::Float(bits) => Some(RealKey::Float(FloatPayload(
+            RealKey::Integer(value) => NegatedKey::from(
+                value
+                    .0
+                    .checked_neg()
+                    .map(|negated| RealKey::Integer(ExactInteger(negated))),
+            ),
+            RealKey::Float(bits) => NegatedKey::Negated(RealKey::Float(FloatPayload(
                 (-f64::from_bits(bits.0)).to_bits(),
             ))),
         }

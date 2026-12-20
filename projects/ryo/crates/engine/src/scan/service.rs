@@ -38,6 +38,8 @@ use crate::file_visit::interface::{
 };
 use crate::file_visit::types::{InitialRefusal, ScanScratch, SharedScan};
 use crate::scan::types::CutFrontier;
+#[cfg(test)]
+use crate::scan::types::OpenedLanguages;
 use crate::scan::types::{CarrySource, CarryTable, RuleCount};
 use crate::scan::types::{
     InputReadFailure, PartialRelation as PartialOrigin, PartialTarget, RuleAnswer, ScanLanguage,
@@ -237,15 +239,17 @@ where
     Visit: FileVisitServicePort<E::Stores>,
 {
     #[cfg(test)]
-    fn opened_languages(&self) -> Vec<FileLanguage> {
-        self.scratch
-            .core
-            .as_ref()
-            .expect(stringify!(returned worker core))
-            .groups
-            .keys()
-            .map(|key| key.language)
-            .collect()
+    fn opened_languages(&self) -> OpenedLanguages {
+        OpenedLanguages(
+            self.scratch
+                .core
+                .as_ref()
+                .expect(stringify!(returned worker core))
+                .groups
+                .keys()
+                .map(|key| key.language)
+                .collect(),
+        )
     }
 
     fn open_counters(&self) -> OpenCounters {

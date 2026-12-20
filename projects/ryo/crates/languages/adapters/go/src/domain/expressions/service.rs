@@ -4,6 +4,8 @@ use super::interface::ExpressionsServicePort;
 use super::types::Conversion;
 use crate::domain::declarations::interface::DeclarationsServicePort;
 use crate::domain::grammar::interface::GrammarServicePort;
+use crate::domain::grammar::types::GrammarNode;
+use crate::domain::grammar::types::ParentForm;
 use crate::domain::grammar::types::{Concrete, GrammarForm, Index, Role};
 use crate::domain::nodes::types::Node;
 use crate::domain::pieces::interface::PiecesServicePort;
@@ -49,7 +51,7 @@ impl<I: Instruments, G: GrammarServicePort, P: PiecesServicePort, D: Declaration
 {
     fn union(&self, tree: &Concrete<'_>, pieces: &mut AstPieces, at: Index) {
         let (from, to) = (self.grammar.start(tree, at), self.grammar.ending(tree, at));
-        if self.grammar.parent_form(tree, at) == Some(GrammarForm::Interface) {
+        if self.grammar.parent_form(tree, at) == ParentForm::Present(GrammarForm::Interface) {
             self.pieces.node(pieces, Node::Field, from, to);
         }
         for member in self.grammar.named(tree, at).skip(1) {
@@ -63,9 +65,7 @@ impl<I: Instruments, G: GrammarServicePort, P: PiecesServicePort, D: Declaration
     }
 
     fn generic_type(&self, tree: &Concrete<'_>, pieces: &mut AstPieces, at: Index) {
-        let count = self
-            .grammar
-            .field(tree, at, Role::TypeArguments)
+        let count = Option::from(self.grammar.field(tree, at, Role::TypeArguments))
             .map_or(Count::from(1_usize), |arguments| {
                 self.arguments_in(tree, arguments)
             });
@@ -91,7 +91,7 @@ impl<I: Instruments, G: GrammarServicePort, P: PiecesServicePort, D: Declaration
         let (from, to) = (self.grammar.start(tree, at), self.grammar.ending(tree, at));
         let mut called = from;
         if shape == Conversion::Written {
-            let mut kind = self.grammar.field(tree, at, Role::Type);
+            let mut kind = Option::from(self.grammar.field(tree, at, Role::Type));
             while let Some(pointer) = kind
                 .filter(|each| self.grammar.form(tree, *each) == GrammarForm::Node(Node::StarExpr))
             {
@@ -107,7 +107,7 @@ impl<I: Instruments, G: GrammarServicePort, P: PiecesServicePort, D: Declaration
             }
         }
         self.pieces.node(pieces, Node::CallExpr, called, to);
-        if let Some(arguments) = self.grammar.field(tree, at, Role::TypeArguments) {
+        if let GrammarNode::Present(arguments) = self.grammar.field(tree, at, Role::TypeArguments) {
             self.pieces.node(
                 pieces,
                 instance(self.arguments_in(tree, arguments)),
@@ -118,9 +118,7 @@ impl<I: Instruments, G: GrammarServicePort, P: PiecesServicePort, D: Declaration
     }
 
     fn unary(&self, tree: &Concrete<'_>, pieces: &mut AstPieces, at: Index) {
-        let star = self
-            .grammar
-            .first(tree, at)
+        let star = Option::from(self.grammar.first(tree, at))
             .is_some_and(|each| self.grammar.form(tree, each) == GrammarForm::Spelled(Token::Mul));
         let kind = if star {
             Node::StarExpr
@@ -148,7 +146,7 @@ impl<I: Instruments, G: GrammarServicePort, P: PiecesServicePort, D: Declaration
             self.grammar.start(tree, at),
             to,
         );
-        if let Some(open) = self.grammar.spelled(tree, at, Token::Lbrace) {
+        if let GrammarNode::Present(open) = self.grammar.spelled(tree, at, Token::Lbrace) {
             self.pieces
                 .node(pieces, Node::FieldList, self.grammar.start(tree, open), to);
         }
@@ -160,10 +158,9 @@ impl<I: Instruments, G: GrammarServicePort, P: PiecesServicePort, D: Declaration
         self.pieces
             .node(pieces, Node::Field, self.grammar.start(tree, at), to);
         if let (Some(star), Some(kind)) = (
-            self.grammar
-                .first(tree, at)
+            Option::from(self.grammar.first(tree, at))
                 .filter(|each| self.grammar.form(tree, *each) == GrammarForm::Spelled(Token::Mul)),
-            self.grammar.field(tree, at, Role::Type),
+            Option::from(self.grammar.field(tree, at, Role::Type)),
         ) {
             self.pieces.node(
                 pieces,
@@ -191,7 +188,7 @@ impl<I: Instruments, G: GrammarServicePort, P: PiecesServicePort, D: Declaration
             self.grammar.start(tree, at),
             self.grammar.ending(tree, at),
         );
-        if let Some(dots) = self.grammar.spelled(tree, at, Token::Ellipsis) {
+        if let GrammarNode::Present(dots) = self.grammar.spelled(tree, at, Token::Ellipsis) {
             self.pieces.node(
                 pieces,
                 Node::Ellipsis,
@@ -202,7 +199,9 @@ impl<I: Instruments, G: GrammarServicePort, P: PiecesServicePort, D: Declaration
     }
 
     fn elements(&self, tree: &Concrete<'_>, pieces: &mut AstPieces, at: Index) {
-        if self.grammar.parent_form(tree, at) != Some(GrammarForm::Node(Node::CompositeLit)) {
+        if self.grammar.parent_form(tree, at)
+            != ParentForm::Present(GrammarForm::Node(Node::CompositeLit))
+        {
             self.pieces.node(
                 pieces,
                 Node::CompositeLit,

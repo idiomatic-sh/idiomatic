@@ -849,7 +849,7 @@ fn collect_metadata(walk: &impl WalkEngineServicePort, samples: &[Sample]) -> Ve
         "configuration\t{:?}",
         walk.configuration_identity()
     ));
-    actual_metadata.push(format!("capabilities\t{:?}", walk.capabilities()));
+    actual_metadata.push(format!("capabilities\t{:?}", walk.capabilities().0));
     actual_metadata.push(format!("unknown-reasons\t{:?}", walk.unknown_reasons()));
     for sample in samples {
         actual_metadata.push(format!(

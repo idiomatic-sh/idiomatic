@@ -1,6 +1,7 @@
 //! Field lookup over Go declarations.
 
 use super::interface::FieldsServicePort;
+use super::types::FieldType;
 use crate::domain::file_view::types::WalkedTree;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::ChildNodes;
@@ -21,7 +22,7 @@ impl<I: Instruments> FieldsService<I> {
     }
 }
 impl<I: Instruments> FieldsServicePort for FieldsService<I> {
-    fn field_type(&self, tree: &WalkedTree<'_>, field: Position) -> Option<Position> {
+    fn field_type(&self, tree: &WalkedTree<'_>, field: Position) -> FieldType {
         self.instruments.measure_leaf(
             PointName::from(concat!(
                 module_path!(),
@@ -43,6 +44,7 @@ impl<I: Instruments> FieldsServicePort for FieldsService<I> {
                     }
                     other => other,
                 }
+                .into()
             },
         )
     }
@@ -52,7 +54,7 @@ impl<I: Instruments> FieldsServicePort for FieldsService<I> {
         tree: &'a WalkedTree<'_>,
         field: Position,
     ) -> impl Iterator<Item = Position> + 'a {
-        let declared = self.field_type(tree, field);
+        let declared = Option::from(self.field_type(tree, field));
         ChildNodes::from((tree.table, field))
             .take_while(move |each| Some(*each) != declared)
             .filter(|each| Kind::from((tree.table, *each)) == Kind::Node(Node::Ident))

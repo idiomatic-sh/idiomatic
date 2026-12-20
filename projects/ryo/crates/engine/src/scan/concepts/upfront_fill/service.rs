@@ -15,7 +15,9 @@ use core::fmt::{Debug, Formatter, Result as FmtResult};
 use ryo_operators::run::interface::RunServicePort;
 use ryo_programs::bind::types::BoundGateReadsView;
 
+use super::types::UpfrontRelations;
 use crate::answers::types::AbsentWord;
+use crate::completeness::types::RulePartials;
 use crate::demand::interface::DemandServicePort as _;
 use crate::file_visit::types::{
     FrozenScan, GroupKey, GroupWorkerState, PreparedGroup, UpfrontIndexState, UpfrontMaskWord,
@@ -257,8 +259,13 @@ impl<W: FileInputsServicePort, I: Instruments> UpfrontFillServicePort for Upfron
         group: &PreparedGroup,
         binding_nums: &[BindingNumber],
         verdicts: &[Verdict],
-    ) -> Vec<Relation> {
-        collect_upfront_relations(catalog, group, binding_nums, verdicts)
+    ) -> UpfrontRelations {
+        UpfrontRelations(collect_upfront_relations(
+            catalog,
+            group,
+            binding_nums,
+            verdicts,
+        ))
     }
     type Sync<'a, 's, S, R>
         = GroupSyncWriter<'a, 's, Self, S, R>
@@ -450,7 +457,7 @@ impl<W: FileInputsServicePort, I: Instruments, S: Tables, R: RunServicePort<S>> 
         };
         let catalog = &self.shared.catalog;
         let prepared_groups = &self.shared.groups;
-        let dst_absent = absent_word(prepared_groups, target_key);
+        let dst_absent = absent_word(&prepared_groups.0, target_key);
         let empty_shape = Shape::from(Vec::new());
         for &rel in catalog.all {
             let slot = usize::from(CatalogView::from((catalog, rel)).number);
@@ -468,7 +475,7 @@ impl<W: FileInputsServicePort, I: Instruments, S: Tables, R: RunServicePort<S>> 
                 };
                 if self.peer_slot_covers_target(
                     catalog,
-                    prepared_groups,
+                    &prepared_groups.0,
                     target_key,
                     peer_key,
                     rel,
@@ -480,15 +487,15 @@ impl<W: FileInputsServicePort, I: Instruments, S: Tables, R: RunServicePort<S>> 
                 let shape = CapturedShape::from((catalog, rel))
                     .0
                     .unwrap_or(&empty_shape);
-                let src_absent = absent_word(prepared_groups, peer_key);
+                let src_absent = absent_word(&prepared_groups.0, peer_key);
                 if RelationCoverage::from((&peer.fact_cache, rel)) == RelationCoverage::Partial {
-                    let mut rel_partials = Vec::new();
+                    let mut rel_partials = RulePartials::default();
                     let _added = self.policy.words().extend_partials_for(
                         &peer.fact_cache,
                         rel,
                         &mut rel_partials,
                     );
-                    for partial in rel_partials {
+                    for partial in rel_partials.0 {
                         self.policy
                             .words()
                             .record_partial(&mut target.fact_cache, rel, partial);
@@ -699,7 +706,7 @@ impl<
             ctx.verdicts,
         );
         let mut provider_fills = Vec::new();
-        for rel in upfront {
+        for rel in upfront.0 {
             if let Some(engine_kind) = CatalogView::from((ctx.catalog, rel)).engine_kind {
                 self = self.fill_engine(rel, engine_kind);
             } else if CatalogView::from((ctx.catalog, rel)).scope == RowScope::Project {

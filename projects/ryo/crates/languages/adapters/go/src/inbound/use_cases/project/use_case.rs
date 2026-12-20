@@ -2,9 +2,8 @@
 //! which files are the manifests it reads (`go.mod`, `go.work`), asks the manifest reading port what
 //! each declares, and answers every manifest relation of ryo's catalog for Go.
 
-use crate::domain::fact_notes::types::Note;
 use crate::domain::links::interface::LinksServicePort;
-use crate::domain::links::types::Linked;
+use crate::domain::links::types::{GoFileNote, Linked};
 use crate::domain::manifests::collections::manifests::analyzed_source::item::AnalyzedSourceItem;
 use crate::domain::manifests::collections::manifests::file_package::item::FilePackageItem;
 use crate::domain::manifests::collections::manifests::manifest_diagnostic::item::ManifestDiagnosticItem;
@@ -14,7 +13,8 @@ use crate::domain::manifests::collections::manifests::workspace_member::item::Wo
 use crate::domain::manifests::interface::{LinksDemand, ManifestsServicePort};
 use crate::domain::modules::interface::ModulesServicePort;
 use crate::domain::modules::types::{
-    GoModules, Manifest, ManifestPath, ManifestRefusal, Manifestness, Reason as Said,
+    GoModules, Manifest, ManifestList, ManifestPath, ManifestRefusal, ManifestRefusals,
+    Manifestness, Reason as Said,
 };
 use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort;
 use crate::outbound::notes::errors::NotesError;
@@ -114,17 +114,17 @@ where
 
     /// The notes the parse left of each file of the request, in the order of its files: none for a file it left none of, or whose
     /// bytes are no note.
-    fn notes_of(&self, request: &ProjectRequest<'_>) -> Vec<Option<Note>> {
+    fn notes_of(&self, request: &ProjectRequest<'_>) -> Vec<GoFileNote> {
         let mut notes = Vec::with_capacity(request.notes.len());
         for &bytes in request.notes {
             let raw: &[u8] = bytes.into();
             if raw.is_empty() {
-                notes.push(None);
+                notes.push(GoFileNote::Absent);
                 continue;
             }
             match self.notes.note_in(bytes) {
-                Ok(note) => notes.push(Some(note)),
-                Err(NotesError::NotANote) => notes.push(None),
+                Ok(note) => notes.push(GoFileNote::Present(note)),
+                Err(NotesError::NotANote) => notes.push(GoFileNote::Absent),
             }
         }
         notes
@@ -132,8 +132,8 @@ where
 
     /// What the manifests of the request declare: the modules and workspaces, and the manifests the tool refused.
     fn modules(&self, request: &ProjectRequest<'_>) -> GoModules {
-        let mut found = Vec::new();
-        let mut refused = Vec::new();
+        let mut found = ManifestList::default();
+        let mut refused = ManifestRefusals::default();
         for manifest in request.manifests {
             let kind = self.assembler.manifestness_of(&manifest.path);
             if kind == Manifestness::Other {

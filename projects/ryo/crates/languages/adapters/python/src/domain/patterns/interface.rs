@@ -1,6 +1,6 @@
 //! The `patterns` concept's interface.
 
-use super::types::{PackageMembership, WorkspaceEntry};
+use super::types::{PackageMemberships, WorkspaceEntry};
 use crate::domain::patterns::types::{Directory, Matching, Pattern};
 
 /// The `patterns` concept interface.
@@ -15,7 +15,7 @@ pub(crate) trait PatternsServicePort {
     fn members_of<'a, M>(
         &self,
         packages: impl Iterator<Item = WorkspaceEntry<'a, M>> + Clone,
-    ) -> Vec<PackageMembership<M>>
+    ) -> PackageMemberships<M>
     where
         M: Eq + Clone + 'a;
 }

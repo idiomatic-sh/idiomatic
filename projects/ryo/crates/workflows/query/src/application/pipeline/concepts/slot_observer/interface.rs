@@ -1,15 +1,15 @@
 //! Contract for narrow per-slot project observation and lazy source reads.
 
-use super::types::{FinishedObservations, ReadMeasurement, SlotProjectInit, SlotProjectPhase};
-use crate::application::pipeline::types::HeldReadFailure;
+use super::types::{
+    FinishedObservations, ReadMeasurement, ScannedDigests, SlotProjectInit, SlotProjectPhase,
+    WorkerReadFailures,
+};
 use crate::domain::answer_codec::types::{ContentDigest, EncodedSlice};
-use crate::domain::route::types::FileIndex;
 use crate::outbound::corpus::errors::CorpusError;
 use crate::outbound::corpus::types::{CorpusEntry, FileVersion};
 use ryo_engine::source_read::interface::SourceReadServicePort;
 use ryo_language::author::types::{ObservedEntryState, RootPath};
 use ryo_language::connection::concepts::file_project::interface::FileProjectServicePort;
-use std::collections::BTreeMap;
 use std::path::Path;
 
 /// Narrow host constructing per-slot project observers bound only to corpus and answer-codec ports.
@@ -47,14 +47,11 @@ pub(crate) trait SlotObserverSessionServicePort:
     fn set_phase(&mut self, phase: SlotProjectPhase);
 
     /// Installs per-file scanned content digests for cross-file lazy-read verification.
-    fn set_scanned_digests(&mut self, digests: BTreeMap<FileIndex, ContentDigest>);
+    fn set_scanned_digests(&mut self, digests: ScannedDigests);
 
     /// Records one physical disk observation into this slot's bounded observation log.
     fn record_entry(&self, path: &Path, state: ObservedEntryState);
 
     /// Drains lazy read failures into `worker_failures` and returns recorded disk observations.
-    fn finish_entries(
-        &self,
-        worker_failures: &mut BTreeMap<FileIndex, HeldReadFailure>,
-    ) -> FinishedObservations;
+    fn finish_entries(&self, worker_failures: &mut WorkerReadFailures) -> FinishedObservations;
 }

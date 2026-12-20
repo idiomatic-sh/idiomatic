@@ -1,4 +1,7 @@
 //! Pure memo, path-partitioning, and split-crossing preparation helpers for framing.
+use super::super::types::CarriedNodeSet;
+use super::super::types::FileSourceMap;
+use super::super::types::MissingFiles;
 use super::super::types::{
     AcceptedFileSlices, CacheAdmission, CarriedInputNode, FactBindInput, FileSource,
     FrameEntryInput, FramedEval, FramedParts, HostBindRequest, RawWorkEntry, ShardTableCache,
@@ -10,7 +13,7 @@ use crate::cross_file::concepts::repeats::types::{CarriedMemoTable, HostedMemoTa
 use crate::cross_file::constants::MAX_SHARD_CACHED_CELLS;
 use crate::cross_file::types::{ProjectPopulationSlot, RequestFile};
 use crate::scan::types::{RequestPlace, ScanBinding};
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 use ryo_language::author::types::{FilePath, SourcePath};
 use ryo_operators::prepare::types::{HostedNumber, InputNumber};
 use ryo_operators::steps::types::PlanNodeId;
@@ -20,7 +23,7 @@ use ryo_table::{
     table::types::{Count, RowCount},
     worker_tables::interface::WorkerTablesServicePort as Tables,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 impl<S> ShardTableCache<S>
 where
@@ -81,18 +84,20 @@ pub(super) fn partition_accepted_files<'a>(
     accepted: &[RequestFile<'a>],
     admitted_files: &[FileId],
 ) -> AcceptedFileSlices<'a> {
-    let mut missing_ids = BTreeSet::new();
-    let mut file_sources: FxHashMap<FileId, FileSource<'a>> = FxHashMap::default();
+    let mut missing_ids = MissingFiles::default();
+    let mut file_sources = FileSourceMap::default();
     for (req_file, &joined_id) in accepted.iter().zip(admitted_files.iter()) {
         match req_file {
             RequestFile::Absent { .. } => {
-                let _ins = missing_ids.insert(joined_id);
+                let _ins = missing_ids.0.insert(joined_id);
             }
             RequestFile::Read { bytes, .. } => {
-                let _prev = file_sources.insert(joined_id, FileSource::Resident(*bytes));
+                let _prev = file_sources
+                    .0
+                    .insert(joined_id, FileSource::Resident(*bytes));
             }
             RequestFile::OnDisk { path, .. } => {
-                let _prev = file_sources.insert(joined_id, FileSource::OnDisk(*path));
+                let _prev = file_sources.0.insert(joined_id, FileSource::OnDisk(*path));
             }
             RequestFile::Unread { .. } => {}
         }
@@ -148,10 +153,10 @@ where
 /// Collects carried input-to-node pairs and the carried node set from `split_cut`.
 pub(super) fn collect_split_carried(split_cut: &Cut) -> SplitCarried {
     let mut pairs = Vec::with_capacity(split_cut.crossing.len());
-    let mut nodes = FxHashSet::default();
+    let mut nodes = CarriedNodeSet::default();
     for (cross_idx, crossing) in split_cut.crossing.iter().enumerate() {
         let node = PlanNodeId::from(u32::try_from(usize::from(crossing.step)).unwrap_or(u32::MAX));
-        let _ins = nodes.insert(node);
+        let _ins = nodes.0.insert(node);
         pairs.push(CarriedInputNode {
             input: InputNumber::from(cross_idx),
             node,
@@ -164,7 +169,7 @@ pub(super) fn collect_split_carried(split_cut: &Cut) -> SplitCarried {
 pub(super) fn build_fact_bind_input<'a, S, H, O>(
     input: &'a FrameEntryInput<'a, S, H, O>,
     admitted_files: &'a [FileId],
-    missing_ids: &'a BTreeSet<FileId>,
+    missing_ids: &'a MissingFiles,
 ) -> FactBindInput<'a, S>
 where
     S: Tables,

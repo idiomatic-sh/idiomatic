@@ -2,13 +2,13 @@
 
 use super::interface::RootsServicePort;
 use super::types::AdmittedBinding;
+use super::types::WordInternBindings;
+use crate::screen::concepts::compile::types::RootCertificates;
 use crate::screen::concepts::compile::types::{
-    DomainId, NeedId, RootCertificate, ScreenDomain, ScreenNeed, WitnessProgram,
+    DomainId, NeedId, ScreenDomain, ScreenNeed, WitnessProgram,
 };
 use crate::screen::types::{ScreenCount, ScreenPoint};
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
-use rustc_hash::FxHashSet;
-use ryo_plan::lower::types::BindingNumber;
 
 /// Memoized traversal state for pattern-word interning analysis across domains and needs.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -159,7 +159,7 @@ impl<I: Instruments> RootsServicePort for RootsService<I> {
         &self,
         program: &WitnessProgram,
         bindings: &[AdmittedBinding],
-    ) -> FxHashSet<BindingNumber> {
+    ) -> WordInternBindings {
         let has_pattern_need = program.domains.iter().any(|domain| {
             matches!(domain, ScreenDomain::TextMatching { .. })
                 || matches!(domain, ScreenDomain::Text(spelling) if spelling.0.is_empty())
@@ -168,11 +168,11 @@ impl<I: Instruments> RootsServicePort for RootsService<I> {
             .iter()
             .any(|need| matches!(need, ScreenNeed::SyntaxMatches { .. }));
         if !has_pattern_need {
-            return FxHashSet::default();
+            return WordInternBindings::default();
         }
         let mut domain_memo = vec![InternNeedState::Unvisited; program.domains.len()];
         let mut need_memo = vec![InternNeedState::Unvisited; program.needs.len()];
-        let mut out = FxHashSet::default();
+        let mut out = WordInternBindings::default();
         for admitted in bindings {
             let binding = admitted.binding;
             let Some(plan) = program.by_binding.get(&binding) else {
@@ -196,9 +196,10 @@ impl<I: Instruments> RootsServicePort for RootsService<I> {
                 && plan.roots.iter().any(|root_idx| {
                     match program
                         .exact
+                        .0
                         .binary_search_by_key(root_idx, |cert| cert.root)
                     {
-                        Ok(pos) => program.exact.get(pos).is_some_and(|cert| {
+                        Ok(pos) => program.exact.0.get(pos).is_some_and(|cert| {
                             need_needs_word_intern(
                                 program,
                                 cert.guard,
@@ -212,20 +213,20 @@ impl<I: Instruments> RootsServicePort for RootsService<I> {
                     }
                 });
             if roots_need || domain_roots_need || exact_need {
-                let _inserted = out.insert(binding);
+                let _inserted = out.0.insert(binding);
             }
         }
         out
     }
-    fn finalize(&self, certificates: &mut Vec<RootCertificate>) {
+    fn finalize(&self, certificates: &mut RootCertificates) {
         let start = self.instruments.enter(ScreenPoint::PrepareProof.into());
-        certificates.sort_unstable_by_key(|cert| cert.root);
-        certificates.dedup_by_key(|cert| cert.root);
+        certificates.0.sort_unstable_by_key(|cert| cert.root);
+        certificates.0.dedup_by_key(|cert| cert.root);
         self.instruments.leave(
             start,
             &[MeasurementCount {
                 name: ScreenCount::RowsOut.into(),
-                value: CountAmount::from(u64::try_from(certificates.len()).unwrap_or(u64::MAX)),
+                value: CountAmount::from(u64::try_from(certificates.0.len()).unwrap_or(u64::MAX)),
             }],
         );
     }

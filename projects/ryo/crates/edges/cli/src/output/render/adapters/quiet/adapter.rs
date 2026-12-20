@@ -1,12 +1,12 @@
 //! Quiet render adapter: writes no answer and suppresses progress output.
 use crate::output::progress::{ProgressMode, ProgressSlotServicePort};
 use crate::output::render::interface::RenderOutboundPort;
+use crate::output::render::types::ProgressGuard;
 use crate::output::render::types::{
     AnswerForm, Document, EncodedAnswer, Opened, RenderPoint, RenderSession, Stream,
 };
 use instrumentation::Instruments;
 use std::io::Result as IoResult;
-use tracing::subscriber::DefaultGuard;
 
 /// Suppresses stdout answers and progress lines (`--quiet`).
 #[derive(Clone, Debug)]
@@ -45,8 +45,8 @@ impl<I: Instruments, P: ProgressSlotServicePort> RenderOutboundPort for RenderQu
         ProgressMode::Silent
     }
 
-    fn install_progress(&self) -> Option<DefaultGuard> {
-        self.context.slot.install(self.progress_mode())
+    fn install_progress(&self) -> ProgressGuard {
+        ProgressGuard::from(self.context.slot.install(self.progress_mode()))
     }
 
     fn document(&self) -> Document {

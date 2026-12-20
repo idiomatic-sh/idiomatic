@@ -96,7 +96,7 @@ fn all_declared_words_round_trip_through_their_original_blocks() {
         &'static str: From<T>,
     {
         let terms = crate::composition::catalog(Off).terms();
-        let mut spellings = terms.words_of(T::BLOCK).into_iter();
+        let mut spellings = terms.words_of(T::BLOCK).0.into_iter();
         for (offset, word) in T::iter().enumerate() {
             let ordinal = u32::try_from(offset).expect("a closed vocabulary fits its wire block");
             let expected_symbol = (base + ordinal).into();

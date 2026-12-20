@@ -12,7 +12,9 @@ use crate::expansion::types::Steps;
 use crate::partition::concepts::columns::types::{
     EqualityPair, Locality, ResolvedColumn, ShapeMatch,
 };
-use crate::partition::concepts::origin::types::{AxisOrientation, OriginDepth, OriginKey};
+use crate::partition::concepts::origin::types::{
+    AxisOrientation, NodeDemands, OriginDepth, OriginKey,
+};
 use crate::partition::constants::{CHILD_COLUMN, ID_COLUMN, PARENT_COLUMN};
 use crate::partition::types::{BaseUse, NodeDemand};
 use instrumentation::Instruments;
@@ -210,23 +212,23 @@ impl<ColumnsOps: ColumnsServicePort, I: Instruments> OriginService<I, ColumnsOps
             {
                 return Some(origin);
             }
-            return self.join_equivalence_origin(trace, select, resolved, &terms, next_depth);
+            return self.join_equivalence_origin(trace, select, resolved, &terms.0, next_depth);
         }
         if let Some(extent) = self.detect_child_extent(trace.steps, src_step) {
             if let Some(child_origin) =
-                self.child_join_origin(trace, select, resolved, &terms, extent, next_depth)
+                self.child_join_origin(trace, select, resolved, &terms.0, extent, next_depth)
             {
                 return Some(child_origin);
             }
-            return self.join_equivalence_origin(trace, select, resolved, &terms, next_depth);
+            return self.join_equivalence_origin(trace, select, resolved, &terms.0, next_depth);
         }
         if let Some(equiv) =
-            self.join_equivalence_origin(trace, select, resolved, &terms, next_depth)
+            self.join_equivalence_origin(trace, select, resolved, &terms.0, next_depth)
         {
             return Some(equiv);
         }
         let mut keys = Vec::new();
-        for term in &terms {
+        for term in &terms.0 {
             if let Some(key) = Option::<CrossingKey>::from(self.columns.symbol_literal_equality(
                 trace.steps,
                 select,
@@ -385,8 +387,8 @@ impl<ColumnsOps: ColumnsServicePort, I: Instruments> OriginServicePort
     fn axis_orientation(&self, direction: Direction) -> SchemaResolution<AxisOrientation> {
         axis_orientation(direction).into()
     }
-    fn union_demands(&self, parts: Vec<NodeDemand>) -> NodeDemand {
-        union_demands(parts)
+    fn union_demands(&self, parts: NodeDemands) -> NodeDemand {
+        union_demands(parts.0)
     }
 
     /// Trace the requested column back through joins, projections and axes.

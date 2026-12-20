@@ -91,3 +91,84 @@ pub(crate) struct FactWords {
 /// The hasher of the model's keyed tables: the keys are a few small numbers, mixed one multiply each.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct KeyHasher(pub u64);
+
+/// Outcome of reading a name code's spelling from the file's name table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NameSpelling<'a> {
+    /// The name code resolves to this spelling.
+    Text(NameText<'a>),
+    /// The name code carries no spelling (absent or wildcard).
+    Unnamed,
+}
+
+impl<'a> From<Option<NameText<'a>>> for NameSpelling<'a> {
+    fn from(value: Option<NameText<'a>>) -> Self {
+        match value {
+            Some(text) => Self::Text(text),
+            None => Self::Unnamed,
+        }
+    }
+}
+
+impl<'a> From<NameSpelling<'a>> for Option<NameText<'a>> {
+    fn from(value: NameSpelling<'a>) -> Self {
+        match value {
+            NameSpelling::Text(text) => Some(text),
+            NameSpelling::Unnamed => None,
+        }
+    }
+}
+
+/// Outcome of checking whether a name code belongs to Python's builtins.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BuiltinVersion {
+    /// Present in Python builtins starting at this version.
+    Introduced(Version),
+    /// Not a Python builtin name.
+    NotBuiltin,
+}
+
+impl From<Option<Version>> for BuiltinVersion {
+    fn from(value: Option<Version>) -> Self {
+        match value {
+            Some(version) => Self::Introduced(version),
+            None => Self::NotBuiltin,
+        }
+    }
+}
+
+impl From<BuiltinVersion> for Option<Version> {
+    fn from(value: BuiltinVersion) -> Self {
+        match value {
+            BuiltinVersion::Introduced(version) => Some(version),
+            BuiltinVersion::NotBuiltin => None,
+        }
+    }
+}
+
+/// Outcome of looking up an existing spelling in the file's name table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FoundName {
+    /// The spelling exists in the table with this code.
+    Code(NameCode),
+    /// The spelling is not present in the table.
+    Missing,
+}
+
+impl From<Option<NameCode>> for FoundName {
+    fn from(value: Option<NameCode>) -> Self {
+        match value {
+            Some(code) => Self::Code(code),
+            None => Self::Missing,
+        }
+    }
+}
+
+impl From<FoundName> for Option<NameCode> {
+    fn from(value: FoundName) -> Self {
+        match value {
+            FoundName::Code(code) => Some(code),
+            FoundName::Missing => None,
+        }
+    }
+}

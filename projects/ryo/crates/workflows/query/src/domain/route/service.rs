@@ -1,5 +1,8 @@
 //! Pure overlay merging, deterministic shard weighting and bin packing, and `HostTables` fills.
 use super::interface::RouteServicePort;
+use super::types::FilePathIndex;
+use super::types::HostRelations;
+use super::types::PackedShards;
 use super::types::{
     BindingCount, ByteLength, FileIndex, MergedOverlay, OverlayEntry, RouteFile, RoutePoint, Shard,
     ShardBudget, ShardWeight,
@@ -219,9 +222,9 @@ where
         })
     }
 
-    fn pack_shards(&self, files: &[RouteFile], budget: ShardBudget) -> Vec<Shard> {
+    fn pack_shards(&self, files: &[RouteFile], budget: ShardBudget) -> PackedShards {
         if files.is_empty() {
-            return Vec::new();
+            return PackedShards::default();
         }
         let bucket_count = budget.0.max(1_usize).min(files.len());
         let mut weighted: Vec<(ShardWeight, FileIndex)> = files
@@ -253,13 +256,13 @@ where
         }
 
         shards.retain(|shard| !shard.files.is_empty());
-        shards
+        PackedShards(shards)
     }
 
     fn build_request_hosts(
         &self,
-        relations: Vec<HostRelation>,
-        path_index: BTreeMap<FilePath, FileId>,
+        relations: HostRelations,
+        path_index: FilePathIndex,
     ) -> Self::Host {
         let shapes = relations
             .iter()
@@ -275,6 +278,6 @@ where
                 Shape::from(cols)
             })
             .collect();
-        Self::Host::from((shapes, relations, path_index))
+        Self::Host::from((shapes, relations.0, path_index.0))
     }
 }

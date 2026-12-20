@@ -2,10 +2,12 @@
 use super::interface::VisibilitiesServicePort;
 use super::types::Declaring;
 use crate::domain::declarations::interface::DeclarationsServicePort;
+use crate::domain::declarations::types::{FoundDeclaration, NamedKind};
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::FileParts;
 use crate::domain::file_view::types::VisitScope;
 use crate::domain::navigation::interface::NavigationServicePort;
+use crate::domain::navigation::types::FoundPosition;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
@@ -71,23 +73,25 @@ impl<
     /// Check whether this syntax introduces a visible declaration.
     fn declares(&self, tree: &Tree<'_>, at: Position) -> Declaring {
         let element = self.navigation.kind(tree, at);
-        let named =
-            self.declarations.named_kind(element).is_some() || element == Kind::Node(Node::Fn);
+        let named = matches!(
+            self.declarations.named_kind(element),
+            NamedKind::Declared(_)
+        ) || element == Kind::Node(Node::Fn);
         let declares = if named {
-            self.navigation
-                .child(tree, at, Kind::Node(Node::Name))
-                .is_some()
+            matches!(
+                self.navigation.child(tree, at, Kind::Node(Node::Name)),
+                FoundPosition::Found(_)
+            )
         } else {
             element == Kind::Node(Node::TupleField)
                 || (element == Kind::Node(Node::ExternCrate)
-                    && (self
-                        .navigation
-                        .child(tree, at, Kind::Node(Node::Rename))
-                        .is_some()
-                        || self
-                            .navigation
-                            .child(tree, at, Kind::Node(Node::NameRef))
-                            .is_some()))
+                    && (matches!(
+                        self.navigation.child(tree, at, Kind::Node(Node::Rename)),
+                        FoundPosition::Found(_)
+                    ) || matches!(
+                        self.navigation.child(tree, at, Kind::Node(Node::NameRef)),
+                        FoundPosition::Found(_)
+                    )))
         };
         if declares {
             Declaring::Declares
@@ -126,7 +130,10 @@ impl<
             .take_while(move |each| self.navigation.start(tree, *each) < until)
             .filter(move |each| {
                 self.navigation.kind(tree, *each) == Kind::Node(Node::UseTree)
-                    && self.declarations.imported(tree, *each).is_some()
+                    && matches!(
+                        self.declarations.imported(tree, *each),
+                        FoundDeclaration::Declared(_)
+                    )
             });
         let own = (element != Kind::Node(Node::Use)
             && self.declares(tree, holder) == Declaring::Declares)

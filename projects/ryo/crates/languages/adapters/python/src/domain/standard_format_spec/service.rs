@@ -3,16 +3,19 @@ use super::constants::{DYNAMIC, INVALID_TYPE, OTHER_ERROR, RECOGNIZED};
 use super::interface::{StandardFormatSpecProjectionServicePort, StandardFormatSpecServicePort};
 use super::types::StandardFormatSpecInputs;
 use super::types::{
-    Alignment, DecimalDigit, FStringInput, FormatSpecText, NestedFields, PresentationCharacter,
-    StandardFormatTarget, StandardSpecOutcome,
+    Alignment, ConversionChoice, DecimalDigit, FStringInput, FormatSpecText, NestedFields,
+    PresentationCharacter, StandardFormatTarget, StandardSpecOutcome,
 };
 use crate::domain::format_syntax::types::FormatCharacter;
 use crate::domain::literal_facts::interface::LiteralFactsServicePort;
-use crate::domain::literal_facts::types::StringValue;
+use crate::domain::literal_facts::types::{StringValue, StringValueMatch};
+use crate::domain::model_lexical::types::FoundNode;
 use crate::domain::model_names::interface::NameBatchServicePort;
 use crate::domain::node::interface::NodeServicePort;
+use crate::domain::node::types::NodePosition;
 use crate::domain::spec_facts::constants::{FSTRING, NO_TEXT};
 use crate::domain::spec_facts::interface::SpecFactsServicePort;
+use crate::domain::spec_facts::types::ParentSpecPlace;
 use crate::domain::unresolved_names::types::Unresolved;
 use ruff_python_ast::AnyNodeRef;
 use ryo_language::Dictionary;
@@ -156,17 +159,16 @@ impl<
             StandardSpecOutcome::Recognized
         }
     }
-    fn conversion_word(
-        &self,
-        words: &mut Dictionary,
-        conversion: Option<FormatCharacter>,
-    ) -> Symbol {
+    fn conversion_word(&self, words: &mut Dictionary, conversion: ConversionChoice) -> Symbol {
         let mut buffer = [0_u8; 4];
         self.specifications.spelling.word(
             words,
-            conversion.map_or(NameText::from(NO_TEXT), |each| {
-                NameText::from(&*each.0.encode_utf8(&mut buffer))
-            }),
+            match conversion {
+                ConversionChoice::Explicit(each) => {
+                    NameText::from(&*each.0.encode_utf8(&mut buffer))
+                }
+                ConversionChoice::Default => NameText::from(NO_TEXT),
+            },
         )
     }
 
@@ -240,7 +242,7 @@ impl<
         inputs.facts.owned_fields(syntax, owned);
         for group in owned.chunk_by(|left, right| left.owner == right.owner) {
             for (ordinal, each) in group.iter().enumerate() {
-                let Some(AnyNodeRef::InterpolatedElement(interpolation)) =
+                let FoundNode::Present(AnyNodeRef::InterpolatedElement(interpolation)) =
                     inputs.nodes.node_at(syntax, each.field)
                 else {
                     continue;
@@ -248,14 +250,14 @@ impl<
                 let Some(spec) = &interpolation.format_spec else {
                     continue;
                 };
-                let Some(origin) = inputs.nodes.id_of(&**spec) else {
+                let NodePosition::Present(origin) = inputs.nodes.id_of(&**spec) else {
                     continue;
                 };
                 let (value, outcome) = match inputs
                     .literals
                     .format_spec_value(AnyNodeRef::from(&**spec), text)
                 {
-                    Some(StringValue::Known(text)) => (
+                    StringValueMatch::Value(StringValue::Known(text)) => (
                         inputs.spelling.word(words, text),
                         self.specifications.recognize(
                             FormatSpecText(<&str>::from(text)),
@@ -263,19 +265,22 @@ impl<
                             target,
                         ),
                     ),
-                    Some(StringValue::Interpolated) => (
+                    StringValueMatch::Value(StringValue::Interpolated) => (
                         inputs.spelling.unknown(Unresolved::InterpolatedString),
                         StandardSpecOutcome::Dynamic,
                     ),
-                    None => continue,
+                    StringValueMatch::NotString => continue,
                 };
                 let parent = inputs.facts.parent_place(syntax, group, *each);
                 self.rows.write(FormatSpecificationRow {
                     id: inputs.nodes.node_cell(syntax, each.owner),
                     ordinal: Integer::from(i64::try_from(ordinal).unwrap_or(i64::MAX)),
-                    parent_ordinal: Integer::from(
-                        parent.map_or(-1, |place| i64::try_from(place.0).unwrap_or(i64::MAX)),
-                    ),
+                    parent_ordinal: Integer::from(match parent {
+                        ParentSpecPlace::Nested(place) => {
+                            i64::try_from(place.0).unwrap_or(i64::MAX)
+                        }
+                        ParentSpecPlace::TopLevel => -1,
+                    }),
                     origin: inputs.nodes.node_cell(syntax, origin),
                     source_kind: inputs
                         .spelling
@@ -292,7 +297,9 @@ impl<
                         .fixed_word(words, memo, NameText::from(NO_TEXT)),
                     conversion: self.specifications.conversion_word(
                         words,
-                        interpolation.conversion.to_char().map(FormatCharacter),
+                        ConversionChoice::from(
+                            interpolation.conversion.to_char().map(FormatCharacter),
+                        ),
                     ),
                     file: syntax.file,
                     span: inputs.nodes.span_at(syntax, origin),

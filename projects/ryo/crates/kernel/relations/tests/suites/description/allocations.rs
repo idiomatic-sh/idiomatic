@@ -16,7 +16,7 @@ fn measure_description() {
     let before = HeapStats::get();
     let columns = hint::black_box(description.describe(hint::black_box(fields).into_iter()));
     let live = HeapStats::get();
-    assert_eq!(columns.len(), fields.len());
+    assert_eq!(columns.0.len(), fields.len());
     assert!(live.total_blocks - before.total_blocks <= 3);
     assert_eq!(
         live.total_blocks - before.total_blocks,

@@ -1,12 +1,11 @@
 //! Behavioral proof of `AnswerRows` and `AnswerRowsWriter` construction.
-use super::super::answer_reader::interface::AnswerReaderServicePort as _;
+use super::super::answer_reader::interface::AnswerReaderServicePort;
 use super::super::answer_rows::types::LocatedAnswer;
 use super::interface::AnswerWriterServicePort;
 use crate::tables::types_test;
 use instrumentation::Off;
 use ryo_table::answer_write::interface::AnswerWriteServicePort as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
-use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{AnswerLocation, CellKind, CellWord, Half, RowCount};
 
 #[test]
@@ -15,11 +14,14 @@ fn answer_writer_publishes_the_submitted_rows() {
     check(super::factory::new(
         decl,
         RowCount::from(1),
-        |shape, rows| (shape, rows),
+        |shape, rows| super::super::answer_reader::factory::new(shape, rows, &Off),
         &Off,
     ));
 }
-fn check(mut writer: impl AnswerWriterServicePort<Table = (Shape, Box<[LocatedAnswer]>)>) {
+fn check<T>(mut writer: impl AnswerWriterServicePort<Table = T>)
+where
+    T: AnswerReaderServicePort,
+{
     let words: Box<[CellWord]> = Box::from([CellWord::from(9_u64)]);
     let ptr = words.as_ptr();
     let entries = [LocatedAnswer {
@@ -35,16 +37,17 @@ fn check(mut writer: impl AnswerWriterServicePort<Table = (Shape, Box<[LocatedAn
     };
     let expected = entries.as_slice();
     let empty: &[LocatedAnswer] = &[];
-    assert_eq!(writer.pending(), empty);
-    assert_ne!(writer.pending(), expected);
+    assert_eq!(writer.pending().0, empty);
+    assert_ne!(writer.pending().0, expected);
     writer.answer(words, location);
-    assert_eq!(writer.pending(), expected);
-    assert_eq!(writer.pending()[0].words.as_ptr(), ptr);
-    let published = (
-        types_test::test_shape(&[("id", CellKind::Number)]),
-        Box::from(entries),
+    assert_eq!(writer.pending().0, expected);
+    assert_eq!(writer.pending().0[0].words.as_ptr(), ptr);
+    let published = writer.finish();
+    assert_eq!(
+        published.shape(),
+        &types_test::test_shape(&[("id", CellKind::Number)])
     );
-    assert_eq!(writer.finish(), published);
+    assert_eq!(published.entries(), entries.as_slice());
 }
 
 #[test]

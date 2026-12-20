@@ -13,7 +13,7 @@ fn worker_inputs_are_fresh() {
     ));
 }
 /// A second reader gets another worker without replacing the selected constructors.
-fn check(service: &impl BoundWalkServicePort<Roles = u32, Constructors = u32>) {
+fn check(service: &impl BoundWalkServicePort<u32, u32>) {
     let first = WalkParts {
         roles: 11,
         constructors: 93,

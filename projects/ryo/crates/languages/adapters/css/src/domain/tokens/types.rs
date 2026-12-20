@@ -1,5 +1,7 @@
 //! The types of the `tokens` concept: plain data, public fields and derives, with no constructor and no inherent impl.
 
+use ryo_language::ReferenceRow;
+
 /// A token of a CSS syntax tree: one of the tokens CSS Syntax Level 3's tokenizer outputs (§4, `STANDARD`), named as it names
 /// them. One closed list, each name once, in the standard's order.
 #[derive(
@@ -91,4 +93,22 @@ pub(crate) enum Token {
     /// `<}-token>`.
     #[strum(serialize = "}-token")]
     RightCurly,
+}
+
+/// Closing mirror token paired with an opening CSS token (§5.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MirrorToken {
+    /// Paired closing token for an opening token.
+    Closing(Token),
+    /// Token does not open a paired block or function.
+    Unpaired,
+}
+
+/// One candidate CSS URL reference row yielded before filtering undecoded or excluded tokens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum UrlRowCandidate {
+    /// Token resolved to an emitted URL reference row.
+    Row(ReferenceRow),
+    /// Token had no decoded target or was excluded and is skipped.
+    Skip,
 }

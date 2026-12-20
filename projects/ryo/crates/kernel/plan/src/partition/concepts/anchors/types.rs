@@ -1,5 +1,7 @@
 //! Data types for file-anchoring rules, base scopes, and per-file slice eligibility.
 
+use ryo_relations::catalog::types::Relation;
+
 /// Anchor cell classes that tie a row to one file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AnchorMode {
@@ -71,3 +73,8 @@ pub enum HeldRead {
     /// Does not read any held project relation.
     Independent,
 }
+
+/// Distinct project-scoped catalog relations in step encounter order.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ProjectRelations(pub Vec<Relation>);

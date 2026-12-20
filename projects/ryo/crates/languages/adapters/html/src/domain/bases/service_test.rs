@@ -1,6 +1,6 @@
 //! The `bases` service's cases: a URL of a document is resolved against the base the document names, else against the file.
 use super::interface::BasesServicePort;
-use super::types::{Base, LinkTarget, Whose};
+use super::types::{Base, BaseHref, LinkTarget, Whose};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::fixtures::contract::QuietKit;
@@ -148,7 +148,9 @@ fn subject(((base, written, whose), expected): (Input, &'static str)) -> Value {
     );
     let at = service.based(
         SourcePath::from("docs/a.html"),
-        base.map(|href| WrittenTarget(NameText::from(href))),
+        base.map_or(BaseHref::Absent, |href| {
+            BaseHref::Declared(WrittenTarget(NameText::from(href)))
+        }),
     );
     let target = service.resolved(&at, WrittenTarget(NameText::from(written)), whose);
     let actual = <&str>::from(NameText::from(&target));
@@ -160,13 +162,13 @@ fn subject(((base, written, whose), expected): (Input, &'static str)) -> Value {
 fn check(service: &impl BasesServicePort) {
     assert_eq!(
         service
-            .based(SourcePath::from("pages/about.html"), None)
+            .based(SourcePath::from("pages/about.html"), BaseHref::Absent)
             .base,
         Base::Absent
     );
     let at = service.based(
         SourcePath::from("pages/about.html"),
-        Some(WrittenTarget(NameText::from("/theme/"))),
+        BaseHref::Declared(WrittenTarget(NameText::from("/theme/"))),
     );
     assert_eq!(
         service.resolved(

@@ -11,12 +11,14 @@ use crate::compare::schema::ScalarCell;
 use crate::compare::types::Scalar;
 use crate::kernels::concepts::band::schema::{BandSide, SplitPair};
 use crate::kernels::concepts::flat_eval::interface::FlatCompilerServicePort;
+use crate::kernels::concepts::flat_eval::schema::CompiledChecks;
 use crate::kernels::concepts::flat_eval::schema::FlatVerdict;
 use crate::kernels::concepts::flat_rows::interface::FlatRowsServicePort as _;
 use crate::operator_catalog::concepts::paired_columns::schema::RowNumbers;
 use crate::operator_catalog::concepts::select_execution::schema::PairDirection;
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
+use ryo_table::table::types::RowBuffer;
 use ryo_table::table::types::{Count, DirectSlice, RowNumber};
 use ryo_table::table_read::interface::TableReadServicePort as TableRead;
 
@@ -173,7 +175,7 @@ where
             .map_or_else(|| usize::from(driver.rows()), Vec::len);
         let non_file_pairs = predicates::non_file_equalities(&split.cross);
         let driver_checks = if driver_prefiltered.is_some() {
-            Vec::new()
+            CompiledChecks::default()
         } else {
             self.read.compiler.compile_checks(&driver_preds)
         };
@@ -465,7 +467,7 @@ where
     fn visit_equijoin_driver(
         self,
         step: DriverStep,
-        match_buf: &mut Vec<RowNumber>,
+        match_buf: &mut RowBuffer,
         state: &mut DriverRunState,
     ) -> Result<(), OperatorFault> {
         let (inputs, plan, driving_key) = self.read;
@@ -550,7 +552,7 @@ where
                             (first_match.as_slice(), None)
                         } else {
                             TableRead::matching(partner, *partner_col, key, match_buf);
-                            (match_buf.as_slice(), bitmap.as_ref())
+                            (match_buf.0.as_slice(), bitmap.as_ref())
                         }
                     }
                 }
@@ -680,7 +682,7 @@ where
         };
         let driver = BandAttempt::from((inputs, &mut *self.write)).source(plan.driver_side)?;
         let driving_key = driver.column(plan.driving_col);
-        let mut match_buf: Vec<RowNumber> = Vec::new();
+        let mut match_buf = RowBuffer::default();
         let mut state = DriverRunState {
             matched_pairs: Vec::new(),
             cur: [RowNumber::from(0); 2],

@@ -643,3 +643,23 @@ pub struct ScanResult {
     /// File-level status (`Err` only for reader non-delivery, walk failure, or project-table fault).
     pub status: Result<(), ScanError>,
 }
+
+/// Languages currently opened in a worker's scan scratch state (unit test inspection).
+#[cfg(test)]
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OpenedLanguages(pub Vec<FileLanguage>);
+
+#[cfg(test)]
+impl AsRef<[FileLanguage]> for OpenedLanguages {
+    fn as_ref(&self) -> &[FileLanguage] {
+        &self.0
+    }
+}
+
+#[cfg(test)]
+impl From<Vec<FileLanguage>> for OpenedLanguages {
+    fn from(value: Vec<FileLanguage>) -> Self {
+        Self(value)
+    }
+}

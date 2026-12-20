@@ -3,7 +3,7 @@ use super::types::RestrictedSession;
 use crate::frame_owner::types::FrameLoan;
 use crate::kernels::concepts::antijoin_kernel::interface::AntijoinKernelServicePort as _;
 use crate::kernels::concepts::execute::schema::AntiPhase;
-use crate::kernels::concepts::keyed::schema::{PendingAnti, RestrictedTarget};
+use crate::kernels::concepts::keyed::schema::{PendingAnti, PendingAntiStack, RestrictedTarget};
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
 use crate::kernels::concepts::physical_bindings::interface::PhysicalBindingsServicePort as _;
 use crate::kernels::concepts::restricted::interface::RestrictedServicePort;
@@ -16,7 +16,8 @@ use crate::operands::types::FileDomain;
 use crate::operator_catalog::collections::operators::antijoin::types::AntijoinShapes;
 use crate::operator_catalog::collections::operators::union::types::{UnionColumns, UnionSource};
 use crate::operator_catalog::concepts::output_binding::interface::OutputBindingServicePort;
-use crate::operator_catalog::concepts::output_binding::interface::UnionOutput;
+use crate::operator_catalog::concepts::output_binding::interface::UnionOutputServicePort;
+use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::AntijoinArguments;
 use crate::prepare::types::BoundNode;
@@ -31,6 +32,8 @@ use crate::steps::types::PlanNodeId;
 use instrumentation::{Instruments, MeasurementCount};
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table_columns::interface::TableColumnsServicePort;
+use ryo_table::table_read::interface::TableReadServicePort;
 use ryo_table::table_write::interface::TableWriteServicePort as _;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
@@ -59,7 +62,7 @@ impl<
         &mut self,
         target: RestrictedTarget<'r, S>,
         inner_args: &'r AntijoinArguments,
-        stack: &mut Vec<PendingAnti<'r, S>>,
+        stack: &mut PendingAntiStack<PendingAnti<'r, S>>,
     ) -> Result<AntiPhase<'r, S>, OperatorFault> {
         let RestrictedTarget {
             id,
@@ -89,7 +92,7 @@ impl<
                 current: Some(left),
             });
         }
-        stack.push(PendingAnti {
+        stack.0.push(PendingAnti {
             id,
             node,
             args: inner_args,
@@ -192,7 +195,7 @@ impl<
                                 reader: self.session.buffers.store.read(&right),
                             },
                         ];
-                        <O::Union as UnionOutput<_>>::Writer::from((
+                        <O::Union as UnionOutputServicePort<_>>::Writer::from((
                             self.session.owner.output_policy(),
                             &mut self.session.buffers.store,
                             sources.as_slice(),
@@ -242,20 +245,17 @@ impl<
                 FrameLoan(&mut *self.session.buffers),
             ))
             .temporary_writer(WriterSlot::Output(id), &node.shape, rows)?;
-            let outcome = O::Pair::from((
-                self.session.owner.pair_policy(),
-                &left_read,
-                right,
-                [],
-                &mut writer,
-            ))
-            .antijoin(
+            let outcome = RestrictedService {
+                kit: self.session.owner,
+                session: (&left_read, right, &mut writer),
+            }
+            .run_pair_antijoin(
                 args,
                 AntijoinShapes {
                     left: left_shape,
                     right: right_shape,
                 },
-                domain.into(),
+                domain,
             );
             self.session
                 .buffers
@@ -279,6 +279,29 @@ impl<
             }],
         );
         result
+    }
+}
+
+impl<'p, O, L, R, W> RestrictedService<&'p O, (&'p L, &'p R, &'p mut W)>
+where
+    O: PairedBindingServicePort + 'p,
+    L: TableColumnsServicePort + 'p,
+    R: TableReadServicePort + 'p,
+    W: RowWriteServicePort + 'p,
+{
+    /// Run a paired antijoin with named reader parameters for GAT outlives checking.
+    fn run_pair_antijoin(
+        self,
+        args: &AntijoinArguments,
+        shapes: AntijoinShapes<'_>,
+        domain: FileDomain,
+    ) -> Result<(), OperatorFault> {
+        let (left, right, writer) = self.session;
+        O::Pair::from((self.kit.pair_policy(), left, right, [], writer)).antijoin(
+            args,
+            shapes,
+            domain.into(),
+        )
     }
 }
 

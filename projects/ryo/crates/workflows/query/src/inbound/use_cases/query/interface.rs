@@ -2,8 +2,9 @@
 
 use super::errors::QueryError;
 use super::types::{
-    BatchQueryRequest, QueryBatchReport, QueryBuildIdentity, QueryCacheKeepOutcome,
-    QueryCacheSnapshot, QueryKeptScope, QueryReport, RunReport, RunRequest, SessionReportOutput,
+    BatchQueryOutcomes, BatchQueryRequest, BatchQueryRequests, QueryBatchReport,
+    QueryBuildIdentity, QueryCacheKeepOutcome, QueryCacheSnapshot, QueryKeptScopes, QueryReport,
+    RunReport, RunRequest, SessionReportOutput,
 };
 use ryo_engine::rule_budget::types::BudgetCheck;
 
@@ -20,15 +21,11 @@ pub trait QueryUseCase: Send + Sync {
 
     /// Runs every request in `requests` as one coordinated job and answers one `Result` per slot
     /// in original request order.
-    fn query_batch(&self, requests: Vec<BatchQueryRequest>)
-    -> Vec<Result<QueryReport, QueryError>>;
+    fn query_batch(&self, requests: BatchQueryRequests) -> BatchQueryOutcomes<QueryError>;
 
     /// Runs every request in `requests` as one coordinated job and returns both per-slot results
     /// and the typed per-round [`QueryBatchReport::round_tally`] even when all slots fail.
-    fn query_batch_with_tally(
-        &self,
-        requests: Vec<BatchQueryRequest>,
-    ) -> QueryBatchReport<QueryError>;
+    fn query_batch_with_tally(&self, requests: BatchQueryRequests) -> QueryBatchReport<QueryError>;
 
     /// Runs `request.queries` over `request.root` under the configured memory budget, retaining
     /// every row count in `total` and up to `request.limit` rows in `rows`.
@@ -64,7 +61,7 @@ pub trait QueryUseCase: Send + Sync {
     ///
     /// Returns [`QueryError::Io`] naming [`super::types::FailedPort::Cache`] when the underlying
     /// cache store cannot be written, synced, or identified.
-    fn cache_keep(&self, scopes: Vec<QueryKeptScope>) -> Result<QueryCacheKeepOutcome, QueryError>;
+    fn cache_keep(&self, scopes: QueryKeptScopes) -> Result<QueryCacheKeepOutcome, QueryError>;
 
     /// Returns the resolved binary build identity status scoping the configured cache store
     /// (`Tagged` for file-backed caches, `Unscoped` for in-memory and discard caches).

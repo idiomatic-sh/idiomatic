@@ -2,6 +2,7 @@
 
 use crate::domain::extras::types::Extra;
 use crate::domain::modfile::interface::TreeOutputServicePort as Output;
+use crate::domain::modfile::types::DecodedToken;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
@@ -55,22 +56,46 @@ impl<Tree: TreeRead> BoundSyntaxServicePort for SyntaxFakeReader<'_, Tree> {
                 let keyword = b"package".len();
                 let start = keyword + 1;
                 let stop = start + name.len();
-                Output::emit_token(out, Kind::Token(Token::Package), at(0), at(keyword), None);
+                Output::emit_token(
+                    out,
+                    Kind::Token(Token::Package),
+                    at(0),
+                    at(keyword),
+                    DecodedToken::Raw,
+                );
                 Output::emit_token(
                     out,
                     Kind::Extra(Extra::Whitespace),
                     at(keyword),
                     at(start),
-                    None,
+                    DecodedToken::Raw,
                 );
                 out.enter(Kind::Node(Node::Ident), at(start));
-                Output::emit_token(out, Kind::Token(Token::Ident), at(start), at(stop), None);
+                Output::emit_token(
+                    out,
+                    Kind::Token(Token::Ident),
+                    at(start),
+                    at(stop),
+                    DecodedToken::Raw,
+                );
                 out.leave(at(stop));
-                Output::emit_token(out, Kind::Extra(Extra::Whitespace), at(stop), end, None);
+                Output::emit_token(
+                    out,
+                    Kind::Extra(Extra::Whitespace),
+                    at(stop),
+                    end,
+                    DecodedToken::Raw,
+                );
             }
             None if source.is_empty() => {}
             None => {
-                Output::emit_token(out, Kind::Extra(Extra::Error), at(0), end, None);
+                Output::emit_token(
+                    out,
+                    Kind::Extra(Extra::Error),
+                    at(0),
+                    end,
+                    DecodedToken::Raw,
+                );
                 Output::report(out, "unreadable package".into(), at(0), end);
             }
         }

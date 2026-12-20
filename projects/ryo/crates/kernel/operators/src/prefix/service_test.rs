@@ -1,8 +1,10 @@
 //! Unit proofs for `run::concepts::prefix::service` lifecycle and shrinking.
 #![cfg(test)]
+use super::constants::{SOFT_CAP_PREFIX_ACTIVE, SOFT_CAP_PREFIX_HITS};
 use super::interface::{PrefixSelectionServicePort as _, PrefixServicePort};
 use super::types::{
-    MatcherEvalStatus, MatcherFileState, PrefixEpoch, PrefixHitOffset, PrefixSuspendDepth,
+    MatcherEvalStatus, MatcherFileState, PrefixEpoch, PrefixHitOffset, PrefixScratch,
+    PrefixSuspendDepth, SpanEpochs,
 };
 use crate::file_resources::types::OpenFileBytes;
 use crate::file_run::interface::FileSessionServicePort as _;
@@ -10,7 +12,6 @@ use crate::frame_owner::interface::FrameOwnerServicePort as _;
 use crate::frame_owner::types::FrameLoan;
 use crate::observation::interface::ObservationServicePort;
 use crate::operator_catalog::collections::operators::project::types::ProjectWriter;
-use crate::prefix::constants::SOFT_CAP_PREFIX_HITS;
 use crate::prefix::types::PrefixResolution;
 use crate::prefix_file::interface::PrefixFileServicePort as _;
 use crate::prefix_pass::interface::PrefixPassServicePort as _;
@@ -539,4 +540,86 @@ fn shared_prefix_contract_distinguishes_matchers_from_bound_nodes() {
         points["ryo_operators::prefix::service::execute_active_pass"].calls,
         8
     );
+}
+
+#[test]
+fn wrapping_invalidates_matcher_and_span_epochs() {
+    let mut scratch = PrefixScratch {
+        file_epoch: PrefixEpoch(u32::MAX),
+        states: vec![MatcherFileState {
+            epoch: PrefixEpoch(1),
+            ..MatcherFileState::default()
+        }],
+        span_epochs: SpanEpochs {
+            spans_valid_own: vec![PrefixEpoch(1); 2],
+            spans_invalid_own: vec![PrefixEpoch(1); 2],
+            spans_valid_whole: vec![PrefixEpoch(1); 2],
+            spans_invalid_whole: vec![PrefixEpoch(1); 2],
+            all_spans_valid_own: PrefixEpoch(1),
+            all_spans_invalid_own: PrefixEpoch(1),
+            all_spans_valid_whole: PrefixEpoch(1),
+            all_spans_invalid_whole: PrefixEpoch(1),
+        },
+        ..PrefixScratch::default()
+    };
+    assert_eq!(scratch.bump_file_epoch(), PrefixEpoch(1));
+    let spans = &scratch.span_epochs;
+    assert_eq!(spans.spans_valid_own, [PrefixEpoch(0); 2]);
+    assert_eq!(spans.spans_invalid_own, [PrefixEpoch(0); 2]);
+    assert_eq!(spans.spans_valid_whole, [PrefixEpoch(0); 2]);
+    assert_eq!(spans.spans_invalid_whole, [PrefixEpoch(0); 2]);
+    assert_eq!(spans.all_spans_valid_own, PrefixEpoch(0));
+    assert_eq!(spans.all_spans_invalid_own, PrefixEpoch(0));
+    assert_eq!(spans.all_spans_valid_whole, PrefixEpoch(0));
+    assert_eq!(spans.all_spans_invalid_whole, PrefixEpoch(0));
+    assert_eq!(scratch.states[0].epoch, PrefixEpoch(0));
+    scratch.span_epochs.spans_valid_whole[1] = PrefixEpoch(1);
+    assert_eq!(scratch.bump_file_epoch(), PrefixEpoch(2));
+    assert_eq!(
+        scratch.span_epochs.spans_valid_whole,
+        [PrefixEpoch(0), PrefixEpoch(1)]
+    );
+}
+
+#[test]
+fn file_cleanup_reuses_dispatch_until_the_request_ends() {
+    fn check(scratch: &mut PrefixScratch) {
+        scratch.file_epoch = PrefixEpoch(6);
+        assert_eq!(scratch.bump_file_epoch(), PrefixEpoch(7));
+        scratch.root_cache_fp = PrefixFingerprint(31);
+        let _previous = scratch
+            .root_matchers
+            .insert(2.into(), Box::new([PrefixMatcherId(3)]));
+        scratch.dispatch_cache.fingerprint = PrefixFingerprint(47);
+        let pending = &mut scratch.desc_stack.0;
+        pending.resize(2 * SOFT_CAP_PREFIX_ACTIVE, Position::from(2_u32));
+        let large = pending.capacity();
+        scratch.clear_file();
+        assert_eq!(scratch.file_epoch, PrefixEpoch(8));
+        assert_eq!(scratch.desc_stack.0, []);
+        assert_eq!(scratch.desc_stack.0.capacity(), large);
+        scratch.hit_positions.push(Position::from(3_u32));
+        scratch.end_file_and_shrink();
+        assert_eq!(scratch.file_epoch, PrefixEpoch(9));
+        assert_eq!(scratch.hit_positions, []);
+        assert!(scratch.desc_stack.0.capacity() < large);
+        assert_eq!(scratch.root_cache_fp, PrefixFingerprint(31));
+        assert_eq!(
+            scratch.root_matchers[&2.into()].as_ref(),
+            [PrefixMatcherId(3)]
+        );
+        assert_eq!(scratch.dispatch_cache.fingerprint, PrefixFingerprint(47));
+        scratch.active_list.push(PrefixMatcherId(3));
+        scratch.clear_request();
+        assert_eq!(scratch.file_epoch, PrefixEpoch(10));
+        assert_eq!(scratch.active_list, []);
+        assert_eq!(scratch.root_cache_fp, PrefixFingerprint(0));
+        assert_eq!(scratch.root_matchers.len(), 0);
+        assert_eq!(scratch.dispatch_cache.fingerprint, PrefixFingerprint(0));
+    }
+
+    let mut scratch = PrefixScratch::default();
+    check(&mut scratch);
+    let mut boxed = Box::new(PrefixScratch::default());
+    check(&mut boxed);
 }

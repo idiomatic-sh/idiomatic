@@ -291,7 +291,8 @@ fn conflicting_declarations_reject_the_named_relation_at_the_request_span() {
     assert_eq!(
         validator(Off)
             .validate(&program, &input)
-            .expect("catalog owns function when no named schema does"),
+            .expect("catalog owns function when no named schema does")
+            .0,
         Vec::<crate::check::types::PlanParameter>::new()
     );
     let unknown =

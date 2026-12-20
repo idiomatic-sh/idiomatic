@@ -9,10 +9,10 @@ use crate::domain::module_context::interface::{
     InventoryContextServicePort, ModuleContextServicePort,
 };
 use crate::domain::module_context::types::{
-    Markers, ModuleContexts, ModuleDecision, ModuleIdentity, ModuleName, PackageDirectoryName,
-    PartialContext,
+    ExtractedBasenames, InventoryPaths, Markers, ModuleContexts, ModuleDecision, ModuleIdentity,
+    ModuleName, PackageDirectoryName, PartialContext, RelativePath,
 };
-use crate::domain::project_namespace::types::EntryPresence;
+use crate::domain::project_namespace::types::{EntryPresence, ObservedPresence};
 use crate::outbound::module_context::interface::ModuleContextOutboundPort;
 use ryo_language::FileId;
 use ryo_language::Instruments;
@@ -132,11 +132,12 @@ impl<I, C: ModuleContextServicePort, V> ModuleContextFilesystemAdapter<I, C, V> 
                             ))));
                         }
                     };
-                    let relative = self.context.relative_to(root, &marker).ok_or_else(|| {
-                        failed(ToolMessage::from(
+                    let RelativePath::Relative(relative) = self.context.relative_to(root, &marker)
+                    else {
+                        return Err(failed(ToolMessage::from(
                             MODULE_MARKER_CANNOT_BE_EXPRESSED_FROM_RUN_ROOT.to_owned(),
-                        ))
-                    })?;
+                        )));
+                    };
                     let relative_text = relative.to_str().ok_or_else(|| {
                         failed(ToolMessage::from(
                             MODULE_MARKER_PATH_IS_NOT_UTF_8.to_owned(),
@@ -227,11 +228,13 @@ where
                 }) {
                     return Ok(ModuleContexts::default());
                 }
-                let inventory: BTreeSet<_> = request
-                    .files
-                    .iter()
-                    .map(|file| PathBuf::from(file.as_ref()))
-                    .collect();
+                let inventory = InventoryPaths(
+                    request
+                        .files
+                        .iter()
+                        .map(|file| PathBuf::from(file.as_ref()))
+                        .collect(),
+                );
                 let root = match request.repository {
                     Repository::Disk => Some(absolute(Path::new(request.root.as_ref()))?),
                     Repository::Given => None,
@@ -275,11 +278,12 @@ where
                                 Some(root) => absolute(&root.join(file_path))?,
                                 None => file_path.to_path_buf(),
                             };
-                            let names = self.context.basenames(&source).ok_or_else(|| {
-                                failed(ToolMessage::from(
+                            let ExtractedBasenames::Found(names) = self.context.basenames(&source)
+                            else {
+                                return Err(failed(ToolMessage::from(
                                     KNOWN_MODULE_LACKS_SOURCE_PACKAGE_BASENAMES.to_owned(),
-                                ))
-                            })?;
+                                )));
+                            };
                             result.rows.push(ModuleIdentity {
                                 file: file_id,
                                 path: module.path,
@@ -312,7 +316,7 @@ where
         &self,
         request: &ProjectRequest<'_>,
         path: &FilePath,
-    ) -> Option<EntryPresence> {
+    ) -> ObservedPresence {
         self.instruments.measure(
             PointName::from(concat!(
                 module_path!(),
@@ -321,19 +325,21 @@ where
             )),
             || {
                 if request.repository != Repository::Disk || request.root.as_ref().is_empty() {
-                    return None;
+                    return ObservedPresence::Unobserved;
                 }
                 let root = Path::new(request.root.as_ref());
                 if !root.is_dir() {
-                    return None;
+                    return ObservedPresence::Unobserved;
                 }
                 match std::fs::metadata(root.join(path.as_ref())) {
-                    Ok(metadata) if metadata.is_dir() => Some(EntryPresence::Present),
-                    Ok(_) => Some(EntryPresence::Absent),
-                    Err(error) if error.kind() == ErrorKind::NotFound => {
-                        Some(EntryPresence::Absent)
+                    Ok(metadata) if metadata.is_dir() => {
+                        ObservedPresence::Observed(EntryPresence::Present)
                     }
-                    Err(_) => None,
+                    Ok(_) => ObservedPresence::Observed(EntryPresence::Absent),
+                    Err(error) if error.kind() == ErrorKind::NotFound => {
+                        ObservedPresence::Observed(EntryPresence::Absent)
+                    }
+                    Err(_) => ObservedPresence::Unobserved,
                 }
             },
         )

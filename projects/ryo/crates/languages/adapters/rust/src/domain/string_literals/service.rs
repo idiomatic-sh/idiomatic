@@ -1,10 +1,12 @@
 //! Write decoded strings with their owners and import roles.
 use super::interface::StringLiteralsServicePort;
+use super::types::StringToken;
 use crate::domain::fact_extraction::constants::PATH_ATTRIBUTE;
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::FileParts;
 use crate::domain::file_view::types::VisitScope;
 use crate::domain::navigation::interface::NavigationServicePort;
+use crate::domain::navigation::types::FoundPosition;
 use crate::domain::nodes::types::Node;
 use crate::domain::scopes::interface::ScopesServicePort;
 use crate::domain::syntax::types as syntax_types;
@@ -78,16 +80,15 @@ impl<
     fn specifier(&self, tree: &Tree<'_>, at: Position) -> Flag {
         let meta = self.navigation.parent(tree, at);
         let loads = self.navigation.kind(tree, meta) == Kind::Node(Node::KeyValueMeta)
-            && self
-                .navigation
-                .child(tree, meta, Kind::Node(Node::Path))
-                .is_some_and(|path| {
-                    <&str>::from(NameText::from(SymbolText::from((
+            && matches!(
+                self.navigation.child(tree, meta, Kind::Node(Node::Path)),
+                FoundPosition::Found(path)
+                    if <&str>::from(NameText::from(SymbolText::from((
                         tree.source,
                         self.navigation.start(tree, path),
                         self.navigation.end(tree, path),
                     )))) == PATH_ATTRIBUTE
-                });
+            );
         if loads { Flag::Raised } else { Flag::Lowered }
     }
 }
@@ -124,7 +125,9 @@ impl<
                 if !wanted.contains(&self.elements.kind_at(tree.elements, at)) {
                     return None;
                 }
-                let string = self.string_token(tree, at)?;
+                let StringToken::Token(string) = self.string_token(tree, at) else {
+                    return None;
+                };
                 let DecodedText::Text(decoded) = self.decoded.decoded_at(tree.elements, string)
                 else {
                     return None;
@@ -144,13 +147,16 @@ impl<
                 })
             })
     }
-    fn string_token(&self, tree: &Tree<'_>, at: Position) -> Option<Position> {
+    fn string_token(&self, tree: &Tree<'_>, at: Position) -> StringToken {
         let written = self.navigation.kind(tree, at);
         if written == Kind::Node(Node::Literal) {
-            return self.navigation.child(tree, at, Kind::Token(Token::String));
+            return match self.navigation.child(tree, at, Kind::Token(Token::String)) {
+                FoundPosition::Found(position) => StringToken::Token(position),
+                FoundPosition::Absent => StringToken::Absent,
+            };
         }
         if written != Kind::Token(Token::String) {
-            return None;
+            return StringToken::Absent;
         }
         let holder = self.navigation.kind(tree, self.navigation.parent(tree, at));
         let read = holder == Kind::Node(Node::CfgAtom)
@@ -158,6 +164,10 @@ impl<
             || (holder == Kind::Node(Node::TokenTree)
                 && self.navigation.is_inside(tree, at, Kind::Node(Node::Attr))
                     == Containment::Inside);
-        read.then_some(at)
+        if read {
+            StringToken::Token(at)
+        } else {
+            StringToken::Absent
+        }
     }
 }

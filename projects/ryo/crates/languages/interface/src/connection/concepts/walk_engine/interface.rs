@@ -1,5 +1,6 @@
 //! Typed `WalkEngine` contract and its `NumberedReader` handle.
 
+use super::types::OptionalCapabilities;
 use crate::author::types::SourcePath;
 use crate::connection::concepts::source_words::types::SourceWords;
 use crate::connection::concepts::typed_reader::interface::{
@@ -14,7 +15,7 @@ use crate::connection::types::{Coverage, FileRelation, ProjectUse, Recognition, 
 use ryo_operators::run::types::TextCarriage;
 
 use ryo_relations::{
-    catalog::types::{Expansions, OptionalCapability, Relation},
+    catalog::types::{Expansions, Relation},
     terms::types::UnknownName,
 };
 use ryo_table::table::types::{Count, NameText};
@@ -38,7 +39,7 @@ pub trait NumberedReaderServicePort {
 /// Typed per-file walk engine stored inside `LanguageConnection`.
 pub trait WalkEngineServicePort: Send + Sync {
     /// Optional capabilities promised by the language merged with catalog tree capabilities.
-    fn capabilities(&self) -> Vec<OptionalCapability>;
+    fn capabilities(&self) -> OptionalCapabilities;
 
     /// Parser configuration identity for cache reuse.
     fn configuration_identity(&self) -> ParseConfigurationIdentity<'_>;

@@ -1,11 +1,13 @@
 //! Read Rust scopes and stream their rows in syntax order.
 use super::constants::FILE_OWNER;
 use super::interface::ScopesServicePort;
+use super::types::EnclosingFunction;
 use super::types::Namelessness;
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::FileParts;
 use crate::domain::file_view::types::VisitScope;
 use crate::domain::navigation::interface::NavigationServicePort;
+use crate::domain::navigation::types::FoundPosition;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
@@ -53,10 +55,12 @@ impl<I: Instruments, V: FileViewServicePort, E: ElementReads, C: Cells, A: Navig
 impl<I: Instruments, V: FileViewServicePort, E: ElementReads, C: Cells, A: NavigationServicePort>
     ScopesServicePort for ScopesService<I, V, E, C, A>
 {
-    fn enclosing_function(&self, tree: &Tree<'_>, at: Position) -> Option<Position> {
-        self.navigation
-            .ancestors(tree, at)
-            .find(|each| self.navigation.kind(tree, *each) == Kind::Node(Node::Fn))
+    fn enclosing_function(&self, tree: &Tree<'_>, at: Position) -> EnclosingFunction {
+        EnclosingFunction::from(
+            self.navigation
+                .ancestors(tree, at)
+                .find(|each| self.navigation.kind(tree, *each) == Kind::Node(Node::Fn)),
+        )
     }
     fn enclosing_scope(&self, tree: &Tree<'_>, at: Position) -> Position {
         self.navigation
@@ -71,10 +75,7 @@ impl<I: Instruments, V: FileViewServicePort, E: ElementReads, C: Cells, A: Navig
     }
     fn is_nameless_function(&self, tree: &Tree<'_>, at: Position) -> Namelessness {
         if self.navigation.kind(tree, at) == Kind::Node(Node::Fn)
-            && self
-                .navigation
-                .child(tree, at, Kind::Node(Node::Name))
-                .is_none()
+            && self.navigation.child(tree, at, Kind::Node(Node::Name)) == FoundPosition::Absent
         {
             Namelessness::Nameless
         } else {
@@ -90,10 +91,11 @@ impl<I: Instruments, V: FileViewServicePort, E: ElementReads, C: Cells, A: Navig
             )
             .into(),
             || {
-                self.cells.node_id(
-                    tree.file,
-                    self.enclosing_function(tree, at).unwrap_or(FILE_OWNER),
-                )
+                let owner = match self.enclosing_function(tree, at) {
+                    EnclosingFunction::Enclosed(function) => function,
+                    EnclosingFunction::TopLevel => FILE_OWNER,
+                };
+                self.cells.node_id(tree.file, owner)
             },
         )
     }
@@ -154,7 +156,11 @@ impl<I: Instruments, V: FileViewServicePort, E: ElementReads, C: Cells, A: Navig
                 if self.elements.kind_at(tree.elements, at) != fn_kind {
                     return None;
                 }
-                let node = self.navigation.child(tree, at, Kind::Node(Node::Name))?;
+                let FoundPosition::Found(node) =
+                    self.navigation.child(tree, at, Kind::Node(Node::Name))
+                else {
+                    return None;
+                };
                 let FirstToken::Text(name) = self.elements.first_token_text(tree.elements, node)
                 else {
                     return None;

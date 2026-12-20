@@ -155,8 +155,14 @@ fn succeeds() {
     let mut buf = WordBuffer::default();
     let mut sink = service.word_sink(&mut words, &mut buf);
     let empty = service.derived(&mut sink, NameText::from(""));
-    assert_eq!(service.text_of(&sink, empty), Some(NameText::from("")));
-    assert_eq!(service.text_of(&sink, bad), None);
+    assert_eq!(
+        service.text_of(&sink, empty),
+        super::types::InternedText::Valid(NameText::from(""))
+    );
+    assert_eq!(
+        service.text_of(&sink, bad),
+        super::types::InternedText::InvalidUtf8
+    );
 }
 
 /// Only the first argument of a call spelled `require` is a module specifier.
@@ -265,10 +271,13 @@ where
     assert_eq!(service.specifier(&input, root), Flag::Lowered);
     assert_eq!(service.start_of(&input, root), start);
     assert_eq!(service.end_of(&input, root), end);
-    assert_eq!(service.decoded_of(&input, token), None);
+    assert_eq!(
+        service.decoded_of(&input, token),
+        super::types::TypeScriptDecodedText::Absent
+    );
     assert_eq!(
         service.property_of(&input, root, NUMERIC_VALUE),
-        Some(NameText::from("10"))
+        super::types::ElementProperty::Recorded(NameText::from("10"))
     );
     assert_eq!(service.last(&input, root), root);
     assert_eq!(service.positions(&input).collect::<Vec<_>>(), [root, token]);
@@ -299,7 +308,7 @@ where
     );
     assert_eq!(
         service.text_of(&sink, Symbol::from(1_u32)),
-        Some(NameText::from("10"))
+        super::types::InternedText::Valid(NameText::from("10"))
     );
     let mut out = Written {
         rows: Vec::new(),

@@ -118,3 +118,84 @@ pub(crate) struct DefinitionModel {
     /// Where the definitions of each (namespace, name) are in `sorted`.
     pub index: HashMap<NamespaceKey, DefinitionRange, BuildHasherDefault<KeyHasher>>,
 }
+
+/// Outcome of querying an indexed node for its definition.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FoundDefinition<'a> {
+    /// The node defines this name.
+    Defined(&'a NameDefinition),
+    /// The node does not define a name.
+    Undefined,
+}
+
+impl<'a> From<Option<&'a NameDefinition>> for FoundDefinition<'a> {
+    fn from(value: Option<&'a NameDefinition>) -> Self {
+        match value {
+            Some(definition) => Self::Defined(definition),
+            None => Self::Undefined,
+        }
+    }
+}
+
+impl<'a> From<FoundDefinition<'a>> for Option<&'a NameDefinition> {
+    fn from(value: FoundDefinition<'a>) -> Self {
+        match value {
+            FoundDefinition::Defined(definition) => Some(definition),
+            FoundDefinition::Undefined => None,
+        }
+    }
+}
+
+/// Outcome of classifying a parameter's placement within its callable.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ParameterPlacement {
+    /// The node is a placed parameter.
+    Placed(PlacedParameter),
+    /// The node is not a placed parameter.
+    NotParameter,
+}
+
+impl From<Option<PlacedParameter>> for ParameterPlacement {
+    fn from(value: Option<PlacedParameter>) -> Self {
+        match value {
+            Some(placed) => Self::Placed(placed),
+            None => Self::NotParameter,
+        }
+    }
+}
+
+impl From<ParameterPlacement> for Option<PlacedParameter> {
+    fn from(value: ParameterPlacement) -> Self {
+        match value {
+            ParameterPlacement::Placed(placed) => Some(placed),
+            ParameterPlacement::NotParameter => None,
+        }
+    }
+}
+
+/// Outcome of building a definition record from a syntax node.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BuiltDefinition {
+    /// The syntax node defines this name.
+    Defined(NameDefinition),
+    /// The syntax node defines no name.
+    Undefined,
+}
+
+impl From<Option<NameDefinition>> for BuiltDefinition {
+    fn from(value: Option<NameDefinition>) -> Self {
+        match value {
+            Some(definition) => Self::Defined(definition),
+            None => Self::Undefined,
+        }
+    }
+}
+
+impl From<BuiltDefinition> for Option<NameDefinition> {
+    fn from(value: BuiltDefinition) -> Self {
+        match value {
+            BuiltDefinition::Defined(definition) => Some(definition),
+            BuiltDefinition::Undefined => None,
+        }
+    }
+}

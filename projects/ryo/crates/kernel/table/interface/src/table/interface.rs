@@ -5,6 +5,7 @@ use crate::row_lookup::interface::RowLookupServicePort;
 use crate::table::errors::TableError;
 use crate::table::schema::ColumnNumber;
 use crate::table::schema::Shape;
+use crate::table::types::CellColumn;
 use crate::table::types::CellWord;
 use crate::table::types::NameText;
 use crate::table::types::ReservedWords;
@@ -49,5 +50,5 @@ pub trait TableServicePort: Clone + Send + Sync {
     /// Returns the requested spelling and shape when the column has no addressable ordinal.
     fn column_number(&self, shape: &Shape, name: NameText<'_>) -> Result<ColumnNumber, TableError>;
     /// Translate an entire column in source order.
-    fn translate(&self, map: &WordMap, words: &[CellWord]) -> Vec<CellWord>;
+    fn translate(&self, map: &WordMap, words: &[CellWord]) -> CellColumn;
 }

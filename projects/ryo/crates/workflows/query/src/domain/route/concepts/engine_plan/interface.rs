@@ -2,20 +2,16 @@
 //! routing.
 
 use super::types::{
-    NotesRequirement, OwnedRulePack, OwnedScanTarget, PreparedLanguage, RouteFileLength,
-    RoutedShards, RoutingPolicy, SelectedRuleFiles, SlotExecutionPlan,
+    EnabledRuleSelection, NotesRequirement, OwnedRulePacks, OwnedScanTargets, PreparedLanguage,
+    PreparedLanguages, RouteFileLength, RoutedShards, RoutingPolicy, ScreenLanguages,
+    SelectedRuleFiles, SliceCandidateOrdinals, SlotExecutionPlan,
 };
-use crate::domain::admit::types::{AdmittedRuleSpec, ResolvedSourceLanguage};
+use crate::domain::admit::types::{AdmittedRuleSpec, ResolvedSourceLanguage, RuleObservations};
 use ryo_engine::answers::types::RowKeeping;
 use ryo_engine::cross_file::types::ProjectReach;
-use ryo_engine::scan::types::{
-    EnabledRule, FileLanguage, ScanBinding, ScanCounters, SelectionNumber,
-};
-use ryo_engine::screen::types::ScreenLanguage;
+use ryo_engine::scan::types::{FileLanguage, ScanBinding, ScanCounters, SelectionNumber};
 use ryo_language::author::types::SourcePath;
 use ryo_language::connection::concepts::language_port::interface::LanguagePortServicePort;
-use ryo_operators::prepare::types::RuleOrdinal;
-use ryo_plan::lower::types::ContextObservation;
 use ryo_programs::load::types::Programs;
 use ryo_table::table::types::Count;
 
@@ -32,12 +28,16 @@ pub(crate) trait EnginePlanServicePort: Send + Sync {
     fn build_rule_packs(
         &self,
         specs: &[AdmittedRuleSpec],
-        observations: &[Vec<ContextObservation>],
-    ) -> Vec<OwnedRulePack>;
+        observations: &[RuleObservations],
+    ) -> OwnedRulePacks;
 
     /// Collects rule ordinals whose lowered plan proved per-file project slicing
     /// (`LayoutUse::Proved`) and whose ordinary cut would otherwise require cross-file evaluation.
-    fn slice_candidate_ordinals(&self, rule_count: Count, programs: &Programs) -> Vec<RuleOrdinal>;
+    fn slice_candidate_ordinals(
+        &self,
+        rule_count: Count,
+        programs: &Programs,
+    ) -> SliceCandidateOrdinals;
 
     /// Builds scan bindings and cross-file schedule for one admitted slot with explicit
     /// [`RowKeeping`] policy (`OnePerKey` for lint findings, `EveryRow` for tabular rows).
@@ -61,16 +61,16 @@ pub(crate) trait EnginePlanServicePort: Send + Sync {
         policy: &RoutingPolicy<'_>,
     ) -> RoutedShards;
 
-    /// Builds per-language [`OwnedScanTarget`] entries in deterministic order, binding only the
+    /// Builds per-language [`super::types::OwnedScanTarget`] entries in deterministic order, binding only the
     /// sorted, deduplicated union of bindings enabled on at least one file of each present
     /// [`FileLanguage`].
     fn build_scan_targets(
         &self,
         present_languages: &[FileLanguage],
         selection_per_file: &[SelectionNumber],
-        selections: &[Vec<EnabledRule>],
+        selections: &[EnabledRuleSelection],
         notes: NotesRequirement,
-    ) -> Vec<OwnedScanTarget>;
+    ) -> OwnedScanTargets;
 
     /// Accumulates one file's [`ScanCounters`] into a shard total.
     fn accumulate_scan_counters(&self, total: &mut ScanCounters, delta: ScanCounters);
@@ -79,7 +79,7 @@ pub(crate) trait EnginePlanServicePort: Send + Sync {
 /// Language-aware engine-plan operations bound to a borrowed [`LanguagePortServicePort`].
 pub(crate) trait LanguagePlanServicePort {
     /// Builds prepared language metadata from the bound linked language connections.
-    fn prepare_languages(&self) -> Vec<PreparedLanguage>;
+    fn prepare_languages(&self) -> PreparedLanguages;
 
     /// Recognizes which linked language claims `path` under `source_language`.
     fn file_language_for(
@@ -88,9 +88,9 @@ pub(crate) trait LanguagePlanServicePort {
         source_language: ResolvedSourceLanguage,
     ) -> FileLanguage;
 
-    /// Builds per-language [`ScreenLanguage`] views for `ScanPreparationServicePort::share`.
+    /// Builds per-language [`ryo_engine::screen::types::ScreenLanguage`] views for `ScanPreparationServicePort::share`.
     fn build_screen_languages<'p>(
         &self,
         prepared_languages: &'p [PreparedLanguage],
-    ) -> Vec<ScreenLanguage<'p>>;
+    ) -> ScreenLanguages<'p>;
 }

@@ -1,10 +1,9 @@
 //! Load-wide literal interning, relation remapping, and refusal formatting helpers.
 use super::interface::StepInternServicePort;
-use crate::expansion::types::PlanRelation;
 use crate::expansion::types::RuleRole;
 use crate::expansion::types::{ExpandedFailure, ExpandedPack};
 use crate::lower::concepts::canonical::interface::SelectNormalizationServicePort;
-use crate::lower::concepts::step_intern::types::RelationKey;
+use crate::lower::concepts::step_intern::types::{PlanRelations, RelationIndexMap, RelationKey};
 use crate::lower::constants::CAPTURE_SEPARATOR;
 use crate::lower::constants::PRODUCER_ALIAS_PREFIX;
 use crate::lower::constants::QUERY_PACK_ALIAS;
@@ -210,8 +209,8 @@ impl<I: Instruments, N: SelectNormalizationServicePort> StepInternServicePort
     fn remap_pack_relations(
         &self,
         expanded: &mut ExpandedPack,
-        plan_relations: &mut Vec<PlanRelation>,
-        relation_map: &mut FxHashMap<RelationKey, RelationInput>,
+        plan_relations: &mut PlanRelations,
+        relation_map: &mut RelationIndexMap,
     ) {
         let mut local_to_global = Vec::with_capacity(expanded.relations.len());
         for relation in &expanded.relations {
@@ -219,10 +218,10 @@ impl<I: Instruments, N: SelectNormalizationServicePort> StepInternServicePort
                 name: relation.name.clone(),
                 source: relation.source,
             };
-            let global = *relation_map.entry(key).or_insert_with(|| {
+            let global = *relation_map.0.entry(key).or_insert_with(|| {
                 let id =
-                    RelationInput::from(u32::try_from(plan_relations.len()).unwrap_or(u32::MAX));
-                plan_relations.push(relation.clone());
+                    RelationInput::from(u32::try_from(plan_relations.0.len()).unwrap_or(u32::MAX));
+                plan_relations.0.push(relation.clone());
                 id
             });
             local_to_global.push(global);

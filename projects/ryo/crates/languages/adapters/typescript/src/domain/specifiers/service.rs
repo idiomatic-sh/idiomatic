@@ -1,6 +1,6 @@
 //! TypeScript module path normalization and probes.
 use super::interface::SpecifiersServicePort;
-use super::types::{Candidate, FilePlace};
+use super::types::{Candidate, FilePlace, NormalizedCandidate, ProbedFile};
 use crate::domain::packages::types::{Directory, RepositoryPath};
 use crate::domain::specifiers::constants::{
     CURRENT, EXTENSIONS, INDEX, PARENT, REWRITES, SEPARATOR,
@@ -38,7 +38,7 @@ impl<I: Instruments> SpecifiersServicePort for SpecifiersService<I> {
         FileId::from(u32::try_from(place.0).unwrap_or(u32::MAX))
     }
 
-    fn normalized(&self, base: Directory<'_>, path: RepositoryPath<'_>) -> Option<Candidate> {
+    fn normalized(&self, base: Directory<'_>, path: RepositoryPath<'_>) -> NormalizedCandidate {
         let _span = self.instruments.span(PointName::from(concat!(
             module_path!(),
             stringify!(::),
@@ -53,25 +53,27 @@ impl<I: Instruments> SpecifiersServicePort for SpecifiersService<I> {
         for part in path.0.split(SEPARATOR) {
             match part {
                 PARENT => {
-                    let _: &str = parts.pop()?;
+                    if parts.pop().is_none() {
+                        return NormalizedCandidate::EscapesRoot;
+                    }
                 }
                 _ if part.is_empty() || part == CURRENT => {}
                 _ => parts.push(part),
             }
         }
-        Some(Candidate(parts.join(&SEPARATOR.to_string()).into()))
+        NormalizedCandidate::WithinRoot(Candidate(parts.join(&SEPARATOR.to_string()).into()))
     }
 
-    fn probed(&self, files: &[FilePath], path: RepositoryPath<'_>) -> Option<FileId> {
+    fn probed(&self, files: &[FilePath], path: RepositoryPath<'_>) -> ProbedFile {
         if let Some(file) = self.listed(files, path) {
-            return Some(file);
+            return ProbedFile::Found(file);
         }
         for (ending, endings) in REWRITES {
             if let Some(stem) = path.0.strip_suffix(ending) {
                 for each in endings {
                     if let Some(file) = self.listed(files, RepositoryPath(&format!("{stem}{each}")))
                     {
-                        return Some(file);
+                        return ProbedFile::Found(file);
                     }
                 }
             }
@@ -89,5 +91,6 @@ impl<I: Instruments> SpecifiersServicePort for SpecifiersService<I> {
                     .iter()
                     .find_map(|each| self.listed(files, RepositoryPath(&format!("{index}{each}"))))
             })
+            .into()
     }
 }

@@ -1,9 +1,6 @@
 //! Operations for roots during witness preparation.
-use super::types::AdmittedBinding;
-use crate::screen::concepts::compile::types::RootCertificate;
-use crate::screen::concepts::compile::types::WitnessProgram;
-use rustc_hash::FxHashSet;
-use ryo_plan::lower::types::BindingNumber;
+use super::types::{AdmittedBinding, WordInternBindings};
+use crate::screen::concepts::compile::types::{RootCertificates, WitnessProgram};
 /// Caller-selected certificate policy for one screening scope.
 pub trait RootsServicePort: Send + Sync {
     /// Collects bindings whose compiled witness roots, domain roots, or exact certificates evaluate
@@ -13,7 +10,7 @@ pub trait RootsServicePort: Send + Sync {
         &self,
         program: &WitnessProgram,
         bindings: &[AdmittedBinding],
-    ) -> FxHashSet<BindingNumber>;
+    ) -> WordInternBindings;
     /// Sort and deduplicate exact certificates, counting only the roots retained.
-    fn finalize(&self, certificates: &mut Vec<RootCertificate>);
+    fn finalize(&self, certificates: &mut RootCertificates);
 }

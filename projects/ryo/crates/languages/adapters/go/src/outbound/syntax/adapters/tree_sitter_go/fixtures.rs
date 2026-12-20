@@ -3,6 +3,7 @@
 
 use super::writer;
 use crate::domain::grammar::interface::GrammarAssemblyServicePort as _;
+use crate::domain::grammar::types::RawNodes;
 use crate::domain::grammar::types::{Concrete, GoText};
 use crate::fixtures::contract::QuietKit;
 pub(crate) mod oracle;
@@ -15,7 +16,7 @@ pub(crate) fn concreted(text: GoText<'_>) -> Option<Concrete<'_>> {
     let grammar = crate::domain::grammar::factory::new(QuietKit);
     Some(grammar.assemble(
         text,
-        &mut Vec::new(),
+        &mut RawNodes::default(),
         writer::records(&tree, &mut Vec::new(), &mut Vec::new()),
     ))
 }

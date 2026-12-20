@@ -56,7 +56,9 @@ ryo_language::fills! {
             let owned = &file.model.lexical.scope_of;
             let names = &mut file.buffers.text;
             for Numbered { id, .. } in owner.nodes.nodes_of_kind(&file.syntax, Kind::Node(Node::Alias)) {
-                if let Some(found) = owner.writer.imported(&file.syntax, id, names) {
+                if let crate::domain::name_facts::types::ImportedNameMatch::Imported(found) =
+                    owner.writer.imported(&file.syntax, id, names)
+                {
                     rows.write(Row {
                         occurrence: owner.nodes.node_cell(&file.syntax, id),
                         owner: owner.nodes.node_cell(&file.syntax, owned.get(usize::from(owner.nodes.index_of(id))).copied().unwrap_or(ryo_language::Position::from(0))),

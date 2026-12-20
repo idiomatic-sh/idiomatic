@@ -21,5 +21,5 @@ fn public_contract() {
         observations: vec![],
     };
     let answer = { service.validate(&program, &request).expect("valid") };
-    assert_eq!(answer, Vec::<PlanParameter>::new());
+    assert_eq!(answer.0, Vec::<PlanParameter>::new());
 }

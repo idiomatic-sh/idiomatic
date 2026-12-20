@@ -28,6 +28,7 @@ use crate::fixtures::Services;
 use crate::tables::{Store, TestTable};
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
+use ryo_operators::compare::types::SourceColumns;
 use ryo_operators::file_run::interface::FileSessionServicePort as _;
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
 use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort;
@@ -523,7 +524,7 @@ impl<C: CompareServicePort + EvaluationBindingServicePort + 'static, W: InternSe
                 crate::fixtures::source(&[vec![word]], &["text".into()], &["Symbol".into()], 1)?;
             let reader = table.reader();
             let value = service.evaluation()(&mut context).row_evaluator()(
-                &[vec![reader.column(0.into())]],
+                &[SourceColumns(vec![reader.column(0.into())])],
                 &mut AnswerBank::default(),
             )(&row, &[0.into()])
             .map_err(crate::fixtures::err)?;

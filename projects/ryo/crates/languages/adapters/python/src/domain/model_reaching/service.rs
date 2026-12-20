@@ -7,14 +7,20 @@ use super::types::{
 use crate::domain::model::types::{AnnotatedDeclarations, BindingAction, BindingStep};
 use crate::domain::model_declarations::interface::ModelDeclarationsServicePort;
 use crate::domain::model_definitions::interface::ModelDefinitionsServicePort;
+use crate::domain::model_definitions::types::FoundDefinition;
 use crate::domain::model_frames::interface::FrameLookupServicePort;
-use crate::domain::model_frames::types::{Doubt, FrameCode, FrameModel, NameAbsence};
+use crate::domain::model_frames::types::{
+    Doubt, FrameCode, FrameLookup, FrameModel, NameAbsence, WildcardFrame,
+};
 use crate::domain::model_lexical::constants::MODULE;
 use crate::domain::model_lexical::interface::ModelLexicalServicePort;
-use crate::domain::model_lexical::types::{NameUse, NamespaceKey, NodeClass, ScopeForm};
+use crate::domain::model_lexical::types::FoundNode;
+use crate::domain::model_lexical::types::{
+    NameUse, NamespaceKey, NodeClass, ScopeForm, ScopeOpening,
+};
 use crate::domain::model_names::constants::NO_NAME;
 use crate::domain::model_names::interface::ModelNamesServicePort;
-use crate::domain::model_names::types::NameCode;
+use crate::domain::model_names::types::{BuiltinVersion, NameCode};
 use ruff_python_ast::AnyNodeRef;
 use ryo_language::Count;
 use ryo_language::Instruments;
@@ -69,7 +75,7 @@ impl<
     /// A bare annotation declares a name in a stub. In an executable module it leaves the value uninitialized.
     fn binds(&self, source: FlowSource<'_, '_, '_>, at: Position) -> Binds {
         if source.tree.declarations == AnnotatedDeclarations::Unbound
-            && let Some(AnyNodeRef::StmtAnnAssign(statement)) = self
+            && let FoundNode::Present(AnyNodeRef::StmtAnnAssign(statement)) = self
                 .lexical
                 .node_at(source.tree, self.lexical.parent_of(source.tree, at))
             && statement.value.is_none()
@@ -88,7 +94,7 @@ impl<
         region: Position,
     ) -> RegionRepeat {
         let tree = source.tree;
-        let Some(node) = self.lexical.node_at(source.tree, region) else {
+        let FoundNode::Present(node) = self.lexical.node_at(source.tree, region) else {
             return RegionRepeat::Once;
         };
         let repeated = if matches!(node, AnyNodeRef::StmtWhile(_)) {
@@ -126,7 +132,9 @@ impl<
 
     /// The name and the namespace the binding step at `at` changes.
     fn mutated(&self, source: FlowSource<'_, '_, '_>, at: Position) -> Option<NamespaceKey> {
-        if let Some(definition) = self.definitions.definition_of(source.definitions, at) {
+        if let FoundDefinition::Defined(definition) =
+            self.definitions.definition_of(source.definitions, at)
+        {
             return Some(NamespaceKey {
                 scope: definition.owner,
                 name: definition.name,
@@ -189,14 +197,28 @@ impl<
             let form = self
                 .lexical
                 .scope_form(self.lexical.entry(&source.lexical.class, scope));
-            let visible = scope == initial || form != Some(ScopeForm::Class);
-            if visible && self.frames.wildcard_frame(frames, frame, scope).is_some() {
+            let visible = scope == initial || form != ScopeOpening::Opens(ScopeForm::Class);
+            let is_local_scope = matches!(
+                form,
+                ScopeOpening::Opens(
+                    ScopeForm::Function
+                        | ScopeForm::Lambda
+                        | ScopeForm::Generator
+                        | ScopeForm::Comprehension
+                )
+            );
+            if visible
+                && matches!(
+                    self.frames.wildcard_frame(frames, frame, scope),
+                    WildcardFrame::Recorded(_)
+                )
+            {
                 imported = true;
             }
             if visible
-                && let Some(found) = self
-                    .frames
-                    .lookup(frames, frame, NamespaceKey { scope, name })
+                && let FrameLookup::Found(found) =
+                    self.frames
+                        .lookup(frames, frame, NamespaceKey { scope, name })
             {
                 for place in usize::from(found.start)..usize::from(found.end) {
                     if let Some(binding) = frames.arena.get(place).copied()
@@ -209,29 +231,12 @@ impl<
                 if found.absence == NameAbsence::Present {
                     return classified(model.candidates.len(), false, uncertain);
                 }
-                if matches!(
-                    form,
-                    Some(
-                        ScopeForm::Function
-                            | ScopeForm::Lambda
-                            | ScopeForm::Generator
-                            | ScopeForm::Comprehension
-                    )
-                ) {
+                if is_local_scope {
                     return classified(model.candidates.len(), true, uncertain);
                 }
             }
             // A function-local slot masks outer bindings and builtins even before its first assignment or deletion.
-            if matches!(step.action, BindingAction::Read | BindingAction::Delete)
-                && matches!(
-                    form,
-                    Some(
-                        ScopeForm::Function
-                            | ScopeForm::Lambda
-                            | ScopeForm::Generator
-                            | ScopeForm::Comprehension
-                    )
-                )
+            if matches!(step.action, BindingAction::Read | BindingAction::Delete) && is_local_scope
             {
                 let key = NamespaceKey { scope, name };
                 if source.definitions.index.contains_key(&key) || model.mutations.contains_key(&key)
@@ -255,9 +260,11 @@ impl<
             return FlowReadState::Uncertain;
         }
         match self.names.builtin_of(source.names, name) {
-            Some(since) if model.candidates.is_empty() => FlowReadState::Builtin(since),
-            Some(since) => FlowReadState::DeclarationOrBuiltin(since),
-            None => classified(model.candidates.len(), true, imported),
+            BuiltinVersion::Introduced(since) if model.candidates.is_empty() => {
+                FlowReadState::Builtin(since)
+            }
+            BuiltinVersion::Introduced(since) => FlowReadState::DeclarationOrBuiltin(since),
+            BuiltinVersion::NotBuiltin => classified(model.candidates.len(), true, imported),
         }
     }
 
@@ -305,14 +312,14 @@ impl<
                     self.lexical
                         .node_at(source.tree, self.lexical.parent_of(tree, at))
                 } else {
-                    None
+                    FoundNode::Absent
                 };
                 for mutation in &relevant {
                     if mutation.phase != phase {
                         continue;
                     }
                     let inside = if handler {
-                        if let Some(AnyNodeRef::StmtTry(statement)) = protected {
+                        if let FoundNode::Present(AnyNodeRef::StmtTry(statement)) = protected {
                             statement
                                 .body
                                 .iter()

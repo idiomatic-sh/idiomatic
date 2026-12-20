@@ -198,7 +198,7 @@ impl<W: FillersServicePort<Instruments = QuietKit>> ParsedVisitServicePort<W>
             words: &mut words,
         };
         let answers = bind_named(&mut facts, &mut [&mut sink]).named(req);
-        if matches!(answers.as_slice(), [Err(WalkError::Unsupported)]) {
+        if matches!(answers.0.as_slice(), [Err(WalkError::Unsupported)]) {
             self.unsupported = Flag::Raised;
         }
     }

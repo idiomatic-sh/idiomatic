@@ -1,7 +1,9 @@
 //! Contract for the `workspaces` domain concept.
 use super::errors::WorkspacesError;
-use super::types::{Exclusion, Looking, Reason, WorkspaceConfiguration, WorkspaceMembers};
-use crate::domain::paths::types::{RepoPath, Settlement};
+use super::types::{
+    Exclusion, Looking, Reason, WorkspaceConfiguration, WorkspaceMembers, WorkspaceRoot,
+};
+use crate::domain::paths::types::{RepoPath, RepoPathList, Settlement};
 use crate::domain::rust_targets::types::{Manifest, WorkspaceSection};
 use ryo_language::connection::concepts::manifest::types::ManifestFile;
 
@@ -18,7 +20,7 @@ pub(crate) trait WorkspacesServicePort {
     ) -> impl Iterator<Item = WorkspaceConfiguration> + use<Self>;
 
     /// The manifest of the workspace the package at `path` is in, when there is one.
-    fn root_of(&self, looking: &mut Looking, path: &RepoPath) -> Option<RepoPath>;
+    fn root_of(&self, looking: &mut Looking, path: &RepoPath) -> WorkspaceRoot;
 
     /// Whether the workspace in `root` leaves the directory `path` out.
     fn excluded(&self, workspace: &WorkspaceSection, root: &RepoPath, path: &RepoPath)
@@ -38,5 +40,5 @@ pub(crate) trait WorkspacesServicePort {
     /// Whether a pass met anything it was not told: any of the things it asks about.
     fn settled(&self, looking: &Looking) -> Settlement;
     /// Keep supplied Cargo manifest paths in input order for the workspace pass.
-    fn candidates(&self, supplied: &[ManifestFile]) -> Vec<RepoPath>;
+    fn candidates(&self, supplied: &[ManifestFile]) -> RepoPathList;
 }

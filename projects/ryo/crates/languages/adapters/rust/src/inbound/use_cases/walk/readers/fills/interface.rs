@@ -1,5 +1,6 @@
 //! Typed relation operations and the readers selected by the composition root.
 
+use crate::domain::file_view::interface::RelationScopeServicePort;
 use crate::domain::file_view::types::FileParts;
 use ryo_language::Demand;
 use ryo_language::Dictionary;
@@ -113,7 +114,7 @@ macro_rules! declare_fill {
                 rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
             ) -> Fill
             where
-                S: AsMut<FileParts<'a>>;
+                S: RelationScopeServicePort<'a>;
         )*
     };
 }

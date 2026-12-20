@@ -1,10 +1,10 @@
 //! Band plans, indexes and the read and output loans used by one probe.
 use crate::compare::schema::ScalarCell;
-use crate::compare::types::{Comparator, Scalar};
+use crate::compare::types::{Comparator, Scalar, SourceColumns};
 use crate::kernels::concepts::band::schema::{
     BandBound, BandDomain, BandShape, BandSide, PairPhase,
 };
-use crate::kernels::concepts::flat_eval::schema::FlatCheck;
+use crate::kernels::concepts::flat_eval::schema::CompiledChecks;
 use crate::kernels::concepts::selection_scan::types::SelectSpec;
 use crate::operator_catalog::collections::operators::select::types::Candidates;
 use crate::operator_catalog::concepts::select_execution::schema::{KeyPriority, PairDirection};
@@ -341,11 +341,11 @@ pub(super) struct EquijoinPlan<'a, C> {
     /// Single-column driving key cursor (used for `PartnerProbe::TableIndex`).
     pub(super) driving_col: ColumnNumber,
     /// Compiled single-source checks on `driver` (empty when already prefiltered).
-    pub(super) driver_checks: Vec<FlatCheck<'a, C>>,
+    pub(super) driver_checks: CompiledChecks<'a, C>,
     /// Compiled single-source checks on `partner` (empty when satisfied by bitmap or local index).
-    pub(super) partner_checks: Vec<FlatCheck<'a, C>>,
+    pub(super) partner_checks: CompiledChecks<'a, C>,
     /// Compiled residual cross-source checks after stripping exact matched join equalities.
-    pub(super) cross_checks: Vec<FlatCheck<'a, C>>,
+    pub(super) cross_checks: CompiledChecks<'a, C>,
     /// Pre-filtered driver rows when an indexable single-source predicate was available.
     pub(super) driver_prefiltered: Option<Vec<RowNumber>>,
     /// Chosen partner lookup strategy.
@@ -370,7 +370,7 @@ pub(super) struct ChosenPartner<'a, C> {
     /// Selected partner probe strategy.
     pub(super) probe: PartnerProbe<'a, C>,
     /// Compiled partner checks not yet enforced by `probe`.
-    pub(super) checks: Vec<FlatCheck<'a, C>>,
+    pub(super) checks: CompiledChecks<'a, C>,
     /// Whether the primary join equality can be stripped from `cross`.
     pub(super) key_match: KeyMatchKind,
 }
@@ -520,7 +520,7 @@ impl<R, W> From<(R, W)> for BandAttempt<R, W> {
 #[derive(Clone, Copy, Debug)]
 pub struct PairContext<'a, C> {
     /// Pre-opened column cursors for both input sources (`columns[0]`, `columns[1]`).
-    pub(crate) columns: &'a [Vec<C>],
+    pub(crate) columns: &'a [SourceColumns<C>],
     /// Logical column already bucket-filtered by `select_bucket` for each source, if any.
     pub(crate) bucketed: [Option<ColumnNumber>; 2],
     /// Single-file vs cross-file execution phase.
@@ -529,8 +529,8 @@ pub struct PairContext<'a, C> {
     pub(crate) reaches: [KeyReach; 2],
 }
 
-impl<'a, C> From<(&'a [Vec<C>], SelectSpec<'_>)> for PairContext<'a, C> {
-    fn from(parts: (&'a [Vec<C>], SelectSpec<'_>)) -> Self {
+impl<'a, C> From<(&'a [SourceColumns<C>], SelectSpec<'_>)> for PairContext<'a, C> {
+    fn from(parts: (&'a [SourceColumns<C>], SelectSpec<'_>)) -> Self {
         Self {
             columns: parts.0,
             bucketed: parts.1.bucketed,

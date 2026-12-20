@@ -5,6 +5,7 @@ use crate::tables::concepts::kept_indexes::interface::KeptIndexesServicePort;
 use crate::tables::concepts::packed_population::interface::PackedPopulationServicePort;
 use crate::tables::concepts::worker_column::interface::WorkerColumnServicePort;
 use crate::tables::concepts::worker_room::interface::WorkerRoomServicePort;
+use crate::tables::concepts::worker_room::types::RoomSpan;
 use instrumentation::Instruments;
 use ryo_table::column_pool::interface::ColumnPoolServicePort;
 
@@ -21,7 +22,7 @@ pub fn new<P, I, R, X, L, A>(
 where
     P: ColumnPoolServicePort,
     I: Instruments,
-    R: WorkerRoomServicePort<Start = I::Start>,
+    R: WorkerRoomServicePort<Start = RoomSpan<I>>,
     X: KeptIndexesServicePort,
     L: WorkerColumnServicePort,
     A: PackedPopulationServicePort,

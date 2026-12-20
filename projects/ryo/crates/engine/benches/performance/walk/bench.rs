@@ -367,8 +367,12 @@ pub(crate) fn fill_functions(
         .map_err(|err| ReplayError::new(err.to_string()))
 }
 
+/// Nominal wrapper over the corpus file map so `ScanWalk` carries no bare `HashMap` type arg.
+#[repr(transparent)]
+pub(crate) struct FixtureFileMap(pub(crate) HashMap<u32, FixtureFile>);
+
 /// Corpus-backed [`WalkProviderServicePort`] replaying file trees, `function`, and `token-link` rows.
-pub(crate) struct ScanWalk<I, D, C, Corpus = Arc<HashMap<u32, FixtureFile>>>(
+pub(crate) struct ScanWalk<I, D, C, Corpus = Arc<FixtureFileMap>>(
     Corpus,
     FunctionFill<I, D, C>,
     TokenLinkFill<I, C>,
@@ -546,7 +550,7 @@ impl<
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let (provider, tree, _, visit) = &mut self.0;
-        let Some(rec) = provider.0.get(&u32::from(request.file)) else {
+        let Some(rec) = provider.0.0.get(&u32::from(request.file)) else {
             return Err(WalkError::Unsupported);
         };
         corpus::write_file_tree(*tree, &rec.events);
@@ -659,7 +663,7 @@ where
     }
 }
 /// Share immutable files and the selected encoder with each worker.
-struct ScanWalkFactory<I, D, C>(Arc<HashMap<u32, FixtureFile>>, I, D, C);
+struct ScanWalkFactory<I, D, C>(Arc<FixtureFileMap>, I, D, C);
 impl<I, D, C> WalkFactoryServicePort for ScanWalkFactory<I, D, C>
 where
     I: Instruments,
@@ -700,7 +704,12 @@ where
         kit.clone(),
     );
     let checked = CheckedVocabulary::try_from((
-        ScanWalkFactory(map, kit.clone(), dictionaries.clone(), cells),
+        ScanWalkFactory(
+            Arc::new(FixtureFileMap(Arc::unwrap_or_clone(map))),
+            kit.clone(),
+            dictionaries.clone(),
+            cells,
+        ),
         ryo_language::author::factory::new(dictionaries, kit.clone()),
         &kit,
     ))

@@ -19,6 +19,7 @@ use instrumentation::recording::Recorder;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::table::schema::Shape;
+use ryo_table::table::types::RowBuffer;
 use ryo_table::table::types::{CellKind, ShapeColumn};
 use ryo_table::table_read::interface::TableReadServicePort;
 use ryo_table::table_write::interface::TableWriteServicePort as _;
@@ -117,7 +118,7 @@ fn bound_project_keeps_first_rows_and_refuses_incompatible_modes() {
     let owner =
         crate::kernels::concepts::unary_binding::service_test::worker(dictionaries, kit.clone());
     let mut writer = TestWriter::new(&shape);
-    let mut numbers = Vec::new();
+    let mut numbers = RowBuffer::default();
     let source = table.reader();
     check(
         &mut super::factory::new(
@@ -135,7 +136,7 @@ fn bound_project_keeps_first_rows_and_refuses_incompatible_modes() {
         &owner,
         &source,
     );
-    assert_eq!(numbers.as_slice(), &[0.into(), 2.into()]);
+    assert_eq!(numbers.0.as_slice(), &[0.into(), 2.into()]);
     assert_eq!(writer.finish().rows_as_words(), vec![vec![7], vec![4]]);
     let snapshot = kit.snapshot().expect("all spans completed");
     let points = &snapshot.threads[&std::thread::current().id()].points;

@@ -1,11 +1,12 @@
 //! Implementation of `AssignmentsServicePort`.
 
 use super::interface::AssignmentsServicePort;
-use super::types::Operator;
+use super::types::{AssignmentOperator, Operator};
 use crate::domain::file_view::types::WalkedTree;
 use crate::domain::nodes::types::Node;
 use crate::domain::scope_lookup::interface::ScopeLookupServicePort;
 use crate::domain::string_token::interface::StringTokenServicePort;
+use crate::domain::string_token::types::FoundStringToken;
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::ChildNodes;
 use crate::domain::syntax::types::ChildTokens;
@@ -62,9 +63,10 @@ impl<I: Instruments, T: StringTokenServicePort, C: ScopeLookupServicePort>
 impl<I: Instruments, T: StringTokenServicePort, C: ScopeLookupServicePort> AssignmentsServicePort
     for AssignmentsService<I, T, C>
 {
-    fn operator(&self, tree: &WalkedTree<'_>, at: Position) -> Option<Operator> {
+    fn operator(&self, tree: &WalkedTree<'_>, at: Position) -> AssignmentOperator {
         ChildTokens::from((tree.table, at))
             .find_map(|each| assigns(each.token).map(|token| Operator { at: each.at, token }))
+            .into()
     }
 
     fn left<'a>(
@@ -76,11 +78,13 @@ impl<I: Instruments, T: StringTokenServicePort, C: ScopeLookupServicePort> Assig
             .then(|| ChildTokens::from((tree.table, at)).find(|each| each.token == Token::Range))
             .flatten()
             .map(|each| each.at);
-        let stop = self.operator(tree, at).map(|each| each.at).filter(|place| {
-            keyword.is_none_or(|range| {
-                SiblingOrder::from((tree.table, *place, range)) == SiblingOrder::Before
-            })
-        });
+        let stop = Option::<Operator>::from(self.operator(tree, at))
+            .map(|each| each.at)
+            .filter(|place| {
+                keyword.is_none_or(|range| {
+                    SiblingOrder::from((tree.table, *place, range)) == SiblingOrder::Before
+                })
+            });
         ChildNodes::from((tree.table, at)).take_while(move |each| {
             stop.is_some_and(|stop| {
                 SiblingOrder::from((tree.table, *each, stop)) == SiblingOrder::Before
@@ -93,7 +97,7 @@ impl<I: Instruments, T: StringTokenServicePort, C: ScopeLookupServicePort> Assig
         tree: &'a WalkedTree<'_>,
         at: Position,
     ) -> impl Iterator<Item = Position> + 'a {
-        let stop = self.operator(tree, at).map(|each| each.at);
+        let stop = Option::<Operator>::from(self.operator(tree, at)).map(|each| each.at);
         ChildNodes::from((tree.table, at)).filter(move |each| {
             stop.is_some_and(|stop| {
                 SiblingOrder::from((tree.table, stop, *each)) == SiblingOrder::Before
@@ -109,15 +113,23 @@ impl<I: Instruments, T: StringTokenServicePort, C: ScopeLookupServicePort> Assig
             .iter()
             .copied()
             .filter(move |&at| {
-                self.operator(tree, at)
-                    .is_some_and(|each| matches!(each.token, Token::Assign | Token::Define))
+                matches!(
+                    self.operator(tree, at),
+                    AssignmentOperator::Present(Operator {
+                        token: Token::Assign | Token::Define,
+                        ..
+                    })
+                )
             })
             .flat_map(move |at| {
                 self.left(tree, at)
                     .zip(self.right(tree, at))
                     .filter_map(move |(binding, value)| {
                         if Kind::from((tree.table, binding)) != Kind::Node(Node::Ident)
-                            || self.tokens.string_token(tree, value).is_none()
+                            || matches!(
+                                self.tokens.string_token(tree, value),
+                                FoundStringToken::Absent
+                            )
                         {
                             return None;
                         }

@@ -4,7 +4,7 @@ use crate::domain::module_context::types::{
     ModuleContexts, ModuleDottedPath, ModuleIdentity, ModuleName, PackageDirectoryName,
     PackageRootName, PartialContext,
 };
-use crate::domain::project_namespace::types::EntryPresence;
+use crate::domain::project_namespace::types::ObservedPresence;
 use ryo_language::FileId;
 use ryo_language::author::types::{
     DependencyFingerprint, FilePath, ProjectDependency, ProjectDependencyState,
@@ -71,8 +71,8 @@ impl ModuleContextOutboundPort for ModuleContextFake {
         &self,
         _request: &ProjectRequest<'_>,
         _path: &FilePath,
-    ) -> Option<EntryPresence> {
-        None
+    ) -> ObservedPresence {
+        ObservedPresence::Unobserved
     }
 }
 

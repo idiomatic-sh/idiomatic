@@ -9,9 +9,11 @@ use super::types::{FormNaming, FormSource, FormUse};
 use crate::domain::lexical_facts::interface::LexicalFactsServicePort;
 use crate::domain::lexical_facts::types::NameProvenance;
 use crate::domain::model_lexical::interface::ModelLexicalServicePort;
+use crate::domain::model_lexical::types::FoundNode;
 use crate::domain::model_lexical::types::TypedTree;
 use crate::domain::model_view::interface::ModelViewServicePort;
 use crate::domain::model_view::types::{FormImports, ModelPart};
+use crate::domain::node::types::HostPositions;
 use crate::domain::node::types::{AnnotationSeed, StringSite};
 use crate::domain::semantic_syntax::constants::{BOUND, DEFAULT, NEW_TYPE_KEYWORD, TYPE_KEYWORD};
 use crate::domain::semantic_syntax::interface::SemanticSyntaxServicePort;
@@ -70,12 +72,15 @@ impl<
         tree: TypedTree<'_, 'a>,
         alias: Position,
     ) -> Option<NameText<'a>> {
-        let AnyNodeRef::Alias(typed) = self.lexical.node_at(tree, alias)? else {
+        let FoundNode::Present(AnyNodeRef::Alias(typed)) = self.lexical.node_at(tree, alias) else {
             return None;
         };
-        let parent = self
+        let FoundNode::Present(parent) = self
             .lexical
-            .node_at(tree, self.lexical.parent_of(tree, alias))?;
+            .node_at(tree, self.lexical.parent_of(tree, alias))
+        else {
+            return None;
+        };
         let module = if let AnyNodeRef::StmtImportFrom(from) = parent
             && from.level == 0
         {
@@ -90,7 +95,7 @@ impl<
 
     /// The name an alias binds: its `as` name, or the first part of what it imports.
     fn bound_name<'a>(&self, tree: TypedTree<'_, 'a>, alias: Position) -> Option<NameText<'a>> {
-        let AnyNodeRef::Alias(typed) = self.lexical.node_at(tree, alias)? else {
+        let FoundNode::Present(AnyNodeRef::Alias(typed)) = self.lexical.node_at(tree, alias) else {
             return None;
         };
         match &typed.asname {
@@ -103,7 +108,9 @@ impl<
     fn base_name<'a>(&self, tree: TypedTree<'_, 'a>, expression: Position) -> Option<NameText<'a>> {
         let mut at = expression;
         loop {
-            let current = self.lexical.node_at(tree, at)?;
+            let FoundNode::Present(current) = self.lexical.node_at(tree, at) else {
+                return None;
+            };
             if let AnyNodeRef::ExprName(name) = current {
                 return Some(NameText::from(name.id.as_str()));
             } else if let AnyNodeRef::ExprAttribute(attribute) = current {
@@ -177,7 +184,9 @@ impl<
         argument: Position,
         form: TypingForm,
     ) -> TypeContext {
-        if let Some(AnyNodeRef::Keyword(keyword)) = self.lexical.node_at(tree, argument) {
+        if let FoundNode::Present(AnyNodeRef::Keyword(keyword)) =
+            self.lexical.node_at(tree, argument)
+        {
             let name = keyword.arg.as_ref().map(Identifier::as_str);
             return if matches!(
                 (form, name),
@@ -201,9 +210,12 @@ impl<
     /// The callee the arguments at `arguments` are handed to: a call's function; for the arguments of a class definition, its
     /// first decorator, as the first expression the definition writes.
     fn callee(&self, tree: TypedTree<'_, '_>, arguments: Position) -> Option<Position> {
-        let parent = self
+        let FoundNode::Present(parent) = self
             .lexical
-            .node_at(tree, self.lexical.parent_of(tree, arguments))?;
+            .node_at(tree, self.lexical.parent_of(tree, arguments))
+        else {
+            return None;
+        };
         if let AnyNodeRef::ExprCall(call) = parent {
             Some(self.lexical.id_of(&*call.func))
         } else if let AnyNodeRef::StmtClassDef(class) = parent {
@@ -287,17 +299,18 @@ impl<
                 .is_ok();
             if above == below
                 || root
-                || self
-                    .lexical
-                    .node_at(tree, below)
-                    .is_some_and(AnyNodeRef::is_statement)
+                || matches!(
+                    self.lexical.node_at(tree, below),
+                    FoundNode::Present(node) if node.is_statement()
+                )
             {
                 break;
             }
             let parent_node = self.lexical.node_at(tree, above);
-            if matches!(parent_node, Some(AnyNodeRef::ExprSlice(_))) {
+            if matches!(parent_node, FoundNode::Present(AnyNodeRef::ExprSlice(_))) {
                 return TypeContext::Value;
-            } else if let Some(AnyNodeRef::ExprSubscript(subscription)) = parent_node {
+            } else if let FoundNode::Present(AnyNodeRef::ExprSubscript(subscription)) = parent_node
+            {
                 let form = self.form_of(
                     source,
                     self.lexical.id_of(&*subscription.value),
@@ -322,7 +335,7 @@ impl<
                     allowed = true;
                     established = true;
                 }
-            } else if let Some(AnyNodeRef::Arguments(arguments)) = parent_node
+            } else if let FoundNode::Present(AnyNodeRef::Arguments(arguments)) = parent_node
                 && !established
             {
                 let Some(function) = self.callee(tree, above) else {
@@ -334,7 +347,7 @@ impl<
                 }
                 allowed = true;
                 established = true;
-            } else if let Some(AnyNodeRef::StmtAnnAssign(assignment)) = parent_node
+            } else if let FoundNode::Present(AnyNodeRef::StmtAnnAssign(assignment)) = parent_node
                 && !allowed
             {
                 let annotation = self.lexical.id_of(&*assignment.annotation);
@@ -361,17 +374,17 @@ impl<
         &self,
         source: &mut FormSource<'_, '_, '_>,
         sites: &[StringSite],
-        hosts: &mut Vec<Position>,
+        hosts: &mut HostPositions,
     ) {
         let mark = self.instruments.enter(PointName::from(concat!(
             module_path!(),
             stringify!(::),
             stringify!(StringAnnotationsService.type_strings)
         )));
-        hosts.clear();
+        hosts.0.clear();
         for site in sites {
             if self.type_position(source, *site) == TypeContext::Type {
-                hosts.push(site.at);
+                hosts.0.push(site.at);
             }
         }
         self.instruments.leave(mark, &[]);

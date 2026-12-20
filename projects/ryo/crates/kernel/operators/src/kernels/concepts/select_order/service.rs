@@ -12,11 +12,10 @@ use crate::prepare::types::{
     BoundNode, BoundSource, FaultRisk, MultiplicityBlindness, NodeProfile, PreparedProgram,
     ProbeReachability, Producer, RelationDeps, ScanSelectivity, SubgraphWeight, TraversalCost,
 };
+use crate::run::types::FilledRelations;
 use crate::steps::schema::NodeAddress;
-use crate::steps::types::RelationInput;
 use crate::steps::types::SourceOrdinal;
 use instrumentation::Instruments;
-use rustc_hash::FxHashSet;
 
 /// Whether a join producer reads directly from a raw unfiltered native syntax tree.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -134,7 +133,7 @@ fn has_bucket_filter(condition: &Scalar, ordinal: SourceOrdinal) -> BucketFilter
 fn unfilled_relation_producer(
     program: &PreparedProgram,
     node: &BoundNode,
-    fills: &FxHashSet<RelationInput>,
+    fills: &FilledRelations,
     ordinal: SourceOrdinal,
 ) -> UnfilledRelation {
     let idx = usize::from(ordinal);
@@ -159,7 +158,7 @@ fn unfilled_relation_producer(
         }
         _ => None,
     };
-    if relation.is_some_and(|id| !fills.contains(&id)) {
+    if relation.is_some_and(|id| !fills.0.contains(&id)) {
         UnfilledRelation::Unfilled
     } else {
         UnfilledRelation::Other
@@ -217,7 +216,7 @@ impl<I: Instruments> SelectOrderServicePort for SelectOrderService<I> {
         &self,
         program: &PreparedProgram,
         node: &BoundNode,
-        fills: &FxHashSet<RelationInput>,
+        fills: &FilledRelations,
         condition: BoundCondition<'_>,
         probe: &ProbeMark,
     ) -> SourceOrdinal {
@@ -258,7 +257,7 @@ impl<I: Instruments> SelectOrderServicePort for SelectOrderService<I> {
         &self,
         program: &PreparedProgram,
         node: &BoundNode,
-        fills: &FxHashSet<RelationInput>,
+        fills: &FilledRelations,
     ) -> SourceOrdinal {
         let kit = &self.kit;
         let point = concat!(module_path!(), stringify!(::choose_paired_first)).into();

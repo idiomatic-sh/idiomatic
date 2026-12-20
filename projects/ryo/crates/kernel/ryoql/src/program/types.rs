@@ -132,6 +132,11 @@ pub struct FragmentProgram {
     pub result: FragmentReturn,
 }
 
+/// Parsed fragment programs keyed by their logical module source ids.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FragmentPrograms(pub BTreeMap<QuerySourceId, FragmentProgram>);
+
 /// Parsed root and module syntax before query-language linking runs.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ParsedQueryBundle {

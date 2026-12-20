@@ -292,3 +292,8 @@ pub(crate) struct CallInputs<C, R> {
     /// Resolve references to prior statements.
     pub(crate) resolve: R,
 }
+
+/// Ordered list of extracted argument words.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ArgWords(pub Vec<ArgWord>);

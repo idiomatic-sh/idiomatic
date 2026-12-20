@@ -2,6 +2,7 @@
 use super::interface::MergingServicePort;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::packages::types::PackageList;
 use crate::domain::packages::types::{
     Checkout, Declared, Interpreter, ManifestPath, Naming, Package, PackageName, Reference,
     Requirement, Specifier, Written,
@@ -85,7 +86,7 @@ fn packages(manifests: Input) -> Vec<Package> {
 }
 
 fn subject(manifests: Input) -> Value {
-    let found = packages(manifests);
+    let found = PackageList(packages(manifests));
     let lines: Vec<String> = super::factory::new(QuietKit)
         .merged(found)
         .iter()
@@ -125,5 +126,5 @@ fn check(service: &impl MergingServicePort) {
         ("a/pyproject.toml", "app", &["b", "a"]),
         ("z/pyproject.toml", "other", &["c"]),
     ]);
-    assert_eq!(service.merged(inputs), expected);
+    assert_eq!(service.merged(PackageList(inputs)).0, expected);
 }

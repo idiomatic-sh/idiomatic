@@ -2,6 +2,7 @@
 use super::interface::RemappingServicePort as _;
 use crate::cases_test as cases;
 use crate::check::interface::CheckServicePort as _;
+use crate::expanding::types::StepIdentityMap;
 use crate::fragment_binding::types::Bindings;
 use crate::fragment_binding::types::FragmentBindingKey;
 use crate::linking::errors::LinkingError;
@@ -16,7 +17,6 @@ use crate::ryo_ql_syntax::interface::RyoQlSyntaxServicePort as _;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_relations::cells::types::Integer;
-use std::collections::BTreeMap;
 
 /// What a row asks of the service.
 #[derive(Clone, Copy)]
@@ -59,7 +59,7 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
     filter.span = fixture_span();
     super::factory::new(Off).remap_select(
         select,
-        &BTreeMap::new(),
+        &StepIdentityMap::default(),
         &Bindings::default(),
         &bindings,
         &QuerySourceId::from(QueryView::from("module")),

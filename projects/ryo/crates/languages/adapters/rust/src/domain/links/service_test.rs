@@ -1,5 +1,5 @@
 //! The `links` service's cases, on values alone: facts of files go in, and the links between the files come out.
-use super::types::{LinkRun, Linked, SourceDependencyLink};
+use super::types::{FileExaminations, LinkRun, Linked, PackageModuleTrees, SourceDependencyLink};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::dependencies::types::{ExternCrate, Externs};
@@ -9,13 +9,13 @@ use crate::domain::module_tree::types::{
     TestGate, WrittenPathRef,
 };
 use crate::domain::package_index::interface::PackageIndexServicePort as PackageIndex;
-use crate::domain::package_index::types::{Index, IndexedProject, ListIndex};
+use crate::domain::package_index::types::{Index, IndexedProject, ListIndex, OwningPackage};
 use crate::domain::paths::types::{RepoPath, Section};
+use crate::domain::rust_targets::types::PackageTargetRoots;
 use crate::fixtures::contract::QuietKit;
 use ryo_language::DependencyKind;
 use ryo_language::Offset;
 use ryo_language::author::types::FilePath;
-use std::collections::{BTreeMap, BTreeSet};
 
 /// A scenario: a repository of files with their facts, and what to link.
 pub(super) type Fixture = fn() -> Repository;
@@ -254,7 +254,7 @@ pub(super) fn subject(made: Fixture) -> Value {
         .iter()
         .map(|each| FilePath::from((*each).to_owned()))
         .collect();
-    let mut roots: BTreeMap<RepoPath, BTreeSet<RepoPath>> = BTreeMap::new();
+    let mut roots = PackageTargetRoots::default();
     for (package, root) in &made.roots {
         roots
             .entry(RepoPath((*package).into()))
@@ -321,7 +321,7 @@ pub(super) fn subject(made: Fixture) -> Value {
 }
 
 fn check(service: &impl LinksServicePort) {
-    assert_eq!(service.gaps_in(&BTreeMap::new()).len(), 0);
+    assert_eq!(service.gaps_in(&PackageModuleTrees::default()).len(), 0);
 }
 
 #[test]
@@ -339,7 +339,7 @@ fn succeeds() {
 /// Links the files one after the other: the same pieces the `project` contract spreads over the machine.
 fn link(
     files: &[FilePath],
-    roots: &BTreeMap<RepoPath, BTreeSet<RepoPath>>,
+    roots: &PackageTargetRoots,
     outputs: &[RepoPath],
     facts: &[Option<ModuleFacts>],
     externs: &Externs,
@@ -354,7 +354,7 @@ fn link(
         facts,
     };
     let merger = crate::factory::link_merger(QuietKit);
-    let trees: BTreeMap<_, _> = packages
+    let trees: PackageModuleTrees = packages
         .directories
         .iter()
         .map(|package| {
@@ -362,13 +362,15 @@ fn link(
             (drawn.directory, drawn.trees)
         })
         .collect();
-    let examined = files
-        .iter()
-        .enumerate()
-        .map(|(place, file)| {
-            merger.examine(run, &packages, &trees, externs, ListIndex(place), file)
-        })
-        .collect();
+    let examined = FileExaminations(
+        files
+            .iter()
+            .enumerate()
+            .map(|(place, file)| {
+                merger.examine(run, &packages, &trees, externs, ListIndex(place), file)
+            })
+            .collect(),
+    );
     merger.merged(run, merger.gaps_in(&trees), examined)
 }
 
@@ -385,18 +387,20 @@ impl PackageIndex for NoOwner {
         &self,
         files: &[FilePath],
         outputs: &[RepoPath],
-        roots: &BTreeMap<RepoPath, BTreeSet<RepoPath>>,
+        roots: &PackageTargetRoots,
     ) -> IndexedProject {
         crate::factory::package_index(QuietKit).build(files, outputs, roots)
     }
-    fn package_of<'a>(&self, _: &'a Index, _: &RepoPath) -> Option<&'a RepoPath> {
-        None
+    fn package_of<'a>(&self, _: &'a Index, _: &RepoPath) -> OwningPackage<'a> {
+        OwningPackage::Outside
     }
 }
 
 fn file_placement_uses_the_selected_ownership_index() -> Value {
     let files = ["p/Cargo.toml", "p/src/lib.rs"].map(|name| FilePath::from(name.to_owned()));
-    let indexed = || crate::factory::package_index(QuietKit).build(&files, &[], &BTreeMap::new());
+    let indexed = || {
+        crate::factory::package_index(QuietKit).build(&files, &[], &PackageTargetRoots::default())
+    };
     let worker = crate::factory::link_merger(QuietKit);
     let baseline = worker.packaged_in(&files, indexed());
     assert_eq!(baseline.len(), 2);

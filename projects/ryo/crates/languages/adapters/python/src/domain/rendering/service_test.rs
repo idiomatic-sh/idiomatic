@@ -1,6 +1,6 @@
 //! Unit tests for the `rendering` service.
 use super::interface::RenderingServicePort;
-use super::types::{RenderRole, RenderedText};
+use super::types::{RenderMatch, RenderRole, RenderedText};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::fixtures as syntax_files;
@@ -58,10 +58,12 @@ fn subject((source, role): Input) -> Value {
         });
         rendered = expr
             .and_then(|expr_ref| {
-                super::factory::new(crate::fixtures::contracts::spelling(), QuietKit).render(
-                    expr_ref,
-                    role,
-                    NameText::from(source),
+                Option::<RenderedText>::from(
+                    super::factory::new(crate::fixtures::contracts::spelling(), QuietKit).render(
+                        expr_ref,
+                        role,
+                        NameText::from(source),
+                    ),
                 )
             })
             .map(|value| value.0);
@@ -83,7 +85,7 @@ fn check(service: &impl RenderingServicePort) {
         .iter()
         .find_map(|node| node.as_expr_ref())
         .expect("expression");
-    let expected = Some(RenderedText("value".to_owned()));
+    let expected = RenderMatch::Rendered(RenderedText("value".to_owned()));
     assert_eq!(service.target(expr), Flag::Lowered);
     assert_eq!(
         service.render(expr, RenderRole::AttributeReceiver, file.text),

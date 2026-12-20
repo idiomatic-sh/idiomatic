@@ -133,8 +133,8 @@ impl<ChecksOps: ChecksServicePort, ResolveOps: ResolveServicePort, I: Instrument
             .resolve
             .call_input(state, call, SlotName(ARG_FROM))?;
         let key_names = checks.arg_words(call, SlotName(ARG_KEYS))?;
-        let mut key_cols = Vec::with_capacity(key_names.len());
-        for key in &key_names {
+        let mut key_cols = Vec::with_capacity(key_names.0.len());
+        for key in &key_names.0 {
             key_cols.push(
                 checks
                     .find_column(&from.fields, ColumnKey(&key.0), call.span)?
@@ -301,10 +301,10 @@ impl<ChecksOps: ChecksServicePort, ResolveOps: ResolveServicePort, I: Instrument
         }
         let texts = self.inputs.checks.arg_words(call, SlotName(ARG_TEXTS))?;
         let literals = self.inputs.checks.arg_words(call, SlotName(ARG_LITERALS))?;
-        if texts.is_empty() || literals.len() != texts.len() + 1 {
+        if texts.0.is_empty() || literals.0.len() != texts.0.len() + 1 {
             return Err(TypingError::InvalidSemanticLiteral { span: call.span });
         }
-        for col_name in &texts {
+        for col_name in &texts.0 {
             let col =
                 self.inputs
                     .checks

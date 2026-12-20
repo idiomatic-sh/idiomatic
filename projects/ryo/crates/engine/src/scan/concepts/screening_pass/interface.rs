@@ -7,6 +7,7 @@ use crate::scan::concepts::word_projection::interface::WordProjectionServicePort
 use crate::scan::types::ScanFile;
 use crate::screen::interface::ScreenServicePort;
 use crate::screen::types::NonAsciiBareWord;
+use crate::screen::types::PositionWordBuffer;
 
 use instrumentation::Instruments;
 use ryo_language::author::concepts::symbol_table::types::Symbols;
@@ -15,7 +16,6 @@ use ryo_language::connection::concepts::facts::interface::FileFactsServicePort a
 use ryo_operators::run::interface::RunServicePort;
 use ryo_relations::terms::types::Symbol;
 use ryo_symbols::intern::types::Dictionary;
-use ryo_symbols::lookup::types::TextId;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::locate::interface::LocateServicePort as Locate;
 
@@ -61,8 +61,8 @@ pub trait ScreeningPassServicePort<Kit: Instruments>: Send + Sync {
         symbols: &Symbols,
         request: WordProjectionRequest<'_>,
         dict: &mut Dictionary,
-        cache: &mut Vec<TextId>,
-        out: &mut Vec<TextId>,
+        cache: &mut PositionWordBuffer,
+        out: &mut PositionWordBuffer,
     ) -> NonAsciiBareWord;
 }
 /// A single file screening run.

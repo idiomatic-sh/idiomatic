@@ -10,17 +10,20 @@ use super::interface::{LexicalFactsServicePort, LexicalVocabulary};
 use super::types::LexicalFactsInputs;
 use std::sync::Arc;
 
-use super::types::{ImplicitBuiltins, NameProvenance, ProvenanceWords, ResolutionSource};
+use super::types::{
+    ImplicitBuiltins, NameProvenance, ProvenanceWords, QualifiedNameRowMatch, ReferenceRowMatch,
+    ResolutionSource, ResolvesRowMatch, ScopeRowMatch,
+};
 use crate::domain::model_definitions::types::{DefinitionWord, NameDefinition};
 use crate::domain::model_lexical::constants::MODULE;
 use crate::domain::model_lexical::interface::ModelLexicalServicePort;
 use crate::domain::model_lexical::types::{
-    ImportOrigin, ImportRename, NameUse, NodeClass, ScopeForm,
+    ImportOrigin, ImportRename, NameUse, NodeClass, ScopeOpening,
 };
 use crate::domain::model_names::interface::{ModelNamesServicePort, NameBatchServicePort};
-use crate::domain::model_names::types::{FactWords, NameTable};
+use crate::domain::model_names::types::{BuiltinVersion, FactWords, NameSpelling, NameTable};
 use crate::domain::model_resolution::interface::ModelResolutionServicePort;
-use crate::domain::model_resolution::types::OriginProof;
+use crate::domain::model_resolution::types::{OriginProof, ResolvedBinding};
 use crate::domain::model_view::interface::ModelViewServicePort;
 use crate::domain::model_view::types::PythonFile;
 use crate::domain::model_view::types::{ModelPart, ModelRead, QualifiedPath, SemanticModel};
@@ -194,7 +197,7 @@ impl<
         }
         self.append_attributes(model, Position::from(u32::from(at).saturating_add(1)), path);
         path.0.push_str(DOT);
-        if let Some(text) = self.source.names.text_of(
+        if let NameSpelling::Text(text) = self.source.names.text_of(
             &model.names,
             self.source.lexical.name_of(&model.lexical, at),
         ) {
@@ -208,7 +211,7 @@ impl<
             for _ in 0..level.0 {
                 path.0.push_str(DOT);
             }
-            if let Some(module) = self.source.names.text_of(names, origin.module) {
+            if let NameSpelling::Text(module) = self.source.names.text_of(names, origin.module) {
                 path.0.push_str(<&str>::from(module));
                 path.0.push_str(DOT);
             }
@@ -218,7 +221,7 @@ impl<
         } else {
             origin.head
         };
-        if let Some(text) = self.source.names.text_of(names, written) {
+        if let NameSpelling::Text(text) = self.source.names.text_of(names, written) {
             path.0.push_str(<&str>::from(text));
         }
     }
@@ -274,18 +277,21 @@ impl<
         )
     }
 
-    fn scope_row(&self, read: ModelRead<'_>, at: Position) -> Option<ScopeRow> {
+    fn scope_row(&self, read: ModelRead<'_>, at: Position) -> ScopeRowMatch {
         let lexical = &read.model.lexical;
-        let _: ScopeForm = self
+        let ScopeOpening::Opens(_) = self
             .source
             .lexical
-            .scope_form(self.source.lexical.entry(&lexical.class, at))?;
+            .scope_form(self.source.lexical.entry(&lexical.class, at))
+        else {
+            return ScopeRowMatch::NotScope;
+        };
         let parent = if at == MODULE {
             MODULE
         } else {
             self.source.lexical.scope_at(lexical, at)
         };
-        Some(ScopeRow {
+        ScopeRowMatch::Row(ScopeRow {
             parent: self.node(read, parent),
             child: self.node(read, at),
             file: read.file,
@@ -299,19 +305,19 @@ impl<
         words: &mut Dictionary,
         path: &mut QualifiedPath,
         at: Position,
-    ) -> Option<ReferenceRow> {
+    ) -> ReferenceRowMatch {
         let lexical = &read.model.lexical;
         let class = self.source.lexical.entry(&lexical.class, at);
         let usage = self.source.lexical.entry(&lexical.usage, at);
         let used = (class == NodeClass::Name && usage != NameUse::Store)
             || (class == NodeClass::Attribute && usage == NameUse::Load);
         if !used {
-            return None;
+            return ReferenceRowMatch::NotReference;
         }
         // A name the parser recovered without writing it (`x = $`) spans no byte: it names nothing.
         let span = self.span_at(read, at);
         if class == NodeClass::Name && span.start == span.end {
-            return None;
+            return ReferenceRowMatch::NotReference;
         }
         let parent = self.source.lexical.parent_of(read.tree, at);
         let object_of_read = self.source.lexical.entry(&lexical.class, parent)
@@ -319,18 +325,20 @@ impl<
             && u32::from(parent).saturating_add(1) == u32::from(at)
             && self.source.lexical.entry(&lexical.usage, parent) == NameUse::Load;
         if object_of_read {
-            return None;
+            return ReferenceRowMatch::NotReference;
         }
-        let base = self.base_of(read.model, at)?;
+        let Some(base) = self.base_of(read.model, at) else {
+            return ReferenceRowMatch::NotReference;
+        };
         path.0.clear();
-        if let Some(text) = self.source.names.text_of(
+        if let NameSpelling::Text(text) = self.source.names.text_of(
             &read.model.names,
             self.source.lexical.name_of(lexical, base),
         ) {
             path.0.push_str(<&str>::from(text));
         }
         self.append_attributes(read.model, at, path);
-        Some(ReferenceRow {
+        ReferenceRowMatch::Row(ReferenceRow {
             occurrence: self.node(read, at),
             owner: self.node(read, self.source.lexical.scope_at(lexical, at)),
             target: self
@@ -349,14 +357,14 @@ impl<
         known: &mut FactWords,
         at: Position,
         source: ResolutionSource,
-    ) -> Option<ResolvesRow> {
+    ) -> ResolvesRowMatch {
         let lexical = &read.model.lexical;
         if self.source.lexical.entry(&lexical.class, at) != NodeClass::Name
             || self.source.lexical.entry(&lexical.usage, at) != NameUse::Load
         {
-            return None;
+            return ResolvesRowMatch::Unresolved;
         }
-        let definition = match source {
+        let ResolvedBinding::Bound(definition) = (match source {
             ResolutionSource::Built => self
                 .source
                 .resolution
@@ -368,8 +376,10 @@ impl<
                 at,
                 self.source.lexical.name_of(lexical, at),
             ),
-        }?;
-        Some(ResolvesRow {
+        }) else {
+            return ResolvesRowMatch::Unresolved;
+        };
+        ResolvesRowMatch::Row(ResolvesRow {
             occurrence: self.node(read, at),
             owner: self.node(read, self.source.lexical.scope_at(lexical, at)),
             name: self.source.batch.name_word(
@@ -407,7 +417,7 @@ impl<
             return NameProvenance::Ambiguous;
         }
         path.0.clear();
-        let provenance = if let Some(found) = binding {
+        let provenance = if let ResolvedBinding::Bound(found) = binding {
             let Ok(place) = model
                 .lexical
                 .imports
@@ -420,10 +430,12 @@ impl<
             };
             self.import_path(&model.names, origin, path);
             NameProvenance::Import
-        } else if let Some(since) = self.source.names.builtin_of(&model.names, name) {
+        } else if let BuiltinVersion::Introduced(since) =
+            self.source.names.builtin_of(&model.names, name)
+        {
             path.0.push_str(BUILTIN_MODULE);
             path.0.push_str(DOT);
-            if let Some(text) = self.source.names.text_of(&model.names, name) {
+            if let NameSpelling::Text(text) = self.source.names.text_of(&model.names, name) {
                 path.0.push_str(<&str>::from(text));
             }
             NameProvenance::Builtin(since)
@@ -443,14 +455,14 @@ impl<
         labels: ProvenanceWords,
         path: &mut QualifiedPath,
         at: Position,
-    ) -> Option<QualifiedNameRow> {
+    ) -> QualifiedNameRowMatch {
         let lexical = &read.model.lexical;
         if !matches!(
             self.source.lexical.entry(&lexical.class, at),
             NodeClass::Name | NodeClass::Attribute
         ) || self.source.lexical.entry(&lexical.usage, at) != NameUse::Load
         {
-            return None;
+            return QualifiedNameRowMatch::NotReadable;
         }
         let provenance = self.qualify(read.model, at, path);
         let (label, since) = match provenance {
@@ -464,7 +476,7 @@ impl<
             provenance,
             NameProvenance::Import | NameProvenance::Builtin(_)
         );
-        Some(QualifiedNameRow {
+        QualifiedNameRowMatch::Row(QualifiedNameRow {
             id: self.node(read, at),
             path: if has_path {
                 self.source
@@ -540,7 +552,7 @@ impl<
         )));
         let read = service.source.view.read(file, ModelPart::Lexical);
         for at in (0..u32::from(service.own_count(read))).map(Position::from) {
-            if let Some(row) = service.scope_row(read, at) {
+            if let ScopeRowMatch::Row(row) = service.scope_row(read, at) {
                 rows.write(row);
             }
         }
@@ -586,7 +598,7 @@ impl<
         let read = service.source.view.read(file, ModelPart::Lexical);
         let mut path = read.model.qualified_path.borrow_mut();
         for at in (0..u32::from(service.own_count(read))).map(Position::from) {
-            if let Some(row) = service.reference_row(read, words, &mut path, at) {
+            if let ReferenceRowMatch::Row(row) = service.reference_row(read, words, &mut path, at) {
                 rows.write(row);
             }
         }
@@ -610,7 +622,7 @@ impl<
         let read = service.source.view.read(file, ModelPart::Resolution);
         let mut known = read.model.words.borrow_mut();
         for at in (0..u32::from(service.own_count(read))).map(Position::from) {
-            if let Some(row) =
+            if let ResolvesRowMatch::Row(row) =
                 service.resolves_row(read, words, &mut known, at, ResolutionSource::Built)
             {
                 rows.write(row);
@@ -664,7 +676,9 @@ impl<
                 }
             };
             for at in positions(read) {
-                if let Some(row) = service.qualified_name_row(read, words, labels, &mut path, at) {
+                if let QualifiedNameRowMatch::Row(row) =
+                    service.qualified_name_row(read, words, labels, &mut path, at)
+                {
                     rows.write(row);
                 }
             }

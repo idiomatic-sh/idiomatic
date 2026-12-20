@@ -1,6 +1,9 @@
 //! Exact-certificate column types, provenance classifications, and proof descriptors.
 use super::constants::INLINE_EXACT_COLUMNS;
 use crate::screen::concepts::clauses::types::{ClauseList, WordClauseOrigin};
+use rustc_hash::FxHashMap;
+use rustc_hash::FxHashSet;
+use ryo_operators::steps::types::PlanNodeId;
 use ryo_relations::catalog::types::Relation;
 use ryo_table::table::types::Count;
 use ryo_table::table::{schema::ColumnNumber, types::CellKind};
@@ -89,6 +92,16 @@ pub struct CollectedClauses {
     /// Provenance of `words` (`FactColumn` if any contributing clause came from a declared fact column).
     pub word_origin: WordClauseOrigin,
 }
+
+/// Per-node memoization table used during bottom-up rule clause collection.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default)]
+pub struct ClauseCollectionMemo(pub FxHashMap<PlanNodeId, CollectedClauses>);
+
+/// Active DFS recursion stack guarding cycles during bottom-up rule clause collection.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ActivePlanNodes(pub FxHashSet<PlanNodeId>);
 
 /// Resolved logical column ordinal and cell kind for one input source column.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

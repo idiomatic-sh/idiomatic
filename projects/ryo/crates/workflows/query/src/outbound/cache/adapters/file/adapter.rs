@@ -4,8 +4,8 @@ use super::{schemas, writer};
 use crate::outbound::cache::errors::CacheError;
 use crate::outbound::cache::interface::CacheOutboundPort;
 use crate::outbound::cache::types::{
-    BuildIdentity, CacheCount, CacheDirectory, CacheLocation, CacheOutcome, CachePersistence,
-    CachePoint, Kept, RecordBytes,
+    BuildIdentity, BuildIdentityLookup, CacheCount, CacheDirectory, CacheLocation, CacheOutcome,
+    CachePersistence, CachePoint, Kept, RecordBytes,
 };
 use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
@@ -205,7 +205,7 @@ impl<I: Instruments> CacheOutboundPort for CacheFileAdapter<I> {
         }
     }
 
-    fn build_identity(&self) -> Result<Option<BuildIdentity>, CacheError> {
-        self.build.clone().map(Some)
+    fn build_identity(&self) -> Result<BuildIdentityLookup, CacheError> {
+        self.build.clone().map(BuildIdentityLookup::Present)
     }
 }

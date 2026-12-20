@@ -84,15 +84,16 @@ fn subject(
         .ok_or(())
     };
     Ok(match question {
-        Question::Bound(owner) => service
-            .bound_name(&tree, first(owner)?)
+        Question::Bound(owner) => Option::from(service.bound_name(&tree, first(owner)?))
             .map_or(Answer::Nothing, |name| Answer::Name(text(&tree, name))),
-        Question::LetPattern(owner) => Answer::LetPattern(
-            service.in_let_pattern(&tree, service.bound_name(&tree, first(owner)?).ok_or(())?),
-        ),
-        Question::Constant(owner) => Answer::Constness(
-            service.looks_like_constant(&tree, service.bound_name(&tree, first(owner)?).ok_or(())?),
-        ),
+        Question::LetPattern(owner) => Answer::LetPattern(service.in_let_pattern(
+            &tree,
+            Option::from(service.bound_name(&tree, first(owner)?)).ok_or(())?,
+        )),
+        Question::Constant(owner) => Answer::Constness(service.looks_like_constant(
+            &tree,
+            Option::from(service.bound_name(&tree, first(owner)?)).ok_or(())?,
+        )),
     })
 }
 

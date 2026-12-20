@@ -38,15 +38,15 @@ pub trait OutputBindingServicePort {
     /// Borrow the selected policy before lending the destination.
     fn output_policy(&self) -> &Self::OutputPolicy;
     /// Publish a single ready relation through the active store.
-    type Base: BaseOutput<Self::OutputPolicy>;
+    type Base: BaseOutputServicePort<Self::OutputPolicy>;
     /// Emit the interned literals into the active writer.
-    type Rows: RowsOutput<Self::OutputPolicy>;
+    type Rows: RowsOutputServicePort<Self::OutputPolicy>;
     /// Write aligned inputs and deduplicate them in the worker store.
-    type Union: UnionOutput<Self::OutputPolicy>;
+    type Union: UnionOutputServicePort<Self::OutputPolicy>;
 }
 
 /// Select a borrowed base writer for each destination without opening it yet.
-pub trait BaseOutput<I> {
+pub trait BaseOutputServicePort<I> {
     /// This operation borrows the configured observer and the current destination.
     type Writer<'a, S>: BaseKernelServicePort<Table = S::Table>
         + From<(&'a I, FrameLoan<&'a mut FileBuffers<S>>)>
@@ -56,7 +56,7 @@ pub trait BaseOutput<I> {
 }
 
 /// Select a literal writer for each destination without opening it yet.
-pub trait RowsOutput<I> {
+pub trait RowsOutputServicePort<I> {
     /// This operation borrows the configured observer and the current destination.
     type Writer<'a, Writer>: RowsKernelServicePort + From<(&'a I, &'a mut Writer)>
     where
@@ -65,7 +65,7 @@ pub trait RowsOutput<I> {
 }
 
 /// Select a borrowed union writer for each destination without opening it yet.
-pub trait UnionOutput<I> {
+pub trait UnionOutputServicePort<I> {
     /// This operation borrows the configured observer and the current destination.
     type Writer<'a, 'table, S>: UnionKernelServicePort<Prepared = S::Prepared, Table = S::Table>
         + From<(&'a I, &'a mut S, &'a [UnionSource<S::Reader<'table>>])>

@@ -6,6 +6,7 @@ use super::constants::{
     POINT_QUERY_DECODE, POINT_QUERY_GLOBS, POINT_QUERY_JOB, POINT_QUERY_KEEP, POINT_QUERY_KEPT,
     POINT_QUERY_LOAD, POINT_QUERY_READ, POINT_QUERY_ROUTE, PORT_CORPUS, PORT_MEMORY,
 };
+use crate::domain::admit::types::ResolvedObservations;
 use crate::domain::admit::types::{
     AdmittedRuleSpec, HostRelation, ObservationBinding, ParameterValue, QueryApplicability,
     ResolvedSourceLanguage, SlotIndex, SourceLanguage,
@@ -37,9 +38,9 @@ use ryo_language::author::types::{
     EntryObservation, FilePath, GivenProjectInventory, ObservedEntryState, ProjectDependency,
     ProjectSearchScope, RootPath,
 };
+use ryo_language::connection::concepts::language_port::types::LanguageNumber;
 use ryo_operators::operands::types::ParameterName;
 use ryo_plan::lower::schema::RuleId;
-use ryo_plan::lower::types::ContextObservation;
 use ryo_programs::load::types::Programs;
 use ryo_relations::description::types::HostedRelation;
 use ryo_ryoql::ryo_ql_syntax::schema::{CatalogIdentity, RyoQlQuery};
@@ -122,6 +123,22 @@ pub(crate) enum UnclaimedPolicy {
     /// Report unclaimed non-code files when a rule reads language relations (`RowsUseCase`).
     Report,
 }
+
+/// Linked language selection for [`super::interface::PipelineServicePort::build_source_words`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(crate) enum SourceWordsLanguage {
+    /// Classifier bound to a specific linked language number.
+    Language(LanguageNumber),
+    /// Default fallback classifier when no linked language is selected.
+    #[default]
+    Fallback,
+}
+
+/// Ordered batch of pipeline query requests passed to
+/// [`super::interface::CheckedPipelineServicePort::execute_checked`].
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct CorpusQueryRequests(pub Vec<CorpusQueryRequest>);
 
 /// Output of [`super::interface::CheckedPipelineServicePort::execute_checked`] carrying both per-slot results and the
 /// pre-publish gate check outcome.
@@ -516,7 +533,7 @@ pub(crate) struct AdmittedSlot<G> {
     /// Pre-derived rule seeds shared between scope keying and admission keying.
     pub rule_seeds: Vec<ScopeRuleSeed>,
     /// Resolved observation bindings per rule.
-    pub observations: Vec<Vec<ContextObservation>>,
+    pub observations: ResolvedObservations,
     /// Compiled request-level include glob filter.
     pub request_globs: G,
     /// Compiled per-rule include and exclude filters.

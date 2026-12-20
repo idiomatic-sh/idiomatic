@@ -2,8 +2,8 @@
 //! only names written in that frame. Alternative arms are joined as sets.
 use super::interface::{FrameLookupServicePort, FrameTraversalServicePort, ModelFramesServicePort};
 use super::types::{
-    Doubt, FlowFrame, FrameAction, FrameCode, FrameCursor, FrameModel, FrameState, NameAbsence,
-    OpenBranch, ReachPlace, Reaching, SlotKey,
+    Doubt, FlowFrame, FrameAction, FrameCode, FrameCursor, FrameLookup, FrameModel, FrameState,
+    FrameStep, NameAbsence, OpenBranch, ParentFrame, ReachPlace, Reaching, SlotKey, WildcardFrame,
 };
 use crate::domain::model::types::{BindingAction, BindingSchedule};
 use crate::domain::model_lexical::types::NamespaceKey;
@@ -66,7 +66,8 @@ impl<I: Instruments> ModelFramesServicePort for ModelFramesService<I> {
         model.arena.clear();
     }
 
-    fn open(&self, model: &mut FrameModel, parent: Option<FrameCode>) -> FrameCode {
+    fn open(&self, model: &mut FrameModel, parent: ParentFrame) -> FrameCode {
+        let parent = Option::from(parent);
         let code = FrameCode(u32::try_from(usize::from(model.active)).unwrap_or(u32::MAX));
         model.active = Count::from(usize::from(model.active).saturating_add(1));
         if let Some(frame) = model.frames.get_mut(usize::from(code)) {
@@ -159,7 +160,7 @@ impl<I: Instruments> ModelFramesServicePort for ModelFramesService<I> {
             let mut absent = false;
             let mut uncertain = false;
             for arm in arms.iter().copied() {
-                if let Some(found) = self.lookup(model, arm, *key) {
+                if let FrameLookup::Found(found) = self.lookup(model, arm, *key) {
                     union.extend_from_slice(
                         model
                             .arena
@@ -229,24 +230,27 @@ impl<'s, F: ModelFramesServicePort<Recorder = I>, I: Instruments> From<(&'s F, &
 impl<F: ModelFramesServicePort, I: Instruments> FrameTraversalServicePort
     for ModelFramesService<&I, FrameCursor<'_, F, I>>
 {
-    fn advance(&mut self, model: &mut FrameState) -> Option<FrameAction> {
+    fn advance(&mut self, model: &mut FrameState) -> FrameStep {
         for (cursor, step) in self.cursor.steps.by_ref() {
             match step.action {
                 BindingAction::BeginPhase => {
                     let parent = if cursor == 0 {
-                        None
+                        ParentFrame::Root
                     } else {
-                        let task = self.cursor.phases.next()?;
-
-                        let found = model.phase_frames.get(&task.parent).copied()?;
+                        let Some(task) = self.cursor.phases.next() else {
+                            return FrameStep::Halted;
+                        };
+                        let Some(found) = model.phase_frames.get(&task.parent).copied() else {
+                            return FrameStep::Halted;
+                        };
                         self.cursor.phase = Some(task.kind);
-                        Some(found)
+                        ParentFrame::Within(found)
                     };
                     self.cursor.frame = Some(self.cursor.frames.open(&mut model.frames, parent));
                 }
                 BindingAction::EndPhase => {
                     if !model.branches.is_empty() {
-                        return None;
+                        return FrameStep::Halted;
                     }
                     if let Some(finished) = self.cursor.frame.take() {
                         let _: Option<FrameCode> =
@@ -254,38 +258,44 @@ impl<F: ModelFramesServicePort, I: Instruments> FrameTraversalServicePort
                     }
                 }
                 BindingAction::BeginAlternatives => {
-                    let current = self.cursor.frame?;
+                    let Some(current) = self.cursor.frame else {
+                        return FrameStep::Halted;
+                    };
                     model.branches.push(OpenBranch {
                         target: current,
                         arms: Count::from(model.arms.len()),
                     });
-                    self.cursor.frame =
-                        Some(self.cursor.frames.open(&mut model.frames, Some(current)));
+                    self.cursor.frame = Some(
+                        self.cursor
+                            .frames
+                            .open(&mut model.frames, ParentFrame::Within(current)),
+                    );
                 }
                 BindingAction::NextAlternative => {
                     let (Some(branch), Some(arm)) =
                         (model.branches.last().copied(), self.cursor.frame)
                     else {
-                        return None;
+                        return FrameStep::Halted;
                     };
                     model.arms.push(arm);
                     self.cursor.frame = Some(
                         self.cursor
                             .frames
-                            .open(&mut model.frames, Some(branch.target)),
+                            .open(&mut model.frames, ParentFrame::Within(branch.target)),
                     );
                 }
                 BindingAction::EndAlternatives => {
                     let (Some(branch), Some(arm)) = (model.branches.pop(), self.cursor.frame)
                     else {
-                        return None;
+                        return FrameStep::Halted;
                     };
                     model.arms.push(arm);
-                    self.cursor.frames.join(
-                        &mut model.frames,
-                        branch.target,
-                        model.arms.get(usize::from(branch.arms)..)?,
-                    );
+                    let Some(arms) = model.arms.get(usize::from(branch.arms)..) else {
+                        return FrameStep::Halted;
+                    };
+                    self.cursor
+                        .frames
+                        .join(&mut model.frames, branch.target, arms);
                     model.arms.truncate(usize::from(branch.arms));
                     self.cursor.frame = Some(branch.target);
                 }
@@ -296,9 +306,11 @@ impl<F: ModelFramesServicePort, I: Instruments> FrameTraversalServicePort
                 | BindingAction::Cleanup
                 | BindingAction::Global
                 | BindingAction::Nonlocal => {
-                    let current = self.cursor.frame?;
+                    let Some(current) = self.cursor.frame else {
+                        return FrameStep::Halted;
+                    };
                     let ordinal = Integer::from(i64::try_from(cursor).unwrap_or(i64::MAX));
-                    return Some(FrameAction::Name {
+                    return FrameStep::Action(FrameAction::Name {
                         frame: current,
                         step: *step,
                         ordinal,
@@ -308,7 +320,7 @@ impl<F: ModelFramesServicePort, I: Instruments> FrameTraversalServicePort
             }
         }
 
-        Some(FrameAction::Complete)
+        FrameStep::Action(FrameAction::Complete)
     }
 }
 
@@ -321,16 +333,23 @@ impl<F, I: Instruments> Drop for FrameCursor<'_, F, I> {
 }
 
 impl<I: Instruments> FrameLookupServicePort for ModelFramesService<I> {
-    fn lookup(&self, model: &FrameModel, frame: FrameCode, key: NamespaceKey) -> Option<Reaching> {
+    fn lookup(&self, model: &FrameModel, frame: FrameCode, key: NamespaceKey) -> FrameLookup {
         let mut current = frame;
         loop {
             if let Some(found) = model.slots.get(&SlotKey {
                 frame: current,
                 key,
             }) {
-                return Some(*found);
+                return FrameLookup::Found(*found);
             }
-            current = model.frames.get(usize::from(current))?.parent?;
+            let Some(parent) = model
+                .frames
+                .get(usize::from(current))
+                .and_then(|each| each.parent)
+            else {
+                return FrameLookup::Unbound;
+            };
+            current = parent;
         }
     }
 
@@ -339,14 +358,19 @@ impl<I: Instruments> FrameLookupServicePort for ModelFramesService<I> {
         model: &FrameModel,
         frame: FrameCode,
         scope: Position,
-    ) -> Option<FrameCode> {
+    ) -> WildcardFrame {
         let mut current = frame;
         loop {
-            let found = model.frames.get(usize::from(current))?;
+            let Some(found) = model.frames.get(usize::from(current)) else {
+                return WildcardFrame::Absent;
+            };
             if found.hazards.contains(&scope) {
-                return Some(current);
+                return WildcardFrame::Recorded(current);
             }
-            current = found.parent?;
+            let Some(parent) = found.parent else {
+                return WildcardFrame::Absent;
+            };
+            current = parent;
         }
     }
 }

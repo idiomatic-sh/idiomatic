@@ -14,11 +14,9 @@ use ryo_operators::steps::types::StepNumber;
 use ryo_relations::description::types::HostedRelation;
 use ryo_relations::description::types::RelationName;
 use ryo_ryoql::check::types::BoundObservationInput;
-use ryo_ryoql::program::types::FragmentProgram;
+use ryo_ryoql::program::types::FragmentPrograms;
 use ryo_ryoql::query_tokens::types::ObservationName;
-use ryo_ryoql::query_tokens::types::QuerySourceId;
 use ryo_table::table::schema::Shape;
-use std::collections::BTreeMap;
 
 /// Owned fragment module identifier used as a memoization key.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -145,7 +143,7 @@ pub struct PackExpander<'a> {
     /// Relation lookup index by name.
     pub(crate) relation_index: HashMap<RelationName, RelationInput>,
     /// Parsed fragments for this pack.
-    pub(crate) fragments: &'a BTreeMap<QuerySourceId, FragmentProgram>,
+    pub(crate) fragments: &'a FragmentPrograms,
     /// Memoized fragment instantiations.
     pub(crate) instances: HashMap<FragmentInstance, StepNumber>,
     /// Recorded producer observation outputs.
@@ -179,6 +177,16 @@ pub struct RollbackMark {
     /// Number of relations present before the tentative rule began.
     pub relation_count: RelationLen,
 }
+
+/// Ordered base relation uses recorded for an admitted step.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ExpansionBaseUses(pub Vec<BaseUse>);
+
+/// Recorded producer output steps for an observation.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ProducerSteps(pub Vec<StepNumber>);
 
 /// Ordinal mapping for a shape-preserving call rewrite.
 #[derive(Clone, Copy, Debug)]

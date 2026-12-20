@@ -4,6 +4,29 @@ use ryo_operators::steps::types::PlanNodeId;
 use ryo_relations::cells::types::FileId;
 use ryo_relations::description::types::RelationName;
 
+/// Ordered partial-read evidence accumulated for one rule evaluation.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RulePartials(pub Vec<PartialRead>);
+
+impl AsRef<[PartialRead]> for RulePartials {
+    fn as_ref(&self) -> &[PartialRead] {
+        &self.0
+    }
+}
+
+impl From<Vec<PartialRead>> for RulePartials {
+    fn from(value: Vec<PartialRead>) -> Self {
+        Self(value)
+    }
+}
+
+impl From<RulePartials> for Vec<PartialRead> {
+    fn from(value: RulePartials) -> Self {
+        value.0
+    }
+}
+
 /// One plan input node whose rows were read only in part.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct IncompleteRead {

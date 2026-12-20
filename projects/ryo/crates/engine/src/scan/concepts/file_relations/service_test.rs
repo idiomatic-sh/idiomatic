@@ -25,6 +25,7 @@ use ryo_language::author::types::SyntaxCompleteness;
 use ryo_language::connection::concepts::facts::interface::{
     CatalogFillServicePort, FileFactsServicePort as FactSource, NamedFillServicePort,
 };
+use ryo_language::connection::concepts::facts::types::NamedFillOutcomes;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::connection::types::FactAnswer;
 use ryo_language::connection::types::FileColumn;
@@ -102,17 +103,17 @@ impl<T: TableFill> CatalogFillServicePort for TestOutput<'_, MockFacts, &mut T> 
     }
 }
 impl<T: TableFill> NamedFillServicePort for TestOutput<'_, MockFacts, &mut [&mut T]> {
-    fn named(self, _request: NamedRequest<'_, '_>) -> Vec<Result<FileRows, WalkError>> {
+    fn named(self, _request: NamedRequest<'_, '_>) -> NamedFillOutcomes {
         let Self(source, out) = self;
         if source.wrong_count {
-            return Vec::new();
+            return NamedFillOutcomes::default();
         }
         for sink in out {
             let mut col = sink.take();
-            col.push(CellWord::from(9_u64));
+            col.0.push(CellWord::from(9_u64));
             sink.column(col);
         }
-        vec![Ok(FileRows::Complete)]
+        NamedFillOutcomes(vec![Ok(FileRows::Complete)])
     }
 }
 impl FactSource for MockFacts {
@@ -471,10 +472,16 @@ fn host_tables_and_named_reads_retain_per_source_outcomes() {
     };
     let loaded = job(&relations(), &mut buffers.writes(), &suppliers)
         .fill_job_host_tables(&[good, bad], &mut dict);
-    let good_table = loaded.get(&good).expect("good host").as_ref().expect("ok");
+    let good_table = loaded
+        .0
+        .get(&good)
+        .expect("good host")
+        .as_ref()
+        .expect("ok");
     let reader = buffers.as_ref().read(good_table);
     assert_eq!(reader.rows(), RowCount::from(1_usize));
     let bad_err = loaded
+        .0
         .get(&bad)
         .expect("bad host")
         .as_ref()

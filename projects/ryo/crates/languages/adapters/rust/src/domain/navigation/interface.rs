@@ -1,5 +1,7 @@
 //! Contract for typed navigation in a Rust tree.
 
+use super::types::FoundPosition;
+use super::types::FoundSymbol;
 use crate::domain::syntax::types::Containment;
 use crate::domain::syntax::types::Gap;
 use crate::domain::syntax::types::Kind;
@@ -37,15 +39,15 @@ pub(crate) trait NavigationServicePort {
     /// Whether `at` is the root of the tree.
     fn is_root(&self, tree: &Tree<'_>, at: Position) -> Rootness;
     /// The first child of the element at `of` that is of `wanted` kind.
-    fn child(&self, tree: &Tree<'_>, of: Position, wanted: Kind) -> Option<Position>;
+    fn child(&self, tree: &Tree<'_>, of: Position, wanted: Kind) -> FoundPosition;
     /// The first child of the element at `of` that is a node.
-    fn first_node(&self, tree: &Tree<'_>, of: Position) -> Option<Position>;
+    fn first_node(&self, tree: &Tree<'_>, of: Position) -> FoundPosition;
     /// The first child of the element at `of` that is a node and not an attribute.
-    fn first_body(&self, tree: &Tree<'_>, of: Position) -> Option<Position>;
+    fn first_body(&self, tree: &Tree<'_>, of: Position) -> FoundPosition;
     /// The first node after the token of `marker` kind that is a child of `of`.
-    fn node_after(&self, tree: &Tree<'_>, of: Position, marker: Kind) -> Option<Position>;
+    fn node_after(&self, tree: &Tree<'_>, of: Position, marker: Kind) -> FoundPosition;
     /// The text of the name a `NAME` or `NAME_REF` node at `of` holds: its first token.
-    fn name_text(&self, tree: &Tree<'_>, of: Position) -> Option<Symbol>;
+    fn name_text(&self, tree: &Tree<'_>, of: Position) -> FoundSymbol;
     /// The ancestors of the element at `at`, nearest first, the root last; `at` itself is not one.
     fn ancestors<'a>(
         &'a self,

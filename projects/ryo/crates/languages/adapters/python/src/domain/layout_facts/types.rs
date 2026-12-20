@@ -4,6 +4,8 @@ use ryo_language::ByteSpan;
 use ryo_language::Integer;
 use ryo_language::Offset;
 use ryo_language::Position;
+use std::ops::Deref;
+use std::ops::DerefMut;
 
 /// Where each line of a file starts, in order: the first line starts at zero, every other after a line feed.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -70,4 +72,22 @@ pub(super) struct LayoutFactsInputs<G, L> {
     pub(super) nodes: G,
     /// Worker-bound token scanner.
     pub(super) links: L,
+}
+
+/// Reusable buffer of indentation regions.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct IndentationRegions(pub Vec<IndentationRegion>);
+
+impl Deref for IndentationRegions {
+    type Target = Vec<IndentationRegion>;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl DerefMut for IndentationRegions {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
 }

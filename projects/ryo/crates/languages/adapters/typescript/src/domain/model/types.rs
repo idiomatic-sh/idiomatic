@@ -1,10 +1,11 @@
 //! The types of the `model` concept: plain data, public fields and derives, with no constructor and no inherent impl. What the
 //! language's readers work out of a file once, on the first read that asks.
+use core::ops::{Deref, DerefMut};
 use ryo_language::Offset;
 use ryo_language::Position;
 use ryo_language::author::concepts::keys::types::RetainedKeyIndex;
 use ryo_language::author::concepts::keys::types::ShapeWord;
-use ryo_language::author::concepts::keys::types::StructuralKeySlot;
+use ryo_language::author::concepts::keys::types::StructuralKeySlots;
 use std::cell::RefCell;
 
 /// One name a declaration of the file binds, by where its binding identifier starts.
@@ -48,7 +49,38 @@ pub(crate) struct ShapeTable {
     /// Engine-owned structural key arena and hash buckets.
     pub index: RetainedKeyIndex<Position, ShapeWord>,
     /// Assigned equivalence class for each position in the current file.
-    pub classes: Vec<StructuralKeySlot>,
+    pub classes: StructuralKeySlots,
+}
+
+/// Reusable line-start offset buffer for `source_location` fills.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct LineStarts(pub Vec<Offset>);
+
+impl Deref for LineStarts {
+    type Target = Vec<Offset>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl DerefMut for LineStarts {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl AsRef<[Offset]> for LineStarts {
+    fn as_ref(&self) -> &[Offset] {
+        &self.0
+    }
+}
+
+impl From<Vec<Offset>> for LineStarts {
+    fn from(value: Vec<Offset>) -> Self {
+        Self(value)
+    }
 }
 
 /// The indexes the readers of a file build on demand; each is emptied for the next file and keeps its capacity.
@@ -59,7 +91,7 @@ pub(crate) struct ReadIndexes {
     /// Retained shape-key table reused across files for `expression_shape`.
     pub shapes: RefCell<ShapeTable>,
     /// Reusable line-start offset buffer for `source_location`.
-    pub lines: RefCell<Vec<Offset>>,
+    pub lines: RefCell<LineStarts>,
     /// Reusable text assembly buffer for `WordSink`.
     pub word_buf: RefCell<WordBuffer>,
 }

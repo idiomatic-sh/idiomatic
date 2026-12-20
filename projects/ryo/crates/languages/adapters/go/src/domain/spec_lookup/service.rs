@@ -1,7 +1,7 @@
 //! Implementation of `SpecLookupServicePort`.
 
 use super::interface::SpecLookupServicePort;
-use super::types::{Declares, Underlying};
+use super::types::{Declares, SpecDeclaration, SpecNode, Underlying};
 use crate::domain::file_view::types::WalkedTree;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::ChildNodes;
@@ -26,20 +26,22 @@ fn name_count(tree: &WalkedTree<'_>, spec: Position) -> Count {
 }
 
 impl<I: Instruments, C: CellsServicePort> SpecLookupServicePort for SpecLookupService<I, C> {
-    fn declares(&self, tree: &WalkedTree<'_>, spec: Position) -> Option<Declares> {
-        ChildTokens::from((tree.table, Element::from((tree.table, spec)).parent)).find_map(|each| {
-            if each.token == Token::Const {
-                Some(Declares::Constants)
-            } else if each.token == Token::Var {
-                Some(Declares::Variables)
-            } else if each.token == Token::Type {
-                Some(Declares::Types)
-            } else if each.token == Token::Import {
-                Some(Declares::Imports)
-            } else {
-                None
-            }
-        })
+    fn declares(&self, tree: &WalkedTree<'_>, spec: Position) -> SpecDeclaration {
+        ChildTokens::from((tree.table, Element::from((tree.table, spec)).parent))
+            .find_map(|each| {
+                if each.token == Token::Const {
+                    Some(Declares::Constants)
+                } else if each.token == Token::Var {
+                    Some(Declares::Variables)
+                } else if each.token == Token::Type {
+                    Some(Declares::Types)
+                } else if each.token == Token::Import {
+                    Some(Declares::Imports)
+                } else {
+                    None
+                }
+            })
+            .into()
     }
 
     fn names<'a>(
@@ -50,9 +52,12 @@ impl<I: Instruments, C: CellsServicePort> SpecLookupServicePort for SpecLookupSe
         ChildNodes::from((tree.table, spec)).take(usize::from(name_count(tree, spec)))
     }
 
-    fn value_type(&self, tree: &WalkedTree<'_>, spec: Position) -> Option<Position> {
-        let given =
-            ChildNodes::from((tree.table, spec)).nth(usize::from(name_count(tree, spec)))?;
+    fn value_type(&self, tree: &WalkedTree<'_>, spec: Position) -> SpecNode {
+        let Some(given) =
+            ChildNodes::from((tree.table, spec)).nth(usize::from(name_count(tree, spec)))
+        else {
+            return SpecNode::Absent;
+        };
         match ChildTokens::from((tree.table, spec))
             .find(|each| each.token == Token::Assign)
             .map(|each| each.at)
@@ -60,14 +65,14 @@ impl<I: Instruments, C: CellsServicePort> SpecLookupServicePort for SpecLookupSe
             Some(assign)
                 if SiblingOrder::from((tree.table, assign, given)) == SiblingOrder::Before =>
             {
-                None
+                SpecNode::Absent
             }
-            Some(_) | None => Some(given),
+            Some(_) | None => SpecNode::Present(given),
         }
     }
 
-    fn declared_type(&self, tree: &WalkedTree<'_>, spec: Position) -> Option<Position> {
-        ChildNodes::from((tree.table, spec)).last()
+    fn declared_type(&self, tree: &WalkedTree<'_>, spec: Position) -> SpecNode {
+        ChildNodes::from((tree.table, spec)).last().into()
     }
 
     fn underlying(&self, tree: &WalkedTree<'_>, spec: Position) -> Underlying {
@@ -78,8 +83,7 @@ impl<I: Instruments, C: CellsServicePort> SpecLookupServicePort for SpecLookupSe
         {
             return Underlying::Alias;
         }
-        match self
-            .declared_type(tree, spec)
+        match Option::from(self.declared_type(tree, spec))
             .map(|each| Kind::from((tree.table, each)))
         {
             Some(Kind::Node(Node::StructType)) => Underlying::Structure,
@@ -88,25 +92,30 @@ impl<I: Instruments, C: CellsServicePort> SpecLookupServicePort for SpecLookupSe
         }
     }
 
-    fn name(&self, tree: &WalkedTree<'_>, spec: Position) -> Option<Position> {
+    fn name(&self, tree: &WalkedTree<'_>, spec: Position) -> SpecNode {
         ChildNodes::from((tree.table, spec))
             .next()
             .filter(|each| Kind::from((tree.table, *each)) == Kind::Node(Node::Ident))
+            .into()
     }
 
-    fn import_name(&self, tree: &WalkedTree<'_>, spec: Position) -> Option<Position> {
+    fn import_name(&self, tree: &WalkedTree<'_>, spec: Position) -> SpecNode {
         let mut each = ChildNodes::from((tree.table, spec));
-        let first = each.next()?;
+        let Some(first) = each.next() else {
+            return SpecNode::Absent;
+        };
         (each.next().is_some() && Kind::from((tree.table, first)) == Kind::Node(Node::Ident))
             .then_some(first)
+            .into()
     }
 
-    fn import_path(&self, tree: &WalkedTree<'_>, spec: Position) -> Option<Position> {
+    fn import_path(&self, tree: &WalkedTree<'_>, spec: Position) -> SpecNode {
         ChildNodes::from((tree.table, spec))
             .find(|each| Kind::from((tree.table, *each)) == Kind::Node(Node::BasicLit))
+            .into()
     }
 
-    fn written_as_type(&self, tree: &WalkedTree<'_>, ident: Position) -> Option<Position> {
+    fn written_as_type(&self, tree: &WalkedTree<'_>, ident: Position) -> SpecNode {
         let above = Element::from((tree.table, ident)).parent;
         let mut siblings = ChildNodes::from((tree.table, above));
         let first = siblings.next();
@@ -118,10 +127,10 @@ impl<I: Instruments, C: CellsServicePort> SpecLookupServicePort for SpecLookupSe
             Kind::Node(Node::IndexExpr | Node::IndexListExpr | Node::CompositeLit) => first,
             Kind::Node(Node::Field | Node::TypeAssertExpr) => last,
             Kind::Node(Node::TypeSpec) => last.filter(|_| first != last),
-            Kind::Node(Node::ValueSpec) => self.value_type(tree, above),
+            Kind::Node(Node::ValueSpec) => Option::from(self.value_type(tree, above)),
             Kind::Node(_) | Kind::Token(_) | Kind::Extra(_) => None,
         };
-        typed.filter(|each| *each == ident)
+        typed.filter(|each| *each == ident).into()
     }
 
     fn holder(&self, tree: &WalkedTree<'_>, at: Position) -> NodeId {

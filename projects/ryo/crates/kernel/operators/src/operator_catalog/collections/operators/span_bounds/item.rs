@@ -89,8 +89,8 @@ where
             starts.push(start.into());
             ends.push(end.into());
         }
-        writer.column(starts);
-        writer.column(ends);
+        writer.column(starts.into());
+        writer.column(ends.into());
         Ok(())
     }
 }

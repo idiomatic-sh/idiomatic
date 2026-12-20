@@ -11,7 +11,8 @@ use crate::domain::project_namespace::interface::{
     NamespaceQueriesServicePort as _, ProjectNamespaceServicePort,
 };
 use crate::domain::project_namespace::types::{
-    EntryKind, EntryPresence, EntryShape, ImportedRoot, MembershipState,
+    EntryKind, EntryPresence, EntryShape, ImportedRoot, IncompleteNoteFiles, MembershipState,
+    ObservedPresence, SearchRoots,
 };
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::project as projects;
@@ -53,9 +54,9 @@ fn run_namespace_case(
         |candidate: &FilePath, shape: EntryShape| {
             let file = shape == EntryShape::File;
             if candidate.as_ref().starts_with("lib/") && incomplete {
-                None
+                ObservedPresence::Unobserved
             } else {
-                Some(EntryPresence::from(match candidate.as_ref() {
+                ObservedPresence::Observed(EntryPresence::from(match candidate.as_ref() {
                     "src/acme.py" => module && file,
                     "src/acme" => directory && !file,
                     _ => false,
@@ -63,7 +64,11 @@ fn run_namespace_case(
             }
         },
     )
-    .memberships(Some(&search), &roots, vec![]);
+    .memberships(
+        SearchRoots::Declared(&search),
+        &roots,
+        IncompleteNoteFiles::default(),
+    );
     let derived = Linked {
         namespace_memberships,
         ..Default::default()
@@ -189,7 +194,7 @@ fn succeeds() {
 fn bound<S, F>(service: &S, lookup: F) -> S::Session<'_, F>
 where
     S: ProjectNamespaceServicePort,
-    F: Fn(&FilePath, EntryShape) -> Option<EntryPresence>,
+    F: Fn(&FilePath, EntryShape) -> ObservedPresence,
 {
     service.session()(lookup)
 }

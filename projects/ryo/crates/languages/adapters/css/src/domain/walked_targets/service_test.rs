@@ -2,7 +2,7 @@
 use super::interface::WalkedTargetsServicePort;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
-use crate::domain::file_view::types::{Decodings, Syntax, TextBuffer};
+use crate::domain::file_view::types::{Decodings, Syntax, TextBuffer, TextRanges};
 use crate::fixtures::contract::QuietKit;
 use crate::lib_test::wiring;
 use crate::outbound::syntax::fixtures::contract;
@@ -192,7 +192,7 @@ fn check(service: &impl WalkedTargetsServicePort<Probe>, probe: &Probe) {
         NameText::from("../logo.png?v=1"),
         &mut out,
         &mut TextBuffer::default(),
-        &mut Vec::new(),
+        &mut TextRanges::default(),
     );
     assert_eq!(probe.classifications(), 1);
     assert_eq!(out.0, "src/logo.png?v=1");
@@ -364,7 +364,7 @@ fn subject(service: &impl WalkedTargetsServicePort<QuietKit>, input: Input) -> V
         NameText::from(input.0),
         &mut out,
         &mut TextBuffer::default(),
-        &mut Vec::new(),
+        &mut TextRanges::default(),
     );
     out.0 == input.1
 }

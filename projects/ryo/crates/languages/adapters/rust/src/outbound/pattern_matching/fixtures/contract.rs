@@ -1,6 +1,7 @@
 //! What every `pattern_matching` adapter must pass.
 use super::super::errors::PatternMatchingError;
 use super::super::interface::PatternMatchingOutboundPort;
+use super::super::types::PatternMatches;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Matched, Word};
 use crate::domain::paths::types::{EntryName, Matching};
@@ -63,7 +64,7 @@ pub(crate) fn check(adapter: &impl PatternMatchingOutboundPort) {
     let batch = adapter.match_batch(&Pattern("crates/*".into()), &[&alpha, &nested]);
     assert_eq!(
         batch,
-        Ok(vec![Matching::Matches, Matching::Differs]),
+        Ok(PatternMatches(vec![Matching::Matches, Matching::Differs])),
         "match_batch must agree with matches for every entry in order"
     );
     let invalid_batch = adapter.match_batch(&Pattern("crates/[".into()), &[&alpha]);

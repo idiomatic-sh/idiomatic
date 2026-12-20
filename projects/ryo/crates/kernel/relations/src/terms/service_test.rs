@@ -177,7 +177,7 @@ fn recorded_and_unrecorded_vocabularies_agree_at_every_wire_ordinal() {
             .split_ascii_whitespace()
             .map(NameText::from)
             .collect::<Vec<_>>();
-        assert_eq!(reader.words_of(block), expected);
+        assert_eq!(reader.words_of(block).0, expected);
         for (ordinal, word) in expected.into_iter().enumerate() {
             let symbol = (start + u32::try_from(ordinal).expect("finite vocabulary")).into();
             assert_eq!(terms.symbol_meaning(symbol), SymbolMeaning::Word(word));
@@ -185,7 +185,7 @@ fn recorded_and_unrecorded_vocabularies_agree_at_every_wire_ordinal() {
         }
     }
     assert_eq!(
-        reader.words_of(WordBlock::Unknown),
+        reader.words_of(WordBlock::Unknown).0,
         Vec::<NameText<'static>>::new()
     );
     let snapshot = kit.snapshot().expect("closed spans");
@@ -279,7 +279,7 @@ fn each_projection_records_its_own_member_and_point() {
         })
         .terms();
         assert_eq!(
-            reader.words_of(block),
+            reader.words_of(block).0,
             words
                 .split_ascii_whitespace()
                 .map(NameText::from)
@@ -339,7 +339,7 @@ fn check(service: &impl TermsServicePort) {
         .split_ascii_whitespace()
         .map(NameText::from)
         .collect::<Vec<_>>();
-    assert_eq!(service.words_of(WordBlock::Declaration), expected);
+    assert_eq!(service.words_of(WordBlock::Declaration).0, expected);
     assert_eq!(service.owner_of(WordBlock::Declaration), "defines".into());
 }
 

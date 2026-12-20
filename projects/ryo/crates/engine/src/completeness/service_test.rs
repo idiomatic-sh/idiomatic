@@ -3,6 +3,7 @@ use super::interface::{CompletenessServicePort, RestrictionServicePort as _};
 use super::service;
 use super::service::{EmptinessProof, RestrictionWriter};
 use super::types::NamedPartial;
+use super::types::RulePartials;
 use super::types::{IncompleteRead, IncompleteScope};
 use crate::completeness::types::CompletenessParts;
 use crate::scan::service_test;
@@ -600,7 +601,7 @@ impl<P: Classifier> CompletenessServicePort for Selected<P> {
         binding_num: BindingNumber,
         layout_partials: &[PartialRead],
         named: impl Iterator<Item = NamedPartial<'a>>,
-    ) -> Vec<PartialRead> {
+    ) -> RulePartials {
         super::factory::new(Off).collect_rule_partials(bound, binding_num, layout_partials, named)
     }
 }

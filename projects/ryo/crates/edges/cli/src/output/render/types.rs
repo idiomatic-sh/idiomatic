@@ -8,6 +8,7 @@ use std::io::{BufWriter, Result as IoResult, Sink, Stdout, Write};
 use std::io::{Cursor, Error as IoError, ErrorKind};
 use std::process::{Child, ChildStdin, ExitStatus};
 use std::sync::{Arc, Mutex, PoisonError};
+use tracing::subscriber::DefaultGuard;
 
 /// Whether a render targets the interactive console or a redirected buffer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -16,6 +17,26 @@ pub(crate) enum PagerTarget {
     Console,
     /// Output is redirected to a buffer or test sink and must not spawn a pager.
     Redirected,
+}
+
+/// Scoped tracing progress guard returned by `RenderOutboundPort::install_progress`.
+pub(crate) enum ProgressGuard {
+    /// Progress subscriber installed for the lifetime of this guard.
+    Installed {
+        /// Active tracing default subscriber guard kept alive until drop.
+        _guard: DefaultGuard,
+    },
+    /// No progress subscriber installed (silent or non-interactive output).
+    Inactive,
+}
+
+impl From<Option<DefaultGuard>> for ProgressGuard {
+    fn from(value: Option<DefaultGuard>) -> Self {
+        match value {
+            Some(guard) => Self::Installed { _guard: guard },
+            None => Self::Inactive,
+        }
+    }
 }
 
 /// Which representation an answer renderer consumes so callers encode only what is needed.

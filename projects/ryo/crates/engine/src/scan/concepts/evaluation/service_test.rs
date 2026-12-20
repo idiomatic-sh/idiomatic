@@ -5,6 +5,7 @@ use crate::answers::types::{AbsentWord, AnswerPlace, RowKeeping};
 use crate::file_visit::interface::{
     FilePreparationServicePort as _, FileVisitServicePort, LanguageGroupsServicePort as _,
 };
+use crate::file_visit::types::PreparedGroups;
 use crate::file_visit::types::{
     FileDemand, FilePreparation, FrozenScan, GroupKey, GroupPreparation, PreparedGroup,
     ReleaseSchedule, ScanScratch, ScanScratchCore, SharedHostTables, SharedScan,
@@ -68,6 +69,7 @@ use ryo_language::connection::concepts::facts::interface::{
     CatalogFillServicePort, FileFactsServicePort as FactAccess, FileFactsServicePort as FactSource,
     NamedFillServicePort,
 };
+use ryo_language::connection::concepts::facts::types::NamedFillOutcomes;
 use ryo_language::connection::concepts::file_project::interface::FileProjectServicePort as FileProject;
 use ryo_language::connection::concepts::language_port::types::LanguageNumber;
 use ryo_language::connection::concepts::manifest::types::ManifestText;
@@ -212,7 +214,7 @@ impl<O: FileProject, W: TableFill> FileTablesServicePort
         for (&rel, filler) in request.wanted.iter().zip(self.1.1.iter_mut()) {
             if self.0.malformed {
                 let mut col = filler.take();
-                col.push(CellWord::from(1_u64));
+                col.0.push(CellWord::from(1_u64));
                 filler.column(col);
                 return Ok(ProjectFileRead {
                     partial: Vec::new(),
@@ -838,7 +840,7 @@ impl<O: CrossingOriginsServicePort, E, Exec: RunServicePort<TestStore>> RuleTurn
                 },
                 self.state.next_block,
             );
-            self.state.queued_frontiers.push(QueuedFrontier {
+            self.state.queued_frontiers.0.push(QueuedFrontier {
                 binding: enabled.binding,
                 request: enabled.request,
                 group: FrontierScope::Group(key),
@@ -855,7 +857,7 @@ impl<O: CrossingOriginsServicePort, E, Exec: RunServicePort<TestStore>> RuleTurn
             });
         } else {
             assert_eq!(self.loop_ctx.file.language, FileLanguage::Unclaimed);
-            self.state.queued_frontiers.push(QueuedFrontier {
+            self.state.queued_frontiers.0.push(QueuedFrontier {
                 binding: enabled.binding,
                 request: enabled.request,
                 group: FrontierScope::Unscoped,
@@ -922,7 +924,10 @@ fn carry_failure_is_isolated_across_groups_via_evaluate_file_body() {
             vocabularies: Box::new([]),
             paths: &[],
             catalog: catalog_snapshot::service_test::snapshot(),
-            groups: BTreeMap::from([(key0, empty_group()), (key1, empty_group())]),
+            groups: PreparedGroups(BTreeMap::from([
+                (key0, empty_group()),
+                (key1, empty_group()),
+            ])),
             target_languages: FxHashSet::default(),
             cut_bindings: FxHashSet::default(),
             open_counters: OpenCounters::default(),
@@ -1011,7 +1016,7 @@ fn project_tables_are_keyed_per_group_and_propagate_errors() {
         vocabularies: Box::new([]),
         paths: &[],
         catalog: catalog_snapshot::service_test::snapshot(),
-        groups,
+        groups: PreparedGroups(groups),
         target_languages: FxHashSet::default(),
         cut_bindings: FxHashSet::default(),
         open_counters: OpenCounters::default(),
@@ -1113,7 +1118,7 @@ fn scoped_lazy_fill_failure_preserves_unrelated_syntax_rejected_and_certified_ru
         vocabularies: Box::new([]),
         paths: &[],
         catalog: catalog_snapshot::service_test::snapshot(),
-        groups,
+        groups: PreparedGroups(groups),
         target_languages: FxHashSet::default(),
         cut_bindings: FxHashSet::default(),
         open_counters: OpenCounters::default(),
@@ -1362,7 +1367,7 @@ fn make_two_load_frozen<'p>(
         vocabularies: Box::new([]),
         paths,
         catalog: catalog_snapshot::service_test::snapshot(),
-        groups,
+        groups: PreparedGroups(groups),
         target_languages: FxHashSet::default(),
         cut_bindings: FxHashSet::default(),
         open_counters: OpenCounters::default(),
@@ -1607,16 +1612,16 @@ impl<D: InternServicePort, W: TableFill> CatalogFillServicePort
                 .dictionaries
                 .intern(words, TextBytes::from(&b"fn_shared"[..]));
             let mut c0 = out.take();
-            c0.push(CellWord::from(0_u64));
+            c0.0.push(CellWord::from(0_u64));
             out.column(c0);
             let mut c1 = out.take();
-            c1.push(CellWord::from(u64::from(u32::from(sym))));
+            c1.0.push(CellWord::from(u64::from(u32::from(sym))));
             out.column(c1);
             let mut c2 = out.take();
-            c2.push(CellWord::from(0_u64));
+            c2.0.push(CellWord::from(0_u64));
             out.column(c2);
             let mut c3 = out.take();
-            c3.push(CellWord::from(0_u64));
+            c3.0.push(CellWord::from(0_u64));
             out.column(c3);
         }
         FactAnswer::Answered(FillExtent::Whole)
@@ -1625,7 +1630,7 @@ impl<D: InternServicePort, W: TableFill> CatalogFillServicePort
 impl<D: InternServicePort, W: TableFill> NamedFillServicePort
     for Output<'_, CountingFacts<D>, &mut [&mut W]>
 {
-    fn named(self, request: NamedRequest<'_, '_>) -> Vec<Result<FileRows, WalkError>> {
+    fn named(self, request: NamedRequest<'_, '_>) -> NamedFillOutcomes {
         let out = self.1;
         self.0.named_calls += 1_usize;
         let sym = self
@@ -1634,10 +1639,10 @@ impl<D: InternServicePort, W: TableFill> NamedFillServicePort
             .intern(request.words, TextBytes::from(&b"named_shared"[..]));
         for sink in out {
             let mut c0 = sink.take();
-            c0.push(CellWord::from(u64::from(u32::from(sym))));
+            c0.0.push(CellWord::from(u64::from(u32::from(sym))));
             sink.column(c0);
         }
-        vec![Ok(FileRows::Complete); request.relations.len()]
+        NamedFillOutcomes(vec![Ok(FileRows::Complete); request.relations.len()])
     }
 }
 

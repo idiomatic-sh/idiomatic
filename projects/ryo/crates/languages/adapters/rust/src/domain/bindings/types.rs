@@ -73,3 +73,57 @@ pub(crate) enum BindingSpread {
     /// The arguments left over.
     Rest,
 }
+
+/// The single `NAME` node bound by a `let` statement or parameter, when its pattern is one name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SingleBoundName {
+    /// The pattern binds this single name node.
+    Named(Position),
+    /// The pattern is a destructuring, wildcard, or otherwise binds no single name.
+    Unbound,
+}
+
+impl From<Option<Position>> for SingleBoundName {
+    fn from(value: Option<Position>) -> Self {
+        match value {
+            Some(position) => Self::Named(position),
+            None => Self::Unbound,
+        }
+    }
+}
+
+impl From<SingleBoundName> for Option<Position> {
+    fn from(value: SingleBoundName) -> Self {
+        match value {
+            SingleBoundName::Named(position) => Some(position),
+            SingleBoundName::Unbound => None,
+        }
+    }
+}
+
+/// The string literal value assigned by a single-name `let`, when present.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AssignedString {
+    /// Assigned this string literal node.
+    Literal(Position),
+    /// Not assigned a string literal.
+    Absent,
+}
+
+impl From<Option<Position>> for AssignedString {
+    fn from(value: Option<Position>) -> Self {
+        match value {
+            Some(position) => Self::Literal(position),
+            None => Self::Absent,
+        }
+    }
+}
+
+impl From<AssignedString> for Option<Position> {
+    fn from(value: AssignedString) -> Self {
+        match value {
+            AssignedString::Literal(position) => Some(position),
+            AssignedString::Absent => None,
+        }
+    }
+}

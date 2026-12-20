@@ -10,9 +10,11 @@ use crate::domain::constant_numbers::types::{
 };
 use crate::domain::model::interface::ModelServicePort;
 
+use crate::domain::constant_numbers::types::NegatedKey;
 use crate::domain::model::types::{KeyClass, KeyTable, KeyTableState, KeyWord, LiteralKind};
 use crate::domain::model_names::interface::NameBatchServicePort;
 use crate::domain::node::interface::NodeServicePort;
+use crate::domain::node::types::NodePosition;
 use crate::domain::node::types::SyntaxFile;
 use ruff_python_ast::{AnyNodeRef, Expr, ExprBinOp, ExprUnaryOp, Number, Operator, UnaryOp};
 use ryo_language::Count;
@@ -101,9 +103,12 @@ impl<
 
     /// The class of an operand, when it has a key.
     fn class_of(&self, index: &KeyTable<KeyClass, KeyWord>, operand: &Expr) -> Option<KeyClass> {
+        let NodePosition::Present(id) = self.nodes.id_of(operand) else {
+            return None;
+        };
         index
             .classes
-            .get(usize::from(self.nodes.index_of(self.nodes.id_of(operand)?)))
+            .get(usize::from(self.nodes.index_of(id)))
             .copied()
             .flatten()
     }
@@ -143,10 +148,10 @@ impl<
         match operation.op {
             UnaryOp::UAdd => {}
             UnaryOp::USub => {
-                let Some(real_neg) = numbers.negate(number.real) else {
+                let NegatedKey::Negated(real_neg) = numbers.negate(number.real) else {
                     return KeyOutcome::NotConstant;
                 };
-                let Some(imag_neg) = numbers.negate(number.imaginary) else {
+                let NegatedKey::Negated(imag_neg) = numbers.negate(number.imaginary) else {
                     return KeyOutcome::NotConstant;
                 };
                 number.real = real_neg;

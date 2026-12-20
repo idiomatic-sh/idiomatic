@@ -11,3 +11,8 @@ pub struct LocatedAnswer {
     /// Line and column location reported beside the row.
     pub location: AnswerLocation,
 }
+
+/// Ordered buffer of located answers accumulated before sealing.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LocatedAnswers(pub Vec<LocatedAnswer>);

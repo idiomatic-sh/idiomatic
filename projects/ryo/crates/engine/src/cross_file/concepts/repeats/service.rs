@@ -17,6 +17,8 @@ use std::fmt::{Debug, Formatter, Result as FmtResult};
 
 use crate::scan::types::BindingPlace;
 
+use super::types::ReusableNodes;
+use crate::cross_file::concepts::framing::types::CarriedNodeSet;
 use core::ops::BitOr;
 use core::ops::Deref;
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
@@ -166,8 +168,8 @@ where
         rule: RuleOrdinal,
         plan: &PreparedProgram,
         root: PlanNodeId,
-        carried_nodes: &FxHashSet<PlanNodeId>,
-    ) -> Vec<NodeReuseCandidate> {
+        carried_nodes: &CarriedNodeSet,
+    ) -> ReusableNodes {
         let mut demanded = Vec::new();
         let mut visited = FxHashSet::default();
         let mut stack = vec![(root, false)];
@@ -180,7 +182,7 @@ where
                 continue;
             }
             stack.push((node, true));
-            if carried_nodes.contains(&node) {
+            if carried_nodes.0.contains(&node) {
                 continue;
             }
             for &src in PreparedNode::from((plan, node)).inputs {
@@ -192,7 +194,7 @@ where
 
         let fs_file_name: &str = self.catalog.name(FilesystemFile::RELATION).into();
         let Ok(bases) = ProgramBasesView::from((programs, rule)).0 else {
-            return Vec::new();
+            return ReusableNodes::default();
         };
         let mut base_by_node: FxHashMap<PlanNodeId, &str> = FxHashMap::default();
         for base in bases {
@@ -203,7 +205,7 @@ where
         let mut reusable = Vec::new();
         for node in demanded {
             let node_inputs = PreparedNode::from((plan, node)).inputs;
-            let mask = if carried_nodes.contains(&node) {
+            let mask = if carried_nodes.0.contains(&node) {
                 ReuseDeps::RESTORED
             } else if let Some(&name) = base_by_node.get(&node) {
                 if name == fs_file_name {
@@ -225,7 +227,7 @@ where
                 reusable.push(NodeReuseCandidate { node, deps: mask });
             }
         }
-        reusable
+        ReusableNodes(reusable)
     }
 }
 

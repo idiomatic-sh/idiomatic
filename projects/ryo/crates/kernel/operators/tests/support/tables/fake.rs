@@ -4,6 +4,8 @@ use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
 use ryo_table::pack_tables::interface::PackTablesServicePort;
 use ryo_table::stored_read::interface::StoredReadServicePort as StoredRead;
 use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::CellColumn;
+use ryo_table::table::types::RowBuffer;
 use ryo_table::table::types::{
     AnswerLocation, CellKind, CellWord, Count, DirectSlice, MatchedRows, RowCount, RowNumber,
 };
@@ -153,7 +155,7 @@ impl TestTable {
         }]
         .into();
         let mut writer = TestWriter::new(&shape);
-        TableWrite::column(&mut writer, words.into_iter().collect());
+        TableWrite::column(&mut writer, CellColumn(words.into_iter().collect()));
         TableWrite::finish(writer)
     }
     /// Lend the grammar column as the file-input port requires.
@@ -311,7 +313,7 @@ impl TableWrite for TestWriter {
         }
         self.rows += 1;
     }
-    fn column(&mut self, cells: Vec<CellWord>) {
+    fn column(&mut self, cells: CellColumn) {
         TableFill::column(self, cells);
     }
     fn gather(
@@ -356,26 +358,30 @@ impl TableWrite for TestWriter {
     }
 }
 impl TableFill for TestWriter {
-    fn take(&mut self) -> Vec<CellWord> {
-        Vec::new()
+    fn take(&mut self) -> CellColumn {
+        CellColumn::default()
     }
-    fn column(&mut self, cells: Vec<CellWord>) {
+    fn column(&mut self, cells: CellColumn) {
         if self.next == 0 {
-            self.rows = cells.len();
+            self.rows = cells.0.len();
         }
-        assert_eq!(self.rows, cells.len(), "filled columns must be rectangular");
+        assert_eq!(
+            self.rows,
+            cells.0.len(),
+            "filled columns must be rectangular"
+        );
         *required(
             self.columns.get_mut(self.next),
             "next column has a declared slot",
-        ) = cells;
+        ) = cells.0;
         self.next += 1;
     }
 }
 
 impl<const COUNTED: bool, const DIRECT: bool> TableRead for TestReader<'_, COUNTED, DIRECT> {
-    fn matching(&self, column: ColumnNumber, key: CellWord, into: &mut Vec<RowNumber>) {
-        into.clear();
-        into.extend_from_slice(self.rows_of(column, key).0);
+    fn matching(&self, column: ColumnNumber, key: CellWord, into: &mut RowBuffer) {
+        into.0.clear();
+        into.0.extend_from_slice(self.rows_of(column, key).0);
     }
     fn rows_of(&self, column: ColumnNumber, key: CellWord) -> MatchedRows<'_> {
         let ordinal = address(u32::from(column));

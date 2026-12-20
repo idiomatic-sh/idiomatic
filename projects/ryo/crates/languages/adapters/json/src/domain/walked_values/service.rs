@@ -1,8 +1,11 @@
 //! Worker service implementing `WalkedValuesServicePort` over a walked JSON syntax tree.
 use super::interface::WalkedValuesServicePort;
+use super::types::{ElementValueKind, MemberValue};
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::interface::FileViewServicePort;
-use crate::domain::file_view::types::{ElementText, JsonFile, JsonSyntax, Modelled, ModelledFile};
+use crate::domain::file_view::types::{
+    DecodedToken, ElementText, JsonFile, JsonSyntax, Modelled, ModelledFile,
+};
 use crate::domain::model::types::{Counted, JsonModel};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::{
@@ -64,20 +67,20 @@ where
         }
     }
 
-    fn value_kind(&self, syntax: &JsonSyntax<'_>, at: Position) -> Option<ValueKind> {
+    fn value_kind(&self, syntax: &JsonSyntax<'_>, at: Position) -> ElementValueKind {
         match self.view.kind(syntax, at) {
-            Kind::Token(Token::String) => Some(ValueKind::String),
-            Kind::Token(Token::Number) => Some(
+            Kind::Token(Token::String) => ElementValueKind::Value(ValueKind::String),
+            Kind::Token(Token::Number) => ElementValueKind::Value(
                 if self.view.written(syntax, at).0.contains(['.', 'e', 'E']) {
                     ValueKind::Float
                 } else {
                     ValueKind::Integer
                 },
             ),
-            Kind::Token(Token::True | Token::False) => Some(ValueKind::Boolean),
-            Kind::Token(Token::Null) => Some(ValueKind::Null),
-            Kind::Node(Node::Array) => Some(ValueKind::Sequence),
-            Kind::Node(Node::Object) => Some(ValueKind::InlineMapping),
+            Kind::Token(Token::True | Token::False) => ElementValueKind::Value(ValueKind::Boolean),
+            Kind::Token(Token::Null) => ElementValueKind::Value(ValueKind::Null),
+            Kind::Node(Node::Array) => ElementValueKind::Value(ValueKind::Sequence),
+            Kind::Node(Node::Object) => ElementValueKind::Value(ValueKind::InlineMapping),
             Kind::Node(Node::JsonText | Node::Member)
             | Kind::Token(
                 Token::BeginArray
@@ -88,7 +91,9 @@ where
                 | Token::ValueSeparator
                 | Token::Ws,
             )
-            | Kind::Extra(Extra::Error | Extra::LineComment | Extra::BlockComment) => None,
+            | Kind::Extra(Extra::Error | Extra::LineComment | Extra::BlockComment) => {
+                ElementValueKind::NotValue
+            }
         }
     }
 
@@ -103,12 +108,13 @@ where
         }
     }
 
-    fn value_of(&self, syntax: &JsonSyntax<'_>, member: Position) -> Option<Position> {
+    fn value_of(&self, syntax: &JsonSyntax<'_>, member: Position) -> MemberValue {
         self.view
             .children(syntax, member)
             .iter()
             .copied()
             .rfind(|child| Valueness::from(self.view.kind(syntax, *child)) == Valueness::Value)
+            .map_or(MemberValue::Absent, MemberValue::Present)
     }
 
     fn holder(&self, syntax: &JsonSyntax<'_>, container: Position) -> Position {
@@ -152,18 +158,17 @@ where
         at: Position,
     ) -> Symbol {
         match self.view.decoded(syntax, at) {
-            Some(text) => self.view.word(words, ElementText(text.0)),
-            None => self.spanned(syntax, words, at),
+            DecodedToken::Recorded(text) => self.view.word(words, ElementText(text.0)),
+            DecodedToken::Unrecorded => self.spanned(syntax, words, at),
         }
     }
 
     fn said(&self, syntax: &JsonSyntax<'_>, words: &mut Dictionary, at: Position) -> Symbol {
         if self.view.kind(syntax, at) == Kind::Token(Token::String) {
-            self.view
-                .decoded(syntax, at)
-                .map_or(Symbol::NO_SYMBOL, |text| {
-                    self.view.word(words, ElementText(text.0))
-                })
+            match self.view.decoded(syntax, at) {
+                DecodedToken::Recorded(text) => self.view.word(words, ElementText(text.0)),
+                DecodedToken::Unrecorded => Symbol::NO_SYMBOL,
+            }
         } else {
             Symbol::NO_SYMBOL
         }
@@ -180,7 +185,7 @@ where
     fn integer(&self, syntax: &JsonSyntax<'_>, at: Position) -> Integer {
         // The integer column is zero for non-integers and for magnitudes
         // outside the column's signed range. The raw number remains available.
-        if self.value_kind(syntax, at) == Some(ValueKind::Integer)
+        if self.value_kind(syntax, at) == ElementValueKind::Value(ValueKind::Integer)
             && let Ok(value) = self.view.written(syntax, at).0.parse::<i64>()
         {
             return Integer::from(value);
@@ -189,7 +194,7 @@ where
     }
 
     fn float(&self, syntax: &JsonSyntax<'_>, words: &mut Dictionary, at: Position) -> Symbol {
-        if self.value_kind(syntax, at) != Some(ValueKind::Float) {
+        if self.value_kind(syntax, at) != ElementValueKind::Value(ValueKind::Float) {
             return Symbol::NO_SYMBOL;
         }
         let Ok(number) = self.view.written(syntax, at).0.parse::<f64>() else {
@@ -202,11 +207,13 @@ where
     }
 
     fn radix(&self, syntax: &JsonSyntax<'_>, at: Position) -> Integer {
-        Integer::from(if self.value_kind(syntax, at) == Some(ValueKind::Integer) {
-            DECIMAL
-        } else {
-            0_i64
-        })
+        Integer::from(
+            if self.value_kind(syntax, at) == ElementValueKind::Value(ValueKind::Integer) {
+                DECIMAL
+            } else {
+                0_i64
+            },
+        )
     }
 
     fn comment_text(

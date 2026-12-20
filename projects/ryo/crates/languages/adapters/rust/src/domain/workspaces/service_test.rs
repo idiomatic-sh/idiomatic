@@ -6,7 +6,7 @@ use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Matched, Word};
 use crate::domain::paths::types::{RepoPath, Section};
 use crate::domain::workspaces::interface::WorkspacesServicePort;
-use crate::domain::workspaces::types::Exclusion;
+use crate::domain::workspaces::types::{Exclusion, WorkspaceRoot};
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::project::{NoDeclarations, RestrictedPaths};
 use ryo_language::author::types::FilePath;
@@ -98,7 +98,7 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
             });
             let candidates = crate::factory::workspaces(QuietKit).candidates(&inputs);
             Ok(
-                if candidates == [path("b/Cargo.toml"), path("a/Cargo.toml")] {
+                if *candidates == [path("b/Cargo.toml"), path("a/Cargo.toml")] {
                     "ordered"
                 } else {
                     "wrong candidates"
@@ -106,23 +106,29 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
             )
         }
         Scenario::RootOfMember => Ok(shown(
-            fixtures::answering(FILES, |looking| {
+            match fixtures::answering(FILES, |looking| {
                 crate::factory::workspaces(QuietKit).root_of(looking, &path("crates/a/Cargo.toml"))
-            })
-            .map_or_else(Box::default, |root| root.0),
+            }) {
+                WorkspaceRoot::Found(root) => root.0,
+                WorkspaceRoot::Absent => Box::default(),
+            },
         )),
         Scenario::RootOfNamed => Ok(shown(
-            fixtures::answering(FILES, |looking| {
+            match fixtures::answering(FILES, |looking| {
                 crate::factory::workspaces(QuietKit).root_of(looking, &path("elsewhere/Cargo.toml"))
-            })
-            .map_or_else(Box::default, |root| root.0),
+            }) {
+                WorkspaceRoot::Found(root) => root.0,
+                WorkspaceRoot::Absent => Box::default(),
+            },
         )),
         Scenario::RootOfNone => Ok(shown(
-            fixtures::answering(FILES, |looking| {
+            match fixtures::answering(FILES, |looking| {
                 crate::factory::workspaces(QuietKit)
                     .root_of(looking, &path("crates/old/Cargo.toml"))
-            })
-            .map_or_else(|| "none".into(), |root| root.0),
+            }) {
+                WorkspaceRoot::Found(root) => root.0,
+                WorkspaceRoot::Absent => "none".into(),
+            },
         )),
         Scenario::Members => members("Cargo.toml"),
         Scenario::MissingMember => members("lonely/Cargo.toml"),
@@ -261,10 +267,11 @@ fn restricted_members() -> Result<Value, Failure> {
         crate::factory::declarations(QuietKit),
         QuietKit,
     );
-    assert!(
-        fixtures::answering(FILES, |looking| restricted
-            .root_of(looking, &path("elsewhere/Cargo.toml")))
-        .is_none()
+    assert_eq!(
+        fixtures::answering(FILES, |looking| {
+            restricted.root_of(looking, &path("elsewhere/Cargo.toml"))
+        }),
+        WorkspaceRoot::Absent
     );
     let root = path("Cargo.toml");
     let standard = fixtures::answering(PATH_MEMBER, |looking| {

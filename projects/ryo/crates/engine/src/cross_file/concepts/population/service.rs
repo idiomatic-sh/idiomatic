@@ -2,6 +2,8 @@
 use super::interface::{
     PopulationLayoutServicePort, PopulationReadServicePort, PopulationServicePort,
 };
+use super::types::RuleReachMap;
+use super::types::SelectedProjectRelations;
 use super::types::{
     CachedSetReach, InVisitPart, PartSource, PartitionedRelations, PopulationBuild,
     PopulationCatalog, PopulationParts, PopulationStaging, PrecollectedPart,
@@ -13,6 +15,7 @@ use crate::cross_file::concepts::project_writing::interface::{
     ProjectTablesWriterServicePort, ProjectWritingServicePort, SliceServicePort as _,
     VisitWriterServicePort as _,
 };
+use crate::cross_file::concepts::project_writing::types::CollectedPartials;
 use crate::cross_file::interface::PopulationReachServicePort;
 use crate::cross_file::types::{CrossFilePoint, ProjectInputs, ProjectReach, ProjectRoot};
 use crate::project_tables::interface::{
@@ -393,7 +396,7 @@ where
                 (&mut *self.store, FxHashMap::default()),
             ));
             ProjectTablesWriterServicePort::open(&mut writers, &kept);
-            let mut partials = Vec::new();
+            let mut partials = CollectedPartials::default();
             let drained = writers.drain_into_writers(
                 out.collector,
                 &out.symbols,
@@ -401,14 +404,14 @@ where
                 &mut build.words,
                 &mut partials,
             );
-            if drained.is_err() || !partials.is_empty() {
+            if drained.is_err() || !partials.0.is_empty() {
                 writers.release(&kept);
                 return ProjectReach::WholeProject;
             }
             let Ok(slices) = writers.slice(&kept, &out.all_paths) else {
                 return ProjectReach::WholeProject;
             };
-            slices
+            slices.0
         };
 
         catalog::record_built_parts(
@@ -456,17 +459,17 @@ where
         let (reach, staging) = if matches!(inputs.root_check, ProjectRoot::Refused(_)) {
             kit.leave(start, &[]);
             (
-                catalog::refused_reach_map(&rule_rels),
+                RuleReachMap(catalog::refused_reach_map(&rule_rels.0)),
                 PopulationStaging::Refused,
             )
         } else {
-            let mut reach: FxHashMap<RuleOrdinal, ProjectReach> = FxHashMap::default();
+            let mut reach = RuleReachMap::default();
             let mut store = sources.stores.worker(WorkerShare(Count::from(1_usize)));
             let mut build = catalog::new_population_build(
                 sources.dictionaries.layer(&FrozenDictionary::default()),
             );
             let mut set_outcomes: Vec<CachedSetReach> = Vec::new();
-            for RuleProjectRelations { rule, relations } in rule_rels {
+            for RuleProjectRelations { rule, relations } in rule_rels.0 {
                 let verdict = if relations.is_empty() {
                     ProjectReach::PerFile
                 } else if let Some(cached) = catalog::cached_set_reach(&set_outcomes, &relations) {
@@ -480,11 +483,11 @@ where
                     });
                     evaluated
                 };
-                let _prev = reach.insert(rule, verdict);
+                let _prev = reach.0.insert(rule, verdict);
             }
             kit.leave(
                 start,
-                &catalog::rows_out_count(catalog::count_per_file(&reach)),
+                &catalog::rows_out_count(catalog::count_per_file(&reach.0)),
             );
             (reach, PopulationStaging::Built(build))
         };
@@ -596,7 +599,7 @@ where
         &self,
         programs: &Programs,
         selected: &[RuleOrdinal],
-    ) -> Vec<RuleProjectRelations> {
+    ) -> SelectedProjectRelations {
         let catalog = &self.sources.catalog;
         let mut out = Vec::with_capacity(selected.len());
         for &rule in selected {
@@ -615,13 +618,13 @@ where
             }
             out.push(RuleProjectRelations { rule, relations });
         }
-        out
+        SelectedProjectRelations(out)
     }
 
     fn finish_population(
         &self,
         inputs: &ProjectInputs<'_>,
-        reach: FxHashMap<RuleOrdinal, ProjectReach>,
+        reach: RuleReachMap,
         build: PopulationStaging<Self::Packed>,
         catalog: PopulationCatalog,
     ) -> Self::Population {
@@ -648,7 +651,7 @@ where
         From::from((
             ProjectPopulation {
                 stores: Arc::clone(&self.sources.stores),
-                reach,
+                reach: reach.0,
                 parts,
                 words,
                 visit,
@@ -768,7 +771,7 @@ where
                 None => {
                     for _ in pop.catalog.kinds.get(&rel).copied().unwrap_or(&[]) {
                         let mut buf = sink.take();
-                        buf.clear();
+                        buf.0.clear();
                         sink.column(buf);
                     }
                 }

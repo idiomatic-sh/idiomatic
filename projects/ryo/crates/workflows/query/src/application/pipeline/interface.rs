@@ -3,14 +3,13 @@
 use super::concepts::slot_observer::interface::SlotObserverSessionServicePort;
 use super::errors::PipelineError;
 use super::types::{
-    AdmittedSlot, BatchCounters, CheckedBatchResult, CorpusQueryRequest, ExecutedSlotReport,
-    LoadedGroupState,
+    AdmittedSlot, BatchCounters, CheckedBatchResult, CorpusQueryRequests, ExecutedSlotReport,
+    LoadedGroupState, SourceWordsLanguage,
 };
 use crate::domain::route::concepts::engine_plan::types::PreparedLanguage;
 use crate::outbound::cache::errors::CacheError;
-use crate::outbound::cache::types::{BuildIdentity, CachePersistence, Kept};
-use crate::outbound::session_report::types::SessionReportText;
-use ryo_language::connection::concepts::language_port::types::LanguageNumber;
+use crate::outbound::cache::types::{BuildIdentityLookup, CachePersistence, Kept};
+use crate::outbound::session_report::types::FormattedSessionReport;
 use ryo_language::connection::concepts::source_words::interface::SourceWordsServicePort;
 
 /// Execute ordered batches using the collaborators and cache bound to this session.
@@ -35,10 +34,10 @@ pub(crate) trait PipelineServicePort: Send + Sync {
     type SourceWords: SourceWordsServicePort + Send + Sync;
 
     /// Builds a source-word classifier reader for the given linked language index, or the default fallback.
-    fn build_source_words(&self, language: Option<LanguageNumber>) -> Self::SourceWords;
+    fn build_source_words(&self, language: SourceWordsLanguage) -> Self::SourceWords;
 
     /// Returns the cumulative session report line produced by the bound session reporter, if any.
-    fn session_report(&self) -> Option<SessionReportText>;
+    fn session_report(&self) -> FormattedSessionReport;
 
     /// Reports whether the bound findings cache retains entries or discards writes.
     fn cache_persistence(&self) -> CachePersistence;
@@ -62,7 +61,7 @@ pub(crate) trait PipelineServicePort: Send + Sync {
     /// # Errors
     ///
     /// Returns [`CacheError::Unidentified`] when a file-backed store's build identity failed.
-    fn cache_build_identity(&self) -> Result<Option<BuildIdentity>, CacheError>;
+    fn cache_build_identity(&self) -> Result<BuildIdentityLookup, CacheError>;
 
     /// Verifies that the configured worker scheduler initializes and executes work cleanly.
     ///
@@ -77,7 +76,7 @@ pub(crate) trait CheckedPipelineServicePort<E2> {
     /// Executes one batch and runs the bound gate before persisting newly computed scopes.
     fn execute_checked(
         self,
-        requests: Vec<CorpusQueryRequest>,
+        requests: CorpusQueryRequests,
     ) -> CheckedBatchResult<PipelineError, E2>;
 }
 

@@ -16,6 +16,7 @@ use ryo_language::connection::types::Coverage;
 use ryo_language::{CellKind, Relation, UnknownName};
 
 use ryo_language::CatalogServicePort as _;
+use ryo_language::CellColumn;
 use ryo_language::CellWord;
 use ryo_language::ColumnNumber;
 use ryo_language::ColumnSet;
@@ -127,11 +128,12 @@ pub(crate) struct ColumnSink {
 }
 
 impl TableFill for ColumnSink {
-    fn take(&mut self) -> Vec<CellWord> {
-        self.spare.pop().unwrap_or_default()
+    fn take(&mut self) -> CellColumn {
+        CellColumn(self.spare.pop().unwrap_or_default())
     }
 
-    fn column(&mut self, cells: Vec<CellWord>) {
+    fn column(&mut self, cells: CellColumn) {
+        let cells = cells.0;
         self.columns.push(cells);
     }
 }

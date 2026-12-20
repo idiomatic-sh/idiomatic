@@ -3,6 +3,8 @@ use super::interface::{
     ExactRowsServicePort as _, ExactServicePort, RelationFactsServicePort as _,
     SourceMetadataServicePort as _,
 };
+use super::types::ActivePlanNodes;
+use super::types::ClauseCollectionMemo;
 use super::types::{
     ExactColumn, ExactField, FactKeyColumn, LocationColumn, Proof, RowDerivation, TreeDepth,
 };
@@ -20,7 +22,7 @@ use crate::screen::concepts::rule_clauses::interface::{
     RuleClausesServicePort, WordClausesServicePort as _,
 };
 use instrumentation::Off;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 use ryo_language::connection::concepts::vocabulary::types::SegmentSeparator;
 use ryo_language::connection::concepts::vocabulary::types::Spelling;
 use ryo_operators::compare::types::ExpressionColumn;
@@ -540,8 +542,8 @@ fn collect_rule_clauses_extracts_kind_field_and_text_clauses() {
     let kt_clauses = analyzer.collect_rule_clauses(
         ctx,
         n_kt,
-        &mut FxHashMap::default(),
-        &mut FxHashSet::default(),
+        &mut ClauseCollectionMemo::default(),
+        &mut ActivePlanNodes::default(),
     );
     let kt_shapes: Vec<Vec<String>> = kt_clauses
         .shape
@@ -561,8 +563,8 @@ fn collect_rule_clauses_extracts_kind_field_and_text_clauses() {
     let field_clauses = analyzer.collect_rule_clauses(
         ctx,
         n_field,
-        &mut FxHashMap::default(),
-        &mut FxHashSet::default(),
+        &mut ClauseCollectionMemo::default(),
+        &mut ActivePlanNodes::default(),
     );
     let f_shapes: Vec<Vec<String>> = field_clauses
         .shape

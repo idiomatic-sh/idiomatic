@@ -11,5 +11,5 @@ fn public_contract() {
     let service = ryo_ryoql::operation_shapes::factory::new(factory::operators(Off), Off);
     let program = factory::reader(Off).read(ROOT.into()).expect("root");
     let answer = { service.operators_used(&program) };
-    assert_eq!(answer, [OperatorName::Select]);
+    assert_eq!(answer.0, [OperatorName::Select]);
 }

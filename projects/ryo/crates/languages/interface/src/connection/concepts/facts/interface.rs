@@ -1,11 +1,10 @@
 //! The runtime answers lent to the language consumer.
+use super::types::NamedFillOutcomes;
 use crate::author::concepts::token_words::types::TokenWordSpelling;
 use crate::author::types::{ByteSlice, Bytes};
 use crate::connection::concepts::fillers::interface::FillersServicePort;
 use crate::connection::errors::WalkError;
-use crate::connection::types::{
-    FactAnswer, FileCompleteness, FileRows, FillCompleteness, NamedRequest,
-};
+use crate::connection::types::{FactAnswer, FileCompleteness, FillCompleteness, NamedRequest};
 use instrumentation::Instruments;
 use ryo_operators::prepare::types::Demand;
 use ryo_operators::render_rows::types::{RenderOutcome, RenderRequest};
@@ -99,5 +98,5 @@ pub trait CatalogFillServicePort {
 /// Batch answers for a language's named schemas.
 pub trait NamedFillServicePort {
     /// Answer each requested schema exactly once.
-    fn named(self, request: NamedRequest<'_, '_>) -> Vec<Result<FileRows, WalkError>>;
+    fn named(self, request: NamedRequest<'_, '_>) -> NamedFillOutcomes;
 }

@@ -2,7 +2,7 @@
 use super::{PYPROJECT, fake_read};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
-use crate::domain::fact_notes::types::{ImportSpelling, Note};
+use crate::domain::fact_notes::types::{ImportSpelling, PythonFileNote};
 use crate::domain::links::interface::LinksServicePort;
 use crate::domain::links::types::{Link, Linked};
 use crate::domain::packages::types::PackageSet;
@@ -116,7 +116,7 @@ struct RecordingLinks<'a, L> {
 }
 
 impl<L: LinksServicePort> LinksServicePort for RecordingLinks<'_, L> {
-    fn linked(&self, files: &[FilePath], notes: &[Option<Note>], packages: PackageSet) -> Linked {
+    fn linked(&self, files: &[FilePath], notes: &[PythonFileNote], packages: PackageSet) -> Linked {
         let _previous = self.calls.fetch_add(1, Ordering::Relaxed);
         self.inner.linked(files, notes, packages)
     }

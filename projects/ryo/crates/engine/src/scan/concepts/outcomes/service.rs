@@ -1,10 +1,11 @@
 //! Queue split-rule outcomes without materializing every empty crossing.
 use super::interface::OutcomesServicePort;
-use super::types::{CutCarry, FrontierScope, QueuedFrontier, QueuedFrontierKind};
+use super::types::{CutCarry, FrontierScope, QueuedFrontier, QueuedFrontierKind, QueuedFrontiers};
+use crate::completeness::types::RulePartials;
 use crate::file_visit::types::GroupKey;
 use crate::scan::errors::FileRefusal;
 use crate::scan::types::ScanPoint;
-use crate::scan::types::{EnabledRule, PartialRead, RuleCount, ScanCounters};
+use crate::scan::types::{EnabledRule, RuleCount, ScanCounters};
 use instrumentation::Instruments;
 
 /// Reports cross-file handovers to the selected recorder.
@@ -22,18 +23,15 @@ impl<I: Instruments> OutcomesService<I> {
 }
 
 impl<I: Instruments> OutcomesServicePort for OutcomesService<I> {
-    fn witness_empty_request(
-        &self,
-        enabled: &EnabledRule,
-        queued_frontiers: &mut Vec<QueuedFrontier>,
-    ) {
+    fn witness_empty_request(&self, enabled: &EnabledRule, queued_frontiers: &mut QueuedFrontiers) {
         if queued_frontiers
+            .0
             .iter()
             .any(|queued| queued.request == enabled.request)
         {
             return;
         }
-        queued_frontiers.push(QueuedFrontier {
+        queued_frontiers.0.push(QueuedFrontier {
             binding: enabled.binding,
             request: enabled.request,
             group: FrontierScope::Unscoped,
@@ -48,10 +46,10 @@ impl<I: Instruments> OutcomesServicePort for OutcomesService<I> {
         enabled: &EnabledRule,
         group: GroupKey,
         carry: CutCarry,
-        partials: Vec<PartialRead>,
-        queued: &mut Vec<QueuedFrontier>,
+        partials: RulePartials,
+        queued: &mut QueuedFrontiers,
         counters: &mut ScanCounters,
-    ) -> Result<Vec<PartialRead>, FileRefusal> {
+    ) -> Result<RulePartials, FileRefusal> {
         let start = self.instruments.enter(ScanPoint::RuleFrontier.into());
         let (kind, answer) = match carry {
             CutCarry::Refused(refusal) => {
@@ -68,20 +66,20 @@ impl<I: Instruments> OutcomesServicePort for OutcomesService<I> {
                 (
                     Some(QueuedFrontierKind::Rows {
                         inputs,
-                        partial: partials.clone(),
+                        partial: partials.0.clone(),
                     }),
                     Ok(partials),
                 )
             }
             CutCarry::Empty => {
                 counters.empty = RuleCount::from(u64::from(counters.empty).saturating_add(1_u64));
-                if partials.is_empty() {
+                if partials.0.is_empty() {
                     self.witness_empty_request(enabled, queued);
                     (None, Ok(partials))
                 } else {
                     (
                         Some(QueuedFrontierKind::Empty {
-                            partial: partials.clone(),
+                            partial: partials.0.clone(),
                         }),
                         Ok(partials),
                     )
@@ -89,7 +87,7 @@ impl<I: Instruments> OutcomesServicePort for OutcomesService<I> {
             }
         };
         if let Some(kind) = kind {
-            queued.push(QueuedFrontier {
+            queued.0.push(QueuedFrontier {
                 binding: enabled.binding,
                 request: enabled.request,
                 group: FrontierScope::Group(group),

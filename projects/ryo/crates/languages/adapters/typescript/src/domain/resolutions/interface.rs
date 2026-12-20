@@ -1,4 +1,5 @@
 //! Contract for resolving plain type names and enclosing declaration holders in TypeScript trees.
+use super::types::PlainTypeName;
 use crate::domain::file_view::types::TypeScriptFile;
 use ryo_language::Dictionary;
 use ryo_language::Instruments as InstrumentsPort;
@@ -19,7 +20,7 @@ pub(crate) trait ResolutionsServicePort: Clone + Send + Sync + 'static {
         Self: 'a;
 
     /// First unqualified identifier child of a `TSTypeReference` at `at`.
-    fn plain_type_name(&self, tree: &TypeScriptFile<'_>, at: Position) -> Option<Position>;
+    fn plain_type_name(&self, tree: &TypeScriptFile<'_>, at: Position) -> PlainTypeName;
 
     /// Nearest enclosing class, interface, type alias, enum, function, method, or file root.
     fn holder(&self, tree: &TypeScriptFile<'_>, at: Position) -> NodeId;

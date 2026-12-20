@@ -1,5 +1,5 @@
 //! Establish group demand and populate its shared relations.
-use super::types::{FillStage, UpfrontFillContext};
+use super::types::{FillStage, UpfrontFillContext, UpfrontRelations};
 use crate::file_visit::types::{
     FrozenScan, GroupKey, GroupWorkerState, PreparedGroup, UpfrontRelationIndex,
 };
@@ -14,7 +14,6 @@ use ryo_language::connection::concepts::facts::interface::FileFactsServicePort a
 use ryo_operators::run::interface::RunServicePort;
 use ryo_plan::lower::types::BindingNumber;
 use ryo_programs::bind::types::BoundPrograms;
-use ryo_relations::catalog::types::Relation;
 use ryo_table::table::types::Count;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::collections::BTreeMap;
@@ -42,7 +41,7 @@ pub trait UpfrontFillServicePort {
         group: &PreparedGroup,
         binding_nums: &[BindingNumber],
         verdicts: &[Verdict],
-    ) -> Vec<Relation>;
+    ) -> UpfrontRelations;
     /// Borrow the worker resources needed for group synchronization.
     type Sync<'a, 's, S, R>: From<(
             &'a Self,

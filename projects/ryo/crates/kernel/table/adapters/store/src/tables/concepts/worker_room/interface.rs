@@ -1,11 +1,12 @@
 //! Operations for worker room.
-use super::types::{DistinctScratch, PieceBlock, RoomStamp};
+use super::types::{DistinctScratch, KeyScratchEntries, PieceBlock, RoomStamp};
 use crate::tables::concepts::packed_table::types::{PackedId, PackedTable};
 use crate::tables::concepts::packed_words::types::WordsId;
 use crate::tables::types::StorePoint;
 
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::schema::Shape;
+use ryo_table::table::types::CellColumn;
 use ryo_table::table::types::CellWord;
 use ryo_table::table::types::MatchedRows;
 use ryo_table::table::types::RowCount;
@@ -18,7 +19,7 @@ pub trait WorkerRoomServicePort {
     /// Token returned when a measured operation begins.
     type Start;
     /// Clone a handle to this worker room's reusable key scratch pool for `DistinctKeys` release.
-    fn share_key_scratch(&self) -> Rc<RefCell<Vec<Vec<CellWord>>>>;
+    fn share_key_scratch(&self) -> Rc<RefCell<KeyScratchEntries>>;
     /// Identify the next table created on this worker.
     fn next_stamp(&self) -> RoomStamp;
     /// Allocate an identity for a newly packed table.
@@ -34,7 +35,7 @@ pub trait WorkerRoomServicePort {
     /// Reuse the canonical empty block of this shape.
     fn empty_packed(&self, shape: &Shape) -> PackedTable;
     /// Acquire a temporary buffer for sorting and deduplicating keys.
-    fn take_key_scratch(&self) -> Vec<CellWord>;
+    fn take_key_scratch(&self) -> CellColumn;
     /// Start measuring the selected worker operation.
     fn enter(&self, point: StorePoint) -> Self::Start;
     /// Close a lookup span with its result count.

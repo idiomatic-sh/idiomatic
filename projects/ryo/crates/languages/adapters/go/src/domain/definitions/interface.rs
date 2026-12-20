@@ -1,6 +1,8 @@
 //! Contract for the `definitions` domain concept.
 
-use super::types::{Annotation, Assignment, Declaration, DeclarationShape};
+use super::types::{
+    Annotation, Assignment, Declaration, DeclarationShape, DeclaredName, FoundDeclaration,
+};
 use crate::domain::file_view::types::{WalkWords, WalkedTree};
 use crate::domain::signature_lookup::types::SignatureRefinement;
 use ryo_language::AnnotatesRow;
@@ -15,11 +17,11 @@ pub(crate) trait DefinitionsServicePort {
     /// Classifies the declaration shape of `at`.
     fn shape(&self, tree: &WalkedTree<'_>, at: Position) -> DeclarationShape;
     /// Extracts a function or method declaration at `at`.
-    fn function_declaration(&self, tree: &WalkedTree<'_>, at: Position) -> Option<Declaration>;
+    fn function_declaration(&self, tree: &WalkedTree<'_>, at: Position) -> FoundDeclaration;
     /// Extracts a label declaration at `at`.
-    fn label_declaration(&self, tree: &WalkedTree<'_>, at: Position) -> Option<Declaration>;
+    fn label_declaration(&self, tree: &WalkedTree<'_>, at: Position) -> FoundDeclaration;
     /// Extracts a type declaration at `at`.
-    fn type_declaration(&self, tree: &WalkedTree<'_>, at: Position) -> Option<Declaration>;
+    fn type_declaration(&self, tree: &WalkedTree<'_>, at: Position) -> FoundDeclaration;
     /// Iterates constant/variable declarations at a `ValueSpec`.
     fn value_declarations<'a>(
         &'a self,
@@ -27,7 +29,7 @@ pub(crate) trait DefinitionsServicePort {
         at: Position,
     ) -> impl Iterator<Item = Declaration> + 'a;
     /// Extracts an import declaration at `at`.
-    fn import_declaration(&self, tree: &WalkedTree<'_>, at: Position) -> Option<Declaration>;
+    fn import_declaration(&self, tree: &WalkedTree<'_>, at: Position) -> FoundDeclaration;
     /// Iterates field/parameter/method/type-parameter declarations at a `Field`.
     fn field_declarations<'a>(
         &'a self,
@@ -46,7 +48,7 @@ pub(crate) trait DefinitionsServicePort {
         tree: &WalkedTree<'_>,
         symbols: &WalkWords<'_>,
         declaration: &Declaration,
-    ) -> Option<Symbol>;
+    ) -> DeclaredName;
     /// Iterates type annotations attached to declarations at `at`.
     fn annotations<'a>(
         &'a self,

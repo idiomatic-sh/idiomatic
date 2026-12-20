@@ -5,7 +5,8 @@ use crate::frame_owner::types::FrameLoan;
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
 use crate::kernels::concepts::band::schema::PairPhase;
 use crate::kernels::concepts::execute::schema::{
-    PairDescent, PairProbeOutcome, PairProbeState, RestrictedSelectFrame,
+    ExecuteNodeDemand, PairDescent, PairProbeOutcome, PairProbeState, PairUnwindStep,
+    PartnerTableRef, RestrictedSelectFrame, RestrictedTable,
 };
 use crate::kernels::concepts::kernel_inputs::interface::KernelInputsServicePort as _;
 use crate::kernels::concepts::partner_descent::interface::PartnerDescentServicePort;
@@ -89,7 +90,7 @@ where
         probe: &mut PairProbeState<'r, Store>,
         descent: PairDescent<'r, Store>,
         anti_args: &'r AntijoinArguments,
-    ) -> Result<Option<PlanNodeId>, OperatorFault> {
+    ) -> Result<ExecuteNodeDemand, OperatorFault> {
         let PairDescent {
             target_id,
             target_node,
@@ -104,14 +105,14 @@ where
                 keys,
                 policy,
             });
-            return Ok(Some(missing));
+            return Ok(ExecuteNodeDemand::NeedNode(missing));
         }
         let left_slot = OnceCell::new();
         let left_reader = self.pull_ready(target_id, 0.into(), &left_slot)?;
         let source_rows = usize::from(left_reader.rows());
         if source_rows != 0 && (source_rows < 128 || keys.len().saturating_mul(4) >= source_rows) {
             probe.phase = Some(PairProbePhase::Unwind { current: None });
-            return Ok(None);
+            return Ok(ExecuteNodeDemand::Ready);
         }
         let Some(left_shape) = target_node.source_shapes.first() else {
             return Err(OperatorFault::MissingInput);
@@ -128,7 +129,7 @@ where
             probe.phase = Some(PairProbePhase::Unwind {
                 current: Some(filtered_left),
             });
-            return Ok(None);
+            return Ok(ExecuteNodeDemand::Ready);
         }
         let next_descend = if let (
             Some(left_name),
@@ -179,7 +180,7 @@ where
             },
             None => PairProbePhase::Unwind { current: None },
         });
-        Ok(None)
+        Ok(ExecuteNodeDemand::Ready)
     }
 
     /// Descend one two-source `Form::Select` node during `Select` keyed partner restriction.
@@ -188,7 +189,7 @@ where
         probe: &mut PairProbeState<'r, Store>,
         descent: PairDescent<'r, Store>,
         sel_key: SelectedKey<'r>,
-    ) -> Result<Option<PlanNodeId>, OperatorFault> {
+    ) -> Result<ExecuteNodeDemand, OperatorFault> {
         let PairDescent {
             target_id,
             target_node,
@@ -205,14 +206,14 @@ where
                 keys,
                 policy,
             });
-            return Ok(Some(missing));
+            return Ok(ExecuteNodeDemand::NeedNode(missing));
         }
         let keyed_slot = OnceCell::new();
         let keyed_reader = self.pull_ready(target_id, keyed_ord, &keyed_slot)?;
         let source_rows = usize::from(keyed_reader.rows());
         if source_rows != 0 && (source_rows < 128 || keys.len().saturating_mul(4) >= source_rows) {
             probe.phase = Some(PairProbePhase::Unwind { current: None });
-            return Ok(None);
+            return Ok(ExecuteNodeDemand::Ready);
         }
         let Some(keyed_shape) = target_node.source_shapes.get(usize::from(keyed_ord)) else {
             return Err(OperatorFault::MissingInput);
@@ -232,7 +233,7 @@ where
             probe.phase = Some(PairProbePhase::Unwind {
                 current: Some(empty),
             });
-            return Ok(None);
+            return Ok(ExecuteNodeDemand::Ready);
         }
         let next_phase = if let (Some(step), Some(Producer::Node(other_id))) = (
             target_node.binding.as_ref(),
@@ -279,7 +280,7 @@ where
             filtered_source,
         });
         probe.phase = Some(next_phase);
-        Ok(None)
+        Ok(ExecuteNodeDemand::Ready)
     }
 
     /// Execute one restricted derived two-source select frame into a temporary owned table.
@@ -288,12 +289,14 @@ where
         frame: RestrictedSelectFrame<'_>,
         spec: SelectSpec<'_>,
         filtered_source: &Store::Table,
-        other: Option<&Store::Table>,
+        other: PartnerTableRef<'_, Store::Table>,
     ) -> Result<Store::Table, OperatorFault> {
         let other_slot = OnceCell::new();
         let other_read = match other {
-            Some(table) => self.0.run.buffers.store.read(table),
-            None => self.pull_ready(frame.id, frame.other_source, &other_slot)?,
+            PartnerTableRef::Restricted(table) => self.0.run.buffers.store.read(table),
+            PartnerTableRef::FullSource => {
+                self.pull_ready(frame.id, frame.other_source, &other_slot)?
+            }
         };
         let slot = <O::Writers as WritersServicePort>::Session::from((
             self.0.owner.policies().writers(),
@@ -338,9 +341,9 @@ where
         node: &BoundNode,
         args: &AntijoinArguments,
         filtered_left: Store::Table,
-        current: Option<Store::Table>,
+        current: RestrictedTable<Store::Table>,
     ) -> Result<Store::Table, OperatorFault> {
-        let next = if let Some(right_owned) = current {
+        let next = if let RestrictedTable::Present(right_owned) = current {
             let out = {
                 let right_read = self.0.run.buffers.store.read(&right_owned);
                 <<O::Policies as StepPoliciesServicePort>::Restricted as RestrictedBindingServicePort>::Session::from((self.0.owner.policies().restricted(), self.0.owner, self.0.run.buffers, &[right_read]))
@@ -381,7 +384,7 @@ where
         &mut self,
         frame: RestrictedSelectFrame<'_>,
         filtered_source: Store::Table,
-        current: Option<Store::Table>,
+        current: RestrictedTable<Store::Table>,
     ) -> Result<Store::Table, OperatorFault> {
         let step_result = {
             let mut recipes = <Eval::Recipes as WorkerRecipeServicePort>::Session::from((
@@ -420,9 +423,13 @@ where
                 phase,
                 reaches: [KeyReach::EveryPiece; 2],
             };
-            self.run_restricted_pair_table(frame, spec, &filtered_source, current.as_ref())
+            let other = match &current {
+                RestrictedTable::Present(table) => PartnerTableRef::Restricted(table),
+                RestrictedTable::Absent => PartnerTableRef::FullSource,
+            };
+            self.run_restricted_pair_table(frame, spec, &filtered_source, other)
         });
-        if let Some(other_owned) = current {
+        if let RestrictedTable::Present(other_owned) = current {
             self.0.run.buffers.store.release(other_owned);
         }
         self.0.run.buffers.store.release(filtered_source);
@@ -435,16 +442,18 @@ where
     fn unwind_one_pair_frame(
         &mut self,
         probe: &mut PairProbeState<'r, Store>,
-        current: Option<Store::Table>,
-    ) -> Result<Option<PairProbeOutcome<Store::Table>>, OperatorFault> {
+        current: RestrictedTable<Store::Table>,
+    ) -> Result<PairUnwindStep<Store::Table>, OperatorFault> {
         match probe.stack.last() {
             Some(PendingPairFrame::Anti { id: frame_id, .. }) => {
                 let missing_id = *frame_id;
-                if current.is_none()
+                if matches!(current, RestrictedTable::Absent)
                     && let Some(missing) = self.missing_node(missing_id, 1.into())?
                 {
-                    probe.phase = Some(PairProbePhase::Unwind { current });
-                    return Ok(Some(PairProbeOutcome::NeedNode(missing)));
+                    probe.phase = Some(PairProbePhase::Unwind { current: None });
+                    return Ok(PairUnwindStep::Resolved(PairProbeOutcome::NeedNode(
+                        missing,
+                    )));
                 }
                 let Some(PendingPairFrame::Anti {
                     id,
@@ -459,7 +468,7 @@ where
                 probe.phase = Some(PairProbePhase::Unwind {
                     current: Some(table),
                 });
-                Ok(None)
+                Ok(PairUnwindStep::Continue)
             }
             Some(PendingPairFrame::Select {
                 id: frame_id,
@@ -467,11 +476,13 @@ where
                 ..
             }) => {
                 let (missing_id, missing_ord) = (*frame_id, *frame_other);
-                if current.is_none()
+                if matches!(current, RestrictedTable::Absent)
                     && let Some(missing) = self.missing_node(missing_id, missing_ord)?
                 {
-                    probe.phase = Some(PairProbePhase::Unwind { current });
-                    return Ok(Some(PairProbeOutcome::NeedNode(missing)));
+                    probe.phase = Some(PairProbePhase::Unwind { current: None });
+                    return Ok(PairUnwindStep::Resolved(PairProbeOutcome::NeedNode(
+                        missing,
+                    )));
                 }
                 let Some(PendingPairFrame::Select {
                     id,
@@ -493,11 +504,11 @@ where
                 probe.phase = Some(PairProbePhase::Unwind {
                     current: Some(table),
                 });
-                Ok(None)
+                Ok(PairUnwindStep::Continue)
             }
-            None => Ok(Some(match current {
-                Some(owned) => PairProbeOutcome::Restricted(owned),
-                None => PairProbeOutcome::Fallback,
+            None => Ok(PairUnwindStep::Resolved(match current {
+                RestrictedTable::Present(owned) => PairProbeOutcome::Restricted(owned),
+                RestrictedTable::Absent => PairProbeOutcome::Fallback,
             })),
         }
     }

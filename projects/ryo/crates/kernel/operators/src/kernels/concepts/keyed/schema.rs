@@ -86,6 +86,11 @@ where
     pub left: S::Table,
 }
 
+/// Stack of pending outer antijoin frames while descending nested restricted antijoins.
+#[repr(transparent)]
+#[derive(Debug)]
+pub struct PendingAntiStack<F>(pub Vec<F>);
+
 /// Target metadata for executing a restricted select probe.
 pub(crate) struct SelectProbe<'a, S>
 where

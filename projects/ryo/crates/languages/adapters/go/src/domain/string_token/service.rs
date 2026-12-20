@@ -1,6 +1,7 @@
 //! Find a string token before decoding or interning a Go literal.
 
 use super::interface::StringTokenServicePort;
+use super::types::FoundStringToken;
 use crate::domain::file_view::types::WalkedTree;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
@@ -23,7 +24,7 @@ impl<I: Instruments> StringTokenService<I> {
 }
 
 impl<I: Instruments> StringTokenServicePort for StringTokenService<I> {
-    fn string_token(&self, tree: &WalkedTree<'_>, at: Position) -> Option<Position> {
+    fn string_token(&self, tree: &WalkedTree<'_>, at: Position) -> FoundStringToken {
         self.instruments.measure_leaf(
             PointName::from(concat!(
                 module_path!(),
@@ -36,6 +37,7 @@ impl<I: Instruments> StringTokenServicePort for StringTokenService<I> {
                     .iter()
                     .copied()
                     .find(|each| Kind::from((tree.table, *each)) == Kind::Token(Token::String))
+                    .into()
             },
         )
     }

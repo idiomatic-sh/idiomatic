@@ -1,6 +1,7 @@
 //! The `grammar` service's cases: moving about the library's tree held as plain data, and where `go/ast` ends a node.
 
 use super::interface::{GrammarAssemblyServicePort, GrammarServicePort, GrammarSpanServicePort};
+use super::types::RawNodes;
 use super::types::{
     ByteIndex, Concrete, GoText, GrammarForm, Index, Naming, NodeLink, NodePresence, Raw, Role,
 };
@@ -152,7 +153,7 @@ fn tree() -> Concrete<'static> {
     let named = Naming::Named;
     let bare = Naming::Anonymous;
     Concrete {
-        nodes: vec![
+        nodes: RawNodes::from(vec![
             raw(
                 GrammarForm::Source,
                 None,
@@ -209,7 +210,7 @@ fn tree() -> Concrete<'static> {
                 (25, 30),
                 at(Some(5), None, None, None, Some(6)),
             ),
-        ],
+        ]),
         text: GoText("L: {  // c\n                    a\n         b\n"),
     }
 }
@@ -254,14 +255,15 @@ fn answer(question: Input) -> String {
         ),
         Question::Parts => format!(
             "type at {}, lbrace at {}",
-            grammar
-                .field(&tree, Index(1), Role::Type)
+            Option::<Index>::from(grammar.field(&tree, Index(1), Role::Type))
                 .map_or(0, |each| each.0),
-            grammar
-                .spelled(&tree, Index(1), Token::Lbrace)
+            Option::<Index>::from(grammar.spelled(&tree, Index(1), Token::Lbrace))
                 .map_or(0, |each| each.0)
         ),
-        Question::Parent => format!("{:?}", grammar.parent_form(&tree, Index(2))),
+        Question::Parent => format!(
+            "{:?}",
+            Option::<GrammarForm>::from(grammar.parent_form(&tree, Index(2)))
+        ),
         Question::Ending(at) => grammar
             .ending(&tree, Index(u32::try_from(at).unwrap_or(u32::MAX)))
             .0
@@ -270,9 +272,10 @@ fn answer(question: Input) -> String {
             .next_token(&tree, Index(u32::try_from(at).unwrap_or(u32::MAX)))
             .0
             .to_string(),
-        Question::Label(at) => grammar
-            .empty_label(&tree, Index(u32::try_from(at).unwrap_or(u32::MAX)))
-            .map_or_else(|| "none".to_owned(), |each| each.0.to_string()),
+        Question::Label(at) => Option::<ByteIndex>::from(
+            grammar.empty_label(&tree, Index(u32::try_from(at).unwrap_or(u32::MAX))),
+        )
+        .map_or_else(|| "none".to_owned(), |each| each.0.to_string()),
     }
 }
 
@@ -317,7 +320,7 @@ fn check(service: &impl GrammarServicePort) {
     assert_eq!(service.stop(&input, Index(4)), ByteIndex(8));
     assert_eq!(
         service.parent_form(&input, name),
-        Some(GrammarForm::Labeled)
+        super::types::ParentForm::Present(GrammarForm::Labeled)
     );
     assert_eq!(
         service.children(&input, label).collect::<Vec<_>>(),
@@ -336,13 +339,22 @@ fn check(service: &impl GrammarServicePort) {
         service.named_count(&input, label),
         ryo_language::Count::from(2_usize)
     );
-    assert_eq!(service.first(&input, label), Some(name));
-    assert_eq!(service.field(&input, label, Role::Type), Some(name));
+    assert_eq!(
+        service.first(&input, label),
+        super::types::GrammarNode::Present(name)
+    );
+    assert_eq!(
+        service.field(&input, label, Role::Type),
+        super::types::GrammarNode::Present(name)
+    );
     assert_eq!(
         service.spelled(&input, label, Token::Lbrace),
-        Some(Index(3))
+        super::types::GrammarNode::Present(Index(3))
     );
     assert_eq!(service.next_token(&input, Index(3)), ByteIndex(20));
-    assert_eq!(service.empty_label(&input, label), Some(ByteIndex(20)));
+    assert_eq!(
+        service.empty_label(&input, label),
+        super::types::LabelEnd::Present(ByteIndex(20))
+    );
     assert_eq!(service.written(&input, name), GoText("L"));
 }

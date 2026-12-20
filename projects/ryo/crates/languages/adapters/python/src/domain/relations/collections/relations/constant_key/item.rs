@@ -99,7 +99,7 @@ ryo_language::fills! {
                 rows.partial(ReportText::from(STORAGE_REFUSED), Missing::Any);
                 return;
             }
-            let found = owner.nodes.keyed_place(file.syntax.file, file.syntax.tree, key)
+            let found = Option::from(owner.nodes.keyed_place(file.syntax.file, file.syntax.tree, key))
                 .and_then(|place| Some((place, file.buffers.keys.classes.get(usize::from(owner.nodes.index_of(place))).copied().flatten()?)));
             if let Some((place, class)) = found {
                 let (id, key) = (

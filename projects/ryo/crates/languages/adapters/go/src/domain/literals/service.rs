@@ -8,7 +8,7 @@ use super::constants::{
 use super::interface::{LiteralTextServicePort, LiteralsServicePort};
 use super::types::{
     Code, DecodedString, Delimiter, Digits, Escaped, Glyph, Octet, Radix, SpelledNumber,
-    StringOccurrence, Unquoted, Written,
+    StringOccurrence, Unquoted, UnquotedLiteral, Written,
 };
 use ryo_language::Instruments;
 use ryo_language::PointName;
@@ -144,12 +144,13 @@ fn between(literal: Written<'_>, delimiter: Delimiter) -> Option<Written<'_>> {
 }
 
 impl<I: Instruments> LiteralTextServicePort for LiteralsService<I> {
-    fn unquoted<'a>(&self, literal: Written<'a>) -> Option<Unquoted<'a>> {
+    fn unquoted<'a>(&self, literal: Written<'a>) -> UnquotedLiteral<'a> {
         if let Some(content) = between(literal, QUOTE) {
             interpreted(content)
         } else {
             between(literal, BACK_QUOTE).map(raw)
         }
+        .into()
     }
 }
 
@@ -168,7 +169,7 @@ impl<I: Instruments> LiteralsServicePort for LiteralsService<I> {
             let _span = &measurement;
             DecodedString {
                 at,
-                text: self.unquoted(literal),
+                text: Option::from(self.unquoted(literal)),
             }
         })
     }

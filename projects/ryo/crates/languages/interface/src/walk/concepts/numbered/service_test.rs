@@ -848,11 +848,13 @@ fn numbered_metadata_belongs_to_the_selected_walk_instance() {
     assert!(
         !plain
             .capabilities()
+            .0
             .contains(&OptionalCapability::DocumentLink)
     );
     assert!(
         words
             .capabilities()
+            .0
             .contains(&OptionalCapability::DocumentLink)
     );
 

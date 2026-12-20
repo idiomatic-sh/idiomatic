@@ -7,7 +7,8 @@ use super::interface::{
 use crate::domain::model_lexical::constants::MODULE;
 use crate::domain::model_lexical::interface::ModelLexicalServicePort;
 use crate::domain::model_lexical::types::{
-    LexicalModel, NameHazard, NamespaceKey, NodeClass, ScopeForm, ScopeRedirect, TypedTree,
+    LexicalModel, NameHazard, NamespaceKey, NodeClass, RedirectTarget, ScopeForm, ScopeOpening,
+    ScopeRedirect, TypedTree,
 };
 use crate::domain::model_names::types::NameCode;
 use ryo_language::Instruments;
@@ -59,7 +60,7 @@ impl<I: Instruments, L: ModelLexicalServicePort> ModelDeclarationsServicePort
             while matches!(
                 self.lexical
                     .scope_form(self.lexical.entry(&model.class, scope)),
-                Some(ScopeForm::Comprehension | ScopeForm::Generator)
+                ScopeOpening::Opens(ScopeForm::Comprehension | ScopeForm::Generator)
             ) {
                 scope = self.lexical.scope_at(model, scope);
             }
@@ -76,27 +77,22 @@ impl<I: Instruments, L: ModelLexicalServicePort> ModelDeclarationsServicePort
         around
     }
 
-    fn redirect_of(
-        &self,
-        model: &LexicalModel,
-        scope: Position,
-        name: NameCode,
-    ) -> Option<ScopeRedirect> {
+    fn redirect_of(&self, model: &LexicalModel, scope: Position, name: NameCode) -> RedirectTarget {
         if model.declared.is_empty() {
-            return None;
+            return RedirectTarget::Unredirected;
         }
-        model.declared.get(&NamespaceKey { scope, name }).copied()
+        RedirectTarget::from(model.declared.get(&NamespaceKey { scope, name }).copied())
     }
 
     fn redirected(&self, model: &LexicalModel, scope: Position, name: NameCode) -> Position {
         match self.redirect_of(model, scope, name) {
-            Some(ScopeRedirect::Global) => MODULE,
-            Some(ScopeRedirect::Nonlocal) => model
+            RedirectTarget::Redirected(ScopeRedirect::Global) => MODULE,
+            RedirectTarget::Redirected(ScopeRedirect::Nonlocal) => model
                 .targets
                 .get(&NamespaceKey { scope, name })
                 .copied()
                 .unwrap_or_else(|| self.function_around(model, scope)),
-            None => scope,
+            RedirectTarget::Unredirected => scope,
         }
     }
 }

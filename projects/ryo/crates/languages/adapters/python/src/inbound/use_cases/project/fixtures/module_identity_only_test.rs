@@ -4,7 +4,7 @@
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::module_context::types::ModuleContexts;
-use crate::domain::project_namespace::types::EntryPresence;
+use crate::domain::project_namespace::types::ObservedPresence;
 use crate::fixtures::contract::QuietKit;
 use crate::inbound::use_cases::project::factory as project_factory;
 
@@ -197,7 +197,7 @@ where
         &self,
         request: &ProjectRequest<'_>,
         path: &FilePath,
-    ) -> Option<EntryPresence> {
+    ) -> ObservedPresence {
         self.inner.directory_presence(request, path)
     }
 }
