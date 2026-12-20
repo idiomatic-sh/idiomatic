@@ -35,6 +35,7 @@ use crate::connection::types::LanguageConnection;
 use crate::connection::types::{Coverage, FileRelation, Recognition, RenderSupport};
 use crate::project::concepts::linked::interface::LinkedServicePort as ProjectEngine;
 
+use crate::connection::concepts::walk_engine::types::OptionalCapabilities;
 use ryo_operators::run::types::TextCarriage;
 use ryo_relations::{
     catalog::types::{Expansions, Relation},
@@ -149,10 +150,8 @@ impl VisitServicePort for StubReader {
 struct StubWalk;
 impl WalkEngine for StubWalk {
     type Reader<'a> = StubReader;
-    fn capabilities(
-        &self,
-    ) -> crate::connection::concepts::walk_engine::types::OptionalCapabilities {
-        crate::connection::concepts::walk_engine::types::OptionalCapabilities::default()
+    fn capabilities(&self) -> OptionalCapabilities {
+        OptionalCapabilities::default()
     }
     fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> {
         ParseConfigurationIdentity::from("")

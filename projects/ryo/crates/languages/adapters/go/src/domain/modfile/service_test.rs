@@ -1,6 +1,7 @@
 //! Tests for `ModfileService`.
 
 use super::interface::ModfileServicePort;
+use super::types::DecodedToken;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::extras::types::Extra;
@@ -72,13 +73,7 @@ impl Output for Capture {
     fn enter(&mut self, kind: Kind, start: Offset) {
         self.0.push(Event::Enter(kind, start));
     }
-    fn emit_token(
-        &mut self,
-        kind: Kind,
-        start: Offset,
-        end: Offset,
-        decoded: super::types::DecodedToken<'_>,
-    ) {
+    fn emit_token(&mut self, kind: Kind, start: Offset, end: Offset, decoded: DecodedToken<'_>) {
         self.0.push(Event::Token(
             kind,
             start,
@@ -128,14 +123,14 @@ fn succeeds() {
         word,
         Offset::from(0_u32),
         Offset::from(6_u32),
-        super::types::DecodedToken::Raw,
+        DecodedToken::Raw,
     );
     Output::emit_token(
         out,
         word,
         Offset::from(6_u32),
         Offset::from(12_u32),
-        super::types::DecodedToken::Decoded(NameText::from("path")),
+        DecodedToken::Decoded(NameText::from("path")),
     );
     out.leave(Offset::from(12_u32));
     let built = TreeRead::finished(builder);

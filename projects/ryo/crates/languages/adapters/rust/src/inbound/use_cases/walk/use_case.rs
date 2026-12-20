@@ -461,7 +461,7 @@ where
                 if request.fields == FieldRequest::Wanted {
                     let classify = provider.ports.fields.classify(&scratch.parser.token_bits);
                     let mut fields = tree.take_fields();
-                    for (index, field) in (0_u32..=u32::MAX).zip(&mut fields) {
+                    for (index, field) in (0_u32..=u32::MAX).zip(&mut fields.0) {
                         *field = classify(tree.as_ref(), Position::from(index));
                     }
                     tree.publish_fields(fields);
@@ -697,11 +697,11 @@ where
                         let mut files = sink.take();
                         let mut spans = sink.take();
                         for row in worker.ports.mentions.fill(&mut file.view, request.words) {
-                            occurrences.push(row.occurrence);
-                            owners.push(row.owner);
-                            targets.push(row.target);
-                            files.push(row.file);
-                            spans.push(row.span);
+                            occurrences.0.push(row.occurrence);
+                            owners.0.push(row.owner);
+                            targets.0.push(row.target);
+                            files.0.push(row.file);
+                            spans.0.push(row.span);
                         }
                         sink.column(occurrences);
                         sink.column(owners);

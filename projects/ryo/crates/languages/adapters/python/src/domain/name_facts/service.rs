@@ -6,12 +6,13 @@ use super::types::{
     NameFactsInputs, ParameterPlace, ParameterPlaceMatch, PassedName, Refinement,
 };
 use crate::domain::model::types::TextBuffer;
+use crate::domain::model_lexical::types::FoundNode;
 use crate::domain::model_names::interface::NameBatchServicePort;
 use crate::domain::name_facts::constants::{
     KEYWORD_ONLY, POSITIONAL_ONLY, POSITIONAL_OR_KEYWORD, VAR_KEYWORD, VAR_POSITIONAL,
 };
 use crate::domain::node::interface::NodeServicePort;
-use crate::domain::node::types::{FoundNode, NodePosition, Numbered, SyntaxFile};
+use crate::domain::node::types::{NodePosition, Numbered, SyntaxFile};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::EVERYTHING;
 use crate::domain::syntax::types::Kind;

@@ -26,6 +26,7 @@ use ryo_language::author::types::{ByteSlice, Bytes, SyntaxCompleteness, ToolMess
 use ryo_language::connection::concepts::facts::interface::{
     CatalogFillServicePort as LanguageCatalogFill, FileFactsServicePort, NamedFillServicePort,
 };
+use ryo_language::connection::concepts::facts::types::NamedFillOutcomes;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::connection::types::{
     FactAnswer, FileColumn, FileCompleteness, FileRelation, FileRows, FillCompleteness, FillExtent,
@@ -104,10 +105,7 @@ impl<T: TableFillServicePort> LanguageCatalogFill for VisitFactSink<'_, &mut T> 
 }
 
 impl<T: TableFillServicePort> NamedFillServicePort for VisitFactSink<'_, &mut [&mut T]> {
-    fn named(
-        self,
-        _: NamedRequest<'_, '_>,
-    ) -> ryo_language::connection::concepts::facts::types::NamedFillOutcomes {
+    fn named(self, _: NamedRequest<'_, '_>) -> NamedFillOutcomes {
         let status = match self.0.fills_are_complete() {
             FillCompleteness::Complete => FileRows::Complete,
             FillCompleteness::Incomplete => {
@@ -116,10 +114,10 @@ impl<T: TableFillServicePort> NamedFillServicePort for VisitFactSink<'_, &mut [&
         };
         for sink in self.1 {
             let mut col = sink.take();
-            col.push(CellWord::from(0_u64));
+            col.0.push(CellWord::from(0_u64));
             sink.column(col);
         }
-        ryo_language::connection::concepts::facts::types::NamedFillOutcomes(vec![Ok(status)])
+        NamedFillOutcomes(vec![Ok(status)])
     }
 }
 
@@ -208,7 +206,7 @@ where
         words: &mut named_dict,
     });
     expect_replay(
-        rows.len() == 1 && matches!(rows.first(), Some(Ok(FileRows::Complete))),
+        rows.0.len() == 1 && matches!(rows.0.first(), Some(Ok(FileRows::Complete))),
         "fact_access named fill forwarding diverged",
     )
 }

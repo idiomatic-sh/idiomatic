@@ -12,13 +12,14 @@ use crate::domain::model_declarations::interface::{
 };
 use crate::domain::model_lexical::constants::{MODULE, NO_NODE, WILDCARD};
 use crate::domain::model_lexical::interface::ModelLexicalServicePort;
+use crate::domain::model_lexical::types::FoundNode;
+use crate::domain::model_lexical::types::RedirectTarget;
 use crate::domain::model_lexical::types::{
     LexicalModel, NameUse, NamespaceKey, NodeClass, ScopeRedirect, TypedTree,
 };
 use crate::domain::model_names::constants::{NO_NAME, UNKNOWN_NAME};
 use crate::domain::model_names::interface::FindNameServicePort;
 use crate::domain::model_names::types::{FoundName, NameCode, NameTable};
-use crate::domain::node::types::FoundNode;
 use crate::domain::syntax::constants::DOT;
 use ruff_python_ast::{Alias, AnyNodeRef, Identifier, ParameterWithDefault};
 use ryo_language::ByteSpan;
@@ -92,10 +93,8 @@ impl<
         let mut around = self.declarations.function_around(model, scope);
         while around != MODULE {
             match self.declarations.redirect_of(model, around, name) {
-                crate::domain::model_lexical::types::RedirectTarget::Redirected(
-                    ScopeRedirect::Global,
-                ) => return None,
-                crate::domain::model_lexical::types::RedirectTarget::Unredirected
+                RedirectTarget::Redirected(ScopeRedirect::Global) => return None,
+                RedirectTarget::Unredirected
                     if self
                         .definitions_of(definitions, around, name)
                         .iter()
@@ -108,10 +107,8 @@ impl<
                 {
                     return Some(around);
                 }
-                crate::domain::model_lexical::types::RedirectTarget::Redirected(
-                    ScopeRedirect::Nonlocal,
-                )
-                | crate::domain::model_lexical::types::RedirectTarget::Unredirected => {}
+                RedirectTarget::Redirected(ScopeRedirect::Nonlocal)
+                | RedirectTarget::Unredirected => {}
             }
             around = self.declarations.function_around(model, around);
         }

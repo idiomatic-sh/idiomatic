@@ -2,6 +2,7 @@
 use super::constants::NO_ARGUMENT;
 use super::interface::DirectiveRowsServicePort;
 use super::interface::ProloguesServicePort;
+use super::types::PrologueDirective;
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::name_facts::interface::NameFactsServicePort;
@@ -107,9 +108,9 @@ where
         tree: &TypeScriptFile<'_>,
         symbols: &mut WordSink<'_>,
         at: Position,
-    ) -> super::types::PrologueDirective {
+    ) -> PrologueDirective {
         let Some(literal) = self.literal_of(tree, at) else {
-            return super::types::PrologueDirective::Absent;
+            return PrologueDirective::Absent;
         };
         let enclosing = self.syntax.parent(tree, at);
         let holds_prologue = match self.syntax.kind(tree, enclosing) {
@@ -125,7 +126,7 @@ where
             Kind::Node(_) | Kind::Token(_) | Kind::Extra(_) | Kind::Pattern(_) => false,
         };
         if !holds_prologue {
-            return super::types::PrologueDirective::Absent;
+            return PrologueDirective::Absent;
         }
         if !self
             .directive_names
@@ -133,7 +134,7 @@ where
             .take_while(|statement| *statement != at)
             .all(|statement| self.literal_of(tree, statement).is_some())
         {
-            return super::types::PrologueDirective::Absent;
+            return PrologueDirective::Absent;
         }
         self.written(tree, symbols, literal).into()
     }
@@ -167,8 +168,7 @@ where
                 .views
                 .of_kinds(file, &[Kind::Node(Node::ExpressionStatement)])
             {
-                let super::types::PrologueDirective::Present(word) =
-                    reader.directive(file, &mut words, at)
+                let PrologueDirective::Present(word) = reader.directive(file, &mut words, at)
                 else {
                     continue;
                 };

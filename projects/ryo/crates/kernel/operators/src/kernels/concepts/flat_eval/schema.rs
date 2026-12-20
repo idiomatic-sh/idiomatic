@@ -2,9 +2,13 @@
 use crate::compare::types::{Comparator, Scalar, SymbolSet, WholeNumber};
 use crate::operator_catalog::collections::operators::select::types::{Candidates, Selection};
 use crate::steps::types::SourceOrdinal;
+use core::ops::Deref;
+use core::ops::DerefMut;
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::CellWord;
 use ryo_table::table::types::Count;
+use std::slice::Iter as SliceIter;
+use std::vec::IntoIter as VecIntoIter;
 
 /// Outcome of evaluating a flat compiled check slice against a row tuple.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -249,7 +253,7 @@ impl<C> Default for CompiledChecks<'_, C> {
     }
 }
 
-impl<'a, C> core::ops::Deref for CompiledChecks<'a, C> {
+impl<'a, C> Deref for CompiledChecks<'a, C> {
     type Target = Vec<FlatCheck<'a, C>>;
 
     fn deref(&self) -> &Self::Target {
@@ -257,7 +261,7 @@ impl<'a, C> core::ops::Deref for CompiledChecks<'a, C> {
     }
 }
 
-impl<C> core::ops::DerefMut for CompiledChecks<'_, C> {
+impl<C> DerefMut for CompiledChecks<'_, C> {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.0
     }
@@ -283,7 +287,7 @@ impl<'a, C> AsRef<[FlatCheck<'a, C>]> for CompiledChecks<'a, C> {
 
 impl<'a, C> IntoIterator for CompiledChecks<'a, C> {
     type Item = FlatCheck<'a, C>;
-    type IntoIter = std::vec::IntoIter<FlatCheck<'a, C>>;
+    type IntoIter = VecIntoIter<FlatCheck<'a, C>>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.0.into_iter()
@@ -292,7 +296,7 @@ impl<'a, C> IntoIterator for CompiledChecks<'a, C> {
 
 impl<'b, 'a, C> IntoIterator for &'b CompiledChecks<'a, C> {
     type Item = &'b FlatCheck<'a, C>;
-    type IntoIter = std::slice::Iter<'b, FlatCheck<'a, C>>;
+    type IntoIter = SliceIter<'b, FlatCheck<'a, C>>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.0.iter()
@@ -319,7 +323,7 @@ impl<C> Default for CompiledProjections<'_, C> {
     }
 }
 
-impl<'a, C> core::ops::Deref for CompiledProjections<'a, C> {
+impl<'a, C> Deref for CompiledProjections<'a, C> {
     type Target = Vec<FlatProj<'a, C>>;
 
     fn deref(&self) -> &Self::Target {
@@ -327,7 +331,7 @@ impl<'a, C> core::ops::Deref for CompiledProjections<'a, C> {
     }
 }
 
-impl<C> core::ops::DerefMut for CompiledProjections<'_, C> {
+impl<C> DerefMut for CompiledProjections<'_, C> {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.0
     }
@@ -353,7 +357,7 @@ impl<'a, C> AsRef<[FlatProj<'a, C>]> for CompiledProjections<'a, C> {
 
 impl<'a, C> IntoIterator for CompiledProjections<'a, C> {
     type Item = FlatProj<'a, C>;
-    type IntoIter = std::vec::IntoIter<FlatProj<'a, C>>;
+    type IntoIter = VecIntoIter<FlatProj<'a, C>>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.0.into_iter()
@@ -362,7 +366,7 @@ impl<'a, C> IntoIterator for CompiledProjections<'a, C> {
 
 impl<'b, 'a, C> IntoIterator for &'b CompiledProjections<'a, C> {
     type Item = &'b FlatProj<'a, C>;
-    type IntoIter = std::slice::Iter<'b, FlatProj<'a, C>>;
+    type IntoIter = SliceIter<'b, FlatProj<'a, C>>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.0.iter()

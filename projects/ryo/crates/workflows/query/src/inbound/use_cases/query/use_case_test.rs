@@ -6,6 +6,7 @@ use super::fixtures;
 use super::fixtures::contract::{self, CASES};
 use super::fixtures::{CountingKernelLoad, DummyMissing, FakeScan, HarnessOptions, ScanBehavior};
 use super::interface::QueryUseCase;
+use super::types::BatchQueryRequests;
 use super::types::{
     BatchQueryRequest, Boundary, CacheSelection, ClosedWorkersLimit, CorpusSelection, DiskListing,
     ExecutableMode, FailedPort, InlineSource, MaxRows, MemorySelection, PackCacheSelection,
@@ -596,9 +597,9 @@ fn run_unknown_language_scenario() -> Result<OutcomeSummary, QueryError> {
     let good_req = fixtures::single_rule_request(vec![("b.txt", "ok")]);
     let mut results = harness
         .use_case
-        .query_batch(super::types::BatchQueryRequests(vec![good_req, bad_req]));
-    let _good = results.remove(0_usize)?;
-    let bad = results.remove(0_usize)?;
+        .query_batch(BatchQueryRequests(vec![good_req, bad_req]));
+    let _good = results.0.remove(0_usize)?;
+    let bad = results.0.remove(0_usize)?;
     Ok(OutcomeSummary {
         numbers: sorted_numbers(&bad),
         load_calls: 0_usize,
@@ -767,10 +768,10 @@ fn run_refused_disk_requests_scenario() -> Result<OutcomeSummary, QueryError> {
     let broken = full_disk_query_request(root, "broken", fixtures::broken_query());
     let mut unknown = full_disk_query_request(root, "unknown", fixtures::line_count_query());
     unknown.language = QueryLanguage::Named(LanguageName::from("unknown".to_owned()));
-    let answers = uc.query_batch(super::types::BatchQueryRequests(vec![broken, unknown]));
+    let answers = uc.query_batch(BatchQueryRequests(vec![broken, unknown]));
     assert!(
         matches!(
-            answers.as_slice(),
+            answers.0.as_slice(),
             [
                 Err(QueryError::Unrunnable { .. }),
                 Err(QueryError::SourceLanguage { .. })
@@ -781,6 +782,7 @@ fn run_refused_disk_requests_scenario() -> Result<OutcomeSummary, QueryError> {
     assert_eq!(scans.load(Ordering::SeqCst), 0_usize);
     assert_disk_refusal_point_counts(&kit);
     Err(answers
+        .0
         .into_iter()
         .last()
         .expect("second refusal")
@@ -1830,9 +1832,9 @@ fn run_fixed_budget_probe_error_scenario() -> OutcomeSummary {
             .query(query_req.clone())
             .expect_err("query fails even on warm cache")
     ));
-    let batch = broken_uc.query_batch(super::types::BatchQueryRequests(vec![query_req]));
-    assert_eq!(batch.len(), 1_usize);
-    assert!(matches!(batch.first(), Some(Err(err)) if is_mem_io(err)));
+    let batch = broken_uc.query_batch(BatchQueryRequests(vec![query_req]));
+    assert_eq!(batch.0.len(), 1_usize);
+    assert!(matches!(batch.0.first(), Some(Err(err)) if is_mem_io(err)));
     OutcomeSummary {
         numbers: vec![2_i64],
         load_calls: 0_usize,
@@ -2192,9 +2194,9 @@ fn run_dynamic_disk_multi_root_scenario() -> Result<OutcomeSummary, QueryError> 
 
     let req_a = full_disk_query_request(dir_a.path(), "r1", fixtures::line_count_query());
     let req_b = full_disk_query_request(dir_b.path(), "r1", fixtures::line_count_query());
-    let batch = uc.query_batch(super::types::BatchQueryRequests(vec![req_a, req_b]));
-    let report_a = batch[0].as_ref().expect("root A query succeeds");
-    let report_b = batch[1].as_ref().expect("root B query succeeds");
+    let batch = uc.query_batch(BatchQueryRequests(vec![req_a, req_b]));
+    let report_a = batch.0[0].as_ref().expect("root A query succeeds");
+    let report_b = batch.0[1].as_ref().expect("root B query succeeds");
     assert_eq!(report_a.rows.len(), 1_usize);
     assert_eq!(report_b.rows.len(), 2_usize);
 
@@ -2427,9 +2429,7 @@ fn run_typed_round_tally_and_node_counters_scenario() -> OutcomeSummary {
     let events = Events::default();
     let mut batch_slot = None;
     events.observe(|| {
-        batch_slot = Some(
-            uc.query_batch_with_tally(super::types::BatchQueryRequests(vec![ok_req, bad_req])),
-        );
+        batch_slot = Some(uc.query_batch_with_tally(BatchQueryRequests(vec![ok_req, bad_req])));
     });
     let batch = batch_slot.expect("observed batch result");
     assert!(

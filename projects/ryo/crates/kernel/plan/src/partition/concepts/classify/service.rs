@@ -302,7 +302,7 @@ impl<
             return Locality::Local;
         }
         let mut components: Vec<usize> = (0..select.sources.len()).collect();
-        for term in self.columns.flattened_condition(&select.condition) {
+        for term in self.columns.flattened_condition(&select.condition).0 {
             let Some(EqualityPair { left, right }) =
                 Option::<EqualityPair>::from(self.columns.equality_columns(steps, select, term))
             else {
@@ -445,7 +445,7 @@ impl<
                         steps,
                         mode,
                         sliced_held,
-                        excluded,
+                        excluded: &excluded.0,
                         local_class,
                         local: &local,
                     };

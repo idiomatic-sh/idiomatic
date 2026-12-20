@@ -7,6 +7,7 @@ use crate::domain::declarations::types::Grouping;
 use crate::domain::expressions::interface::ExpressionsServicePort;
 use crate::domain::expressions::types::Conversion;
 use crate::domain::grammar::interface::GrammarServicePort;
+use crate::domain::grammar::types::ParentForm;
 use crate::domain::grammar::types::{ByteIndex, Concrete, GrammarForm, Index, NodePresence};
 use crate::domain::nodes::types::Node;
 use crate::domain::pieces::interface::PiecesServicePort;
@@ -85,8 +86,7 @@ impl<
             return Descent::Below;
         }
         let kind = if kind == Node::CaseClause
-            && self.grammar.parent_form(tree, at)
-                == crate::domain::grammar::types::ParentForm::Present(GrammarForm::Select)
+            && self.grammar.parent_form(tree, at) == ParentForm::Present(GrammarForm::Select)
         {
             Node::CommClause
         } else {

@@ -5,6 +5,7 @@ use crate::prepare::concepts::prefix::schema::FieldBinding;
 use crate::prepare::concepts::prefix::schema::PrefixColumnProjection;
 use crate::prepare::concepts::prefix::schema::ResidualFilter;
 use crate::prepare::concepts::prefix::schema::{KindConstraint, PrefixColMap, RegState};
+use crate::prepare::concepts::prefix::types::BoundNodeChecks;
 use crate::prepare::concepts::prefix::types::ConditionNeeds;
 use crate::prepare::concepts::prefix::types::FieldConstraint;
 use crate::prepare::concepts::prefix::types::Lowering;
@@ -195,10 +196,7 @@ impl<I: Instruments> PrefixFieldsServicePort for PrefixFieldsService<I> {
             FieldBinding::Applied
         }
     }
-    fn bind_nodes(
-        &self,
-        registers: &[RegState],
-    ) -> Lowering<crate::prepare::concepts::prefix::types::BoundNodeChecks> {
+    fn bind_nodes(&self, registers: &[RegState]) -> Lowering<BoundNodeChecks> {
         let kit = &self.instruments;
         let point = concat!(module_path!(), stringify!(::bind_nodes)).into();
         let start = kit.enter(point);
@@ -207,9 +205,7 @@ impl<I: Instruments> PrefixFieldsServicePort for PrefixFieldsService<I> {
             for register in registers {
                 nodes.push(Option::<NodeCheck>::from(register)?);
             }
-            Some(crate::prepare::concepts::prefix::types::BoundNodeChecks(
-                nodes,
-            ))
+            Some(BoundNodeChecks(nodes))
         })();
         let outcome = if result.is_some() {
             stringify!(Bound)

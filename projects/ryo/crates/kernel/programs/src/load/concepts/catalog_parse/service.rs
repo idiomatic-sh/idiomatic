@@ -167,7 +167,7 @@ fn record_parsed_rules(
 ) -> Count {
     let mut pack_rule = rule_builder();
     let mut parsed_count = 0_usize;
-    let mut iter = programs.into_iter();
+    let mut iter = programs.0.into_iter();
     for rule in rules
         .iter()
         .filter(|rule| classify_rule_text(rule.text) == RuleTextState::Written)

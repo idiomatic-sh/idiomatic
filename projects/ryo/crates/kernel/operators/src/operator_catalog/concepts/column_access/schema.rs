@@ -2,17 +2,20 @@
 use crate::operator_catalog::concepts::row_write::schema::{
     InternalRow, JoinedFields, ProjectedRow,
 };
+use core::ops::Deref;
+use core::ops::DerefMut;
 use ryo_table::column_read::interface::ColumnReadServicePort;
 use ryo_table::table::types::{CellKind, CellWord, RowNumber};
 use std::iter::{self, Once};
 use std::slice::Iter;
+use std::vec::IntoIter as VecIntoIter;
 
 /// Ordered column cursors opened together for one table scan.
 #[repr(transparent)]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ColumnCursors<C>(pub(crate) Vec<C>);
 
-impl<C> core::ops::Deref for ColumnCursors<C> {
+impl<C> Deref for ColumnCursors<C> {
     type Target = Vec<C>;
 
     fn deref(&self) -> &Self::Target {
@@ -20,7 +23,7 @@ impl<C> core::ops::Deref for ColumnCursors<C> {
     }
 }
 
-impl<C> core::ops::DerefMut for ColumnCursors<C> {
+impl<C> DerefMut for ColumnCursors<C> {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.0
     }
@@ -46,7 +49,7 @@ impl<C> AsRef<[C]> for ColumnCursors<C> {
 
 impl<C> IntoIterator for ColumnCursors<C> {
     type Item = C;
-    type IntoIter = std::vec::IntoIter<C>;
+    type IntoIter = VecIntoIter<C>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.0.into_iter()

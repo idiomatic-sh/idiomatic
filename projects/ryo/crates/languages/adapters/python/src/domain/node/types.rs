@@ -13,6 +13,8 @@ use ryo_language::NameText;
 use ryo_language::Offset;
 use ryo_language::Position;
 use ryo_language::author::types::SyntaxCompleteness;
+use std::ops::Deref;
+use std::ops::DerefMut;
 
 /// Whether the parser read the whole file, and whether its lexer did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -129,7 +131,7 @@ pub(crate) struct WalkBuffers {
     /// Open node end offsets during syntax walking.
     pub(crate) open_ends: Vec<Offset>,
     /// Reusable host list for string-annotation expansion rounds.
-    pub(crate) hosts: crate::domain::string_annotations::types::HostPositions,
+    pub(crate) hosts: HostPositions,
 }
 
 /// Completed syntax AST lent after walking a file, with token streams and temporary walk buffers
@@ -223,46 +225,19 @@ impl From<NodePosition> for Option<Position> {
     }
 }
 
-/// Outcome of resolving a typed AST node reference.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum FoundNode<'f> {
-    /// A typed syntax node was resolved.
-    Present(AnyNodeRef<'f>),
-    /// No typed syntax node exists for the query.
-    Absent,
-}
-
-impl<'f> From<Option<AnyNodeRef<'f>>> for FoundNode<'f> {
-    fn from(value: Option<AnyNodeRef<'f>>) -> Self {
-        match value {
-            Some(node) => Self::Present(node),
-            None => Self::Absent,
-        }
-    }
-}
-
-impl<'f> From<FoundNode<'f>> for Option<AnyNodeRef<'f>> {
-    fn from(value: FoundNode<'f>) -> Self {
-        match value {
-            FoundNode::Present(node) => Some(node),
-            FoundNode::Absent => None,
-        }
-    }
-}
-
 /// Reusable buffer of pre-order typed syntax nodes.
 #[repr(transparent)]
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct TypedNodes<'t>(pub Vec<AnyNodeRef<'t>>);
 
-impl<'t> std::ops::Deref for TypedNodes<'t> {
+impl<'t> Deref for TypedNodes<'t> {
     type Target = Vec<AnyNodeRef<'t>>;
     fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 
-impl std::ops::DerefMut for TypedNodes<'_> {
+impl DerefMut for TypedNodes<'_> {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.0
     }
@@ -273,14 +248,14 @@ impl std::ops::DerefMut for TypedNodes<'_> {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct ChildFields<'t>(pub Vec<ChildField<'t>>);
 
-impl<'t> std::ops::Deref for ChildFields<'t> {
+impl<'t> Deref for ChildFields<'t> {
     type Target = Vec<ChildField<'t>>;
     fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 
-impl std::ops::DerefMut for ChildFields<'_> {
+impl DerefMut for ChildFields<'_> {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.0
     }
@@ -303,3 +278,13 @@ impl<'t> From<Option<&'t Expr>> for OptionalExpr<'t> {
         }
     }
 }
+
+/// Reusable list of string-literal host positions classified as type expressions.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct HostPositions(pub Vec<Position>);
+
+/// Reusable list of token positions collected during literal scanning.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct TokenPositions(pub Vec<Position>);

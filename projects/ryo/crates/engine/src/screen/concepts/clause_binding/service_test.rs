@@ -1,6 +1,10 @@
 //! Distinct clause identities share the dictionary selected by the caller.
 use super::interface::ClauseBindingServicePort;
 use crate::scan::service_test;
+use crate::screen::concepts::clauses::types::BoundShapeClauses;
+use crate::screen::concepts::clauses::types::BoundWordClauses;
+use crate::screen::concepts::clauses::types::ShapeClauseDedup;
+use crate::screen::concepts::clauses::types::WordClauseDedup;
 use crate::screen::concepts::clauses::types::{ClauseSpelling, RawClause, WordClauseOrigin};
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
@@ -15,8 +19,8 @@ fn shape_and_word_clauses_deduplicate_and_flag_unknown_terms() {
     check(&super::factory::new(service_test::dictionaries(Off), Off));
 }
 fn check(binder: &impl ClauseBindingServicePort) {
-    let mut shapes = crate::screen::concepts::clauses::types::BoundShapeClauses::default();
-    let mut shape_dedup = crate::screen::concepts::clauses::types::ShapeClauseDedup::default();
+    let mut shapes = BoundShapeClauses::default();
+    let mut shape_dedup = ShapeClauseDedup::default();
     let (kinds, fields) = ([NameText::from("alpha")], [NameText::from("body")]);
     let known = RawClause(Arc::new(BTreeSet::from([ClauseSpelling(Box::from(
         "k:alpha",
@@ -35,15 +39,13 @@ fn check(binder: &impl ClauseBindingServicePort) {
     let id_unknown =
         binder.intern_shape_clause(&unknown, &kinds, &fields, &mut shapes, &mut shape_dedup);
     assert_eq!(
-        shapes.get(id_unknown.0).map(|clause| clause.has_unknown),
+        shapes.0.get(id_unknown.0).map(|clause| clause.has_unknown),
         Some(Presence::Present)
     );
 
     let mut dict = service_test::dictionaries(Off).layer(&FrozenDictionary::default());
-    let (mut word_clauses, mut word_dedup) = (
-        crate::screen::concepts::clauses::types::BoundWordClauses::default(),
-        crate::screen::concepts::clauses::types::WordClauseDedup::default(),
-    );
+    let (mut word_clauses, mut word_dedup) =
+        (BoundWordClauses::default(), WordClauseDedup::default());
     let raw_word = RawClause(Arc::new(BTreeSet::from([ClauseSpelling(Box::from(
         "token",
     ))])));

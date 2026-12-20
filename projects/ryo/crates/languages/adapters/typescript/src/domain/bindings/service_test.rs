@@ -10,6 +10,7 @@ use crate::fixtures::contracts as fixture;
 use ryo_language::DeclarationKind;
 use ryo_language::FrozenDictionary;
 use ryo_language::InternServicePort as Dictionaries;
+use ryo_language::NameText;
 use ryo_language::Offset;
 use ryo_language::Position;
 use ryo_language::TreesServicePort as FileTrees;
@@ -53,8 +54,7 @@ fn subject(service: &impl BindingsServicePort, count: usize) -> &'static str {
     );
     let mut sink = syntax.word_sink(&mut dict, &mut buf);
     let sym = service.certainty(&mut sink, &candidates);
-    let word =
-        Option::<ryo_language::NameText<'_>>::from(syntax.text_of(&sink, sym)).map(<&str>::from);
+    let word = Option::<NameText<'_>>::from(syntax.text_of(&sink, sym)).map(<&str>::from);
     if word == Some("unique") {
         "unique"
     } else {

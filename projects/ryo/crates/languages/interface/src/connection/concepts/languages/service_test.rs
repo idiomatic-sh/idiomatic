@@ -20,6 +20,7 @@ use crate::connection::concepts::vocabulary::types::{
 use crate::connection::concepts::walk_engine::interface::{
     NumberedReaderServicePort as NumberedReader, WalkEngineServicePort as WalkEngine,
 };
+use crate::connection::concepts::walk_engine::types::OptionalCapabilities;
 use crate::connection::concepts::{project_rows, vocabulary};
 use crate::connection::errors::{ProjectError, WalkError};
 use crate::connection::interface::ConnectionServicePort as _;
@@ -68,10 +69,8 @@ impl VisitServicePort for EmptyReader {
 
 impl WalkEngine for ExtWalk {
     type Reader<'a> = EmptyReader;
-    fn capabilities(
-        &self,
-    ) -> crate::connection::concepts::walk_engine::types::OptionalCapabilities {
-        crate::connection::concepts::walk_engine::types::OptionalCapabilities::default()
+    fn capabilities(&self) -> OptionalCapabilities {
+        OptionalCapabilities::default()
     }
     fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> {
         ParseConfigurationIdentity::from("")
@@ -233,7 +232,7 @@ fn reads_and_skipped_over_linked_languages() {
     );
 
     let skipped = languages.skipped();
-    let keys: Vec<&'static str> = skipped.keys().copied().map(Into::into).collect();
+    let keys: Vec<&'static str> = skipped.0.keys().copied().map(Into::into).collect();
     assert_eq!(
         keys,
         vec!["build", "cache", "dist"],
@@ -242,7 +241,7 @@ fn reads_and_skipped_over_linked_languages() {
     let name_first = LanguageName::from("first".to_owned());
     let name_second = LanguageName::from("second".to_owned());
     assert_eq!(
-        skipped.get(&SkippedDirectory::literal(b"cache")),
+        skipped.0.get(&SkippedDirectory::literal(b"cache")),
         Some(&vec![&name_first, &name_second]),
         "shared skipped directory lists both languages in link order"
     );

@@ -102,10 +102,10 @@ impl<
                 excluded,
                 LocalClassCandidate::At(*class_step),
             );
-            if self.columns.locality_at(&local, *class_step) == Locality::Local
+            if self.columns.locality_at(&local.0, *class_step) == Locality::Local
                 && self
                     .classes
-                    .is_local_class(steps, rule, &local, *class_step)
+                    .is_local_class(steps, rule, &local.0, *class_step)
                     == ClassCheck::Local
             {
                 return local;
@@ -177,7 +177,7 @@ impl<
                 return true;
             }
             let target = Count::from(alias);
-            terms.iter().any(|term| {
+            terms.0.iter().any(|term| {
                 let Some(EqualityPair { left, right }) = Option::<EqualityPair>::from(
                     self.columns.equality_columns(steps, select, term),
                 ) else {
@@ -212,7 +212,7 @@ impl<
             || {
                 let local: Vec<Locality> = self
                     .compute_local_steps(steps, rule, AnchorMode::Ordinary, &[])
-                    .into();
+                    .0;
                 let scopes: Vec<StepScope> = local
                     .iter()
                     .map(|&loc| match loc {
@@ -236,14 +236,14 @@ impl<
         loop {
             let local = self.file_steps_by(steps, rule, mode, sliced_held, &excluded);
             let mut loose = Vec::new();
-            for (place, &loc) in local.iter().enumerate() {
+            for (place, &loc) in local.0.iter().enumerate() {
                 let step_num = StepNumber::from(place);
                 if loc == Locality::Local
                     && matches!(steps[..].get(place), Some(OperatorCall::Base(_)))
                     && self.anchors.is_wide_base(steps, step_num, sliced_held) == BaseScope::Wide
                     && self.anchors.is_file_hosted(steps, step_num)
                         == HostedFileColumns::HasFileColumn
-                    && self.slice_readers_bind_file(steps, rule, step_num, &local)
+                    && self.slice_readers_bind_file(steps, rule, step_num, &local.0)
                         == FileBinding::Unbound
                 {
                     loose.push(step_num);
@@ -252,7 +252,7 @@ impl<
             if loose.is_empty() {
                 return local;
             }
-            excluded.extend(loose);
+            excluded.0.extend(loose);
         }
     }
 }

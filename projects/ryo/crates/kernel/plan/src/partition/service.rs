@@ -76,7 +76,7 @@ impl<
     fn partition_rule(&self, steps: &Steps, rule: RuleOrdinal) -> PartitionedRule {
         let held = self.relations.project_catalog_relations(steps);
         let ordinary = self.locality.classify_scopes(steps, rule);
-        let slice = self.compute_file_slice(steps, rule, &held);
+        let slice = self.compute_file_slice(steps, rule, &held.0);
         let cut = self
             .cuts
             .compute_rule_cut(steps, rule, &ordinary.local, &ordinary.scopes);
@@ -100,8 +100,8 @@ impl<
         let exact = self
             .locality
             .compute_local_steps(steps, rule, AnchorMode::Sliced, held);
-        if self.columns.locality_at(&exact, written_emit.step) != Locality::Local
-            || self.relations.has_unsliced_host(steps, &exact) == UnslicedHost::Present
+        if self.columns.locality_at(&exact.0, written_emit.step) != Locality::Local
+            || self.relations.has_unsliced_host(steps, &exact.0) == UnslicedHost::Present
         {
             return RuleSlice::Unsliced;
         }
@@ -109,6 +109,7 @@ impl<
             return RuleSlice::Unsliced;
         }
         let sliced_scopes = exact
+            .0
             .iter()
             .map(|&loc| match loc {
                 Locality::Local => StepScope::PerFile,

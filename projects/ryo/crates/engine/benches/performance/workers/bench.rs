@@ -3,8 +3,10 @@ use crate::corpus::{self, FixtureFile};
 use crate::fake_store::{self, Store, TestTable};
 use crate::walk::EmptyHost;
 use crate::{graph, worker};
+use completeness::types::RulePartials;
 use instrumentation::recording::Recorder;
 use instrumentation::{Instruments, Off, PointName};
+use outcomes::types::QueuedFrontiers;
 use ryo_engine::answers;
 use ryo_engine::answers::interface::AnswersServicePort;
 use ryo_engine::answers::types::{AnswerWord, AnswerWords, RowKeeping};
@@ -59,6 +61,7 @@ use ryo_engine::scan::types::{
     LanguageWalkSnapshot, RequestPlace, ScanCounters, SyntaxGate,
 };
 use ryo_engine::screen::interface::{ScreenPreparationServicePort as _, ScreenServicePort};
+use ryo_engine::screen::types::PositionWordBuffer;
 use ryo_engine::screen::types::{NonAsciiBareWord, ScreenPlan, ScreenRequirements, ScreenTarget};
 use ryo_engine::source_read::interface::SourceReadServicePort as CrossFileSource;
 use ryo_engine::source_read::types::ProjectSource;
@@ -237,7 +240,11 @@ where
         return Err(ReplayError::new("function shape must contain Id column"));
     };
     let limit = O::extent_limit(origins, tree_cols, NodeExtent::Embedded);
-    if O::ancestors_of(origins, tree_cols, &[Position::from(2_u32)], limit).len() < 2 {
+    if O::ancestors_of(origins, tree_cols, &[Position::from(2_u32)], limit)
+        .0
+        .len()
+        < 2
+    {
         return Err(ReplayError::new(
             "ancestors_of failed to return nested parent nodes",
         ));
@@ -266,7 +273,7 @@ where
             &[],
             limit,
         );
-        if ids != vec![Position::from(2_u32)] {
+        if ids.0 != vec![Position::from(2_u32)] {
             return Err(ReplayError::new(
                 "extract_filtered_node_ids mismatched row 0",
             ));
@@ -278,7 +285,7 @@ where
             RowCount::from(1_usize),
             CrossingKeyFilter::Nodes(NodeKeyFilter {
                 column: id_col,
-                allowed: &ids,
+                allowed: &ids.0,
             }),
             &[],
         )
@@ -418,10 +425,7 @@ where
         ByteSlice::from(b"".as_slice()),
         NameText::from("target"),
     );
-    let (mut cache, mut out) = (
-        screening_pass::types::PositionWordBuffer::default(),
-        screening_pass::types::PositionWordBuffer::default(),
-    );
+    let (mut cache, mut out) = (PositionWordBuffer::default(), PositionWordBuffer::default());
     if ScreeningPassServicePort::project_position_words(
         &pass,
         &[sym],
@@ -434,7 +438,7 @@ where
         &mut cache,
         &mut out,
     ) != NonAsciiBareWord::Absent
-        || out.len() != 1
+        || out.0.len() != 1
     {
         return Err(ReplayError::new("project_position_words contract failed"));
     }
@@ -467,10 +471,7 @@ where
         request: RequestPlace::from(1_u32),
         ..enabled
     };
-    let (mut queued, mut counters) = (
-        outcomes::types::QueuedFrontiers::default(),
-        ScanCounters::default(),
-    );
+    let (mut queued, mut counters) = (QueuedFrontiers::default(), ScanCounters::default());
     OutcomesServicePort::witness_empty_request(&outcomes, &enabled, &mut queued);
     let empty_partials = OutcomesServicePort::finish_cut_rule_frontier(
         &outcomes,
@@ -480,12 +481,12 @@ where
             language: FileLanguage::Unclaimed,
         },
         CutCarry::Empty,
-        completeness::types::RulePartials::default(),
+        RulePartials::default(),
         &mut queued,
         &mut counters,
     )
     .map_err(|err| ReplayError::new(format!("outcomes frontier check failed: {err:?}")))?;
-    if !empty_partials.is_empty() || queued.len() != 2 {
+    if !empty_partials.0.is_empty() || queued.0.len() != 2 {
         return Err(ReplayError::new(
             "outcomes frontier queueing count mismatched",
         ));
@@ -514,6 +515,7 @@ where
         &[],
         core::iter::empty(),
     )
+    .0
     .is_empty()
     {
         return Err(ReplayError::new(

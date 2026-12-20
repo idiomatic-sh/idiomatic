@@ -491,8 +491,8 @@ impl<I: Instruments, D: Dictionaries> Fillers for ConnWalk<I, D> {
                 let label_cell = CellWord::from(u64::from(u32::from(label_word)));
                 for column in schema.columns {
                     let mut cells = sink.take();
-                    cells.clear();
-                    cells.reserve(file.named_rows);
+                    cells.0.clear();
+                    cells.0.reserve(file.named_rows);
                     for row_idx in 0_usize..file.named_rows {
                         let cell = match column.kind {
                             CellKind::Symbol => label_cell,
@@ -501,7 +501,7 @@ impl<I: Instruments, D: Dictionaries> Fillers for ConnWalk<I, D> {
                                 CellWord::from(u64::try_from(row_idx).unwrap_or(u64::MAX))
                             }
                         };
-                        cells.push(cell);
+                        cells.0.push(cell);
                     }
                     sink.column(cells);
                 }

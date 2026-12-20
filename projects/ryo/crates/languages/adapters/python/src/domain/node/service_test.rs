@@ -1,9 +1,10 @@
 //! The `node` service's cases: the field a token fills under the node that holds it, and what a walked file answers for an id.
 use super::interface::NodeServicePort;
-use super::types::{FoundNode, NodePosition, TypedNodes, WalkedAst, WalkedAstView};
+use super::types::{NodePosition, TypedNodes, WalkedAst, WalkedAstView};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::labels::types::Field;
+use crate::domain::model_lexical::types::FoundNode;
 use crate::domain::node::types::Numbered;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;

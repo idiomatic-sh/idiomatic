@@ -21,7 +21,7 @@ pub trait QueryUseCase: Send + Sync {
 
     /// Runs every request in `requests` as one coordinated job and answers one `Result` per slot
     /// in original request order.
-    fn query_batch(&self, requests: BatchQueryRequests) -> BatchQueryOutcomes;
+    fn query_batch(&self, requests: BatchQueryRequests) -> BatchQueryOutcomes<QueryError>;
 
     /// Runs every request in `requests` as one coordinated job and returns both per-slot results
     /// and the typed per-round [`QueryBatchReport::round_tally`] even when all slots fail.

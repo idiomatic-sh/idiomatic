@@ -4,7 +4,7 @@ use crate::compare::types::{
 };
 use crate::kernels::concepts::band::schema::PairPhase;
 use crate::kernels::concepts::execute::schema::{
-    KernelProgress, NodeDemand, PairDescent, PairPartner, PairProbeOutcome, PairProbeState,
+    ExecuteNodeDemand, KernelProgress, PairDescent, PairPartner, PairProbeOutcome, PairProbeState,
     PartnerTableRef, RestrictedSelectFrame, RestrictedTable,
 };
 use crate::kernels::concepts::kernel_dispatch::interface::KernelDispatchServicePort;
@@ -197,7 +197,7 @@ fn check<'scope, 'r>(
     assert_eq!(service.frame().rows_in, 4_u64.into());
     assert_eq!(
         service.descend_pair_select(&mut probe, valid, key),
-        Ok(NodeDemand::Ready)
+        Ok(ExecuteNodeDemand::Ready)
     );
     assert!(matches!(
         probe.phase,

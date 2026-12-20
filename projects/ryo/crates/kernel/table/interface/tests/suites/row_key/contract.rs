@@ -5,6 +5,7 @@ use ryo_table::row_key::interface::RowKeyServicePort;
 use ryo_table::row_key::types::InlineKey;
 use ryo_table::row_lookup::types::IndexSpare;
 use ryo_table::table::interface::TableServicePort as _;
+use ryo_table::table::types::RowBuffer;
 use ryo_table::table::types::{CellWord, RowNumber};
 use std::borrow::Borrow as _;
 
@@ -43,8 +44,8 @@ fn borrowed_key_survives_source_reuse() {
 }
 
 fn check_grouping(service: &impl RowKeyServicePort) {
-    let mut order = ryo_table::table::types::RowBuffer::default();
-    let mut kept = ryo_table::table::types::RowBuffer::default();
+    let mut order = RowBuffer::default();
+    let mut kept = RowBuffer::default();
     let columns = [[3, 2, 3, 3], [4, 4, 4, 9]]
         .into_iter()
         .map(|col| col.into_iter().map(CellWord::from));
@@ -52,5 +53,5 @@ fn check_grouping(service: &impl RowKeyServicePort) {
         service.first_rows(columns, 4.into(), &mut order, &mut kept),
         3.into()
     );
-    assert_eq!(kept, [0, 1, 3].map(RowNumber::from));
+    assert_eq!(kept.0, [0, 1, 3].map(RowNumber::from));
 }

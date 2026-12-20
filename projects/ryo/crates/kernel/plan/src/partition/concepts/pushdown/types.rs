@@ -71,9 +71,9 @@ pub(super) struct SlotPushdown {
 pub(super) struct SelectPushdownPlan {
     /// Per-slot filter pushes in ascending slot order.
     pub slots: Vec<SlotPushdown>,
-    /// Conjuncts remaining in `SelectArguments::condition`.
+    /// `PlanConjuncts` remaining in `SelectArguments::condition`.
     pub kept_cond: Vec<PlanExpression>,
-    /// Conjuncts remaining in `ProbeMark::Filtered`, if the select carried one.
+    /// `PlanConjuncts` remaining in `ProbeMark::Filtered`, if the select carried one.
     pub kept_probe: Vec<PlanExpression>,
 }
 

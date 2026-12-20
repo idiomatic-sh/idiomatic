@@ -130,15 +130,15 @@ impl<
         let right = self.resolve.call_input(state, call, SlotName(ARG_RIGHT))?;
         let left_on = self.checks.arg_words(call, SlotName(ARG_LEFT_ON))?;
         let right_on = self.checks.arg_words(call, SlotName(ARG_RIGHT_ON))?;
-        if left_on.is_empty() || left_on.len() != right_on.len() {
+        if left_on.0.is_empty() || left_on.0.len() != right_on.0.len() {
             return Err(self.checks.bad_arg(
                 call,
                 SlotName(ARG_RIGHT_ON),
                 ArgumentFault::MatchingKeys,
             ));
         }
-        let mut key_cols = Vec::with_capacity(left_on.len());
-        for (l_name, r_name) in left_on.iter().zip(&right_on) {
+        let mut key_cols = Vec::with_capacity(left_on.0.len());
+        for (l_name, r_name) in left_on.0.iter().zip(&right_on.0) {
             let l_col = self
                 .checks
                 .find_column(&left.fields, ColumnKey(&l_name.0), call.span)?;
@@ -175,15 +175,15 @@ impl<
         let right = self.resolve.call_input(state, call, SlotName(ARG_RIGHT))?;
         let left_on = self.checks.arg_words(call, SlotName(ARG_LEFT_ON))?;
         let right_on = self.checks.arg_words(call, SlotName(ARG_RIGHT_ON))?;
-        if left_on.is_empty() || left_on.len() != right_on.len() {
+        if left_on.0.is_empty() || left_on.0.len() != right_on.0.len() {
             return Err(self.checks.bad_arg(
                 call,
                 SlotName(ARG_RIGHT_ON),
                 ArgumentFault::MatchingKeys,
             ));
         }
-        let mut key_cols = Vec::with_capacity(left_on.len());
-        for (l_name, r_name) in left_on.iter().zip(&right_on) {
+        let mut key_cols = Vec::with_capacity(left_on.0.len());
+        for (l_name, r_name) in left_on.0.iter().zip(&right_on.0) {
             let l_col = self
                 .checks
                 .find_column(&left.fields, ColumnKey(&l_name.0), call.span)?;

@@ -9,6 +9,7 @@ use super::types::{
 use instrumentation::{CountAmount, Instruments};
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
 use ryo_query::inbound::use_cases::query::types::BatchQueryRequest;
+use ryo_query::inbound::use_cases::query::types::BatchQueryRequests;
 
 /// Measuring wrapper implementing [`LintEntryServicePort`] for `Linter`: skips empty batches
 /// immediately and records `sdk.linter.lint` with `rows_in` and `rows_out` counts for every
@@ -22,7 +23,7 @@ pub(super) struct LintEntryService<U, K> {
 }
 
 impl<U: QueryUseCase, K: Instruments> LintEntryServicePort for LintEntryService<U, K> {
-    fn lint(&self, requests: QueryRequests) -> LintOutcomes {
+    fn lint(&self, requests: QueryRequests) -> LintOutcomes<LintError> {
         LintOutcomes(
             schemas::read(requests.0).map_or_else(|_| Vec::new(), |batch| self.lint_round(batch)),
         )
@@ -49,9 +50,8 @@ impl<U: QueryUseCase, K: Instruments> LintEntryService<U, K> {
             requests.into_iter().map(BatchQueryRequest::from).collect();
         let answers: Vec<Result<QueryReport, LintError>> = self
             .inner
-            .query_batch(
-                ryo_query::inbound::use_cases::query::types::BatchQueryRequests(core_requests),
-            )
+            .query_batch(BatchQueryRequests(core_requests))
+            .0
             .into_iter()
             .map(|result| result.map(QueryReport::from).map_err(LintError::from))
             .collect();

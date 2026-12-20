@@ -185,7 +185,7 @@ fn producer_not_read_is_absent() {
         NodeTable::Empty
     ));
     assert!(matches!(work.worker.rows(0.into()), NodeRows::Absent));
-    assert!(!work.worker.frame().scratch.fills.contains(&1.into()));
+    assert!(!work.worker.frame().scratch.fills.0.contains(&1.into()));
 }
 
 const SOURCE: &str =

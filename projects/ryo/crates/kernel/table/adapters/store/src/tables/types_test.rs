@@ -35,6 +35,7 @@ use std::ops::Deref;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::thread::Thread;
+use worker_room::types::RoomSpan;
 #[path = "../../tests/support/store/factory.rs"]
 pub(crate) mod graph;
 
@@ -92,7 +93,7 @@ pub(crate) fn context_with_instruments<I, R>(
 ) -> Rc<impl WorkerTableServicePort<Kit = I>>
 where
     I: Instruments,
-    R: WorkerRoomServicePort<Start = worker_room::types::RoomSpan<I>>,
+    R: WorkerRoomServicePort<Start = RoomSpan<I>>,
 {
     let indexes = Rc::new(indexes());
     let populations =

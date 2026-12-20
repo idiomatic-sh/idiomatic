@@ -4,6 +4,7 @@
 //! and a file whose module's `go.mod` was refused is not examined.
 
 use super::interface::LinksServicePort;
+use super::types::GoFileNote;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::fact_notes::types::{ImportNote, ImportPath, ImportSpelling, Note};
@@ -140,7 +141,7 @@ fn subject(service: &impl LinksServicePort, (file, path): Input) -> Value {
         .iter()
         .map(|each| FilePath::from((*each).to_owned()))
         .collect();
-    let notes: Vec<super::types::FileNote> = FILES
+    let notes: Vec<GoFileNote> = FILES
         .iter()
         .map(|each| {
             (*each == file)

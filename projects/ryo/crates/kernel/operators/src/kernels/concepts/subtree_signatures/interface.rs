@@ -1,5 +1,5 @@
 //! Intern complete signatures against reachable subtree members.
-use super::types::{NodeClass, NodeClasses, SignatureStream, SubtreeMembers};
+use super::types::{NodeClasses, SignatureStream, SubtreeMembers, SubtreeNodeClass};
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_relations::cells::types::NodeId;
 use ryo_table::column_read::interface::ColumnReadServicePort;
@@ -28,7 +28,7 @@ pub(crate) trait SubtreeSignaturesServicePort: ColumnReadServicePort {
         fields: &'a SignatureFields<'_, Self>,
         member: &'a Self::Member,
         classes: &'a NodeClasses,
-    ) -> SignatureStream<impl Iterator<Item = NodeClass> + Clone + 'a>;
+    ) -> SignatureStream<impl Iterator<Item = SubtreeNodeClass> + Clone + 'a>;
     /// Reuse the class of the first complete, equal signature.
     fn intern<'a>(
         &self,
@@ -36,7 +36,7 @@ pub(crate) trait SubtreeSignaturesServicePort: ColumnReadServicePort {
         member: &'a Self::Member,
         classes: &NodeClasses,
         index: &mut Self::Representatives<'a>,
-    ) -> Result<NodeClass, OperatorFault>;
+    ) -> Result<SubtreeNodeClass, OperatorFault>;
     /// Classify in postorder, retaining missing classes for cycles and incomplete subtrees.
     fn classify(
         &self,

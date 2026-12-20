@@ -1,8 +1,8 @@
 //! Parser extensions for embedded dialects and lazy semantic projections.
-use super::types::{FlowSemanticsOutput, PatternSemantics};
 use crate::domain::file_view::types::{
     FlowFacts, FlowInput, ParserScratch, PatternFacts, ScriptInput, SemanticFacts, TokenSpellings,
 };
+use crate::domain::file_view::types::{FlowSemanticsOutput, PatternSemantics};
 use crate::domain::syntax::types::Dialect;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::concepts::source_words::types::SourceWords;

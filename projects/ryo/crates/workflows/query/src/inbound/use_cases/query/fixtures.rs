@@ -90,6 +90,7 @@ use ryo_plan::lower::types::{
 };
 use ryo_plan::partition::types::{RuleCut, RuleSlice};
 use ryo_programs::load::errors::RuleRefusal;
+use ryo_programs::load::types::LoadedRuleGroups;
 use ryo_programs::load::types::{
     Admission, AdmittedRule, HostFiles, HostSlicing, InventoryNeed, LayoutUse, LoadEntry,
     LoadedRules, ProgramParts, Programs, RefusedRule, RuleCoverage,
@@ -516,16 +517,18 @@ fn load_one_fixture_group(
 }
 
 impl LoadOutboundPort for CountingKernelLoad {
-    fn load(&self, groups: LoadGroups<'_>) -> crate::outbound::load::types::LoadedRuleGroups {
+    fn load(&self, groups: LoadGroups<'_>) -> LoadedRuleGroups {
         let _prev = self.calls.fetch_add(1_usize, Ordering::SeqCst);
         let rec = Recorder::default();
         let lower = plan_factory::lower(rec.clone());
         let prepare = plan_factory::prepare(catalog_factory::dictionaries(rec.clone()), rec);
-        groups
-            .groups
-            .iter()
-            .map(|group| load_one_fixture_group(group, &lower, &prepare))
-            .collect()
+        LoadedRuleGroups(
+            groups
+                .groups
+                .iter()
+                .map(|group| load_one_fixture_group(group, &lower, &prepare))
+                .collect(),
+        )
     }
 }
 

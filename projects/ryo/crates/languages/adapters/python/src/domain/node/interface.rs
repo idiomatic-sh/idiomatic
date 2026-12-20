@@ -1,8 +1,7 @@
 //! The `node` concept's interface.
-use super::types::{
-    FoundNode, NodePosition, Numbered, SyntaxFile, TypedIndex, TypedNodes, WalkedAstView,
-};
+use super::types::{NodePosition, Numbered, SyntaxFile, TypedIndex, TypedNodes, WalkedAstView};
 use crate::domain::labels::types::Field;
+use crate::domain::model_lexical::types::FoundNode;
 use crate::domain::model_lexical::types::{EmbeddedSite, TypedTree};
 use crate::domain::model_names::interface::NameBatchServicePort;
 use crate::domain::syntax::types::Kind;

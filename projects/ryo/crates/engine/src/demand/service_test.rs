@@ -3,7 +3,10 @@ use super::interface::DemandServicePort;
 use crate::demand::types::DemandRelation;
 
 use crate::answers::types::RowKeeping;
+use crate::file_visit::types::FileDemandCache;
 use crate::file_visit::types::FrozenScan;
+use crate::file_visit::types::HostRefusals;
+use crate::file_visit::types::PreparedGroups;
 use crate::scan::errors::FileRefusal;
 use crate::scan::types::BindingPlace;
 use crate::scan::types::OpenCounters;
@@ -314,7 +317,7 @@ fn check(service: &impl DemandServicePort) {
         vocabularies: Box::new([]),
         paths: &[],
         catalog: crate::scan::concepts::catalog_snapshot::service_test::snapshot(),
-        groups: crate::file_visit::types::PreparedGroups::default(),
+        groups: PreparedGroups::default(),
         target_languages: FxHashSet::default(),
         cut_bindings: FxHashSet::default(),
         open_counters: OpenCounters::default(),
@@ -325,8 +328,8 @@ fn check(service: &impl DemandServicePort) {
         rows: RowKeeping::OnePerKey,
         request: RequestPlace::from(0_u32),
     }];
-    let mut cached = super::types::FileDemandCache::default();
-    let refusals = super::types::HostRefusals::default();
+    let mut cached = FileDemandCache::default();
+    let refusals = HostRefusals::default();
     let rules = EnabledRules {
         selection: SelectionNumber::from(0_u32),
         rules: &enabled,
@@ -379,7 +382,7 @@ fn check(service: &impl DemandServicePort) {
             .has_plan,
         Presence::Absent
     );
-    assert_eq!(cached.len(), 2);
+    assert_eq!(cached.0.len(), 2);
 }
 
 #[test]

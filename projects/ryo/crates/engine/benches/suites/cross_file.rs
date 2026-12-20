@@ -18,6 +18,7 @@ use ryo_engine::cross_file::concepts::carry::{
 };
 use ryo_engine::cross_file::concepts::evaluate::interface::EvaluateServicePort;
 use ryo_engine::cross_file::concepts::framing::interface::FramingServicePort;
+use ryo_engine::cross_file::concepts::framing::types::CarriedNodeSet;
 use ryo_engine::cross_file::concepts::joined::types::{FrontierSlotKey, JoinedHandovers};
 use ryo_engine::cross_file::concepts::last_reader::{
     interface::{HandoverRetentionServicePort, LastReaderServicePort},
@@ -358,10 +359,12 @@ where
         rule,
         plan,
         emit_node,
-        &ryo_engine::cross_file::concepts::framing::types::CarriedNodeSet::default(),
+        &CarriedNodeSet::default(),
     );
-    if FramingServicePort::project_relations_for_rule(framing, programs, rule).is_empty()
-        || !reusable.is_empty()
+    if FramingServicePort::project_relations_for_rule(framing, programs, rule)
+        .0
+        .is_empty()
+        || !reusable.0.is_empty()
     {
         return Err(ReplayError::new(
             "EvaluateServicePort framing/repeats failed",
@@ -400,7 +403,7 @@ where
         && u64::from(TextCount::from(&dict)) == 0
         && format!("{scratch:?}").contains("host_tables: 0")
         && budget_ok == BudgetCheck::Fits
-        && admitted.is_empty();
+        && admitted.0.is_empty();
     ok.then_some(())
         .ok_or_else(|| ReplayError::new("EvaluateServicePort accessor contract check failed"))
 }

@@ -1,7 +1,9 @@
 //! Implementation of `ResolutionsServicePort`: finds plain type names and enclosing declaration holders.
 use super::interface::ResolutionsServicePort;
 use super::interface::ResolvesRowsServicePort;
+use super::types::PlainTypeName;
 use crate::domain::bindings::interface::BindingsServicePort;
+use crate::domain::bindings::types::ResolvedDeclaration;
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::name_facts::interface::NameFactsServicePort;
@@ -65,13 +67,9 @@ where
     where
         Self: 'a;
 
-    fn plain_type_name(
-        &self,
-        tree: &TypeScriptFile<'_>,
-        at: Position,
-    ) -> super::types::PlainTypeName {
+    fn plain_type_name(&self, tree: &TypeScriptFile<'_>, at: Position) -> PlainTypeName {
         if self.syntax.kind(tree, at) != Kind::Node(Node::TSTypeReference) {
-            return super::types::PlainTypeName::Absent;
+            return PlainTypeName::Absent;
         }
         self.names
             .nodes(tree, at)
@@ -128,9 +126,7 @@ where
                 .views
                 .of_kinds(file, &[Kind::Node(Node::TSTypeReference)])
             {
-                let super::types::PlainTypeName::Present(written) =
-                    reader.plain_type_name(file, at)
-                else {
+                let PlainTypeName::Present(written) = reader.plain_type_name(file, at) else {
                     continue;
                 };
                 let name = reader.names.identifier(file, &mut words, written);
@@ -139,7 +135,7 @@ where
                     bindings.indexed(file, &mut index);
                 }
                 let index = file.model.bindings.borrow();
-                let crate::domain::bindings::types::ResolvedDeclaration::Present(definition) =
+                let ResolvedDeclaration::Present(definition) =
                     bindings.declaration(file, &index, written)
                 else {
                     continue;

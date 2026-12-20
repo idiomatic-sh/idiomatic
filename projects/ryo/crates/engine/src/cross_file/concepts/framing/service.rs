@@ -4,6 +4,8 @@ use super::interface::{
     BoundFactsServicePort, BoundHostsServicePort, FrameEntryServicePort, FramingServicePort,
 };
 use super::schema::{InventoryNumbers, RenumberedHostCell, RulePlan};
+use super::types::BoundHostTables;
+use super::types::RuleRelations;
 use super::types::{
     BoundRequestFacts, CacheAdmission, CarriedInputNode, FactBindInput, FrameEntryInput,
     FramedEval, FramedParts, HostBindRequest, LoadIndex, LoadSourceKey, RawWorkEntry, RequestIndex,
@@ -312,14 +314,10 @@ where
         HRet: HandoverRetentionServicePort<S> + 'a,
         I: 'a;
 
-    fn project_relations_for_rule(
-        &self,
-        programs: &Programs,
-        rule: RuleOrdinal,
-    ) -> super::types::RuleRelations {
+    fn project_relations_for_rule(&self, programs: &Programs, rule: RuleOrdinal) -> RuleRelations {
         let mut rels = Vec::new();
         let Ok(bases) = ProgramBasesView::from((programs, rule)).0 else {
-            return super::types::RuleRelations(rels);
+            return RuleRelations(rels);
         };
         for base in bases {
             if let RelationLookup::Found(rel) = self
@@ -331,7 +329,7 @@ where
                 rels.push(rel);
             }
         }
-        super::types::RuleRelations(rels)
+        RuleRelations(rels)
     }
 
     fn plan_work_groups<S, H, O>(
@@ -375,6 +373,7 @@ where
                 };
                 let pop_slot = if self
                     .project_relations_for_rule(req.programs, closed_rule.rule)
+                    .0
                     .is_empty()
                 {
                     ProjectPopulationSlot::None
@@ -444,16 +443,16 @@ where
         self,
         words: &mut Dictionary,
         table_cache: &mut ShardTableCache<S>,
-    ) -> Result<super::types::BoundHostTables<S::Table>, FileRefusal> {
+    ) -> Result<BoundHostTables<S::Table>, FileRefusal> {
         let owner = self.owner;
         let buffers = self.buffers;
         let req = self.req;
         let start = owner
             .instruments
             .enter(CrossFilePoint::EvaluateBindHosted.into());
-        let mut bound = super::types::BoundHostTables::default();
+        let mut bound = BoundHostTables(FxHashMap::default());
         for &source in &req.binding.hosted {
-            if bound.contains_key(&source.table) {
+            if bound.0.contains_key(&source.table) {
                 continue;
             }
             let cache_key = ShardHostKey {
@@ -462,7 +461,7 @@ where
                 table: source.table,
             };
             if let Some(cached) = table_cache.host_tables.get(&cache_key) {
-                let _prev = bound.insert(source.table, cached.clone());
+                let _prev = bound.0.insert(source.table, cached.clone());
                 continue;
             }
             let supplier_idx = usize::from(source.supplier);
@@ -506,11 +505,13 @@ where
                         let cn = ColumnNumber::from(u32::try_from(col_idx).unwrap_or(u32::MAX));
                         let cursor = reader.column(cn);
                         let mut out_col = remapped_filler.take();
-                        out_col.reserve(rc);
+                        out_col.0.reserve(rc);
                         for row_idx in 0_usize..rc {
                             let rn = RowNumber::from(u32::try_from(row_idx).unwrap_or(u32::MAX));
                             let cell = cursor.at(rn);
-                            out_col.push(RenumberedHostCell::from((col.kind, cell, inv_numbers)).0);
+                            out_col
+                                .0
+                                .push(RenumberedHostCell::from((col.kind, cell, inv_numbers)).0);
                         }
                         remapped_filler.column(out_col);
                     }
@@ -535,7 +536,7 @@ where
             {
                 let _cached = table_cache.host_tables.insert(cache_key, table.clone());
             }
-            let _prev = bound.insert(source.table, table);
+            let _prev = bound.0.insert(source.table, table);
         }
         owner.instruments.leave(start, &[]);
         Ok(bound)
@@ -764,7 +765,7 @@ where
                     self.scratch.buffers.seed(node, table.clone());
                 }
             }
-            let carried_vec: Vec<PlanNodeId> = carried_nodes.iter().copied().collect();
+            let carried_vec: Vec<PlanNodeId> = carried_nodes.0.iter().copied().collect();
             self.scratch.buffers.protect(&carried_vec);
             owner.readiness.validate_closed_plan(
                 plan,

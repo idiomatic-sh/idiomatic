@@ -348,8 +348,8 @@ impl<I: Instruments, F: ScreenFileServicePort> ClauseEvaluationServicePort
     /// Resets per-file clause scratch buffers ahead of a contents pass.
     fn reset_contents_scratch(&mut self, clause_table: &ClauseTable) {
         self.buffers.clauses.reset_file(
-            Count::from(clause_table.shape_clauses.len()),
-            Count::from(clause_table.word_clauses.len()),
+            Count::from(clause_table.shape_clauses.0.len()),
+            Count::from(clause_table.word_clauses.0.len()),
         );
         {
             for word in self.buffers.eval.distinct_words.unique.drain(..) {
@@ -440,15 +440,23 @@ impl<I: Instruments, F: ScreenFileServicePort> ClauseEvaluationServicePort
             }
             let shape_excluded = plan.unsatisfiable == UnsatisfiableFlag::Unsatisfiable
                 || plan.shape_clauses.iter().any(|&cid| {
-                    clause_table.shape_clauses.get(cid.0).is_some_and(|clause| {
-                        self.shape_clause_missing(clause) == ClauseAnswer::Missing
-                    })
+                    clause_table
+                        .shape_clauses
+                        .0
+                        .get(cid.0)
+                        .is_some_and(|clause| {
+                            self.shape_clause_missing(clause) == ClauseAnswer::Missing
+                        })
                 });
             let excluded = if shape_excluded
                 || plan.word_clauses.iter().any(|&cid| {
-                    clause_table.word_clauses.get(cid.0).is_some_and(|clause| {
-                        self.word_clause_missing(clause) == ClauseAnswer::Missing
-                    })
+                    clause_table
+                        .word_clauses
+                        .0
+                        .get(cid.0)
+                        .is_some_and(|clause| {
+                            self.word_clause_missing(clause) == ClauseAnswer::Missing
+                        })
                 }) {
                 Presence::Present
             } else {

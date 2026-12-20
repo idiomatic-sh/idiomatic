@@ -23,20 +23,6 @@ use std::sync::Arc;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FilledRelations(pub FxHashSet<RelationInput>);
 
-impl core::ops::Deref for FilledRelations {
-    type Target = FxHashSet<RelationInput>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl core::ops::DerefMut for FilledRelations {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
-    }
-}
-
 impl From<FxHashSet<RelationInput>> for FilledRelations {
     fn from(value: FxHashSet<RelationInput>) -> Self {
         Self(value)

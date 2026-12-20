@@ -140,12 +140,12 @@ impl TableColumns for TestReader<'_> {
 
 impl TableRead for TestReader<'_> {
     fn matching(&self, column: ColumnNumber, key: CellWord, into: &mut RowBuffer) {
-        into.clear();
+        into.0.clear();
         for row_idx in 0_usize..self.0.rows.len() {
             if let Ok(raw) = u32::try_from(row_idx) {
                 let row = RowNumber::from(raw);
                 if self.0.cell(row, column) == key {
-                    into.push(row);
+                    into.0.push(row);
                 }
             }
         }

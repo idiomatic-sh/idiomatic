@@ -8,6 +8,7 @@ use crate::operator_catalog::concepts::select_execution::schema::{PairDirection,
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::RowBuffer;
 use ryo_table::table::types::RowNumber;
 use ryo_table::table::types::{CellWord, DirectSlice, KeyReach};
 use ryo_table::table_read::interface::TableReadServicePort as TableRead;
@@ -176,7 +177,7 @@ impl<'a, 'q, S: TableRead> TryFrom<(&'a [S], CandidatePlan<'q>)> for BoundScan<'
                     Partner::Pieces {
                         reader: other,
                         column,
-                        rows: ryo_table::table::types::RowBuffer::default(),
+                        rows: RowBuffer::default(),
                         index: 0_usize.into(),
                     }
                 } else {

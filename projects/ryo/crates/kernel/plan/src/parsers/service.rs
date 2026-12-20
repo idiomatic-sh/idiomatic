@@ -116,13 +116,15 @@ impl<A: ArgumentsServicePort, I: Instruments> ParsersServicePort for ParsersServ
         else {
             return Err(self.arguments.arg_err(given, ArgKeyRef(ARG_VALUES)));
         };
-        Ok(entries
-            .into_iter()
-            .map(|entry| ExtendedValue {
-                name: ColumnName::from(String::from(entry.key)),
-                value: entry.value,
-            })
-            .collect())
+        Ok(ExtendedValues(
+            entries
+                .into_iter()
+                .map(|entry| ExtendedValue {
+                    name: ColumnName::from(String::from(entry.key)),
+                    value: entry.value,
+                })
+                .collect(),
+        ))
     }
     fn take_constant_rows(
         &self,
@@ -183,11 +185,9 @@ impl<A: ArgumentsServicePort, I: Instruments> ParsersServicePort for ParsersServ
                 .arguments
                 .take_column(given, ArgKeyRef(ARG_DESTINATION))?,
             keys: match self.arguments.has_arg(given, ArgKeyRef(ARG_KEYS)) {
-                GivenArgPresence::Present => EdgeKeys::Written(
-                    self.arguments
-                        .take_columns(given, ArgKeyRef(ARG_KEYS))?
-                        .into(),
-                ),
+                GivenArgPresence::Present => {
+                    EdgeKeys::Written(self.arguments.take_columns(given, ArgKeyRef(ARG_KEYS))?.0)
+                }
                 GivenArgPresence::Absent => EdgeKeys::Unwritten,
             },
         })
@@ -198,10 +198,7 @@ impl<A: ArgumentsServicePort, I: Instruments> ParsersServicePort for ParsersServ
     ) -> Result<GroupOrderArguments, PlanLoweringError> {
         Ok(GroupOrderArguments {
             from: self.arguments.take_step(given, ArgKeyRef(ARG_FROM))?,
-            keys: self
-                .arguments
-                .take_columns(given, ArgKeyRef(ARG_KEYS))?
-                .into(),
+            keys: self.arguments.take_columns(given, ArgKeyRef(ARG_KEYS))?.0,
             order: self.arguments.take_column(given, ArgKeyRef(ARG_ORDER))?,
         })
     }

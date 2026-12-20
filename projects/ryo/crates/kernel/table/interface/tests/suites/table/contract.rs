@@ -3,6 +3,7 @@ use crate::support::tables::factory::*;
 use crate::support::tables::fake::CountingStore;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::types::RowBuffer;
 use ryo_table::table::types::{CellKind, CellWord, RowNumber};
 use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 use ryo_table::table_read::interface::TableReadServicePort as _;
@@ -127,9 +128,9 @@ fn matching_lists_the_rows_of_one_key() {
     let mut store = CountingStore::default();
     let schema = shape(&[CellKind::Number]);
     let table = rows(&mut store, &schema, &[&[9], &[3], &[9]]);
-    let mut hits = ryo_table::table::types::RowBuffer(vec![9.into()]);
+    let mut hits = RowBuffer(vec![9.into()]);
     store.read(&table).matching(0.into(), 9.into(), &mut hits);
-    assert_eq!(hits, [0, 2].map(RowNumber::from), "ordinals replaced");
+    assert_eq!(hits.0, [0, 2].map(RowNumber::from), "ordinals replaced");
 }
 
 /// A row can exist even when it contains no cells.

@@ -24,6 +24,7 @@ use crate::prepare::types::{
     FaultRisk, MultiplicityBlindness, NodeProfile, ProbeReachability, RelationDeps, RelationMask,
     RelationOverflow, ScanSelectivity, SubgraphWeight, TraversalCost,
 };
+use crate::snapshot::types::BoundNodeSnapshots;
 use crate::snapshot::types::{
     FaultRiskSnapshot, FileDomainSnapshot, MembershipSnapshot, MultiplicityBlindnessSnapshot,
     NodeProfileSnapshot, ProbeReachabilitySnapshot, RelationDepsMask, RelationOverflowSnapshot,
@@ -153,7 +154,9 @@ impl<S: StepSnapshotServicePort, P: PrefixSnapshotServicePort, I: Instruments> S
                     node_count,
                 };
 
-                let nodes = self.steps.restore_nodes(snapshot.nodes.into(), &pools)?;
+                let nodes = self
+                    .steps
+                    .restore_nodes(BoundNodeSnapshots(snapshot.nodes), &pools)?;
                 let mut rule_demands =
                     FxHashMap::with_capacity_and_hasher(snapshot.rule_demands.len(), FxBuildHasher);
                 for entry in snapshot.rule_demands {
@@ -163,13 +166,13 @@ impl<S: StepSnapshotServicePort, P: PrefixSnapshotServicePort, I: Instruments> S
                 }
 
                 let partition_subgraphs =
-                    restore_partition_subgraphs(snapshot.partition_subgraphs, &nodes)?;
+                    restore_partition_subgraphs(snapshot.partition_subgraphs, &nodes.0)?;
 
                 let prefix = self.prefixes.restore_prefix(
                     snapshot.prefix,
                     &pools.regexes,
                     &pools.globs,
-                    &nodes,
+                    &nodes.0,
                 )?;
 
                 let graph = BoundGraph {

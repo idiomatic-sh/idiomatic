@@ -12,6 +12,8 @@ use ryo_table::row_lookup::interface::RowLookupServicePort;
 use ryo_table::row_lookup::types::{ColumnIndex, IndexKey, IndexSpare};
 use ryo_table::table::interface::TableServicePort as _;
 use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::CellColumn;
+use ryo_table::table::types::RowBuffer;
 use ryo_table::table::types::{
     CellKind, CellWord, Count, MatchedRows, PackedColumn, RowCount, RowNumber,
 };
@@ -85,9 +87,9 @@ fn an_index_is_built_once_per_column_and_kept() {
     // Second rows_of borrows the exact same backing slice; matching reuses the same index.
     let second_hit = reader.rows_of(ColumnNumber::from(0), CellWord::from(10_u64));
     assert_eq!(first_hit.0.as_ptr(), second_hit.0.as_ptr());
-    let mut matched = ryo_table::table::types::RowBuffer::default();
+    let mut matched = RowBuffer::default();
     reader.matching(ColumnNumber::from(0), CellWord::from(10_u64), &mut matched);
-    assert_eq!(matched, vec![RowNumber::from(0), RowNumber::from(2)]);
+    assert_eq!(matched.0, vec![RowNumber::from(0), RowNumber::from(2)]);
     assert_eq!(kit.enters(StorePoint::ReaderIndex), 1);
 
     // Clone of the table reads the exact same built index without rebuilding.
@@ -118,11 +120,11 @@ fn an_index_is_built_once_per_column_and_kept() {
     let node_shape = types_test::test_shape(&[("n", CellKind::Node)]);
     let node_prep = store.prepare(&node_shape);
     let mut filler = store.write_filled(&node_prep);
-    filler.column(
+    filler.column(CellColumn(
         (0_u64..8)
             .map(|row| types_test::test_node(2, row))
             .collect(),
-    );
+    ));
     let validated = match filler.filled() {
         Ok(slot) => slot,
         Err(error) => panic!("filled failed: {error:?}"),

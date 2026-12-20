@@ -4,12 +4,15 @@ use super::interface::DependenciesServicePort;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::packages::interface::PackagesServicePort;
+use crate::domain::packages::types::ManifestFileMatch;
+use crate::domain::packages::types::RefusalCauses;
 use crate::domain::packages::types::{
     Checkout, Declared, Dependency, DependencyName, FilePlacement, Interpreter, ManifestPath,
     Marker, Naming, Normalized, Package, PackageLocation, PackageName, PackageSet, Parsed,
     Redirect, Reference, Replacement, Requirement, Revision, Specifier, Wired, Wiring,
     WorkspaceMembership, Written,
 };
+use crate::domain::patterns::types::PackageMemberships;
 use crate::domain::patterns::types::{Directory, Pattern, PatternPart};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::DependencyKind;
@@ -415,20 +418,13 @@ impl<P: PackagesServicePort> PackagesServicePort for Vendored<P> {
     fn locating(&self, directory: Directory<'_>, relative: PatternPart<'_>) -> Reference {
         self.0.locating(directory, relative)
     }
-    fn file_of(
-        &self,
-        files: &[FilePath],
-        manifest: &ManifestPath,
-    ) -> crate::domain::packages::types::ManifestFileMatch {
+    fn file_of(&self, files: &[FilePath], manifest: &ManifestPath) -> ManifestFileMatch {
         self.0.file_of(files, manifest)
     }
-    fn causes_of(&self, packages: &PackageSet) -> crate::domain::packages::types::RefusalCauses {
+    fn causes_of(&self, packages: &PackageSet) -> RefusalCauses {
         self.0.causes_of(packages)
     }
-    fn members_of(
-        &self,
-        packages: &PackageSet,
-    ) -> crate::domain::patterns::types::PackageMemberships<ManifestPath> {
+    fn members_of(&self, packages: &PackageSet) -> PackageMemberships<ManifestPath> {
         self.0.members_of(packages)
     }
     fn holdings_in(&self, files: &[FilePath], packages: &PackageSet) -> Wired<WorkspaceMembership> {

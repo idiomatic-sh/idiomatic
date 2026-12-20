@@ -11,6 +11,7 @@ use crate::run::service_test::{Calls, ScanRecorder};
 use crate::test_tables::{TestTable, TestWriter};
 use instrumentation::recording::Recorder;
 use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::RowBuffer;
 use ryo_table::table::types::{CellKind, ShapeColumn};
 use ryo_table::table_write::interface::TableWriteServicePort as _;
 
@@ -78,7 +79,7 @@ where
     let source = table.reader();
     let mut writer = TestWriter::new(&output_shape);
     let mut seen = DistinctRows::default();
-    let mut kept = ryo_table::table::types::RowBuffer::default();
+    let mut kept = RowBuffer::default();
     P::Writer::from((worker, &source, &mut writer, &mut seen, &mut kept))
         .project_distinct(&[ColumnNumber::from(0_u32)])
         .expect("project distinct");

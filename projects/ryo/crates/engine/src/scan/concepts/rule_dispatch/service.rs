@@ -7,6 +7,7 @@ use crate::answers::interface::{AnswersServicePort, LocationsServicePort as _};
 use crate::answers::types::{AnswerPlace, AnswerWords, CertifiedLocationContext};
 use crate::completeness::interface::CompletenessServicePort as _;
 use crate::completeness::types::NamedPartial;
+use crate::completeness::types::RulePartials;
 use crate::file_visit::types::{FrozenScan, GroupKey, PreparedGroup};
 use crate::scan::concepts::crossing_origins::interface::{
     CrossingOriginsServicePort, CrossingTablesServicePort as _,
@@ -18,6 +19,7 @@ use crate::scan::concepts::crossing_origins::types::{
 };
 use crate::scan::concepts::file_relations::types::ExtentBounds;
 use crate::scan::concepts::outcomes::interface::OutcomesServicePort;
+use crate::scan::concepts::outcomes::types::QueuedFrontiers;
 use crate::scan::concepts::outcomes::types::{
     CutCarry, FrontierScope, QueuedFrontier, QueuedFrontierKind,
 };
@@ -248,7 +250,7 @@ struct SplitFinishPacket<'r, 's, Start, A> {
     /// Active `RuleFrame` and `RuleCarry` spans.
     spans: FrameCarrySpans<Start>,
     /// Queued frontier stream receiving cut-rule carry payloads.
-    queued_frontiers: &'s mut crate::scan::concepts::outcomes::types::QueuedFrontiers,
+    queued_frontiers: &'s mut QueuedFrontiers,
     /// Scan counters updated by frontier emission.
     counters: &'s mut ScanCounters,
     /// File answers receiving the finished `RuleOutcome`.
@@ -561,7 +563,7 @@ where
         frame_start: I::Start,
         enabled: &EnabledRule,
         done: EmptyRuleOutcome,
-        queued_frontiers: &mut crate::scan::concepts::outcomes::types::QueuedFrontiers,
+        queued_frontiers: &mut QueuedFrontiers,
     ) where
         Publication: OutcomesServicePort,
     {
@@ -577,13 +579,13 @@ where
         &self,
         packet: SplitFinishPacket<'_, '_, I::Start, A>,
         carried: SplitCarryState,
-        partials: crate::completeness::types::RulePartials,
+        partials: RulePartials,
     ) where
         Publication: OutcomesServicePort,
     {
         self.instruments.outcome(
             ScanPoint::RuleCarry.into(),
-            ScanOutcome::from((carried.error.as_ref(), partials.as_slice())).into(),
+            ScanOutcome::from((carried.error.as_ref(), partials.0.as_slice())).into(),
         );
         self.instruments.leave(packet.spans.carry, &[]);
         let carry = match (carried.error, carried.inputs) {
@@ -736,7 +738,7 @@ where
         let EvalStep {
             next: decided,
             value: decision,
-        } = match self.decide_fast_path(&resolved, &mut partials) {
+        } = match self.decide_fast_path(&resolved, &mut partials.0) {
             Ok(step) => step,
             Err(event) => return owner.leave_rule_frame(frame_start, Some(event)),
         };
@@ -766,7 +768,7 @@ where
         let mut gather_start: Option<I::Start> = None;
         let mut driver_in = StepDriverInput::Start;
         loop {
-            let step = self.drive_split_step(&resolved, &mut loop_state, driver_in, &partials);
+            let step = self.drive_split_step(&resolved, &mut loop_state, driver_in, &partials.0);
             self = step.next;
             driver_in = match step.value {
                 SplitDriver::GatherSpan(enter) => {
@@ -909,7 +911,7 @@ fn resolve_binding_spec<'a>(
                 load: spec.load,
                 language,
             };
-            match shared.groups.get(&key) {
+            match shared.groups.0.get(&key) {
                 Some(group) => match group.place_to_binding.get(&enabled.binding) {
                     Some(&binding_num) => Ok(BoundGroupSpec {
                         key,
@@ -940,10 +942,7 @@ where
     'f: 'a,
 {
     /// Collects initial partial reads from pre-filled project layouts and named relations.
-    fn collect_rule_partials(
-        &self,
-        resolved: &ResolvedRuleData<'_, '_>,
-    ) -> crate::completeness::types::RulePartials {
+    fn collect_rule_partials(&self, resolved: &ResolvedRuleData<'_, '_>) -> RulePartials {
         let layout_partials = match resolved.layout {
             BindingLayout::Selected(layout_idx) => self
                 .loop_ctx
@@ -1100,7 +1099,7 @@ where
         self,
         resolved: &ResolvedRuleData<'a, '_>,
         target: LocalEmitTarget<'a>,
-        partials: crate::completeness::types::RulePartials,
+        partials: RulePartials,
     ) -> OutcomeEvent {
         let this = self;
         let eval_ctx = this.node_eval_context(resolved);
@@ -1190,7 +1189,7 @@ where
         {
             increment_rule_count(&mut this.state.counters.skipped);
             if is_cut == Presence::Present {
-                this.state.queued_frontiers.push(QueuedFrontier {
+                this.state.queued_frontiers.0.push(QueuedFrontier {
                     binding: enabled.binding,
                     request: enabled.request,
                     group: FrontierScope::Group(spec.key),
@@ -1235,7 +1234,7 @@ where
         let this = self;
         increment_rule_count(&mut this.state.counters.refused);
         if is_cut == Presence::Present {
-            this.state.queued_frontiers.push(QueuedFrontier {
+            this.state.queued_frontiers.0.push(QueuedFrontier {
                 binding: enabled.binding,
                 request: enabled.request,
                 group: FrontierScope::Unscoped,
@@ -1323,7 +1322,7 @@ where
             if partial.is_empty() {
                 witness_empty = Presence::Present;
             } else {
-                this.state.queued_frontiers.push(QueuedFrontier {
+                this.state.queued_frontiers.0.push(QueuedFrontier {
                     binding: resolved.enabled.binding,
                     request: resolved.enabled.request,
                     group: FrontierScope::Group(resolved.key),
@@ -1508,7 +1507,7 @@ where
         let refusal = FileRefusal::Unbound(reason);
         increment_rule_count(&mut this.state.counters.refused);
         if resolved.is_cut == Presence::Present {
-            this.state.queued_frontiers.push(QueuedFrontier {
+            this.state.queued_frontiers.0.push(QueuedFrontier {
                 binding: resolved.enabled.binding,
                 request: resolved.enabled.request,
                 group: FrontierScope::Group(resolved.key),

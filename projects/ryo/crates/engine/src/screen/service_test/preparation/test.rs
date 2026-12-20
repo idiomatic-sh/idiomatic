@@ -16,7 +16,9 @@ use crate::screen::concepts::word_patterns::types::{
 };
 use crate::screen::concepts::{compact, compile, cost, roots};
 use crate::screen::types::{ScreenRequirements, ScreenTarget};
+use compile::types::RootCertificates;
 use instrumentation::Off;
+use roots::types::WordInternBindings;
 use ryo_language::connection::concepts::source_words::interface::SourceWordsServicePort;
 use ryo_operators::compare::types::Function;
 use ryo_operators::prepare::types::RuleOrdinal;
@@ -67,10 +69,10 @@ impl<T: RootsServicePort> RootsServicePort for Certificates<'_, T> {
         &self,
         program: &WitnessProgram,
         bindings: &[AdmittedBinding],
-    ) -> roots::types::WordInternBindings {
+    ) -> WordInternBindings {
         self.1.collect_word_intern_bindings(program, bindings)
     }
-    fn finalize(&self, certificates: &mut compile::types::RootCertificates) {
+    fn finalize(&self, certificates: &mut RootCertificates) {
         self.0
             .lock()
             .expect("record certificates")
@@ -199,7 +201,7 @@ fn supplied_preparation_roles_handle_a_refused_pattern() {
         ]
     );
     assert_eq!(
-        screens.program.exact.len(),
+        screens.program.exact.0.len(),
         0,
         "a refused pattern cannot certify a root"
     );

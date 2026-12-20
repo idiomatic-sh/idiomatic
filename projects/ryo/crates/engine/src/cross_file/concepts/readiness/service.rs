@@ -24,6 +24,10 @@ use crate::source_read::interface::SourceReadServicePort;
 use crate::source_read::types::ProjectSource;
 use std::collections::hash_map::Entry;
 
+use super::types::AdmittedFileIds;
+use super::types::CandidatePlaces;
+use crate::cross_file::concepts::framing::types::CarriedNodeSet;
+use crate::cross_file::concepts::framing::types::FileSourceMap;
 use crate::scan::errors::{FileRefusal, PartialCause, ProjectRefusal};
 use crate::scan::types::FileBytes;
 use core::fmt::{Debug, Formatter, Result as FmtResult};
@@ -130,8 +134,8 @@ where
         table: &S::Table,
         shape: &Shape,
         emit: &BoundEmit,
-        file_sources: &crate::cross_file::concepts::framing::types::FileSourceMap<'_>,
-    ) -> Result<super::types::CandidatePlaces, FileRefusal> {
+        file_sources: &FileSourceMap<'_>,
+    ) -> Result<CandidatePlaces, FileRefusal> {
         let Self {
             owner,
             store,
@@ -165,7 +169,7 @@ where
                     column: LineColumn::from(0_u32),
                 };
                 if let Some(file_id) = subj_file
-                    && let Some(&source) = file_sources.get(&file_id)
+                    && let Some(&source) = file_sources.0.get(&file_id)
                 {
                     if let FileSource::OnDisk(path) = source
                         && let Entry::Vacant(slot) = cache.on_disk_bytes.entry(file_id)
@@ -208,9 +212,9 @@ where
                 }
                 places.push(answer_loc);
             }
-            Ok(super::types::CandidatePlaces(places))
+            Ok(CandidatePlaces(places))
         })();
-        let rows_len = located.as_ref().map_or(0_usize, |places| places.len());
+        let rows_len = located.as_ref().map_or(0_usize, |places| places.0.len());
         kit.leave(
             loc_start,
             &[MeasurementCount {
@@ -458,7 +462,7 @@ where
         files: &[RequestFile<'_>],
         inventory: &[FilePath],
         inventory_numbers: &[FileId],
-    ) -> Result<super::types::AdmittedFileIds, FileRefusal> {
+    ) -> Result<AdmittedFileIds, FileRefusal> {
         let mut admitted = Vec::with_capacity(files.len());
         let mut seen = BTreeSet::new();
         for file in files {
@@ -476,14 +480,14 @@ where
             }
             admitted.push(num);
         }
-        Ok(super::types::AdmittedFileIds(admitted))
+        Ok(AdmittedFileIds(admitted))
     }
 
     fn validate_closed_plan(
         &self,
         plan: &PreparedProgram,
         root: PlanNodeId,
-        carried_nodes: &crate::cross_file::concepts::framing::types::CarriedNodeSet,
+        carried_nodes: &CarriedNodeSet,
         incomplete: &[IncompleteRead],
     ) -> Result<(), FileRefusal> {
         let mut demanded = Vec::new();
@@ -498,7 +502,7 @@ where
                 continue;
             }
             stack.push((node, true));
-            if carried_nodes.contains(&node) {
+            if carried_nodes.0.contains(&node) {
                 continue;
             }
             for &src in PreparedNode::from((plan, node)).inputs {
@@ -515,7 +519,7 @@ where
             if node_inputs.iter().any(|src| uncertain.contains(src)) {
                 let _ins = uncertain.insert(node);
             }
-            if carried_nodes.contains(&node) {
+            if carried_nodes.0.contains(&node) {
                 continue;
             }
             let call = PreparedNode::from((plan, node)).call;

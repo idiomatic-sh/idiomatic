@@ -1,5 +1,6 @@
 //! Column resolution follows the source and projected tree provenance.
 use crate::scan::service_test as wiring;
+use crate::screen::concepts::compile::types::TargetOffers;
 use crate::screen::concepts::exact::interface::ColumnAnalysisServicePort;
 use crate::screen::concepts::exact::types::{
     ColumnProvenance, DomainColumnAlignment, Proof, SourceColumnInfo,
@@ -30,7 +31,7 @@ fn check(service: &impl ColumnAnalysisServicePort) {
     };
     let kind = ColumnNumber::from(1_u32);
     let input = InputNumber::from(0_usize);
-    let offers = crate::screen::concepts::compile::types::TargetOffers::default();
+    let offers = TargetOffers::default();
     assert_eq!(
         service.find_source_column(&plan, &source, &super::super::col("kind")),
         Proof::Proven(SourceColumnInfo {

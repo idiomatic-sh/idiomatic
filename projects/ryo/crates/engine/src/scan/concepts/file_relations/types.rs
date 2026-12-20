@@ -18,6 +18,7 @@ use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::CellWord;
 use ryo_table::table::types::{CellKind, Count, Half, ReservedWords};
+use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 /// Classification of the five built-in engine filesystem relations without naming enum variants.
@@ -211,88 +212,13 @@ pub struct PackedHostTable<P> {
 /// Packed shared host tables (or per-source refusals) keyed by [`HostSource`].
 #[repr(transparent)]
 #[derive(Debug)]
-pub struct SharedHostTableMap<P>(
-    pub std::collections::BTreeMap<HostSource, Result<PackedHostTable<P>, FileRefusal>>,
-);
-
-impl<P> Default for SharedHostTableMap<P> {
-    fn default() -> Self {
-        Self(std::collections::BTreeMap::new())
-    }
-}
-
-impl<P> core::ops::Deref for SharedHostTableMap<P> {
-    type Target = std::collections::BTreeMap<HostSource, Result<PackedHostTable<P>, FileRefusal>>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl<P> core::ops::DerefMut for SharedHostTableMap<P> {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
-    }
-}
-
-impl<P> IntoIterator for SharedHostTableMap<P> {
-    type Item = (HostSource, Result<PackedHostTable<P>, FileRefusal>);
-    type IntoIter =
-        std::collections::btree_map::IntoIter<HostSource, Result<PackedHostTable<P>, FileRefusal>>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.0.into_iter()
-    }
-}
-
-impl<'a, P> IntoIterator for &'a SharedHostTableMap<P> {
-    type Item = (&'a HostSource, &'a Result<PackedHostTable<P>, FileRefusal>);
-    type IntoIter =
-        std::collections::btree_map::Iter<'a, HostSource, Result<PackedHostTable<P>, FileRefusal>>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.0.iter()
-    }
-}
+pub struct SharedHostTableMap<P>(pub BTreeMap<HostSource, Result<PackedHostTable<P>, FileRefusal>>);
 
 /// Per-job materialized host tables (or per-source refusals) keyed by [`HostSource`].
 #[cfg(test)]
 #[repr(transparent)]
 #[derive(Debug)]
-pub struct JobHostTableMap<T>(pub std::collections::BTreeMap<HostSource, Result<T, FileRefusal>>);
-
-#[cfg(test)]
-impl<T> Default for JobHostTableMap<T> {
-    fn default() -> Self {
-        Self(std::collections::BTreeMap::new())
-    }
-}
-
-#[cfg(test)]
-impl<T> core::ops::Deref for JobHostTableMap<T> {
-    type Target = std::collections::BTreeMap<HostSource, Result<T, FileRefusal>>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-#[cfg(test)]
-impl<T> core::ops::DerefMut for JobHostTableMap<T> {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
-    }
-}
-
-#[cfg(test)]
-impl<T> IntoIterator for JobHostTableMap<T> {
-    type Item = (HostSource, Result<T, FileRefusal>);
-    type IntoIter = std::collections::btree_map::IntoIter<HostSource, Result<T, FileRefusal>>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.0.into_iter()
-    }
-}
+pub struct JobHostTableMap<T>(pub BTreeMap<HostSource, Result<T, FileRefusal>>);
 
 /// Mutable dictionaries and translation cache borrowed during fill validation.
 #[derive(Debug)]

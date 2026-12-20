@@ -4,7 +4,7 @@ use super::types::{
     CandidatePaths, EntryShape, FileImportedRoots, ImportedRoot, ImportedRoots,
     IncompleteNoteFiles, NamespaceMemberships, ObservedPresence, SearchRoots,
 };
-use crate::domain::fact_notes::types::{FileNote, Note};
+use crate::domain::fact_notes::types::{Note, PythonFileNote};
 use ryo_language::FileId;
 use ryo_language::author::types::FilePath;
 
@@ -12,7 +12,7 @@ use ryo_language::author::types::FilePath;
 pub(crate) trait ProjectNamespaceServicePort {
     /// First components of absolute imports, retaining the importing file's identity.
     #[must_use = "returns a value that should be used by the caller"]
-    fn imported_roots(&self, notes: &[FileNote]) -> ImportedRoots;
+    fn imported_roots(&self, notes: &[PythonFileNote]) -> ImportedRoots;
 
     /// First components of the absolute imports of the file `number`, from its own note alone.
     #[must_use = "returns a value that should be used by the caller"]

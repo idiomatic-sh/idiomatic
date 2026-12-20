@@ -633,9 +633,9 @@ where
 
 /// Clears per-visit reader buffers and shrinks oversized allocations back to soft caps.
 fn shrink_reader_buffers(words: &mut TokenWordBuffer, notes: &mut Bytes) {
-    words.clear();
-    if words.capacity() > TRIGGER_WORDS {
-        words.shrink_to(RETAIN_WORDS);
+    words.0.clear();
+    if words.0.capacity() > TRIGGER_WORDS {
+        words.0.shrink_to(RETAIN_WORDS);
     }
     let notes_vec = notes.as_mut();
     notes_vec.clear();

@@ -130,7 +130,7 @@ fn check(service: &impl RolesServicePort) {
                 source: ByteSlice::from(b"x".as_slice()),
                 file: FileId::from(7_u32)
             },
-            &mut fields
+            &mut fields.0
         ),
         Count::from(2_usize)
     );

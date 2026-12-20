@@ -1,5 +1,6 @@
 //! Implementation of `FieldPlacingServicePort`: sibling positions, operator lookup, and marker matching.
 use super::interface::FieldPlacingServicePort;
+use super::types::OperatorChild;
 use crate::domain::fields::constants::PARENTHESES;
 use crate::domain::fields::types::{
     ChildFamily, ChildIndex, Field, KindRole, Lastness, Marker, MarkerRole, Operands, Ordinal,
@@ -169,7 +170,7 @@ where
             .unwrap_or(Field::None)
     }
 
-    fn operator_of(&self, family: &ChildFamily<'_>) -> super::types::OperatorChild {
+    fn operator_of(&self, family: &ChildFamily<'_>) -> OperatorChild {
         let operands = if matches!(
             family.holder,
             Node::BinaryExpression | Node::LogicalExpression | Node::AssignmentExpression
@@ -181,7 +182,7 @@ where
         ) {
             Operands::Unary
         } else {
-            return super::types::OperatorChild::Absent;
+            return OperatorChild::Absent;
         };
         let mark = self.instruments.enter(PointName::from(concat!(
             module_path!(),

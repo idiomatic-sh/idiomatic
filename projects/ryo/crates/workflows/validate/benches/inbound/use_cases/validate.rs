@@ -26,6 +26,7 @@ use ryo_language::connection::concepts::vocabulary::types::{
 use ryo_language::connection::concepts::walk_engine::interface::{
     NumberedReaderServicePort, WalkEngineServicePort,
 };
+use ryo_language::connection::concepts::walk_engine::types::OptionalCapabilities;
 use ryo_language::connection::errors::{ProjectError, WalkError};
 use ryo_language::connection::interface::ConnectionServicePort as _;
 use ryo_language::connection::types::{
@@ -138,10 +139,8 @@ pub(crate) struct CorpusWalk {
 
 impl WalkEngineServicePort for CorpusWalk {
     type Reader<'a> = CorpusReader;
-    fn capabilities(
-        &self,
-    ) -> ryo_language::connection::concepts::walk_engine::types::OptionalCapabilities {
-        ryo_language::connection::concepts::walk_engine::types::OptionalCapabilities::default()
+    fn capabilities(&self) -> OptionalCapabilities {
+        OptionalCapabilities::default()
     }
 
     fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> {

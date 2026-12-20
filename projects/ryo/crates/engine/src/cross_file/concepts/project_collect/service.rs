@@ -10,6 +10,7 @@ use crate::cross_file::concepts::joined::types::JoinedHandovers;
 use crate::cross_file::concepts::project_writing::interface::{
     ProjectTablesWriterServicePort, ProjectWritingServicePort,
 };
+use crate::cross_file::concepts::project_writing::types::CollectedPartials;
 use crate::cross_file::constants::{CLOSED_POPULATION_LIMIT, MSG_RECEIPT_DIFFERS};
 use crate::cross_file::schema::CrossFileCount;
 use crate::cross_file::types::{
@@ -606,8 +607,7 @@ where
         all_paths.extend(answer.unlisted.iter().cloned());
 
         let mut words = self.owner.dictionaries.layer(&FrozenDictionary::default());
-        let mut partials =
-            crate::cross_file::concepts::project_writing::types::CollectedPartials::default();
+        let mut partials = CollectedPartials::default();
         if let Err(err) =
             writers.drain_into_writers(collector, &symbols, &all_paths, &mut words, &mut partials)
         {

@@ -4,8 +4,10 @@ use super::constants::{
     QUERY_HEADINGS_RESOLVED_OUTCOME,
 };
 use core::ops::{Deref, DerefMut};
+use core::slice::Iter as SliceIter;
 use instrumentation::{CountName, OutcomeName, PointName};
 use std::fmt::{Display, Formatter, Result as FmtResult};
+use std::vec::IntoIter as VecIntoIter;
 
 /// One ordered projection column heading for a `query run` table.
 #[derive(Clone, Debug, Hash, PartialEq, Eq, PartialOrd, Ord)]
@@ -77,7 +79,7 @@ impl FromIterator<Heading> for QueryHeadings {
 
 impl IntoIterator for QueryHeadings {
     type Item = Heading;
-    type IntoIter = std::vec::IntoIter<Heading>;
+    type IntoIter = VecIntoIter<Heading>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.0.into_iter()
@@ -86,7 +88,7 @@ impl IntoIterator for QueryHeadings {
 
 impl<'a> IntoIterator for &'a QueryHeadings {
     type Item = &'a Heading;
-    type IntoIter = core::slice::Iter<'a, Heading>;
+    type IntoIter = SliceIter<'a, Heading>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.0.iter()

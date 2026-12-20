@@ -4,6 +4,7 @@ use super::types::KeyBuild;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::constant_numbers::interface::ConstantNumbersServicePort;
+use crate::domain::constant_numbers::types::NegatedKey;
 use crate::domain::constant_numbers::types::{
     Binary64, ExactInteger, NumberKey, NumericState, RealKey,
 };
@@ -208,7 +209,7 @@ impl<N: ConstantNumbersServicePort> ConstantNumbersServicePort for ObservedNumbe
         self.inner.float_key(value)
     }
 
-    fn negate(&self, value: RealKey) -> crate::domain::constant_numbers::types::NegatedKey {
+    fn negate(&self, value: RealKey) -> NegatedKey {
         self.inner.negate(value)
     }
 

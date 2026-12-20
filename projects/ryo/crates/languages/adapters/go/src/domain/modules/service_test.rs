@@ -2,6 +2,7 @@
 //! modules require which, and which a workspace holds.
 
 use super::interface::ModulesServicePort;
+use super::types::ManifestList;
 use super::types::ResolvedDirectory;
 use super::types::{
     Declared, Directory, GoModules, Indirectness, Manifest, ManifestPath, ManifestRefusal, Member,
@@ -135,10 +136,7 @@ fn assembly(assembler: &impl ModulesServicePort) -> String {
         })
         .collect();
     let modules = assembler.assemble(
-        super::types::ManifestList::from(vec![
-            manifest("z/go.mod", None),
-            manifest("a/go.mod", None),
-        ]),
+        ManifestList::from(vec![manifest("z/go.mod", None), manifest("a/go.mod", None)]),
         refused,
     );
     modules

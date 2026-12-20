@@ -15,6 +15,7 @@ use crate::kernels::concepts::axis::schema::AxisPlan;
 use crate::kernels::concepts::execute::interface::{
     ExecuteServicePort, ExecuteSessionServicePort as _,
 };
+use crate::kernels::concepts::execute::schema::RestrictedTable;
 use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort;
 use crate::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort;
 use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
@@ -650,10 +651,8 @@ where
     match E::Session::from((execution.projection_policy(), readers))
         .finish_restricted_select(probe, handles)?
     {
-        crate::kernels::concepts::execute::schema::RestrictedTable::Absent => Ok(None),
-        crate::kernels::concepts::execute::schema::RestrictedTable::Present(table) => {
-            Ok(Some(table))
-        }
+        RestrictedTable::Absent => Ok(None),
+        RestrictedTable::Present(table) => Ok(Some(table)),
     }
 }
 

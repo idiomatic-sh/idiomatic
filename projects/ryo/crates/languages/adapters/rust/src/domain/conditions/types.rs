@@ -1,6 +1,7 @@
 //! The types of the `conditions` concept: plain data, public fields and derives, with no constructor and no inherent impl.
 use crate::domain::rust_targets::types::Platform;
 use std::collections::BTreeSet;
+use std::collections::btree_set::IntoIter as BTreeSetIntoIter;
 use std::fmt::{Display, Formatter, Result as FmtResult};
 use std::ops::{Deref, DerefMut};
 
@@ -43,7 +44,7 @@ impl DerefMut for PendingPlatforms {
 
 impl IntoIterator for PendingPlatforms {
     type Item = Platform;
-    type IntoIter = std::collections::btree_set::IntoIter<Platform>;
+    type IntoIter = BTreeSetIntoIter<Platform>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.0.into_iter()

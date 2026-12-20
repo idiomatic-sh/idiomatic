@@ -86,7 +86,7 @@ fn check(service: &impl FragmentStatementsServicePort) {
         "frag",
         "input src: relation<id: node, file: file, span: span>; param wanted: string; output relation<id: node, file: file, span: span>; let kept = select id, file, span from src; return kept;",
     )]);
-    let fragment = modules.as_ref().values().next().expect("fragment");
+    let fragment = modules.as_ref().0.values().next().expect("fragment");
     assert_eq!(
         service.lookup_fragment(modules.as_ref(), ModuleRef("frag")),
         Ok(fragment)
@@ -141,7 +141,7 @@ fn check(service: &impl FragmentStatementsServicePort) {
     let caller = ProgramScope::default();
     assert_eq!(
         service.lower_fragment_parameters(fragment, &[], &caller),
-        Ok(vec![PlanConstant::Absent].into())
+        Ok(super::types::FragmentParameters(vec![PlanConstant::Absent]))
     );
     let pack = lower_fixture::single_pack(
         "missing",

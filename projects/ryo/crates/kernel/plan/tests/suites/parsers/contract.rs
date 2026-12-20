@@ -24,15 +24,15 @@ fn check(service: &(impl ParsersServicePort + CapturesServicePort)) {
     let (mut given, columns, expected) = inputs::rows();
     assert_eq!(
         service.take_constant_rows(&mut given, &columns),
-        Ok(expected.into())
+        Ok(ryo_plan::parsers::types::ConstantRows(expected))
     );
     let (mut mapping, captures) = inputs::captures();
     assert_eq!(
         service.take_capture_texts(&mut mapping),
-        Ok(captures.into())
+        Ok(ryo_plan::captures::types::CapturedTexts(captures))
     );
     assert_eq!(
         service.take_capture_texts(&mut mapping),
-        Ok(Vec::new().into())
+        Ok(ryo_plan::captures::types::CapturedTexts(Vec::new()))
     );
 }

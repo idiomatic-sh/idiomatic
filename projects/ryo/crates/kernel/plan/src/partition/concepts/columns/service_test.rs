@@ -74,11 +74,13 @@ fn check(service: &impl ColumnsServicePort) {
     });
     let rule = RuleOrdinal::from(0_u32);
     assert_eq!(
-        service.compute_subject_scopes(
-            &expanded.steps,
-            rule,
-            &crate::partition::concepts::columns::types::StepSet::default(),
-        ),
+        service
+            .compute_subject_scopes(
+                &expanded.steps,
+                rule,
+                &crate::partition::concepts::columns::types::StepSet::default(),
+            )
+            .0,
         [
             SubjectUse::File(ColumnNumber::from(3_u32)),
             SubjectUse::File(ColumnNumber::from(1_u32))

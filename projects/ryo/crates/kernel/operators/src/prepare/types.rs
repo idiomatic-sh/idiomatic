@@ -760,20 +760,6 @@ impl AsRef<OperatorCall> for BoundNode {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AdmissionFaults(pub FxHashMap<PlanNodeId, OperatorFault>);
 
-impl core::ops::Deref for AdmissionFaults {
-    type Target = FxHashMap<PlanNodeId, OperatorFault>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl core::ops::DerefMut for AdmissionFaults {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
-    }
-}
-
 impl From<FxHashMap<PlanNodeId, OperatorFault>> for AdmissionFaults {
     fn from(value: FxHashMap<PlanNodeId, OperatorFault>) -> Self {
         Self(value)
@@ -784,20 +770,6 @@ impl From<FxHashMap<PlanNodeId, OperatorFault>> for AdmissionFaults {
 #[repr(transparent)]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct StepTests(pub Vec<StepTest>);
-
-impl core::ops::Deref for StepTests {
-    type Target = Vec<StepTest>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl core::ops::DerefMut for StepTests {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
-    }
-}
 
 impl From<Vec<StepTest>> for StepTests {
     fn from(value: Vec<StepTest>) -> Self {

@@ -25,12 +25,13 @@ impl<I: Instruments> OutcomesService<I> {
 impl<I: Instruments> OutcomesServicePort for OutcomesService<I> {
     fn witness_empty_request(&self, enabled: &EnabledRule, queued_frontiers: &mut QueuedFrontiers) {
         if queued_frontiers
+            .0
             .iter()
             .any(|queued| queued.request == enabled.request)
         {
             return;
         }
-        queued_frontiers.push(QueuedFrontier {
+        queued_frontiers.0.push(QueuedFrontier {
             binding: enabled.binding,
             request: enabled.request,
             group: FrontierScope::Unscoped,
@@ -72,7 +73,7 @@ impl<I: Instruments> OutcomesServicePort for OutcomesService<I> {
             }
             CutCarry::Empty => {
                 counters.empty = RuleCount::from(u64::from(counters.empty).saturating_add(1_u64));
-                if partials.is_empty() {
+                if partials.0.is_empty() {
                     self.witness_empty_request(enabled, queued);
                     (None, Ok(partials))
                 } else {
@@ -86,7 +87,7 @@ impl<I: Instruments> OutcomesServicePort for OutcomesService<I> {
             }
         };
         if let Some(kind) = kind {
-            queued.push(QueuedFrontier {
+            queued.0.push(QueuedFrontier {
                 binding: enabled.binding,
                 request: enabled.request,
                 group: FrontierScope::Group(group),

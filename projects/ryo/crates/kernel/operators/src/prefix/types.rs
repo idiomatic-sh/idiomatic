@@ -134,29 +134,9 @@ pub struct PrefixScratch {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PositionStack(pub Vec<Position>);
 
-impl core::ops::Deref for PositionStack {
-    type Target = Vec<Position>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl core::ops::DerefMut for PositionStack {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
-    }
-}
-
 impl From<Vec<Position>> for PositionStack {
     fn from(value: Vec<Position>) -> Self {
         Self(value)
-    }
-}
-
-impl<const N: usize> PartialEq<[Position; N]> for PositionStack {
-    fn eq(&self, other: &[Position; N]) -> bool {
-        self.0.as_slice() == other.as_slice()
     }
 }
 

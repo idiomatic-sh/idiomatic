@@ -467,7 +467,7 @@ impl<
                                 out.row(&[]);
                             } else {
                                 for (field, &col) in fields.iter_mut().zip(spec.output) {
-                                    field.push(writer.project_hit(&spec, col, tuple, inputs)?);
+                                    field.0.push(writer.project_hit(&spec, col, tuple, inputs)?);
                                 }
                             }
                             count += 1;
@@ -478,7 +478,7 @@ impl<
                 frame.scratch.prefix.get_or_insert_default().hit_positions = hits;
                 for mut field in fields {
                     if written.is_err() {
-                        field.clear();
+                        field.0.clear();
                     }
                     TableFillServicePort::column(&mut out, field);
                 }

@@ -4,6 +4,7 @@ use crate::domain::model::types::{AnnotatedDeclarations, BindingAnnotationTiming
 use crate::domain::model_lexical::types::EmbeddedSite;
 use crate::domain::node::types::{ChildFields, StringSite, WalkBuffers, Wholeness};
 
+use crate::domain::node::types::HostPositions;
 use ruff_python_ast::token::{Token as RuffToken, Tokens};
 use ruff_python_ast::{AnyNodeRef, ModExpression};
 use ruff_python_parser::Parsed;
@@ -283,5 +284,5 @@ pub(super) struct ModuleWalkOutput {
     /// Reusable embedded-site scratch buffer.
     pub(super) segments: Vec<EmbeddedSite>,
     /// Reusable host-position scratch buffer.
-    pub(super) hosts: crate::domain::string_annotations::types::HostPositions,
+    pub(super) hosts: HostPositions,
 }

@@ -1,6 +1,6 @@
 //! Advance the selected operation and roll back unfinished work.
 use crate::kernel_prepare::types::PreparedStep;
-use crate::kernels::concepts::execute::schema::{KernelProgress, KernelState, NodeDemand};
+use crate::kernels::concepts::execute::schema::{ExecuteNodeDemand, KernelProgress, KernelState};
 use crate::operator_catalog::collections::operators::select::types::Selection;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::AntijoinArguments;
@@ -35,7 +35,7 @@ pub(in crate::kernels) trait KernelDispatchServicePort<'r, Store: Tables + 'r, I
         cur_args: &'r AntijoinArguments,
         left_table: &Store::Table,
         state: &mut KernelState<'r, Store, I>,
-    ) -> Result<NodeDemand, OperatorFault>;
+    ) -> Result<ExecuteNodeDemand, OperatorFault>;
     /// Advance `Call::Antijoin` including iterative keyed right-producer probing and unwind.
     fn step_antijoin(
         &mut self,

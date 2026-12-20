@@ -69,6 +69,7 @@ use ryo_relations::terms::types::SymbolMeaning;
 use ryo_relations::terms::types::UnknownReason;
 use ryo_relations::terms::types::Wordness;
 
+use ryo_relations::terms::types::WordTexts;
 use ryo_ryoql::parse::types::RuleText;
 use ryo_ryoql::query_tokens::types::Attribution;
 use ryo_ryoql::query_tokens::types::ByteOffset;
@@ -87,7 +88,7 @@ use std::sync::atomic::Ordering;
 /// Custom [`Terms`] mock returning explicit declared terms.
 struct SampleTerms;
 impl Terms for SampleTerms {
-    fn words_of(&self, block: WordBlock) -> ryo_relations::terms::types::WordTexts {
+    fn words_of(&self, block: WordBlock) -> WordTexts {
         crate::graph::terms(Off).words_of(block)
     }
     fn owner_of(&self, block: WordBlock) -> NameText<'static> {

@@ -8,6 +8,7 @@ use super::super::pack_wire::types::{WireBytes, WireOwnedBytes};
 use super::factory;
 use super::interface::OperatorCodecServicePort;
 use crate::cases_test::pack_cache as fixtures;
+use crate::domain::pack_cache::types::PackRelationLookup;
 use instrumentation::Off;
 use ryo_relations::catalog::types::Relation;
 use ryo_table::table::schema::Shape;
@@ -52,9 +53,9 @@ impl PackRelationsServicePort for ExtraAlias {
         fixtures::catalog(Off).ordinal(relation)
     }
 
-    fn relation_at(&self, ordinal: Count) -> crate::domain::pack_cache::types::PackRelationLookup {
+    fn relation_at(&self, ordinal: Count) -> PackRelationLookup {
         if ordinal == Count::from(usize::from(u16::MAX)) {
-            crate::domain::pack_cache::types::PackRelationLookup::Found(Relation::SyntaxTree)
+            PackRelationLookup::Found(Relation::SyntaxTree)
         } else {
             fixtures::catalog(Off).relation_at(ordinal)
         }

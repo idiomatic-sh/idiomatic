@@ -13,6 +13,7 @@ use crate::load::types::{
     AdmittedRecord, CompactCatalog, CompactPlannedRule, LoadedRuleBinding, PlanLocation,
     PoolStepIndex, Programs, ProgramsState, SharedLoadedPlan, SharedPrograms,
 };
+use crate::selection::interface::SelectedServicePort;
 use instrumentation::Instruments;
 use ryo_operators::prepare::types::PreparedOverview;
 use ryo_operators::prepare::types::PreparedProgram;
@@ -67,7 +68,7 @@ pub(super) struct ProgramSnapshotService<P, I, D> {
     /// Recorder selected by the root.
     instruments: I,
 }
-impl<P, I, D> crate::selection::interface::SelectedServicePort for ProgramSnapshotService<P, I, D> {}
+impl<P, I, D> SelectedServicePort for ProgramSnapshotService<P, I, D> {}
 impl<P: PlanSnapshots, I: Instruments, D: InternServicePort> ProgramSnapshotService<P, I, D> {
     /// Install the plan format shared by both cache directions.
     #[must_use = "keep this service to transform program snapshots"]

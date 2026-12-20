@@ -145,6 +145,7 @@ pub(crate) fn parse_rule(source: &str) -> RuleProgram {
     let rule_text = RuleText::Written(QueryText::from(source.to_owned()));
     parser
         .rules(&[&rule_text])
+        .0
         .into_iter()
         .next()
         .expect("one parsed rule")

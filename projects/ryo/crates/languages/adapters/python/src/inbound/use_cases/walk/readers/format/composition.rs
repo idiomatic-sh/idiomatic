@@ -5,6 +5,7 @@ use crate::domain::format_syntax::interface::{
 use crate::domain::format_syntax::types::{FormatDialect, FormatInput, PercentOutcome};
 use crate::domain::literal_facts::interface::LiteralFactsServicePort;
 use crate::domain::literal_facts::types::StringValue;
+use crate::domain::literal_facts::types::StringValueMatch;
 use crate::domain::model::types::TextBuffer;
 use crate::domain::model_view::types::PythonFile;
 use crate::domain::node::interface::NodeServicePort;
@@ -41,9 +42,7 @@ where
             .flat_map(move |kind| nodes.semantic_nodes_of_kind(&syntax, Kind::Node(kind)));
         std::iter::from_fn(move || {
             for Numbered { id, node } in candidates.by_ref() {
-                let crate::domain::literal_facts::types::StringValueMatch::Value(value) =
-                    literals.string_value(node, joined)
-                else {
+                let StringValueMatch::Value(value) = literals.string_value(node, joined) else {
                     continue;
                 };
                 let parsed = match value {

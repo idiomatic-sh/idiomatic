@@ -3,7 +3,7 @@
 //! each declares, and answers every manifest relation of ryo's catalog for Go.
 
 use crate::domain::links::interface::LinksServicePort;
-use crate::domain::links::types::{FileNote, Linked};
+use crate::domain::links::types::{GoFileNote, Linked};
 use crate::domain::manifests::collections::manifests::analyzed_source::item::AnalyzedSourceItem;
 use crate::domain::manifests::collections::manifests::file_package::item::FilePackageItem;
 use crate::domain::manifests::collections::manifests::manifest_diagnostic::item::ManifestDiagnosticItem;
@@ -114,17 +114,17 @@ where
 
     /// The notes the parse left of each file of the request, in the order of its files: none for a file it left none of, or whose
     /// bytes are no note.
-    fn notes_of(&self, request: &ProjectRequest<'_>) -> Vec<FileNote> {
+    fn notes_of(&self, request: &ProjectRequest<'_>) -> Vec<GoFileNote> {
         let mut notes = Vec::with_capacity(request.notes.len());
         for &bytes in request.notes {
             let raw: &[u8] = bytes.into();
             if raw.is_empty() {
-                notes.push(FileNote::Absent);
+                notes.push(GoFileNote::Absent);
                 continue;
             }
             match self.notes.note_in(bytes) {
-                Ok(note) => notes.push(FileNote::Present(note)),
-                Err(NotesError::NotANote) => notes.push(FileNote::Absent),
+                Ok(note) => notes.push(GoFileNote::Present(note)),
+                Err(NotesError::NotANote) => notes.push(GoFileNote::Absent),
             }
         }
         notes

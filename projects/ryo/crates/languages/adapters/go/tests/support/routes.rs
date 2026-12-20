@@ -760,7 +760,7 @@ fn check_frozen_metadata(
             Some("capabilities") => {
                 let want = parts.get(1).copied().unwrap_or_default();
                 assert_eq!(
-                    format!("{:?}", walk.capabilities()),
+                    format!("{:?}", walk.capabilities().0),
                     want,
                     "capabilities mismatch"
                 );

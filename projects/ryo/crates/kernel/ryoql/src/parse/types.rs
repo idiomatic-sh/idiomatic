@@ -27,20 +27,6 @@ pub enum RuleProgram {
 #[derive(Clone, Debug, Default)]
 pub struct RulePrograms(pub Vec<RuleProgram>);
 
-impl core::ops::Deref for RulePrograms {
-    type Target = Vec<RuleProgram>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl core::ops::DerefMut for RulePrograms {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
-    }
-}
-
 impl From<Vec<RuleProgram>> for RulePrograms {
     fn from(value: Vec<RuleProgram>) -> Self {
         Self(value)
@@ -56,51 +42,6 @@ impl From<RulePrograms> for Vec<RuleProgram> {
 impl AsRef<[RuleProgram]> for RulePrograms {
     fn as_ref(&self) -> &[RuleProgram] {
         &self.0
-    }
-}
-
-impl IntoIterator for RulePrograms {
-    type Item = RuleProgram;
-    type IntoIter = std::vec::IntoIter<RuleProgram>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.0.into_iter()
-    }
-}
-
-impl<'a> IntoIterator for &'a RulePrograms {
-    type Item = &'a RuleProgram;
-    type IntoIter = std::slice::Iter<'a, RuleProgram>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.0.iter()
-    }
-}
-
-impl<'a> IntoIterator for &'a mut RulePrograms {
-    type Item = &'a mut RuleProgram;
-    type IntoIter = std::slice::IterMut<'a, RuleProgram>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.0.iter_mut()
-    }
-}
-
-impl FromIterator<RuleProgram> for RulePrograms {
-    fn from_iter<T>(iter: T) -> Self
-    where
-        T: IntoIterator<Item = RuleProgram>,
-    {
-        Self(iter.into_iter().collect())
-    }
-}
-
-impl Extend<RuleProgram> for RulePrograms {
-    fn extend<T>(&mut self, iter: T)
-    where
-        T: IntoIterator<Item = RuleProgram>,
-    {
-        self.0.extend(iter);
     }
 }
 

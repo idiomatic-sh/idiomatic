@@ -10,6 +10,7 @@ use ryo_language::Offset;
 use ryo_language::author::types::FilePath;
 use std::collections::BTreeMap;
 use std::ops::{Deref, DerefMut};
+use std::vec::IntoIter as VecIntoIter;
 
 /// What examining one file came to: the dependencies it has, and its place when it was analyzed.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -171,7 +172,7 @@ impl DerefMut for PlacedFiles {
 
 impl IntoIterator for PlacedFiles {
     type Item = Placed;
-    type IntoIter = std::vec::IntoIter<Placed>;
+    type IntoIter = VecIntoIter<Placed>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.0.into_iter()
@@ -205,7 +206,7 @@ impl DerefMut for FileExaminations {
 
 impl IntoIterator for FileExaminations {
     type Item = Examination;
-    type IntoIter = std::vec::IntoIter<Examination>;
+    type IntoIter = VecIntoIter<Examination>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.0.into_iter()

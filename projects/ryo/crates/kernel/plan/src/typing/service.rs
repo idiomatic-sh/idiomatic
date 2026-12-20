@@ -185,7 +185,7 @@ where
                 .iter()
                 .map(|&column| self.catalog.field(column)),
         );
-        for field in &fields {
+        for field in &fields.0 {
             if let Vocabulary::Closed(block) = field.words {
                 let _entry = closed_words.entry(block).or_insert_with(|| ClosedWordSet {
                     owner: self.terms.owner_of(block),

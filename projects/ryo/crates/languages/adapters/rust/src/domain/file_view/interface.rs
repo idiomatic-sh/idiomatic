@@ -10,7 +10,10 @@ use ryo_language::author::concepts::symbol_table::types::Symbols;
 use ryo_language::author::types::ByteSlice;
 
 /// A relation measurement scope holding mutable access to the split file view.
-pub(crate) trait RelationScopeServicePort<'a>: AsMut<FileParts<'a>> {}
+pub(crate) trait RelationScopeServicePort<'a>: AsMut<FileParts<'a>> {
+    /// Borrow the mutable split view held inside this relation measurement scope.
+    fn parts_mut(&mut self) -> &mut FileParts<'a>;
+}
 
 /// Operations over a walked Rust file view.
 pub(crate) trait FileViewServicePort {

@@ -1,5 +1,5 @@
 //! The `expression_shapes` concept's interface.
-use super::types::{ExpressionShapeRowMatch, ShapeClasses, ShapeMember};
+use super::types::{ExpressionShapeClasses, ExpressionShapeRowMatch, ShapeMember};
 use crate::domain::node::types::SyntaxFile;
 use ryo_language::CellWord;
 use ryo_language::ExpressionShapeRow;
@@ -16,7 +16,7 @@ pub(crate) trait ExpressionShapesServicePort {
         &self,
         file: &SyntaxFile<'_>,
         key: CellWord,
-        classes: ShapeClasses<'_>,
+        classes: ExpressionShapeClasses<'_>,
     ) -> ExpressionShapeRowMatch;
 
     /// Recorder shared across requests.
@@ -33,7 +33,10 @@ pub(crate) trait ExpressionShapesServicePort {
 /// Write directly to the bound destination.
 pub(crate) trait ExpressionShapesProjectionServicePort<Out> {
     /// Emit the complete result of one file request.
-    fn expression_shape_rows(&mut self, syntax: &SyntaxFile<'_>, classes: ShapeClasses<'_>)
-    where
+    fn expression_shape_rows(
+        &mut self,
+        syntax: &SyntaxFile<'_>,
+        classes: ExpressionShapeClasses<'_>,
+    ) where
         Out: Rows<ExpressionShapeRow>;
 }

@@ -7,6 +7,7 @@ use crate::domain::expression_types::types::{
     BasicType, Resolution, TypeInclusion, TypeResolutions,
 };
 use crate::domain::literal_facts::interface::LiteralFactsServicePort;
+use crate::domain::literal_facts::types::LiteralPropertiesMatch;
 use crate::domain::node::interface::NodeServicePort;
 use crate::domain::node::types::SyntaxFile;
 use crate::domain::nodes::types::Node;
@@ -280,12 +281,10 @@ impl<I: Instruments, G: NodeServicePort, Lit: LiteralFactsServicePort> TypeFacts
             )
         } else {
             match self.literals.properties(node) {
-                crate::domain::literal_facts::types::LiteralPropertiesMatch::Properties(
-                    literal,
-                ) => Resolution::Atom(expression_types_constants::literal_type(literal.kind)),
-                crate::domain::literal_facts::types::LiteralPropertiesMatch::NotPrimitiveLiteral => {
-                    Resolution::Unknown
+                LiteralPropertiesMatch::Properties(literal) => {
+                    Resolution::Atom(expression_types_constants::literal_type(literal.kind))
                 }
+                LiteralPropertiesMatch::NotPrimitiveLiteral => Resolution::Unknown,
             }
         }
     }

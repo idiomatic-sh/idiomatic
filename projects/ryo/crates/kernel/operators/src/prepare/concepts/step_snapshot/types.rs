@@ -2,6 +2,7 @@
 use crate::compare::concepts::glob_pattern::types::TextGlobProgram;
 use crate::compare::types::SymbolSet;
 use crate::operator_catalog::types::OperatorCall;
+use crate::prepare::types::BoundNode;
 use crate::snapshot::schema::{GlobPoolId, RegexPoolId};
 use crate::snapshot::types::{
     CallPoolId, GlobPoolEntry, PatternString, ShapePoolId, SymbolSetPoolId, WordList,
@@ -60,39 +61,4 @@ pub struct RestoredPools {
 /// Restored bound plan nodes in topological execution order.
 #[repr(transparent)]
 #[derive(Debug, Default)]
-pub struct RestoredNodes(pub Vec<crate::prepare::types::BoundNode>);
-
-impl core::ops::Deref for RestoredNodes {
-    type Target = Vec<crate::prepare::types::BoundNode>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl core::ops::DerefMut for RestoredNodes {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
-    }
-}
-
-impl From<Vec<crate::prepare::types::BoundNode>> for RestoredNodes {
-    fn from(value: Vec<crate::prepare::types::BoundNode>) -> Self {
-        Self(value)
-    }
-}
-
-impl From<RestoredNodes> for Vec<crate::prepare::types::BoundNode> {
-    fn from(value: RestoredNodes) -> Self {
-        value.0
-    }
-}
-
-impl FromIterator<crate::prepare::types::BoundNode> for RestoredNodes {
-    fn from_iter<T>(iter: T) -> Self
-    where
-        T: IntoIterator<Item = crate::prepare::types::BoundNode>,
-    {
-        Self(iter.into_iter().collect())
-    }
-}
+pub struct RestoredNodes(pub Vec<BoundNode>);

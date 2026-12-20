@@ -5,8 +5,8 @@ use crate::frame_owner::types::FrameLoan;
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
 use crate::kernels::concepts::band::schema::PairPhase;
 use crate::kernels::concepts::execute::schema::{
-    NodeDemand, PairDescent, PairProbeOutcome, PairProbeState, PairUnwindStep, PartnerTableRef,
-    RestrictedSelectFrame, RestrictedTable,
+    ExecuteNodeDemand, PairDescent, PairProbeOutcome, PairProbeState, PairUnwindStep,
+    PartnerTableRef, RestrictedSelectFrame, RestrictedTable,
 };
 use crate::kernels::concepts::kernel_inputs::interface::KernelInputsServicePort as _;
 use crate::kernels::concepts::partner_descent::interface::PartnerDescentServicePort;
@@ -90,7 +90,7 @@ where
         probe: &mut PairProbeState<'r, Store>,
         descent: PairDescent<'r, Store>,
         anti_args: &'r AntijoinArguments,
-    ) -> Result<NodeDemand, OperatorFault> {
+    ) -> Result<ExecuteNodeDemand, OperatorFault> {
         let PairDescent {
             target_id,
             target_node,
@@ -105,14 +105,14 @@ where
                 keys,
                 policy,
             });
-            return Ok(NodeDemand::NeedNode(missing));
+            return Ok(ExecuteNodeDemand::NeedNode(missing));
         }
         let left_slot = OnceCell::new();
         let left_reader = self.pull_ready(target_id, 0.into(), &left_slot)?;
         let source_rows = usize::from(left_reader.rows());
         if source_rows != 0 && (source_rows < 128 || keys.len().saturating_mul(4) >= source_rows) {
             probe.phase = Some(PairProbePhase::Unwind { current: None });
-            return Ok(NodeDemand::Ready);
+            return Ok(ExecuteNodeDemand::Ready);
         }
         let Some(left_shape) = target_node.source_shapes.first() else {
             return Err(OperatorFault::MissingInput);
@@ -129,7 +129,7 @@ where
             probe.phase = Some(PairProbePhase::Unwind {
                 current: Some(filtered_left),
             });
-            return Ok(NodeDemand::Ready);
+            return Ok(ExecuteNodeDemand::Ready);
         }
         let next_descend = if let (
             Some(left_name),
@@ -180,7 +180,7 @@ where
             },
             None => PairProbePhase::Unwind { current: None },
         });
-        Ok(NodeDemand::Ready)
+        Ok(ExecuteNodeDemand::Ready)
     }
 
     /// Descend one two-source `Form::Select` node during `Select` keyed partner restriction.
@@ -189,7 +189,7 @@ where
         probe: &mut PairProbeState<'r, Store>,
         descent: PairDescent<'r, Store>,
         sel_key: SelectedKey<'r>,
-    ) -> Result<NodeDemand, OperatorFault> {
+    ) -> Result<ExecuteNodeDemand, OperatorFault> {
         let PairDescent {
             target_id,
             target_node,
@@ -206,14 +206,14 @@ where
                 keys,
                 policy,
             });
-            return Ok(NodeDemand::NeedNode(missing));
+            return Ok(ExecuteNodeDemand::NeedNode(missing));
         }
         let keyed_slot = OnceCell::new();
         let keyed_reader = self.pull_ready(target_id, keyed_ord, &keyed_slot)?;
         let source_rows = usize::from(keyed_reader.rows());
         if source_rows != 0 && (source_rows < 128 || keys.len().saturating_mul(4) >= source_rows) {
             probe.phase = Some(PairProbePhase::Unwind { current: None });
-            return Ok(NodeDemand::Ready);
+            return Ok(ExecuteNodeDemand::Ready);
         }
         let Some(keyed_shape) = target_node.source_shapes.get(usize::from(keyed_ord)) else {
             return Err(OperatorFault::MissingInput);
@@ -233,7 +233,7 @@ where
             probe.phase = Some(PairProbePhase::Unwind {
                 current: Some(empty),
             });
-            return Ok(NodeDemand::Ready);
+            return Ok(ExecuteNodeDemand::Ready);
         }
         let next_phase = if let (Some(step), Some(Producer::Node(other_id))) = (
             target_node.binding.as_ref(),
@@ -280,7 +280,7 @@ where
             filtered_source,
         });
         probe.phase = Some(next_phase);
-        Ok(NodeDemand::Ready)
+        Ok(ExecuteNodeDemand::Ready)
     }
 
     /// Execute one restricted derived two-source select frame into a temporary owned table.

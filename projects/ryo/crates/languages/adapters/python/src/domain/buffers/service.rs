@@ -1,6 +1,6 @@
 //! Measure reset work on the same kit as the reader that owns the buffers.
 
-use super::interface::BuffersServicePort;
+use super::interface::{BuffersServicePort, ResetGuardServicePort};
 use crate::domain::model::types::KeyTableState;
 use crate::domain::model_view::types::{PythonWalkScratch, SemanticModel};
 use ryo_language::Count;
@@ -39,7 +39,7 @@ impl<I: Instruments> BuffersServicePort for BuffersService<(I, PointName)> {
             clear_and_shrink_vec(&mut scratch.file.walk.imports, aux_cap);
             clear_and_shrink_vec(&mut scratch.file.walk.segments, aux_cap);
             clear_and_shrink_vec(&mut scratch.file.walk.open_ends, aux_cap);
-            clear_and_shrink_vec(&mut scratch.file.walk.hosts, aux_cap);
+            clear_and_shrink_vec(&mut scratch.file.walk.hosts.0, aux_cap);
             clear_and_shrink_vec(&mut scratch.file.forms.typing, aux_cap);
             clear_and_shrink_vec(&mut scratch.file.forms.generic, aux_cap);
             scratch.file.path.0.clear();
@@ -74,7 +74,7 @@ impl<I: Instruments> BuffersServicePort for BuffersService<(I, PointName)> {
             clear_and_shrink_vec(&mut buffers.annotations.done, elem_cap);
             clear_and_shrink_vec(&mut buffers.annotations.chain, aux_cap);
             clear_and_shrink_vec(&mut buffers.annotations.clauses, aux_cap);
-            clear_and_shrink_vec(&mut buffers.positions, aux_cap);
+            clear_and_shrink_vec(&mut buffers.positions.0, aux_cap);
             clear_and_shrink_vec(&mut buffers.open_regions, aux_cap);
             clear_and_shrink_vec(&mut buffers.format_parses, aux_cap);
 
@@ -95,10 +95,20 @@ impl<I: Instruments> BuffersServicePort for BuffersService<(I, PointName)> {
         };
         Self::Storage::from((self.clone(), PythonWalkScratch::default(), clear))
     }
-    fn measure_reset(&self, reset: impl FnOnce()) {
+    fn measure_reset(&self) -> impl ResetGuardServicePort + '_ {
         let (observer, point) = &self.policy;
-        let _span = observer.span(*point);
-        reset();
+        BuffersService {
+            policy: (observer, observer.enter(*point)),
+            state: (),
+            reset: (),
+        }
+    }
+}
+
+impl<I: Instruments> ResetGuardServicePort for BuffersService<(&'_ I, I::Start)> {
+    fn finish(self) {
+        let (observer, start) = self.policy;
+        observer.leave(start, &[]);
     }
 }
 impl<P: BuffersServicePort, B, R> From<(P, B, R)> for BuffersService<P, B, R> {
@@ -119,7 +129,9 @@ impl<I: BuffersServicePort, B: Send + 'static, R: Fn(&mut B) + Send + 'static>
     WalkScratchServicePort for BuffersService<I, B, R>
 {
     fn reset_after_file(&mut self) {
-        self.policy.measure_reset(|| (self.reset)(&mut self.state));
+        let guard = self.policy.measure_reset();
+        (self.reset)(&mut self.state);
+        guard.finish();
     }
 }
 

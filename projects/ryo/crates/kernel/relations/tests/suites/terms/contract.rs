@@ -24,14 +24,14 @@ fn each_vocabulary_retains_its_wire_order_and_owner() {
             .split_ascii_whitespace()
             .map(NameText::from)
             .collect::<Vec<_>>();
-        assert_eq!(terms.words_of(block), expected);
+        assert_eq!(terms.words_of(block).0, expected);
     }
     assert_eq!(
         terms.owner_of(WordBlock::Unknown),
         NameText::from("an unknown value")
     );
     assert_eq!(
-        terms.words_of(WordBlock::Unknown),
+        terms.words_of(WordBlock::Unknown).0,
         Vec::<NameText<'_>>::new()
     );
 }

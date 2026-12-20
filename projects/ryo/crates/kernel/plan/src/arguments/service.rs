@@ -155,18 +155,21 @@ impl<I: Instruments> ArgumentsServicePort for ArgumentsService<I> {
         items
             .into_iter()
             .map(|item| self.require_text(given, name, item))
-            .collect()
+            .collect::<Result<Vec<_>, _>>()
+            .map(LiteralTexts)
     }
     fn take_columns(
         &self,
         given: &mut GivenArgs<'_>,
         name: ArgKeyRef<'_>,
     ) -> Result<ColumnNames, PlanLoweringError> {
-        Ok(self
-            .take_texts(given, name)?
-            .into_iter()
-            .map(|text| ColumnName::from(String::from(text)))
-            .collect())
+        Ok(ColumnNames(
+            self.take_texts(given, name)?
+                .0
+                .into_iter()
+                .map(|text| ColumnName::from(String::from(text)))
+                .collect(),
+        ))
     }
     fn take_whole(
         &self,

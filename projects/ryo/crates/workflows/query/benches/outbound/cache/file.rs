@@ -8,6 +8,8 @@ use ryo_language::author::types::{FilePath, GivenProjectInventory};
 use ryo_plan::lower::errors::WrittenText;
 use ryo_plan::lower::schema::RuleId;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase as _;
+use ryo_query::inbound::use_cases::query::types::BatchQueryRequests;
+use ryo_query::inbound::use_cases::query::types::QueryKeptScopes;
 use ryo_query::inbound::use_cases::query::types::{
     BatchQueryRequest, CacheSelection, CorpusSelection, ExecutableMode, InlineSource,
     QueryBuildIdentity, QueryBuildTag, QueryCacheKeepOutcome, QueryCachePersistence, QueryConfig,
@@ -101,16 +103,16 @@ impl ReplayCase<RecordingKit> for FileReplay {
             })
             .collect();
         let cold_reports: Vec<QueryReport> = cold_uc
-            .query_batch(
-                ryo_query::inbound::use_cases::query::types::BatchQueryRequests(requests.clone()),
-            )
+            .query_batch(BatchQueryRequests(requests.clone()))
+            .0
             .into_iter()
             .collect::<Result<Vec<_>, _>>()
             .map_err(|err| ReplayError::new(err.to_string()))?;
         let (warm_uc, warm_scans) =
             fixtures::build_replay_use_case(ReplayProgramsLoad::new(), config, None, Off);
         let warm_reports: Vec<QueryReport> = warm_uc
-            .query_batch(ryo_query::inbound::use_cases::query::types::BatchQueryRequests(requests))
+            .query_batch(BatchQueryRequests(requests))
+            .0
             .into_iter()
             .collect::<Result<Vec<_>, _>>()
             .map_err(|err| ReplayError::new(err.to_string()))?;
@@ -122,11 +124,7 @@ impl ReplayCase<RecordingKit> for FileReplay {
             .cache_read()
             .map_err(|err| ReplayError::new(err.to_string()))?;
         let keep_outcome = warm_uc
-            .cache_keep(
-                ryo_query::inbound::use_cases::query::types::QueryKeptScopes(
-                    snapshot.scopes.clone(),
-                ),
-            )
+            .cache_keep(QueryKeptScopes(snapshot.scopes.clone()))
             .map_err(|err| ReplayError::new(err.to_string()))?;
         let answers_equal = cold_reports.len() == warm_reports.len()
             && cold_reports.iter().zip(&warm_reports).all(|(cold, warm)| {

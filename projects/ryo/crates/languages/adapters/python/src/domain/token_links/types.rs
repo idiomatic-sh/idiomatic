@@ -1,6 +1,8 @@
 //! Physical native-token link data; no retained parser or cache state.
 use crate::domain::tokens::types::Token;
 use ryo_language::Position;
+use std::ops::Deref;
+use std::ops::DerefMut;
 
 /// Three independent structural edge families.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,14 +58,14 @@ pub(crate) struct TokenAt {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct OpenerStack(pub Vec<Opener>);
 
-impl std::ops::Deref for OpenerStack {
+impl Deref for OpenerStack {
     type Target = Vec<Opener>;
     fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 
-impl std::ops::DerefMut for OpenerStack {
+impl DerefMut for OpenerStack {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.0
     }

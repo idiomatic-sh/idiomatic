@@ -16,6 +16,7 @@ use crate::prepare::concepts::prefix::schema::{Chains, Unions};
 use crate::prepare::concepts::prefix::types::ConditionNeeds;
 use crate::prepare::concepts::prefix::types::Lowering;
 use crate::prepare::concepts::prefix::types::NodeCheck;
+use crate::prepare::concepts::prefix::types::PrefixOutputColumns;
 use crate::prepare::concepts::prefix::types::{
     BytePredicate, ChildCountIdx, ChildCountSpec, ChildOrdinalGuard, MatcherPlan, PatternCountLit,
     PatternGuard, PrefixAtom, PrefixCondition, PrefixDedup, PrefixMatcher, PrefixMatcherId,
@@ -352,7 +353,7 @@ impl<
         if prev.mode != PrefixMaterializeMode::Direct {
             return None;
         }
-        let added = Option::<crate::prepare::concepts::prefix::types::PrefixOutputColumns>::from(
+        let added = Option::<PrefixOutputColumns>::from(
             self.compile_extend_values(args, symbols, compiler),
         )?
         .0;
@@ -372,7 +373,7 @@ impl<
         symbols: &Dictionary,
         compiler: &mut PrefixCompiler,
     ) -> Option<Vec<ChainState>> {
-        let added = Option::<crate::prepare::concepts::prefix::types::PrefixOutputColumns>::from(
+        let added = Option::<PrefixOutputColumns>::from(
             self.compile_extend_values(args, symbols, compiler),
         )?
         .0;
@@ -548,7 +549,7 @@ impl<
         args: &ExtendArguments,
         symbols: &Dictionary,
         compiler: &mut PrefixCompiler,
-    ) -> Lowering<crate::prepare::concepts::prefix::types::PrefixOutputColumns> {
+    ) -> Lowering<PrefixOutputColumns> {
         let result = (|| {
             let mut added = Vec::with_capacity(args.values.len());
             for entry in &args.values {
@@ -585,7 +586,7 @@ impl<
                     | PlanConstant::Absent => return None,
                 }
             }
-            Some(crate::prepare::concepts::prefix::types::PrefixOutputColumns(added))
+            Some(PrefixOutputColumns(added))
         })();
         result.map_or(Lowering::Declined, Lowering::Compiled)
     }

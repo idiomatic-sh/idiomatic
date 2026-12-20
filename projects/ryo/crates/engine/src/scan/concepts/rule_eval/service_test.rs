@@ -9,6 +9,7 @@ use crate::answers::types::{
 };
 use crate::completeness::service_test as completeness_test;
 use crate::completeness::types::IncompleteScope;
+use crate::completeness::types::RulePartials;
 use crate::file_visit::types::{
     GroupWorkerState, PreparedGroup, ReleaseSchedule, UpfrontRelationIndex,
 };
@@ -310,7 +311,7 @@ fn locate_answer_rows_resolves_span_and_node_columns() {
                 emit_desc: &emit_desc,
                 rows: RowKeeping::EveryRow,
             },
-            crate::completeness::types::RulePartials::default(),
+            RulePartials::default(),
         )
         .expect("local emit ok");
     let RuleAnswer::Rows { rows, .. } = answer else {
@@ -648,7 +649,7 @@ fn missing_claimed_provider_discovers_partial_during_antijoin_and_discards_compl
             let mut locator = tree_svc.locate();
             let mut locate =
                 |span, source: FileBytes<'_>| locate_test_span(&mut locator, source.into(), span);
-            let mut partials = crate::completeness::types::RulePartials::default();
+            let mut partials = RulePartials::default();
             assert_eq!(Count::from(&worker.fact_cache), Count::from(0_usize));
             let rows = match node_eval(&eval, &ctx, worker, &mut lent, &mut locate)
                 .evaluate_cut_step(node, &mut partials)
@@ -662,9 +663,9 @@ fn missing_claimed_provider_discovers_partial_during_antijoin_and_discards_compl
                 "an unavailable right input cannot prove the left row is unmatched"
             );
             assert_eq!(withheld_inputs.load(Ordering::Relaxed), 1);
-            assert_eq!(partials.len(), 1);
+            assert_eq!(partials.0.len(), 1);
             assert!(
-                matches!(partials[0].relation, PartialRelation::Catalog(rel) if rel == relation)
+                matches!(partials.0[0].relation, PartialRelation::Catalog(rel) if rel == relation)
             );
             assert!(matches!(worker.buffers.table(node), NodeTable::Absent));
         },
@@ -711,7 +712,7 @@ fn replacing_the_policy_changes_withholding_but_preserves_partial_base_discovery
                 test_file_inputs(Off),
                 Off,
             );
-            let mut partials = crate::completeness::types::RulePartials(vec![PartialRead {
+            let mut partials = RulePartials(vec![PartialRead {
                 relation: PartialRelation::Named(RelationName::from("right_rel".to_owned())),
                 cause: PartialCause::from("right partial".to_owned()),
                 lacking: Missing::Any,
@@ -723,7 +724,7 @@ fn replacing_the_policy_changes_withholding_but_preserves_partial_base_discovery
                 ctx.catalog,
                 ctx.file,
                 Presence::Absent,
-                &partials,
+                &partials.0,
             );
             let inputs = PreparedNode::from((plan, node)).inputs;
             assert_eq!(inputs.len(), 2);
@@ -775,7 +776,7 @@ fn b6_antijoin_over_partial_right_read_withholds_uncertain_findings() {
             let mut lent: LentFileLoan<'_, RefusingFile> = LentFileLoan::Absent;
 
             // 1) Complete right input: Antijoin produces 1 row.
-            let mut no_partials = crate::completeness::types::RulePartials::default();
+            let mut no_partials = RulePartials::default();
             let mut locator = tree_svc.locate();
             let mut locate =
                 |span, source: FileBytes<'_>| locate_test_span(&mut locator, source.into(), span);
@@ -787,10 +788,10 @@ fn b6_antijoin_over_partial_right_read_withholds_uncertain_findings() {
                 panic!("expected materialized complete antijoin");
             };
             assert_eq!(usize::from(complete_rows.rows), 1_usize);
-            assert_eq!(no_partials, []);
+            assert_eq!(no_partials.0, []);
 
             // 2) Partial right input: restrict_uncertain runs in restricted frame and withholds the row!
-            let mut with_partial = crate::completeness::types::RulePartials(vec![PartialRead {
+            let mut with_partial = RulePartials(vec![PartialRead {
                 relation: PartialRelation::Named(right_name),
                 cause: PartialCause::from("right partial".to_owned()),
                 lacking: Missing::Any,
@@ -835,10 +836,7 @@ fn b6_antijoin_over_partial_right_read_withholds_uncertain_findings() {
             };
             worker_group.buffers.ended();
             let err = node_eval(&eval_svc, &err_ctx, worker_group, &mut lent, &mut locate)
-                .evaluate_cut_step(
-                    anti_node,
-                    &mut crate::completeness::types::RulePartials::default(),
-                )
+                .evaluate_cut_step(anti_node, &mut RulePartials::default())
                 .map(|_| ())
                 .expect_err("expected typed provider refusal");
             assert_eq!(err, expected);
@@ -879,7 +877,7 @@ fn no_emit_table_records_its_outcome_without_starting_another_clock() {
                         emit_desc: &emit_desc,
                         rows: RowKeeping::EveryRow,
                     },
-                    crate::completeness::types::RulePartials::default(),
+                    RulePartials::default(),
                 )
                 .expect("empty antijoin emit returns empty answer");
             assert!(matches!(answer, RuleAnswer::Empty { .. }));

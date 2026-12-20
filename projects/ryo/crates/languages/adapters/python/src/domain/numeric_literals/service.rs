@@ -2,10 +2,11 @@
 use super::interface::NumericLiteralsServicePort;
 use super::types::{NumberFacts, ParsedNumber};
 use crate::domain::model::types::TextBuffer;
+use crate::domain::model_lexical::types::FoundNode;
 use crate::domain::model_names::interface::NameBatchServicePort;
 use crate::domain::model_names::types::FixedWords;
 use crate::domain::node::interface::NodeServicePort;
-use crate::domain::node::types::{FoundNode, Numbered, SyntaxFile};
+use crate::domain::node::types::{Numbered, SyntaxFile};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::{FLOAT_SCALAR, INTEGER_SCALAR};
 use crate::domain::syntax::types::Kind;

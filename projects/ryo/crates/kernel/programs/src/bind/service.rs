@@ -26,6 +26,7 @@ use crate::bind::concepts::binding_merge::types::{
 use crate::bind::concepts::classification::interface::ClassificationServicePort;
 use crate::bind::concepts::classification::types::ClassifiedBindings;
 use crate::bind::concepts::classification::types::MergeSource;
+use crate::bind::concepts::classification::types::PreparedAttempts;
 use crate::load::errors::RuleRefusal;
 use crate::load::types::CompactCatalog;
 use crate::load::types::PlanLookup;
@@ -35,6 +36,7 @@ use crate::load::types::ProgramsPoint;
 use crate::load::types::RowCounts;
 use crate::load::types::SharedLoadedPlan;
 use crate::load::types::{LoadedRuleBinding, WorkerPlan};
+use crate::selection::interface::SelectedServicePort;
 use instrumentation::Instruments;
 use ryo_operators::operator_catalog::types::OperatorCall;
 use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort;
@@ -82,10 +84,7 @@ pub(super) struct BindService<L, G, P, C, M, D, I> {
     /// Weak cache of active loads' `FileSlice` prepared graphs shared across sibling language groups.
     slice_cache: Mutex<Vec<WeakSlicePlan>>,
 }
-impl<L, G, P, C, M, D, I> crate::selection::interface::SelectedServicePort
-    for BindService<L, G, P, C, M, D, I>
-{
-}
+impl<L, G, P, C, M, D, I> SelectedServicePort for BindService<L, G, P, C, M, D, I> {}
 
 impl<
     L: LowerServicePort,
@@ -303,10 +302,10 @@ impl<
             }
         };
 
-        let published = self
-            .publisher
-            .publish_entries(slots.into(), attempts.into(), &build);
-        for item in &published {
+        let published =
+            self.publisher
+                .publish_entries(slots.into(), PreparedAttempts(attempts), &build);
+        for item in &published.0 {
             let outcome = if item.entry.result.is_ok() {
                 ProgramsOutcome::Accepted.into()
             } else {
@@ -317,6 +316,7 @@ impl<
         }
         let accepted_count = Count::from(
             published
+                .0
                 .iter()
                 .filter(|item| item.entry.result.is_ok())
                 .count(),

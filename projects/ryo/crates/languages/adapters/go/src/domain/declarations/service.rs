@@ -3,6 +3,7 @@
 use super::interface::DeclarationsServicePort;
 use super::types::Grouping;
 use crate::domain::grammar::interface::GrammarServicePort;
+use crate::domain::grammar::types::GrammarNode;
 use crate::domain::grammar::types::{ByteIndex, Concrete, GrammarForm, Index, Role};
 use crate::domain::nodes::types::Node;
 use crate::domain::pieces::interface::NodePiecesServicePort;
@@ -44,8 +45,7 @@ impl<I: Instruments, G: GrammarServicePort, P: NodePiecesServicePort> Declaratio
     /// Finds the results of a function type, which `go/ast` holds in a `FieldList` and a `Field` even when they are one type without
     /// parentheses.
     fn results(&self, tree: &Concrete<'_>, pieces: &mut AstPieces, signature: Index) {
-        if let crate::domain::grammar::types::GrammarNode::Present(result) =
-            self.grammar.field(tree, signature, Role::Result)
+        if let GrammarNode::Present(result) = self.grammar.field(tree, signature, Role::Result)
             && self.grammar.form(tree, result) != GrammarForm::Parameters
         {
             self.nodes.over(pieces, tree, Node::FieldList, result);
@@ -62,7 +62,7 @@ impl<I: Instruments, G: GrammarServicePort, P: NodePiecesServicePort> Declaratio
             && self.grammar.start(tree, at) < last_named
             && matches!(
                 self.grammar.field(tree, at, Role::Name),
-                crate::domain::grammar::types::GrammarNode::Absent
+                GrammarNode::Absent
             )
             && type_is_name)
             .then(|| self.grammar.start(tree, at))
@@ -147,10 +147,7 @@ impl<I: Instruments, G: GrammarServicePort, P: NodePiecesServicePort> Declaratio
     }
 
     fn variadic(&self, tree: &Concrete<'_>, pieces: &mut AstPieces, at: Index) {
-        if let (
-            crate::domain::grammar::types::GrammarNode::Present(dots),
-            crate::domain::grammar::types::GrammarNode::Present(kind),
-        ) = (
+        if let (GrammarNode::Present(dots), GrammarNode::Present(kind)) = (
             self.grammar.spelled(tree, at, Token::Ellipsis),
             self.grammar.field(tree, at, Role::Type),
         ) {
@@ -173,7 +170,7 @@ impl<I: Instruments, G: GrammarServicePort, P: NodePiecesServicePort> Declaratio
                     GrammarForm::Node(Node::Field) | GrammarForm::Variadic
                 ) && matches!(
                     self.grammar.field(tree, *each, Role::Name),
-                    crate::domain::grammar::types::GrammarNode::Present(_)
+                    GrammarNode::Present(_)
                 )
             })
             .last()

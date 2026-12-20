@@ -108,7 +108,7 @@ impl<'a, I: Instruments, C: ColumnRead> FlatEvalService<&'a I, &'a [SourceColumn
         let Ok(col_idx) = usize::try_from(u32::from(col)) else {
             return None;
         };
-        let bound = self.columns.get(usize::from(source))?.get(col_idx)?;
+        let bound = self.columns.get(usize::from(source))?.0.get(col_idx)?;
         Some(match bound.direct_slice() {
             DirectSlice::Contiguous(slice) => FlatCol::Slice(slice),
             DirectSlice::Translated => FlatCol::Cursor(bound),

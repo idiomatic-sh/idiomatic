@@ -80,12 +80,12 @@ impl<I: Instruments, C: SelectConditionsServicePort, S: StateServicePort>
         fragment_id: ModuleRef<'_>,
     ) -> Result<&'f FragmentProgram, ExpandedFailure> {
         let full = QuerySourceId::from(QueryView::from(fragment_id.0));
-        if let Some(program) = fragments.get(&full) {
+        if let Some(program) = fragments.0.get(&full) {
             return Ok(program);
         }
         if let Some((_, stem)) = fragment_id.0.rsplit_once('/') {
             let short = QuerySourceId::from(QueryView::from(stem));
-            if let Some(program) = fragments.get(&short) {
+            if let Some(program) = fragments.0.get(&short) {
                 return Ok(program);
             }
         }

@@ -1,5 +1,5 @@
 //! Behavioral proof of `AnswerRows` and `AnswerRowsWriter` construction.
-use super::super::answer_reader::interface::AnswerReaderServicePort as _;
+use super::super::answer_reader::interface::AnswerReaderServicePort;
 use super::super::answer_rows::types::LocatedAnswer;
 use super::interface::AnswerWriterServicePort;
 use crate::tables::types_test;
@@ -20,7 +20,7 @@ fn answer_writer_publishes_the_submitted_rows() {
 }
 fn check<T>(mut writer: impl AnswerWriterServicePort<Table = T>)
 where
-    T: super::super::answer_reader::interface::AnswerReaderServicePort,
+    T: AnswerReaderServicePort,
 {
     let words: Box<[CellWord]> = Box::from([CellWord::from(9_u64)]);
     let ptr = words.as_ptr();
@@ -37,11 +37,11 @@ where
     };
     let expected = entries.as_slice();
     let empty: &[LocatedAnswer] = &[];
-    assert_eq!(writer.pending(), empty);
-    assert_ne!(writer.pending(), expected);
+    assert_eq!(writer.pending().0, empty);
+    assert_ne!(writer.pending().0, expected);
     writer.answer(words, location);
-    assert_eq!(writer.pending(), expected);
-    assert_eq!(writer.pending()[0].words.as_ptr(), ptr);
+    assert_eq!(writer.pending().0, expected);
+    assert_eq!(writer.pending().0[0].words.as_ptr(), ptr);
     let published = writer.finish();
     assert_eq!(
         published.shape(),

@@ -141,7 +141,7 @@ impl<K: Instruments, I: CheckServicePort + 'static> ReplayCase<K, I> for CheckRe
                             usize::from(step.span.end)
                         ));
                     }
-                    for (name, fragment) in checked.modules.as_ref() {
+                    for (name, fragment) in &checked.modules.as_ref().0 {
                         result.push(format!(
                             "FRAGMENT\t{name}\t{}\t{}\t{}\t{}\t{}",
                             fragment.imports.len(),

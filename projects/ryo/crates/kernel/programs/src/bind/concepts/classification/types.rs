@@ -168,3 +168,8 @@ pub enum TreePartition {
     /// Some inputs are needed only by the tail.
     Split(TailTreeSplit),
 }
+
+/// Ordered prepared attempts passed to binding merge.
+#[repr(transparent)]
+#[derive(Debug, Default)]
+pub struct PreparedAttempts(pub Vec<PreparedAttempt>);

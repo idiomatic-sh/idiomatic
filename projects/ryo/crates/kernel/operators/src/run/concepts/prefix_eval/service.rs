@@ -12,7 +12,6 @@ use crate::prefix::types::{
 use crate::prepare::concepts::prefix::types::{
     MatcherPlan, PrefixCondition, PrefixMatcherId, SyntaxPrefixProgram,
 };
-use crate::run::concepts::prefix_epoch::interface::PrefixEpochServicePort as _;
 use crate::run::concepts::prefix_match::interface::PrefixMatchServicePort;
 use crate::run::concepts::prefix_match::types::ConditionOutcome;
 use crate::run::concepts::prefix_match::types::EvalOutcome;

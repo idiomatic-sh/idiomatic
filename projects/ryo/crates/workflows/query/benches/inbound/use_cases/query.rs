@@ -12,6 +12,7 @@ use ryo_plan::lower::errors::WrittenText;
 use ryo_plan::lower::schema::RuleId;
 use ryo_query::inbound::use_cases::query::errors::QueryError;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
+use ryo_query::inbound::use_cases::query::types::BatchQueryRequests;
 use ryo_query::inbound::use_cases::query::types::{
     CacheSelection, CorpusSelection, ExecutableMode, InlineSource, MaxRows, MemorySelection,
     QueryBasisPoints, QueryBuildTag, QueryConfig, QueryCorpus, QueryLanguage, QueryReport,
@@ -207,12 +208,9 @@ impl<U: QueryUseCase> QueryPass<U> {
             root,
             QueryLanguage::Named(LanguageName::from("unknown_lang".to_owned())),
         )?;
-        let batch = self.service.query_batch_with_tally(
-            ryo_query::inbound::use_cases::query::types::BatchQueryRequests(vec![
-                req_broken,
-                req_unknown,
-            ]),
-        );
+        let batch = self
+            .service
+            .query_batch_with_tally(BatchQueryRequests(vec![req_broken, req_unknown]));
         if batch.round_tally.failed_calls.0 != 2_i64 || batch.round_tally.reasons.is_empty() {
             return Err(ReplayError::new(format!(
                 "expected 2 failed calls with refusal reasons in round_tally, observed {:?}",

@@ -18,7 +18,7 @@ fn public_contract() {
         service
             .validate_local_input(&mut seen, &[], &[], &input)
             .expect("unique");
-        seen.len()
+        seen.0.len()
     };
     assert_eq!(answer, 1);
 }

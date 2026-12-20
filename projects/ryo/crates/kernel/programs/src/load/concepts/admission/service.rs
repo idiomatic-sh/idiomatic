@@ -387,7 +387,7 @@ impl<C: Catalog + Send + Sync, I: Instruments> AdmissionServicePort for Admissio
                     if item.role == RuleRole::Observed {
                         continue;
                     }
-                    if let Some(pre) = pre_refused.get(&item.ordinal) {
+                    if let Some(pre) = pre_refused.0.get(&item.ordinal) {
                         slots.push(CandidateSlot::Refused {
                             rule: item.ordinal,
                             refusal: pre.clone(),

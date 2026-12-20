@@ -89,7 +89,7 @@ fn verify_rule_partial_collection(word: &str) -> Result<(), ReplayError> {
         std::slice::from_ref(&layout_partial),
         std::iter::once(unmatched_named),
     );
-    if collected != [layout_partial] {
+    if collected.0 != [layout_partial] {
         return Err(ReplayError::new(
             "rule partial collection did not filter undeclared named partials",
         ));

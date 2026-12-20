@@ -9,6 +9,7 @@ use crate::operator_catalog::concepts::select_execution::schema::{
 };
 use instrumentation::Instruments;
 use ryo_table::column_read::interface::ColumnReadServicePort;
+use ryo_table::table::types::RowBuffer;
 use ryo_table::table::types::{CellWord, Count, DirectSlice, KeyReach, RowHit, RowNumber};
 use ryo_table::table_read::interface::TableReadServicePort as TableRead;
 use std::borrow::Cow;
@@ -203,7 +204,7 @@ impl<S: TableRead> Partner<'_, S> {
                     .into();
             }
             Self::Indexed { remaining, .. } => *remaining = &[],
-            Self::Pieces { rows, index, .. } => *index = rows.len().into(),
+            Self::Pieces { rows, index, .. } => *index = rows.0.len().into(),
         }
     }
 
@@ -218,7 +219,7 @@ impl<S: TableRead> Partner<'_, S> {
                 Some(row)
             }
             Self::Pieces { rows, index, .. } => {
-                let row = *rows.get(usize::from(*index))?;
+                let row = *rows.0.get(usize::from(*index))?;
                 *index = (usize::from(*index) + 1).into();
                 Some(row)
             }
@@ -354,7 +355,7 @@ impl<'a, 'q, W: CandidateCursorServicePort, S: TableRead> From<(&'a W, BoundScan
                     }
                 } else {
                     let rows = if reach == KeyReach::FilePieces {
-                        let mut values = ryo_table::table::types::RowBuffer::default();
+                        let mut values = RowBuffer::default();
                         TableRead::matching(source, column, key, &mut values);
                         Cow::Owned(values.0)
                     } else {

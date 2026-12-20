@@ -14,6 +14,7 @@ use std::ops::{Deref, DerefMut};
 use crate::domain::conditions::types::PlatformCondition;
 use crate::domain::paths::types::RepoPath;
 use crate::domain::paths::types::Section;
+use std::vec::IntoIter as VecIntoIter;
 
 /// A dependency a package declares, on a package of the repository or outside it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -153,7 +154,7 @@ impl DerefMut for DeclaredDependencies {
 
 impl IntoIterator for DeclaredDependencies {
     type Item = DeclaredDependency;
-    type IntoIter = std::vec::IntoIter<DeclaredDependency>;
+    type IntoIter = VecIntoIter<DeclaredDependency>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.0.into_iter()

@@ -1,5 +1,5 @@
 //! Contract for reading a walked TypeScript file's syntax tree and interning row text cells.
-use super::types::{DecodedText, ElementProperty, InternedText, WordSink};
+use super::types::{ElementProperty, InternedText, TypeScriptDecodedText, WordSink};
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::model::types::WordBuffer;
 use crate::domain::syntax::types::{Kind, Leaf};
@@ -60,7 +60,11 @@ pub(crate) trait SyntaxReadingServicePort: Clone + Send + Sync + 'static {
     fn end_of(&self, file: &TypeScriptFile<'_>, at: Position) -> Offset;
 
     /// The text the library decoded for the token at `at`.
-    fn decoded_of<'a>(&self, file: &'a TypeScriptFile<'_>, at: Position) -> DecodedText<'a>;
+    fn decoded_of<'a>(
+        &self,
+        file: &'a TypeScriptFile<'_>,
+        at: Position,
+    ) -> TypeScriptDecodedText<'a>;
 
     /// The scalar the parser gave the element at `at` under `property`.
     fn property_of<'a>(

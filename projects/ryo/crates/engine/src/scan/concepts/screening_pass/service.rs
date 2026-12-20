@@ -23,6 +23,7 @@ use crate::scan::concepts::upfront_fill::types::{FillStage, GroupRuleEntry};
 use crate::scan::concepts::word_projection::interface::WordProjectionServicePort;
 use crate::scan::types::{FileRead, ScanFile, ScanPoint};
 use crate::screen::interface::{ScreenServicePort as Screen, ScreenSessionServicePort as _};
+use crate::screen::types::PositionWordBuffer;
 use crate::screen::types::{NonAsciiBareWord, ParseRecovery, ScreenResults, Verdict};
 use core::fmt::{Debug, Formatter, Result as FmtResult};
 use instrumentation::Instruments;
@@ -227,8 +228,8 @@ where
         symbols: &Symbols,
         request: WordProjectionRequest<'_>,
         dict: &mut Dictionary,
-        cache: &mut super::types::PositionWordBuffer,
-        out: &mut super::types::PositionWordBuffer,
+        cache: &mut PositionWordBuffer,
+        out: &mut PositionWordBuffer,
     ) -> NonAsciiBareWord {
         /// Maximum dense `Symbol` index cached in `cache` before falling back to direct lookup.
         const MAX_CACHED_SYMBOL: usize = 65_536;
@@ -237,28 +238,28 @@ where
             source_bytes: source,
             mode,
         } = request;
-        out.clear();
+        out.0.clear();
         if tokens.is_empty() {
             return NonAsciiBareWord::Absent;
         }
-        cache.clear();
+        cache.0.clear();
         let unmapped = TextId::from(u32::MAX);
         let slice = ByteSlice::from(<&[u8]>::from(source));
         let zero = TextId::from(0_u32);
         let mut has_non_ascii_bare = NonAsciiBareWord::Absent;
-        out.reserve(tokens.len());
+        out.0.reserve(tokens.len());
         let dictionaries = self.upfront.words().relations().dictionaries();
         for &sym in tokens {
             if sym == Symbol::NO_SYMBOL {
-                out.push(zero);
+                out.0.push(zero);
                 continue;
             }
             let sym_idx = usize::try_from(u32::from(sym)).unwrap_or(usize::MAX);
             if sym_idx < MAX_CACHED_SYMBOL
-                && let Some(&cached) = cache.get(sym_idx)
+                && let Some(&cached) = cache.0.get(sym_idx)
                 && cached != unmapped
             {
-                out.push(cached);
+                out.0.push(cached);
                 continue;
             }
             let id = match self.symbols.text_of(symbols, slice, sym) {
@@ -278,14 +279,14 @@ where
                 SymbolText::NoBytes | SymbolText::NotUtf8 => zero,
             };
             if sym_idx < MAX_CACHED_SYMBOL && id != unmapped {
-                if sym_idx >= cache.len() {
-                    cache.resize(sym_idx.saturating_add(1_usize), unmapped);
+                if sym_idx >= cache.0.len() {
+                    cache.0.resize(sym_idx.saturating_add(1_usize), unmapped);
                 }
-                if let Some(slot) = cache.get_mut(sym_idx) {
+                if let Some(slot) = cache.0.get_mut(sym_idx) {
                     *slot = id;
                 }
             }
-            out.push(id);
+            out.0.push(id);
         }
         has_non_ascii_bare
     }
@@ -401,7 +402,7 @@ where
             };
         };
         let catalog = &core.shared.catalog;
-        let Some(group) = core.shared.groups.get(&key) else {
+        let Some(group) = core.shared.groups.0.get(&key) else {
             return PassStep {
                 next: this,
                 value: None,
@@ -441,7 +442,7 @@ where
         let word_state = match contents_words {
             None => {
                 worker_group.screen_scratch.non_ascii_bare_word = NonAsciiBareWord::Absent;
-                core.position_words.clear();
+                core.position_words.0.clear();
                 WordProjectionState::NotProjected
             }
             Some(req) => {
@@ -455,7 +456,7 @@ where
                         &mut core.position_words,
                     ),
                     FileLend::NotLent => {
-                        core.position_words.clear();
+                        core.position_words.0.clear();
                         NonAsciiBareWord::Absent
                     }
                 };
@@ -481,7 +482,7 @@ where
             return this;
         };
         let catalog = &core.shared.catalog;
-        let Some(group) = core.shared.groups.get(&key) else {
+        let Some(group) = core.shared.groups.0.get(&key) else {
             return this;
         };
         let hosted = core
@@ -494,7 +495,7 @@ where
             catalog,
             hosted,
             core.file_field_words.as_ref(),
-            core.position_words.as_slice(),
+            core.position_words.0.as_slice(),
         );
         if let Some(worker_group) = core.groups.get_mut(&key) {
             let tree = match &this.lend {
@@ -569,7 +570,7 @@ where
             return this;
         };
         let (Some(group), Some(worker_group)) =
-            (core.shared.groups.get(&key), core.groups.get_mut(&key))
+            (core.shared.groups.0.get(&key), core.groups.get_mut(&key))
         else {
             return this;
         };
@@ -592,7 +593,7 @@ where
                     &mut core.position_words,
                 ),
                 FileLend::NotLent => {
-                    core.position_words.clear();
+                    core.position_words.0.clear();
                     NonAsciiBareWord::Absent
                 }
             };
@@ -609,7 +610,7 @@ where
         let mut counts = context::empty_screen_results();
         let (owner, key, ctx) = (this.owner, request.key, request.ctx);
         if let Some(core) = this.scratch.core.as_mut()
-            && let Some(group) = core.shared.groups.get(&key)
+            && let Some(group) = core.shared.groups.0.get(&key)
         {
             let hosted = core
                 .group_host_tables
@@ -621,7 +622,7 @@ where
                 &core.shared.catalog,
                 hosted,
                 core.file_field_words.as_ref(),
-                core.position_words.as_slice(),
+                core.position_words.0.as_slice(),
             );
             if let Some(worker_group) = core.groups.get_mut(&key) {
                 let checks_start = owner.instruments().enter(ScanPoint::ScanChecks.into());
@@ -689,7 +690,7 @@ where
     fn run_group_tail_fill(self, request: &GroupScreenRequest<'_>) -> Self {
         let mut this = self;
         if let Some(core) = this.scratch.core.as_mut()
-            && let Some(group) = core.shared.groups.get(&request.key)
+            && let Some(group) = core.shared.groups.0.get(&request.key)
             && let Some(worker_group) = core.groups.get_mut(&request.key)
         {
             let fill_ctx = context::fill_context(&core.shared.catalog, group, request);

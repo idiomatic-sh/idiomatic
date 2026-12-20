@@ -161,7 +161,7 @@ impl<I: Instruments> ColumnsServicePort for ColumnsService<I> {
                 for place in (0..count).rev() {
                     let step_num = StepNumber::from(place);
                     let step_inputs = step_inputs_of(steps, step_num);
-                    if cut.contains(&step_num) || step_inputs.is_empty() {
+                    if cut.0.contains(&step_num) || step_inputs.is_empty() {
                         continue;
                     }
                     match uses.get(place).copied().unwrap_or(SubjectUse::Unseen) {

@@ -76,7 +76,8 @@ impl<I: Instruments, W: InternServicePort> DemandsServicePort for DemandsService
                         .nodes
                         .get(NodeAddress::from(*node).0)
                         .ok_or(OperatorFault::MissingInput)?;
-                    if let Some(fault) = root.fault.as_ref().or_else(|| admission_faults.get(node))
+                    if let Some(fault) =
+                        root.fault.as_ref().or_else(|| admission_faults.0.get(node))
                     {
                         graph.refused.push(RuleFault {
                             rule: *rule,
@@ -203,7 +204,7 @@ impl<I: Instruments, W: InternServicePort> DemandsServicePort for DemandsService
         if !words.is_empty()
             && let Some(source) = source(select, shapes, column)
         {
-            output.push(StepTest {
+            output.0.push(StepTest {
                 input: source.input,
                 column: source.column,
                 function,

@@ -4,6 +4,7 @@
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Selection, Word};
 use crate::domain::literals::interface::LiteralTextServicePort;
+use crate::domain::literals::types::UnquotedLiteral;
 use crate::domain::literals::types::Written;
 use crate::domain::modules::types::{Declared, Indirectness, Manifestness};
 use crate::fixtures::contract::QuietKit;
@@ -201,10 +202,7 @@ fn refuses() {
 struct RecordingLiterals<'a>(&'a AtomicUsize);
 
 impl LiteralTextServicePort for RecordingLiterals<'_> {
-    fn unquoted<'a>(
-        &self,
-        literal: Written<'a>,
-    ) -> crate::domain::literals::types::UnquotedLiteral<'a> {
+    fn unquoted<'a>(&self, literal: Written<'a>) -> UnquotedLiteral<'a> {
         assert_eq!(literal.0, r#""example.com/a\u0062""#);
         let _previous = self.0.fetch_add(1, Ordering::Relaxed);
         crate::domain::literals::factory::new(QuietKit).unquoted(literal)

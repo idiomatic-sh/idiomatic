@@ -3,7 +3,7 @@ use super::concepts::admission;
 use super::concepts::assembly;
 use super::concepts::catalog_parse;
 use super::interface::LoadServicePort;
-use super::types::LoadedRules;
+use super::types::{LoadedRuleGroups, LoadedRules};
 use crate::bind::types::BoundReadsView;
 use crate::load::types::ProgramAbsentWordView;
 use crate::load::types::ProgramAdmissionView;
@@ -1175,4 +1175,17 @@ fn caller_allowlist() -> [HostedRelation; 1] {
             kind: HostKind::Text,
         }],
     }]
+}
+
+#[test]
+fn loaded_rule_groups_collects_ordered_load_results() {
+    let groups = LoadedRuleGroups::default();
+    assert!(groups.0.is_empty());
+    let subject = load_svc(
+        MockLower::empty(lower_fixture::real_lower()),
+        MockPrepare::default(),
+    );
+    let loaded = cases::load_pack(&subject, &[], &[], &[]);
+    let wrapped = LoadedRuleGroups(vec![loaded]);
+    assert_eq!(wrapped.0.len(), 1);
 }

@@ -186,7 +186,7 @@ fn first_delivery(collector: &impl TokenWordsServicePort) {
         finished,
     );
     assert_eq!(state.elements, CountAmount::from(2_u64));
-    assert_eq!(state.words.len(), 2);
+    assert_eq!(state.words.0.len(), 2);
     state.words_request = WordRequest::Unwanted;
     probe.set(0);
     check(
@@ -211,7 +211,7 @@ fn first_delivery(collector: &impl TokenWordsServicePort) {
         finished,
     );
     assert!(
-        state.words.is_empty(),
+        state.words.0.is_empty(),
         "no stale symbols in the reader's buffer"
     );
 }

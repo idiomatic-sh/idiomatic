@@ -9,6 +9,8 @@ use super::types::{
 use crate::cases_test::route as route_factory;
 use crate::domain::admit::factory as admit_factory;
 use crate::domain::admit::types::{HostCell, HostNumber, HostRelation, HostRow, HostText};
+use crate::domain::route::types::FilePathIndex;
+use crate::domain::route::types::HostRelations;
 use instrumentation::Off;
 use ryo_engine::answers::types::RowKeeping;
 use ryo_engine::cross_file::types::ProjectReach;
@@ -180,7 +182,7 @@ fn request_hosts_fills_file_number_and_text_columns() {
     let mut path_index = BTreeMap::new();
     let _prev = path_index.insert(FilePath::from("x.txt".to_owned()), FileId::from(4_u32));
     let hosts = route.build_request_hosts(
-        crate::domain::route::types::HostRelations(vec![HostRelation {
+        HostRelations(vec![HostRelation {
             name: HostRelationName::from("meta".to_owned()),
             columns: vec![
                 HostedColumn {
@@ -213,7 +215,7 @@ fn request_hosts_fills_file_number_and_text_columns() {
                 },
             ],
         }]),
-        crate::domain::route::types::FilePathIndex(path_index),
+        FilePathIndex(path_index),
     );
     assert_eq!(hosts.shapes().len(), 1_usize, "one host shape built");
 

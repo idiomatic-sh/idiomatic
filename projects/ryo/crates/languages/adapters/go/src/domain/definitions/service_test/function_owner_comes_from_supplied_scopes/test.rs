@@ -3,6 +3,7 @@
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::definitions::interface::DefinitionsServicePort as _;
+use crate::domain::definitions::types::FoundDeclaration;
 use crate::domain::file_view::types::WalkedTree;
 use crate::domain::nodes::types::Node;
 use crate::domain::scope_lookup::interface::ScopeLookupServicePort;
@@ -51,7 +52,7 @@ fn subject(input: Input) -> Value {
     let table = reading::tree_of(source);
     let tree = reading::walked(table.as_ref(), source);
     let function = reading::position(&tree, Kind::Node(Node::FuncDecl), 0);
-    let crate::domain::definitions::types::FoundDeclaration::Present(declaration) =
+    let FoundDeclaration::Present(declaration) =
         super::super::definitions(SelfOwned).function_declaration(&tree, function)
     else {
         panic!("named function");

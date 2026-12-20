@@ -258,3 +258,12 @@ pub(super) struct FormatSyntaxInputs<N, Voc> {
     /// Selected nodes.
     pub(super) nodes: N,
 }
+
+/// One token's percent-format grammar answer in a string literal's parse batch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum FormatParseSlot {
+    /// The token produced a grammar answer.
+    Parsed(FormatParseResult),
+    /// The token could not be parsed as an ordinary string segment.
+    Unparsed,
+}

@@ -2,7 +2,9 @@
 use ryo_language::FileId;
 use ryo_language::author::types::FilePath;
 use std::collections::BTreeSet;
+use std::collections::btree_set::IntoIter as BTreeSetIntoIter;
 use std::ops::{Deref, DerefMut};
+use std::vec::IntoIter as VecIntoIter;
 
 /// The first component of an absolute import path.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -232,7 +234,7 @@ impl From<ImportedRoots> for Vec<ImportedRoot> {
 
 impl IntoIterator for ImportedRoots {
     type Item = ImportedRoot;
-    type IntoIter = std::vec::IntoIter<ImportedRoot>;
+    type IntoIter = VecIntoIter<ImportedRoot>;
     fn into_iter(self) -> Self::IntoIter {
         self.0.into_iter()
     }
@@ -264,7 +266,7 @@ impl From<BTreeSet<ImportedRoot>> for FileImportedRoots {
 
 impl IntoIterator for FileImportedRoots {
     type Item = ImportedRoot;
-    type IntoIter = std::collections::btree_set::IntoIter<ImportedRoot>;
+    type IntoIter = BTreeSetIntoIter<ImportedRoot>;
     fn into_iter(self) -> Self::IntoIter {
         self.0.into_iter()
     }
@@ -305,7 +307,7 @@ impl From<Vec<FilePath>> for CandidatePaths {
 
 impl IntoIterator for CandidatePaths {
     type Item = FilePath;
-    type IntoIter = std::vec::IntoIter<FilePath>;
+    type IntoIter = VecIntoIter<FilePath>;
     fn into_iter(self) -> Self::IntoIter {
         self.0.into_iter()
     }

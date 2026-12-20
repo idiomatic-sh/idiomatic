@@ -9,6 +9,7 @@ use crate::tables::concepts::packed_population::interface::PackedPopulationServi
 use crate::tables::concepts::packed_population::types::Population;
 use crate::tables::concepts::worker_column::interface::WorkerColumnServicePort;
 use crate::tables::concepts::worker_room::interface::WorkerRoomServicePort;
+use crate::tables::concepts::worker_room::types::RoomSpan;
 use crate::tables::constants::MAX_SPARE_COLUMN_CAP;
 use crate::tables::types::StorePoint;
 use instrumentation::Instruments;
@@ -24,7 +25,7 @@ pub(super) struct WorkerTableService<P, I, R, X, L, A>
 where
     P: ColumnPoolServicePort,
     I: Instruments,
-    R: WorkerRoomServicePort<Start = crate::tables::concepts::worker_room::types::RoomSpan<I>>,
+    R: WorkerRoomServicePort<Start = RoomSpan<I>>,
     X: KeptIndexesServicePort,
     L: WorkerColumnServicePort,
     A: PackedPopulationServicePort,
@@ -38,7 +39,7 @@ impl<P, I, R, X, L, A> WorkerTableService<P, I, R, X, L, A>
 where
     P: ColumnPoolServicePort,
     I: Instruments,
-    R: WorkerRoomServicePort<Start = crate::tables::concepts::worker_room::types::RoomSpan<I>>,
+    R: WorkerRoomServicePort<Start = RoomSpan<I>>,
     X: KeptIndexesServicePort,
     L: WorkerColumnServicePort,
     A: PackedPopulationServicePort,
@@ -68,7 +69,7 @@ impl<P, I, R, X, L, A> WorkerTableServicePort for WorkerTableService<P, I, R, X,
 where
     P: ColumnPoolServicePort,
     I: Instruments,
-    R: WorkerRoomServicePort<Start = crate::tables::concepts::worker_room::types::RoomSpan<I>>,
+    R: WorkerRoomServicePort<Start = RoomSpan<I>>,
     X: KeptIndexesServicePort,
     L: WorkerColumnServicePort,
     A: PackedPopulationServicePort,

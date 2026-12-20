@@ -3,6 +3,7 @@
 use crate::file_visit::types::{FrozenScan, GroupKey, GroupWorkerState};
 use crate::scan::concepts::crossing_origins::types::CarryBatch;
 use crate::scan::concepts::file_relations::types::{NamedEntry, NamedReadResult};
+use crate::scan::concepts::outcomes::types::QueuedFrontiers;
 use crate::scan::errors::FileRefusal;
 use crate::scan::types::{
     CarriedBlock, FileAnswers, FileBytes, HostSource, PartialRead, ScanCounters, ScanFile,
@@ -82,7 +83,7 @@ where
     /// Monotonic block counter across all carry batches for this file.
     pub(crate) next_block: &'a mut CarriedBlock,
     /// Frontiers queued during rule evaluation for flushing after carry.
-    pub(crate) queued_frontiers: &'a mut crate::scan::concepts::outcomes::types::QueuedFrontiers,
+    pub(crate) queued_frontiers: &'a mut QueuedFrontiers,
     /// Destination per-file rule answers.
     pub(crate) findings: &'a mut FileAnswers<S::Answers>,
     /// Language classification of the visited file.

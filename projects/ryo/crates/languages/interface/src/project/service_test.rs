@@ -28,10 +28,11 @@ use std::cell::Cell;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 /// Independent project and worker observations through both typed contracts.
-fn check<F, C>(service: &impl ProjectServicePort<Off, Project: Fn() -> ProjectDependencies<F, C>>)
+fn check<F, C, P, W>(service: &impl ProjectServicePort<Off, P, W>)
 where
     F: FilesServicePort,
     C: ProjectContextServicePort,
+    P: Fn() -> ProjectDependencies<F, C>,
 {
     let inputs = service.project();
     let names = [ManifestName::from("manifest.cfg")];

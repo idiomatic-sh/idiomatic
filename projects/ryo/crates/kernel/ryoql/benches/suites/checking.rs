@@ -104,7 +104,7 @@ impl<K: Instruments, I: CheckServicePort + 'static> ReplayCase<K, I> for Checkin
             "checked-fragment-output-columns",
             |query, rows| {
                 let id = &query.source;
-                for (name, fragment) in query.modules.as_ref() {
+                for (name, fragment) in &query.modules.as_ref().0 {
                     let columns = fragment
                         .output
                         .columns

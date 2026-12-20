@@ -2,7 +2,6 @@
 
 use super::interface::FilesServicePort;
 use crate::author::types::{ManifestName, PrimaryFileRole, SourcePath};
-use crate::project::interface::WorkerRoles;
 use instrumentation::{Instruments, PointName};
 
 /// File classification on the project worker.
@@ -26,8 +25,6 @@ impl<I: Instruments> FilesService<I> {
         )
     }
 }
-
-impl<I: Instruments> WorkerRoles for FilesService<I> {}
 
 impl<I: Instruments> FilesServicePort for FilesService<I> {
     fn primary_role_from_manifests(

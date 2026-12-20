@@ -15,14 +15,14 @@ pub(crate) struct WordSink<'w> {
 
 /// Decoded token text recorded by the syntax reader, or absent when no decoded spelling exists.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum DecodedText<'a> {
+pub(crate) enum TypeScriptDecodedText<'a> {
     /// Decoded token text.
     Decoded(NameText<'a>),
     /// No separate decoded text was recorded for this token.
     Absent,
 }
 
-impl<'a> From<Option<NameText<'a>>> for DecodedText<'a> {
+impl<'a> From<Option<NameText<'a>>> for TypeScriptDecodedText<'a> {
     fn from(value: Option<NameText<'a>>) -> Self {
         match value {
             Some(text) => Self::Decoded(text),
@@ -31,11 +31,11 @@ impl<'a> From<Option<NameText<'a>>> for DecodedText<'a> {
     }
 }
 
-impl<'a> From<DecodedText<'a>> for Option<NameText<'a>> {
-    fn from(value: DecodedText<'a>) -> Self {
+impl<'a> From<TypeScriptDecodedText<'a>> for Option<NameText<'a>> {
+    fn from(value: TypeScriptDecodedText<'a>) -> Self {
         match value {
-            DecodedText::Decoded(text) => Some(text),
-            DecodedText::Absent => None,
+            TypeScriptDecodedText::Decoded(text) => Some(text),
+            TypeScriptDecodedText::Absent => None,
         }
     }
 }

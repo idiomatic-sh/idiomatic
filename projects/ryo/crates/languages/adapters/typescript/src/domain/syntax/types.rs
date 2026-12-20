@@ -276,3 +276,8 @@ impl From<SyntaxFlag<'_>> for Flag {
         }
     }
 }
+
+/// Reusable buffer of non-overlapping embedded script byte ranges in file order.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ScriptStretches(pub Vec<Stretch>);

@@ -13,7 +13,7 @@ use ryo_ryoql::ryo_ql_syntax::schema::{QueryModuleCatalog, RyoQlQuery};
 pub(crate) fn check(adapter: &impl LoadOutboundPort) {
     let empty = adapter.load(LoadGroups { groups: &[] });
     assert!(
-        empty.is_empty(),
+        empty.0.is_empty(),
         "empty LoadGroups must yield zero LoadedRules"
     );
 
@@ -52,7 +52,7 @@ pub(crate) fn check(adapter: &impl LoadOutboundPort) {
     ];
     let loaded = adapter.load(LoadGroups { groups: &groups });
     assert_eq!(
-        loaded.len(),
+        loaded.0.len(),
         groups.len(),
         "LoadOutboundPort must return one LoadedRules per input LoadGroup in order"
     );

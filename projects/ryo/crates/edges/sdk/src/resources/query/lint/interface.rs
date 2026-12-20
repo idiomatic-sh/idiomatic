@@ -6,7 +6,7 @@ use super::types::{LintOutcomes, Linter, QueryReport, QueryRequest, QueryRequest
 /// Executes a complete lint round with the SDK's instrumentation and root routing.
 pub trait LintEntryServicePort: Send + Sync {
     /// Return one result per request, in input order.
-    fn lint(&self, requests: QueryRequests) -> LintOutcomes;
+    fn lint(&self, requests: QueryRequests) -> LintOutcomes<LintError>;
 }
 
 impl<U: LintEntryServicePort> Linter<U> {

@@ -1,5 +1,5 @@
 //! Contract for extracting TypeScript import bindings and module sources.
-use super::types::ImportSource;
+use super::types::TypeScriptImportSource;
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::syntax_reading::types::WordSink;
 use ryo_language::Dictionary;
@@ -38,7 +38,7 @@ pub(crate) trait ImportsServicePort: Clone + Send + Sync + 'static {
         tree: &TypeScriptFile<'_>,
         symbols: &mut WordSink<'_>,
         at: Position,
-    ) -> ImportSource;
+    ) -> TypeScriptImportSource;
 }
 
 /// Borrow the destination for the current file.

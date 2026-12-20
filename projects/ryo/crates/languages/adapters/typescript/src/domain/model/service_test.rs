@@ -1,5 +1,6 @@
 //! Unit cases for `ModelService`.
 use super::interface::ModelServicePort;
+use super::types::LineStarts;
 use super::types::{IndexState, ReadIndexes, ShapeTable};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
@@ -50,7 +51,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(service: &impl ModelServicePort, scenario: Scenario) -> bool {
     match scenario {
         Scenario::IndexLines => {
-            let mut starts = super::types::LineStarts::from(vec![Offset::from(42_u32)]);
+            let mut starts = LineStarts::from(vec![Offset::from(42_u32)]);
             service.line_starts(ByteSlice::from("é\r\na\rb\n".as_bytes()), &mut starts);
             let correct = starts.as_slice() == [0_u32, 4, 6, 8].map(Offset::from);
             service.line_starts(ByteSlice::from(&[][..]), &mut starts);
@@ -75,6 +76,7 @@ fn subject(service: &impl ModelServicePort, scenario: Scenario) -> bool {
                 .shapes
                 .get_mut()
                 .classes
+                .0
                 .resize(40_000_usize, StructuralKeySlot::Skipped);
             indexes
                 .word_buf
@@ -83,7 +85,7 @@ fn subject(service: &impl ModelServicePort, scenario: Scenario) -> bool {
                 .push_str(&"x".repeat(32_768_usize));
             service.clear(&mut indexes);
             let shrunk = indexes.lines.get_mut().capacity() <= 4_096_usize
-                && indexes.shapes.get_mut().classes.capacity() <= 16_384_usize
+                && indexes.shapes.get_mut().classes.0.capacity() <= 16_384_usize
                 && indexes.word_buf.get_mut().0.capacity() <= 4_096_usize;
             indexes.lines.get_mut().push(Offset::from(7_u32));
             shrunk && indexes.lines.get_mut().as_slice() == [Offset::from(7_u32)]
@@ -110,7 +112,7 @@ struct Empty;
 
 impl PartialEq<Empty> for ShapeTable {
     fn eq(&self, _: &Empty) -> bool {
-        self.classes.is_empty() && self.classes.capacity() <= 16_384
+        self.classes.0.is_empty() && self.classes.0.capacity() <= 16_384
     }
 }
 
@@ -131,19 +133,19 @@ impl PartialEq<Empty> for ReadIndexes {
 
 /// Check each mutation against independent values after first seeding old state.
 fn check(service: &impl ModelServicePort) {
-    let mut lines = super::types::LineStarts::from(vec![Offset::from(99_u32)]);
+    let mut lines = LineStarts::from(vec![Offset::from(99_u32)]);
     let offsets = [0_u32, 3, 5].map(Offset::from);
     assert_ne!(lines.as_slice(), offsets);
     service.line_starts(ByteSlice::from("a\r\nb\n".as_bytes()), &mut lines);
     assert_eq!(lines.as_slice(), offsets);
 
-    let empty = super::types::LineStarts::default();
+    let empty = LineStarts::default();
     assert_ne!(lines, empty);
     service.release_lines(&mut lines);
     assert_eq!(lines, empty);
 
     let mut shapes = ShapeTable::default();
-    shapes.classes.push(StructuralKeySlot::Skipped);
+    shapes.classes.0.push(StructuralKeySlot::Skipped);
     // Intern the same empty key across two files. Each file must get
     // its own representative, even when its allocation is retained.
     let old = Position::from(11_u32);
@@ -175,6 +177,7 @@ fn check(service: &impl ModelServicePort) {
         .shapes
         .get_mut()
         .classes
+        .0
         .push(StructuralKeySlot::Skipped);
     assert_ne!(indexes, Empty);
     service.clear(&mut indexes);

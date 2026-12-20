@@ -48,6 +48,9 @@ use ryo_language::connection::concepts::parsed_file_visit::types::ParsedFile;
 use ryo_language::connection::types::FieldRequest;
 use ryo_language::connection::types::WalkRequest;
 
+use crate::domain::syntax_reading::types::ElementProperty;
+use crate::domain::syntax_reading::types::InternedText;
+use crate::domain::syntax_reading::types::TypeScriptDecodedText;
 use ryo_language::project::types::FlowRoles;
 use ryo_language::project::types::TextRoles;
 use ryo_language::walk::concepts::bound_walk::types::WalkParts;
@@ -270,7 +273,7 @@ impl<S: SyntaxReadingServicePort> SyntaxReadingServicePort for TracedSyntax<S> {
         &self,
         file: &'a TypeScriptFile<'_>,
         at: Position,
-    ) -> crate::domain::syntax_reading::types::DecodedText<'a> {
+    ) -> TypeScriptDecodedText<'a> {
         let _previous = self.decodes.fetch_add(1, Ordering::Relaxed);
         self.reader.decoded_of(file, at)
     }
@@ -280,7 +283,7 @@ impl<S: SyntaxReadingServicePort> SyntaxReadingServicePort for TracedSyntax<S> {
         file: &'a TypeScriptFile<'_>,
         at: Position,
         property: PropertyId,
-    ) -> crate::domain::syntax_reading::types::ElementProperty<'a> {
+    ) -> ElementProperty<'a> {
         self.reader.property_of(file, at, property)
     }
 
@@ -325,11 +328,7 @@ impl<S: SyntaxReadingServicePort> SyntaxReadingServicePort for TracedSyntax<S> {
         self.reader.derived(words, text)
     }
 
-    fn text_of<'a>(
-        &self,
-        words: &'a WordSink<'_>,
-        symbol: Symbol,
-    ) -> crate::domain::syntax_reading::types::InternedText<'a> {
+    fn text_of<'a>(&self, words: &'a WordSink<'_>, symbol: Symbol) -> InternedText<'a> {
         self.reader.text_of(words, symbol)
     }
 }

@@ -4,6 +4,7 @@ use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::file_view::types::WalkedTree;
 use crate::domain::string_token::interface::StringTokenServicePort;
+use crate::domain::string_token::types::FoundStringToken;
 use crate::domain::syntax::types::Text;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::reading;
@@ -43,11 +44,7 @@ fn succeeds() {
 struct RawStrings<T>(T);
 
 impl<T: StringTokenServicePort> StringTokenServicePort for RawStrings<T> {
-    fn string_token(
-        &self,
-        tree: &WalkedTree<'_>,
-        at: Position,
-    ) -> crate::domain::string_token::types::FoundStringToken {
+    fn string_token(&self, tree: &WalkedTree<'_>, at: Position) -> FoundStringToken {
         Option::from(self.0.string_token(tree, at))
             .filter(|token| {
                 Text::from((tree.table, tree.source, *token))

@@ -158,7 +158,7 @@ fn unfilled_relation_producer(
         }
         _ => None,
     };
-    if relation.is_some_and(|id| !fills.contains(&id)) {
+    if relation.is_some_and(|id| !fills.0.contains(&id)) {
         UnfilledRelation::Unfilled
     } else {
         UnfilledRelation::Other

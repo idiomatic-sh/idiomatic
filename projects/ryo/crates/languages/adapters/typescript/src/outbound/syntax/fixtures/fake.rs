@@ -1,5 +1,7 @@
 //! The fake of the `syntax` port: what tests stand in for it with.
 use crate::domain::extras::types::Extra;
+use crate::domain::file_view::types::FlowSemanticsOutput;
+use crate::domain::file_view::types::PatternSemantics;
 use crate::domain::file_view::types::{
     FlowFacts, FlowInput, FlowScope, ParserScratch, PatternFacts, ScriptInput, SemanticFacts,
     TokenSpellings,
@@ -196,7 +198,7 @@ impl SyntaxOutboundPort for SyntaxFake {
         _tree: &FileColumns,
         _scratch: &mut Self::Projection,
         out: &mut FlowFacts,
-        semantics_out: crate::outbound::syntax::types::FlowSemanticsOutput<'_>,
+        semantics_out: FlowSemanticsOutput<'_>,
     ) {
         match input.scope {
             FlowScope::GraphOnly => {
@@ -214,7 +216,7 @@ impl SyntaxOutboundPort for SyntaxFake {
                 out.members.clear();
             }
         }
-        if let crate::outbound::syntax::types::FlowSemanticsOutput::Collect(sem) = semantics_out {
+        if let FlowSemanticsOutput::Collect(sem) = semantics_out {
             sem.references.clear();
             sem.redeclarations.clear();
             sem.diagnostics.clear();
@@ -226,7 +228,7 @@ impl SyntaxOutboundPort for SyntaxFake {
         _text: ByteSlice<'_>,
         _tree: &FileColumns,
         _decoded: &TokenSpellings,
-        _semantics: crate::outbound::syntax::types::PatternSemantics<'_>,
+        _semantics: PatternSemantics<'_>,
         out: &mut PatternFacts,
     ) {
         out.carriers.clear();

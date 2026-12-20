@@ -62,7 +62,7 @@ fn deduplication_borrows_survivors_in_one_vector() {
     let iterations = 256_u64;
     for _ in 0..iterations {
         let kept = reader.deduplicate_args(&written);
-        assert_eq!(kept, [&written[2], &written[1]]);
+        assert_eq!(kept.0, [&written[2], &written[1]]);
     }
     assert_eq!(crate::blocks() - before, iterations);
     assert_eq!(crate::live_bytes(), retained);

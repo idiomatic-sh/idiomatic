@@ -168,33 +168,6 @@ pub(crate) struct RawSegment {
     pub(crate) result: FormatParseResult,
 }
 
-/// One token's percent-format grammar answer in a string literal's parse batch.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum FormatParseSlot {
-    /// The token produced a grammar answer.
-    Parsed(FormatParseResult),
-    /// The token could not be parsed as an ordinary string segment.
-    Unparsed,
-}
-
-impl From<Option<FormatParseResult>> for FormatParseSlot {
-    fn from(value: Option<FormatParseResult>) -> Self {
-        match value {
-            Some(result) => Self::Parsed(result),
-            None => Self::Unparsed,
-        }
-    }
-}
-
-impl From<FormatParseSlot> for Option<FormatParseResult> {
-    fn from(value: FormatParseSlot) -> Self {
-        match value {
-            FormatParseSlot::Parsed(result) => Some(result),
-            FormatParseSlot::Unparsed => None,
-        }
-    }
-}
-
 /// One item in a stream of raw format segments across string literals.
 #[derive(Debug)]
 pub(crate) enum RawSegmentItem {

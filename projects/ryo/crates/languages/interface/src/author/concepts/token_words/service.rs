@@ -40,15 +40,15 @@ impl<S: SymbolTableServicePort + Clone, I: Instruments> TokenWordsServicePort
         let start = self
             .instruments
             .enter(PointName::from(LanguagePoint::TokenWords));
-        words.clear();
-        words.reserve(spellings.len());
+        words.0.clear();
+        words.0.reserve(spellings.len());
         for spelling in spellings {
-            words.push(match spelling {
+            words.0.push(match spelling {
                 TokenWordSpelling::Omitted => Symbol::NO_SYMBOL,
                 TokenWordSpelling::Text(text) => self.table.intern_derived(symbols, source, text),
             });
         }
-        let value = CountAmount::from(u64::try_from(words.len()).unwrap_or(u64::MAX));
+        let value = CountAmount::from(u64::try_from(words.0.len()).unwrap_or(u64::MAX));
         self.instruments.leave(
             start,
             &[MeasurementCount {
@@ -56,7 +56,7 @@ impl<S: SymbolTableServicePort + Clone, I: Instruments> TokenWordsServicePort
                 value,
             }],
         );
-        words
+        &words.0
     }
 }
 

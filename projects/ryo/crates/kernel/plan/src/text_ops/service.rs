@@ -78,7 +78,7 @@ impl<A: ArgumentsServicePort, P: CapturesServicePort, I: Instruments> TextOpsSer
             capture_line_output: self
                 .arguments
                 .take_optional_column(given, ArgKeyRef(ARG_CAPTURE_LINE_OUTPUT))?,
-            capture_texts: self.parsers.take_capture_texts(given)?.into(),
+            capture_texts: self.parsers.take_capture_texts(given)?.0,
         }))
     }
 
@@ -92,18 +92,12 @@ impl<A: ArgumentsServicePort, P: CapturesServicePort, I: Instruments> TextOpsSer
             relation: self.arguments.take_step(given, ArgKeyRef(ARG_RELATION))?,
             labels: self.arguments.take_step(given, ArgKeyRef(ARG_LABELS))?,
             leaves: self.arguments.take_step(given, ArgKeyRef(ARG_LEAVES))?,
-            label: self
-                .arguments
-                .take_columns(given, ArgKeyRef(ARG_LABEL))?
-                .into(),
+            label: self.arguments.take_columns(given, ArgKeyRef(ARG_LABEL))?.0,
             leaf_label: self
                 .arguments
                 .take_columns(given, ArgKeyRef(ARG_LEAF_LABEL))?
-                .into(),
-            step: self
-                .arguments
-                .take_columns(given, ArgKeyRef(ARG_STEP))?
-                .into(),
+                .0,
+            step: self.arguments.take_columns(given, ArgKeyRef(ARG_STEP))?.0,
             output: self.arguments.take_column(given, ArgKeyRef(ARG_OUTPUT))?,
             id: self.arguments.take_column(given, ArgKeyRef(ARG_ID))?,
             parent: self.arguments.take_column(given, ArgKeyRef(ARG_PARENT))?,

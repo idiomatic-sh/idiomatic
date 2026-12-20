@@ -8,6 +8,9 @@ use instrumentation::Off;
 use ryo_engine::rule_budget::types::BudgetCheck;
 use ryo_query::inbound::use_cases::query::errors::QueryError as CoreQueryError;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
+use ryo_query::inbound::use_cases::query::types::BatchQueryOutcomes;
+use ryo_query::inbound::use_cases::query::types::BatchQueryRequests;
+use ryo_query::inbound::use_cases::query::types::QueryKeptScopes;
 use ryo_query::inbound::use_cases::query::types::{
     BatchQueryRequest, QueryBatchReport, QueryBuildIdentity, QueryCacheKeepOutcome,
     QueryCacheSnapshot, QueryReport as CoreQueryReport, QueryRoundTally,
@@ -37,12 +40,9 @@ impl QueryUseCase for ScriptedQuery {
         panic!("LintEntryService dispatches through query_batch")
     }
 
-    fn query_batch(
-        &self,
-        requests: ryo_query::inbound::use_cases::query::types::BatchQueryRequests,
-    ) -> ryo_query::inbound::use_cases::query::types::BatchQueryOutcomes {
+    fn query_batch(&self, requests: BatchQueryRequests) -> BatchQueryOutcomes<CoreQueryError> {
         assert_eq!(requests.0, [BatchQueryRequest::from(request())]);
-        ryo_query::inbound::use_cases::query::types::BatchQueryOutcomes(vec![match self.0 {
+        BatchQueryOutcomes(vec![match self.0 {
             Answer::Clean => Ok(CoreQueryReport::default()),
             Answer::Refused => Err(CoreQueryError::Execution {
                 reason: String::from("replacement"),
@@ -52,7 +52,7 @@ impl QueryUseCase for ScriptedQuery {
 
     fn query_batch_with_tally(
         &self,
-        requests: ryo_query::inbound::use_cases::query::types::BatchQueryRequests,
+        requests: BatchQueryRequests,
     ) -> QueryBatchReport<CoreQueryError> {
         QueryBatchReport {
             results: self.query_batch(requests).0,
@@ -76,10 +76,7 @@ impl QueryUseCase for ScriptedQuery {
         panic!("cache_read unused by lint composition test")
     }
 
-    fn cache_keep(
-        &self,
-        _: ryo_query::inbound::use_cases::query::types::QueryKeptScopes,
-    ) -> Result<QueryCacheKeepOutcome, CoreQueryError> {
+    fn cache_keep(&self, _: QueryKeptScopes) -> Result<QueryCacheKeepOutcome, CoreQueryError> {
         panic!("cache_keep unused by lint composition test")
     }
 

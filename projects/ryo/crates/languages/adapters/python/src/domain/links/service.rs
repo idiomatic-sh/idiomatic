@@ -8,7 +8,7 @@ use super::types::{
     Dotted, FilePlace, Found, ImportOutcome, Link, Linked, Listing, PythonFileIndex,
     UnlinkedImport, WrittenImport,
 };
-use crate::domain::fact_notes::types::{FileNote, ImportForm, ImportNote};
+use crate::domain::fact_notes::types::{ImportForm, ImportNote, PythonFileNote};
 use crate::domain::language::types::PythonFileKind;
 use crate::domain::packages::types::{PackageLocation, PackageSet};
 use crate::domain::patterns::types::Directory;
@@ -237,7 +237,7 @@ impl<I: Instruments> LinksService<I> {
 }
 
 impl<I: Instruments> LinksServicePort for LinksService<I> {
-    fn linked(&self, files: &[FilePath], notes: &[FileNote], packages: PackageSet) -> Linked {
+    fn linked(&self, files: &[FilePath], notes: &[PythonFileNote], packages: PackageSet) -> Linked {
         // Preserve the established replay identity across the resolver migration.
         let start = self.instruments.enter(PointName::from(concat!(
             module_path!(),
@@ -252,7 +252,7 @@ impl<I: Instruments> LinksServicePort for LinksService<I> {
         let directories_of_packages = package_directories(&packages);
         let mut found = Linked::default();
         for (place, (file, note)) in files.iter().zip(notes).enumerate() {
-            let FileNote::Recorded(note) = note else {
+            let PythonFileNote::Recorded(note) = note else {
                 continue;
             };
             let source = file_id(PythonFileIndex(place));

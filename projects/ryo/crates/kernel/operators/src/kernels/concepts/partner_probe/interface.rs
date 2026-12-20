@@ -1,6 +1,6 @@
 //! Resolve a partner while retaining suspended probes.
 use crate::kernels::concepts::execute::schema::{
-    KernelState, NodeDemand, PairPartner, PairProbeOutcome, PairProbeState, RestrictedTable,
+    ExecuteNodeDemand, KernelState, PairPartner, PairProbeOutcome, PairProbeState, RestrictedTable,
     SubgraphDescent,
 };
 use crate::kernels::concepts::partition_binding::schema::PartitionEntry;
@@ -25,7 +25,7 @@ pub(in crate::kernels) trait PartnerProbeServicePort<'r, Store: Tables + 'r, I: 
         probe: &mut PairProbeState<'r, Store>,
         descent: SubgraphDescent<Store>,
         entry: PartitionEntry<'r>,
-    ) -> Result<NodeDemand, OperatorFault>;
+    ) -> Result<ExecuteNodeDemand, OperatorFault>;
     /// Advance iterative keyed partner restriction for a two-source `Call::Select`.
     fn advance_pair_probe(
         &mut self,

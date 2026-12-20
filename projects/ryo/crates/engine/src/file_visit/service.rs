@@ -66,6 +66,10 @@ use ryo_programs::load::errors::RuleRefusal;
 use ryo_programs::load::types::{ProgramAbsentWordView, ProgramSymbolsView};
 use ryo_relations::description::types::LanguageName;
 
+use super::types::FileDemandCache;
+use super::types::HostRefusals;
+use super::types::PreparedGroups;
+use crate::screen::types::PositionWordBuffer;
 use ryo_relations::catalog::types::{Expansions, NameRef, RelationLookup};
 use ryo_relations::terms::interface::TermsServicePort as Terms;
 use ryo_relations::terms::types::{Symbol, UnknownReason};
@@ -120,7 +124,7 @@ impl Debug for FrozenScan<'_> {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(FrozenScan))
             .field(stringify!(vocabularies), &self.vocabularies.len())
-            .field(stringify!(groups), &self.groups.len())
+            .field(stringify!(groups), &self.groups.0.len())
             .field(stringify!(open_counters), &self.open_counters)
             .finish()
     }
@@ -138,7 +142,7 @@ impl<S: Tables, L, Exec: RunServicePort<S>> Debug for ScanScratchCore<'_, S, L, 
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(ScanScratchCore))
             .field(stringify!(groups), &self.groups.len())
-            .field(stringify!(host_refusals), &self.host_refusals.len())
+            .field(stringify!(host_refusals), &self.host_refusals.0.len())
             .finish_non_exhaustive()
     }
 }
@@ -168,7 +172,7 @@ where
     ) -> Self {
         Self {
             core,
-            common_demands: crate::demand::types::FileDemandCache::default(),
+            common_demands: FileDemandCache::default(),
             open_counters,
             workers,
             instruments,
@@ -393,7 +397,7 @@ struct JobHostMetadata {
     /// Deduplicated host sources referenced by the job, grouped by load ordinal.
     host_sources_by_load: BTreeMap<Count, Box<[HostSource]>>,
     /// Host fill refusals surfaced immediately for demand checks before any group opens.
-    host_refusals: crate::demand::types::HostRefusals,
+    host_refusals: HostRefusals,
 }
 
 /// Collects deduplicated job-referenced host sources per load and eager demand-time host refusals
@@ -447,7 +451,7 @@ fn collect_job_host_metadata<P>(
     }
     JobHostMetadata {
         host_sources_by_load,
-        host_refusals: crate::demand::types::HostRefusals(host_refusals),
+        host_refusals: HostRefusals(host_refusals),
     }
 }
 
@@ -1239,7 +1243,7 @@ fn finish_shared_scan<P>(
             vocabularies,
             paths: inputs.paths,
             catalog: snapshot,
-            groups: super::types::PreparedGroups(accum.groups),
+            groups: PreparedGroups(accum.groups),
             target_languages: accum.target_languages,
             cut_bindings: accum.cut_bindings,
             open_counters: OpenCounters {
@@ -1459,12 +1463,13 @@ where
             .core
             .shared
             .groups
+            .0
             .keys()
             .copied()
             .filter(|key| key.language == language)
             .collect();
         for key in matching_keys {
-            let Some(group) = self.core.shared.groups.get(&key) else {
+            let Some(group) = self.core.shared.groups.0.get(&key) else {
                 continue;
             };
             let buffers = (self.owner.open_worker)(self.owner.stores.worker(opener.share));
@@ -1512,7 +1517,7 @@ where
                 },
             );
         }
-        if self.core.groups.len() == self.core.shared.groups.len() {
+        if self.core.groups.len() == self.core.shared.groups.0.len() {
             self.core.lazy_opener = None;
         }
     }
@@ -1580,7 +1585,7 @@ where
         let empty_tree = FileColumns::default();
         self.instruments.leave(tree_start, &[]);
 
-        let lazy_opener = if frozen.groups.is_empty() {
+        let lazy_opener = if frozen.groups.0.is_empty() {
             None
         } else {
             Some(LazyGroupOpener {
@@ -1608,8 +1613,7 @@ where
             empty_tree,
             visit_symbols: Symbols::default(),
             file_field_words: WordSlice::default(),
-            position_words:
-                crate::scan::concepts::screening_pass::types::PositionWordBuffer::default(),
+            position_words: PositionWordBuffer::default(),
             last_distinct_pairs: Count::from(0_usize),
             last_literal_positions: Count::from(0_usize),
             open_counters: frozen.open_counters,

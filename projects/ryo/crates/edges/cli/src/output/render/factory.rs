@@ -6,6 +6,7 @@ use crate::output::render::adapters::markdown::adapter::RenderMarkdownAdapter;
 use crate::output::render::adapters::quiet::adapter::RenderQuietAdapter;
 use crate::output::render::adapters::terminal::adapter::RenderTerminalAdapter;
 use crate::output::render::interface::RenderOutboundPort;
+use crate::output::render::types::ProgressGuard;
 use crate::output::render::types::{
     AnswerForm, DestinationServicePort, Document, EncodedAnswer, Format, Opened,
 };
@@ -95,7 +96,7 @@ where
         }
     }
 
-    fn install_progress(&self) -> crate::output::render::types::ProgressGuard {
+    fn install_progress(&self) -> ProgressGuard {
         match self {
             Self::Terminal(render) => render.install_progress(),
             Self::Json(render) => render.install_progress(),

@@ -83,7 +83,7 @@ emit answer subject file key(id);"#,
             bound_observations: &[],
         });
     assert_eq!(
-        service.project_catalog_relations(&expanded.steps),
+        service.project_catalog_relations(&expanded.steps).0,
         [Relation::ModuleIdentity]
     );
 }

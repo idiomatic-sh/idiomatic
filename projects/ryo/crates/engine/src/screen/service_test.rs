@@ -156,6 +156,7 @@ use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextId, TextLookup
 use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
 use ryo_table::stored_read::interface::StoredReadServicePort as StoredRead;
 
+use crate::screen::concepts::compile::types::TargetOffers;
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::{
     CellKind, CellWord, ColumnName, Count, DirectSlice, NameText, Offset, RowCount, RowNumber,
@@ -2458,9 +2459,14 @@ fn c3a_guarded_antijoin_rejects_live_fallible_rhs_and_allows_short_circuited_rhs
             .by_binding
             .get(&binding)
             .is_some_and(|plan| {
-                plan.roots
-                    .iter()
-                    .any(|root| screens.program.exact.iter().any(|cert| cert.root == *root))
+                plan.roots.iter().any(|root| {
+                    screens
+                        .program
+                        .exact
+                        .0
+                        .iter()
+                        .any(|cert| cert.root == *root)
+                })
             })
     };
     assert!(!has_cert(BindingNumber(Count::from(0_usize))));
@@ -2864,7 +2870,7 @@ fn c3a_two_source_select_scalar_filter_after_join_narrows_certified_domain() {
         ScreenPlan::from(&screens).certified_roots,
         Count::from(1_usize)
     );
-    let cert = &screens.program.exact[0];
+    let cert = &screens.program.exact.0[0];
     assert_eq!(
         domain_contains_fact_scalar(&screens.program, cert.nodes),
         Presence::Present,
@@ -2920,7 +2926,7 @@ impl<A: ColumnAnalysisServicePort> ColumnAnalysisServicePort for EvaluateAll<A> 
         node: PlanNodeId,
         input: InputNumber,
         column: ColumnNumber,
-        offers: &crate::screen::concepts::compile::types::TargetOffers,
+        offers: &TargetOffers,
     ) -> ColumnProvenance {
         self.0
             .trace_column_provenance(plan, node, input, column, offers)
@@ -2932,7 +2938,7 @@ impl<A: ColumnAnalysisServicePort> ColumnAnalysisServicePort for EvaluateAll<A> 
         input: InputNumber,
         test_column: ColumnNumber,
         domain_column: ColumnNumber,
-        offers: &crate::screen::concepts::compile::types::TargetOffers,
+        offers: &TargetOffers,
     ) -> DomainColumnAlignment {
         self.0
             .domain_column_alignment(plan, node, input, test_column, domain_column, offers)

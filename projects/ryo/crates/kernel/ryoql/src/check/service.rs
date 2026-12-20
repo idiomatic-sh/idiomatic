@@ -265,6 +265,7 @@ impl<
         if let StepIdentified::Assigned(identity) = step.name.1 {
             step.name.1 = context
                 .identities
+                .0
                 .get(&identity)
                 .copied()
                 .map_or(StepIdentified::Unassigned, StepIdentified::Assigned);
@@ -363,6 +364,7 @@ impl<
         let graph = ImportGraph {
             root: self.imports_for(&bundle.root.id, &root.imports),
             fragments: fragments
+                .0
                 .iter()
                 .filter(|(_, fragment)| !fragment.imports.is_empty())
                 .map(|(id, fragment)| (id.clone(), self.imports_for(id, &fragment.imports)))
@@ -452,7 +454,7 @@ impl<
             inherited,
             trace,
         } = *invocation;
-        let fragment = state.fragments.get(source).ok_or_else(|| {
+        let fragment = state.fragments.0.get(source).ok_or_else(|| {
             LinkFailure::from(LinkRefusal {
                 source_id: source,
                 span: call.span,
@@ -578,7 +580,7 @@ impl<
         inputs.map_err(|why| CheckError::ObservationInputs {
             message: why.to_string().into(),
         })?;
-        let parameters = self.validation.validate(&linked, &request)?.into();
+        let parameters = self.validation.validate(&linked, &request)?.0;
         Ok(CheckedQuery {
             source: request.text.root.id.clone(),
             root,
@@ -677,7 +679,7 @@ impl<
             .enter(PointName::from(RyoqlPoint::CheckSummary));
         let result = QuerySummary {
             relations: self.relations_read(&query.named, &query.linked),
-            operators: self.operation_shapes.operators_used(&query.linked).into(),
+            operators: self.operation_shapes.operators_used(&query.linked).0,
         };
         self.instruments.leave(start, &[]);
         result

@@ -61,6 +61,7 @@ use ryo_language::connection::concepts::facts::interface::FileFactsServicePort a
 use ryo_language::connection::concepts::facts::interface::{
     CatalogFillServicePort, NamedFillServicePort,
 };
+use ryo_language::connection::concepts::facts::types::NamedFillOutcomes;
 use ryo_language::connection::concepts::file_project::interface::FileProjectServicePort as FileProject;
 use ryo_language::connection::concepts::language_port::types::LanguageNumber;
 use ryo_language::connection::concepts::manifest::types::ManifestText;
@@ -842,11 +843,8 @@ impl CatalogFillServicePort for DummyFacts {
     }
 }
 impl NamedFillServicePort for DummyFacts {
-    fn named(
-        self,
-        _: NamedRequest<'_, '_>,
-    ) -> ryo_language::connection::concepts::facts::types::NamedFillOutcomes {
-        ryo_language::connection::concepts::facts::types::NamedFillOutcomes::default()
+    fn named(self, _: NamedRequest<'_, '_>) -> NamedFillOutcomes {
+        NamedFillOutcomes::default()
     }
 }
 impl FactSource for DummyFacts {

@@ -926,8 +926,8 @@ where
     C: CrossingCounter,
 {
     fn matching(&self, column: ColumnNumber, key: CellWord, into: &mut RowBuffer) {
-        into.clear();
-        into.extend_from_slice(self.rows_of(column, key).0);
+        into.0.clear();
+        into.0.extend_from_slice(self.rows_of(column, key).0);
     }
 
     fn rows_of(&self, column: ColumnNumber, key: CellWord) -> MatchedRows<'_> {

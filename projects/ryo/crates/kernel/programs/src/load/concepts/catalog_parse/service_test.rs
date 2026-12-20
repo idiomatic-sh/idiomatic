@@ -117,14 +117,16 @@ impl ParseServicePort for MockParse {
     fn rules(&self, rules: &[&RuleText]) -> RulePrograms {
         let _prev = self.rule_calls.fetch_add(1, Ordering::Relaxed);
         let mut queue = cases::lock(&self.answers);
-        rules
-            .iter()
-            .map(|_| {
-                queue
-                    .pop_front()
-                    .unwrap_or_else(|| RuleProgram::Parsed(self.default_program.clone()))
-            })
-            .collect()
+        RulePrograms(
+            rules
+                .iter()
+                .map(|_| {
+                    queue
+                        .pop_front()
+                        .unwrap_or_else(|| RuleProgram::Parsed(self.default_program.clone()))
+                })
+                .collect(),
+        )
     }
 }
 
@@ -517,8 +519,8 @@ fn parse_packs_counts_blank_rules_only_as_inputs() {
         languages: &[],
     });
     assert_eq!(parsed.order.len(), 1);
-    assert_eq!(parsed.pre_refused.len(), 1);
-    assert!(parsed.pre_refused.contains_key(&ordinal));
+    assert_eq!(parsed.pre_refused.0.len(), 1);
+    assert!(parsed.pre_refused.0.contains_key(&ordinal));
     let recorded = kit.snapshot().unwrap();
     let point = &recorded.threads[&std::thread::current().id()].points["programs.load.parse"];
     assert_eq!(point.calls, 1);

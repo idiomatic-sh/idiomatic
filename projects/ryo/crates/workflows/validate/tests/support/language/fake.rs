@@ -19,6 +19,7 @@ use ryo_language::connection::concepts::vocabulary::types::{
 use ryo_language::connection::concepts::walk_engine::interface::{
     NumberedReaderServicePort, WalkEngineServicePort,
 };
+use ryo_language::connection::concepts::walk_engine::types::OptionalCapabilities;
 use ryo_language::connection::errors::{ProjectError, WalkError};
 use ryo_language::connection::types::{
     Coverage, FileRelation, ProjectUse, Recognition, RenderSupport, VisitRequest,
@@ -63,10 +64,8 @@ pub(crate) struct StubWalk;
 impl WalkEngineServicePort for StubWalk {
     type Reader<'a> = StubReader;
 
-    fn capabilities(
-        &self,
-    ) -> ryo_language::connection::concepts::walk_engine::types::OptionalCapabilities {
-        ryo_language::connection::concepts::walk_engine::types::OptionalCapabilities::default()
+    fn capabilities(&self) -> OptionalCapabilities {
+        OptionalCapabilities::default()
     }
 
     fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> {

@@ -108,7 +108,7 @@ where
         words: file.named_words,
     };
     let replies = F::Named::from((&mut *facts, &mut [&mut writer][..])).named(named_req);
-    assert_eq!(replies, vec![Ok(expected)], "named reply");
+    assert_eq!(replies.0, vec![Ok(expected)], "named reply");
     writer.filled().expect("valid tag fill")
 }
 

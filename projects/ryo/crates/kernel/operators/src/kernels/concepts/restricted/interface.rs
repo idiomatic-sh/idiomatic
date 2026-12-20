@@ -19,7 +19,7 @@ pub trait RestrictedServicePort<S: Tables> {
         &mut self,
         target: RestrictedTarget<'r, S>,
         inner_args: &'r AntijoinArguments,
-        stack: &mut PendingAntiStack<'r, S>,
+        stack: &mut PendingAntiStack<PendingAnti<'r, S>>,
     ) -> Result<AntiPhase<'r, S>, OperatorFault>;
     /// Materialize a fresh empty temporary table with `shape` for `id` without touching memo slots.
     ///

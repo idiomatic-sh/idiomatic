@@ -77,7 +77,7 @@ impl<ColumnsOps: ColumnsServicePort, I: Instruments> SubtreeService<I, ColumnsOp
         select: &SelectArguments,
         classes: &[Vec<ColumnNumber>],
     ) -> Option<Vec<ColumnNumber>> {
-        for term in self.columns.flattened_condition(&select.condition) {
+        for term in self.columns.flattened_condition(&select.condition).0 {
             if self.expr_reads_class(steps, select, term, classes) == ClassReference::Found {
                 let EqualityPair { left, right } = Option::<EqualityPair>::from(
                     self.columns.equality_columns(steps, select, term),

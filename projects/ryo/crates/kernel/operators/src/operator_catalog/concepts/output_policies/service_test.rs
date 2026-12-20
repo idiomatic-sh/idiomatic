@@ -16,6 +16,7 @@ use crate::test_tables::{Store, TestTable, TestWriter};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::RowBuffer;
 use ryo_table::table::types::{CellKind, Count, RowCount, ShapeColumn};
 use ryo_table::table_write::interface::TableWriteServicePort as _;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
@@ -94,7 +95,7 @@ where
     ];
     let mut store = Store::<false>::default();
     let prepared = store.prepare(&node_shape);
-    let mut numbers = ryo_table::table::types::RowBuffer::default();
+    let mut numbers = RowBuffer::default();
     let merged = <O::Union as UnionOutputServicePort<_>>::Writer::from((
         service.output_policy(),
         &mut store,

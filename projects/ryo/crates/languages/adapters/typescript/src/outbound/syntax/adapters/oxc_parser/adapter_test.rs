@@ -3,6 +3,8 @@ use super::types::OxcBuffers;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::extras::types::Extra;
+use crate::domain::file_view::types::FlowSemanticsOutput;
+use crate::domain::file_view::types::PatternSemantics;
 use crate::domain::file_view::types::{
     FlowFacts, FlowInput, FlowScope, ParserScratch, ScriptInput, SemanticFacts,
 };
@@ -287,7 +289,7 @@ fn check_piggybacked_semantics() -> String {
             script.text,
             finalized,
             &scratch.walk.decoded,
-            crate::outbound::syntax::types::PatternSemantics::Present(&standalone),
+            PatternSemantics::Present(&standalone),
             &mut scratch.walk.patterns,
         );
         assert_eq!(
@@ -342,7 +344,7 @@ where
         finalized,
         scratch,
         &mut graph_flow,
-        crate::outbound::syntax::types::FlowSemanticsOutput::Collect(&mut graph_piggybacked),
+        FlowSemanticsOutput::Collect(&mut graph_piggybacked),
     );
     assert_eq!(log.completed(), [graph, pass]);
     if !graph_flow.steps.is_empty() || !graph_flow.members.is_empty() {
@@ -360,7 +362,7 @@ where
         finalized,
         scratch,
         &mut full_flow,
-        crate::outbound::syntax::types::FlowSemanticsOutput::Collect(&mut piggybacked),
+        FlowSemanticsOutput::Collect(&mut piggybacked),
     );
     assert_eq!(log.completed(), [graph, pass]);
     adapter.read_flow(
@@ -371,7 +373,7 @@ where
         finalized,
         scratch,
         &mut graph_flow,
-        crate::outbound::syntax::types::FlowSemanticsOutput::Skip,
+        FlowSemanticsOutput::Skip,
     );
     assert_eq!(log.completed(), [pass]);
     if *standalone != piggybacked
@@ -458,7 +460,7 @@ fn flow_uses_its_own_source_reader() {
         TreeRead::finished(file_writer).as_ref(),
         &mut scratch.projection,
         &mut FlowFacts::default(),
-        crate::outbound::syntax::types::FlowSemanticsOutput::Skip,
+        FlowSemanticsOutput::Skip,
     );
     assert_eq!(log.completed(), [PointName::from("language.source.prefix")]);
 }

@@ -6,6 +6,7 @@
 //! over the semantic model, for the walk's fillers. The walk's contract holds the two to the same rows.
 use super::interface::{LookupPathServicePort, ScopeProjectionServicePort, ScopeStepsServicePort};
 use super::types::LookupPathInputs;
+use crate::domain::model_lexical::types::FoundNode;
 
 use crate::domain::lexical_facts::interface::LexicalFactsServicePort;
 use crate::domain::model_declarations::interface::ModelDeclarationsServicePort;
@@ -13,6 +14,7 @@ use crate::domain::model_definitions::interface::ModelDefinitionsServicePort;
 use crate::domain::model_flow::types::{FlowContext, FlowRead};
 use crate::domain::model_lexical::constants::MODULE;
 use crate::domain::model_lexical::interface::ModelLexicalServicePort;
+use crate::domain::model_lexical::types::RedirectTarget;
 use crate::domain::model_lexical::types::{NodeClass, ScopeRedirect};
 use crate::domain::model_names::interface::NameBatchServicePort;
 use crate::domain::model_names::types::FactWords;
@@ -78,9 +80,7 @@ impl<
         ) {
             return &[];
         }
-        let crate::domain::node::types::FoundNode::Present(node) =
-            self.source.lexical.node_at(read.tree, owner)
-        else {
+        let FoundNode::Present(node) = self.source.lexical.node_at(read.tree, owner) else {
             return &[];
         };
         let declared = if let AnyNodeRef::StmtFunctionDef(function) = node {
@@ -188,7 +188,7 @@ impl<
                 && defaulted != Some(above)
                 && !matches!(
                     self.source.source.lexical.node_at(tree, child),
-                    crate::domain::node::types::FoundNode::Present(AnyNodeRef::Decorator(_))
+                    FoundNode::Present(AnyNodeRef::Decorator(_))
                 )
             {
                 own = Integer::from(1);
@@ -229,9 +229,7 @@ impl<
                         .source
                         .declarations
                         .redirect_of(lexical, scope, each.name)
-                        == crate::domain::model_lexical::types::RedirectTarget::Redirected(
-                            ScopeRedirect::Global,
-                        )
+                        == RedirectTarget::Redirected(ScopeRedirect::Global)
                 {
                     (self.consumer)(MODULE, depth);
                     return;
@@ -244,7 +242,7 @@ impl<
                     .source
                     .declarations
                     .redirect_of(lexical, scope, each.name)
-                    == crate::domain::model_lexical::types::RedirectTarget::Unredirected
+                    == RedirectTarget::Unredirected
             {
                 return;
             }

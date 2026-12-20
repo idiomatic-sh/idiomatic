@@ -1,6 +1,7 @@
 //! Implementation of `ExpressionShapesServicePort`: emits TypeScript structural shape words into a `ShapeKeyBuffer`.
 use super::interface::ExpressionShapeRowsServicePort;
 use super::interface::ExpressionShapesServicePort;
+use super::types::ShapeWordsOutcome;
 use super::types::{KeyCompleteness, ShapeKeyBuffer};
 use crate::domain::fields::constants::PARENTHESES;
 use crate::domain::file_view::interface::FileViewServicePort;
@@ -10,6 +11,8 @@ use crate::domain::name_facts::interface::NameFactsServicePort;
 use crate::domain::syntax::constants::{NUMERIC_KIND, NUMERIC_VALUE, SHAPES_INCOMPLETE};
 use crate::domain::syntax::types::{Kind, Leaf};
 use crate::domain::syntax_reading::interface::SyntaxReadingServicePort;
+use crate::domain::syntax_reading::types::ElementProperty;
+use crate::domain::syntax_reading::types::TypeScriptDecodedText;
 use crate::domain::syntax_reading::types::WordSink;
 use crate::domain::tokens::types::Token;
 use ryo_language::Count;
@@ -143,12 +146,10 @@ where
             Kind::Token(_) => Some(ShapeWord::Token {
                 kind: self.syntax.kind_bits(tree, at),
                 text: match self.syntax.decoded_of(tree, at) {
-                    crate::domain::syntax_reading::types::DecodedText::Decoded(decoded) => {
+                    TypeScriptDecodedText::Decoded(decoded) => {
                         self.syntax.derived(symbols, decoded)
                     }
-                    crate::domain::syntax_reading::types::DecodedText::Absent => {
-                        self.syntax.spelling(tree, symbols, at)
-                    }
+                    TypeScriptDecodedText::Absent => self.syntax.spelling(tree, symbols, at),
                 },
             }),
         }
@@ -178,13 +179,11 @@ where
         at: Position,
         symbols: &mut WordSink<'_>,
         key: &mut ShapeKeyBuffer<'_>,
-    ) -> super::types::ShapeWordsOutcome {
+    ) -> ShapeWordsOutcome {
         self.push_word(key, ShapeWord::Kind(self.syntax.kind_bits(tree, at)));
         let numeric = Option::from(self.syntax.property_of(tree, at, NUMERIC_VALUE));
         for property in [NUMERIC_KIND, NUMERIC_VALUE] {
-            if let crate::domain::syntax_reading::types::ElementProperty::Recorded(raw) =
-                self.syntax.property_of(tree, at, property)
-            {
+            if let ElementProperty::Recorded(raw) = self.syntax.property_of(tree, at, property) {
                 let text = self.syntax.derived(symbols, raw);
                 self.push_word(key, ShapeWord::Property { property, text });
             }
@@ -193,7 +192,7 @@ where
             let word = match self.syntax.is_token(tree, child) {
                 Leaf::Node => {
                     let Some(child_class) = class_of(key, child) else {
-                        return super::types::ShapeWordsOutcome::MissingChild;
+                        return ShapeWordsOutcome::MissingChild;
                     };
                     ShapeWord::Child {
                         field: FieldCode::NO_FIELD,
@@ -207,7 +206,7 @@ where
             };
             self.push_word(key, word);
         }
-        super::types::ShapeWordsOutcome::Emitted
+        ShapeWordsOutcome::Emitted
     }
 }
 
@@ -279,7 +278,7 @@ where
                         completeness: KeyCompleteness::Whole,
                     };
                     let found = reader.words(file, at, &mut words, &mut sink);
-                    if found != super::types::ShapeWordsOutcome::Emitted
+                    if found != ShapeWordsOutcome::Emitted
                         || sink.completeness != KeyCompleteness::Whole
                     {
                         KeyStep::Refused
@@ -300,7 +299,8 @@ where
                 if reader.syntax.is_token(file, expression) == Leaf::Token || expression == root {
                     continue;
                 }
-                let Some(StructuralKeySlot::Class(shape)) = shapes.classes.get(raw).copied() else {
+                let Some(StructuralKeySlot::Class(shape)) = shapes.classes.0.get(raw).copied()
+                else {
                     continue;
                 };
                 rows.write(ExpressionShapeRow {

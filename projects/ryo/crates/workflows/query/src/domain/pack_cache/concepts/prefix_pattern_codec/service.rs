@@ -8,6 +8,7 @@ use super::super::pack_wire::types::{
     WireBytes, WireDepth, WireI64, WireLen, WireOwnedBytes, WireTag, WireU8, WireU32, WireU64,
 };
 use super::interface::PrefixPatternCodecServicePort;
+use crate::domain::pack_cache::types::DecodedSnapshotWords;
 use instrumentation::Instruments;
 use ryo_operators::snapshot::schema::{
     AnchorPlanSnapshot, AxisIndex, AxisPatternDirSnapshot, BranchWeight, CheckPolaritySnapshot,
@@ -545,15 +546,13 @@ impl<
     fn dec_words(
         &self,
         unread: &mut WireBytes<'_>,
-    ) -> Result<crate::domain::pack_cache::types::DecodedSnapshotWords, PackDecodeFault> {
+    ) -> Result<DecodedSnapshotWords, PackDecodeFault> {
         let header = self.pattern_wire.read_vec_header(unread)?;
         let mut words = Vec::with_capacity(header.prealloc.0);
         for _ in 0..header.count.0 {
             words.push(SnapshotWord(self.pattern_wire.read_u64(unread)?.0));
         }
-        Ok(crate::domain::pack_cache::types::DecodedSnapshotWords(
-            words,
-        ))
+        Ok(DecodedSnapshotWords(words))
     }
 
     fn enc_node_filter(

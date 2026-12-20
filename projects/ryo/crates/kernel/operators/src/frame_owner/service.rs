@@ -33,7 +33,6 @@ use crate::compare::types::AnswerBank;
 use crate::kernels::schema::GraphScratch;
 use crate::operator_catalog::collections::operators::ordered_dfs::types::Walk;
 use crate::operator_catalog::collections::operators::worklist::types::WorkQueue;
-use crate::run::concepts::prefix_epoch::interface::PrefixEpochServicePort as _;
 use crate::run::concepts::row_groups::schema::DistinctRows;
 use crate::run::schema::SuspendedFrame;
 use crate::run::types::{
@@ -43,6 +42,8 @@ use crate::worker_frame::interface::WorkerFrameServicePort;
 use crate::worker_write::interface::WorkerWriteServicePort;
 use ryo_table::table::types::Count;
 
+use crate::run::types::FilledRelations;
+use ryo_table::table::types::RowBuffer;
 use std::borrow::{Borrow, BorrowMut};
 use std::marker::PhantomData;
 
@@ -103,7 +104,7 @@ impl<S: Tables, I: WritePolicyServicePort> FrameOwnerService<S, I> {
             coloring: FrameColoring::Identity,
             #[cfg(debug_assertions)]
             released_nodes: FxHashSet::default(),
-            fills: crate::run::types::FilledRelations::default(),
+            fills: FilledRelations::default(),
             pending_loans: Vec::new(),
             known: Vec::new(),
             known_epoch: StopEpoch(1),
@@ -126,7 +127,7 @@ impl<S: Tables, I: WritePolicyServicePort> FrameOwnerService<S, I> {
             lines: Vec::new(),
             spelling: SourceSpelling::default(),
             projected: DistinctRows::default(),
-            numbers: ryo_table::table::types::RowBuffer::default(),
+            numbers: RowBuffer::default(),
             counts: RunCounts {
                 nodes_made: 0.into(),
                 step_runs: 0.into(),
@@ -453,7 +454,7 @@ impl<
         let state = &mut frame.scratch;
         #[cfg(debug_assertions)]
         state.released_nodes.clear();
-        state.fills.clear();
+        state.fills.0.clear();
         state.pending_loans.clear();
         state.empty_fills_mask = EmptyRelationMask(0);
         state.empty_fills_overflow = OverflowEpoch(0);
@@ -461,7 +462,7 @@ impl<
         shrink_vec(&mut state.lines, Count::from(SOFT_CAP_LINES));
         state.spelling.0.clear();
         shrink_vec(&mut state.spelling.0, Count::from(SOFT_CAP_SPELLING_BYTES));
-        state.numbers.clear();
+        state.numbers.0.clear();
         shrink_vec(&mut state.numbers.0, Count::from(SOFT_CAP_NUMBERS));
         shrink_vec(&mut state.frame_dirty, Count::from(SOFT_CAP_FRAME_DIRTY));
         shrink_vec(&mut state.temporaries, Count::from(SOFT_CAP_TEMPORARIES));
@@ -493,7 +494,7 @@ impl<
         let state = &mut frame.scratch;
         #[cfg(debug_assertions)]
         state.released_nodes.clear();
-        state.fills.clear();
+        state.fills.0.clear();
         state.pending_loans.clear();
         state.empty_fills_mask = EmptyRelationMask(0);
         state.empty_fills_overflow = OverflowEpoch(0);

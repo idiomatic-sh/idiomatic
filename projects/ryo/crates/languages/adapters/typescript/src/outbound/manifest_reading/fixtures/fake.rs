@@ -2,6 +2,8 @@
 use super::super::errors::ManifestReadingError;
 use super::super::interface::ManifestReadingOutboundPort;
 use crate::domain::catalogs::interface::CatalogEntriesServicePort;
+use crate::domain::catalogs::types::CatalogEntries;
+use crate::domain::catalogs::types::OverriddenPackage;
 use crate::domain::packages::interface::{
     ManifestPathsServicePort, PackageLocationsServicePort, RelativePathsServicePort,
 };
@@ -80,13 +82,10 @@ impl<P: ManifestPathsServicePort> ManifestPathsServicePort for Relocated<P> {
 /// Rewrite a catalog and its override key to make the selected policy observable.
 pub(crate) struct SelectedCatalog;
 impl CatalogEntriesServicePort for SelectedCatalog {
-    fn overridden(&self, _: Binding<'_>) -> crate::domain::catalogs::types::OverriddenPackage {
-        crate::domain::catalogs::types::OverriddenPackage::Named(PackageName("selected".into()))
+    fn overridden(&self, _: Binding<'_>) -> OverriddenPackage {
+        OverriddenPackage::Named(PackageName("selected".into()))
     }
-    fn catalog<Name, Range>(
-        &self,
-        entries: crate::domain::catalogs::types::CatalogEntries<Name, Range>,
-    ) -> Catalog
+    fn catalog<Name, Range>(&self, entries: CatalogEntries<Name, Range>) -> Catalog
     where
         Name: Into<Box<str>>,
         Range: Into<Box<str>>,

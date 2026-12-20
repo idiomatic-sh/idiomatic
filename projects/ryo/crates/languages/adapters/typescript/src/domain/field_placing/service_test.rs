@@ -1,5 +1,6 @@
 //! Unit cases for `FieldPlacingService`.
 use super::interface::FieldPlacingServicePort;
+use super::types::OperatorChild;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::fields::types::{
@@ -77,7 +78,7 @@ fn subject(service: &impl FieldPlacingServicePort, scenario: Scenario) -> bool {
                 ends: &ends,
                 source: NameText::from("(x)/*c*/+y"),
             };
-            service.operator_of(&family) == super::types::OperatorChild::Present(ChildIndex(4))
+            service.operator_of(&family) == OperatorChild::Present(ChildIndex(4))
         }
 
         Scenario::Settings => {
@@ -160,6 +161,6 @@ fn check(service: &impl FieldPlacingServicePort) {
     );
     assert_eq!(
         service.operator_of(&family),
-        super::types::OperatorChild::Present(ChildIndex(1))
+        OperatorChild::Present(ChildIndex(1))
     );
 }

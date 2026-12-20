@@ -137,11 +137,11 @@ impl<ChecksOps: ChecksServicePort, ResolveOps: ResolveServicePort, I: Instrument
             ArgumentValue::List(rows) => {
                 for (idx, row) in rows.iter().enumerate() {
                     if let ArgumentValue::List(cells) = row
-                        && cells.len() != col_names.len()
+                        && cells.len() != col_names.0.len()
                     {
                         return Err(TypingError::WrittenRowWidth {
                             row: Count::from(idx + 1),
-                            expected: Count::from(col_names.len()),
+                            expected: Count::from(col_names.0.len()),
                             found: Count::from(cells.len()),
                             span: call.span,
                         });
@@ -183,6 +183,7 @@ impl<ChecksOps: ChecksServicePort, ResolveOps: ResolveServicePort, I: Instrument
             }
         }
         let fields = col_names
+            .0
             .into_iter()
             .map(|col| self.inputs.checks.open_col(col, CellKind::Symbol))
             .collect();
@@ -311,8 +312,8 @@ impl<ChecksOps: ChecksServicePort, ResolveOps: ResolveServicePort, I: Instrument
                     .resolve
                     .call_input(state, call, SlotName(ARG_FROM))?;
                 let col_names = checks.arg_words(call, SlotName(ARG_COLUMNS))?;
-                let mut fields = Vec::with_capacity(col_names.len());
-                for col in &col_names {
+                let mut fields = Vec::with_capacity(col_names.0.len());
+                for col in &col_names.0 {
                     fields.push(
                         checks
                             .find_column(&from.fields, ColumnKey(&col.0), call.span)?
@@ -361,7 +362,7 @@ impl<ChecksOps: ChecksServicePort, ResolveOps: ResolveServicePort, I: Instrument
                     ));
                 }
                 let _pattern = checks.arg_word(call, SlotName(ARG_PATTERN))?;
-                for cap in checks.arg_words(call, SlotName(ARG_CAPTURES))? {
+                for cap in checks.arg_words(call, SlotName(ARG_CAPTURES))?.0 {
                     checks.ensure_new_column(&from.fields, ColumnKey(&cap.0), call.span)?;
                     from.fields.push(checks.open_col(cap, CellKind::Symbol));
                 }

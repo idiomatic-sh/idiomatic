@@ -5,18 +5,15 @@ use ryo_language::author::concepts::files::interface::FilesServicePort;
 use ryo_language::author::concepts::project_context::interface::ProjectContextServicePort;
 use ryo_language::author::concepts::shapes::interface::ShapesServicePort;
 use ryo_language::author::concepts::{decoded, files, keys, project_context, shapes};
-use ryo_language::project::interface::WorkerRoles;
 
 /// Construct one decoder on the worker recorder.
 pub(crate) fn decoded(
     kit: impl Instruments,
-) -> impl DecodedServicePort + WorkerRoles + Clone + Send + Sync + 'static {
+) -> impl DecodedServicePort + Clone + Send + Sync + 'static {
     decoded::factory::new(kit)
 }
 /// Select the parser's manifest classifier.
-pub(crate) fn files(
-    kit: impl Instruments,
-) -> impl FilesServicePort + WorkerRoles + Send + Sync + 'static {
+pub(crate) fn files(kit: impl Instruments) -> impl FilesServicePort + Send + Sync + 'static {
     files::factory::new(kit)
 }
 /// Select the project inventory policy.

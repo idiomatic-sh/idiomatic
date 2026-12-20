@@ -20,6 +20,7 @@ use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes};
+use ryo_table::table::types::RowBuffer;
 use ryo_table::table::types::{CellKind, ShapeColumn};
 use ryo_table::table_write::interface::TableWriteServicePort as _;
 use ryo_tree::tree_read::interface::TreeReadServicePort;
@@ -200,7 +201,7 @@ fn extended_text_uses_the_installed_dictionary_service_and_the_current_file() {
         UnaryScratch {
             graph: &mut GraphScratch::default(),
             projected: &mut DistinctRows::default(),
-            numbers: &mut ryo_table::table::types::RowBuffer::default(),
+            numbers: &mut RowBuffer::default(),
         },
     )
     .extend(&arguments)

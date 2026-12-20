@@ -2,6 +2,7 @@
 use super::constants::{FLAG_LOWERED_TEXT, FLAG_RAISED_TEXT};
 use core::fmt::{Display, Formatter, Result as FmtResult};
 use core::ops::{Deref, DerefMut};
+use core::slice::Iter as SliceIter;
 use instrumentation::PointName;
 use ryo_language::author::types::FilePath;
 use ryo_language::connection::concepts::language_port::types::LanguageNumber;
@@ -16,6 +17,7 @@ use ryo_ryoql::query_tokens::types::ObservationName;
 use ryo_ryoql::ryo_ql_syntax::schema::RyoQlQuery;
 use ryo_table::table::types::ColumnName;
 use std::collections::BTreeMap;
+use std::vec::IntoIter as VecIntoIter;
 
 /// Validated host relation declarations returned in input order by
 /// [`super::interface::AdmitServicePort::validate_host_relations`].
@@ -51,7 +53,7 @@ impl From<ValidatedHostRelations> for Vec<HostedRelation> {
 
 impl IntoIterator for ValidatedHostRelations {
     type Item = HostedRelation;
-    type IntoIter = std::vec::IntoIter<HostedRelation>;
+    type IntoIter = VecIntoIter<HostedRelation>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.0.into_iter()
@@ -60,7 +62,7 @@ impl IntoIterator for ValidatedHostRelations {
 
 impl<'a> IntoIterator for &'a ValidatedHostRelations {
     type Item = &'a HostedRelation;
-    type IntoIter = core::slice::Iter<'a, HostedRelation>;
+    type IntoIter = SliceIter<'a, HostedRelation>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.0.iter()
@@ -101,7 +103,7 @@ impl From<CompatibleGroups> for Vec<CompatibleGroup> {
 
 impl IntoIterator for CompatibleGroups {
     type Item = CompatibleGroup;
-    type IntoIter = std::vec::IntoIter<CompatibleGroup>;
+    type IntoIter = VecIntoIter<CompatibleGroup>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.0.into_iter()
@@ -110,7 +112,7 @@ impl IntoIterator for CompatibleGroups {
 
 impl<'a> IntoIterator for &'a CompatibleGroups {
     type Item = &'a CompatibleGroup;
-    type IntoIter = core::slice::Iter<'a, CompatibleGroup>;
+    type IntoIter = SliceIter<'a, CompatibleGroup>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.0.iter()
@@ -150,7 +152,7 @@ impl From<RuleObservations> for Vec<ContextObservation> {
 
 impl IntoIterator for RuleObservations {
     type Item = ContextObservation;
-    type IntoIter = std::vec::IntoIter<ContextObservation>;
+    type IntoIter = VecIntoIter<ContextObservation>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.0.into_iter()
@@ -159,7 +161,7 @@ impl IntoIterator for RuleObservations {
 
 impl<'a> IntoIterator for &'a RuleObservations {
     type Item = &'a ContextObservation;
-    type IntoIter = core::slice::Iter<'a, ContextObservation>;
+    type IntoIter = SliceIter<'a, ContextObservation>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.0.iter()
@@ -200,7 +202,7 @@ impl From<ResolvedObservations> for Vec<RuleObservations> {
 
 impl IntoIterator for ResolvedObservations {
     type Item = RuleObservations;
-    type IntoIter = std::vec::IntoIter<RuleObservations>;
+    type IntoIter = VecIntoIter<RuleObservations>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.0.into_iter()
@@ -209,7 +211,7 @@ impl IntoIterator for ResolvedObservations {
 
 impl<'a> IntoIterator for &'a ResolvedObservations {
     type Item = &'a RuleObservations;
-    type IntoIter = core::slice::Iter<'a, RuleObservations>;
+    type IntoIter = SliceIter<'a, RuleObservations>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.0.iter()

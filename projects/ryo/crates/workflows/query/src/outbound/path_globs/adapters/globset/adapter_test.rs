@@ -1,6 +1,7 @@
 //! Contract and scan-equality tests for `PathGlobsGlobsetAdapter`.
 use crate::outbound::path_globs::fixtures::fake::NoopInstruments;
 use crate::outbound::path_globs::interface::PathGlobsOutboundPort as _;
+use crate::outbound::path_globs::types::SelectedGlobPaths;
 use crate::outbound::path_globs::types::{
     Glob, GlobPathOrdinal, GlobSchema, SelectedFiles, SelectionSet, SortedPaths,
 };
@@ -81,7 +82,7 @@ fn literal_and_prefix_fast_paths_match_linear_scan() {
         (&[&["src/app/main.rs"], &["src/**/*.rs"]], &[]),
     ];
 
-    let mut actual = crate::outbound::path_globs::types::SelectedGlobPaths::default();
+    let mut actual = SelectedGlobPaths::default();
     for &(include_groups, excludes) in cases {
         let compiled_includes: Vec<_> = include_groups
             .iter()

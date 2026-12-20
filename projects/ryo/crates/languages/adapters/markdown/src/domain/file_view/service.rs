@@ -3,7 +3,7 @@
 use super::constants::{CURRENT_SEGMENT, EMPTY_DIRECTORY, PARENT_SEGMENT};
 use super::interface::{FileViewReadServicePort, FileViewServicePort};
 use super::types::{
-    DecodedText, Decodings, HeadingLevel, JoinedTarget, MarkdownFile, MarkdownScratch,
+    Decodings, HeadingLevel, JoinedTarget, MarkdownDecodedText, MarkdownFile, MarkdownScratch,
     MarkdownSyntax, MarkerName, Modelled, RowText, TextSlice, TextSlices, TokenSpan, ViewPorts,
 };
 use crate::domain::extras::types::Extra;
@@ -99,21 +99,21 @@ impl<
         self.between(syntax, span.start, span.end)
     }
 
-    fn decoded<'f>(&self, syntax: &MarkdownSyntax<'f>, at: Position) -> DecodedText<'f> {
+    fn decoded<'f>(&self, syntax: &MarkdownSyntax<'f>, at: Position) -> MarkdownDecodedText<'f> {
         let span = Element::from((syntax.table, at)).span;
         let Some(&slice) = syntax.decodings.places.get(&TokenSpan {
             start: span.start,
             end: span.end,
         }) else {
-            return DecodedText::Unrecorded;
+            return MarkdownDecodedText::Unrecorded;
         };
         syntax
             .decodings
             .text
             .0
             .get(usize::from(slice.start)..usize::from(slice.end))
-            .map_or(DecodedText::Unrecorded, |text| {
-                DecodedText::Recorded(NameText::from(text))
+            .map_or(MarkdownDecodedText::Unrecorded, |text| {
+                MarkdownDecodedText::Recorded(NameText::from(text))
             })
     }
 
@@ -125,8 +125,8 @@ impl<
             return MarkerName::Unnamed;
         };
         match self.decoded(syntax, marker) {
-            DecodedText::Recorded(text) => MarkerName::Named(text),
-            DecodedText::Unrecorded => MarkerName::Unnamed,
+            MarkdownDecodedText::Recorded(text) => MarkerName::Named(text),
+            MarkdownDecodedText::Unrecorded => MarkerName::Unnamed,
         }
     }
 

@@ -7,13 +7,9 @@ use crate::file_resources::interface::FileResourcesServicePort;
 use crate::file_run::interface::FileRunServicePort;
 use crate::frame_owner::interface::FrameOwnerServicePort;
 use crate::plan_inputs::interface::PlanInputsServicePort;
-use crate::prefix::constants::{SOFT_CAP_PREFIX_ACTIVE, SOFT_CAP_PREFIX_HITS};
 use crate::prefix::interface::PrefixServicePort;
-use crate::prefix::types::{PrefixEpoch, PrefixKindDispatch, PrefixScratch};
-use crate::prepare::concepts::prefix::types::PrefixFingerprint;
 use crate::run::concepts::frame_access::interface::FrameAccessServicePort;
 use crate::run::concepts::frame_storage::interface::FrameStorageServicePort as _;
-use crate::run::concepts::prefix_epoch::interface::PrefixEpochServicePort;
 use crate::run::types::NativeExtent;
 #[cfg(test)]
 use crate::run::types::TestFrame;
@@ -290,103 +286,5 @@ where
             driver: &self.policy.borrow().driver,
             buffers: self.frame.lend().0,
         }
-    }
-}
-
-impl PrefixEpochServicePort for PrefixScratch {
-    fn bump_file_epoch(&mut self) -> PrefixEpoch {
-        let next = self.file_epoch.0.wrapping_add(1);
-        if next == 0 {
-            for state in &mut self.states {
-                state.epoch = PrefixEpoch(0);
-            }
-            self.span_epochs.spans_valid_own.fill(PrefixEpoch(0));
-            self.span_epochs.spans_invalid_own.fill(PrefixEpoch(0));
-            self.span_epochs.spans_valid_whole.fill(PrefixEpoch(0));
-            self.span_epochs.spans_invalid_whole.fill(PrefixEpoch(0));
-            self.span_epochs.all_spans_valid_own = PrefixEpoch(0);
-            self.span_epochs.all_spans_invalid_own = PrefixEpoch(0);
-            self.span_epochs.all_spans_valid_whole = PrefixEpoch(0);
-            self.span_epochs.all_spans_invalid_whole = PrefixEpoch(0);
-            self.file_epoch = PrefixEpoch(1);
-        } else {
-            self.file_epoch = PrefixEpoch(next);
-        }
-        self.file_epoch
-    }
-    /// Clear per-file prefix state in O(1) without releasing cross-file caches.
-    fn clear_file(&mut self) {
-        let _epoch = self.bump_file_epoch();
-        self.hit_positions.clear();
-        self.multi_hits.clear();
-        self.active_list.clear();
-        self.kind_active.clear();
-        self.pattern_active.clear();
-        self.union_active.clear();
-        self.desc_stack.clear();
-    }
-
-    /// Clear per-file prefix state and shrink scratch arenas back to soft caps at file end.
-    fn end_file_and_shrink(&mut self) {
-        self.clear_file();
-        if self.hit_positions.capacity() > SOFT_CAP_PREFIX_HITS {
-            self.hit_positions.shrink_to(SOFT_CAP_PREFIX_HITS);
-        }
-        if self.multi_hits.capacity() > SOFT_CAP_PREFIX_HITS {
-            self.multi_hits.shrink_to(SOFT_CAP_PREFIX_HITS);
-        }
-        if self.active_list.capacity() > SOFT_CAP_PREFIX_ACTIVE {
-            self.active_list.shrink_to(SOFT_CAP_PREFIX_ACTIVE);
-        }
-        if self.kind_active.capacity() > SOFT_CAP_PREFIX_ACTIVE {
-            self.kind_active.shrink_to(SOFT_CAP_PREFIX_ACTIVE);
-        }
-        if self.pattern_active.capacity() > SOFT_CAP_PREFIX_ACTIVE {
-            self.pattern_active.shrink_to(SOFT_CAP_PREFIX_ACTIVE);
-        }
-        if self.union_active.capacity() > SOFT_CAP_PREFIX_ACTIVE {
-            self.union_active.shrink_to(SOFT_CAP_PREFIX_ACTIVE);
-        }
-        if self.desc_stack.capacity() > SOFT_CAP_PREFIX_ACTIVE {
-            self.desc_stack.shrink_to(SOFT_CAP_PREFIX_ACTIVE);
-        }
-    }
-
-    /// Clear cross-file worker caches (`root_matchers`, `dispatch_cache`) at request end.
-    fn clear_request(&mut self) {
-        self.end_file_and_shrink();
-        self.root_matchers.clear();
-        self.root_cache_fp = PrefixFingerprint(0);
-        self.dispatch_cache = PrefixKindDispatch::default();
-    }
-}
-
-impl PrefixEpochServicePort for &mut PrefixScratch {
-    fn bump_file_epoch(&mut self) -> PrefixEpoch {
-        (**self).bump_file_epoch()
-    }
-    fn clear_file(&mut self) {
-        (**self).clear_file();
-    }
-    fn end_file_and_shrink(&mut self) {
-        (**self).end_file_and_shrink();
-    }
-    fn clear_request(&mut self) {
-        (**self).clear_request();
-    }
-}
-
-impl PrefixEpochServicePort for Box<PrefixScratch> {
-    fn bump_file_epoch(&mut self) -> PrefixEpoch {
-        (**self).bump_file_epoch()
-    }
-    fn clear_file(&mut self) {
-        (**self).clear_file();
-    }
-    fn end_file_and_shrink(&mut self) {
-        (**self).end_file_and_shrink();
-    }
-    fn clear_request(&mut self) {
-        (**self).clear_request();
     }
 }

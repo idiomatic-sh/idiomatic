@@ -6,6 +6,7 @@ use crate::fake_store::{self, Store};
 use crate::{graph, worker, workers};
 use instrumentation::{Off, recording::Recorder};
 use ryo_engine::answers::types::AbsentWord;
+use ryo_engine::completeness::types::RulePartials;
 use ryo_engine::demand::{self, interface::DemandServicePort};
 use ryo_engine::scan::concepts::{
     catalog_snapshot::{self, interface::CatalogSnapshotServicePort},
@@ -255,7 +256,7 @@ where
             lacking: Missing::Any,
         },
     );
-    let mut partials = ryo_engine::completeness::types::RulePartials::default();
+    let mut partials = RulePartials::default();
     file_lend::expect_replay(
         FileCacheServicePort::extend_partials_for(
             &inputs_svc,
@@ -263,7 +264,7 @@ where
             Relation::Function,
             &mut partials,
         ) == Presence::Present
-            && partials.len() == 2,
+            && partials.0.len() == 2,
         "record_unavailable / record_partial failed to record partials",
     )?;
 
@@ -562,7 +563,7 @@ where
         matches!(
             PlanInputsServicePort::facts(&filled_plan, RelationInput::from(0_u32)),
             FactRows::Lent(_)
-        ) && FilePlanServicePort::take_demanded_catalog(&mut filled_plan)
+        ) && FilePlanServicePort::take_demanded_catalog(&mut filled_plan).0
             == vec![Relation::Function],
         "fill_catalog_relation did not populate Relation::Function slot",
     )?;
@@ -579,7 +580,9 @@ where
     );
     file_lend::expect_replay(
         resources.absent_word() == absent
-            && FilePlanServicePort::take_demanded_catalog(&mut plan).is_empty(),
+            && FilePlanServicePort::take_demanded_catalog(&mut plan)
+                .0
+                .is_empty(),
         "file resources or fresh plan state mismatched",
     )?;
     verify_plan_queries(&mut plan)
@@ -627,8 +630,10 @@ where
             && matches!(obs, HeldRows::Withheld(_))
             && matches!(extent, NativeExtent::Filled)
             && Count::from(FilePlanServicePort::fact_cache(plan)) == before_partials
-            && FilePlanServicePort::take_demanded_catalog(plan) == vec![Relation::Function]
-            && FilePlanServicePort::take_demanded_catalog(plan).is_empty(),
+            && FilePlanServicePort::take_demanded_catalog(plan).0 == vec![Relation::Function]
+            && FilePlanServicePort::take_demanded_catalog(plan)
+                .0
+                .is_empty(),
         "plan facts demand recording and draining mismatched",
     )
 }
@@ -667,7 +672,7 @@ where
         "failed to re-populate dirty state before CacheResetServicePort::reset",
     )?;
     CacheResetServicePort::reset(&mut reset, fact_cache, Count::from(snapshot.all.len()));
-    let mut after_partials = ryo_engine::completeness::types::RulePartials::default();
+    let mut after_partials = RulePartials::default();
     file_lend::expect_replay(
         Count::from(&*fact_cache) == Count::from(0_usize)
             && LazyFillState::from(&*fact_cache) == LazyFillState::Clean
@@ -677,7 +682,7 @@ where
                 Relation::Function,
                 &mut after_partials,
             ) == Presence::Absent
-            && after_partials.is_empty(),
+            && after_partials.0.is_empty(),
         "CacheResetServicePort::reset failed to clear cache and partials",
     )
 }

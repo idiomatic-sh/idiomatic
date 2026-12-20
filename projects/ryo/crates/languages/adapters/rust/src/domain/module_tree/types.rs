@@ -8,6 +8,7 @@ use std::borrow::Borrow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{Display, Formatter, Result as FmtResult};
 use std::ops::{Deref, DerefMut};
+use std::vec::IntoIter as VecIntoIter;
 
 /// One crate's declared module tree, discovered from its root file. A module path is relative to the crate root; the root module is the empty path.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -344,7 +345,7 @@ impl DerefMut for ModuleSegmentList {
 
 impl IntoIterator for ModuleSegmentList {
     type Item = ModuleSegment;
-    type IntoIter = std::vec::IntoIter<ModuleSegment>;
+    type IntoIter = VecIntoIter<ModuleSegment>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.0.into_iter()
@@ -378,7 +379,7 @@ impl DerefMut for UnfollowedModules {
 
 impl IntoIterator for UnfollowedModules {
     type Item = Unfollowed;
-    type IntoIter = std::vec::IntoIter<Unfollowed>;
+    type IntoIter = VecIntoIter<Unfollowed>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.0.into_iter()

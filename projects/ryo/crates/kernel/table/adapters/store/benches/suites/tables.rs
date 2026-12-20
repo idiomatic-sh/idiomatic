@@ -18,6 +18,8 @@ use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::errors::TableError;
 use ryo_table::table::interface::TableServicePort as _;
 use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::CellColumn;
+use ryo_table::table::types::RowBuffer;
 use ryo_table::table::types::{
     AnswerLocation, CellKind, CellWord, Count, DirectSlice, FileRenumbering, Half, KeyReach,
     PackedColumn, PopulationEquality, RowCount, RowNumber, ShapeColumn, WordBinding,
@@ -111,7 +113,7 @@ where
                     let rows = reader.rows();
                     let mut replies = Vec::with_capacity(probes.len());
                     for &probe in probes {
-                        let mut matched = ryo_table::table::types::RowBuffer::default();
+                        let mut matched = RowBuffer::default();
                         reader.matching(ColumnNumber::from(1), probe, &mut matched);
                         replies.push(matched.0);
                     }
@@ -465,7 +467,7 @@ where
                     .map_err(|err| ReplayError::new(err.to_string()))
             })
             .collect::<Result<_, _>>()?;
-        filler.column(column);
+        filler.column(CellColumn(column));
         let slot = filler
             .filled()
             .map_err(|err| ReplayError::new(err.to_string()))?;
@@ -662,7 +664,7 @@ where
         )
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        let mut out = ryo_table::table::types::RowBuffer(core::mem::take(&mut state.3));
+        let mut out = RowBuffer(core::mem::take(&mut state.3));
         state
             .0
             .read(&state.1)

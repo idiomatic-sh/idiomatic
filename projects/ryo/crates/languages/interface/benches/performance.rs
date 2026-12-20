@@ -666,11 +666,11 @@ where
 
 impl<const PROJECT: bool> BindingReplay<PROJECT> {
     /// Bind the manifest reader as a private constructor before requesting a worker.
-    pub(crate) fn bound_roles<D, F, C, W>(service: D, path: &str) -> [PrimaryFileRole; 2]
+    pub(crate) fn bound_roles<D, P, WFn, F, C, W>(service: D, path: &str) -> [PrimaryFileRole; 2]
     where
-        D: ProjectServicePort<ComponentKit>,
-        D::Project: Fn() -> ProjectDependencies<F, C>,
-        D::Worker: Fn(ComponentKit) -> W + Send + Sync + 'static,
+        D: ProjectServicePort<ComponentKit, P, WFn, Project = P, Worker = WFn>,
+        P: Fn() -> ProjectDependencies<F, C>,
+        WFn: Fn(ComponentKit) -> W + Send + Sync + 'static,
         F: FilesServicePort,
         W: FilesServicePort + 'static,
     {

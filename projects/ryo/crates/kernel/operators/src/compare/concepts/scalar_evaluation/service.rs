@@ -9,19 +9,16 @@ use crate::compare::concepts::scalar_evaluation::schema::OrderedScalar;
 use crate::compare::concepts::scalar_values::interface::ScalarValuesServicePort;
 use crate::compare::concepts::scalar_words::interface::ScalarWordsServicePort;
 use crate::compare::concepts::scalar_worker::interface::ScalarWorkerServicePort;
-use crate::compare::constants::{
-    DYNAMIC_PATTERN_CACHE_CAP, FALSE, SOFT_CAP_PAGE_EXCEPTIONS, SOFT_CAP_PAGE_SLOTS,
-    SOFT_CAP_TESTED_PAGES, TRUE,
-};
+use crate::compare::constants::{FALSE, TRUE};
 use crate::compare::schema::{
     AnswerCache, CachedPatternEvaluation, CachedVerdict, CellOrder, DynamicPatternScope,
     DynamicPatternSlot, DynamicPatternState, FileDecision, MembershipHit, PatternSlotLookup,
     ScalarCell, SymbolAddress, WordSpelling,
 };
 use crate::compare::types::{
-    AnswerBank, AnswerScope, BaseSymbolCount, BoundComparison, BoundPredicate,
-    CachedDynamicPattern, Comparator, DynamicPatternKey, FileVerdict, Function, Membership,
-    PageBits, PageSlab, PageSlot, PredicateOutcome, Scalar, SourceColumns, SymbolSet, TestedPage,
+    AnswerBank, AnswerScope, BoundComparison, BoundPredicate, Comparator, DynamicPatternKey,
+    FileVerdict, Function, Membership, PageBits, PageSlab, PageSlot, PredicateOutcome, Scalar,
+    SourceColumns, SymbolSet, TestedPage,
 };
 use crate::observation::interface::ObservationServicePort;
 use crate::operands::types::FileDomain;
@@ -31,14 +28,15 @@ use crate::scalar_match::interface::ScalarMatchServicePort;
 use crate::scalar_selection::interface::ScalarSelectionServicePort;
 use crate::steps::types::SourceOrdinal;
 use instrumentation::Instruments;
-use ryo_symbols::intern::types::Dictionary;
-use ryo_symbols::lookup::types::{BodyMatch, TextBytes, TextCount, TextId};
+use ryo_symbols::lookup::types::{TextBytes, TextId};
 use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::{CellKind, CellWord, RowNumber};
 use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::num::NonZeroU32;
+
+mod cache;
 
 /// Retain owned policy choices between scans and borrow each for the active evaluator.
 #[derive(Clone)]
@@ -296,7 +294,7 @@ impl<
             let compiled = self
                 .binder
                 .bind_expression(function, self.symbol(slot.key.symbol))?;
-            store_dynamic_pattern(answers, slot.key, slot.scope, compiled);
+            cache::store_dynamic_pattern(answers, slot.key, slot.scope, compiled);
         }
         // Even on eviction the chosen map must retain the just-resolved key.
         match self.eval_cached_dynamic_pattern(answers, slot.key, slot.scope, left) {
@@ -388,7 +386,7 @@ impl<
         if let (AnswerScope::Worker(slot), AnswerCache::Enabled(bank)) = (scope, answers) {
             if let Some(id) = Option::<TextId>::from(value) {
                 let dictionary = self.state.symbols();
-                sync_base(bank, dictionary);
+                cache::sync_base(bank, dictionary);
                 let raw_id = u32::from(id);
                 let base_count = bank.base_count.0;
                 let Some(pages) = bank.matchers.get_mut(slot.0) else {
@@ -450,7 +448,7 @@ impl<
         let Some(symbol) = Option::<TextId>::from(right) else {
             return PatternSlotLookup::Uncacheable;
         };
-        sync_base(answers, self.state.symbols());
+        cache::sync_base(answers, self.state.symbols());
         let key = DynamicPatternKey { function, symbol };
         PatternSlotLookup::Resolved(DynamicPatternSlot::from((&*answers, key)))
     }
@@ -634,7 +632,7 @@ impl<I, F, B, S, C: ColumnRead> ScalarEvaluationService<I, F, B, RowScan<'_, S, 
             .state
             .columns
             .get(table)
-            .and_then(|source_columns| source_columns.get(index))
+            .and_then(|source_columns| source_columns.0.get(index))
             .ok_or(OperatorFault::MissingInput)?;
         let row = *rows.get(table).ok_or(OperatorFault::MissingInput)?;
         Ok(ScalarCell(kind, cursor.at(row)))
@@ -758,64 +756,4 @@ impl<
             }
         })
     }
-}
-
-/// Store a freshly compiled dynamic pattern into `answers` under its bounded base/local map.
-fn store_dynamic_pattern(
-    answers: &mut AnswerBank,
-    key: DynamicPatternKey,
-    scope: DynamicPatternScope,
-    compiled: BoundComparison,
-) {
-    #[cfg(test)]
-    {
-        answers.dynamic_compilations.0 += 1;
-    }
-    let cache = match scope {
-        DynamicPatternScope::Base => &mut answers.dynamic_base,
-        DynamicPatternScope::Local => &mut answers.dynamic_local,
-    };
-    if cache.len() >= DYNAMIC_PATTERN_CACHE_CAP {
-        cache.clear();
-        if scope == DynamicPatternScope::Base {
-            answers.dirty_dynamic_base.clear();
-        }
-    }
-    let _previous = cache.insert(
-        key,
-        CachedDynamicPattern {
-            compiled,
-            last_file: None,
-        },
-    );
-}
-
-/// Ensure the worker's cached base verdicts belong to `dictionary`'s immutable frozen base.
-fn sync_base(bank: &mut AnswerBank, dictionary: &Dictionary) {
-    let current = dictionary.as_ref();
-    if bank
-        .base
-        .as_ref()
-        .is_some_and(|prev| BodyMatch::from((prev, current)) == BodyMatch::Shared)
-    {
-        return;
-    }
-    for pages in &mut bank.matchers {
-        for slab in [&mut pages.base, &mut pages.local] {
-            slab.slots.clear();
-            slab.tested.clear();
-            slab.exceptions.clear();
-            slab.slots.shrink_to(SOFT_CAP_PAGE_SLOTS);
-            slab.tested.shrink_to(SOFT_CAP_TESTED_PAGES);
-            slab.exceptions.shrink_to(SOFT_CAP_PAGE_EXCEPTIONS);
-        }
-        pages.last_file = None;
-    }
-    bank.dirty_local.clear();
-    bank.dynamic_base.clear();
-    bank.dynamic_local.clear();
-    bank.dirty_dynamic_base.clear();
-    bank.base_count =
-        BaseSymbolCount(u32::try_from(u64::from(TextCount::from(current))).unwrap_or(u32::MAX));
-    bank.base = Some(current.clone());
 }

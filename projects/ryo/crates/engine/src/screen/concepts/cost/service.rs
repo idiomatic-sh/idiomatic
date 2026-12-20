@@ -203,8 +203,8 @@ impl<C, P: Fn(WitnessFamily) -> Count, I> CostService<C, P, I> {
     fn schedule_program(&self, state: &mut WitnessProgram) -> Vec<Count> {
         let domain_len = state.domains.len();
         let need_len = state.needs.len();
-        let exact_nodes: Vec<DomainId> = state.exact.iter().map(|cert| cert.nodes).collect();
-        let exact_guards: Vec<NeedId> = state.exact.iter().map(|cert| cert.guard).collect();
+        let exact_nodes: Vec<DomainId> = state.exact.0.iter().map(|cert| cert.nodes).collect();
+        let exact_guards: Vec<NeedId> = state.exact.0.iter().map(|cert| cert.guard).collect();
         let roots_snapshot = state.roots.clone();
 
         let mut scheduler = CostScheduler {

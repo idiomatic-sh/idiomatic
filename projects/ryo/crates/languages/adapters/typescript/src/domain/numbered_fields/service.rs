@@ -2,6 +2,7 @@
 use super::interface::NumberedFieldsServicePort;
 use crate::domain::field_holding::interface::FieldHoldingServicePort;
 use crate::domain::field_placing::interface::FieldPlacingServicePort;
+use crate::domain::field_placing::types::OperatorChild;
 use crate::domain::fields::types::{ChildFamily, ChildIndex, Field, Returning};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
@@ -58,10 +59,7 @@ where
             return Field::None;
         };
         match child {
-            Kind::Token(_)
-                if self.placing.operator_of(family)
-                    == crate::domain::field_placing::types::OperatorChild::Present(at) =>
-            {
+            Kind::Token(_) if self.placing.operator_of(family) == OperatorChild::Present(at) => {
                 Field::Operator
             }
             Kind::Token(_) | Kind::Extra(_) | Kind::Pattern(_) => Field::None,

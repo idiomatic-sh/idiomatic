@@ -1,7 +1,7 @@
 //! Dispatch each demand through the typed reader selected for this worker.
 
 use super::interface::{FillsServicePort, RelationReadersServicePort};
-use crate::domain::file_view::types::FileParts;
+use crate::domain::file_view::interface::RelationScopeServicePort;
 use ryo_language::AbsenceCause;
 use ryo_language::Demand;
 use ryo_language::Dictionary;
@@ -48,7 +48,7 @@ macro_rules! dispatch {
                 rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
             ) -> Fill
             where
-                S: AsMut<FileParts<'a>>,
+                S: RelationScopeServicePort<'a>,
             {
                 let start = self.instruments.enter(PointName::from(concat!(
                     module_path!(), stringify!(::), stringify!($method)
@@ -56,7 +56,7 @@ macro_rules! dispatch {
                 let answer = {
                     let mut scope = open();
                     let mut bound = <R::$relation as ryo_language::connection::concepts::fill_binding::interface::FillBindingServicePort>::Reader::from((self.readers.$method(),rows,()));
-bound.filled(scope.as_mut(), words, demand)
+bound.filled(scope.parts_mut(), words, demand)
                 };
                 self.instruments.leave(start, &[]);
                 answer

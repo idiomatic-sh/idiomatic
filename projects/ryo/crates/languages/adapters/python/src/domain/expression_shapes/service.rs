@@ -1,6 +1,8 @@
 //! Lazily intern bottom-up parsed expression keys; shapes formatting and runtime value equality are separate.
 use super::interface::{ExpressionShapesProjectionServicePort, ExpressionShapesServicePort};
-use super::types::{ExpressionShapeRowMatch, ExpressionShapesInputs, ShapeClasses, ShapeMember};
+use super::types::{
+    ExpressionShapeClasses, ExpressionShapeRowMatch, ExpressionShapesInputs, ShapeMember,
+};
 use crate::domain::node::interface::NodeServicePort;
 use crate::domain::node::types::{NodePosition, SyntaxFile};
 use crate::domain::nodes::types::Category;
@@ -57,7 +59,7 @@ impl<I: Instruments, N: NodeServicePort> ExpressionShapesServicePort
         &self,
         file: &SyntaxFile<'_>,
         key: CellWord,
-        classes: ShapeClasses<'_>,
+        classes: ExpressionShapeClasses<'_>,
     ) -> ExpressionShapeRowMatch {
         let NodePosition::Present(id) = self.shapes.nodes.keyed_id(file.file, key) else {
             return ExpressionShapeRowMatch::NotExpression;
@@ -103,8 +105,11 @@ impl<I: Instruments, N: NodeServicePort, Out> ExpressionShapesProjectionServiceP
         &mut Out,
     >
 {
-    fn expression_shape_rows(&mut self, syntax: &SyntaxFile<'_>, classes: ShapeClasses<'_>)
-    where
+    fn expression_shape_rows(
+        &mut self,
+        syntax: &SyntaxFile<'_>,
+        classes: ExpressionShapeClasses<'_>,
+    ) where
         Out: Rows<ExpressionShapeRow>,
     {
         let mark = self.instruments.enter(PointName::from(concat!(

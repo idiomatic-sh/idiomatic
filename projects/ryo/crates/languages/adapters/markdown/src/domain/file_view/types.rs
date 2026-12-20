@@ -73,7 +73,7 @@ impl DerefMut for TextSlices {
 
 /// Whether the parser recorded a decoded spelling for a Markdown element.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum DecodedText<'f> {
+pub(crate) enum MarkdownDecodedText<'f> {
     /// Parser recorded a decoded spelling for this element.
     Recorded(NameText<'f>),
     /// No decoded spelling was recorded for this element.

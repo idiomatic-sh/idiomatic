@@ -2,6 +2,8 @@
 //! full query pipeline environment.
 
 use super::interface::{SlotObserverServicePort, SlotObserverSessionServicePort};
+use super::types::ScannedDigests;
+use super::types::WorkerReadFailures;
 use super::types::{FinishedObservations, ReadMeasurement, SlotProjectInit, SlotProjectPhase};
 use crate::application::pipeline::constants::{
     CHANGED_WHILE_READING_MESSAGE, DISK_OBSERVATION_LOG,
@@ -289,7 +291,7 @@ where
         self.phase = phase;
     }
 
-    fn set_scanned_digests(&mut self, digests: super::types::ScannedDigests) {
+    fn set_scanned_digests(&mut self, digests: ScannedDigests) {
         self.scanned_digests = digests.0;
     }
 
@@ -297,10 +299,7 @@ where
         self.record_observation(path, state);
     }
 
-    fn finish_entries(
-        &self,
-        worker_failures: &mut super::types::WorkerReadFailures,
-    ) -> FinishedObservations {
+    fn finish_entries(&self, worker_failures: &mut WorkerReadFailures) -> FinishedObservations {
         let mut guard = self
             .observations
             .inner

@@ -11,9 +11,12 @@ use crate::domain::model::types::{
 };
 use crate::domain::model_declarations::interface::ModelDeclarationsServicePort;
 use crate::domain::model_definitions::interface::ModelDefinitionsServicePort;
+use crate::domain::model_definitions::types::FoundDefinition;
 use crate::domain::model_frames::interface::{
     FrameTraversalServicePort as _, ModelFramesServicePort,
 };
+use crate::domain::model_frames::types::FrameLookup;
+use crate::domain::model_frames::types::FrameStep;
 use crate::domain::model_frames::types::{FrameAction, FrameCode, NameAbsence};
 use crate::domain::model_lexical::constants::MODULE;
 use crate::domain::model_lexical::interface::ModelLexicalServicePort;
@@ -159,7 +162,7 @@ impl<
         frame: FrameCode,
         step: BindingStep,
     ) {
-        let crate::domain::model_definitions::types::FoundDefinition::Defined(&definition) = self
+        let FoundDefinition::Defined(&definition) = self
             .definitions
             .definition_of(source.definitions, step.occurrence)
         else {
@@ -170,7 +173,7 @@ impl<
             name: definition.name,
         };
         let prior = self.frames.lookup(&model.control.frames, frame, key);
-        if let crate::domain::model_frames::types::FrameLookup::Found(found) = prior {
+        if let FrameLookup::Found(found) = prior {
             for place in usize::from(found.start)..usize::from(found.end) {
                 if let Some(previous) = model.control.frames.arena.get(place).copied()
                     && previous != step.occurrence
@@ -214,9 +217,7 @@ impl<
                 step.occurrence,
                 NameAbsence::Present,
             );
-        } else if step.action == BindingAction::Annotation
-            && prior == crate::domain::model_frames::types::FrameLookup::Unbound
-        {
+        } else if step.action == BindingAction::Annotation && prior == FrameLookup::Unbound {
             // A stub's declaration declares the name; a module's gives it no value.
             let absence = match source.tree.declarations {
                 AnnotatedDeclarations::Declared => NameAbsence::Present,
@@ -445,9 +446,7 @@ impl<
         model.state = FlowState::Incomplete;
         {
             let mut traversal = self.frames.interpret(source.schedule);
-            while let crate::domain::model_frames::types::FrameStep::Action(action) =
-                traversal.advance(&mut model.control)
-            {
+            while let FrameStep::Action(action) = traversal.advance(&mut model.control) {
                 match action {
                     FrameAction::Complete => {
                         model.state = FlowState::Complete;

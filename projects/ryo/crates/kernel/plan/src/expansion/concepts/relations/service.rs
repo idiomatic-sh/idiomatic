@@ -243,16 +243,18 @@ impl<C: CatalogServicePort + Send + Sync, I: Instruments> RelationsServicePort
         expander: &PackExpander<'_>,
         seen: &ContextObservation,
     ) -> ProducerSteps {
-        seen.producers
-            .iter()
-            .filter_map(|producer| {
-                let key = ObservedOutputKey {
-                    rule: producer.rule,
-                    output: producer.output.clone(),
-                };
-                expander.observed.get(&key).copied()
-            })
-            .collect()
+        ProducerSteps(
+            seen.producers
+                .iter()
+                .filter_map(|producer| {
+                    let key = ObservedOutputKey {
+                        rule: producer.rule,
+                        output: producer.output.clone(),
+                    };
+                    expander.observed.get(&key).copied()
+                })
+                .collect(),
+        )
     }
     /// Build the constant [`OperatorCall::Rows`] step for a [`ContextTable`].
     fn context_table_call(&self, table: &ContextTable) -> OperatorCall {

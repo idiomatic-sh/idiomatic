@@ -5,6 +5,7 @@ use crate::domain::expression_types::types::Resolution;
 use crate::domain::model_names::interface::NameBatchServicePort;
 use crate::domain::model_names::types::FixedWords;
 use crate::domain::node::interface::NodeServicePort;
+use crate::domain::node::types::NodePosition;
 use crate::domain::node::types::SyntaxFile;
 use crate::domain::nodes::types::Category;
 use crate::domain::syntax::types as syntax_types;
@@ -125,7 +126,7 @@ impl<Voc: NameBatchServicePort, I: Instruments, N: NodeServicePort, Out>
     ) where
         Out: Rows<ExpressionTypeRow>,
     {
-        let crate::domain::node::types::NodePosition::Present(place) = self
+        let NodePosition::Present(place) = self
             .types
             .types
             .nodes

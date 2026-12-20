@@ -1,6 +1,6 @@
 //! The `project` use case implementing `ProviderServicePort`.
 use crate::domain::dependencies::interface::DependenciesServicePort;
-use crate::domain::fact_notes::types::FileNote;
+use crate::domain::fact_notes::types::PythonFileNote;
 use crate::domain::links::interface::LinksServicePort;
 use crate::domain::links::types::Linked;
 use crate::domain::manifests::collections::manifests::analyzed_source::item::AnalyzedSourceItem;
@@ -31,43 +31,14 @@ use crate::outbound::notes::interface::NotesOutboundPort;
 use crate::types::ProjectPorts;
 use crate::types::{PythonManifests, PythonPoint};
 use core::marker::PhantomData;
-use ryo_language::AnalyzedSource;
-use ryo_language::CountName;
-use ryo_language::FileId;
-use ryo_language::FilePackage;
-use ryo_language::Instruments;
-use ryo_language::ManifestDiagnostic;
-use ryo_language::MeasurementCount;
-use ryo_language::Missing;
-use ryo_language::ModuleIdentity;
-use ryo_language::NameText;
-use ryo_language::PackageDependency;
-use ryo_language::PointName;
-use ryo_language::ProjectNamespaceMembership;
-use ryo_language::ProjectNamespaceMembershipRow;
-use ryo_language::Relation;
-use ryo_language::ReportText;
-use ryo_language::RowsServicePort as Rows;
-use ryo_language::SourceDependency;
-use ryo_language::WorkspaceMember;
 use ryo_language::author::concepts::files::interface::FilesServicePort;
 use ryo_language::author::concepts::project_context::interface::ProjectContextServicePort;
 use ryo_language::author::concepts::symbol_table::types::Symbols;
-use ryo_language::author::types::ByteSlice;
-use ryo_language::author::types::Bytes;
-use ryo_language::author::types::EntryObservation;
-use ryo_language::author::types::FilePath;
-use ryo_language::author::types::ManifestName;
-use ryo_language::author::types::ObservedEntries;
-use ryo_language::author::types::ObservedEntryState;
-use ryo_language::author::types::PrimaryFileRole;
-use ryo_language::author::types::ProjectDependency;
-use ryo_language::author::types::ProjectEntries;
-use ryo_language::author::types::ProjectInventoryCompleteness;
-use ryo_language::author::types::ProjectSearchScope;
-use ryo_language::author::types::Repository;
-use ryo_language::author::types::SourcePath;
-use ryo_language::author::types::ToolMessage;
+use ryo_language::author::types::{
+    ByteSlice, Bytes, EntryObservation, FilePath, ManifestName, ObservedEntries,
+    ObservedEntryState, PrimaryFileRole, ProjectDependency, ProjectEntries,
+    ProjectInventoryCompleteness, ProjectSearchScope, Repository, SourcePath, ToolMessage,
+};
 use ryo_language::connection::concepts::manifest::interface::ManifestReader;
 use ryo_language::connection::concepts::manifest::interface::ManifestServicePort;
 use ryo_language::connection::concepts::manifest::types::ManifestFile;
@@ -83,6 +54,12 @@ use ryo_language::project::concepts::project_entry::interface::ProjectEntrySourc
 use ryo_language::project::concepts::provider::interface::PerFileHandle;
 use ryo_language::project::concepts::provider::interface::PerFileServicePort as PerFileProject;
 use ryo_language::project::concepts::provider::interface::ProviderServicePort;
+use ryo_language::{
+    AnalyzedSource, CountName, FileId, FilePackage, Instruments, ManifestDiagnostic,
+    MeasurementCount, Missing, ModuleIdentity, NameText, PackageDependency, PointName,
+    ProjectNamespaceMembership, ProjectNamespaceMembershipRow, Relation, ReportText,
+    RowsServicePort as Rows, SourceDependency, WorkspaceMember,
+};
 
 /// Shared project entry for grouped requests and the per-file capability.
 pub(super) struct ProjectUseCaseImpl<I, H, R, Ports> {
@@ -208,15 +185,15 @@ where
         }
     }
 
-    /// Decodes each serialized per-file note payload into `out`, keeping `FileNote::Absent` for undecodable entries.
-    fn decode_notes(&self, raw: &[ByteSlice<'_>], out: &mut Vec<FileNote>) {
+    /// Decodes each serialized per-file note payload into `out`, keeping `PythonFileNote::Absent` for undecodable entries.
+    fn decode_notes(&self, raw: &[ByteSlice<'_>], out: &mut Vec<PythonFileNote>) {
         out.clear();
         out.reserve(raw.len());
         for &bytes in raw {
             if let Ok(note) = self.ports.notes.note_in(bytes) {
-                out.push(FileNote::Recorded(note));
+                out.push(PythonFileNote::Recorded(note));
             } else {
-                out.push(FileNote::Absent);
+                out.push(PythonFileNote::Absent);
             }
         }
     }
@@ -224,19 +201,19 @@ where
     /// Decodes per-file notes and computes project namespace memberships across search roots.
     fn resolve_namespace_memberships(&self, request: &ProjectRequest<'_>) -> NamespaceMemberships {
         let mut incomplete_notes = Vec::new();
-        let notes: Vec<FileNote> = request
+        let notes: Vec<PythonFileNote> = request
             .notes
             .iter()
             .enumerate()
             .map(|(number, &bytes)| {
                 if let Ok(note) = self.ports.notes.note_in(bytes) {
-                    FileNote::Recorded(note)
+                    PythonFileNote::Recorded(note)
                 } else {
                     if !<&[u8]>::from(bytes).is_empty() {
                         incomplete_notes
                             .push(FileId::from(u32::try_from(number).unwrap_or(u32::MAX)));
                     }
-                    FileNote::Absent
+                    PythonFileNote::Absent
                 }
             })
             .collect();

@@ -19,6 +19,8 @@ use ryo_table::table_fill::interface::TableFillServicePort;
 use ryo_table::table_write::interface::TableWriteServicePort;
 use std::cell::OnceCell;
 
+use crate::tables::concepts::worker_room::types::RoomSpan;
+use ryo_table::table::types::CellColumn;
 use std::rc::Rc;
 
 /// A computed or retained table being written; unfinished drops return acquired columns through `P::give`.
@@ -341,9 +343,7 @@ where
     type Filler = FillWriter<C>;
     /// Opens a pooled `WorkerWriter` for the full width of `prepared`.
     fn open_pooled(&self, prepared: &PreparedShape, room: RowCount) -> Self::Writer {
-        let start = crate::tables::concepts::worker_room::types::RoomSpan(
-            self.instruments.enter(StorePoint::TablesWrite.into()),
-        );
+        let start = RoomSpan(self.instruments.enter(StorePoint::TablesWrite.into()));
         let width = Count::from(prepared.shape.as_ref().len());
         let mut cols = self.context.pool().list(width);
         if usize::from(width) > 0 {
@@ -430,8 +430,8 @@ impl<C: WorkerTableServicePort> TableWriteServicePort for WorkerWriter<C> {
         self.set_rows(RowCount::from(usize::from(self.rows()).saturating_add(1)));
     }
 
-    fn column(&mut self, cells: ryo_table::table::types::CellColumn) {
-        let len = RowCount::from(cells.len());
+    fn column(&mut self, cells: CellColumn) {
+        let len = RowCount::from(cells.0.len());
         let start = self.context().rooms().enter(StorePoint::WriterColumn);
         self.install_column(cells.0);
         self.context().rooms().leave_rows(start, len, len);
@@ -506,7 +506,7 @@ impl<C: WorkerTableServicePort> TableWriteServicePort for WorkerWriter<C> {
 }
 
 impl<C: WorkerTableServicePort> TableFillServicePort for WorkerWriter<C> {
-    fn take(&mut self) -> ryo_table::table::types::CellColumn {
+    fn take(&mut self) -> CellColumn {
         let start = self
             .context()
             .instruments()
@@ -532,10 +532,10 @@ impl<C: WorkerTableServicePort> TableFillServicePort for WorkerWriter<C> {
         };
         self.set_next_take(Count::from(idx.saturating_add(1)));
         self.context().instruments().leave(start, &[]);
-        ryo_table::table::types::CellColumn(buffer)
+        CellColumn(buffer)
     }
 
-    fn column(&mut self, cells: ryo_table::table::types::CellColumn) {
+    fn column(&mut self, cells: CellColumn) {
         let start = self
             .context()
             .instruments()
@@ -546,14 +546,14 @@ impl<C: WorkerTableServicePort> TableFillServicePort for WorkerWriter<C> {
 }
 
 impl<C: WorkerTableServicePort> TableFillServicePort for FillWriter<C> {
-    fn take(&mut self) -> ryo_table::table::types::CellColumn {
+    fn take(&mut self) -> CellColumn {
         let start = self.instruments().enter(StorePoint::FillTake.into());
         let buffer = self.pop_available();
         self.instruments().leave(start, &[]);
-        ryo_table::table::types::CellColumn(buffer)
+        CellColumn(buffer)
     }
 
-    fn column(&mut self, cells: ryo_table::table::types::CellColumn) {
+    fn column(&mut self, cells: CellColumn) {
         let start = self.instruments().enter(StorePoint::FillColumn.into());
         self.push_submitted(cells.0);
         self.instruments().leave(start, &[]);

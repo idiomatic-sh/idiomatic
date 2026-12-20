@@ -7,6 +7,9 @@ use query_fixture::QueryScenario;
 use ryo_engine::rule_budget::types::BudgetCheck;
 use ryo_query::inbound::use_cases::query::errors::QueryError;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
+use ryo_query::inbound::use_cases::query::types::BatchQueryOutcomes;
+use ryo_query::inbound::use_cases::query::types::BatchQueryRequests;
+use ryo_query::inbound::use_cases::query::types::QueryKeptScopes;
 use ryo_query::inbound::use_cases::query::types::{
     BatchQueryRequest, CacheSelection, CorpusSelection, EmptyHeadings, MaxRows, MemorySelection,
     QueryBasisPoints, QueryBatchReport, QueryBuildIdentity, QueryBuildTag, QueryCacheKeepOutcome,
@@ -53,17 +56,11 @@ impl<U: QueryUseCase> QueryUseCase for Measured<U> {
         self.0.query(request)
     }
 
-    fn query_batch(
-        &self,
-        requests: ryo_query::inbound::use_cases::query::types::BatchQueryRequests,
-    ) -> ryo_query::inbound::use_cases::query::types::BatchQueryOutcomes {
+    fn query_batch(&self, requests: BatchQueryRequests) -> BatchQueryOutcomes<QueryError> {
         self.0.query_batch(requests)
     }
 
-    fn query_batch_with_tally(
-        &self,
-        requests: ryo_query::inbound::use_cases::query::types::BatchQueryRequests,
-    ) -> QueryBatchReport<QueryError> {
+    fn query_batch_with_tally(&self, requests: BatchQueryRequests) -> QueryBatchReport<QueryError> {
         self.0.query_batch_with_tally(requests)
     }
 
@@ -83,10 +80,7 @@ impl<U: QueryUseCase> QueryUseCase for Measured<U> {
         self.0.cache_read()
     }
 
-    fn cache_keep(
-        &self,
-        scopes: ryo_query::inbound::use_cases::query::types::QueryKeptScopes,
-    ) -> Result<QueryCacheKeepOutcome, QueryError> {
+    fn cache_keep(&self, scopes: QueryKeptScopes) -> Result<QueryCacheKeepOutcome, QueryError> {
         self.0.cache_keep(scopes)
     }
 

@@ -1,8 +1,7 @@
 //! Reusable state for TypeScript visits.
 use crate::domain::file_view::types::ParserScratch;
 use crate::domain::model::types::ReadIndexes;
-use crate::domain::syntax::types::MaskedScript;
-use crate::outbound::embedded::types::ScriptStretches;
+use crate::domain::syntax::types::{MaskedScript, ScriptStretches};
 /// Reusable per-worker scratch kept across files so repeated walks do not reallocate buffers.
 #[derive(Debug, Default)]
 pub(crate) struct TypeScriptBuffers<P> {

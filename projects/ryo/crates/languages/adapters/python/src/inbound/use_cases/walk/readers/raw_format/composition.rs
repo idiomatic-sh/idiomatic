@@ -1,22 +1,25 @@
 //! Static raw-token reader binding; ordinary decoded format demand remains independent.
 use crate::domain::format_syntax::constants::{NO_CHARACTER, PERCENT_STRING};
+use crate::domain::format_syntax::types::FormatParseSlot;
 use crate::domain::format_syntax::types::{
     DynamicInput, ErrorParts, FormatDialect, FormatInput, Summarized,
 };
 use crate::domain::literal_facts::interface::LiteralFactsServicePort;
-use crate::domain::literal_facts::types::{RawFormatBodyMatch, TokenPositions};
+use crate::domain::literal_facts::types::RawFormatBodyMatch;
+use crate::domain::model_lexical::types::FoundNode;
 use crate::domain::model_names::interface::NameBatchServicePort;
 use crate::domain::model_names::types::FixedWords;
 use crate::domain::model_view::types::PythonFile;
 use crate::domain::node::interface::NodeServicePort;
-use crate::domain::node::types::{FoundNode, NodePosition, Numbered, SyntaxFile};
+use crate::domain::node::types::TokenPositions;
+use crate::domain::node::types::{NodePosition, Numbered, SyntaxFile};
 use crate::domain::nodes::types::Node;
 use crate::domain::raw_format::constants::INCOMPLETE;
 use crate::domain::raw_format::interface::{
     RawFormatProjectionServicePort as _, RawFormatServicePort,
 };
 use crate::domain::raw_format::types::{
-    FormatParseSlot, RawFormatToken, RawSegment, RawSegmentItem, SegmentOrdinal,
+    RawFormatToken, RawSegment, RawSegmentItem, SegmentOrdinal,
 };
 use crate::domain::syntax::types::Kind;
 use crate::inbound::use_cases::walk::readers::ProjectionReader;
@@ -78,7 +81,7 @@ fn raw_segments<F, W, G, T>(
 {
     parses.clear();
     literals.string_tokens(input.file, input.node, tokens);
-    parses.extend(tokens.iter().map(|token| {
+    parses.extend(tokens.0.iter().map(|token| {
         let spelling = match writer.decoded(input.file.table, *token) {
             TokenText::Decoded(text) => text,
             TokenText::AsWritten => nodes.written(input.file, *token),
@@ -122,7 +125,7 @@ where
             read.tokens,
             read.parses,
         );
-        for (ordinal, (token, parsed)) in read.tokens.iter().zip(read.parses.iter()).enumerate() {
+        for (ordinal, (token, parsed)) in read.tokens.0.iter().zip(read.parses.iter()).enumerate() {
             let parsed_ref = match parsed {
                 FormatParseSlot::Parsed(result) => Some(result),
                 FormatParseSlot::Unparsed => None,
@@ -186,7 +189,7 @@ where
                     NodePosition::Absent => None,
                 };
                 if let Some(numbered) = found {
-                    file.buffers.positions.clear();
+                    file.buffers.positions.0.clear();
                     file.buffers.format_parses.clear();
                     let mut read = SegmentRead {
                         memo: &mut file.model.words.get_mut().fixed,
@@ -206,7 +209,7 @@ where
                 return Fill::Written(FillExtent::Asked);
             }
         }
-        file.buffers.positions.clear();
+        file.buffers.positions.0.clear();
         file.buffers.format_parses.clear();
         let mut read = SegmentRead {
             memo: &mut file.model.words.get_mut().fixed,
@@ -234,7 +237,7 @@ where
     {
         let (port, writer, nodes, literals, _) = self.ports;
         let syntax = file.syntax;
-        file.buffers.positions.clear();
+        file.buffers.positions.0.clear();
         file.buffers.format_parses.clear();
         let mut constant_nodes = nodes.semantic_nodes_of_kind(&syntax, Kind::Node(Node::Constant));
         let tokens = &mut file.buffers.positions;
@@ -265,10 +268,10 @@ where
                 }
                 (id, 0_usize)
             };
-            if ordinal + 1 < tokens.len() {
+            if ordinal + 1 < tokens.0.len() {
                 pending = Some((id, ordinal + 1));
             }
-            let token = *tokens.get(ordinal)?;
+            let token = *tokens.0.get(ordinal)?;
             let slot = std::mem::replace(parses.get_mut(ordinal)?, FormatParseSlot::Unparsed);
             Some(match slot {
                 FormatParseSlot::Parsed(result) => RawSegmentItem::Segment(RawSegment {

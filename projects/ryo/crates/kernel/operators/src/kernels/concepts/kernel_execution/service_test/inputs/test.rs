@@ -1,6 +1,8 @@
 //! Primary reads count each open once, even across multiple readiness checks.
 use super::super::Probes;
-use crate::kernels::concepts::execute::schema::{NodeDemand, PrimaryReadiness, PulledReaders};
+use crate::kernels::concepts::execute::schema::{
+    ExecuteNodeDemand, PrimaryReadiness, PulledReaders,
+};
 use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
 use crate::kernels::concepts::kernel_inputs::interface::KernelInputsServicePort;
 use crate::kernels::constants::ANTI_PROBE;
@@ -47,7 +49,7 @@ fn check<'scope, 'r>(
     );
     assert_eq!(
         service.ensure_primary(node, 0.into(), &mut state),
-        Ok(NodeDemand::Ready)
+        Ok(ExecuteNodeDemand::Ready)
     );
     assert_eq!(
         service.ensure_nonempty_primary(node, 0.into(), &mut state),

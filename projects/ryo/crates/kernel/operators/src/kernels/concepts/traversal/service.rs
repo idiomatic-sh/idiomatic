@@ -25,6 +25,7 @@ use crate::operator_catalog::types::SubtreeClassArguments;
 use crate::operator_catalog::types::WorklistArguments;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::BoundNode;
+use crate::run::concepts::worker_output::types::WrittenTable;
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::concepts::writers::interface::WriterSessionServicePort as _;
 use instrumentation::Instruments;
@@ -219,9 +220,10 @@ where
             }
             out.finish()
         };
-        run.output = run.buffers.store.publish_output(
-            crate::run::concepts::worker_output::types::WrittenTable::Materialized(result),
-        );
+        run.output = run
+            .buffers
+            .store
+            .publish_output(WrittenTable::Materialized(result));
         Ok(())
     }
 
@@ -269,9 +271,10 @@ where
                     }
                     out.finish()
                 };
-                run.output = run.buffers.store.publish_output(
-                    crate::run::concepts::worker_output::types::WrittenTable::Materialized(result),
-                );
+                run.output = run
+                    .buffers
+                    .store
+                    .publish_output(WrittenTable::Materialized(result));
                 Ok(())
             },
         )
@@ -319,9 +322,10 @@ where
             }
             out.finish()
         };
-        run.output = run.buffers.store.publish_output(
-            crate::run::concepts::worker_output::types::WrittenTable::Materialized(result),
-        );
+        run.output = run
+            .buffers
+            .store
+            .publish_output(WrittenTable::Materialized(result));
         Ok(())
     }
 }

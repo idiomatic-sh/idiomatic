@@ -3,6 +3,7 @@ use crate::output::pager;
 use crate::output::pager::PagerCommand;
 use crate::output::progress::{ProgressMode, ProgressSlotServicePort};
 use crate::output::render::interface::RenderOutboundPort;
+use crate::output::render::types::ProgressGuard;
 use crate::output::render::types::{
     AnswerForm, DestinationServicePort, Document, EncodedAnswer, Opened, RenderPoint,
     RenderSession, Stream,
@@ -69,10 +70,8 @@ impl<I: Instruments, P: ProgressSlotServicePort, D: DestinationServicePort> Rend
         ProgressMode::Drawn
     }
 
-    fn install_progress(&self) -> crate::output::render::types::ProgressGuard {
-        crate::output::render::types::ProgressGuard::from(
-            self.context.slot.install(self.progress_mode()),
-        )
+    fn install_progress(&self) -> ProgressGuard {
+        ProgressGuard::from(self.context.slot.install(self.progress_mode()))
     }
 
     fn document(&self) -> Document {

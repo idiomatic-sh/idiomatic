@@ -218,10 +218,10 @@ impl<I: Instruments, N: SelectNormalizationServicePort> StepInternServicePort
                 name: relation.name.clone(),
                 source: relation.source,
             };
-            let global = *relation_map.entry(key).or_insert_with(|| {
+            let global = *relation_map.0.entry(key).or_insert_with(|| {
                 let id =
-                    RelationInput::from(u32::try_from(plan_relations.len()).unwrap_or(u32::MAX));
-                plan_relations.push(relation.clone());
+                    RelationInput::from(u32::try_from(plan_relations.0.len()).unwrap_or(u32::MAX));
+                plan_relations.0.push(relation.clone());
                 id
             });
             local_to_global.push(global);

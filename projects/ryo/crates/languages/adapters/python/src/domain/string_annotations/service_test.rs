@@ -1,10 +1,11 @@
 //! The `string_annotations` service's cases: which strings of a source stand where the language reads a type expression.
 use super::interface::StringAnnotationsServicePort;
-use super::types::{FormSource, HostPositions};
+use super::types::FormSource;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::model_view::types::{Built, FormImports, QualifiedPath, SemanticModel};
 use crate::domain::node::interface::NodeServicePort as _;
+use crate::domain::node::types::HostPositions;
 use crate::domain::node::types::{AnnotationSeed, StringSite};
 use crate::fixtures as syntax_files;
 use crate::fixtures::contract::QuietKit;

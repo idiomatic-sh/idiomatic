@@ -24,6 +24,7 @@ use instrumentation::Off;
 use ryo_table::column_read::interface::ColumnReadServicePort;
 use ryo_table::stored_read::interface::StoredReadServicePort;
 use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::RowBuffer;
 use ryo_table::table::types::{
     CellKind, CellWord, Count, DirectSlice, KeyReach, MatchedRows, RowCount, RowHit, RowNumber,
     ShapeColumn,
@@ -298,12 +299,7 @@ impl<R: TableColumnsServicePort> TableColumnsServicePort for ProbeCountingReader
 }
 
 impl<R: TableReadServicePort> TableReadServicePort for ProbeCountingReader<'_, R> {
-    fn matching(
-        &self,
-        column: ColumnNumber,
-        key: CellWord,
-        into: &mut ryo_table::table::types::RowBuffer,
-    ) {
+    fn matching(&self, column: ColumnNumber, key: CellWord, into: &mut RowBuffer) {
         self.inner.matching(column, key, into);
     }
     fn rows_of(&self, column: ColumnNumber, key: CellWord) -> MatchedRows<'_> {
@@ -463,12 +459,7 @@ impl TableColumnsServicePort for ZeroPostingsContigTable<'_> {
 }
 
 impl TableReadServicePort for ZeroPostingsContigTable<'_> {
-    fn matching(
-        &self,
-        _column: ColumnNumber,
-        _key: CellWord,
-        _into: &mut ryo_table::table::types::RowBuffer,
-    ) {
+    fn matching(&self, _column: ColumnNumber, _key: CellWord, _into: &mut RowBuffer) {
         panic!("tiny contiguous table must bypass matching postings build");
     }
     fn rows_of(&self, _column: ColumnNumber, _value: CellWord) -> MatchedRows<'_> {
@@ -609,12 +600,7 @@ impl TableColumnsServicePort for ZeroPostingsRawTable<'_> {
 }
 
 impl TableReadServicePort for ZeroPostingsRawTable<'_> {
-    fn matching(
-        &self,
-        _column: ColumnNumber,
-        _key: CellWord,
-        _into: &mut ryo_table::table::types::RowBuffer,
-    ) {
+    fn matching(&self, _column: ColumnNumber, _key: CellWord, _into: &mut RowBuffer) {
         panic!("asymmetric EveryPiece antijoin must bypass matching postings build");
     }
     fn rows_of(&self, _column: ColumnNumber, _value: CellWord) -> MatchedRows<'_> {

@@ -548,20 +548,6 @@ pub(crate) enum FieldConstraint {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PrefixOutputColumns(pub Vec<PrefixOutCol>);
 
-impl core::ops::Deref for PrefixOutputColumns {
-    type Target = Vec<PrefixOutCol>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl core::ops::DerefMut for PrefixOutputColumns {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
-    }
-}
-
 impl From<Vec<PrefixOutCol>> for PrefixOutputColumns {
     fn from(value: Vec<PrefixOutCol>) -> Self {
         Self(value)
@@ -584,20 +570,6 @@ impl AsRef<[PrefixOutCol]> for PrefixOutputColumns {
 #[repr(transparent)]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BoundNodeChecks(pub Vec<NodeCheck>);
-
-impl core::ops::Deref for BoundNodeChecks {
-    type Target = Vec<NodeCheck>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl core::ops::DerefMut for BoundNodeChecks {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
-    }
-}
 
 impl From<Vec<NodeCheck>> for BoundNodeChecks {
     fn from(value: Vec<NodeCheck>) -> Self {

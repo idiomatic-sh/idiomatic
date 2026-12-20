@@ -5,9 +5,7 @@ use super::schema::{
 };
 use crate::compare::schema::ScalarCell;
 use crate::compare::types::{Scalar, SourceColumns};
-use crate::kernels::concepts::flat_rows::interface::{
-    FlatRowOutputServicePort, FlatRowsServicePort,
-};
+use crate::kernels::concepts::flat_rows::interface::FlatRowsServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use instrumentation::Instruments;
 use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
@@ -58,22 +56,18 @@ pub trait FlatCompilerServicePort<'a, C> {
 }
 
 /// Bind a compiled program and its evaluator before observing row ordinals.
-pub trait FlatRowsConstructorServicePort<
-    'row,
-    Program: ?Sized + 'row,
-    E: 'row,
-    Value: FlatRowOutputServicePort,
->: FnOnce(&'row Program, &'row mut E) -> Self::Worker
+pub trait FlatRowsConstructorServicePort<'row, Program: ?Sized + 'row, E: 'row, Value>:
+    FnOnce(&'row Program, &'row mut E) -> Self::Worker
 {
     /// One bound evaluator may be used for any number of rows.
-    type Worker: FlatRowsServicePort<Output = Value> + 'row;
+    type Worker: FlatRowsServicePort<Value> + 'row;
 }
 
-impl<'row, Program: ?Sized + 'row, E: 'row, Value: FlatRowOutputServicePort, Bind, Worker>
+impl<'row, Program: ?Sized + 'row, E: 'row, Value, Bind, Worker>
     FlatRowsConstructorServicePort<'row, Program, E, Value> for Bind
 where
     Bind: FnOnce(&'row Program, &'row mut E) -> Worker,
-    Worker: FlatRowsServicePort<Output = Value> + 'row,
+    Worker: FlatRowsServicePort<Value> + 'row,
 {
     type Worker = Worker;
 }

@@ -26,8 +26,8 @@ fn a_writer_carries_columns_then_takes_whole_columns() {
         );
         for word in [17, 23] {
             let mut value = TableFillServicePort::take(&mut writer);
-            assert_eq!(value.capacity(), 0, "no cold tail room");
-            value.resize(count, word.into());
+            assert_eq!(value.0.capacity(), 0, "no cold tail room");
+            value.0.resize(count, word.into());
             TableWriteServicePort::column(&mut writer, value);
         }
         let result = writer.finish();

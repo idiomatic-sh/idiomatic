@@ -6,6 +6,7 @@ use ryo_language::Optionality;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{Display, Formatter, Result as FmtResult};
 use std::ops::{Deref, DerefMut};
+use std::vec::IntoIter as VecIntoIter;
 
 /// What a `Cargo.toml` declares, as far as the packages and their targets are concerned.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -408,7 +409,7 @@ impl DerefMut for TargetPackages {
 
 impl IntoIterator for TargetPackages {
     type Item = Package;
-    type IntoIter = std::vec::IntoIter<Package>;
+    type IntoIter = VecIntoIter<Package>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.0.into_iter()

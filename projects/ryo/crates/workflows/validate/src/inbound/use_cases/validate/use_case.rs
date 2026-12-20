@@ -5,6 +5,7 @@ use super::types::{
     AttributedOrigin, ValidateOutcome, ValidatePoint, ValidateReport, ValidateRequest,
 };
 use crate::domain::validation_languages::interface::ValidationLanguagesServicePort;
+use crate::domain::validation_languages::types::NamedDeclarations;
 use crate::outbound::check::interface::CheckOutboundPort;
 use crate::outbound::judge::interface::JudgeOutboundPort;
 use core::fmt::{Debug, Formatter, Result as FmtResult};
@@ -64,9 +65,7 @@ impl<
 
         let named = self
             .language
-            .declarations(
-                crate::domain::validation_languages::types::NamedDeclarations(request.named),
-            )
+            .declarations(NamedDeclarations(request.named))
             .0;
 
         let asked = QueryRequest {

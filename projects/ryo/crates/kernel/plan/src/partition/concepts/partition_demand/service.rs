@@ -11,6 +11,7 @@ use crate::partition::concepts::columns::types::{EqualityPair, Locality, StepRea
 use crate::partition::concepts::origin::interface::OriginServicePort;
 
 use crate::partition::concepts::origin::types::AxisOrientation;
+use crate::partition::concepts::origin::types::NodeDemands;
 use crate::partition::concepts::partition_demand::types::{
     AncestorDomains, DemandTotality, KeyedDemand, KeyedDomains, ReachDomains,
 };
@@ -80,7 +81,7 @@ impl<ColumnsOps: ColumnsServicePort, I: Instruments, Origins: OriginServicePort>
             (Count::from(0_usize), second_src.step)
         };
         let terms = self.columns.flattened_condition(&select.condition);
-        terms.iter().find_map(|term| {
+        terms.0.iter().find_map(|term| {
             let EqualityPair { left, right } =
                 Option::<EqualityPair>::from(self.columns.equality_columns(steps, select, term))?;
             if left.kind != CellKind::Node
@@ -125,16 +126,18 @@ impl<ColumnsOps: ColumnsServicePort, I: Instruments, Origins: OriginServicePort>
             Direction::Child => (ColumnNumber::from(0_u32), start),
             Direction::Descendant => (
                 ColumnNumber::from(0_u32),
-                self.origins.union_demands(
-                    vec![start.clone(), NodeDemand::Below(Box::new(start), extent)].into(),
-                ),
+                self.origins.union_demands(NodeDemands(vec![
+                    start.clone(),
+                    NodeDemand::Below(Box::new(start), extent),
+                ])),
             ),
             Direction::Parent => (ColumnNumber::from(1_u32), start),
             Direction::Ancestor | Direction::NearestAncestor => (
                 ColumnNumber::from(1_u32),
-                self.origins.union_demands(
-                    vec![start.clone(), NodeDemand::Above(Box::new(start), extent)].into(),
-                ),
+                self.origins.union_demands(NodeDemands(vec![
+                    start.clone(),
+                    NodeDemand::Above(Box::new(start), extent),
+                ])),
             ),
             Direction::Deep | Direction::PreviousSibling | Direction::NextSibling => return None,
         };
@@ -193,7 +196,7 @@ impl<ColumnsOps: ColumnsServicePort, I: Instruments, Origins: OriginServicePort>
         inputs: &StepSet,
     ) -> AncestorDomains {
         let mut domains = BTreeMap::new();
-        for &source in inputs {
+        for &source in &inputs.0 {
             if Option::<NodeExtent>::from(self.origins.native_child_extent(steps, source)).is_none()
                 || matches!(&steps[rule], RuleEmit::Written(written) if written.step == source)
             {
@@ -244,7 +247,7 @@ impl<ColumnsOps: ColumnsServicePort, I: Instruments, Origins: OriginServicePort>
         let point = COLLECT_KEYED_DOMAINS_POINT.into();
         self.instruments.measure(point, || {
             let mut found = BTreeMap::new();
-            for &source in inputs {
+            for &source in &inputs.0 {
                 if matches!(&steps[rule], RuleEmit::Written(written) if written.step == source) {
                     continue;
                 }
@@ -277,7 +280,7 @@ impl<ColumnsOps: ColumnsServicePort, I: Instruments, Origins: OriginServicePort>
                         source,
                         KeyedDemand {
                             column,
-                            nodes: self.origins.union_demands(parts.into()),
+                            nodes: self.origins.union_demands(NodeDemands(parts)),
                         },
                     ));
                 }
@@ -295,7 +298,7 @@ impl<ColumnsOps: ColumnsServicePort, I: Instruments, Origins: OriginServicePort>
         inputs: &StepSet,
     ) -> ReachDomains {
         let mut found = BTreeMap::new();
-        for &source in inputs {
+        for &source in &inputs.0 {
             if matches!(&steps[rule], RuleEmit::Written(written) if written.step == source) {
                 continue;
             }
@@ -316,7 +319,7 @@ impl<ColumnsOps: ColumnsServicePort, I: Instruments, Origins: OriginServicePort>
                     true
                 });
             if bounded && !parts.is_empty() {
-                drop(found.insert(source, self.origins.union_demands(parts.into())));
+                drop(found.insert(source, self.origins.union_demands(NodeDemands(parts))));
             }
         }
         ReachDomains(found)

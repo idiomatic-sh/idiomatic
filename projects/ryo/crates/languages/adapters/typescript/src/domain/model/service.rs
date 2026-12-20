@@ -59,10 +59,10 @@ where
     }
 
     fn release_shapes(&self, shapes: &mut ShapeTable) {
-        let oversized_shapes = shapes.classes.capacity() > SOFT_CAP_SHAPE_CLASSES;
-        shapes.classes.clear();
+        let oversized_shapes = shapes.classes.0.capacity() > SOFT_CAP_SHAPE_CLASSES;
+        shapes.classes.0.clear();
         if oversized_shapes {
-            shapes.classes.shrink_to(SOFT_CAP_SHAPE_CLASSES);
+            shapes.classes.0.shrink_to(SOFT_CAP_SHAPE_CLASSES);
             shapes.index = RetainedKeyIndex::default();
         } else {
             self.keys.clear_keys(&mut shapes.index);

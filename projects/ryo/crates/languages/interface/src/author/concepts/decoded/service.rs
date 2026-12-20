@@ -7,7 +7,6 @@ use super::interface::DecodedServicePort;
 use super::types::{DecodedText, FloatBits, FloatBuffer};
 use crate::author::concepts::element_reads::types::{ElementPropertyKey, Elements};
 use crate::author::types::ByteSlice;
-use crate::project::interface::WorkerRoles;
 use instrumentation::{Instruments, PointName};
 use ryo_relations::cells::types::Flag;
 use ryo_table::table::types::{NameText, Position};
@@ -55,8 +54,6 @@ impl<I: Instruments> DecodedService<I> {
         Self { instruments }
     }
 }
-
-impl<I: Instruments> WorkerRoles for DecodedService<I> {}
 
 impl<I: Instruments> DecodedServicePort for DecodedService<I> {
     fn binary64_text<'b>(&self, bits: FloatBits, buffer: &'b mut FloatBuffer) -> NameText<'b> {

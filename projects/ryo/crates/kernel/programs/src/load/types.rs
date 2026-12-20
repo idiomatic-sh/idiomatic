@@ -132,6 +132,11 @@ pub struct LoadedRules {
     pub refused: Vec<RefusedRule>,
 }
 
+/// Ordered groups of loaded rules returned in request order.
+#[repr(transparent)]
+#[derive(Debug, Default)]
+pub struct LoadedRuleGroups(pub Vec<LoadedRules>);
+
 /// One refused rule.
 #[derive(Clone, Debug)]
 pub struct RefusedRule {

@@ -3,6 +3,7 @@ use super::constants::{
     EXTENSION, SVELTE_CLOSE, SVELTE_COMMENT_CLOSE, SVELTE_COMMENT_OPEN, SVELTE_LANG, SVELTE_OPEN,
     SVELTE_SELF_CLOSE, SVELTE_TAG_END, SVELTE_TSX, SVELTE_TYPESCRIPT,
 };
+use crate::domain::syntax::types::ScriptStretches;
 use crate::domain::syntax::types::{Stretch, Written};
 use crate::outbound::embedded::interface::EmbeddedOutboundPort;
 use crate::outbound::embedded::types::Markup;
@@ -80,11 +81,7 @@ impl<I: Instruments> EmbeddedOutboundPort for EmbeddedSvelteAdapter<I> {
         result
     }
 
-    fn blocks(
-        &self,
-        text: Markup<'_>,
-        out: &mut crate::outbound::embedded::types::ScriptStretches,
-    ) {
+    fn blocks(&self, text: Markup<'_>, out: &mut ScriptStretches) {
         let mark = self.instruments.enter(PointName::from(concat!(
             module_path!(),
             stringify!(::),
@@ -92,7 +89,7 @@ impl<I: Instruments> EmbeddedOutboundPort for EmbeddedSvelteAdapter<I> {
         )));
         {
             let source = text.0;
-            out.clear();
+            out.0.clear();
             let mut at = 0;
             while let Some(offset) = source.get(at..).and_then(|tail| tail.find(SVELTE_OPEN)) {
                 let tag = at + offset;
@@ -123,7 +120,7 @@ impl<I: Instruments> EmbeddedOutboundPort for EmbeddedSvelteAdapter<I> {
                 else {
                     break;
                 };
-                out.push(Stretch {
+                out.0.push(Stretch {
                     start: Count::from(start),
                     end: Count::from(start + script.len()),
                     written: dialect(Markup(attributes)),

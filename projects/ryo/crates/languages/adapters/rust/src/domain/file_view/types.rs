@@ -62,14 +62,6 @@ pub(crate) enum VisitScope {
     WithExpansions,
 }
 
-/// The measurement stays open until the caller finishes publishing every row.
-pub(crate) struct RelationScope<'a, Span> {
-    /// File contents borrowed from this visit.
-    pub(crate) parts: FileParts<'a>,
-    /// The owning worker's measurement.
-    pub(crate) _span: Span,
-}
-
 /// Open node frame kept while lazily hydrating `Elements` from `FileColumns`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct OpenHydrateFrame {
@@ -92,10 +84,4 @@ pub(crate) struct RustScratch {
     pub(crate) parser: ParserScratch,
     /// Reusable open-node stack used while lazily hydrating `elements` from `FileColumns`.
     pub(crate) hydrate_open: Vec<OpenHydrateFrame>,
-}
-
-impl<'a, Span> AsMut<FileParts<'a>> for RelationScope<'a, Span> {
-    fn as_mut(&mut self) -> &mut FileParts<'a> {
-        &mut self.parts
-    }
 }

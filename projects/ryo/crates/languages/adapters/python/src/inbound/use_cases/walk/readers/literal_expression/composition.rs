@@ -46,14 +46,14 @@ where
         let memo = &mut file.model.words.get_mut().fixed;
         let carrier = &mut file.buffers.text;
         let tokens = &mut file.buffers.positions;
-        tokens.clear();
+        tokens.0.clear();
         let outcomes = nodes
             .semantic_nodes_of_kind(&syntax, Kind::Node(Node::Constant))
             .filter(|Numbered { node, .. }| matches!(node, AnyNodeRef::ExprStringLiteral(_)))
             .map(|Numbered { id, node }| {
                 literals.string_tokens(&syntax, node, tokens);
-                let outcome = if tokens.is_empty()
-                    || tokens.iter().any(|token| {
+                let outcome = if tokens.0.is_empty()
+                    || tokens.0.iter().any(|token| {
                         let spelling = match writer.decoded(syntax.table, *token) {
                             TokenText::Decoded(text) => text,
                             TokenText::AsWritten => nodes.written(&syntax, *token),
@@ -74,7 +74,7 @@ where
                 } else {
                     carrier.0.clear();
                     carrier.0.push_str(CARRIER_OPEN);
-                    for token in tokens.iter() {
+                    for token in &tokens.0 {
                         carrier.0.push_str(<&str>::from(
                             match writer.decoded(syntax.table, *token) {
                                 TokenText::Decoded(text) => text,

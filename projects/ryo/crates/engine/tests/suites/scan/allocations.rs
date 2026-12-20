@@ -39,6 +39,7 @@ use ryo_language::author::types::{
 use ryo_language::connection::concepts::facts::interface::{
     CatalogFillServicePort as LanguageCatalogFill, FileFactsServicePort, NamedFillServicePort,
 };
+use ryo_language::connection::concepts::facts::types::NamedFillOutcomes;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::connection::types::{
     FactAnswer, FileCompleteness, FillCompleteness, FillExtent, NamedRequest,
@@ -306,11 +307,8 @@ impl LanguageCatalogFill for UnusedFill {
     }
 }
 impl NamedFillServicePort for UnusedFill {
-    fn named(
-        self,
-        _: NamedRequest<'_, '_>,
-    ) -> ryo_language::connection::concepts::facts::types::NamedFillOutcomes {
-        ryo_language::connection::concepts::facts::types::NamedFillOutcomes::default()
+    fn named(self, _: NamedRequest<'_, '_>) -> NamedFillOutcomes {
+        NamedFillOutcomes::default()
     }
 }
 impl FileFactsServicePort for UnusedFacts {
@@ -394,8 +392,8 @@ where
             drop(plan_inputs.facts(input_id));
         }
         let drained = plan_inputs.take_demanded_catalog();
-        assert_eq!(drained.len(), relation_count);
-        assert_eq!(plan_inputs.take_demanded_catalog(), []);
+        assert_eq!(drained.0.len(), relation_count);
+        assert_eq!(plan_inputs.take_demanded_catalog().0, []);
         crate::blocks() - before
     };
 

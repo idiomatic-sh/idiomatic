@@ -44,7 +44,7 @@ fn refused_acquisition_can_retry_and_empty_overflow_invalidates_the_stop_memo_on
         Err(OperatorFault::WrongBinding)
     ));
     assert!(slot.get().is_none());
-    assert!(frame.scratch.fills.contains(&source.relation));
+    assert!(frame.scratch.fills.0.contains(&source.relation));
     assert_eq!(frame.scratch.pending_loans, [source.relation]);
     frame.scratch.known_epoch = StopEpoch(u32::MAX);
     frame.scratch.empty_fills_overflow = OverflowEpoch(u16::MAX);
@@ -64,7 +64,7 @@ fn refused_acquisition_can_retry_and_empty_overflow_invalidates_the_stop_memo_on
     .read_new_fact(source, &slot, FactRows::Lent(empty.clone()))
     .unwrap();
     assert_eq!(usize::from(reader.rows()), 0);
-    assert!(frame.scratch.fills.contains(&source.relation));
+    assert!(frame.scratch.fills.0.contains(&source.relation));
     assert_eq!(frame.scratch.pending_loans.len(), 0);
     assert_eq!(frame.scratch.known[0].epoch, StopEpoch(0));
     assert_eq!(frame.scratch.known_epoch, StopEpoch(1));
@@ -104,7 +104,7 @@ fn an_invalid_shape_does_not_hide_a_later_empty_relation() {
         .read_new_fact(source, &refused, FactRows::Lent(invalid)),
         Err(OperatorFault::ShapeMismatch)
     ));
-    assert!(frame.scratch.fills.contains(&source.relation));
+    assert!(frame.scratch.fills.0.contains(&source.relation));
     assert_eq!(frame.scratch.pending_loans, [source.relation]);
     assert_eq!(frame.scratch.empty_fills_mask.0, 0);
     // A mismatched table consumed its loan slot. The next demand owns a fresh slot.
@@ -122,7 +122,7 @@ fn an_invalid_shape_does_not_hide_a_later_empty_relation() {
     )
     .unwrap();
     assert_eq!(usize::from(result.rows()), 0);
-    assert!(frame.scratch.fills.contains(&source.relation));
+    assert!(frame.scratch.fills.0.contains(&source.relation));
     assert_eq!(frame.scratch.empty_fills_mask.0, 1_u64 << 3_u32);
     assert_eq!(frame.scratch.known_epoch, StopEpoch(1));
 }

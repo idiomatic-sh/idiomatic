@@ -2,6 +2,7 @@
 use super::errors;
 use super::errors::ValidationError;
 use super::interface::ValidationServicePort;
+use super::types::PlanParameters;
 use crate::check::errors::CheckError;
 use crate::check::types::BoundObservationInput;
 use crate::check::types::NamedRelationSchema;
@@ -282,7 +283,7 @@ impl<
         &self,
         program: &WrittenProgram,
         request: &QueryRequest,
-    ) -> Result<super::types::PlanParameters, ValidationError> {
+    ) -> Result<PlanParameters, ValidationError> {
         self.instruments
             .measure(RyoqlPoint::CheckValidate.into(), || {
                 self.validate_with_observations(
@@ -295,7 +296,7 @@ impl<
                     },
                     &request.observations,
                 )?;
-                resolve_parameters(&program.parameters).map(super::types::PlanParameters)
+                resolve_parameters(&program.parameters).map(PlanParameters)
             })
     }
 }

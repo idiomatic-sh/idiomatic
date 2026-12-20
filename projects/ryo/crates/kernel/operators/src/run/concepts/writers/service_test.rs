@@ -20,6 +20,7 @@ use std::sync::Arc;
 
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::Shape;
+use ryo_table::table::types::CellColumn;
 use ryo_table::table::types::RowCount;
 use ryo_table::table::types::{CellKind, ShapeColumn};
 use ryo_table::table_fill::interface::TableFillServicePort;
@@ -151,10 +152,10 @@ fn projection_batches_share_the_same_lazy_output() {
 fn check_projection(writer: &mut impl ProjectionWriterServicePort) {
     let mut left = writer.projection().take();
     let mut right = writer.projection().take();
-    left.push(13.into());
-    left.push(11.into());
-    right.push(7.into());
-    right.push(5.into());
+    left.0.push(13.into());
+    left.0.push(11.into());
+    right.0.push(7.into());
+    right.0.push(5.into());
     let sink = writer.projection();
     sink.column(left);
     sink.column(right);
@@ -559,7 +560,7 @@ where
     let mut columns = W::Writer::from((service, &mut column_store, &shape, room));
     TableFillServicePort::column(
         columns.projection(),
-        [73.into(), 79.into(), 83.into()].into(),
+        CellColumn(vec![73.into(), 79.into(), 83.into()]),
     );
     assert_eq!(
         columns.finish_lazy_table(Ok(())).unwrap(),
@@ -568,7 +569,7 @@ where
 
     let mut failed_store = Store::<true>::default();
     let mut failed = W::Writer::from((service, &mut failed_store, &shape, room));
-    TableFillServicePort::column(failed.projection(), [89.into(), 97.into()].into());
+    TableFillServicePort::column(failed.projection(), CellColumn(vec![89.into(), 97.into()]));
     assert_eq!(
         failed.finish_lazy_table(Err(OperatorFault::WrongBinding)),
         Err(OperatorFault::WrongBinding)

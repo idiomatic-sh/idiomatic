@@ -43,7 +43,7 @@ where
 {
     type Table = R;
     fn answer(&mut self, words: Box<[CellWord]>, location: AnswerLocation) {
-        self.pending().push(LocatedAnswer { words, location });
+        self.pending().0.push(LocatedAnswer { words, location });
     }
     fn finish(self) -> R {
         (self.publish)(self.shape, self.rows.0.into_boxed_slice())

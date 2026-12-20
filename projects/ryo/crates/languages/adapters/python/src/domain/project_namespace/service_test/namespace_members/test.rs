@@ -200,8 +200,8 @@ fn check(service: &impl ProjectNamespaceServicePort) {
     assert_eq!(
         service
             .imported_roots(&[
-                crate::domain::fact_notes::types::FileNote::Absent,
-                crate::domain::fact_notes::types::FileNote::Recorded(note),
+                crate::domain::fact_notes::types::PythonFileNote::Absent,
+                crate::domain::fact_notes::types::PythonFileNote::Recorded(note),
             ])
             .0,
         roots

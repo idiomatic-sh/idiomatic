@@ -1,6 +1,7 @@
 //! Unit cases for `ExpressionShapesService`.
 use super::interface::ExpressionShapeRowsServicePort as _;
 use super::interface::ExpressionShapesServicePort;
+use super::types::ShapeWordsOutcome;
 use super::types::{KeyCompleteness, ShapeKeyBuffer};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
@@ -77,11 +78,11 @@ fn subject(service: &impl ExpressionShapesServicePort, (): ()) -> bool {
     let mut shapes = ShapeTable::default();
     let mut key_buf = ShapeKeyBuffer {
         index: &mut shapes.index,
-        classes: &shapes.classes,
+        classes: &shapes.classes.0,
         completeness: KeyCompleteness::Whole,
     };
     service.words(&file, Position::from(0_u32), &mut sink, &mut key_buf)
-        == super::types::ShapeWordsOutcome::Emitted
+        == ShapeWordsOutcome::Emitted
         && key_buf.completeness == KeyCompleteness::Whole
 }
 
@@ -126,12 +127,12 @@ where
     let mut shapes = ShapeTable::default();
     let mut key = ShapeKeyBuffer {
         index: &mut shapes.index,
-        classes: &shapes.classes,
+        classes: &shapes.classes.0,
         completeness: KeyCompleteness::Whole,
     };
     assert_eq!(
         service.words(&input, 1_u32.into(), &mut sink, &mut key),
-        super::types::ShapeWordsOutcome::Emitted
+        ShapeWordsOutcome::Emitted
     );
     let mut expression_shape_out = fixture::rows([]);
     let expression_shape_expected = fixture::rows([ExpressionShapeRow {

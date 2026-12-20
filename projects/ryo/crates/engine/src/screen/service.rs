@@ -8,7 +8,8 @@ use super::concepts::{
     compile::{
         interface::CompileServicePort,
         types::{
-            CompileTarget, FactAvailability, RootIndex, ScopeTag, TargetOffer, WitnessProgram,
+            CompileTarget, FactAvailability, RootIndex, ScopeTag, TargetOffer, TargetOffers,
+            WitnessProgram,
         },
     },
     cost::interface::CostServicePort,
@@ -247,6 +248,7 @@ fn collect_binding_tree_needs(
                 plan.roots.iter().any(|root| {
                     program
                         .exact
+                        .0
                         .binary_search_by_key(root, |cert| cert.root)
                         .is_ok()
                 })
@@ -445,29 +447,30 @@ where
 fn build_compile_target(target: ScreenTarget<'_>) -> CompileTarget {
     let ScreenTarget::Claimed(lang) = target else {
         return CompileTarget {
-            offers: crate::screen::concepts::compile::types::TargetOffers::default(),
+            offers: TargetOffers::default(),
             kinds: FxHashMap::default(),
             fields: FxHashMap::default(),
         };
     };
-    let offers = lang
-        .relations
-        .iter()
-        .map(|entry| {
-            let available = match entry.offered.available {
-                Availability::Available => FactAvailability::Available,
-                Availability::Unavailable => FactAvailability::Unavailable,
-            };
-            (
-                entry.relation,
-                TargetOffer {
-                    available,
-                    expands: entry.offered.expands,
-                    absent: entry.offered.absent,
-                },
-            )
-        })
-        .collect();
+    let offers = TargetOffers(
+        lang.relations
+            .iter()
+            .map(|entry| {
+                let available = match entry.offered.available {
+                    Availability::Available => FactAvailability::Available,
+                    Availability::Unavailable => FactAvailability::Unavailable,
+                };
+                (
+                    entry.relation,
+                    TargetOffer {
+                        available,
+                        expands: entry.offered.expands,
+                        absent: entry.offered.absent,
+                    },
+                )
+            })
+            .collect(),
+    );
     let kinds = lang
         .kinds
         .iter()
@@ -579,7 +582,7 @@ impl<P, D, C, W, Compiler, Certificates, I> ScreenCleanupServicePort
         if buffers.exact_masks.capacity() > SOFT_CAP_VERDICT_MAPS {
             clear_cap!(buffers.exact_masks, SOFT_CAP_VERDICT_MAPS);
         }
-        clear_cap!(buffers.symbol_word_cache, SOFT_CAP_LITERAL_PREVIOUS);
+        clear_cap!(buffers.symbol_word_cache.0, SOFT_CAP_LITERAL_PREVIOUS);
         buffers.non_ascii_bare_word = NonAsciiBareWord::Absent;
     }
 }
@@ -647,7 +650,7 @@ impl<'a> From<&'a Screens> for ScreenPlan<'a> {
         Self {
             asked_first: &screens.asked_first,
             requirement_programs: screens.requirement_programs,
-            certified_roots: Count::from(screens.program.exact.len()),
+            certified_roots: Count::from(screens.program.exact.0.len()),
         }
     }
 }
@@ -699,7 +702,7 @@ impl<'a> From<(&'a ScreenScratch, &'a Screens, BindingNumber)> for LocatedNodesI
             .program
             .by_binding
             .get(&binding)
-            .map_or(&[][..], |plan| plan.roots.as_ref());
+            .map_or(&[][..], |plan| &plan.roots);
         Self {
             program: &screens.program,
             roots: roots.iter().zip(masks),
@@ -709,10 +712,9 @@ impl<'a> From<(&'a ScreenScratch, &'a Screens, BindingNumber)> for LocatedNodesI
 
 /// Looks up an exact location certificate in sorted `program.exact` by `root`.
 fn find_cert(program: &WitnessProgram, root: RootIndex) -> Option<&[LocationColumn]> {
-    let Ok(index) = program.exact.binary_search_by_key(&root, |cert| cert.root) else {
-        return None;
-    };
-    Some(&program.exact.get(index)?.columns)
+    let exact = &program.exact.0;
+    let index = exact.binary_search_by_key(&root, |cert| cert.root).ok()?;
+    Some(&exact.get(index)?.columns)
 }
 
 impl<'a> Iterator for LocatedNodesIter<'a> {
@@ -759,8 +761,9 @@ impl Iterator for NodeSetIter<'_> {
         }
         let tz = usize::try_from(self.bits.0.trailing_zeros()).unwrap_or(0_usize);
         self.bits.0 &= self.bits.0.wrapping_sub(1_u64);
-        let pos = u32::try_from(usize::from(self.base).saturating_add(tz)).unwrap_or(u32::MAX);
-        Some(Position::from(pos))
+        Some(Position::from(
+            u32::try_from(usize::from(self.base).saturating_add(tz)).unwrap_or(u32::MAX),
+        ))
     }
 }
 
@@ -779,17 +782,14 @@ impl<'a> From<(&'a Screens, BindingNumber)> for RootColumnsIter<'a> {
         let roots = program
             .by_binding
             .get(&binding)
-            .map_or(&[][..], |plan| plan.roots.as_ref());
-        Self {
-            program,
-            roots: roots.iter(),
-        }
+            .map_or(&[][..], |plan| plan.roots.as_ref())
+            .iter();
+        Self { program, roots }
     }
 }
 
 impl<'a> Iterator for RootColumnsIter<'a> {
     type Item = Proof<&'a [LocationColumn]>;
-
     fn next(&mut self) -> Option<Self::Item> {
         let &root = self.roots.next()?;
         Some(find_cert(self.program, root).map_or(Proof::Unproven, Proof::Proven))

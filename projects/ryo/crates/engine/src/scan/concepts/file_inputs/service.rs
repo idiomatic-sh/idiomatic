@@ -5,11 +5,13 @@ use super::interface::{
     FileEvalSessionServicePort, FileInputsServicePort, FilePlanServicePort,
     LazyCatalogFillServicePort,
 };
+use super::types::DemandedRelations;
 use super::types::{
     CatalogFillRequest, CatalogSlots, FactCacheLog, FailedRelations, FileFactCache, FileInputs,
     FileResources, FillTiming, LentProvider, ProviderLoan, RelationCoverage, RelationSlot,
     RunWordsView, WordSlice,
 };
+use crate::completeness::types::RulePartials;
 use crate::demand::interface::DemandServicePort;
 use crate::scan::concepts::file_relations::interface::{
     FileRelationsServicePort, RelationWriteServicePort as _,
@@ -570,7 +572,7 @@ impl<R: FileRelationsServicePort, L, D, I: Instruments> FileCacheServicePort
         &self,
         cache: &FileFactCache<S>,
         relation: Relation,
-        out: &mut crate::completeness::types::RulePartials,
+        out: &mut RulePartials,
     ) -> Presence
     where
         S: Tables,
@@ -578,7 +580,7 @@ impl<R: FileRelationsServicePort, L, D, I: Instruments> FileCacheServicePort
         if RelationCoverage::from((cache, relation)) != RelationCoverage::Partial {
             return Presence::Absent;
         }
-        cache.log.extend_partials_for(relation, out)
+        cache.log.extend_partials_for(relation, &mut out.0)
     }
 }
 
@@ -1130,8 +1132,8 @@ where
     fn instruments(&self) -> &Self::Instruments {
         self.instruments
     }
-    fn take_demanded_catalog(&mut self) -> super::types::DemandedRelations {
-        super::types::DemandedRelations(core::mem::take(self.demanded_catalog.get_mut()))
+    fn take_demanded_catalog(&mut self) -> DemandedRelations {
+        DemandedRelations(core::mem::take(self.demanded_catalog.get_mut()))
     }
     fn fact_cache(&self) -> &FileFactCache<S> {
         self.cache

@@ -1,7 +1,8 @@
 //! Parse preserved logical token spellings without decoding or concatenating bodies.
 use super::constants::INCOMPLETE;
 use super::interface::{RawFormatProjectionServicePort, RawFormatServicePort};
-use super::types::{FormatParseSlot, RawSegment, RawSegmentItem, SegmentOrdinal};
+use super::types::{RawSegment, RawSegmentItem, SegmentOrdinal};
+use crate::domain::format_syntax::types::FormatParseSlot;
 use crate::domain::format_syntax::types::{ArgumentSelection, FlagSpelling, FormatParseResult};
 use crate::domain::model_names::interface::NameBatchServicePort;
 use crate::domain::model_names::types::FixedWords;

@@ -7,12 +7,17 @@ use super::interface::AnnotatesRowsServicePort;
 use super::interface::InheritsRowsServicePort;
 use super::interface::NameFactsServicePort;
 use super::interface::ParameterRowsServicePort;
+use super::types::FoundAssignment;
+use super::types::FoundIdentifier;
+use super::types::FoundString;
+use super::types::FoundToken;
 use super::types::{Assignment, NameReference, TokenSpelling};
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::domain::syntax_reading::interface::SyntaxReadingServicePort;
+use crate::domain::syntax_reading::types::TypeScriptDecodedText;
 use crate::domain::syntax_reading::types::WordSink;
 use crate::domain::tokens::types::Token;
 use crate::domain::word_assembly::interface::WordAssemblyServicePort;
@@ -140,7 +145,7 @@ where
         at: Position,
     ) -> Symbol {
         if self.syntax.kind(tree, at) == Kind::Node(Node::Literal)
-            && let super::types::FoundString::Present(value) = self.string(tree, symbols, at)
+            && let FoundString::Present(value) = self.string(tree, symbols, at)
         {
             return value;
         }
@@ -153,12 +158,8 @@ where
         match token {
             None => self.written(tree, symbols, at),
             Some(token) => match self.syntax.decoded_of(tree, token) {
-                crate::domain::syntax_reading::types::DecodedText::Absent => {
-                    self.syntax.spelling(tree, symbols, token)
-                }
-                crate::domain::syntax_reading::types::DecodedText::Decoded(value) => {
-                    self.syntax.derived(symbols, value)
-                }
+                TypeScriptDecodedText::Absent => self.syntax.spelling(tree, symbols, token),
+                TypeScriptDecodedText::Decoded(value) => self.syntax.derived(symbols, value),
             },
         }
     }
@@ -168,7 +169,7 @@ where
         tree: &TypeScriptFile<'_>,
         symbols: &mut WordSink<'_>,
         at: Position,
-    ) -> super::types::FoundString {
+    ) -> FoundString {
         if self.syntax.kind(tree, at) == Kind::Node(Node::TemplateLiteral) {
             return self.template(tree, symbols, at).into();
         }
@@ -178,9 +179,9 @@ where
                 Kind::Token(Token::String | Token::JsxText)
             )
         }) else {
-            return super::types::FoundString::Absent;
+            return FoundString::Absent;
         };
-        super::types::FoundString::Present(
+        FoundString::Present(
             Option::from(self.syntax.decoded_of(tree, token)).map_or_else(
                 || self.unknown(),
                 |value| self.syntax.derived(symbols, value),
@@ -207,7 +208,7 @@ where
         tree: &TypeScriptFile<'_>,
         at: Position,
         spelling: TokenSpelling<'_>,
-    ) -> super::types::FoundToken {
+    ) -> FoundToken {
         self.syntax
             .children(tree, at)
             .find(|child| self.text(tree, *child).0 == spelling.0)
@@ -218,8 +219,8 @@ where
         &self,
         tree: &TypeScriptFile<'_>,
         at: Position,
-        before: super::types::FoundToken,
-    ) -> super::types::FoundIdentifier {
+        before: FoundToken,
+    ) -> FoundIdentifier {
         let before = Option::from(before);
         self.nodes(tree, at)
             .find(|child| {
@@ -253,7 +254,7 @@ where
         ) {
             if matches!(
                 self.token(tree, at, TokenSpelling(OPEN_COMPUTED)),
-                super::types::FoundToken::Present(_)
+                FoundToken::Present(_)
             ) {
                 return self.unknown();
             }
@@ -441,7 +442,7 @@ where
             )
         ) && matches!(
             self.token(tree, at, TokenSpelling(OPEN_COMPUTED)),
-            super::types::FoundToken::Present(_)
+            FoundToken::Present(_)
         ) {
             None
         } else {
@@ -548,7 +549,7 @@ where
             && self.nodes(tree, enclosing).last() != Some(at)
             && matches!(
                 self.token(tree, enclosing, TokenSpelling(OPEN_COMPUTED)),
-                super::types::FoundToken::Absent
+                FoundToken::Absent
             )
         {
             return NameReference::Binding;
@@ -594,13 +595,13 @@ where
         NameReference::Use
     }
 
-    fn assignment(&self, tree: &TypeScriptFile<'_>, at: Position) -> super::types::FoundAssignment {
+    fn assignment(&self, tree: &TypeScriptFile<'_>, at: Position) -> FoundAssignment {
         let mut children = self.nodes(tree, at);
         let Some(binding) = children.next() else {
-            return super::types::FoundAssignment::Absent;
+            return FoundAssignment::Absent;
         };
         let Some(value) = children.last() else {
-            return super::types::FoundAssignment::Absent;
+            return FoundAssignment::Absent;
         };
         let has_string = self
             .syntax

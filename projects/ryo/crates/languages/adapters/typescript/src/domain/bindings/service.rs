@@ -5,6 +5,8 @@ use super::constants::{
 };
 use super::interface::BindingsServicePort;
 use super::types::Definition;
+use super::types::ReferenceContext;
+use super::types::ResolvedDeclaration;
 use crate::domain::file_view::types::{ReferenceFact, TypeScriptFile};
 use crate::domain::model::types::{BindingIndex, BoundName, IndexState};
 use crate::domain::name_facts::interface::NameFactsServicePort;
@@ -183,9 +185,9 @@ where
         tree: &TypeScriptFile<'_>,
         index: &BindingIndex,
         at: Position,
-    ) -> super::types::ResolvedDeclaration {
+    ) -> ResolvedDeclaration {
         let Some(first) = reference_fact(tree, at).and_then(|fact| fact.declaration) else {
-            return super::types::ResolvedDeclaration::Absent;
+            return ResolvedDeclaration::Absent;
         };
         self.candidates(tree, index, at)
             .iter()
@@ -199,11 +201,11 @@ where
         tree: &TypeScriptFile<'_>,
         symbols: &mut WordSink<'_>,
         at: Position,
-    ) -> super::types::ReferenceContext {
+    ) -> ReferenceContext {
         let Some(word) = reference_fact(tree, at).map(|fact| fact.flags) else {
-            return super::types::ReferenceContext::Absent;
+            return ReferenceContext::Absent;
         };
-        super::types::ReferenceContext::Present(self.syntax.derived(symbols, word))
+        ReferenceContext::Present(self.syntax.derived(symbols, word))
     }
 
     fn state(

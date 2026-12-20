@@ -79,10 +79,10 @@ where
     }
 }
 
-impl<'a, I, B, U, Writer> From<(&'a OutputPolicies<I, B, RowsWriter, U>, &'a mut Writer)>
+impl<'a, I, W: AsRef<I>, Writer> From<(&'a W, &'a mut Writer)>
     for RowsWriter<&'a I, &'a mut Writer>
 {
-    fn from((policies, writer): (&'a OutputPolicies<I, B, RowsWriter, U>, &'a mut Writer)) -> Self {
-        Self(&policies.observer, writer)
+    fn from((worker, writer): (&'a W, &'a mut Writer)) -> Self {
+        Self(worker.as_ref(), writer)
     }
 }

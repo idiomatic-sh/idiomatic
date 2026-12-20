@@ -50,6 +50,7 @@ use super::interface::{
     OrderedAlignedSetsServicePort, OrderedAntiOwnedServicePort, OrderedPairSetsServicePort,
     OrderedSetsBindingServicePort, OrderedUnionServicePort,
 };
+use crate::run::concepts::worker_output::types::WrittenTable;
 
 /// Share one observer between set membership, projection and publication.
 #[derive(Clone)]
@@ -233,9 +234,10 @@ where
                 .write_rows(rows);
             out.finish()
         };
-        run.output = run.buffers.store.publish_output(
-            crate::run::concepts::worker_output::types::WrittenTable::Materialized(result),
-        );
+        run.output = run
+            .buffers
+            .store
+            .publish_output(WrittenTable::Materialized(result));
         Ok(())
     }
 }
@@ -554,9 +556,10 @@ impl<I, B, W, O: OutputBindingServicePort, D, S: Tables, P, R> OrderedUnionServi
             UnionColumns::Authored { width, columns },
             &mut state.numbers,
         )?;
-        run.output = run.buffers.store.publish_output(
-            crate::run::concepts::worker_output::types::WrittenTable::Materialized(result),
-        );
+        run.output = run
+            .buffers
+            .store
+            .publish_output(WrittenTable::Materialized(result));
         Ok(())
     }
 }

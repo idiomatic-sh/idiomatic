@@ -2,6 +2,7 @@
 use super::interface::RootsServicePort;
 
 use crate::screen::concepts::compile::constants::{DOMAIN_ANY, NEED_EMPTY};
+use crate::screen::concepts::compile::types::RootCertificates;
 use crate::screen::concepts::compile::types::{RootCertificate, RootIndex};
 use instrumentation::Off;
 
@@ -17,13 +18,9 @@ fn check(service: &impl RootsServicePort) {
         facts: Box::new([]),
         columns: Box::new([]),
     };
-    let mut certificates = crate::screen::concepts::compile::types::RootCertificates(vec![
-        certificate(1),
-        certificate(0),
-        certificate(1),
-    ]);
+    let mut certificates = RootCertificates(vec![certificate(1), certificate(0), certificate(1)]);
     let expected = vec![certificate(0), certificate(1)];
-    assert_ne!(certificates, expected);
+    assert_ne!(certificates.0, expected);
     service.finalize(&mut certificates);
-    assert_eq!(certificates, expected);
+    assert_eq!(certificates.0, expected);
 }

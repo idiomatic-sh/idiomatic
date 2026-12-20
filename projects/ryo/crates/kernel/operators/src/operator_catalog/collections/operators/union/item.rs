@@ -160,12 +160,12 @@ where
                 });
                 if let Some(order) = reorder {
                     let rows = RowNumbers::try_from(reader.rows())?;
-                    numbers.clear();
-                    numbers.extend(rows);
+                    numbers.0.clear();
+                    numbers.0.extend(rows);
                     RowWriteServicePort::gather(
                         &mut writer,
-                        reader.gathered(numbers, order),
-                        numbers.len().into(),
+                        reader.gathered(&numbers.0, order),
+                        numbers.0.len().into(),
                     );
                 } else {
                     RowWriteServicePort::append(&mut writer, reader.batches(), reader.rows());
@@ -176,20 +176,13 @@ where
     }
 }
 
-impl<'a, 'table, I, B, R, S: WorkerTablesServicePort + 'table>
-    From<(
-        &'a OutputPolicies<I, B, R, UnionWriter>,
-        &'a mut S,
-        &'a [UnionSource<S::Reader<'table>>],
-    )> for UnionWriter<&'a I, &'a mut S, &'a [UnionSource<S::Reader<'table>>]>
+impl<'a, 'table, I, W: AsRef<I>, S: WorkerTablesServicePort + 'table>
+    From<(&'a W, &'a mut S, &'a [UnionSource<S::Reader<'table>>])>
+    for UnionWriter<&'a I, &'a mut S, &'a [UnionSource<S::Reader<'table>>]>
 {
     fn from(
-        (policies, store, sources): (
-            &'a OutputPolicies<I, B, R, UnionWriter>,
-            &'a mut S,
-            &'a [UnionSource<S::Reader<'table>>],
-        ),
+        (worker, store, sources): (&'a W, &'a mut S, &'a [UnionSource<S::Reader<'table>>]),
     ) -> Self {
-        Self(&policies.observer, store, sources)
+        Self(worker.as_ref(), store, sources)
     }
 }

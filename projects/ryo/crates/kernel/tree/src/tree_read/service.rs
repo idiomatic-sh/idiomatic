@@ -196,14 +196,14 @@ impl<I: Instruments, N: NumberingServicePort, T: TreeLookupServicePort, P: TreeW
             "take fields before publishing"
         );
         assert_eq!(
-            fields.len(),
+            fields.0.len(),
             self.columns.kind.len(),
             "one field per element"
         );
         for index in retire(&mut self.columns) {
             self.lookup.recycle(index);
         }
-        for (index, field) in fields.iter().copied().enumerate() {
+        for (index, field) in fields.0.iter().copied().enumerate() {
             list(
                 &mut self.columns.topology.by_field,
                 usize::from(u16::from(field)),

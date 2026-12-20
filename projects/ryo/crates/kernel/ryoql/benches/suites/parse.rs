@@ -59,7 +59,7 @@ impl<K: Instruments, P: ParseServicePort + 'static> ReplayCase<K, P> for ParseRe
         let mut rows = Vec::new();
         for result in actual {
             match result {
-                Ok(catalog) => rows.extend(catalog.as_ref().iter().map(|(name, fragment)| {
+                Ok(catalog) => rows.extend(catalog.as_ref().0.iter().map(|(name, fragment)| {
                     format!(
                         "FRAGMENT\t{name}\t{}\t{}\t{}\t{}\t{}",
                         fragment.imports.len(),
@@ -169,10 +169,10 @@ impl<K: Instruments, P: ParseServicePort + 'static> ReplayCase<K, P> for RulesRe
         let (ids, results) = actual;
         let mut roots = Vec::new();
         let mut steps = Vec::new();
-        if results.len() != ids.len() {
-            roots.push(format!("unexpected batch size: {}", results.len()));
+        if results.0.len() != ids.len() {
+            roots.push(format!("unexpected batch size: {}", results.0.len()));
         }
-        for (id, result) in ids.iter().zip(results) {
+        for (id, result) in ids.iter().zip(results.0) {
             match result {
                 RuleProgram::Parsed(parsed) => {
                     ryo_ql_syntax::record_root(id, parsed.as_ref(), &mut roots, &mut steps);

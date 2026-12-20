@@ -25,20 +25,6 @@ pub struct AttachedRoot {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FieldColumn(pub Vec<FieldCode>);
 
-impl core::ops::Deref for FieldColumn {
-    type Target = Vec<FieldCode>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl core::ops::DerefMut for FieldColumn {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
-    }
-}
-
 impl From<Vec<FieldCode>> for FieldColumn {
     fn from(value: Vec<FieldCode>) -> Self {
         Self(value)
@@ -60,33 +46,6 @@ impl AsRef<[FieldCode]> for FieldColumn {
 impl AsMut<[FieldCode]> for FieldColumn {
     fn as_mut(&mut self) -> &mut [FieldCode] {
         &mut self.0
-    }
-}
-
-impl IntoIterator for FieldColumn {
-    type Item = FieldCode;
-    type IntoIter = std::vec::IntoIter<FieldCode>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.0.into_iter()
-    }
-}
-
-impl<'a> IntoIterator for &'a FieldColumn {
-    type Item = &'a FieldCode;
-    type IntoIter = Iter<'a, FieldCode>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.0.iter()
-    }
-}
-
-impl<'a> IntoIterator for &'a mut FieldColumn {
-    type Item = &'a mut FieldCode;
-    type IntoIter = std::slice::IterMut<'a, FieldCode>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.0.iter_mut()
     }
 }
 

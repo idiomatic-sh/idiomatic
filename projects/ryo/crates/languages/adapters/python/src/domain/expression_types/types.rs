@@ -1,4 +1,6 @@
 //! Retained data for the lazy basic expression-type reader.
+use std::ops::Deref;
+use std::ops::DerefMut;
 #[derive(Clone, Debug, PartialEq, Eq)]
 /// One expression's basic inferred type, with union members in deterministic traversal order.
 pub(crate) enum Resolution {
@@ -67,14 +69,14 @@ pub(super) struct ExpressionTypesInputs<N, Voc> {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct TypeResolutions(pub Vec<Resolution>);
 
-impl std::ops::Deref for TypeResolutions {
+impl Deref for TypeResolutions {
     type Target = Vec<Resolution>;
     fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 
-impl std::ops::DerefMut for TypeResolutions {
+impl DerefMut for TypeResolutions {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.0
     }

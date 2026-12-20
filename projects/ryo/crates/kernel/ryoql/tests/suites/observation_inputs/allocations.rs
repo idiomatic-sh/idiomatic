@@ -26,7 +26,7 @@ fn allocation_budget() {
             service
                 .validate_local_input(&mut seen, &[], &[], &input)
                 .expect("unique");
-            seen.len()
+            seen.0.len()
         });
     }
     drop(seen);

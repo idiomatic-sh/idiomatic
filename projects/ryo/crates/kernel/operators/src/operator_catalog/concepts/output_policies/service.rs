@@ -14,6 +14,7 @@ use crate::operator_catalog::concepts::paired_columns::schema::RowNumbers;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
 use crate::operator_catalog::errors::OperatorFault;
+use crate::run::concepts::worker_output::types::WrittenTable;
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::types::{FileBuffers, NodeTable, Publication, TableHandle};
 use crate::steps::types::SourceOrdinal;
@@ -109,11 +110,9 @@ where
                 Ok(Publication(
                     if buffers.scratch.temporaries.len() > usize::from(mark) {
                         drop(buffers.scratch.temporaries.pop());
-                        buffers.store.publish_output(
-                            crate::run::concepts::worker_output::types::WrittenTable::Materialized(
-                                result,
-                            ),
-                        )
+                        buffers
+                            .store
+                            .publish_output(WrittenTable::Materialized(result))
                     } else if usize::from(rows) == 0 {
                         NodeTable::Empty
                     } else {
@@ -249,12 +248,12 @@ where
                 });
                 if let Some(order) = reorder {
                     let rows = RowNumbers::try_from(reader.rows())?;
-                    numbers.clear();
-                    numbers.extend(rows);
+                    numbers.0.clear();
+                    numbers.0.extend(rows);
                     RowWriteServicePort::gather(
                         &mut writer,
-                        reader.gathered(numbers, order),
-                        numbers.len().into(),
+                        reader.gathered(&numbers.0, order),
+                        numbers.0.len().into(),
                     );
                 } else {
                     RowWriteServicePort::append(&mut writer, reader.batches(), reader.rows());

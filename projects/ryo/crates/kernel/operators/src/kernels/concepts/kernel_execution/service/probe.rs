@@ -6,7 +6,7 @@ use crate::frame_owner::types::FrameLoan;
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
 use crate::kernels::concepts::band::schema::PairPhase;
 use crate::kernels::concepts::execute::schema::{
-    KernelProgress, KernelState, NodeDemand, PairDescent, PairPartner, PairProbeOutcome,
+    ExecuteNodeDemand, KernelProgress, KernelState, PairDescent, PairPartner, PairProbeOutcome,
     PairProbeState, PairUnwindStep, PartnerTableRef, RestrictedSelectFrame, RestrictedTable,
     SubgraphDescent,
 };
@@ -191,7 +191,7 @@ where
         probe: &mut PairProbeState<'r, Store>,
         descent: SubgraphDescent<Store>,
         entry: PartitionEntry<'r>,
-    ) -> Result<NodeDemand, OperatorFault> {
+    ) -> Result<ExecuteNodeDemand, OperatorFault> {
         let SubgraphDescent {
             target_id,
             target_col,
@@ -209,7 +209,7 @@ where
                     keys,
                     policy,
                 });
-                return Ok(NodeDemand::NeedNode(*ext_id));
+                return Ok(ExecuteNodeDemand::NeedNode(*ext_id));
             }
         }
         if <Partitions<O> as PartitionBindingServicePort>::Probe::from((
@@ -220,7 +220,7 @@ where
             != SlotAvailability::Vacant
         {
             probe.phase = Some(PairProbePhase::Unwind { current: None });
-            return Ok(NodeDemand::Ready);
+            return Ok(ExecuteNodeDemand::Ready);
         }
         let keyed_slot = OnceCell::new();
         let keyed_reader = self.pull_ready(entry.entry_id, entry.keyed_source, &keyed_slot)?;
@@ -235,7 +235,7 @@ where
         let filtered_source = match filtered {
             NodeTable::Absent => {
                 probe.phase = Some(PairProbePhase::Unwind { current: None });
-                return Ok(NodeDemand::Ready);
+                return Ok(ExecuteNodeDemand::Ready);
             }
             NodeTable::Materialized(table) => table,
             NodeTable::Empty => {
@@ -250,7 +250,7 @@ where
                     target_id,
                     subgraph_nodes: entry.subgraph_nodes,
                 });
-                return Ok(NodeDemand::NeedNode(target_id));
+                return Ok(ExecuteNodeDemand::NeedNode(target_id));
             }
         };
         let built_table = self.run_partition_entry_select(&entry, &filtered_source);
@@ -276,7 +276,7 @@ where
             target_id,
             subgraph_nodes: entry.subgraph_nodes,
         });
-        Ok(NodeDemand::NeedNode(target_id))
+        Ok(ExecuteNodeDemand::NeedNode(target_id))
     }
 
     /// Advance iterative keyed partner restriction for a two-source `Call::Select`.
@@ -322,7 +322,7 @@ where
                                 keys,
                                 policy,
                             };
-                            if let NodeDemand::NeedNode(missing) =
+                            if let ExecuteNodeDemand::NeedNode(missing) =
                                 self.descend_partition_subgraph(probe, sub, entry)?
                             {
                                 return Ok(PairProbeOutcome::NeedNode(missing));
@@ -348,10 +348,10 @@ where
                         }
                         Form::Union(_) => {
                             probe.phase = Some(PairProbePhase::Unwind { current: None });
-                            NodeDemand::Ready
+                            ExecuteNodeDemand::Ready
                         }
                     };
-                    if let NodeDemand::NeedNode(missing) = suspended {
+                    if let ExecuteNodeDemand::NeedNode(missing) = suspended {
                         return Ok(PairProbeOutcome::NeedNode(missing));
                     }
                 }

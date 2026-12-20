@@ -5,6 +5,7 @@ use super::types::{PatternEvalCtx, WalkOutcome};
 use crate::compare::types::{Comparator, LiteralWord};
 use crate::file_resources::types::OpenFileBytes;
 use crate::operands::types::ExistsMark;
+use crate::prefix::types::PositionStack;
 use crate::prefix::types::{PrefixEpoch, PrefixKindDispatch, PrefixScratch};
 use crate::prepare::concepts::prefix::types::FieldCondition;
 use crate::prepare::concepts::prefix::types::{
@@ -115,7 +116,7 @@ fn check_axis_fallback(service: &impl PrefixPatternWalkServicePort, frame: &Patt
         seed: None,
     };
     let outer = Position::from(2_u32);
-    let mut stack = crate::prefix::types::PositionStack(vec![outer]);
+    let mut stack = PositionStack(vec![outer]);
     {
         let mut steps = service.axis(
             frame,
@@ -129,7 +130,7 @@ fn check_axis_fallback(service: &impl PrefixPatternWalkServicePort, frame: &Patt
         assert_eq!(steps.next(), Some(Break(WalkOutcome::Fallback)));
         assert_eq!(steps.next(), None);
     }
-    assert_eq!(stack, [outer]);
+    assert_eq!(stack.0, [outer]);
     // Stopping after the first match leaves the invalid second span untouched.
     assert_eq!(
         service
@@ -144,7 +145,7 @@ fn check_axis_fallback(service: &impl PrefixPatternWalkServicePort, frame: &Patt
             .collect::<Vec<_>>(),
         [Continue(Position::from(1_u32))]
     );
-    assert_eq!(stack, [outer]);
+    assert_eq!(stack.0, [outer]);
 }
 
 #[test]
@@ -226,7 +227,7 @@ fn axis_expands_siblings_before_descending_and_restores_the_outer_stack() {
     check_leaf_and_single_steps(&traversal, &walker, &domain);
     // Node rows precede token rows in the finished tree.
     let [root, left, right, first, last] = [0_u32, 1, 2, 3, 4].map(Position::from);
-    let mut stack = crate::prefix::types::PositionStack(vec![left]);
+    let mut stack = PositionStack(vec![left]);
     assert_eq!(
         traversal
             .axis(
@@ -240,7 +241,7 @@ fn axis_expands_siblings_before_descending_and_restores_the_outer_stack() {
             .collect::<Vec<_>>(),
         [left, right, last, first].map(Continue)
     );
-    assert_eq!(stack, [left]);
+    assert_eq!(stack.0, [left]);
     assert_eq!(
         traversal
             .axis(
@@ -278,7 +279,7 @@ fn axis_expands_siblings_before_descending_and_restores_the_outer_stack() {
         );
         assert_eq!(partially_read.nth(1), Some(Continue(right)));
     }
-    assert_eq!(stack, [left]);
+    assert_eq!(stack.0, [left]);
 }
 
 fn check_leaf_and_single_steps(
@@ -300,7 +301,7 @@ fn check_leaf_and_single_steps(
         (AxisPatternDir::PreviousSibling, right, &[left]),
         (AxisPatternDir::PreviousSibling, left, &[]),
     ] {
-        let mut stack = crate::prefix::types::PositionStack(vec![left]);
+        let mut stack = PositionStack(vec![left]);
         let actual = service
             .axis(
                 frame,
@@ -316,7 +317,7 @@ fn check_leaf_and_single_steps(
             expected.iter().copied().map(Continue).collect::<Vec<_>>(),
             "{direction:?} from {start:?}"
         );
-        assert_eq!(stack, [left]);
+        assert_eq!(stack.0, [left]);
     }
 }
 
@@ -391,7 +392,7 @@ fn embedded_root_is_visible_only_to_the_whole_tree_child_axis() {
                 AxisPatternDir::Child,
                 &domain,
                 ExistsMark::Unmarked,
-                &mut crate::prefix::types::PositionStack::default(),
+                &mut PositionStack::default(),
             )
             .collect::<Vec<_>>()
     };
@@ -505,7 +506,7 @@ fn check(service: &impl PrefixPatternWalkServicePort, frame: PatternEvalCtx<'_>)
         ),
         EvalOutcome::NoMatch
     );
-    let mut stack = crate::prefix::types::PositionStack(vec![right]);
+    let mut stack = PositionStack(vec![right]);
     let witness = ExistentialCheck {
         host: PrefixReg(0),
         polarity: CheckPolarity::Exists,
@@ -529,7 +530,7 @@ fn check(service: &impl PrefixPatternWalkServicePort, frame: PatternEvalCtx<'_>)
             .collect::<Vec<_>>(),
         [Continue(first)]
     );
-    assert_eq!(stack, [right]);
+    assert_eq!(stack.0, [right]);
 }
 
 fn token_pattern() -> TreePattern {

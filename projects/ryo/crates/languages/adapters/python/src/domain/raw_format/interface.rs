@@ -1,5 +1,6 @@
 //! The `raw_format` concept's interface.
-use super::types::{FormatParseSlot, RawSegmentItem};
+use super::types::RawSegmentItem;
+use crate::domain::format_syntax::types::FormatParseSlot;
 use crate::domain::model_names::types::FixedWords;
 use crate::domain::node::interface::NodeServicePort;
 use crate::domain::node::types::{SyntaxFile, Wholeness};

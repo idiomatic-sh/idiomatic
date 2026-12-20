@@ -1,6 +1,6 @@
 //! Small antijoin inputs fall back to an unrestricted unwind.
 use crate::kernels::concepts::execute::schema::{
-    AntiPhase, NodeDemand, PairDescent, PairProbeOutcome, PairProbeState, PairUnwindStep,
+    AntiPhase, ExecuteNodeDemand, PairDescent, PairProbeOutcome, PairProbeState, PairUnwindStep,
     RestrictedTable,
 };
 use crate::kernels::concepts::kernel_dispatch::interface::KernelDispatchServicePort;
@@ -14,6 +14,9 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::operator_catalog::types::OperatorName;
 
+use crate::operator_catalog::types::AntijoinArguments;
+use crate::prepare::types::BoundNode;
+use crate::steps::types::PlanNodeId;
 use crate::test_tables::{Store, TestTable};
 use instrumentation::Off;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
@@ -72,7 +75,7 @@ fn check<'scope, 'r>(
     assert_eq!(service.frame().rows_in, 0_u64.into());
     assert_eq!(
         service.descend_pair_anti(&mut probe, valid, args),
-        Ok(NodeDemand::Ready)
+        Ok(ExecuteNodeDemand::Ready)
     );
     assert_unrestricted_unwind(&probe);
     let mut state = super::super::pending();
@@ -84,7 +87,7 @@ fn check<'scope, 'r>(
     assert!(state.probe_span.is_none());
     assert_eq!(
         service.probe_one_anti(owner, args, left, &mut state),
-        Ok(NodeDemand::Ready)
+        Ok(ExecuteNodeDemand::Ready)
     );
     assert!(matches!(
         state.anti_phase,
@@ -101,9 +104,9 @@ fn check_unwind<'scope, 'r>(
              + PartnerDescentServicePort<'r, Store>
              + PartnerProbeServicePort<'r, Store, Off>
          ),
-    owner: crate::steps::types::PlanNodeId,
-    node: &'r crate::prepare::types::BoundNode,
-    args: &'r crate::operator_catalog::types::AntijoinArguments,
+    owner: PlanNodeId,
+    node: &'r BoundNode,
+    args: &'r AntijoinArguments,
     probe: &mut PairProbeState<'r, Store>,
 ) {
     let [first, second, third] = [3, 7, 8].map(|key| [key, 0, 1, key, 0, 0, 7, 0, 0, key]);

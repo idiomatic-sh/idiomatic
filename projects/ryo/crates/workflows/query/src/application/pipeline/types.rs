@@ -6,6 +6,7 @@ use super::constants::{
     POINT_QUERY_DECODE, POINT_QUERY_GLOBS, POINT_QUERY_JOB, POINT_QUERY_KEEP, POINT_QUERY_KEPT,
     POINT_QUERY_LOAD, POINT_QUERY_READ, POINT_QUERY_ROUTE, PORT_CORPUS, PORT_MEMORY,
 };
+use crate::domain::admit::types::ResolvedObservations;
 use crate::domain::admit::types::{
     AdmittedRuleSpec, HostRelation, ObservationBinding, ParameterValue, QueryApplicability,
     ResolvedSourceLanguage, SlotIndex, SourceLanguage,
@@ -25,7 +26,6 @@ use crate::outbound::query_headings::types::Message;
 use crate::outbound::scheduler::types::SelectedScheduler;
 use crate::outbound::session_report::types::{RoundTally, SessionFailureReason};
 use core::fmt::{Display, Formatter, Result as FmtResult};
-use core::ops::{Deref, DerefMut};
 use instrumentation::{CountName, OutcomeName, PointName};
 use ryo_engine::answers::types::RowKeeping;
 use ryo_engine::cross_file::types::Handover;
@@ -38,6 +38,7 @@ use ryo_language::author::types::{
     EntryObservation, FilePath, GivenProjectInventory, ObservedEntryState, ProjectDependency,
     ProjectSearchScope, RootPath,
 };
+use ryo_language::connection::concepts::language_port::types::LanguageNumber;
 use ryo_operators::operands::types::ParameterName;
 use ryo_plan::lower::schema::RuleId;
 use ryo_programs::load::types::Programs;
@@ -127,7 +128,7 @@ pub(crate) enum UnclaimedPolicy {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub(crate) enum SourceWordsLanguage {
     /// Classifier bound to a specific linked language number.
-    Language(ryo_language::connection::concepts::language_port::types::LanguageNumber),
+    Language(LanguageNumber),
     /// Default fallback classifier when no linked language is selected.
     #[default]
     Fallback,
@@ -138,50 +139,6 @@ pub(crate) enum SourceWordsLanguage {
 #[repr(transparent)]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct CorpusQueryRequests(pub Vec<CorpusQueryRequest>);
-
-impl Deref for CorpusQueryRequests {
-    type Target = Vec<CorpusQueryRequest>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl DerefMut for CorpusQueryRequests {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
-    }
-}
-
-impl From<Vec<CorpusQueryRequest>> for CorpusQueryRequests {
-    fn from(value: Vec<CorpusQueryRequest>) -> Self {
-        Self(value)
-    }
-}
-
-impl From<CorpusQueryRequests> for Vec<CorpusQueryRequest> {
-    fn from(value: CorpusQueryRequests) -> Self {
-        value.0
-    }
-}
-
-impl IntoIterator for CorpusQueryRequests {
-    type Item = CorpusQueryRequest;
-    type IntoIter = std::vec::IntoIter<CorpusQueryRequest>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.0.into_iter()
-    }
-}
-
-impl<'a> IntoIterator for &'a CorpusQueryRequests {
-    type Item = &'a CorpusQueryRequest;
-    type IntoIter = core::slice::Iter<'a, CorpusQueryRequest>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.0.iter()
-    }
-}
 
 /// Output of [`super::interface::CheckedPipelineServicePort::execute_checked`] carrying both per-slot results and the
 /// pre-publish gate check outcome.
@@ -576,7 +533,7 @@ pub(crate) struct AdmittedSlot<G> {
     /// Pre-derived rule seeds shared between scope keying and admission keying.
     pub rule_seeds: Vec<ScopeRuleSeed>,
     /// Resolved observation bindings per rule.
-    pub observations: crate::domain::admit::types::ResolvedObservations,
+    pub observations: ResolvedObservations,
     /// Compiled request-level include glob filter.
     pub request_globs: G,
     /// Compiled per-rule include and exclude filters.

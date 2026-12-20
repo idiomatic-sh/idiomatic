@@ -1,8 +1,10 @@
 //! Worker file inputs, slot retention and scoped catalog operations.
+use super::types::DemandedRelations;
 use super::types::{
     CatalogFillRequest, CatalogSlots, FileFactCache, FileInputs, FileResources, LentProvider,
     ProviderLoan, RunWordsView,
 };
+use crate::completeness::types::RulePartials;
 use crate::demand::interface::DemandServicePort;
 use crate::scan::concepts::file_relations::interface::FileRelationsServicePort;
 use crate::scan::errors::FileRefusal;
@@ -167,7 +169,7 @@ pub trait FilePlanServicePort<S: Tables> {
     /// Borrows the measurement adapter configured for this plan reader.
     fn instruments(&self) -> &Self::Instruments;
     /// Drain demands recorded since the previous check.
-    fn take_demanded_catalog(&mut self) -> super::types::DemandedRelations;
+    fn take_demanded_catalog(&mut self) -> DemandedRelations;
     /// Borrows the session fact cache for inspecting newly recorded partials.
     fn fact_cache(&self) -> &FileFactCache<S>;
 }
@@ -198,7 +200,7 @@ pub trait FileCacheServicePort {
         &self,
         cache: &FileFactCache<S>,
         relation: Relation,
-        out: &mut crate::completeness::types::RulePartials,
+        out: &mut RulePartials,
     ) -> Presence
     where
         S: Tables;

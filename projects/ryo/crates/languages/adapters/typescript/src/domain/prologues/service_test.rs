@@ -13,6 +13,7 @@ use fixture::Element::{Branch, Leaf};
 use ryo_language::DirectiveRow;
 use ryo_language::FrozenDictionary;
 use ryo_language::InternServicePort as Dictionaries;
+use ryo_language::NameText;
 use ryo_language::TreesServicePort as FileTrees;
 
 type Input = ();
@@ -39,7 +40,7 @@ fn subject(service: &impl ProloguesServicePort, (): ()) -> String {
     );
     let mut sink = syntax.word_sink(&mut dict, &mut buf);
     let sym = service.argument(&mut sink);
-    Option::<ryo_language::NameText<'_>>::from(syntax.text_of(&sink, sym))
+    Option::<NameText<'_>>::from(syntax.text_of(&sink, sym))
         .map_or_else(String::new, |text| <&str>::from(text).to_owned())
 }
 

@@ -49,20 +49,6 @@ pub struct DictionaryBytes(pub Vec<u8>);
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TextIds(pub Vec<TextId>);
 
-impl core::ops::Deref for TextIds {
-    type Target = Vec<TextId>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl core::ops::DerefMut for TextIds {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
-    }
-}
-
 impl From<Vec<TextId>> for TextIds {
     fn from(value: Vec<TextId>) -> Self {
         Self(value)

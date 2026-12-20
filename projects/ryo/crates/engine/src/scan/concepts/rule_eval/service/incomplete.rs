@@ -2,6 +2,7 @@
 
 use super::super::types::{IncompleteContext, PartialSets};
 use super::RuleEvalService;
+use crate::completeness::types::RulePartials;
 use crate::completeness::types::{IncompleteRead, IncompleteScope};
 use crate::scan::concepts::catalog_snapshot::types::{CapturedName, CatalogView};
 use crate::scan::concepts::file_inputs::interface::FileInputsServicePort;
@@ -179,7 +180,7 @@ where
         &self,
         cache: &FileFactCache<S>,
         demanded: &[Relation],
-        partials: &mut crate::completeness::types::RulePartials,
+        partials: &mut RulePartials,
     ) -> Presence
     where
         S: Tables,

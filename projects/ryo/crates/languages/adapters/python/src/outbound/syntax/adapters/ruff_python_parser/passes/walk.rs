@@ -26,12 +26,13 @@ use crate::domain::model_lexical::types::EmbeddedSite;
 use crate::domain::model_lexical::types::TypedTree;
 use crate::domain::model_view::types::Built;
 use crate::domain::node::interface::NodeServicePort;
+use crate::domain::node::types::HostPositions;
 use crate::domain::node::types::{
     StringSite, TypedNodes, WalkBuffers, WalkedAst, WalkedTree, Wholeness,
 };
 use crate::domain::node_fields::interface::NodeFieldsServicePort;
 use crate::domain::string_annotations::interface::StringAnnotationsServicePort;
-use crate::domain::string_annotations::types::{FormSource, HostPositions};
+use crate::domain::string_annotations::types::FormSource;
 use crate::types::PythonPoint;
 use ruff_python_ast::{Mod, ModExpression};
 use ruff_python_parser::Parsed;
@@ -222,7 +223,7 @@ impl<
         let scratch = &mut *self.state.scratch;
         let built = &mut *self.state.built;
         *built = Built::default();
-        hosts.clear();
+        hosts.0.clear();
         if tree.strings.is_empty() {
             return;
         }
@@ -387,14 +388,14 @@ impl<
             mut hosts,
             mut texts,
         } = buffers;
-        hosts.clear();
+        hosts.0.clear();
         self.type_hosts(&tree, &mut hosts);
         tree.strings.clear();
-        if hosts.is_empty() {
+        if hosts.0.is_empty() {
             return embedded::finish_embedded(tree, open_ends, hosts, Vec::new());
         }
         let round_exprs =
-            self.write_round(&mut tree, &mut open_ends, &hosts, &mut texts, emit_fields);
+            self.write_round(&mut tree, &mut open_ends, &hosts.0, &mut texts, emit_fields);
         if round_exprs.is_empty() || tree.strings.is_empty() {
             let embedded_rounds = if round_exprs.is_empty() {
                 Vec::new()

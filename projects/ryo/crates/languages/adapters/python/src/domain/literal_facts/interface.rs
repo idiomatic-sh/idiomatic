@@ -1,11 +1,11 @@
 //! The `literal_facts` concept's interface.
 use super::types::{
     BytesHexOutcome, LiteralPiece, LiteralPropertiesMatch, RawFormatBodyMatch, StringValueMatch,
-    TokenPositions,
 };
 use crate::domain::model::types::TextBuffer;
 use crate::domain::model_names::types::FixedWords;
 use crate::domain::node::types::SyntaxFile;
+use crate::domain::node::types::TokenPositions;
 use crate::domain::raw_format::types::RawFormatToken;
 use ruff_python_ast::AnyNodeRef;
 use ryo_language::BytesLiteralRow;

@@ -19,8 +19,8 @@ fn check(parser: &impl ParseServicePort) {
     let shared = parsed.clone();
     assert!(std::ptr::eq(parsed.as_ref(), shared.as_ref()));
     let fragments = parsed.as_ref();
-    assert_eq!(fragments.len(), 1);
-    let (id, fragment) = fragments.first_key_value().expect("heads");
+    assert_eq!(fragments.0.len(), 1);
+    let (id, fragment) = fragments.0.first_key_value().expect("heads");
     assert_eq!(id.to_string(), "heads");
     assert_eq!(fragment.result.step.0.to_string(), "heads");
 
@@ -30,7 +30,7 @@ fn check(parser: &impl ParseServicePort) {
             .into(),
     );
     let results = parser.rules(&[&RuleText::Missing, &rule]);
-    let [RuleProgram::Unread(error), RuleProgram::Parsed(root)] = results.as_slice() else {
+    let [RuleProgram::Unread(error), RuleProgram::Parsed(root)] = results.0.as_slice() else {
         panic!("unexpected admission order: {results:?}");
     };
     assert_eq!(error.as_ref(), "no query");

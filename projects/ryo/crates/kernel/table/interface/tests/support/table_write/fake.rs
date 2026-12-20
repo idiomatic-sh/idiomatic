@@ -10,6 +10,7 @@ use crate::subject::table::types::{AnswerLocation, CellWord, RowCount};
 use crate::subject::table_fill::interface::TableFillServicePort;
 use crate::subject::table_write::interface::TableWriteServicePort;
 use ryo_table::fill_writer::interface::FillWriterServicePort;
+use ryo_table::table::types::CellColumn;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -84,11 +85,11 @@ impl FillWriterServicePort for CountingWriter {
     }
 }
 impl TableFillServicePort for CountingWriter {
-    fn column(&mut self, cells: ryo_table::table::types::CellColumn) {
+    fn column(&mut self, cells: CellColumn) {
         self.cols.push(cells.0);
     }
-    fn take(&mut self) -> ryo_table::table::types::CellColumn {
-        ryo_table::table::types::CellColumn(self.spare.pop().unwrap_or_default())
+    fn take(&mut self) -> CellColumn {
+        CellColumn(self.spare.pop().unwrap_or_default())
     }
 }
 impl TableWriteServicePort for CountingWriter {
@@ -104,8 +105,8 @@ impl TableWriteServicePort for CountingWriter {
         }
         self.rows += 1;
     }
-    fn column(&mut self, cells: ryo_table::table::types::CellColumn) {
-        assert_eq!(self.rows, cells.len(), "adopted column dimensions");
+    fn column(&mut self, cells: CellColumn) {
+        assert_eq!(self.rows, cells.0.len(), "adopted column dimensions");
         self.cols.push(cells.0);
     }
     fn gather(

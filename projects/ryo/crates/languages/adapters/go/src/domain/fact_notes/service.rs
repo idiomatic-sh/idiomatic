@@ -5,6 +5,7 @@ use super::interface::FactNotesServicePort;
 use super::types::{ImportNote, ImportPath, ImportSpelling, Note};
 use crate::domain::file_view::types::WalkedTree;
 use crate::domain::literals::interface::LiteralTextServicePort;
+use crate::domain::literals::types::UnquotedLiteral;
 use crate::domain::literals::types::Written;
 use crate::domain::nodes::types::Node;
 use crate::domain::string_token::interface::StringTokenServicePort;
@@ -44,7 +45,7 @@ impl<L: LiteralTextServicePort + Send + Sync + 'static, N: StringTokenServicePor
     fn import_of(&self, tree: &WalkedTree<'_>, at: Position) -> Option<ImportNote> {
         let path = ChildNodes::from((tree.table, at)).last()?;
         let token = Option::from(self.names.string_token(tree, path))?;
-        let crate::domain::literals::types::UnquotedLiteral::Valid(decoded) = self
+        let UnquotedLiteral::Valid(decoded) = self
             .literals
             .unquoted(Written(Text::from((tree.table, tree.source, token)).0))
         else {

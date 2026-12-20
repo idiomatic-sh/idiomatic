@@ -1,6 +1,8 @@
 //! Pure decoding of engine answers into emitted rows and tabular `rows` projections.
 use super::constants::{COLUMN_HEADING, LINE_HEADING, NULL_CELL_WORD, RULE_HEADING};
 use super::interface::{DecodeServicePort, DecodeTableServicePort};
+use super::types::DecodedEmittedRows;
+use super::types::QueryColumnHeadings;
 use super::types::{
     CellNode, CellNumber, CellSymbol, DecodePoint, DecodedAnswer, DecodedCell, EmittedColumn,
     EmittedRow, NodeFile, ProjectedRows, QueryPlurality, RowKey, RowLimit, SkipReason, Skipped,
@@ -174,10 +176,10 @@ where
         emit: &PlanEmit,
         shape: &Shape,
         words: &AnswerWords,
-    ) -> super::types::DecodedEmittedRows {
+    ) -> DecodedEmittedRows {
         let row_total = usize::from(self.table.rows());
         if row_total == 0_usize {
-            return super::types::DecodedEmittedRows::default();
+            return DecodedEmittedRows::default();
         }
         let cols = shape.as_ref();
         let payload_width = cols.len();
@@ -246,7 +248,7 @@ where
             });
         }
 
-        super::types::DecodedEmittedRows(emitted)
+        DecodedEmittedRows(emitted)
     }
 
     fn decode_rows_answer(
@@ -345,7 +347,7 @@ where
 
     fn project_rows(
         &self,
-        query_headings: &[super::types::QueryColumnHeadings],
+        query_headings: &[QueryColumnHeadings],
         emitted: &[EmittedRow],
         limit: RowLimit,
         plurality: QueryPlurality,

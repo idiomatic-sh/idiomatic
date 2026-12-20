@@ -12,6 +12,7 @@ use crate::domain::model_definitions::interface::ModelDefinitionsServicePort as 
 use crate::domain::model_definitions::types::{DefinitionModel, FoundDefinition};
 use crate::domain::model_flow::types::FlowState;
 use crate::domain::model_lexical::interface::{BuildLexicalServicePort, ModelLexicalServicePort};
+use crate::domain::model_lexical::types::FoundNode;
 use crate::domain::model_lexical::types::{
     AliasOrigin, LexicalModel, NodeClass, ScopeOpening, SyntaxForm, TypedTree,
 };
@@ -21,7 +22,6 @@ use crate::domain::model_resolution::interface::{
     ModelResolutionServicePort as _, ResolveNameServicePort,
 };
 use crate::domain::model_resolution::types::ResolvedBinding;
-use crate::domain::node::types::FoundNode;
 
 use crate::domain::model_schedule::interface::ModelScheduleServicePort;
 use crate::domain::model_schedule::types::ScheduleSource;

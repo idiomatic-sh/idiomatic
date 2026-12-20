@@ -2,6 +2,7 @@
 use crate::tables::concepts::worker_table::interface::WorkerTableServicePort as _;
 use crate::tables::types_test;
 use instrumentation::Off;
+use ryo_table::column_pool::types::PoolColumns;
 use ryo_table::table::types::{CellKind, CellWord, RowCount};
 use std::rc::Rc;
 
@@ -13,7 +14,7 @@ fn worker_table_clone_shares_inner_rc() {
     let table = tables.wrap_owned(
         shape,
         RowCount::from(1),
-        ryo_table::column_pool::types::PoolColumns(vec![vec![CellWord::from(7_u64)]]),
+        PoolColumns(vec![vec![CellWord::from(7_u64)]]),
     );
     let cloned = table.clone();
     assert!(

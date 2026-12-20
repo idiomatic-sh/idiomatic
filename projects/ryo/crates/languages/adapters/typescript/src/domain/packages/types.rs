@@ -8,6 +8,7 @@ use ryo_language::author::types::FilePath;
 use ryo_language::author::types::ToolMessage;
 use ryo_language::connection::concepts::manifest::types::Refused;
 use std::collections::BTreeMap;
+use std::vec::IntoIter as VecIntoIter;
 
 /// A manifest's path from the repository root, as the rows and the facts name it.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -238,7 +239,7 @@ impl DerefMut for PackageFacts {
 
 impl IntoIterator for PackageFacts {
     type Item = Fact;
-    type IntoIter = std::vec::IntoIter<Fact>;
+    type IntoIter = VecIntoIter<Fact>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.0.into_iter()
@@ -272,7 +273,7 @@ impl DerefMut for AssembledPackages {
 
 impl IntoIterator for AssembledPackages {
     type Item = Package;
-    type IntoIter = std::vec::IntoIter<Package>;
+    type IntoIter = VecIntoIter<Package>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.0.into_iter()

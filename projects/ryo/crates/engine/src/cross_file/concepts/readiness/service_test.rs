@@ -16,6 +16,8 @@ use crate::source_read::interface::SourceReadServicePort;
 use crate::source_read::types::ProjectSource;
 use ryo_programs::load::types::ProgramParts;
 
+use crate::cross_file::concepts::framing::types::CarriedNodeSet;
+use crate::cross_file::concepts::framing::types::FileSourceMap;
 use crate::scan::errors::{FileRefusal, ProjectRefusal};
 use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::{FileBytes, RequestPlace};
@@ -158,16 +160,16 @@ where
         key: Box::from([ColumnNumber::from(1_u32), ColumnNumber::from(2_u32)]),
     };
 
-    let mut sources_map = crate::cross_file::concepts::framing::types::FileSourceMap::default();
-    let _prev_0 = sources_map.insert(
+    let mut sources_map = FileSourceMap::default();
+    let _prev_0 = sources_map.0.insert(
         FileId::from(0_u32),
         FileSource::Resident(FileBytes::from(&b"ab\ncd"[..])),
     );
-    let _prev_1 = sources_map.insert(
+    let _prev_1 = sources_map.0.insert(
         FileId::from(1_u32),
         FileSource::OnDisk(SourcePath::from("lazy.py")),
     );
-    let _prev_2 = sources_map.insert(
+    let _prev_2 = sources_map.0.insert(
         FileId::from(2_u32),
         FileSource::OnDisk(SourcePath::from("untouched.py")),
     );
@@ -209,9 +211,9 @@ where
     ))
     .locate_emit_candidates(&t_fb, &shape, &emit, &sources_map)
     .expect("locates");
-    assert_eq!(places.len(), 1_usize);
-    assert_eq!(places[0].line, Line::from(2_u32));
-    assert_eq!(places[0].column, LineColumn::from(1_u32));
+    assert_eq!(places.0.len(), 1_usize);
+    assert_eq!(places.0[0].line, Line::from(2_u32));
+    assert_eq!(places.0[0].column, LineColumn::from(1_u32));
     assert_eq!(observer.reads.load(Ordering::SeqCst), 0_usize);
 
     // A rejected candidate closes its clock with zero rows before the successful retry.
@@ -237,11 +239,11 @@ where
     ))
     .locate_emit_candidates(&t_lazy, &shape, &emit, &sources_map)
     .expect("locates on-disk lazily");
-    assert_eq!(lazy_places.len(), 2_usize);
-    assert_eq!(lazy_places[0].line, Line::from(2_u32));
-    assert_eq!(lazy_places[0].column, LineColumn::from(1_u32));
-    assert_eq!(lazy_places[1].line, Line::from(1_u32));
-    assert_eq!(lazy_places[1].column, LineColumn::from(1_u32));
+    assert_eq!(lazy_places.0.len(), 2_usize);
+    assert_eq!(lazy_places.0[0].line, Line::from(2_u32));
+    assert_eq!(lazy_places.0[0].column, LineColumn::from(1_u32));
+    assert_eq!(lazy_places.0[1].line, Line::from(1_u32));
+    assert_eq!(lazy_places.0[1].column, LineColumn::from(1_u32));
     assert_eq!(observer.reads.load(Ordering::SeqCst), 1_usize);
 }
 
@@ -309,7 +311,7 @@ where
     V: ReadinessServicePort,
 {
     let (plan, input, root) = crate::cross_file::service_test::ordered_plan();
-    let mut carried = crate::cross_file::concepts::framing::types::CarriedNodeSet::default();
+    let mut carried = CarriedNodeSet::default();
     let missing = [IncompleteRead {
         input,
         scope: IncompleteScope::Repository,
@@ -321,7 +323,7 @@ where
             "project scope is unverified for order".to_owned()
         )))
     );
-    assert!(carried.insert(root));
+    assert!(carried.0.insert(root));
     assert_eq!(
         svc.validate_closed_plan(&plan, root, &carried, &missing),
         Ok(())
@@ -465,16 +467,16 @@ where
     writer.row(&[CellWord::from(3_u64), span_ok]);
     let tbl = writer.finish();
 
-    let mut sources = crate::cross_file::concepts::framing::types::FileSourceMap::default();
-    let _prev_1 = sources.insert(
+    let mut sources = FileSourceMap::default();
+    let _prev_1 = sources.0.insert(
         FileId::from(1_u32),
         FileSource::OnDisk(SourcePath::from("missing.py")),
     );
-    let _prev_2 = sources.insert(
+    let _prev_2 = sources.0.insert(
         FileId::from(2_u32),
         FileSource::OnDisk(SourcePath::from("lazy.py")),
     );
-    let _prev_3 = sources.insert(
+    let _prev_3 = sources.0.insert(
         FileId::from(3_u32),
         FileSource::OnDisk(SourcePath::from("lazy.py")),
     );
@@ -497,13 +499,13 @@ where
     ))
     .locate_emit_candidates(&tbl, &shape, &emit, &sources)
     .expect("locate");
-    assert_eq!(places.len(), 4_usize);
+    assert_eq!(places.0.len(), 4_usize);
     // Row 0 & 1 (missing.py) must both resolve to (0,0) with only ONE read_bytes call.
-    assert_eq!(places[0].line, Line::from(0_u32));
-    assert_eq!(places[1].line, Line::from(0_u32));
+    assert_eq!(places.0[0].line, Line::from(0_u32));
+    assert_eq!(places.0[1].line, Line::from(0_u32));
     // Row 2 & 3 (lazy.py, offset 3 = line 2 col 1) must both locate properly.
-    assert_eq!(places[2].line, Line::from(2_u32));
-    assert_eq!(places[3].line, Line::from(2_u32));
+    assert_eq!(places.0[2].line, Line::from(2_u32));
+    assert_eq!(places.0[3].line, Line::from(2_u32));
     // Total reads: 1 for FileId 1 (negatively cached), 1 for FileId 2, 1 for FileId 3 = 3 reads!
     assert_eq!(observer.reads.load(Ordering::SeqCst), 3_usize);
     // FileId 2 was evicted when FileId 3 arrived under the 6-byte budget; FileId 1 tombstone stays.

@@ -23,5 +23,5 @@ fn cloned_catalog_lends_the_same_immutable_fragments() {
         .modules(&cases::catalog(&[("fragment", FRAGMENT)]))
         .expect("fragment");
     assert!(std::ptr::eq(parsed.as_ref(), parsed.clone().as_ref()));
-    assert_eq!(parsed.as_ref().len(), 1);
+    assert_eq!(parsed.as_ref().0.len(), 1);
 }

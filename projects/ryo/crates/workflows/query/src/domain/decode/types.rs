@@ -3,12 +3,14 @@ use super::constants::DEFAULT_ROW_LIMIT;
 use crate::domain::admit::types::FlagState;
 use core::fmt::{Display, Formatter, Result as FmtResult};
 use core::ops::{Deref, DerefMut};
+use core::slice::Iter as SliceIter;
 use instrumentation::PointName;
 use ryo_language::author::types::FilePath;
 use ryo_plan::lower::schema::RuleId;
 use ryo_relations::cells::types::NodeId;
 use ryo_table::table::types::{ByteSpan, ColumnName, RowCount};
 use ryo_tree::locate::types::Place;
+use std::vec::IntoIter as VecIntoIter;
 
 /// Ordered projection column headings for a single query.
 #[repr(transparent)]
@@ -43,7 +45,7 @@ impl From<QueryColumnHeadings> for Vec<ColumnName> {
 
 impl IntoIterator for QueryColumnHeadings {
     type Item = ColumnName;
-    type IntoIter = std::vec::IntoIter<ColumnName>;
+    type IntoIter = VecIntoIter<ColumnName>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.0.into_iter()
@@ -52,7 +54,7 @@ impl IntoIterator for QueryColumnHeadings {
 
 impl<'a> IntoIterator for &'a QueryColumnHeadings {
     type Item = &'a ColumnName;
-    type IntoIter = core::slice::Iter<'a, ColumnName>;
+    type IntoIter = SliceIter<'a, ColumnName>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.0.iter()
@@ -92,7 +94,7 @@ impl From<DecodedEmittedRows> for Vec<EmittedRow> {
 
 impl IntoIterator for DecodedEmittedRows {
     type Item = EmittedRow;
-    type IntoIter = std::vec::IntoIter<EmittedRow>;
+    type IntoIter = VecIntoIter<EmittedRow>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.0.into_iter()
@@ -101,7 +103,7 @@ impl IntoIterator for DecodedEmittedRows {
 
 impl<'a> IntoIterator for &'a DecodedEmittedRows {
     type Item = &'a EmittedRow;
-    type IntoIter = core::slice::Iter<'a, EmittedRow>;
+    type IntoIter = SliceIter<'a, EmittedRow>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.0.iter()

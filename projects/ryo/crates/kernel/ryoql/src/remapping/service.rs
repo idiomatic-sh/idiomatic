@@ -56,7 +56,7 @@ impl<I: Instruments> RemappingServicePort for RemappingService<I> {
                     continue;
                 };
                 let replacement = if let StepIdentified::Assigned(identity) = reference.1 {
-                    identities.get(&identity).copied().map(|identity| {
+                    identities.0.get(&identity).copied().map(|identity| {
                         SourceReference::Step(StepName(
                             reference.0.clone(),
                             StepIdentified::Assigned(identity),

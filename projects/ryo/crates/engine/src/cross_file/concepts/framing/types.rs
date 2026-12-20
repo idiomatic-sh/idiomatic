@@ -17,6 +17,7 @@ use crate::scan::types::BindingPlace;
 
 use crate::scan::types::{FileBytes, RequestPlace, ScanBinding};
 use rustc_hash::FxHashMap;
+use rustc_hash::FxHashSet;
 use ryo_language::author::types::FilePath;
 use ryo_language::author::types::SourcePath;
 use ryo_operators::prepare::types::{HostedNumber, InputNumber, PreparedProgram, RuleOrdinal};
@@ -231,20 +232,6 @@ pub struct BoundRequestFacts<T> {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RuleRelations(pub Vec<Relation>);
 
-impl core::ops::Deref for RuleRelations {
-    type Target = Vec<Relation>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl core::ops::DerefMut for RuleRelations {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
-    }
-}
-
 impl AsRef<[Relation]> for RuleRelations {
     fn as_ref(&self) -> &[Relation] {
         &self.0
@@ -257,116 +244,19 @@ impl From<Vec<Relation>> for RuleRelations {
     }
 }
 
-impl FromIterator<Relation> for RuleRelations {
-    fn from_iter<T>(iter: T) -> Self
-    where
-        T: IntoIterator<Item = Relation>,
-    {
-        Self(iter.into_iter().collect())
-    }
-}
-
-impl IntoIterator for RuleRelations {
-    type Item = Relation;
-    type IntoIter = std::vec::IntoIter<Relation>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.0.into_iter()
-    }
-}
-
-impl<'a> IntoIterator for &'a RuleRelations {
-    type Item = &'a Relation;
-    type IntoIter = core::slice::Iter<'a, Relation>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.0.iter()
-    }
-}
-
-impl PartialEq<Vec<Relation>> for RuleRelations {
-    fn eq(&self, other: &Vec<Relation>) -> bool {
-        self.0 == *other
-    }
-}
-
-impl PartialEq<[Relation]> for RuleRelations {
-    fn eq(&self, other: &[Relation]) -> bool {
-        self.0.as_slice() == other
-    }
-}
-
-impl<const N: usize> PartialEq<[Relation; N]> for RuleRelations {
-    fn eq(&self, other: &[Relation; N]) -> bool {
-        self.0.as_slice() == other.as_slice()
-    }
-}
-
 /// Bound host tables keyed by [`HostedNumber`] for a single cross-file request.
 #[repr(transparent)]
 #[derive(Debug)]
 pub struct BoundHostTables<T>(pub FxHashMap<HostedNumber, T>);
 
-impl<T> Default for BoundHostTables<T> {
-    fn default() -> Self {
-        Self(FxHashMap::default())
-    }
-}
-
-impl<T> core::ops::Deref for BoundHostTables<T> {
-    type Target = FxHashMap<HostedNumber, T>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl<T> core::ops::DerefMut for BoundHostTables<T> {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
-    }
-}
-
-impl<T> IntoIterator for BoundHostTables<T> {
-    type Item = (HostedNumber, T);
-    type IntoIter = std::collections::hash_map::IntoIter<HostedNumber, T>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.0.into_iter()
-    }
-}
-
 /// Carried crossing plan node identifiers protected during cross-file execution.
 #[repr(transparent)]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct CarriedNodeSet(pub rustc_hash::FxHashSet<PlanNodeId>);
+pub struct CarriedNodeSet(pub FxHashSet<PlanNodeId>);
 
-impl core::ops::Deref for CarriedNodeSet {
-    type Target = rustc_hash::FxHashSet<PlanNodeId>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl core::ops::DerefMut for CarriedNodeSet {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
-    }
-}
-
-impl From<rustc_hash::FxHashSet<PlanNodeId>> for CarriedNodeSet {
-    fn from(value: rustc_hash::FxHashSet<PlanNodeId>) -> Self {
+impl From<FxHashSet<PlanNodeId>> for CarriedNodeSet {
+    fn from(value: FxHashSet<PlanNodeId>) -> Self {
         Self(value)
-    }
-}
-
-impl FromIterator<PlanNodeId> for CarriedNodeSet {
-    fn from_iter<T>(iter: T) -> Self
-    where
-        T: IntoIterator<Item = PlanNodeId>,
-    {
-        Self(iter.into_iter().collect())
     }
 }
 
@@ -375,32 +265,9 @@ impl FromIterator<PlanNodeId> for CarriedNodeSet {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FileSourceMap<'a>(pub FxHashMap<FileId, FileSource<'a>>);
 
-impl<'a> core::ops::Deref for FileSourceMap<'a> {
-    type Target = FxHashMap<FileId, FileSource<'a>>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl core::ops::DerefMut for FileSourceMap<'_> {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
-    }
-}
-
 impl<'a> From<FxHashMap<FileId, FileSource<'a>>> for FileSourceMap<'a> {
     fn from(value: FxHashMap<FileId, FileSource<'a>>) -> Self {
         Self(value)
-    }
-}
-
-impl<'a> FromIterator<(FileId, FileSource<'a>)> for FileSourceMap<'a> {
-    fn from_iter<T>(iter: T) -> Self
-    where
-        T: IntoIterator<Item = (FileId, FileSource<'a>)>,
-    {
-        Self(iter.into_iter().collect())
     }
 }
 
@@ -409,32 +276,9 @@ impl<'a> FromIterator<(FileId, FileSource<'a>)> for FileSourceMap<'a> {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MissingFiles(pub BTreeSet<FileId>);
 
-impl core::ops::Deref for MissingFiles {
-    type Target = BTreeSet<FileId>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl core::ops::DerefMut for MissingFiles {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
-    }
-}
-
 impl From<BTreeSet<FileId>> for MissingFiles {
     fn from(value: BTreeSet<FileId>) -> Self {
         Self(value)
-    }
-}
-
-impl FromIterator<FileId> for MissingFiles {
-    fn from_iter<T>(iter: T) -> Self
-    where
-        T: IntoIterator<Item = FileId>,
-    {
-        Self(iter.into_iter().collect())
     }
 }
 

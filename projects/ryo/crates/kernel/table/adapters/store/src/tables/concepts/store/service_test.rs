@@ -504,7 +504,7 @@ fn release_drops_only_the_supplied_owner_and_returns_the_final_buffer() {
     service.release(retained_table);
     assert_eq!(ownership.strong_count(), 0);
     let mut writer = service.write_filled(&prepared);
-    assert_eq!(writer.take().capacity(), 1);
+    assert_eq!(writer.take().0.capacity(), 1);
 }
 
 /// Distinct keys are visited in sorted order, but deduplication retains first appearances.
@@ -543,11 +543,14 @@ fn check_empty_writers(
     rows: RowCount,
 ) {
     let empty_column = Vec::<CellWord>::new();
-    assert_eq!(service.write(prepared, rows).take(), empty_column);
+    assert_eq!(service.write(prepared, rows).take().0, empty_column);
     assert_eq!(
-        service.write_prefix(prepared, width, rows).take(),
+        service.write_prefix(prepared, width, rows).take().0,
         empty_column
     );
-    assert_eq!(service.write_retained(prepared, rows).take(), empty_column);
-    assert_eq!(service.write_filled(prepared).take(), empty_column);
+    assert_eq!(
+        service.write_retained(prepared, rows).take().0,
+        empty_column
+    );
+    assert_eq!(service.write_filled(prepared).take().0, empty_column);
 }

@@ -176,7 +176,7 @@ impl<ChecksOps: ChecksServicePort, ResolveOps: ResolveServicePort, I: Instrument
         if op.0 != OP_CYCLES
             && self.inputs.checks.has_call_arg(call, SlotName(ARG_KEYS)) == ArgPresence::Present
         {
-            for key in self.inputs.checks.arg_words(call, SlotName(ARG_KEYS))? {
+            for key in self.inputs.checks.arg_words(call, SlotName(ARG_KEYS))?.0 {
                 self.inputs
                     .checks
                     .ensure_new_column(&out, ColumnKey(&key.0), call.span)?;
@@ -261,7 +261,7 @@ impl<ChecksOps: ChecksServicePort, ResolveOps: ResolveServicePort, I: Instrument
         }
         let mut fields = Vec::new();
         if self.inputs.checks.has_call_arg(call, SlotName(ARG_KEYS)) == ArgPresence::Present {
-            for key in self.inputs.checks.arg_words(call, SlotName(ARG_KEYS))? {
+            for key in self.inputs.checks.arg_words(call, SlotName(ARG_KEYS))?.0 {
                 let root_key =
                     self.inputs
                         .checks
@@ -364,7 +364,7 @@ impl<ChecksOps: ChecksServicePort, ResolveOps: ResolveServicePort, I: Instrument
         }
         let mut fields = Vec::new();
         if checks.has_call_arg(call, SlotName(ARG_KEYS)) == ArgPresence::Present {
-            for key in checks.arg_words(call, SlotName(ARG_KEYS))? {
+            for key in checks.arg_words(call, SlotName(ARG_KEYS))?.0 {
                 let root_key = checks.find_column(&from.fields, ColumnKey(&key.0), call.span)?;
                 let edge_key = checks.find_column(&edges.fields, ColumnKey(&key.0), call.span)?;
                 if root_key.kind != edge_key.kind {

@@ -59,9 +59,9 @@ ryo_language::fills! {
             let expressions = &mut file.buffers.positions;
             for kind in [Node::Assign, Node::AnnAssign, Node::NamedExpr] {
                 for Numbered { id, .. } in owner.nodes.nodes_of_kind(&file.syntax, Kind::Node(kind)) {
-                    expressions.clear();
-                    expressions.extend(children.expressions_of(&file.syntax, id));
-                    let count = expressions.len();
+                    expressions.0.clear();
+                    expressions.0.extend(children.expressions_of(&file.syntax, id));
+                    let count = expressions.0.len();
                     let (targets, value) = if kind == Node::Assign {
                         (count.saturating_sub(1), count.saturating_sub(1))
                     } else if kind == Node::AnnAssign && count == 3 {
@@ -71,7 +71,7 @@ ryo_language::fills! {
                     } else {
                         (0, 0)
                     };
-                    let Some(&value) = expressions.get(value) else {
+                    let Some(&value) = expressions.0.get(value) else {
                         continue;
                     };
                     let known = Option::from(owner.nodes.place_of_id(file.syntax.tree, value))
@@ -110,7 +110,7 @@ ryo_language::fills! {
                             scope = up;
                         }
                     };
-                    for &binding in expressions.iter().take(targets) {
+                    for &binding in expressions.0.iter().take(targets) {
                         if crate::domain::syntax::types::kind_of(ryo_language::Element::from((file.syntax.table,binding)).kind) != Kind::Node(Node::Name) {
                             continue;
                         }

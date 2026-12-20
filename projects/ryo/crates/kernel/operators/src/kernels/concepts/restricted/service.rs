@@ -62,7 +62,7 @@ impl<
         &mut self,
         target: RestrictedTarget<'r, S>,
         inner_args: &'r AntijoinArguments,
-        stack: &mut PendingAntiStack<'r, S>,
+        stack: &mut PendingAntiStack<PendingAnti<'r, S>>,
     ) -> Result<AntiPhase<'r, S>, OperatorFault> {
         let RestrictedTarget {
             id,
@@ -92,7 +92,7 @@ impl<
                 current: Some(left),
             });
         }
-        stack.push(PendingAnti {
+        stack.0.push(PendingAnti {
             id,
             node,
             args: inner_args,
@@ -245,11 +245,11 @@ impl<
                 FrameLoan(&mut *self.session.buffers),
             ))
             .temporary_writer(WriterSlot::Output(id), &node.shape, rows)?;
-            let outcome = pair_antijoin::<O, _, _, _>(
-                self.session.owner.pair_policy(),
-                &left_read,
-                right,
-                &mut writer,
+            let outcome = RestrictedService {
+                kit: self.session.owner,
+                session: (&left_read, right, &mut writer),
+            }
+            .run_pair_antijoin(
                 args,
                 AntijoinShapes {
                     left: left_shape,
@@ -282,23 +282,27 @@ impl<
     }
 }
 
-/// Bind `O::Pair` through named reader parameters so GAT outlives resolve on 1.97+.
-fn pair_antijoin<'p, O, L, R, W>(
-    policy: &'p O::Policy,
-    left: &'p L,
-    right: &'p R,
-    writer: &'p mut W,
-    args: &AntijoinArguments,
-    shapes: AntijoinShapes<'_>,
-    domain: FileDomain,
-) -> Result<(), OperatorFault>
+impl<'p, O, L, R, W> RestrictedService<&'p O, (&'p L, &'p R, &'p mut W)>
 where
     O: PairedBindingServicePort + 'p,
     L: TableColumnsServicePort + 'p,
     R: TableReadServicePort + 'p,
     W: RowWriteServicePort + 'p,
 {
-    O::Pair::from((policy, left, right, [], writer)).antijoin(args, shapes, domain.into())
+    /// Run a paired antijoin with named reader parameters for GAT outlives checking.
+    fn run_pair_antijoin(
+        self,
+        args: &AntijoinArguments,
+        shapes: AntijoinShapes<'_>,
+        domain: FileDomain,
+    ) -> Result<(), OperatorFault> {
+        let (left, right, writer) = self.session;
+        O::Pair::from((self.kit.pair_policy(), left, right, [], writer)).antijoin(
+            args,
+            shapes,
+            domain.into(),
+        )
+    }
 }
 
 impl<I, O, S: Tables> FrameAccessServicePort

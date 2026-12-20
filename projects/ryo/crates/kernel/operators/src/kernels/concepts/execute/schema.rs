@@ -1,6 +1,8 @@
 //! Pull-planning schemas and resumable kernel state for operator dispatch.
 use crate::kernels::concepts::axis::schema::AxisPlan;
-use crate::kernels::concepts::keyed::schema::{PairProbePhase, PendingAntiStack, PendingPairFrame};
+use crate::kernels::concepts::keyed::schema::{
+    PairProbePhase, PendingAnti, PendingAntiStack, PendingPairFrame,
+};
 use crate::kernels::types::{Evaluation, KernelOutcome};
 use crate::operands::types::NullKeyPolicy;
 use crate::operator_catalog::concepts::paired_columns::schema::WrittenStep;
@@ -10,6 +12,8 @@ use crate::operator_catalog::types::{AntijoinArguments, RenderSyntaxArguments, S
 use crate::prepare::types::BoundNode;
 use crate::run::types::{NodeTable, TableHandle};
 use crate::steps::types::{PlanNodeId, SourceOrdinal};
+use core::ops::Deref;
+use core::ops::DerefMut;
 use instrumentation::{CountAmount, Instruments};
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
@@ -140,7 +144,7 @@ where
 #[derive(Clone, Copy)]
 pub(crate) struct PrimaryReader<'a, R>(pub(crate) Option<&'a R>);
 
-impl<'a, R> core::ops::Deref for PrimaryReader<'a, R> {
+impl<'a, R> Deref for PrimaryReader<'a, R> {
     type Target = Option<&'a R>;
 
     fn deref(&self) -> &Self::Target {
@@ -159,7 +163,7 @@ impl<'a, R> From<Option<&'a R>> for PrimaryReader<'a, R> {
 #[derive(Clone, Copy)]
 pub(crate) struct ExtraReaders<R>(pub(crate) [Option<R>; 3]);
 
-impl<R> core::ops::Deref for ExtraReaders<R> {
+impl<R> Deref for ExtraReaders<R> {
     type Target = [Option<R>; 3];
 
     fn deref(&self) -> &Self::Target {
@@ -167,7 +171,7 @@ impl<R> core::ops::Deref for ExtraReaders<R> {
     }
 }
 
-impl<R> core::ops::DerefMut for ExtraReaders<R> {
+impl<R> DerefMut for ExtraReaders<R> {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.0
     }
@@ -181,7 +185,7 @@ impl<R> From<[Option<R>; 3]> for ExtraReaders<R> {
 
 /// Whether an execution step can proceed immediately or must await an upstream node.
 #[cfg_attr(test, derive(Debug, PartialEq, Eq))]
-pub(in crate::kernels) enum NodeDemand {
+pub(in crate::kernels) enum ExecuteNodeDemand {
     /// No upstream node is missing.
     Ready,
     /// Upstream `PlanNodeId` must run before resuming.
@@ -208,7 +212,7 @@ impl<R> Default for PulledReaders<R> {
     }
 }
 
-impl<R> core::ops::Deref for PulledReaders<R> {
+impl<R> Deref for PulledReaders<R> {
     type Target = Vec<R>;
 
     fn deref(&self) -> &Self::Target {
@@ -216,7 +220,7 @@ impl<R> core::ops::Deref for PulledReaders<R> {
     }
 }
 
-impl<R> core::ops::DerefMut for PulledReaders<R> {
+impl<R> DerefMut for PulledReaders<R> {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.0
     }
@@ -290,7 +294,7 @@ where
     /// Next unchecked input ordinal when resuming an N-ary `Call::Union` after `NeedNode`.
     pub union_next: usize,
     /// Pending outer antijoin frames awaiting unwind (released on completion or abort).
-    pub anti_stack: PendingAntiStack<'a, S>,
+    pub anti_stack: PendingAntiStack<PendingAnti<'a, S>>,
     /// Lazily allocated keyed partner pushdown state for heavy two-source `Call::Select` steps.
     pub pair_probe: Option<Box<PairProbeState<'a, S>>>,
 }

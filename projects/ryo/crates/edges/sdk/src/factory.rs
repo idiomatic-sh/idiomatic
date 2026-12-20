@@ -158,7 +158,11 @@ use ryo_programs::load::interface::LoadServicePort;
 use ryo_programs::program_snapshot::interface::ProgramSnapshotServicePort;
 use ryo_programs::selection::interface::SelectionServicePort as _;
 use ryo_query::inbound::use_cases::query::errors::QueryError as CoreQueryError;
+use ryo_query::inbound::use_cases::query::errors::QueryError;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
+use ryo_query::inbound::use_cases::query::types::BatchQueryOutcomes;
+use ryo_query::inbound::use_cases::query::types::BatchQueryRequests;
+use ryo_query::inbound::use_cases::query::types::QueryKeptScopes;
 use ryo_query::inbound::use_cases::query::types::{
     BatchQueryRequest, CacheSelection, ClosedWorkersLimit, CorpusSelection, EmptyHeadings,
     MemorySelection, PackCacheSelection, QueryBatchReport, QueryBuildIdentity,
@@ -175,6 +179,7 @@ use ryo_relations::cells::types::FileId;
 use ryo_relations::description::interface::DescriptionServicePort;
 use ryo_relations::description::types::{HostedRelation, KindVocabularies, LanguageName};
 use ryo_relations::terms::interface::{Term, TermsServicePort};
+use ryo_relations::terms::types::WordTexts;
 use ryo_relations::terms::types::{
     AbsenceCause, DeclaredTerm, Symbol, SymbolMeaning, UnknownName, UnknownReason, WordBlock,
     Wordness,
@@ -201,6 +206,7 @@ use ryo_store::tables::concepts::{
     prepared_shape, store, worker_column, worker_reader, worker_room, worker_table, worker_writer,
 };
 use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::intern::types::TextIds;
 use ryo_symbols::intern::types::{Dictionary, DictionaryRestoreFault, DictionarySnapshot};
 use ryo_symbols::lookup::interface::LookupServicePort;
 use ryo_symbols::lookup::types::{
@@ -1042,7 +1048,7 @@ impl<I: Instruments> InternServicePort for SdkInternService<I> {
         &self,
         words: &mut Dictionary,
         input: impl IntoIterator<Item = Result<B, E>>,
-        ids: &mut ryo_symbols::intern::types::TextIds,
+        ids: &mut TextIds,
     ) -> Result<(), E>
     where
         B: AsRef<[u8]>,
@@ -1126,7 +1132,7 @@ impl<I: Instruments> TermsServicePort for SdkTermsService<I> {
         raw_terms(Off).reason_name(cause)
     }
 
-    fn words_of(&self, block: WordBlock) -> ryo_relations::terms::types::WordTexts {
+    fn words_of(&self, block: WordBlock) -> WordTexts {
         raw_terms(self.kit.clone()).words_of(block)
     }
 
@@ -2418,16 +2424,13 @@ where
         self.0.query(request)
     }
 
-    fn query_batch(
-        &self,
-        requests: ryo_query::inbound::use_cases::query::types::BatchQueryRequests,
-    ) -> ryo_query::inbound::use_cases::query::types::BatchQueryOutcomes {
+    fn query_batch(&self, requests: BatchQueryRequests) -> BatchQueryOutcomes<QueryError> {
         self.0.query_batch(requests)
     }
 
     fn query_batch_with_tally(
         &self,
-        requests: ryo_query::inbound::use_cases::query::types::BatchQueryRequests,
+        requests: BatchQueryRequests,
     ) -> QueryBatchReport<CoreQueryError> {
         self.0.query_batch_with_tally(requests)
     }
@@ -2448,10 +2451,7 @@ where
         self.0.cache_read()
     }
 
-    fn cache_keep(
-        &self,
-        scopes: ryo_query::inbound::use_cases::query::types::QueryKeptScopes,
-    ) -> Result<QueryCacheKeepOutcome, CoreQueryError> {
+    fn cache_keep(&self, scopes: QueryKeptScopes) -> Result<QueryCacheKeepOutcome, CoreQueryError> {
         self.0.cache_keep(scopes)
     }
 
@@ -2508,16 +2508,13 @@ where
         self.get().query(request)
     }
 
-    fn query_batch(
-        &self,
-        requests: ryo_query::inbound::use_cases::query::types::BatchQueryRequests,
-    ) -> ryo_query::inbound::use_cases::query::types::BatchQueryOutcomes {
+    fn query_batch(&self, requests: BatchQueryRequests) -> BatchQueryOutcomes<QueryError> {
         self.get().query_batch(requests)
     }
 
     fn query_batch_with_tally(
         &self,
-        requests: ryo_query::inbound::use_cases::query::types::BatchQueryRequests,
+        requests: BatchQueryRequests,
     ) -> QueryBatchReport<CoreQueryError> {
         self.get().query_batch_with_tally(requests)
     }
@@ -2538,10 +2535,7 @@ where
         self.get().cache_read()
     }
 
-    fn cache_keep(
-        &self,
-        scopes: ryo_query::inbound::use_cases::query::types::QueryKeptScopes,
-    ) -> Result<QueryCacheKeepOutcome, CoreQueryError> {
+    fn cache_keep(&self, scopes: QueryKeptScopes) -> Result<QueryCacheKeepOutcome, CoreQueryError> {
         self.get().cache_keep(scopes)
     }
 

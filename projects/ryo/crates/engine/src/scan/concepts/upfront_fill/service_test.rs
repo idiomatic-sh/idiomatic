@@ -122,7 +122,7 @@ fn check(service: &impl UpfrontFillServicePort) {
         &[BindingNumber(Count::from(0_usize))],
         &[Verdict::Skip],
     );
-    assert_eq!(rels, []);
+    assert_eq!(rels.0, []);
 }
 
 #[test]
@@ -198,10 +198,13 @@ fn collect_upfront_relations_keeps_covered_filled_semantic_relations_lazy() {
 
     let upfront =
         subject().collect_upfront_relations(&snapshot, &group, &[binding_num], &[Verdict::Run]);
-    assert!(upfront.contains(&node_rel), "node tables filled up front");
-    assert!(upfront.contains(&absent_rel), "absent rel filled up front");
+    assert!(upfront.0.contains(&node_rel), "node tables filled up front");
     assert!(
-        !upfront.contains(&covered_lazy_rel),
+        upfront.0.contains(&absent_rel),
+        "absent rel filled up front"
+    );
+    assert!(
+        !upfront.0.contains(&covered_lazy_rel),
         "covered provider-filled semantic relations must remain lazy before Screen::checks"
     );
 }
@@ -238,7 +241,7 @@ impl<T: TableFill> WitnessServicePort for Witness<'_, T> {
         let Witness(output) = self;
         // Write 1 column when the project relation requires more, triggering TableError.
         let mut col = output.take();
-        col.push(CellWord::from(1_u64));
+        col.0.push(CellWord::from(1_u64));
         output.column(col);
         WitnessAvailability::Known
     }
@@ -551,7 +554,7 @@ fn collect_upfront_relations_defers_asked_first_semantic_fills_and_indexes_upfro
         &[Verdict::Skip, Verdict::Run],
     );
     assert_eq!(
-        rels,
+        rels.0,
         vec![Relation::FilesystemFile],
         "covered asked_first semantic relations must stay lazy; only upfront-eligible relations of non-Skip bindings are collected"
     );
@@ -562,7 +565,7 @@ fn collect_upfront_relations_defers_asked_first_semantic_fills_and_indexes_upfro
         &[b0, b1],
         &[Verdict::Skip, Verdict::Skip],
     );
-    assert_eq!(all_skipped, []);
+    assert_eq!(all_skipped.0, []);
 }
 
 fn bound_programs(

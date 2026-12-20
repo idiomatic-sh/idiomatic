@@ -1,5 +1,5 @@
 //! Ordered language registrations.
-use super::types::SkippedDirectories;
+use super::types::LanguageSkippedDirectories;
 use crate::author::types::SourcePath;
 use crate::connection::concepts::walk_engine::interface::WalkEngineServicePort;
 use crate::connection::types::LanguageConnection;
@@ -18,7 +18,7 @@ pub trait LanguagesServicePort: Send + Sync {
     /// Test a path against the registered languages.
     fn reads(&self, path: SourcePath<'_>) -> Recognition;
     /// Collect owners for each skipped directory.
-    fn skipped(&self) -> SkippedDirectories<'_>;
+    fn skipped(&self) -> LanguageSkippedDirectories<'_>;
     /// Export indexed vocabulary slots in registration order.
     fn collect(&self) -> KindVocabularies;
 }

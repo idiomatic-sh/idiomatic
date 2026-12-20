@@ -32,6 +32,7 @@ use crate::operator_catalog::types::{
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::BoundNode;
 use crate::run::concepts::worker_output::interface::WorkerOutputServicePort as _;
+use crate::run::concepts::worker_output::types::WrittenTable;
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::concepts::writers::interface::WriterSessionServicePort as _;
 use crate::run::concepts::writers::interface::WritersServicePort as Writers;
@@ -431,9 +432,10 @@ where
             .render(args, shape)?;
             out.finish()
         };
-        run.output = run.buffers.store.publish_output(
-            crate::run::concepts::worker_output::types::WrittenTable::Materialized(result),
-        );
+        run.output = run
+            .buffers
+            .store
+            .publish_output(WrittenTable::Materialized(result));
         Ok(())
     }
 
@@ -535,11 +537,10 @@ where
                     ))
                     .columns(unary, shape)?;
                     let result = TableWriteServicePort::finish(out);
-                    run.output = run.buffers.store.publish_output(
-                        crate::run::concepts::worker_output::types::WrittenTable::Materialized(
-                            result,
-                        ),
-                    );
+                    run.output = run
+                        .buffers
+                        .store
+                        .publish_output(WrittenTable::Materialized(result));
                     return Ok(());
                 }
                 let state = &mut run.buffers.scratch;

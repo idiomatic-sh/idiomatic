@@ -3,7 +3,8 @@
 use super::interface::WalkedModelServicePort;
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::{
-    DecodedText, HeadingLevel, MarkdownFile, MarkdownSyntax, MarkerName, Modelled, SectionedFile,
+    HeadingLevel, MarkdownDecodedText, MarkdownFile, MarkdownSyntax, MarkerName, Modelled,
+    SectionedFile,
 };
 use crate::domain::labels::types::{Defined, LabelText};
 use crate::domain::model::types::{Holding, Section, SectionPlace, Sections, Up};
@@ -134,8 +135,10 @@ impl<I: Instruments, V: FileViewServicePort<Instruments = I>> WalkedModelService
         let of = self.view.kind(syntax, at);
         if of == Kind::Node(Node::Definition) {
             match self.view.decoded(syntax, at) {
-                DecodedText::Recorded(label) => Defined::Label(LabelText(<&str>::from(label))),
-                DecodedText::Unrecorded => Defined::Nothing,
+                MarkdownDecodedText::Recorded(label) => {
+                    Defined::Label(LabelText(<&str>::from(label)))
+                }
+                MarkdownDecodedText::Unrecorded => Defined::Nothing,
             }
         } else if of == Kind::Node(Node::FootnoteDefinition) {
             match self.view.named_by(syntax, at) {

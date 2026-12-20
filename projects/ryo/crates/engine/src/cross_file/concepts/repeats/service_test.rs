@@ -20,6 +20,7 @@ use ryo_operators::steps::types::RelationInput;
 use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
 
+use crate::cross_file::concepts::framing::types::CarriedNodeSet;
 use ryo_relations::catalog::interface::CatalogServicePort as _;
 use ryo_relations::catalog::schema::FilesystemFile;
 use ryo_relations::cells::interface::RelationsItem as _;
@@ -100,18 +101,20 @@ where
         .into();
     let programs = crate::cross_file::service_test::make_programs_with_bases(&[file_name]);
     let rule = RuleOrdinal::from(0_u32);
-    let mut restored = crate::cross_file::concepts::framing::types::CarriedNodeSet::default();
+    let mut restored = CarriedNodeSet::default();
     assert_eq!(
-        service.compute_reusable_nodes(&programs, rule, &plan, root, &restored),
+        service
+            .compute_reusable_nodes(&programs, rule, &plan, root, &restored)
+            .0,
         vec![NodeReuseCandidate {
             node: input,
             deps: ReuseDeps::INVENTORY
         }]
     );
-    assert!(restored.insert(input));
+    assert!(restored.0.insert(input));
     assert_eq!(
         service.compute_reusable_nodes(&programs, rule, &plan, root, &restored),
-        Vec::<NodeReuseCandidate>::new()
+        super::types::ReusableNodes(Vec::new())
     );
     let factory = Store::default();
     let mut buffers =

@@ -10,6 +10,7 @@ use crate::fixtures::SyntaxFixture;
 use crate::fixtures::contract::QuietKit;
 use ruff_python_ast::{AnyNodeRef, PySourceType};
 use ruff_python_parser::ParseOptions;
+use ryo_language::Position;
 use ryo_language::TreesServicePort as FileTrees;
 
 /// A source.
@@ -62,7 +63,7 @@ fn subject(source: Input) -> &'static str {
         .resolutions(file, &mut types);
         for numbered in crate::fixtures::contracts::nodes().typed_nodes(file) {
             if let AnyNodeRef::StmtExpr(statement) = numbered.node
-                && let Some(found) = Option::<ryo_language::Position>::from(
+                && let Some(found) = Option::<Position>::from(
                     crate::fixtures::contracts::nodes().id_of(&*statement.value),
                 )
                 .and_then(|id| types.get(usize::try_from(u32::from(id)).unwrap_or(usize::MAX)))

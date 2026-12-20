@@ -1,6 +1,7 @@
 //! Unit cases for `ImportsService`.
 use super::interface::ImportsServicePort;
 use super::interface::StaticImportRowsServicePort as _;
+use super::types::TypeScriptImportSource;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::extras::types::Extra;
@@ -73,8 +74,7 @@ fn subject(service: &impl ImportsServicePort, (): ()) -> bool {
         FileTrees::lookup(&ryo_provider_fixtures::trees(QuietKit)).clone(),
     );
     let mut sink = syntax.word_sink(&mut dict, &mut buf);
-    service.import_source(&file, &mut sink, Position::from(0_u32))
-        == super::types::ImportSource::Absent
+    service.import_source(&file, &mut sink, Position::from(0_u32)) == TypeScriptImportSource::Absent
 }
 
 #[test]
@@ -137,7 +137,7 @@ where
     );
     assert_eq!(
         service.import_source(&input, &mut sink, 1_u32.into()),
-        super::types::ImportSource::Present(1_u32.into())
+        TypeScriptImportSource::Present(1_u32.into())
     );
     let mut static_import_out = fixture::rows([]);
     let static_import_expected = fixture::rows([StaticImportRow {

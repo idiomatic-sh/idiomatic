@@ -2,6 +2,7 @@
 use crate::domain::tokens::types::Token;
 use ryo_language::ExpressionShapeRow;
 use ryo_language::Position;
+use std::ops::Deref;
 
 /// Both positions use the file's node identifiers, including embedded segments.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,9 +53,9 @@ impl From<ExpressionShapeRowMatch> for Option<ExpressionShapeRow> {
 /// Borrowed slice of per-node structural shape classes.
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct ShapeClasses<'a>(pub &'a [Option<Position>]);
+pub(crate) struct ExpressionShapeClasses<'a>(pub &'a [Option<Position>]);
 
-impl std::ops::Deref for ShapeClasses<'_> {
+impl Deref for ExpressionShapeClasses<'_> {
     type Target = [Option<Position>];
     fn deref(&self) -> &Self::Target {
         self.0

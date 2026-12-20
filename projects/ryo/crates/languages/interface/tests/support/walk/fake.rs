@@ -358,10 +358,12 @@ impl<D: Dictionaries, Q: DiagnosticsServicePort + Clone + Send + Sync + 'static>
                     .dictionaries
                     .intern(request.words, TextBytes::from(&b"tag"[..]));
                 for &at in &tokens {
-                    col_nodes.push(CellWord::from(u64::from(
+                    col_nodes.0.push(CellWord::from(u64::from(
                         ryo_relations::cells::factory::new(Off).node_id(file.file, at),
                     )));
-                    col_labels.push(CellWord::from(u64::from(u32::from(label))));
+                    col_labels
+                        .0
+                        .push(CellWord::from(u64::from(u32::from(label))));
                 }
                 sink.column(col_nodes);
                 sink.column(col_labels);

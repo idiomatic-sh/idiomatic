@@ -221,7 +221,7 @@ impl<K: Instruments, I: ValidationServicePort + 'static> ReplayCase<K, I> for Li
         checks.check(
             "linked-admission-and-parameters",
             match actual {
-                Ok(parameters) if *expected == parameters.len() => Ok(()),
+                Ok(parameters) if *expected == parameters.0.len() => Ok(()),
                 result => Err(ReplayError::new(format!(
                     "expected admission with {expected} parameters, observed {result:?}"
                 ))),

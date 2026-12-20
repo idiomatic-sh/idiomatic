@@ -2,6 +2,7 @@
 use super::interface::FactNotesServicePort;
 use super::types::{DottedPath, ImportForm, ImportNote, ImportSpelling, Level, Note};
 use crate::domain::node::interface::NodeServicePort;
+use crate::domain::node::types::NodePosition;
 use crate::domain::node::types::{Numbered, SyntaxFile};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
@@ -83,9 +84,7 @@ impl<I: Instruments, G: NodeServicePort + Send + Sync + 'static> FactNotesServic
                 }
                 let module_clean = written_module.trim_start_matches('.');
                 for alias in aliases {
-                    let crate::domain::node::types::NodePosition::Present(id) =
-                        self.nodes.id_of(alias)
-                    else {
+                    let NodePosition::Present(id) = self.nodes.id_of(alias) else {
                         continue;
                     };
                     let span = Element::from((table, id)).span;

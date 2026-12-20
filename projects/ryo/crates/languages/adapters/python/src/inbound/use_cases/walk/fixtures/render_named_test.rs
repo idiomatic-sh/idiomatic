@@ -158,7 +158,7 @@ fn check_named_schema_mismatch<F>(
     };
     let short = F::Named::from((&mut *facts, &mut short_out[..])).named(mismatch_req);
     if !matches!(
-        short.as_slice(),
+        short.0.as_slice(),
         [Err(WalkError::Library), Err(WalkError::Library)]
     ) || unknown_sink.puts != 0
     {
@@ -172,9 +172,9 @@ fn check_named_schema_mismatch<F>(
         relations: &mismatch_refs,
         words: named_words,
     });
-    if mismatch_results.len() != 2_usize
-        || !matches!(mismatch_results[0], Err(WalkError::Unsupported))
-        || !matches!(mismatch_results[1], Ok(FileRows::Complete))
+    if mismatch_results.0.len() != 2_usize
+        || !matches!(mismatch_results.0[0], Err(WalkError::Unsupported))
+        || !matches!(mismatch_results.0[1], Ok(FileRows::Complete))
         || unknown_sink.puts != 0
         || valid_sink.puts == 0
     {
@@ -411,17 +411,17 @@ impl Receive for NamedOrder<'_> {
             words: &mut named_words,
         };
         let results = F::Named::from((&mut *facts, &mut sinks[..])).named(named_req);
-        if results.len() != 2_usize {
+        if results.0.len() != 2_usize {
             faults.push(format!("expected 2 named results for {path}"));
             return;
         }
-        if let Err(err) = &results[0] {
+        if let Err(err) = &results.0[0] {
             faults.push(format!("indent-region failed for {path}: {err:?}"));
         }
-        if !matches!(results[1], Err(WalkError::Unsupported)) {
+        if !matches!(results.0[1], Err(WalkError::Unsupported)) {
             faults.push(format!(
                 "unknown named relation did not return Unsupported: {:?}",
-                results[1]
+                results.0[1]
             ));
         }
         if indent_sink.columns.first().map_or(0_usize, Vec::len) < 1_usize {

@@ -1,6 +1,7 @@
 //! Mutable positions for active key and partner scans.
 use crate::operator_catalog::concepts::select_execution::schema::PairDirection;
 use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::RowBuffer;
 use ryo_table::table::types::{CellWord, Count, RowCount, RowNumber};
 use ryo_table::table_read::interface::TableReadServicePort as TableRead;
 /// Current position and bound column for a sequential key scan.
@@ -38,7 +39,7 @@ pub(super) enum Partner<'a, S: TableRead> {
         /// Key column of the partner.
         column: ColumnNumber,
         /// Reusable storage for the current key.
-        rows: ryo_table::table::types::RowBuffer,
+        rows: RowBuffer,
         /// First unread position in the buffer.
         index: Count,
     },

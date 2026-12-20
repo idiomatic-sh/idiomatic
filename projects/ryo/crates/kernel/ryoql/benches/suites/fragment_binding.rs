@@ -267,7 +267,7 @@ pub(crate) fn verify_invocation(
             call.span,
         )
         .map_err(|error| ReplayError::new(format!("expected hygienic identities: {error:?}")))?;
-    if identities.len() != fragment.steps.len() {
+    if identities.0.len() != fragment.steps.len() {
         return Err(ReplayError::new("unexpected identities"));
     }
     verify_contract(

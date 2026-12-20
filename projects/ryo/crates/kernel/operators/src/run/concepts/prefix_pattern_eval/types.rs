@@ -1,4 +1,5 @@
 //! Limits for speculative and requested pattern evaluation.
+use crate::prefix::types::PositionStack;
 use crate::prefix::types::{
     MatcherFileState, PrefixEpoch, PrefixKindDispatch, PrefixScratch, SpanEpochs,
 };
@@ -29,7 +30,7 @@ pub struct PatternState<'a> {
     /// Validation epochs of the current kind buckets.
     pub span_epochs: &'a mut SpanEpochs,
     /// Traversal stack reused across nested axis hops.
-    pub desc_stack: &'a mut crate::prefix::types::PositionStack,
+    pub desc_stack: &'a mut PositionStack,
     /// Dispatch for the active kind dictionary.
     pub dispatch_cache: &'a mut PrefixKindDispatch,
 }

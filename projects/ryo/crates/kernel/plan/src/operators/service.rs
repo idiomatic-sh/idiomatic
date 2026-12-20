@@ -127,7 +127,7 @@ impl<A: ArgumentsServicePort, P: ParsersServicePort, T: TextOpsServicePort, I: I
             }),
             OperatorName::Rows => {
                 let columns = self.arguments.take_columns(given, ArgKeyRef(ARG_COLUMNS))?;
-                let rows = self.parsers.take_constant_rows(given, &columns)?;
+                let rows = self.parsers.take_constant_rows(given, &columns.0)?;
                 OperatorCall::Rows(SharedRows::from(RowsArguments {
                     rows: rows.0,
                     columns: columns.0,
@@ -178,11 +178,11 @@ impl<A: ArgumentsServicePort, P: ParsersServicePort, T: TextOpsServicePort, I: I
             left_on: self
                 .arguments
                 .take_columns(given, ArgKeyRef(ARG_LEFT_ON))?
-                .into(),
+                .0,
             right_on: self
                 .arguments
                 .take_columns(given, ArgKeyRef(ARG_RIGHT_ON))?
-                .into(),
+                .0,
             left_order: self
                 .arguments
                 .take_column(given, ArgKeyRef(ARG_LEFT_ORDER))?,
@@ -190,7 +190,7 @@ impl<A: ArgumentsServicePort, P: ParsersServicePort, T: TextOpsServicePort, I: I
                 .arguments
                 .take_column(given, ArgKeyRef(ARG_RIGHT_ORDER))?,
             bound: self.parsers.take_bound(given)?,
-            output: self.parsers.take_output_columns(given)?.into(),
+            output: self.parsers.take_output_columns(given)?.0,
         }))
     }
 
@@ -205,18 +205,18 @@ impl<A: ArgumentsServicePort, P: ParsersServicePort, T: TextOpsServicePort, I: I
             left_on: self
                 .arguments
                 .take_columns(given, ArgKeyRef(ARG_LEFT_ON))?
-                .into(),
+                .0,
             right_on: self
                 .arguments
                 .take_columns(given, ArgKeyRef(ARG_RIGHT_ON))?
-                .into(),
+                .0,
             left_order: self
                 .arguments
                 .take_column(given, ArgKeyRef(ARG_LEFT_ORDER))?,
             right_order: self
                 .arguments
                 .take_column(given, ArgKeyRef(ARG_RIGHT_ORDER))?,
-            output: self.parsers.take_output_columns(given)?.into(),
+            output: self.parsers.take_output_columns(given)?.0,
         }))
     }
 
@@ -235,10 +235,7 @@ impl<A: ArgumentsServicePort, P: ParsersServicePort, T: TextOpsServicePort, I: I
                 .take_column(given, ArgKeyRef(ARG_DESTINATION))?,
             order: self.arguments.take_column(given, ArgKeyRef(ARG_ORDER))?,
             edge: self.arguments.take_column(given, ArgKeyRef(ARG_EDGE))?,
-            keys: self
-                .arguments
-                .take_columns(given, ArgKeyRef(ARG_KEYS))?
-                .into(),
+            keys: self.arguments.take_columns(given, ArgKeyRef(ARG_KEYS))?.0,
             output: self.arguments.take_column(given, ArgKeyRef(ARG_OUTPUT))?,
         }))
     }
@@ -246,10 +243,7 @@ impl<A: ArgumentsServicePort, P: ParsersServicePort, T: TextOpsServicePort, I: I
     /// Build `worklist` operator call from consumed arguments.
     fn build_worklist(&self, given: &mut GivenArgs<'_>) -> Result<OperatorCall, PlanLoweringError> {
         let keys: Vec<_> = match self.arguments.has_arg(given, ArgKeyRef(ARG_KEYS)) {
-            GivenArgPresence::Present => self
-                .arguments
-                .take_columns(given, ArgKeyRef(ARG_KEYS))?
-                .into(),
+            GivenArgPresence::Present => self.arguments.take_columns(given, ArgKeyRef(ARG_KEYS))?.0,
             GivenArgPresence::Absent => Vec::new(),
         };
         Ok(OperatorCall::Worklist(WorklistArguments {
@@ -290,7 +284,7 @@ impl<A: ArgumentsServicePort, P: ParsersServicePort, T: TextOpsServicePort, I: I
         self.instruments.measure(point, || {
             let mut given = GivenArgs {
                 operator,
-                arguments: arguments.into(),
+                arguments: arguments.0,
                 written_inputs: written_inputs.0,
             };
             let OperatorLookup::Named(op_name) = lookup else {
@@ -318,11 +312,11 @@ impl<A: ArgumentsServicePort, P: ParsersServicePort, T: TextOpsServicePort, I: I
                     left_on: self
                         .arguments
                         .take_columns(&mut given, ArgKeyRef(ARG_LEFT_ON))?
-                        .into(),
+                        .0,
                     right_on: self
                         .arguments
                         .take_columns(&mut given, ArgKeyRef(ARG_RIGHT_ON))?
-                        .into(),
+                        .0,
                 }),
                 OperatorName::AsOf => self.build_as_of(&mut given)?,
                 OperatorName::OrderedMatch => self.build_ordered_match(&mut given)?,

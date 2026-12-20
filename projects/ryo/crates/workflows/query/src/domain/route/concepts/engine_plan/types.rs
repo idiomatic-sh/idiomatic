@@ -2,6 +2,7 @@
 use crate::domain::route::types::{ByteLength, FileIndex, Shard, ShardBudget};
 use core::fmt::{Debug, Formatter, Result as FmtResult};
 use core::ops::{Deref, DerefMut};
+use core::slice::Iter as SliceIter;
 use ryo_engine::answers::types::RowKeeping;
 use ryo_engine::cross_file::types::ClosedRule;
 use ryo_engine::scan::types::{
@@ -18,6 +19,7 @@ use ryo_ryoql::parse::types::RuleText;
 use ryo_ryoql::ryo_ql_syntax::schema::QueryModuleCatalog;
 use ryo_table::table::types::NameText;
 use std::collections::BTreeSet;
+use std::vec::IntoIter as VecIntoIter;
 
 /// Prepared language metadata collection returned by
 /// [`super::interface::LanguagePlanServicePort::prepare_languages`].
@@ -47,7 +49,7 @@ impl From<Vec<PreparedLanguage>> for PreparedLanguages {
 
 impl IntoIterator for PreparedLanguages {
     type Item = PreparedLanguage;
-    type IntoIter = std::vec::IntoIter<PreparedLanguage>;
+    type IntoIter = VecIntoIter<PreparedLanguage>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.0.into_iter()
@@ -56,7 +58,7 @@ impl IntoIterator for PreparedLanguages {
 
 impl<'a> IntoIterator for &'a PreparedLanguages {
     type Item = &'a PreparedLanguage;
-    type IntoIter = core::slice::Iter<'a, PreparedLanguage>;
+    type IntoIter = SliceIter<'a, PreparedLanguage>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.0.iter()
@@ -183,7 +185,7 @@ impl From<Vec<EnabledRule>> for EnabledRuleSelection {
 
 impl IntoIterator for EnabledRuleSelection {
     type Item = EnabledRule;
-    type IntoIter = std::vec::IntoIter<EnabledRule>;
+    type IntoIter = VecIntoIter<EnabledRule>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.0.into_iter()
@@ -192,7 +194,7 @@ impl IntoIterator for EnabledRuleSelection {
 
 impl<'a> IntoIterator for &'a EnabledRuleSelection {
     type Item = &'a EnabledRule;
-    type IntoIter = core::slice::Iter<'a, EnabledRule>;
+    type IntoIter = SliceIter<'a, EnabledRule>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.0.iter()
@@ -236,7 +238,7 @@ impl FromIterator<OwnedScanTarget> for OwnedScanTargets {
 
 impl IntoIterator for OwnedScanTargets {
     type Item = OwnedScanTarget;
-    type IntoIter = std::vec::IntoIter<OwnedScanTarget>;
+    type IntoIter = VecIntoIter<OwnedScanTarget>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.0.into_iter()
@@ -245,7 +247,7 @@ impl IntoIterator for OwnedScanTargets {
 
 impl<'a> IntoIterator for &'a OwnedScanTargets {
     type Item = &'a OwnedScanTarget;
-    type IntoIter = core::slice::Iter<'a, OwnedScanTarget>;
+    type IntoIter = SliceIter<'a, OwnedScanTarget>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.0.iter()

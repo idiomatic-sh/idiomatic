@@ -1,5 +1,5 @@
 //! Scope helpers, view extractors, and hash-consed step appending for pack expansion.
-use super::types::BaseUses;
+use super::types::ExpansionBaseUses;
 use super::types::StepRemap;
 use super::types::{PackExpander, StepBinding, StepLookup};
 use crate::expansion::concepts::state::types::ProgramScope;
@@ -59,7 +59,7 @@ pub trait StateServicePort: Send + Sync {
         call: OperatorCall,
         step_inputs: StepInputs,
         admitted_shape: Shape,
-        bases: BaseUses,
+        bases: ExpansionBaseUses,
     ) -> StepNumber;
     /// Bind a rule's imports and declared parameter values into a fresh [`ProgramScope`].
     ///

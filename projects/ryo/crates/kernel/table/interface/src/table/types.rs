@@ -319,20 +319,6 @@ pub enum WordBinding {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RowBuffer(pub Vec<RowNumber>);
 
-impl core::ops::Deref for RowBuffer {
-    type Target = Vec<RowNumber>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl core::ops::DerefMut for RowBuffer {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
-    }
-}
-
 impl From<Vec<RowNumber>> for RowBuffer {
     fn from(value: Vec<RowNumber>) -> Self {
         Self(value)
@@ -357,78 +343,10 @@ impl AsMut<[RowNumber]> for RowBuffer {
     }
 }
 
-impl PartialEq<Vec<RowNumber>> for RowBuffer {
-    fn eq(&self, other: &Vec<RowNumber>) -> bool {
-        self.0 == *other
-    }
-}
-
-impl<const N: usize> PartialEq<[RowNumber; N]> for RowBuffer {
-    fn eq(&self, other: &[RowNumber; N]) -> bool {
-        self.0.as_slice() == other.as_slice()
-    }
-}
-
-impl IntoIterator for RowBuffer {
-    type Item = RowNumber;
-    type IntoIter = std::vec::IntoIter<RowNumber>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.0.into_iter()
-    }
-}
-
-impl<'a> IntoIterator for &'a RowBuffer {
-    type Item = &'a RowNumber;
-    type IntoIter = std::slice::Iter<'a, RowNumber>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.0.iter()
-    }
-}
-
-impl<'a> IntoIterator for &'a mut RowBuffer {
-    type Item = &'a mut RowNumber;
-    type IntoIter = std::slice::IterMut<'a, RowNumber>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.0.iter_mut()
-    }
-}
-
-impl FromIterator<RowNumber> for RowBuffer {
-    fn from_iter<T>(iter: T) -> Self
-    where
-        T: IntoIterator<Item = RowNumber>,
-    {
-        Self(iter.into_iter().collect())
-    }
-}
-
-impl<const N: usize> From<[RowNumber; N]> for RowBuffer {
-    fn from(value: [RowNumber; N]) -> Self {
-        Self(Vec::from(value))
-    }
-}
-
 /// Owned contiguous column of cell words moved across table boundaries without copying.
 #[repr(transparent)]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CellColumn(pub Vec<CellWord>);
-
-impl core::ops::Deref for CellColumn {
-    type Target = Vec<CellWord>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl core::ops::DerefMut for CellColumn {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
-    }
-}
 
 impl From<Vec<CellWord>> for CellColumn {
     fn from(value: Vec<CellWord>) -> Self {
@@ -451,59 +369,5 @@ impl AsRef<[CellWord]> for CellColumn {
 impl AsMut<[CellWord]> for CellColumn {
     fn as_mut(&mut self) -> &mut [CellWord] {
         &mut self.0
-    }
-}
-
-impl PartialEq<Vec<CellWord>> for CellColumn {
-    fn eq(&self, other: &Vec<CellWord>) -> bool {
-        self.0 == *other
-    }
-}
-
-impl<const N: usize> PartialEq<[CellWord; N]> for CellColumn {
-    fn eq(&self, other: &[CellWord; N]) -> bool {
-        self.0.as_slice() == other.as_slice()
-    }
-}
-
-impl IntoIterator for CellColumn {
-    type Item = CellWord;
-    type IntoIter = std::vec::IntoIter<CellWord>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.0.into_iter()
-    }
-}
-
-impl<'a> IntoIterator for &'a CellColumn {
-    type Item = &'a CellWord;
-    type IntoIter = std::slice::Iter<'a, CellWord>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.0.iter()
-    }
-}
-
-impl<'a> IntoIterator for &'a mut CellColumn {
-    type Item = &'a mut CellWord;
-    type IntoIter = std::slice::IterMut<'a, CellWord>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.0.iter_mut()
-    }
-}
-
-impl FromIterator<CellWord> for CellColumn {
-    fn from_iter<T>(iter: T) -> Self
-    where
-        T: IntoIterator<Item = CellWord>,
-    {
-        Self(iter.into_iter().collect())
-    }
-}
-
-impl<const N: usize> From<[CellWord; N]> for CellColumn {
-    fn from(value: [CellWord; N]) -> Self {
-        Self(Vec::from(value))
     }
 }

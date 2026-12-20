@@ -1,6 +1,6 @@
 //! Open inputs and synchronize the primary row count.
 use crate::kernels::concepts::execute::schema::{
-    KernelState, NodeDemand, PrimaryReadiness, PulledReaders,
+    ExecuteNodeDemand, KernelState, PrimaryReadiness, PulledReaders,
 };
 use crate::operator_catalog::errors::OperatorFault;
 use crate::steps::types::PlanNodeId;
@@ -37,7 +37,7 @@ pub(in crate::kernels) trait KernelInputsServicePort<'frame, Store: Tables + 'fr
         owner: PlanNodeId,
         ordinal: SourceOrdinal,
         state: &mut KernelState<'_, Store, I>,
-    ) -> Result<NodeDemand, OperatorFault>;
+    ) -> Result<ExecuteNodeDemand, OperatorFault>;
     /// Ensure a non-empty primary input, returning `Suspended(NeedNode | Done)` if suspended or empty.
     fn ensure_nonempty_primary(
         &mut self,

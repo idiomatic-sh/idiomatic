@@ -1,5 +1,8 @@
 //! Borrow each worker resource for the duration of a single file or group operation.
 use super::types::ExtentBounds;
+#[cfg(test)]
+use super::types::JobHostTableMap;
+use super::types::SharedHostTableMap;
 use super::types::{
     CatalogFillMeta, CatalogSnapshot, EngineFillRequest, EngineFillResult, FillWordState,
     GroupTableCopy, NamedReadBuffers, NamedReadContext, NamedReadResult, WordTranslationCache,
@@ -118,7 +121,7 @@ pub trait SharedHostServicePort<S: Tables> {
         &mut self,
         referenced: &[HostSource],
         words: &mut Dictionary,
-    ) -> super::types::SharedHostTableMap<S::Packed>;
+    ) -> SharedHostTableMap<S::Packed>;
 }
 #[cfg(test)]
 /// Bind the selected resources for jobhost operations.
@@ -129,7 +132,7 @@ pub trait JobHostServicePort<S: Tables> {
         &mut self,
         referenced: &[HostSource],
         words: &mut Dictionary,
-    ) -> super::types::JobHostTableMap<S::Table>;
+    ) -> JobHostTableMap<S::Table>;
 }
 /// Bind the selected resources for groupcopy operations.
 pub trait GroupCopyServicePort<S: Tables> {

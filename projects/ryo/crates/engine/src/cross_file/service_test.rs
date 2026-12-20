@@ -69,6 +69,8 @@ use crate::scan::types::{
 };
 use instrumentation::Instruments;
 use instrumentation::Off;
+use population::types::RuleReachMap;
+use population::types::SelectedProjectRelations;
 use ryo_language::author::concepts::symbol_table::types::Symbols;
 use ryo_language::connection::concepts::file_project::interface::FileProjectServicePort as FileProject;
 use ryo_language::connection::concepts::language_port::errors::LanguageError;
@@ -340,14 +342,14 @@ impl<T: PopulationServicePort> PopulationServicePort for RecordingBuilder<T> {
         &self,
         programs: &Programs,
         selected: &[RuleOrdinal],
-    ) -> population::types::SelectedProjectRelations {
+    ) -> SelectedProjectRelations {
         self.inner.selected_project_relations(programs, selected)
     }
 
     fn finish_population(
         &self,
         inputs: &ProjectInputs<'_>,
-        reach: population::types::RuleReachMap,
+        reach: RuleReachMap,
         build: PopulationStaging<Self::Packed>,
         catalog: PopulationCatalog,
     ) -> Self::Population {

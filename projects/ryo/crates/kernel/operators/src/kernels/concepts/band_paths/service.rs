@@ -24,6 +24,7 @@ use crate::operator_catalog::errors::OperatorFault;
 use instrumentation::Instruments;
 use rustc_hash::{FxHashMap, FxHasher};
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
+use ryo_table::table::types::RowBuffer;
 use ryo_table::table::types::{CellKind, CellWord, Count, DirectSlice, RowNumber};
 use ryo_table::table_read::interface::TableReadServicePort as TableRead;
 use std::hash::Hasher as _;
@@ -251,7 +252,7 @@ where
                             columns
                                 .get(usize::from(predicates::side_ordinal(side)))
                                 .and_then(|cols| {
-                                    cols.get(
+                                    cols.0.get(
                                         usize::try_from(u32::from(*column)).unwrap_or(usize::MAX),
                                     )
                                 })
@@ -262,17 +263,17 @@ where
                         Candidates::All | Candidates::Pair { .. } => false,
                     });
             if !skip_index {
-                let mut initial = ryo_table::table::types::RowBuffer::default();
+                let mut initial = RowBuffer::default();
                 match candidate {
                     Candidates::Literal { column, key } => {
                         TableRead::matching(source, column, key, &mut initial);
                     }
                     Candidates::Member { column, keys } => {
                         for &key in keys.as_ref() {
-                            initial.extend(source.find(column, key.0.into()));
+                            initial.0.extend(source.find(column, key.0.into()));
                         }
-                        initial.sort_unstable();
-                        initial.dedup();
+                        initial.0.sort_unstable();
+                        initial.0.dedup();
                     }
                     Candidates::All | Candidates::Pair { .. } => {}
                 }
@@ -285,9 +286,9 @@ where
                 if checks.is_empty() {
                     return Ok(initial.0);
                 }
-                let mut kept = Vec::with_capacity(initial.len());
+                let mut kept = Vec::with_capacity(initial.0.len());
                 let mut predicate = self.read.compiler.predicate()(&checks, &mut self.write.eval);
-                for row in initial {
+                for row in initial.0 {
                     set_side(&mut cur, side, row);
                     if predicate.evaluate(&cur)? == FlatVerdict::Holds {
                         kept.push(row);

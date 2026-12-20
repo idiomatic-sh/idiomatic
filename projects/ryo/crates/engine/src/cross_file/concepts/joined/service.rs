@@ -1,10 +1,12 @@
 //! `PlanInputs`, `Resources`, `RenderRows` implementations and joined population construction.
 use super::schema::{CheckedFileId, CrossFileExtent};
+use super::types::JoinedFrontierTables;
 use super::types::MappedCell;
 use super::types::{
     BlockKey, DispatchPresence, FrontierSlotKey, InventoryPresence, JoinedHandovers, PhaseInputs,
     PhaseResources, ShardPaths,
 };
+use crate::cross_file::concepts::framing::types::MissingFiles;
 use crate::cross_file::concepts::joined::interface::{
     JoinedFrontiersServicePort, JoinedServicePort, JoinedSessionServicePort,
 };
@@ -558,7 +560,7 @@ where
         binding: BindingPlace,
         request: RequestPlace,
         joined: &JoinedHandovers<S>,
-    ) -> Result<super::types::JoinedFrontierTables<S::Table>, FileRefusal> {
+    ) -> Result<JoinedFrontierTables<S::Table>, FileRefusal> {
         let (buffers, retention) = (self.buffers, self.retention);
         let crossing_count = cut.crossing.len();
         let mut per_crossing: Vec<Vec<RetainedHandle<S::Packed>>> =
@@ -617,7 +619,7 @@ where
             }
         }
 
-        let mut out = super::types::JoinedFrontierTables::default();
+        let mut out = JoinedFrontierTables(FxHashMap::default());
         for (cross_idx, (crossing, pieces)) in
             cut.crossing.iter().zip(per_crossing.iter()).enumerate()
         {
@@ -635,7 +637,7 @@ where
                     .population(&prepared, &piece_refs)
                     .map_err(FileRefusal::Table)?
             };
-            let _prev = out.insert(InputNumber::from(cross_idx), table);
+            let _prev = out.0.insert(InputNumber::from(cross_idx), table);
         }
         Ok(out)
     }
@@ -651,7 +653,7 @@ where
     fn build_inventory_table(
         self,
         admitted: &[FileId],
-        missing: &crate::cross_file::concepts::framing::types::MissingFiles,
+        missing: &MissingFiles,
         inventory_state: InventoryPresence,
     ) -> Result<S::Table, FileRefusal> {
         let buffers = self.buffers;
@@ -668,7 +670,7 @@ where
         let present: Vec<FileId> = admitted
             .iter()
             .copied()
-            .filter(|id| !missing.contains(id))
+            .filter(|id| !missing.0.contains(id))
             .collect();
         let mut writer = buffers
             .writes()

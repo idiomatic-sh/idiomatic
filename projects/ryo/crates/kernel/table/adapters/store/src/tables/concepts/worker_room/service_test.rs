@@ -1,5 +1,6 @@
 //! Behavioral proofs of `worker_room::service` piece caching, empty pack caching, and postings.
 use super::interface::WorkerRoomServicePort;
+use super::types::RoomSpan;
 use crate::tables::concepts::distinct::types::SharedKeyVec;
 use crate::tables::concepts::packed_table::types::{HomeFile, PackedTable};
 use crate::tables::concepts::packed_words::types::{SequenceNumber, StoredWords, Words};
@@ -48,13 +49,13 @@ fn empty_packed_and_piece_block_share_canonical_allocations() {
     scratch.push(CellWord::from(1_u64));
     let ptr = scratch.as_ptr();
     drop(SharedKeyVec {
-        scratch: rooms.share_key_scratch().0,
+        scratch: rooms.share_key_scratch(),
         len: Count::from(scratch.len()),
         words: scratch,
     });
     let reused = rooms.take_key_scratch();
-    assert_eq!(reused.as_ptr(), ptr);
-    assert_eq!(reused.len(), 0);
+    assert_eq!(reused.0.as_ptr(), ptr);
+    assert_eq!(reused.0.len(), 0);
 
     // Dropping all strong PieceBlock references releases the cached weak entry immediately.
     drop(b1);
@@ -227,15 +228,12 @@ fn room_scopes_stamps_and_per_piece_offsets() {
     let probe = SpanProbe::default();
     check(&super::factory::new(Clone::clone(&probe)), &probe);
 }
-fn check(
-    service: &impl WorkerRoomServicePort<Start = super::types::RoomSpan<SpanProbe>>,
-    probe: &SpanProbe,
-) {
+fn check(service: &impl WorkerRoomServicePort<Start = RoomSpan<SpanProbe>>, probe: &SpanProbe) {
     assert_eq!(
         service.enter(StorePoint::ReaderMatching).0,
         instrumentation::point_literal(b"store.reader.matching")
     );
-    let matches = super::types::RoomSpan(instrumentation::point_literal(b"store.reader.matching"));
+    let matches = RoomSpan(instrumentation::point_literal(b"store.reader.matching"));
     let expected_matches = Some((
         instrumentation::point_literal(b"store.reader.matching"),
         vec![MeasurementCount {
@@ -277,9 +275,9 @@ fn check(
     let shape = types_test::test_shape(&[("v", CellKind::Number)]);
     assert_eq!(service.intern_shape(&shape), shape);
     assert_eq!(service.empty_packed(&shape).rows, RowCount::from(0));
-    assert_eq!(service.take_key_scratch(), Vec::<CellWord>::new());
-    service.borrow_distinct().kept.push(2.into());
-    assert_eq!(service.borrow_distinct().kept, vec![RowNumber::from(2)]);
+    assert_eq!(service.take_key_scratch().0, Vec::<CellWord>::new());
+    service.borrow_distinct().kept.0.push(2.into());
+    assert_eq!(service.borrow_distinct().kept.0, vec![RowNumber::from(2)]);
     let column = StoredWords::standalone(Words::Sequence(17_u64.into()));
     let packed =
         PackedTable::from_parts(shape, 3.into(), HomeFile(1), Arc::from([Arc::new(column)]));

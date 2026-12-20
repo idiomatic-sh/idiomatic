@@ -2,6 +2,7 @@
 
 use crate::domain::extras::types::Extra;
 use crate::domain::modfile::interface::TreeOutputServicePort as Output;
+use crate::domain::modfile::types::DecodedToken;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
@@ -60,14 +61,14 @@ impl<Tree: TreeRead> BoundSyntaxServicePort for SyntaxFakeReader<'_, Tree> {
                     Kind::Token(Token::Package),
                     at(0),
                     at(keyword),
-                    crate::domain::modfile::types::DecodedToken::Raw,
+                    DecodedToken::Raw,
                 );
                 Output::emit_token(
                     out,
                     Kind::Extra(Extra::Whitespace),
                     at(keyword),
                     at(start),
-                    crate::domain::modfile::types::DecodedToken::Raw,
+                    DecodedToken::Raw,
                 );
                 out.enter(Kind::Node(Node::Ident), at(start));
                 Output::emit_token(
@@ -75,7 +76,7 @@ impl<Tree: TreeRead> BoundSyntaxServicePort for SyntaxFakeReader<'_, Tree> {
                     Kind::Token(Token::Ident),
                     at(start),
                     at(stop),
-                    crate::domain::modfile::types::DecodedToken::Raw,
+                    DecodedToken::Raw,
                 );
                 out.leave(at(stop));
                 Output::emit_token(
@@ -83,7 +84,7 @@ impl<Tree: TreeRead> BoundSyntaxServicePort for SyntaxFakeReader<'_, Tree> {
                     Kind::Extra(Extra::Whitespace),
                     at(stop),
                     end,
-                    crate::domain::modfile::types::DecodedToken::Raw,
+                    DecodedToken::Raw,
                 );
             }
             None if source.is_empty() => {}
@@ -93,7 +94,7 @@ impl<Tree: TreeRead> BoundSyntaxServicePort for SyntaxFakeReader<'_, Tree> {
                     Kind::Extra(Extra::Error),
                     at(0),
                     end,
-                    crate::domain::modfile::types::DecodedToken::Raw,
+                    DecodedToken::Raw,
                 );
                 Output::report(out, "unreadable package".into(), at(0), end);
             }

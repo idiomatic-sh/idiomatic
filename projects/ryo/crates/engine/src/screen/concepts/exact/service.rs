@@ -18,6 +18,8 @@ use crate::screen::concepts::compile::types::FactAvailability;
 use crate::screen::types::{Availability, ScreenLanguage};
 use core::fmt::{Debug, Formatter, Result as FmtResult};
 
+use super::types::ActivePlanNodes;
+use super::types::ClauseCollectionMemo;
 use crate::screen::concepts::clauses::types::{
     CachedRequirementLookup, ClauseBinding, ClauseList, ClauseSpelling, DerivedBindingRequirements,
     DerivedRequirements, InsertionState, RawClause, RuleRequirements, UnsatisfiableFlag,
@@ -26,6 +28,7 @@ use crate::screen::concepts::clauses::types::{
 use crate::screen::concepts::column_mapping::interface::{
     ClassifyFieldServicePort, ColumnMappingServicePort,
 };
+use crate::screen::concepts::compile::types::TargetOffers;
 use crate::screen::concepts::compile::types::{
     ClauseCollectionInput, DomainId, ExactEligibility, ExactProjectionSpec, ExactRowState,
     FactSlot, NeedId, RootCertificate, RootIndex, TargetOffer, WitnessProgram,
@@ -1163,9 +1166,9 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ColumnAnalysisServicePor
         node: PlanNodeId,
         input: InputNumber,
         column: ColumnNumber,
-        offers: &crate::screen::concepts::compile::types::TargetOffers,
+        offers: &TargetOffers,
     ) -> ColumnProvenance {
-        self.trace_provenance(plan, node, input, column, offers)
+        self.trace_provenance(plan, node, input, column, &offers.0)
     }
 
     /// Checks whether `test_column` and `domain_column` on `(node, input)` trace along the exact
@@ -1177,15 +1180,15 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ColumnAnalysisServicePor
         input: InputNumber,
         test_column: ColumnNumber,
         domain_column: ColumnNumber,
-        offers: &crate::screen::concepts::compile::types::TargetOffers,
+        offers: &TargetOffers,
     ) -> DomainColumnAlignment {
         let Some(test_origin) =
-            self.trace_tree_column_origin(plan, node, input, test_column, offers)
+            self.trace_tree_column_origin(plan, node, input, test_column, &offers.0)
         else {
             return DomainColumnAlignment::Different;
         };
         let Some(dom_origin) =
-            self.trace_tree_column_origin(plan, node, input, domain_column, offers)
+            self.trace_tree_column_origin(plan, node, input, domain_column, &offers.0)
         else {
             return DomainColumnAlignment::Different;
         };
@@ -1223,10 +1226,10 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> RuleClausesServicePort
         &self,
         ctx: ClauseCollectionInput<'_>,
         node: PlanNodeId,
-        memo: &mut super::types::ClauseCollectionMemo,
-        active: &mut super::types::ActivePlanNodes,
+        memo: &mut ClauseCollectionMemo,
+        active: &mut ActivePlanNodes,
     ) -> CollectedClauses {
-        self.collect_rule_clauses_with(ctx, node, memo, active)
+        self.collect_rule_clauses_with(ctx, node, &mut memo.0, &mut active.0)
     }
 }
 

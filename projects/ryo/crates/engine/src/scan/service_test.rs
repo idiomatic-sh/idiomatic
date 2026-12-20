@@ -60,6 +60,7 @@ use ryo_language::connection::concepts::vocabulary::types::{
 use ryo_language::connection::concepts::walk_engine::interface::{
     NumberedReaderServicePort as NumberedReader, WalkEngineServicePort as WalkEngine,
 };
+use ryo_language::connection::concepts::walk_engine::types::OptionalCapabilities;
 use ryo_language::connection::errors::{ProjectError, WalkError};
 use ryo_language::connection::interface::ConnectionServicePort as _;
 use ryo_language::connection::types::{
@@ -534,7 +535,7 @@ where
             .status,
         Ok(())
     );
-    assert_eq!(scratch.opened_languages(), Vec::new());
+    assert_eq!(scratch.opened_languages().0, Vec::new());
     file.project = ProjectNotes::Wanted {
         manifest: ManifestRole::Manifest,
     };
@@ -544,7 +545,7 @@ where
             .status,
         Ok(())
     );
-    assert_eq!(scratch.opened_languages(), vec![FileLanguage::Unclaimed]);
+    assert_eq!(scratch.opened_languages().0, vec![FileLanguage::Unclaimed]);
     assert_eq!(sink.manifests.len(), 1_usize);
     check_worker_recovery(service, file, &mut scratch, &mut findings, &mut sink);
 
@@ -607,6 +608,7 @@ fn check_worker_recovery<'s, S>(
     assert!(
         scratch
             .opened_languages()
+            .0
             .contains(&FileLanguage::Unclaimed)
     );
     let recovered = S::Session::from((
@@ -748,10 +750,8 @@ impl VisitServicePort for UnusedReader {
 }
 
 impl WalkEngine for DummyWalkEngine {
-    fn capabilities(
-        &self,
-    ) -> ryo_language::connection::concepts::walk_engine::types::OptionalCapabilities {
-        ryo_language::connection::concepts::walk_engine::types::OptionalCapabilities::default()
+    fn capabilities(&self) -> OptionalCapabilities {
+        OptionalCapabilities::default()
     }
 
     fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> {

@@ -32,6 +32,7 @@ use ryo_table::fill_writer::interface::FillWriterServicePort as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::interface::TableServicePort;
 use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::CellColumn;
 use ryo_table::table::types::{
     CellKind, RowBuffer, RowNumber, ShapeColumn, WordMap, WordRenumbering,
 };
@@ -111,7 +112,7 @@ impl<
         let mut fill = worker.writes().write_filled(&layout);
         TableFill::column(
             &mut fill,
-            (0..rows).rev().map(|row| u64::from(row).into()).collect(),
+            CellColumn((0..rows).rev().map(|row| u64::from(row).into()).collect()),
         );
         let slot = fill.filled().map_err(fixtures::err)?;
         if usize::from(worker.writes().raw(&slot).rows())

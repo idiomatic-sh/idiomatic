@@ -147,7 +147,7 @@ impl<I: Instruments> CheckingServicePort for CheckingService<I> {
         fragments: &FragmentPrograms,
         imports: ImportGraph,
     ) -> Result<ImportIndexes, LinkingError> {
-        let checks = self.check_fragments(bundle, fragments, imports.fragments);
+        let checks = self.check_fragments(bundle, &fragments.0, imports.fragments);
         let root = Self::validate_root(imports.root, bundle, root, &checks)?;
         Ok(ImportIndexes {
             root,

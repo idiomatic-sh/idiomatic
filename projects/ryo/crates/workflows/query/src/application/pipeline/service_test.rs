@@ -8,6 +8,7 @@ use super::constants::{
 use super::errors::PipelineError;
 use super::interface::{CheckedPipelineServicePort as _, PipelineServicePort};
 use super::service;
+use super::types::CorpusQueryRequests;
 use super::types::{
     CaseSource, CheckedBatchResult, CorePipelineParts, Corpus, CorpusQueryRequest,
     DiskObservationLog, GiantGateState, MaxConcurrentGiantFiles, MaxScanShards, NamedQuery,
@@ -73,6 +74,7 @@ use crate::outbound::scheduler::types::{SelectedScheduler, WorkerCount, WorkersA
 use crate::outbound::session_report::adapters::check_session_line::factory as check_session_report;
 use crate::outbound::session_report::fixtures::fake::SessionReportFake;
 use crate::outbound::session_report::interface::SessionReportOutboundPort;
+use crate::outbound::session_report::types::SessionReportText;
 use crate::outbound::session_report::types::{FormattedSessionReport, RoundTally};
 use core::marker::PhantomData;
 use instrumentation::recording::Recorder;
@@ -134,6 +136,7 @@ use ryo_plan::lower::types::{
 };
 use ryo_plan::partition::types::{RuleCut, RuleSlice};
 use ryo_programs::load::interface::LoadServicePort;
+use ryo_programs::load::types::LoadedRuleGroups;
 use ryo_programs::load::types::{
     Admission, AdmittedRule, HostFiles, HostSlicing, InventoryNeed, LayoutUse, LoadEntry,
     LoadedRules, ProgramParts, Programs, RuleCoverage,
@@ -174,7 +177,7 @@ impl<P: PipelineServicePort> TestExecute for P {
         requests: Vec<CorpusQueryRequest>,
     ) -> Vec<Result<PipelineReport, PipelineError>> {
         P::Checked::from((self, || Ok::<(), ()>(())))
-            .execute_checked(super::types::CorpusQueryRequests(requests))
+            .execute_checked(CorpusQueryRequests(requests))
             .results
     }
 }
@@ -781,16 +784,20 @@ fn load_matrix_group(
 }
 
 impl LoadOutboundPort for MatrixLoad {
-    fn load(&self, groups: LoadGroups<'_>) -> crate::outbound::load::types::LoadedRuleGroups {
+    fn load(&self, groups: LoadGroups<'_>) -> LoadedRuleGroups {
         let _prev = self.calls.fetch_add(1_usize, Ordering::SeqCst);
         let rec = Recorder::default();
         let lower = plan::lower(rec.clone());
         let prepare = plan::prepare(catalog::dictionaries(rec.clone()), rec);
-        groups
-            .groups
-            .iter()
-            .map(|group| load_matrix_group(group, &lower, &prepare, self.second_rule_project_only))
-            .collect()
+        LoadedRuleGroups(
+            groups
+                .groups
+                .iter()
+                .map(|group| {
+                    load_matrix_group(group, &lower, &prepare, self.second_rule_project_only)
+                })
+                .collect(),
+        )
     }
 }
 
@@ -1091,8 +1098,7 @@ fn check(service: &impl PipelineServicePort, cache: &CacheFake, scans: &AtomicUs
             G: FnOnce() -> Result<(), E2> + Send,
             E2: Send,
         {
-            P::Checked::from((service, gate))
-                .execute_checked(super::types::CorpusQueryRequests(requests))
+            P::Checked::from((service, gate)).execute_checked(CorpusQueryRequests(requests))
         }
         call(service, requests.clone(), gate)
     };
@@ -1522,10 +1528,8 @@ fn soundness_matrix_covers_m2_and_m4() {
         .filter_map(|point| point.outcomes.get("refused"))
         .sum();
     assert_eq!(refused_keep, 1_u64, "M4 keep refused outcome");
-    let formatted = Option::<crate::outbound::session_report::types::SessionReportText>::from(
-        report_adapter.report(),
-    )
-    .expect("session report text");
+    let formatted =
+        Option::<SessionReportText>::from(report_adapter.report()).expect("session report text");
     assert!(
         formatted.as_ref().contains("disk full"),
         "M4 keep failure reason surfaced in session report"

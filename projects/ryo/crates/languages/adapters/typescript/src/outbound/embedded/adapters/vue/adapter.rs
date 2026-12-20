@@ -2,6 +2,7 @@
 use super::constants::{
     CLOSE, COMMENT_CLOSE, COMMENT_OPEN, EXTENSION, LANG, OPEN, SELF_CLOSE, TAG_END, TSX, TYPESCRIPT,
 };
+use crate::domain::syntax::types::ScriptStretches;
 use crate::domain::syntax::types::{Stretch, Written};
 use crate::outbound::embedded::interface::EmbeddedOutboundPort;
 use crate::outbound::embedded::types::Markup;
@@ -79,11 +80,7 @@ impl<I: Instruments> EmbeddedOutboundPort for EmbeddedVueAdapter<I> {
         result
     }
 
-    fn blocks(
-        &self,
-        text: Markup<'_>,
-        out: &mut crate::outbound::embedded::types::ScriptStretches,
-    ) {
+    fn blocks(&self, text: Markup<'_>, out: &mut ScriptStretches) {
         let mark = self.instruments.enter(PointName::from(concat!(
             module_path!(),
             stringify!(::),
@@ -91,7 +88,7 @@ impl<I: Instruments> EmbeddedOutboundPort for EmbeddedVueAdapter<I> {
         )));
         {
             let source = text.0;
-            out.clear();
+            out.0.clear();
             let mut at = 0;
             while let Some(offset) = source.get(at..).and_then(|tail| tail.find(OPEN)) {
                 let tag = at + offset;
@@ -119,7 +116,7 @@ impl<I: Instruments> EmbeddedOutboundPort for EmbeddedVueAdapter<I> {
                 else {
                     break;
                 };
-                out.push(Stretch {
+                out.0.push(Stretch {
                     start: Count::from(start),
                     end: Count::from(start + script.len()),
                     written: dialect(Markup(attributes)),

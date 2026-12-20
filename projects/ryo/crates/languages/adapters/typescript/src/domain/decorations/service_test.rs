@@ -20,6 +20,7 @@ use ryo_language::FieldCode;
 use ryo_language::FileId;
 use ryo_language::FrozenDictionary;
 use ryo_language::InternServicePort as Dictionaries;
+use ryo_language::NameText;
 use ryo_language::Offset;
 use ryo_language::Position;
 use ryo_language::TreeEventsServicePort as _;
@@ -74,7 +75,7 @@ fn subject(service: &impl DecorationsServicePort, (): ()) -> String {
     );
     let mut sink = syntax.word_sink(&mut dict, &mut buf);
     let sym = service.arguments(&file, &mut sink, Position::from(0_u32));
-    Option::<ryo_language::NameText<'_>>::from(syntax.text_of(&sink, sym))
+    Option::<NameText<'_>>::from(syntax.text_of(&sink, sym))
         .map_or_else(String::new, |text| <&str>::from(text).to_owned())
 }
 

@@ -101,33 +101,45 @@ impl<
                 inputs
                     .nodes
                     .text_between(file, region.span.start, region.indentation_end);
-            id_col.push(
+            id_col.0.push(
                 inputs
                     .cells
                     .to_bits(Value::Node(inputs.nodes.node_cell(file, region.id))),
             );
-            parent_col.push(
+            parent_col.0.push(
                 inputs
                     .cells
                     .to_bits(Value::Node(inputs.nodes.node_cell(file, region.parent))),
             );
-            indent_col.push(
+            indent_col.0.push(
                 inputs
                     .cells
                     .to_bits(Value::Symbol(inputs.spelling.word(words, indentation))),
             );
-            start_col.push(inputs.cells.to_bits(Value::Number(Integer::from(i64::from(
-                u32::from(region.span.start),
-            )))));
-            end_col.push(
-                inputs
-                    .cells
-                    .to_bits(Value::Number(Integer::from(i64::from(u32::from(
-                        region.span.end,
-                    ))))),
-            );
-            file_col.push(inputs.cells.to_bits(Value::File(file.file)));
-            span_col.push(inputs.cells.to_bits(Value::Span(region.span)));
+            start_col
+                .0
+                .push(
+                    inputs
+                        .cells
+                        .to_bits(Value::Number(Integer::from(i64::from(u32::from(
+                            region.span.start,
+                        ))))),
+                );
+            end_col
+                .0
+                .push(
+                    inputs
+                        .cells
+                        .to_bits(Value::Number(Integer::from(i64::from(u32::from(
+                            region.span.end,
+                        ))))),
+                );
+            file_col
+                .0
+                .push(inputs.cells.to_bits(Value::File(file.file)));
+            span_col
+                .0
+                .push(inputs.cells.to_bits(Value::Span(region.span)));
         }
 
         sink.column(id_col);

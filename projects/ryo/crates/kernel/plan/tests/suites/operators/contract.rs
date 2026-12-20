@@ -24,7 +24,7 @@ fn check(service: &impl OperatorsServicePort) {
         service.build_operator_call(
             lookup,
             given.operator,
-            given.arguments.into(),
+            ryo_plan::arguments::types::LoweredArgs(given.arguments),
             ryo_operators::operands::types::StepInputs(given.written_inputs)
         ),
         Ok(expected)

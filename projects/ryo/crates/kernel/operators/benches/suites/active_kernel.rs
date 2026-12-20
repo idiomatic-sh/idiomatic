@@ -52,6 +52,7 @@ use op::run::concepts::native_keyed::schema::{BucketedScan, NativePartner};
 use op::run::concepts::native_probe::interface::NativeProbeServicePort;
 use op::run::concepts::writers;
 use op::run::interface::RunServicePort;
+use op::run::types::FilledRelations;
 use op::run::types::{FileBuffers, NodeTable, RunPhase};
 use op::scalar_bindings::interface::ScalarBindingsServicePort as _;
 use op::scalar_selection::interface::ScalarSelectionServicePort;
@@ -479,7 +480,7 @@ impl<P: ExecutionPoliciesServicePort> SelectOrderServicePort for Trace<P> {
         &self,
         program: &PreparedProgram,
         node: &BoundNode,
-        fills: &op::run::types::FilledRelations,
+        fills: &FilledRelations,
         condition: BoundCondition<'_>,
         probe: &ProbeMark,
     ) -> SourceOrdinal {
@@ -493,7 +494,7 @@ impl<P: ExecutionPoliciesServicePort> SelectOrderServicePort for Trace<P> {
         &self,
         program: &PreparedProgram,
         node: &BoundNode,
-        fills: &op::run::types::FilledRelations,
+        fills: &FilledRelations,
     ) -> SourceOrdinal {
         self.call("operators.policy.choose_paired_first", || {
             self.0.order().choose_paired_first(program, node, fills)

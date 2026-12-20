@@ -9,7 +9,7 @@ use super::types::{
     NamespaceMembership, NamespaceMemberships, ObservedPresence, Prefix, PrefixProbeOutcome,
     ProbeBuffer, SearchRoots,
 };
-use crate::domain::fact_notes::types::{FileNote, Note};
+use crate::domain::fact_notes::types::{Note, PythonFileNote};
 use ryo_language::FileId;
 use ryo_language::Instruments;
 use ryo_language::NameText;
@@ -91,10 +91,10 @@ impl<I: Instruments> ProjectNamespaceService<I> {
 }
 
 impl<I: Instruments> ProjectNamespaceServicePort for ProjectNamespaceService<I> {
-    fn imported_roots(&self, notes: &[FileNote]) -> ImportedRoots {
+    fn imported_roots(&self, notes: &[PythonFileNote]) -> ImportedRoots {
         let mut roots = BTreeSet::new();
         for (number, note) in notes.iter().enumerate() {
-            let FileNote::Recorded(note) = note else {
+            let PythonFileNote::Recorded(note) = note else {
                 continue;
             };
             let file_id = FileId::from(u32::try_from(number).unwrap_or(u32::MAX));

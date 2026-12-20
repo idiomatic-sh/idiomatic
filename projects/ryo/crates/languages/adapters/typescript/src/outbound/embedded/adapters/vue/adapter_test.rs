@@ -1,6 +1,7 @@
 //! The vue adapter's cases, and the `embedded` port's contract it runs.
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::syntax::types::ScriptStretches;
 use crate::domain::syntax::types::Written;
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::embedded::interface::EmbeddedOutboundPort as _;
@@ -76,11 +77,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 fn subject(ask: Input) -> Value {
     let (Ask::Found(text) | Ask::Aligned(text)) = ask;
-    let mut blocks = crate::outbound::embedded::types::ScriptStretches::default();
+    let mut blocks = ScriptStretches::default();
     super::factory::new(QuietKit).blocks(Markup(text), &mut blocks);
     match ask {
         Ask::Found(_) => Box::leak(
             blocks
+                .0
                 .iter()
                 .map(|block| {
                     format!(
@@ -101,6 +103,7 @@ fn subject(ask: Input) -> Value {
         ),
         Ask::Aligned(_) => {
             if blocks
+                .0
                 .iter()
                 .map(|block| text.get(usize::from(block.start)..usize::from(block.end)))
                 .eq([Some("a"), Some("b")])

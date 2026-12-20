@@ -155,7 +155,8 @@ fn check(service: &impl PrefixExpandServicePort) {
         Option::<crate::prepare::concepts::prefix::types::PrefixOutputColumns>::from(
             service.compile_extend_values(&args, &dictionary, &mut compiler),
         )
-        .expect("repeated constants")[2],
+        .expect("repeated constants")
+        .0[2],
         PrefixOutCol::ConstText(PrefixTextId(0))
     );
 

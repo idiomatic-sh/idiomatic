@@ -33,6 +33,7 @@ use instrumentation::recording::Recorder;
 use ryo_table::column_read::interface::ColumnReadServicePort;
 use ryo_table::stored_read::interface::StoredReadServicePort;
 use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::RowBuffer;
 use ryo_table::table::types::{
     CellKind, CellWord, Count, DirectSlice, KeyReach, MatchedRows, RowCount, RowNumber, ShapeColumn,
 };
@@ -517,22 +518,18 @@ impl TableColumnsServicePort for NoRowsOfTable<'_> {
 }
 
 impl TableReadServicePort for NoRowsOfTable<'_> {
-    fn matching(
-        &self,
-        column: ColumnNumber,
-        key: CellWord,
-        into: &mut ryo_table::table::types::RowBuffer,
-    ) {
+    fn matching(&self, column: ColumnNumber, key: CellWord, into: &mut RowBuffer) {
         assert!(
             matches!(self.lookup, PieceLookup::All),
             "only exhaustive piece lookups may fill a match buffer"
         );
-        into.clear();
+        into.0.clear();
         let target = u64::from(key);
         let col = self.cols[usize::try_from(u32::from(column)).expect("col fits usize")];
         for (idx, &word) in col.iter().enumerate() {
             if word == target {
-                into.push(RowNumber::from(u32::try_from(idx).expect("idx fits u32")));
+                into.0
+                    .push(RowNumber::from(u32::try_from(idx).expect("idx fits u32")));
             }
         }
     }

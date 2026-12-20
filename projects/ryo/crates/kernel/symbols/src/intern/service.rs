@@ -267,7 +267,7 @@ impl<I: Instruments, L: LookupServicePort + ProbeServicePort> InternServicePort
         B: AsRef<[u8]>,
     {
         for word in input {
-            ids.push(self.intern(words, word?.as_ref().into()));
+            ids.0.push(self.intern(words, word?.as_ref().into()));
         }
         Ok(())
     }

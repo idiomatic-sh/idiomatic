@@ -1,5 +1,6 @@
 //! The `frames` service's cases, on values alone: what a frame holds of a name after bindings, a deletion and a join.
 use super::interface::ModelFramesServicePort;
+use super::types::Reaching;
 use super::types::{FrameModel, NameAbsence, ParentFrame};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
@@ -83,7 +84,7 @@ fn subject(service: &impl ModelFramesServicePort, (first, second): Input) -> Val
         arms.push(frame);
     }
     frames.join(&mut model, root, &arms);
-    Option::<super::types::Reaching>::from(frames.lookup(&model, root, key)).map(|found| {
+    Option::<Reaching>::from(frames.lookup(&model, root, key)).map(|found| {
         (
             usize::from(found.end).saturating_sub(usize::from(found.start)),
             found.absence,
@@ -102,19 +103,16 @@ fn check(service: &impl ModelFramesServicePort) {
     service.assign(&mut model, parent, key, value, NameAbsence::Present);
     let child = service.open(&mut model, ParentFrame::Within(parent));
     assert_eq!(
-        Option::<super::types::Reaching>::from(service.lookup(&model, child, key))
-            .map(|found| found.absence),
+        Option::<Reaching>::from(service.lookup(&model, child, key)).map(|found| found.absence),
         Some(NameAbsence::Present)
     );
     service.delete(&mut model, child, key);
     assert_eq!(
-        Option::<super::types::Reaching>::from(service.lookup(&model, child, key))
-            .map(|found| found.absence),
+        Option::<Reaching>::from(service.lookup(&model, child, key)).map(|found| found.absence),
         Some(NameAbsence::Absent)
     );
     assert_eq!(
-        Option::<super::types::Reaching>::from(service.lookup(&model, parent, key))
-            .map(|found| found.absence),
+        Option::<Reaching>::from(service.lookup(&model, parent, key)).map(|found| found.absence),
         Some(NameAbsence::Present)
     );
 }

@@ -1,6 +1,7 @@
 //! Implementation of `ImportsServicePort`: reads TypeScript import bindings and module specifiers.
 use super::interface::ImportsServicePort;
 use super::interface::StaticImportRowsServicePort;
+use super::types::TypeScriptImportSource;
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::name_facts::interface::NameFactsServicePort;
@@ -116,18 +117,18 @@ where
         tree: &TypeScriptFile<'_>,
         symbols: &mut WordSink<'_>,
         at: Position,
-    ) -> super::types::ImportSource {
+    ) -> TypeScriptImportSource {
         if self.syntax.kind(tree, at) == Kind::Node(Node::CallExpression) {
             let mut parts = self.names.nodes(tree, at);
             let Some(callee) = parts.next() else {
-                return super::types::ImportSource::Absent;
+                return TypeScriptImportSource::Absent;
             };
             if self.syntax.kind(tree, callee) != Kind::Node(Node::Identifier)
                 || self.names.text(tree, callee).0 != REQUIRE
             {
-                return super::types::ImportSource::Absent;
+                return TypeScriptImportSource::Absent;
             }
-            return super::types::ImportSource::Present(
+            return TypeScriptImportSource::Present(
                 parts
                     .next()
                     .and_then(|source| Option::from(self.names.string(tree, symbols, source)))
@@ -135,7 +136,7 @@ where
             );
         }
         if self.syntax.kind(tree, at) == Kind::Node(Node::ImportExpression) {
-            return super::types::ImportSource::Present(
+            return TypeScriptImportSource::Present(
                 self.names
                     .nodes(tree, at)
                     .next()
@@ -179,7 +180,7 @@ where
                     Kind::Node(Node::CallExpression),
                 ],
             ) {
-                let super::types::ImportSource::Present(target) =
+                let TypeScriptImportSource::Present(target) =
                     reader.import_source(file, &mut words, at)
                 else {
                     continue;

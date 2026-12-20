@@ -57,7 +57,7 @@ fn node_origin_and_axis_orientation_classify_directions_and_demands() {
         keys: Vec::new(),
     };
     assert!(matches!(
-        setup::origin(Off).union_demands(vec![single].into()),
+        setup::origin(Off).union_demands(super::types::NodeDemands(vec![single])),
         NodeDemand::Column { .. }
     ));
 

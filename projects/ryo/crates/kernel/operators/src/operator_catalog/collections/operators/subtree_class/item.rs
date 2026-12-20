@@ -4,7 +4,7 @@ use crate::kernels::concepts::subtree_signatures::interface::{
     SignatureFields, SubtreeSignaturesServicePort,
 };
 use crate::kernels::concepts::subtree_signatures::types::{
-    NodeClass, NodeClasses, SignatureStream, SubtreeMembers,
+    NodeClasses, SignatureStream, SubtreeMembers, SubtreeNodeClass,
 };
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
@@ -19,11 +19,13 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::SubtreeClassArguments;
 use hashbrown::HashTable;
 use instrumentation::Instruments as _;
+use rustc_hash::FxHashMap;
 use rustc_hash::{FxHashSet, FxHasher};
 use ryo_relations::cells::types::NodeId;
 use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::RowBuffer;
 use ryo_table::table::types::{CellKind, CellWord, RowNumber, ShapeColumn};
 use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 use ryo_table::table_read::interface::TableReadServicePort as TableRead;
@@ -96,7 +98,7 @@ impl<C: ColumnRead> SubtreeSignaturesServicePort for C {
         fields: &'a SignatureFields<'_, Self>,
         member: &'a Member,
         classes: &'a NodeClasses,
-    ) -> SignatureStream<impl Iterator<Item = NodeClass> + Clone + 'a> {
+    ) -> SignatureStream<impl Iterator<Item = SubtreeNodeClass> + Clone + 'a> {
         let (family, labels, at, children) = match member {
             Member::Inner(at, rows) => (0_u64, fields.node, *at, rows.as_slice()),
             Member::Leaf(at) => (1_u64, fields.leaf, *at, &[][..]),
@@ -104,19 +106,23 @@ impl<C: ColumnRead> SubtreeSignaturesServicePort for C {
         };
         let label = labels
             .iter()
-            .map(move |cursor| NodeClass::Assigned(cursor.at(at)));
+            .map(move |cursor| SubtreeNodeClass::Assigned(cursor.at(at)));
         let edges = children.iter().flat_map(move |&row| {
             let id = NodeId::from(u64::from(self.at(row)));
             fields
                 .steps
                 .iter()
-                .map(move |column| NodeClass::Assigned(column.at(row)))
+                .map(move |column| SubtreeNodeClass::Assigned(column.at(row)))
                 .chain(std::iter::once(
-                    classes.get(&id).copied().unwrap_or(NodeClass::Unresolved),
+                    classes
+                        .0
+                        .get(&id)
+                        .copied()
+                        .unwrap_or(SubtreeNodeClass::Unresolved),
                 ))
         });
         SignatureStream::Ready(
-            std::iter::once(NodeClass::Assigned(family.into()))
+            std::iter::once(SubtreeNodeClass::Assigned(family.into()))
                 .chain(label)
                 .chain(edges),
         )
@@ -130,14 +136,14 @@ impl<C: ColumnRead> SubtreeSignaturesServicePort for C {
         member: &'a Member,
         classes: &NodeClasses,
         index: &mut HashTable<Representative<'a>>,
-    ) -> Result<NodeClass, OperatorFault> {
+    ) -> Result<SubtreeNodeClass, OperatorFault> {
         let SignatureStream::Ready(words) = self.signature(fields, member, classes) else {
-            return Ok(NodeClass::Unresolved);
+            return Ok(SubtreeNodeClass::Unresolved);
         };
         let mut hash = FxHasher::default();
         for word in words.clone() {
-            let NodeClass::Assigned(word) = word else {
-                return Ok(NodeClass::Unresolved);
+            let SubtreeNodeClass::Assigned(word) = word else {
+                return Ok(SubtreeNodeClass::Unresolved);
             };
             hash.write_u64(u64::from(word));
         }
@@ -164,7 +170,7 @@ impl<C: ColumnRead> SubtreeSignaturesServicePort for C {
             })
             .get()
             .class;
-        Ok(NodeClass::Assigned(class))
+        Ok(SubtreeNodeClass::Assigned(class))
     }
 
     /// Assign classes bottom-up. A class key contains every label and edge field, so an
@@ -185,24 +191,24 @@ impl<C: ColumnRead> SubtreeSignaturesServicePort for C {
                 let node = match frame {
                     Visit::Open(node) | Visit::Children(node, _) => node,
                 };
-                if classes.contains_key(&node) {
+                if classes.0.contains_key(&node) {
                     continue;
                 }
-                let Some(member) = members.get(&node) else {
+                let Some(member) = members.0.get(&node) else {
                     return Err(OperatorFault::MissingInput);
                 };
                 let children = match member {
                     Member::Inner(_, rows) => rows.as_slice(),
                     Member::Leaf(_) => &[],
                     Member::Unknown => {
-                        let _previous = classes.insert(node, NodeClass::Unresolved);
+                        let _previous = classes.0.insert(node, SubtreeNodeClass::Unresolved);
                         continue;
                     }
                 };
                 match frame {
                     Visit::Open(_) => {
                         if !visiting.insert(node) {
-                            let _previous = classes.insert(node, NodeClass::Unresolved);
+                            let _previous = classes.0.insert(node, SubtreeNodeClass::Unresolved);
                             continue;
                         }
                         stack.push(Visit::Children(node, children));
@@ -212,7 +218,7 @@ impl<C: ColumnRead> SubtreeSignaturesServicePort for C {
                         if let Some((&last, previous)) = remaining.split_last() {
                             stack.push(Visit::Children(node, previous));
                             let child = NodeId::from(u64::from(self.at(last)));
-                            if !classes.contains_key(&child) {
+                            if !classes.0.contains_key(&child) {
                                 stack.push(Visit::Open(child));
                             }
                             continue;
@@ -221,7 +227,7 @@ impl<C: ColumnRead> SubtreeSignaturesServicePort for C {
                 }
                 let _was_visiting = visiting.remove(&node);
                 let class = self.intern(fields, member, &classes, &mut index)?;
-                let _previous = classes.insert(node, class);
+                let _previous = classes.0.insert(node, class);
             }
         }
         Ok(classes)
@@ -284,14 +290,14 @@ where
                 for at in RowNumbers::try_from(input.rows())? {
                     frontier.push(NodeId::from(u64::from(id.at(at))));
                 }
-                let mut members = SubtreeMembers::default();
+                let mut members = SubtreeMembers(FxHashMap::default());
                 let mut order = Vec::new();
                 let mut next = Vec::new();
                 while !frontier.is_empty() {
                     frontier.sort_unstable();
                     frontier.dedup();
                     for root in frontier.drain(..) {
-                        let Entry::Vacant(entry) = members.entry(root) else {
+                        let Entry::Vacant(entry) = members.0.entry(root) else {
                             continue;
                         };
                         let member = if let Some(at) =
@@ -300,16 +306,16 @@ where
                             Member::Leaf(at)
                         } else if let Some(at) = nodes.find(node_id, u64::from(root).into()).next()
                         {
-                            let mut children = ryo_table::table::types::RowBuffer::default();
+                            let mut children = RowBuffer::default();
                             edges.matching(parent, u64::from(root).into(), &mut children);
-                            children.sort_unstable_by(|left, right| {
+                            children.0.sort_unstable_by(|left, right| {
                                 steps
                                     .iter()
                                     .map(|step| step.at(*left))
                                     .cmp(steps.iter().map(|step| step.at(*right)))
                                     .then_with(|| child.at(*left).cmp(&child.at(*right)))
                             });
-                            for &row in &children {
+                            for &row in &children.0 {
                                 next.push(NodeId::from(u64::from(child.at(row))));
                             }
                             Member::Inner(at, children.0)
@@ -330,12 +336,12 @@ where
 
                 let output_columns = input.all_columns()?;
                 for at in RowNumbers::try_from(input.rows())? {
-                    if let Some(NodeClass::Assigned(class)) =
-                        classes.get(&NodeId::from(u64::from(id.at(at))))
+                    if let Some(&SubtreeNodeClass::Assigned(class)) =
+                        classes.0.get(&NodeId::from(u64::from(id.at(at))))
                     {
                         RowWriteServicePort::project_row(
                             out,
-                            InternalRow::from((&output_columns, at, CellKind::Number, *class)).0,
+                            InternalRow::from((&output_columns, at, CellKind::Number, class)).0,
                         );
                     }
                 }

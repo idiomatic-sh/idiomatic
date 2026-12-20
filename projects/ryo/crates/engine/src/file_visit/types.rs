@@ -8,7 +8,7 @@ use crate::scan::types::BindingPlace;
 use crate::scan::types::LanguageWalkSnapshot;
 use crate::scan::types::OpenCounters;
 use crate::scan::types::{FileLanguage, HostSource, ScanBinding, ScanVocabulary, SelectionNumber};
-use crate::screen::types::{ScreenScratch, Screens};
+use crate::screen::types::{PositionWordBuffer, ScreenScratch, Screens};
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::author::concepts::symbol_table::types::Symbols;
 use ryo_language::author::types::SourcePath;
@@ -185,41 +185,9 @@ pub struct SharedScan<'p, P> {
 #[derive(Debug, Default)]
 pub struct PreparedGroups(pub BTreeMap<GroupKey, PreparedGroup>);
 
-impl core::ops::Deref for PreparedGroups {
-    type Target = BTreeMap<GroupKey, PreparedGroup>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl core::ops::DerefMut for PreparedGroups {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
-    }
-}
-
 impl From<BTreeMap<GroupKey, PreparedGroup>> for PreparedGroups {
     fn from(value: BTreeMap<GroupKey, PreparedGroup>) -> Self {
         Self(value)
-    }
-}
-
-impl IntoIterator for PreparedGroups {
-    type Item = (GroupKey, PreparedGroup);
-    type IntoIter = std::collections::btree_map::IntoIter<GroupKey, PreparedGroup>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.0.into_iter()
-    }
-}
-
-impl<'a> IntoIterator for &'a PreparedGroups {
-    type Item = (&'a GroupKey, &'a PreparedGroup);
-    type IntoIter = std::collections::btree_map::Iter<'a, GroupKey, PreparedGroup>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.0.iter()
     }
 }
 
@@ -332,7 +300,7 @@ where
     /// Dedicated buffers holding job-referenced host tables attached lazily per visited language.
     pub(crate) host_buffers: Exec,
     /// Per-source host refusals for demand-time refusal lookup (no throwaway `Ok` tables kept).
-    pub(crate) host_refusals: crate::demand::types::HostRefusals,
+    pub(crate) host_refusals: HostRefusals,
     /// Per-group owned host tables interned into each group's base dictionary (single owner, refcount 1).
     pub(crate) group_host_tables:
         BTreeMap<GroupKey, BTreeMap<HostSource, Result<S::Table, FileRefusal>>>,
@@ -349,7 +317,7 @@ where
     /// Reusable per-file field word buffer for non-fixed vocabularies.
     pub(crate) file_field_words: WordSlice,
     /// Reusable per-position token words buffer projected into run dictionary IDs.
-    pub(crate) position_words: crate::scan::concepts::screening_pass::types::PositionWordBuffer,
+    pub(crate) position_words: PositionWordBuffer,
     /// Last screening pass distinct pairs count (copied once per file into `ScanCounters`).
     pub(crate) last_distinct_pairs: Count,
     /// Last screening pass literal positions count (copied once per file into `ScanCounters`).
@@ -366,7 +334,7 @@ where
     /// Core worker state borrowed during visits and screening passes (`None` only while lent out).
     pub(crate) core: Option<ScanScratchCore<'s, S, L, Exec>>,
     /// Cached demands keyed by `(FileLanguage, SelectionNumber)`, borrowed without cloning.
-    pub(crate) common_demands: crate::demand::types::FileDemandCache,
+    pub(crate) common_demands: FileDemandCache,
     /// Setup counters observed once after `open`.
     pub(crate) open_counters: OpenCounters,
     /// Opened per-language typed workers indexed by `LanguageNumber`.
@@ -407,3 +375,13 @@ pub struct VocabularyResources<T, D, Tab> {
     /// Table vocabulary selected by the edge.
     pub table: Tab,
 }
+
+/// Per-worker cache of resolved [`FileDemand`] entries keyed by `(language, selection)`.
+#[repr(transparent)]
+#[derive(Debug, Default)]
+pub struct FileDemandCache(pub FxHashMap<SelectionKey, FileDemand>);
+
+/// Per-source host refusals retained for demand-time refusal lookup.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HostRefusals(pub BTreeMap<HostSource, FileRefusal>);

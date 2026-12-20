@@ -1,6 +1,7 @@
 //! Shared behavioral contract that every `PathGlobsOutboundPort` adapter and fake must pass.
 
 use super::super::interface::PathGlobsOutboundPort;
+use super::super::types::SelectedGlobPaths;
 use crate::outbound::path_globs::types::{Glob, GlobPathOrdinal, GlobSchema, SortedPaths};
 use ryo_language::author::types::FilePath;
 
@@ -33,7 +34,7 @@ pub(crate) fn check(adapter: &impl PathGlobsOutboundPort) {
         FilePath::from(String::from("src/lib.txt")),
     ]);
 
-    let mut out = super::super::types::SelectedGlobPaths(vec![GlobPathOrdinal::from(99_u32)]);
+    let mut out = SelectedGlobPaths(vec![GlobPathOrdinal::from(99_u32)]);
     adapter.select(&paths, &[&empty], &empty, &mut out);
     assert_eq!(
         out,

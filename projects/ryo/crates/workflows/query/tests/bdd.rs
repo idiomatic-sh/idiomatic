@@ -12,6 +12,7 @@ use programs_load::IntegrationProgramsLoad;
 use ryo_language::author::types::{Bytes, GivenProjectInventory};
 use ryo_query::inbound::use_cases::query::errors::QueryError;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase as _;
+use ryo_query::inbound::use_cases::query::types::BatchQueryRequests;
 use ryo_query::inbound::use_cases::query::types::{
     BatchQueryRequest, CacheSelection, CorpusSelection, EmptyHeadings, ExecutableMode, MaxRows,
     MemoryFile, MemorySelection, QueryBuildTag, QueryConfig, QueryDiagnostic,
@@ -147,11 +148,7 @@ fn bdd_query_run(world: &mut Behavior) -> Result<(), String> {
         rec,
     );
     world.query_results = uc
-        .query_batch(
-            ryo_query::inbound::use_cases::query::types::BatchQueryRequests(
-                world.query_requests.clone(),
-            ),
-        )
+        .query_batch(BatchQueryRequests(world.query_requests.clone()))
         .0;
     world.last_load_calls = loads.load(Ordering::SeqCst);
     world.last_scan_calls = scans.load(Ordering::SeqCst);

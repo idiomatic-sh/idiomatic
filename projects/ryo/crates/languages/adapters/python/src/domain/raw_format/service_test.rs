@@ -1,9 +1,11 @@
 //! The `raw_format` service's cases: the body of a raw token.
 use super::interface::{RawFormatProjectionServicePort as _, RawFormatServicePort};
-use super::types::{FormatParseSlot, RawFormatToken, RawSegment, RawSegmentItem, SegmentOrdinal};
+use super::types::{RawFormatToken, RawSegment, RawSegmentItem, SegmentOrdinal};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::format_syntax::types::FormatParseSlot;
 use crate::domain::literal_facts::interface::LiteralFactsServicePort as _;
+use crate::domain::literal_facts::types::RawFormatBodyMatch;
 use crate::domain::model_names::types::FixedWords;
 use crate::fixtures::SyntaxFixture;
 use crate::fixtures::contract::QuietKit;
@@ -64,8 +66,8 @@ fn subject(token: Input) -> Value {
     )
     .raw_body(RawFormatToken(token))
     {
-        crate::domain::literal_facts::types::RawFormatBodyMatch::Body(body) => Some(body.0),
-        crate::domain::literal_facts::types::RawFormatBodyMatch::NotOrdinaryString => None,
+        RawFormatBodyMatch::Body(body) => Some(body.0),
+        RawFormatBodyMatch::NotOrdinaryString => None,
     }
 }
 

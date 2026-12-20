@@ -7,8 +7,10 @@ use super::super::types::{
 use super::predicates;
 use crate::compare::schema::ScalarCell;
 use crate::compare::types::Scalar;
+use crate::compare::types::SourceColumns;
 use crate::kernels::concepts::band::schema::{BandSide, PairPhase};
 use crate::kernels::concepts::flat_eval::interface::FlatCompilerServicePort;
+use crate::kernels::concepts::flat_eval::schema::CompiledChecks;
 use crate::operator_catalog::concepts::select_execution::schema::PairDirection;
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
@@ -40,7 +42,7 @@ fn build_row_bitmap(total_rows: Count, rows: &[RowNumber]) -> RowBitmap {
 }
 /// Resolve a slice of column cursors for `side` from `columns`.
 fn side_cursors<'a, C>(
-    columns: &'a [crate::compare::types::SourceColumns<C>],
+    columns: &'a [SourceColumns<C>],
     side: BandSide,
     cols: &[ColumnNumber],
 ) -> Option<Vec<&'a C>> {
@@ -50,7 +52,7 @@ fn side_cursors<'a, C>(
         let Ok(idx) = usize::try_from(u32::from(col)) else {
             return None;
         };
-        out.push(table.get(idx)?);
+        out.push(table.0.get(idx)?);
     }
     Some(out)
 }
@@ -143,7 +145,7 @@ where
         let Ok(offset) = usize::try_from(u32::from(partner_col)) else {
             return None;
         };
-        let partner_key = source.get(offset)?;
+        let partner_key = source.0.get(offset)?;
         (phase == PairPhase::CrossFile
             || matches!(partner_key.direct_slice(), DirectSlice::Contiguous(_)))
         .then_some(*partner_key)
@@ -157,7 +159,7 @@ where
         input: &PartnerChoiceInput<'a, '_>,
         effective_partner_len: Count,
         filtered: Option<Vec<RowNumber>>,
-        checks: crate::kernels::concepts::flat_eval::schema::CompiledChecks<'a, S::Cursor<'cols>>,
+        checks: CompiledChecks<'a, S::Cursor<'cols>>,
     ) -> Option<ChosenPartner<'a, S::Cursor<'cols>>>
     where
         'scan: 'a,
@@ -221,7 +223,7 @@ where
                     partner_len: partner_rows,
                     filtered: Some(p_rows),
                 },
-                checks: crate::kernels::concepts::flat_eval::schema::CompiledChecks::default(),
+                checks: CompiledChecks::default(),
                 key_match: KeyMatchKind::ExactSingle,
             };
         }
@@ -252,7 +254,7 @@ where
                         driver_cols: d_cols,
                         index,
                     },
-                    checks: crate::kernels::concepts::flat_eval::schema::CompiledChecks::default(),
+                    checks: CompiledChecks::default(),
                     key_match,
                 };
             }
@@ -261,7 +263,7 @@ where
             input,
             Count::from(p_len),
             Some(p_rows.clone()),
-            crate::kernels::concepts::flat_eval::schema::CompiledChecks::default(),
+            CompiledChecks::default(),
         ) {
             return scan;
         }
@@ -272,7 +274,7 @@ where
                 bitmap: Some(bitmap),
                 mode: table_probe_mode(input.partner_reach),
             },
-            checks: crate::kernels::concepts::flat_eval::schema::CompiledChecks::default(),
+            checks: CompiledChecks::default(),
             key_match: KeyMatchKind::ExactSingle,
         }
     }
@@ -365,7 +367,7 @@ where
                         driver_cols: d_cols,
                         index,
                     },
-                    checks: crate::kernels::concepts::flat_eval::schema::CompiledChecks::default(),
+                    checks: CompiledChecks::default(),
                     key_match: KeyMatchKind::HashedComposite,
                 }));
             }

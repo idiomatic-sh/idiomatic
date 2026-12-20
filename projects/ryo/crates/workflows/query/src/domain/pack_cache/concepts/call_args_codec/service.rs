@@ -7,6 +7,8 @@ use super::super::pack_wire::types::{
     WireBytes, WireLen, WireOwnedBytes, WireStr, WireTag, WireU64,
 };
 use super::interface::CallArgsCodecServicePort;
+use crate::domain::pack_cache::types::DecodedColumns;
+use crate::domain::pack_cache::types::DecodedOutputColumns;
 use instrumentation::Instruments;
 use ryo_operators::compare::types::LiteralText;
 use ryo_operators::operands::types::{
@@ -189,16 +191,13 @@ impl<
         }
     }
 
-    fn dec_cols(
-        &self,
-        unread: &mut WireBytes<'_>,
-    ) -> Result<crate::domain::pack_cache::types::DecodedColumns, PackDecodeFault> {
+    fn dec_cols(&self, unread: &mut WireBytes<'_>) -> Result<DecodedColumns, PackDecodeFault> {
         let header = self.args_wire.read_vec_header(unread)?;
         let mut cols = Vec::with_capacity(header.prealloc.0);
         for _ in 0..header.count.0 {
             cols.push(ColumnName::from(self.args_wire.read_string(unread)?.0));
         }
-        Ok(crate::domain::pack_cache::types::DecodedColumns(cols))
+        Ok(DecodedColumns(cols))
     }
 
     fn enc_output_cols(&self, encoded: &mut WireOwnedBytes, cols: &[OutputColumn]) {
@@ -219,7 +218,7 @@ impl<
     fn dec_output_cols(
         &self,
         unread: &mut WireBytes<'_>,
-    ) -> Result<crate::domain::pack_cache::types::DecodedOutputColumns, PackDecodeFault> {
+    ) -> Result<DecodedOutputColumns, PackDecodeFault> {
         let header = self.args_wire.read_vec_header(unread)?;
         let mut cols = Vec::with_capacity(header.prealloc.0);
         for _ in 0..header.count.0 {
@@ -232,7 +231,7 @@ impl<
             let column = ColumnName::from(self.args_wire.read_string(unread)?.0);
             cols.push(OutputColumn { name, side, column });
         }
-        Ok(crate::domain::pack_cache::types::DecodedOutputColumns(cols))
+        Ok(DecodedOutputColumns(cols))
     }
 
     fn enc_select(&self, encoded: &mut WireOwnedBytes, pool: CallPool, args: &SelectArguments) {

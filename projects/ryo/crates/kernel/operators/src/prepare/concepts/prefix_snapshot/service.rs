@@ -15,6 +15,7 @@ use crate::prepare::concepts::prefix_pattern_snapshot::interface::PrefixPatternS
 use crate::prepare::concepts::step_snapshot::interface::StepSnapshotServicePort;
 use crate::prepare::concepts::step_snapshot::types::PoolEncoder;
 use crate::prepare::types::BoundNode;
+use crate::snapshot::schema::PrefixMatcherSnapshots;
 use crate::snapshot::schema::{
     BytePredicateSnapshot, ChildCountIndex, MatcherIndex, MatcherPlanSnapshot, OptionalEdges,
     OptionalMatcherIndex, OptionalNodeBinding, PatternRegIndex, PrefixDedupSnapshot,
@@ -369,56 +370,55 @@ impl<S, P, I: Instruments> PrefixSnapshotService<S, P, I> {
 impl<S: StepSnapshotServicePort, P: PrefixPatternSnapshotServicePort, I: Instruments>
     PrefixSnapshotServicePort for PrefixSnapshotService<S, P, I>
 {
-    fn snap_matchers(
-        &self,
-        matchers: &[PrefixMatcher],
-    ) -> crate::snapshot::schema::PrefixMatcherSnapshots {
-        matchers
-            .iter()
-            .map(|matcher| PrefixMatcherSnapshot {
-                tree_relation: matcher.relation,
-                edges_input: match matcher.edges_relation {
-                    None => OptionalEdges::Absent,
-                    Some(rel) => OptionalEdges::Relation(rel),
-                },
-                matcher_plan: match &matcher.plan {
-                    MatcherPlan::SingleNode {
-                        required_kinds,
-                        condition,
-                        reads_base_text,
-                        needs_text,
-                        needs_span,
-                    } => MatcherPlanSnapshot::SingleNode {
-                        required_kinds: required_kinds
-                            .iter()
-                            .map(|word| SnapshotWord(word.0))
-                            .collect(),
-                        condition: self.patterns.snap_condition(condition),
-                        reads_base_text: *reads_base_text,
-                        needs_text: *needs_text,
-                        needs_span: *needs_span,
+    fn snap_matchers(&self, matchers: &[PrefixMatcher]) -> PrefixMatcherSnapshots {
+        PrefixMatcherSnapshots(
+            matchers
+                .iter()
+                .map(|matcher| PrefixMatcherSnapshot {
+                    tree_relation: matcher.relation,
+                    edges_input: match matcher.edges_relation {
+                        None => OptionalEdges::Absent,
+                        Some(rel) => OptionalEdges::Relation(rel),
                     },
-                    MatcherPlan::TreePattern(pat) => MatcherPlanSnapshot::TreePattern(Box::new(
-                        self.patterns.snap_tree_pattern(pat),
-                    )),
-                    MatcherPlan::Union(branches) => MatcherPlanSnapshot::Union(
-                        branches
-                            .iter()
-                            .map(|branch| UnionBranchSnapshot {
-                                branch_matcher: MatcherIndex(branch.matcher.0),
-                                branch_output: branch
-                                    .output
-                                    .iter()
-                                    .copied()
-                                    .map(snap_out_col)
-                                    .collect(),
-                                branch_dedup: snap_dedup(branch.dedup),
-                            })
-                            .collect(),
-                    ),
-                },
-            })
-            .collect()
+                    matcher_plan: match &matcher.plan {
+                        MatcherPlan::SingleNode {
+                            required_kinds,
+                            condition,
+                            reads_base_text,
+                            needs_text,
+                            needs_span,
+                        } => MatcherPlanSnapshot::SingleNode {
+                            required_kinds: required_kinds
+                                .iter()
+                                .map(|word| SnapshotWord(word.0))
+                                .collect(),
+                            condition: self.patterns.snap_condition(condition),
+                            reads_base_text: *reads_base_text,
+                            needs_text: *needs_text,
+                            needs_span: *needs_span,
+                        },
+                        MatcherPlan::TreePattern(pat) => MatcherPlanSnapshot::TreePattern(
+                            Box::new(self.patterns.snap_tree_pattern(pat)),
+                        ),
+                        MatcherPlan::Union(branches) => MatcherPlanSnapshot::Union(
+                            branches
+                                .iter()
+                                .map(|branch| UnionBranchSnapshot {
+                                    branch_matcher: MatcherIndex(branch.matcher.0),
+                                    branch_output: branch
+                                        .output
+                                        .iter()
+                                        .copied()
+                                        .map(snap_out_col)
+                                        .collect(),
+                                    branch_dedup: snap_dedup(branch.dedup),
+                                })
+                                .collect(),
+                        ),
+                    },
+                })
+                .collect(),
+        )
     }
 
     fn snapshot_prefix(

@@ -5,8 +5,10 @@ use super::constants::{
 };
 use core::fmt::{Display, Formatter, Result as FmtResult};
 use core::ops::{Deref, DerefMut};
+use core::slice::Iter as SliceIter;
 use instrumentation::{CountName, OutcomeName, PointName};
 use ryo_language::author::types::FilePath;
+use std::vec::IntoIter as VecIntoIter;
 
 /// Strictly sorted, deduplicated repository-relative paths required by
 /// [`super::interface::PathGlobsOutboundPort::select`].
@@ -109,7 +111,7 @@ impl FromIterator<GlobPathOrdinal> for SelectedGlobPaths {
 
 impl IntoIterator for SelectedGlobPaths {
     type Item = GlobPathOrdinal;
-    type IntoIter = std::vec::IntoIter<GlobPathOrdinal>;
+    type IntoIter = VecIntoIter<GlobPathOrdinal>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.0.into_iter()
@@ -118,7 +120,7 @@ impl IntoIterator for SelectedGlobPaths {
 
 impl<'a> IntoIterator for &'a SelectedGlobPaths {
     type Item = &'a GlobPathOrdinal;
-    type IntoIter = core::slice::Iter<'a, GlobPathOrdinal>;
+    type IntoIter = SliceIter<'a, GlobPathOrdinal>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.0.iter()

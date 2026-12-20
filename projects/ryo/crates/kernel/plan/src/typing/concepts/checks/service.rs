@@ -144,7 +144,9 @@ impl<I: Instruments> ChecksServicePort for ChecksService<I> {
             for name in std::iter::once(subject).chain(keys) {
                 let _column = find_column(fields, ColumnKey(name.as_ref()), span)?;
             }
-            Ok(fields.iter().map(|col| col.name.clone()).collect())
+            Ok(ColumnNames(
+                fields.iter().map(|col| col.name.clone()).collect(),
+            ))
         })
     }
 }

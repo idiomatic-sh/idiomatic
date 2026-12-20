@@ -330,7 +330,7 @@ impl<I: Instruments, S: Tables, P: PlanInputsServicePort<S>>
     where
         S: 't,
     {
-        if !self.0.buffers.scratch.fills.contains(&source.relation) {
+        if !self.0.buffers.scratch.fills.0.contains(&source.relation) {
             return Ok(None);
         }
         self.0

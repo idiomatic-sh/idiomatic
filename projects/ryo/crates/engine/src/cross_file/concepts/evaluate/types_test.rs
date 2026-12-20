@@ -8,6 +8,7 @@ use crate::scan::types::BindingPlace;
 use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
 use ryo_operators::prepare::types::LogicalProgram;
 
+use crate::cross_file::concepts::framing::types::FileSourceMap;
 use crate::scan::service_test::fake_store::Store;
 use instrumentation::Off;
 use rustc_hash::FxHashMap;
@@ -80,7 +81,7 @@ fn publish_request_holds_bound_emit_and_scope() {
         project_for_memo: &[],
         hosted_for_memo: &[],
         paths: &shard_paths,
-        file_sources: &crate::cross_file::concepts::framing::types::FileSourceMap(file_sources),
+        file_sources: &FileSourceMap(file_sources),
         words: &dict,
         answer_words: &mut answer_words,
     };

@@ -1,7 +1,7 @@
 //! Operations on worker room state and `PieceBlock` postings via `WorkerRoomService`.
 use super::interface::WorkerRoomServicePort;
 use super::types::{
-    BoundEdge, DistinctScratch, EmptyPackEntry, KeyScratchPool, PieceBlock, PiecePostingBounds,
+    BoundEdge, DistinctScratch, EmptyPackEntry, KeyScratchEntries, PieceBlock, PiecePostingBounds,
     Posting, RoomId, RoomSpan, RoomStamp,
 };
 use crate::tables::concepts::packed_table::types::{
@@ -15,6 +15,7 @@ use crate::tables::types::{StoreCount, StorePoint};
 use instrumentation::{Instruments, MeasurementCount};
 use rustc_hash::FxHashMap;
 use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::CellColumn;
 use ryo_table::table::types::{CellWord, Count, MatchedRows, RowCount, RowNumber};
 use std::cell::{Cell, OnceCell, RefCell, RefMut};
 use std::rc::{Rc, Weak};
@@ -48,7 +49,7 @@ where
     /// Reusable scratch for `WorkerTablesServicePort::distinct`.
     distinct: RefCell<DistinctScratch>,
     /// Reusable sorted key scratch vectors returned when the last `DistinctKeys` clone drops.
-    key_scratch: Rc<RefCell<Vec<Vec<CellWord>>>>,
+    key_scratch: Rc<RefCell<KeyScratchEntries>>,
     /// Injected instruments.
     instruments: I,
 }
@@ -65,7 +66,7 @@ where
             empty_packs: RefCell::new(FxHashMap::default()),
             schemas: RefCell::new(SchemaInterner::default()),
             distinct: RefCell::new(DistinctScratch::default()),
-            key_scratch: Rc::new(RefCell::new(Vec::new())),
+            key_scratch: Rc::new(RefCell::new(KeyScratchEntries::default())),
             instruments,
         }
     }
@@ -100,8 +101,8 @@ where
 {
     type Start = RoomSpan<I>;
     /// Clones a handle to this worker room's reusable key scratch pool for `SharedKeyVec`.
-    fn share_key_scratch(&self) -> KeyScratchPool {
-        KeyScratchPool(Rc::clone(&self.key_scratch))
+    fn share_key_scratch(&self) -> Rc<RefCell<KeyScratchEntries>> {
+        Rc::clone(&self.key_scratch)
     }
 
     /// Mints the next monotonic `RoomStamp` scoped to this worker room.
@@ -212,10 +213,10 @@ where
     }
 
     /// Borrows a cleared key scratch vector from this worker's room for `DistinctKeys`.
-    fn take_key_scratch(&self) -> ryo_table::table::types::CellColumn {
-        let mut vector = self.key_scratch.borrow_mut().pop().unwrap_or_default();
+    fn take_key_scratch(&self) -> CellColumn {
+        let mut vector = self.key_scratch.borrow_mut().0.pop().unwrap_or_default();
         vector.clear();
-        ryo_table::table::types::CellColumn(vector)
+        CellColumn(vector)
     }
     /// Enters a store instrumentation point on this worker's measuring adapter.
     #[inline]

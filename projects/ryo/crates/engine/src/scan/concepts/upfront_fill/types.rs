@@ -6,6 +6,7 @@ use crate::scan::types::{BindingLayout, ScanFile};
 use crate::screen::types::Verdict;
 
 use ryo_plan::lower::types::BindingNumber;
+use ryo_relations::catalog::types::Relation;
 use ryo_relations::description::types::LanguageName;
 use ryo_table::table::types::Count;
 
@@ -52,75 +53,4 @@ pub enum FillStage {
 /// Ordered catalog relations selected for eager upfront filling before screening checks.
 #[repr(transparent)]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct UpfrontRelations(pub Vec<ryo_relations::catalog::types::Relation>);
-
-impl core::ops::Deref for UpfrontRelations {
-    type Target = Vec<ryo_relations::catalog::types::Relation>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl core::ops::DerefMut for UpfrontRelations {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
-    }
-}
-
-impl AsRef<[ryo_relations::catalog::types::Relation]> for UpfrontRelations {
-    fn as_ref(&self) -> &[ryo_relations::catalog::types::Relation] {
-        &self.0
-    }
-}
-
-impl From<Vec<ryo_relations::catalog::types::Relation>> for UpfrontRelations {
-    fn from(value: Vec<ryo_relations::catalog::types::Relation>) -> Self {
-        Self(value)
-    }
-}
-
-impl FromIterator<ryo_relations::catalog::types::Relation> for UpfrontRelations {
-    fn from_iter<T>(iter: T) -> Self
-    where
-        T: IntoIterator<Item = ryo_relations::catalog::types::Relation>,
-    {
-        Self(iter.into_iter().collect())
-    }
-}
-
-impl IntoIterator for UpfrontRelations {
-    type Item = ryo_relations::catalog::types::Relation;
-    type IntoIter = std::vec::IntoIter<ryo_relations::catalog::types::Relation>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.0.into_iter()
-    }
-}
-
-impl<'a> IntoIterator for &'a UpfrontRelations {
-    type Item = &'a ryo_relations::catalog::types::Relation;
-    type IntoIter = core::slice::Iter<'a, ryo_relations::catalog::types::Relation>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.0.iter()
-    }
-}
-
-impl PartialEq<Vec<ryo_relations::catalog::types::Relation>> for UpfrontRelations {
-    fn eq(&self, other: &Vec<ryo_relations::catalog::types::Relation>) -> bool {
-        self.0 == *other
-    }
-}
-
-impl PartialEq<[ryo_relations::catalog::types::Relation]> for UpfrontRelations {
-    fn eq(&self, other: &[ryo_relations::catalog::types::Relation]) -> bool {
-        self.0.as_slice() == other
-    }
-}
-
-impl<const N: usize> PartialEq<[ryo_relations::catalog::types::Relation; N]> for UpfrontRelations {
-    fn eq(&self, other: &[ryo_relations::catalog::types::Relation; N]) -> bool {
-        self.0.as_slice() == other.as_slice()
-    }
-}
+pub struct UpfrontRelations(pub Vec<Relation>);

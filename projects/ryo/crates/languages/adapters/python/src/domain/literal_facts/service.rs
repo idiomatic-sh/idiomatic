@@ -3,15 +3,17 @@
 use super::interface::{LiteralFactsServicePort, LiteralProjectionServicePort};
 use super::types::{
     BytesHexOutcome, LiteralInputs, LiteralPiece, LiteralPropertiesMatch, Properties,
-    RawFormatBodyMatch, StringValue, StringValueMatch, TokenPositions,
+    RawFormatBodyMatch, StringValue, StringValueMatch,
 };
 use crate::domain::fact_notes::constants::LOADERS;
 use crate::domain::literal_facts::constants::{NULL, STRING};
 use crate::domain::model::types::TextBuffer;
+use crate::domain::model_lexical::types::FoundNode;
 use crate::domain::model_names::interface::NameBatchServicePort;
 use crate::domain::model_names::types::FixedWords;
 use crate::domain::node::interface::NodeServicePort;
-use crate::domain::node::types::{FoundNode, NodePosition, Numbered, SyntaxFile};
+use crate::domain::node::types::TokenPositions;
+use crate::domain::node::types::{NodePosition, Numbered, SyntaxFile};
 use crate::domain::nodes::types::Node;
 use crate::domain::raw_format::types::{RawFormatBody, RawFormatToken};
 use crate::domain::syntax::constants::{
@@ -292,7 +294,7 @@ impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort> LiteralFacts
         node: AnyNodeRef<'_>,
         tokens: &mut TokenPositions,
     ) {
-        tokens.clear();
+        tokens.0.clear();
         let AnyNodeRef::ExprStringLiteral(literal) = node else {
             return;
         };
@@ -300,7 +302,7 @@ impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort> LiteralFacts
             let NodePosition::Present(part_id) = self.worker.syntax.id_of(part) else {
                 continue;
             };
-            tokens.extend(
+            tokens.0.extend(
                 Element::from((
                     file.table,
                     self.worker.syntax.table_id(file.tree.segments, part_id),

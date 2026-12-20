@@ -39,8 +39,8 @@ fn check(service: &impl AnswerRowsServicePort) {
     );
     let mut answer_writer = service.open(&shape, RowCount::from(3));
 
-    assert!(answer_writer.pending().capacity() >= 3);
-    let reservation = answer_writer.pending().as_ptr();
+    assert!(answer_writer.pending().0.capacity() >= 3);
+    let reservation = answer_writer.pending().0.as_ptr();
     let first_words: Box<[CellWord]> = vec![CellWord::from(11_u64), CellWord::from(22_u64)].into();
 
     answer_writer.answer(
@@ -70,10 +70,10 @@ fn check(service: &impl AnswerRowsServicePort) {
         },
     );
 
-    assert_eq!(answer_writer.pending().as_ptr(), reservation);
+    assert_eq!(answer_writer.pending().0.as_ptr(), reservation);
     // Opening another batch must leave these pending rows intact.
     let empty: &[LocatedAnswer] = &[];
-    assert_eq!(service.open(&shape, 3.into()).pending(), empty);
+    assert_eq!(service.open(&shape, 3.into()).pending().0, empty);
     let rows = answer_writer.finish();
     assert_eq!(rows.width(), Count::from(4));
     assert_eq!(rows.rows(), RowCount::from(3));

@@ -1,10 +1,17 @@
 //! Pure domain service building language metadata, rule packs, slot plans, and weighted shards.
 use super::interface::{EnginePlanServicePort, LanguagePlanServicePort};
+use super::types::EnabledRuleSelection;
+use super::types::OwnedRulePacks;
+use super::types::OwnedScanTargets;
+use super::types::PreparedLanguages;
+use super::types::ScreenLanguages;
+use super::types::SliceCandidateOrdinals;
 use super::types::{
     NotesRequirement, OwnedLanguageConfig, OwnedRulePack, OwnedScanTarget, PreparedLanguage,
     RouteFileLength, RoutedShards, RoutingPolicy, SelectedRuleFiles, SlotExecutionPlan,
 };
 use crate::domain::admit::interface::AdmitServicePort;
+use crate::domain::admit::types::RuleObservations;
 use crate::domain::admit::types::{AdmittedRuleSpec, QueryApplicability, ResolvedSourceLanguage};
 use crate::domain::route::interface::RouteServicePort;
 use crate::domain::route::types::{BindingCount, FileIndex, RouteFile, RoutePoint, Shard};
@@ -191,7 +198,7 @@ where
     I: Instruments,
     L: LanguagePortServicePort,
 {
-    fn prepare_languages(&self) -> super::types::PreparedLanguages {
+    fn prepare_languages(&self) -> PreparedLanguages {
         let connections = self.language.connections();
         let mut prepared = Vec::with_capacity(connections.len());
         for connection in connections {
@@ -290,7 +297,7 @@ where
                 offers,
             });
         }
-        super::types::PreparedLanguages(prepared)
+        PreparedLanguages(prepared)
     }
 
     fn file_language_for(
@@ -315,7 +322,7 @@ where
     fn build_screen_languages<'p>(
         &self,
         prepared_languages: &'p [PreparedLanguage],
-    ) -> super::types::ScreenLanguages<'p> {
+    ) -> ScreenLanguages<'p> {
         self.language
             .connections()
             .iter()
@@ -352,8 +359,8 @@ where
     fn build_rule_packs(
         &self,
         specs: &[AdmittedRuleSpec],
-        observations: &[crate::domain::admit::types::RuleObservations],
-    ) -> super::types::OwnedRulePacks {
+        observations: &[RuleObservations],
+    ) -> OwnedRulePacks {
         let mut packs: Vec<OwnedRulePack> = Vec::new();
         for (rule_idx, spec) in specs.iter().enumerate() {
             let catalog = <&QueryModuleCatalog>::from(&spec.query).clone();
@@ -393,14 +400,14 @@ where
                 });
             }
         }
-        super::types::OwnedRulePacks(packs)
+        OwnedRulePacks(packs)
     }
 
     fn slice_candidate_ordinals(
         &self,
         rule_count: Count,
         programs: &Programs,
-    ) -> super::types::SliceCandidateOrdinals {
+    ) -> SliceCandidateOrdinals {
         let rules_len = usize::from(rule_count);
         let mut candidates = Vec::new();
         for idx in 0_usize..rules_len {
@@ -428,7 +435,7 @@ where
                 candidates.push(ordinal);
             }
         }
-        super::types::SliceCandidateOrdinals(candidates)
+        SliceCandidateOrdinals(candidates)
     }
 
     fn build_slot_plan_with_keeping(
@@ -521,11 +528,9 @@ where
         self.instruments.measure(RoutePoint::Plan.into(), || {
             let file_count = file_lengths.len();
             let mut route_files = Vec::with_capacity(file_count);
-            let mut selections: Vec<super::types::EnabledRuleSelection> = Vec::new();
-            let mut selection_index: FxHashMap<
-                super::types::EnabledRuleSelection,
-                SelectionNumber,
-            > = FxHashMap::default();
+            let mut selections: Vec<EnabledRuleSelection> = Vec::new();
+            let mut selection_index: FxHashMap<EnabledRuleSelection, SelectionNumber> =
+                FxHashMap::default();
             let mut selection_per_file: Vec<SelectionNumber> = Vec::with_capacity(file_count);
 
             for (file_idx, length) in file_lengths.iter().enumerate() {
@@ -566,7 +571,7 @@ where
                     length: length.0,
                     distinct_bindings: BindingCount::from(enabled.len()),
                 });
-                let enabled_sel = super::types::EnabledRuleSelection(enabled);
+                let enabled_sel = EnabledRuleSelection(enabled);
                 let sel_num = if let Some(&existing) = selection_index.get(&enabled_sel) {
                     existing
                 } else {
@@ -593,9 +598,9 @@ where
         &self,
         present_languages: &[FileLanguage],
         selection_per_file: &[SelectionNumber],
-        selections: &[super::types::EnabledRuleSelection],
+        selections: &[EnabledRuleSelection],
         notes: NotesRequirement,
-    ) -> super::types::OwnedScanTargets {
+    ) -> OwnedScanTargets {
         debug_assert_eq!(
             present_languages.len(),
             selection_per_file.len(),

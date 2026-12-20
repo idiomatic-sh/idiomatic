@@ -13,6 +13,7 @@ use ryo_language::Count;
 use ryo_language::FrozenDictionary;
 use ryo_language::InternServicePort as Dictionaries;
 use ryo_language::PointName;
+use ryo_language::Position;
 use ryo_language::TreesServicePort as FileTrees;
 
 /// A source.
@@ -82,7 +83,7 @@ fn subject(service: &impl ShapeFactsServicePort, input: Input) -> Result<Value, 
         );
         for numbered in crate::fixtures::contracts::nodes().typed_nodes(file) {
             if let AnyNodeRef::StmtExpr(statement) = numbered.node {
-                let class = Option::<ryo_language::Position>::from(
+                let class = Option::<Position>::from(
                     crate::fixtures::contracts::nodes().id_of(&*statement.value),
                 )
                 .and_then(|id| {

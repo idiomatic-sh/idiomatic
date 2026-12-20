@@ -1,6 +1,6 @@
 //! Bind the restricted pair descent and its unwind frames.
 use crate::kernels::concepts::execute::schema::{
-    NodeDemand, PairDescent, PairProbeState, PairUnwindStep, PartnerTableRef,
+    ExecuteNodeDemand, PairDescent, PairProbeState, PairUnwindStep, PartnerTableRef,
     RestrictedSelectFrame, RestrictedTable,
 };
 use crate::kernels::concepts::keyed::schema::SelectedKey;
@@ -19,14 +19,14 @@ pub(in crate::kernels) trait PartnerDescentServicePort<'r, Store: Tables + 'r> {
         probe: &mut PairProbeState<'r, Store>,
         descent: PairDescent<'r, Store>,
         anti_args: &'r AntijoinArguments,
-    ) -> Result<NodeDemand, OperatorFault>;
+    ) -> Result<ExecuteNodeDemand, OperatorFault>;
     /// Descend one two-source `Form::Select` node during `Select` keyed partner restriction.
     fn descend_pair_select(
         &mut self,
         probe: &mut PairProbeState<'r, Store>,
         descent: PairDescent<'r, Store>,
         sel_key: SelectedKey<'r>,
-    ) -> Result<NodeDemand, OperatorFault>;
+    ) -> Result<ExecuteNodeDemand, OperatorFault>;
     /// Execute one restricted derived two-source select frame into a temporary owned table.
     fn run_restricted_pair_table(
         &mut self,

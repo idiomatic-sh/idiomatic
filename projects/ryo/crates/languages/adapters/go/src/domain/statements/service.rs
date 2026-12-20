@@ -2,6 +2,7 @@
 
 use super::interface::StatementsServicePort;
 use crate::domain::grammar::interface::GrammarServicePort;
+use crate::domain::grammar::types::GrammarNode;
 use crate::domain::grammar::types::{Concrete, GrammarForm, Index, Naming, Role};
 use crate::domain::nodes::types::Node;
 use crate::domain::pieces::interface::PiecesServicePort;
@@ -38,9 +39,7 @@ impl<I: Instruments, G: GrammarServicePort, P: PiecesServicePort> StatementsServ
         let to = self.grammar.ending(tree, at);
         self.pieces
             .node(pieces, kind, self.grammar.start(tree, at), to);
-        if let crate::domain::grammar::types::GrammarNode::Present(open) =
-            self.grammar.spelled(tree, at, Token::Lbrace)
-        {
+        if let GrammarNode::Present(open) = self.grammar.spelled(tree, at, Token::Lbrace) {
             self.pieces
                 .node(pieces, Node::BlockStmt, self.grammar.start(tree, open), to);
         }
@@ -53,9 +52,7 @@ impl<I: Instruments, G: GrammarServicePort, P: PiecesServicePort> StatementsServ
             stringify!(StatementsService.type_switch)
         )));
         self.clauses(tree, pieces, Node::TypeSwitchStmt, at);
-        let crate::domain::grammar::types::GrammarNode::Present(value) =
-            self.grammar.field(tree, at, Role::Value)
-        else {
+        let GrammarNode::Present(value) = self.grammar.field(tree, at, Role::Value) else {
             self.instruments.leave(mark, &[]);
             return;
         };
@@ -112,7 +109,7 @@ impl<I: Instruments, G: GrammarServicePort, P: PiecesServicePort> StatementsServ
     fn receive(&self, tree: &Concrete<'_>, pieces: &mut AstPieces, at: Index) {
         let kind = if matches!(
             self.grammar.field(tree, at, Role::Left),
-            crate::domain::grammar::types::GrammarNode::Present(_)
+            GrammarNode::Present(_)
         ) {
             Node::AssignStmt
         } else {

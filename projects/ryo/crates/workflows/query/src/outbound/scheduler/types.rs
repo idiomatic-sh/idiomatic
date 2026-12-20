@@ -6,7 +6,9 @@ use super::constants::{
 };
 use core::fmt::{Display, Formatter, Result as FmtResult};
 use core::ops::{Deref, DerefMut};
+use core::slice::Iter as SliceIter;
 use instrumentation::{CountName, OutcomeName, PointName};
+use std::vec::IntoIter as VecIntoIter;
 
 /// Number of workers requested by the caller (`0` asks for the runtime's default core count).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -152,7 +154,7 @@ impl<J> FromIterator<J> for ScheduledJobs<J> {
 
 impl<J> IntoIterator for ScheduledJobs<J> {
     type Item = J;
-    type IntoIter = std::vec::IntoIter<J>;
+    type IntoIter = VecIntoIter<J>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.0.into_iter()
@@ -161,7 +163,7 @@ impl<J> IntoIterator for ScheduledJobs<J> {
 
 impl<'a, J> IntoIterator for &'a ScheduledJobs<J> {
     type Item = &'a J;
-    type IntoIter = core::slice::Iter<'a, J>;
+    type IntoIter = SliceIter<'a, J>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.0.iter()

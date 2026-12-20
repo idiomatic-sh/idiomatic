@@ -512,7 +512,7 @@ fn worker_storage_retains_column_order_and_bind_identity() {
         .writes()
         .prepare(&worker_shape(&[("name", CellKind::Symbol)]));
     let mut bad = buffers.writes().write_filled(&one);
-    assert_eq!(bad.take().len(), 0);
+    assert_eq!(bad.take().0.len(), 0);
     assert!(matches!(
         FillWriterServicePort::filled(bad),
         Err(ryo_table::table::errors::TableError::WrongColumnCount { .. })

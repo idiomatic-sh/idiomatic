@@ -4,6 +4,8 @@ use crate::domain::packages::types::PackageName;
 use core::ops::{Deref, DerefMut};
 use ryo_language::connection::concepts::manifest::types::Refused;
 use std::collections::BTreeMap;
+use std::collections::btree_map::IntoIter as BTreeMapIntoIter;
+use std::vec::IntoIter as VecIntoIter;
 
 /// Unqualified package name extracted from a manifest override key, or `Other`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -53,7 +55,7 @@ impl<Name, Range> DerefMut for CatalogEntries<Name, Range> {
 
 impl<Name, Range> IntoIterator for CatalogEntries<Name, Range> {
     type Item = (Name, Range);
-    type IntoIter = std::collections::btree_map::IntoIter<Name, Range>;
+    type IntoIter = BTreeMapIntoIter<Name, Range>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.0.into_iter()
@@ -87,7 +89,7 @@ impl DerefMut for CatalogRefusals {
 
 impl IntoIterator for CatalogRefusals {
     type Item = Refused;
-    type IntoIter = std::vec::IntoIter<Refused>;
+    type IntoIter = VecIntoIter<Refused>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.0.into_iter()

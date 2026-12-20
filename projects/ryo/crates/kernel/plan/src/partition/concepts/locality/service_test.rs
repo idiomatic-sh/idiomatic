@@ -42,12 +42,14 @@ fn check(service: &impl LocalityServicePort) {
         vec![StepScope::PerFile; expanded.steps[..].len()]
     );
     assert_eq!(
-        service.compute_local_steps(
-            &expanded.steps,
-            RuleOrdinal::from(0_u32),
-            crate::partition::concepts::anchors::types::AnchorMode::Ordinary,
-            &[]
-        ),
+        service
+            .compute_local_steps(
+                &expanded.steps,
+                RuleOrdinal::from(0_u32),
+                crate::partition::concepts::anchors::types::AnchorMode::Ordinary,
+                &[]
+            )
+            .0,
         vec![Locality::Local; expanded.steps[..].len()]
     );
 }

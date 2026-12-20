@@ -12,6 +12,8 @@ use ryo_table::row_lookup::types::IndexSpare;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::errors::TableError;
 use ryo_table::table::interface::TableServicePort as _;
+use ryo_table::table::types::CellColumn;
+use ryo_table::table::types::RowBuffer;
 use ryo_table::table::types::{
     AnswerLocation, CellKind, CellWord, Count, FileRenumbering, Half, PackedColumn, RowCount,
     RowNumber, WordRenumbering,
@@ -53,10 +55,10 @@ fn store_reads_filled_cells_in_place() {
     kit.clear();
     let mut filler = store.write_filled(&prepared);
     let mut col_a = filler.take();
-    col_a.push(CellWord::from(10_u64));
+    col_a.0.push(CellWord::from(10_u64));
     filler.column(col_a);
     let mut col_b = filler.take();
-    col_b.push(CellWord::from(20_u64));
+    col_b.0.push(CellWord::from(20_u64));
     filler.column(col_b);
     let validated = match filler.filled() {
         Ok(slot) => slot,
@@ -222,9 +224,9 @@ fn exercise_pack_population_and_answers<S>(
         .next()
         .expect("piece");
     let _hit = piece.find(1.into(), CellWord::from(10_u64)).next();
-    let mut found = ryo_table::table::types::RowBuffer(vec![RowNumber::from(99)]);
+    let mut found = RowBuffer(vec![RowNumber::from(99)]);
     piece.matching(1.into(), CellWord::from(10_u64), &mut found);
-    assert_eq!(found, [RowNumber::from(1)]);
+    assert_eq!(found.0, [RowNumber::from(1)]);
     let _full_col = store.read(&pop_ok).column(0.into());
     let _full_rows = store
         .read(&pop_ok)
@@ -263,7 +265,7 @@ fn store_enters_every_point() {
 
     let mut writer_b = store.write(&prepared, RowCount::from(2));
     let mut taken_col = TableFillServicePort::take(&mut writer_b);
-    taken_col.push(CellWord::from(20_u64));
+    taken_col.0.push(CellWord::from(20_u64));
     TableFillServicePort::column(&mut writer_b, taken_col);
     TableWriteServicePort::column(&mut writer_b, vec![CellWord::from(2_u64)].into());
     let table_b = writer_b.finish();
@@ -286,13 +288,13 @@ fn store_enters_every_point() {
 
     let mut fill_ok = store.write_filled(&prepared);
     let mut f0 = fill_ok.take();
-    f0.extend([
+    f0.0.extend([
         CellWord::from((1_u64 << 32_u32) + 5),
         CellWord::from((1_u64 << 32_u32) + 6),
     ]);
     fill_ok.column(f0);
     let mut f1 = fill_ok.take();
-    f1.extend([CellWord::from(100_u64), CellWord::from(200_u64)]);
+    f1.0.extend([CellWord::from(100_u64), CellWord::from(200_u64)]);
     fill_ok.column(f1);
     let slot = match fill_ok.filled() {
         Ok(valid) => valid,
@@ -406,7 +408,9 @@ fn stores_take_and_give_columns_through_the_injected_pool() {
         let takes_before_tail = pool.calls().takes;
         let mut tail_col = TableFillServicePort::take(&mut tail_writer);
         assert_eq!(pool.calls().takes, takes_before_tail + 1);
-        tail_col.extend_from_slice(&[CellWord::from(5_u64), CellWord::from(6_u64)]);
+        tail_col
+            .0
+            .extend_from_slice(&[CellWord::from(5_u64), CellWord::from(6_u64)]);
         TableFillServicePort::column(&mut tail_writer, tail_col);
         TableWriteServicePort::column(
             &mut tail_writer,
@@ -418,7 +422,7 @@ fn stores_take_and_give_columns_through_the_injected_pool() {
         let takes_before_reuse = pool.calls().takes;
         let mut reused_col = TableFillServicePort::take(&mut reuse_writer);
         assert_eq!(pool.calls().takes, takes_before_reuse);
-        reused_col.push(CellWord::from(5_u64));
+        reused_col.0.push(CellWord::from(5_u64));
         TableFillServicePort::column(&mut reuse_writer, reused_col);
         let explicit_table = reuse_writer.finish();
         store.release(tail_table);
@@ -482,21 +486,21 @@ fn a_lent_column_is_translated_once_inside_the_store() {
     // - numeric column never translates.
     let rows = 128_u32;
     let mut filler = store.write_filled(&prepared);
-    filler.column(
+    filler.column(CellColumn(
         (0..rows)
             .map(|row| CellWord::from((5_u64 << 32_u32) + u64::from(row)))
             .collect(),
-    );
-    filler.column(
+    ));
+    filler.column(CellColumn(
         (0..rows)
             .map(|row| CellWord::from(u64::from(row)))
             .collect(),
-    );
-    filler.column(
+    ));
+    filler.column(CellColumn(
         (0..rows)
             .map(|row| CellWord::from(u64::from(row) + 1000))
             .collect(),
-    );
+    ));
     let slot = match filler.filled() {
         Ok(valid) => valid,
         Err(error) => panic!("filled failed: {error:?}"),

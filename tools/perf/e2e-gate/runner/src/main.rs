@@ -49,6 +49,7 @@ use ryo_language::connection::concepts::vocabulary::types::{
 use ryo_language::connection::concepts::walk_engine::interface::{
     NumberedReaderServicePort, WalkEngineServicePort,
 };
+use ryo_language::connection::concepts::walk_engine::types::OptionalCapabilities;
 use ryo_language::connection::errors::{ProjectError, WalkError};
 use ryo_language::connection::interface::ConnectionServicePort as _;
 use ryo_language::connection::types::{
@@ -60,8 +61,8 @@ use ryo_language::project::types::{
     BaseRoles, ExpansionRoles, FlowRoles, ReaderRoles, TargetRoles, TextRoles,
 };
 use ryo_language::{
-    Count, Expansions, FileId, InternServicePort, KindBits, NameText, OptionalCapability, Relation,
-    TermsServicePort, TextCarriage, TreesServicePort, UnknownName,
+    Count, Expansions, FileId, InternServicePort, KindBits, NameText, Relation, TermsServicePort,
+    TextCarriage, TreesServicePort, UnknownName,
 };
 use ryo_python::settings::{PythonTargetVersion, Settings};
 use ryo_query::inbound::use_cases::query::types::SessionReportSelection;
@@ -873,7 +874,7 @@ macro_rules! define_runner_languages {
         impl<$($lang: WalkEngineServicePort),+> WalkEngineServicePort
             for RunnerWalkService<$($lang),+>
         {
-            fn capabilities(&self) -> Vec<OptionalCapability> {
+            fn capabilities(&self) -> OptionalCapabilities {
                 match self {
                     $(Self::$lang(inner) => inner.capabilities(),)+
                 }

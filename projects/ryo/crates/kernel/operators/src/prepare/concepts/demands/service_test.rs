@@ -108,31 +108,31 @@ fn extracts_wildcard_free_equal_and_in_tests() {
     });
     let mut out = StepTests::default();
     binder.tests(&select, &[&shape], &expr, &mut symbols, &mut out);
-    assert_eq!(out.len(), 3);
-    assert_eq!(out[0].function, Function::GlobAny);
-    assert_eq!(out[0].column, 0.into());
+    assert_eq!(out.0.len(), 3);
+    assert_eq!(out.0[0].function, Function::GlobAny);
+    assert_eq!(out.0[0].column, 0.into());
     assert_eq!(
-        out[0]
+        out.0[0]
             .literals
             .iter()
             .map(|id| <&[u8]>::from(TextBytes::from(&symbols[*id])))
             .collect::<Vec<_>>(),
         vec![b"function_definition".as_slice()]
     );
-    assert_eq!(out[1].function, Function::GlobAny);
-    assert_eq!(out[1].column, 2.into());
+    assert_eq!(out.0[1].function, Function::GlobAny);
+    assert_eq!(out.0[1].column, 2.into());
     assert_eq!(
-        out[1]
+        out.0[1]
             .literals
             .iter()
             .map(|id| <&[u8]>::from(TextBytes::from(&symbols[*id])))
             .collect::<Vec<_>>(),
         vec![b"name".as_slice(), b"body".as_slice()]
     );
-    assert_eq!(out[2].function, Function::GlobAny);
-    assert_eq!(out[2].column, 1.into());
+    assert_eq!(out.0[2].function, Function::GlobAny);
+    assert_eq!(out.0[2].column, 1.into());
     assert_eq!(
-        out[2]
+        out.0[2]
             .literals
             .iter()
             .map(|id| <&[u8]>::from(TextBytes::from(&symbols[*id])))
@@ -179,7 +179,7 @@ fn skips_wildcard_literals_in_equal_and_in() {
             &mut symbols,
             &mut rejected,
         );
-        assert!(rejected.is_empty(), "wildcard {wildcard} must not emit");
+        assert!(rejected.0.is_empty(), "wildcard {wildcard} must not emit");
         binder.tests(
             &select,
             &[&shape],
@@ -188,7 +188,7 @@ fn skips_wildcard_literals_in_equal_and_in() {
             &mut rejected,
         );
         assert!(
-            rejected.is_empty(),
+            rejected.0.is_empty(),
             "In list containing {wildcard} must not emit"
         );
     }
@@ -336,12 +336,12 @@ fn check(
     let mut tests = StepTests::default();
     // The same comparison cannot screen rows until its source shape is known.
     service.tests(&select, &[], &condition, dictionary, &mut tests);
-    assert_eq!(tests.len(), 0);
+    assert_eq!(tests.0.len(), 0);
     // Appending a second test must preserve the earlier predicate.
     assert_ne!(available, expected);
     service.tests(&select, &[&shape], &condition, dictionary, &mut available);
     assert_eq!(available, expected);
-    let actual = available.last().expect("appended test").literals[0];
+    let actual = available.0.last().expect("appended test").literals[0];
     assert_eq!(
         <&[u8]>::from(TextBytes::from(&dictionary[actual])),
         b"ident"

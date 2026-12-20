@@ -1,6 +1,6 @@
 //! Scope helpers, view extractors, and hash-consed step appending for pack expansion.
 use super::interface::StateServicePort;
-use super::types::BaseUses;
+use super::types::ExpansionBaseUses;
 use super::types::StepRemap;
 use crate::expansion::concepts::state::types::{
     FragmentAlias, ModuleRef, PackExpander, ProgramScope, StepBinding, StepLookup,
@@ -224,7 +224,7 @@ impl<I: Instruments> StateServicePort for StateService<I> {
         call: OperatorCall,
         step_inputs: StepInputs,
         admitted_shape: Shape,
-        bases: BaseUses,
+        bases: ExpansionBaseUses,
     ) -> StepNumber {
         let step_num = StepNumber::from(expander.steps.0.calls.len());
         let inner = &mut expander.steps.0;

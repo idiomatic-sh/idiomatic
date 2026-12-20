@@ -49,7 +49,7 @@ impl<I: Instruments> ObservationInputsServicePort for ObservationInputsService<I
             if name.trim().is_empty() {
                 return Err(ObservationInputsError::BlankName);
             }
-            if !seen_bindings.insert(&input.name)
+            if !seen_bindings.0.insert(&input.name)
                 || named.iter().any(|schema| schema.name.as_ref() == name)
                 || hosted.iter().any(|host| host.name.as_ref() == name)
             {

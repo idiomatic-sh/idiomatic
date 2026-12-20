@@ -499,7 +499,7 @@ impl<
             node,
             shapes,
             condition: &condition,
-            values: &values,
+            values: &values.0,
         };
         let multiplicity = match self
             .uniqueness

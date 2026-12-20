@@ -1,7 +1,8 @@
 //! A single inline script, used by walks that do not need a host parser.
 
 use super::super::interface::EmbeddedOutboundPort;
-use super::super::types::{Markup, ScriptStretches};
+use super::super::types::Markup;
+use crate::domain::syntax::types::ScriptStretches;
 use crate::domain::syntax::types::{Stretch, Written};
 use ryo_language::Count;
 use ryo_language::author::types::SourcePath;
@@ -21,7 +22,7 @@ impl EmbeddedOutboundPort for EmbeddedFake {
     }
 
     fn blocks(&self, text: Markup<'_>, out: &mut ScriptStretches) {
-        out.clear();
+        out.0.clear();
         for (tag, dialect) in [
             ("<script>", Written::Script),
             (r#"<script lang="ts">"#, Written::TypeScript),
@@ -31,7 +32,7 @@ impl EmbeddedOutboundPort for EmbeddedFake {
                 .strip_prefix(tag)
                 .and_then(|body| body.strip_suffix("</script>"))
             {
-                out.push(Stretch {
+                out.0.push(Stretch {
                     start: Count::from(tag.len()),
                     end: Count::from(tag.len() + script.len()),
                     written: dialect,

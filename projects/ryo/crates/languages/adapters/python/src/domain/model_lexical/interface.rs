@@ -1,7 +1,7 @@
 //! The `model_lexical` concept's interface.
+use super::types::FoundNode;
 use super::types::{AliasOrigin, LexicalModel, NodeClass, ScopeOpening, SyntaxForm, TypedTree};
 use crate::domain::model_names::types::{NameCode, NameTable};
-use crate::domain::node::types::FoundNode;
 use ruff_python_ast::AnyNodeRef;
 use ryo_language::ByteSpan;
 use ryo_language::Count;

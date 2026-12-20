@@ -1,7 +1,7 @@
 //! The `file_view` service's cases: decoded text storage, slice extraction, target resolution, and heading level reads.
 use super::interface::{FileViewReadServicePort, FileViewServicePort};
 use super::types::{
-    DecodedText, DecodedTokenTexts, Decodings, HeadingLevel, JoinedTarget, MarkdownFile,
+    DecodedTokenTexts, Decodings, HeadingLevel, JoinedTarget, MarkdownDecodedText, MarkdownFile,
     MarkdownScratch, MarkdownSyntax, MarkerName, Modelled, RowText, TextSlice, TextSlices,
     TokenSpan,
 };
@@ -190,8 +190,8 @@ fn check_decoded_span() -> Value {
     };
     let code = Position::from(1_u32);
     let value = match view.decoded(&syntax, code) {
-        DecodedText::Recorded(text) => <&str>::from(text),
-        DecodedText::Unrecorded => "",
+        MarkdownDecodedText::Recorded(text) => <&str>::from(text),
+        MarkdownDecodedText::Unrecorded => "",
     };
     Cow::Owned(value.to_owned())
 }
@@ -284,8 +284,7 @@ fn check<V>(service: &V)
 where
     V: FileViewServicePort<Instruments = QuietKit>,
 {
-    let start = Offset::from(0_u32);
-    let end = Offset::from(2_u32);
+    let (start, end) = (Offset::from(0_u32), Offset::from(2_u32));
     let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
     let sink = TreeRead::writer(&mut tree, Count::from(16_usize));
     sink.enter_node(
@@ -352,7 +351,10 @@ where
     assert_eq!(service.between(syntax, start, end), NameText::from("##"));
     assert_eq!(service.written(syntax, heading), NameText::from("##"));
     let two = NameText::from("2");
-    assert_eq!(service.decoded(syntax, marker), DecodedText::Recorded(two));
+    assert_eq!(
+        service.decoded(syntax, marker),
+        MarkdownDecodedText::Recorded(two)
+    );
     assert_eq!(service.named_by(syntax, heading), MarkerName::Named(two));
     assert_eq!(
         service.level_of(syntax, heading),
@@ -433,7 +435,7 @@ impl<V: FileViewServicePort<Instruments = QuietKit>> FileViewServicePort for Obs
         let _prior = self.calls.written.fetch_add(1, Ordering::Relaxed);
         self.inner.written(syntax, at)
     }
-    fn decoded<'f>(&self, syntax: &MarkdownSyntax<'f>, at: Position) -> DecodedText<'f> {
+    fn decoded<'f>(&self, syntax: &MarkdownSyntax<'f>, at: Position) -> MarkdownDecodedText<'f> {
         self.inner.decoded(syntax, at)
     }
     fn named_by<'f>(&self, syntax: &MarkdownSyntax<'f>, at: Position) -> MarkerName<'f> {

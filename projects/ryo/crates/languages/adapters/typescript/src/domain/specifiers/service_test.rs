@@ -1,5 +1,6 @@
 //! Exercise normalization independently of the project linker.
 use super::interface::SpecifiersServicePort;
+use super::types::Candidate;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::packages::types::{Directory, RepositoryPath};
@@ -22,10 +23,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 fn subject(service: &impl SpecifiersServicePort, path: &str) -> bool {
-    Option::<super::types::Candidate>::from(
-        service.normalized(Directory("src"), RepositoryPath(path)),
-    )
-    .is_some_and(|candidate| candidate.0.as_ref() == "dep")
+    Option::<Candidate>::from(service.normalized(Directory("src"), RepositoryPath(path)))
+        .is_some_and(|candidate| candidate.0.as_ref() == "dep")
 }
 #[test]
 fn succeeds() {

@@ -7,6 +7,9 @@ use ryo_language::FileId;
 use ryo_language::Flag;
 use ryo_language::Optionality;
 use ryo_language::Symbol;
+use std::ops::Deref;
+use std::ops::DerefMut;
+use std::vec::IntoIter as VecIntoIter;
 
 /// The path of a manifest, relative to the root of the repository.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -380,14 +383,14 @@ impl From<ManifestFileMatch> for Option<FileId> {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct RefusalCauses(pub Vec<Cause>);
 
-impl std::ops::Deref for RefusalCauses {
+impl Deref for RefusalCauses {
     type Target = Vec<Cause>;
     fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 
-impl std::ops::DerefMut for RefusalCauses {
+impl DerefMut for RefusalCauses {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.0
     }
@@ -410,14 +413,14 @@ impl From<RefusalCauses> for Vec<Cause> {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct PackageDependencies(pub Vec<Dependency>);
 
-impl std::ops::Deref for PackageDependencies {
+impl Deref for PackageDependencies {
     type Target = Vec<Dependency>;
     fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 
-impl std::ops::DerefMut for PackageDependencies {
+impl DerefMut for PackageDependencies {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.0
     }
@@ -431,7 +434,7 @@ impl From<Vec<Dependency>> for PackageDependencies {
 
 impl IntoIterator for PackageDependencies {
     type Item = Dependency;
-    type IntoIter = std::vec::IntoIter<Dependency>;
+    type IntoIter = VecIntoIter<Dependency>;
     fn into_iter(self) -> Self::IntoIter {
         self.0.into_iter()
     }
@@ -442,14 +445,14 @@ impl IntoIterator for PackageDependencies {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct PackageList(pub Vec<Package>);
 
-impl std::ops::Deref for PackageList {
+impl Deref for PackageList {
     type Target = Vec<Package>;
     fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 
-impl std::ops::DerefMut for PackageList {
+impl DerefMut for PackageList {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.0
     }
@@ -469,7 +472,7 @@ impl From<PackageList> for Vec<Package> {
 
 impl IntoIterator for PackageList {
     type Item = Package;
-    type IntoIter = std::vec::IntoIter<Package>;
+    type IntoIter = VecIntoIter<Package>;
     fn into_iter(self) -> Self::IntoIter {
         self.0.into_iter()
     }

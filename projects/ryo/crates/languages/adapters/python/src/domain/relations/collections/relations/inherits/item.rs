@@ -2,6 +2,7 @@
 //! `Generic`); a starred base has the unknown value of a star base, any other the unknown value of a dynamic base. A keyword such as
 //! `metaclass=` is no base.
 use crate::domain::model_lexical::interface::ModelLexicalServicePort;
+use crate::domain::model_lexical::types::FoundNode;
 
 use crate::domain::model_names::interface::NameBatchServicePort;
 use crate::domain::model_view::types::PythonFile;
@@ -86,14 +87,14 @@ ryo_language::fills! {
             };
             let arguments = owner.scope.parent_of(file.syntax.tree, at);
             let class_id = owner.scope.parent_of(file.syntax.tree, arguments);
-            let crate::domain::node::types::FoundNode::Present(AnyNodeRef::StmtClassDef(class)) =
+            let FoundNode::Present(AnyNodeRef::StmtClassDef(class)) =
                 owner.nodes.node_at(&file.syntax, class_id)
             else {
                 return;
             };
             if !matches!(
                 owner.nodes.node_at(&file.syntax, arguments),
-                crate::domain::node::types::FoundNode::Present(AnyNodeRef::Arguments(_))
+                FoundNode::Present(AnyNodeRef::Arguments(_))
             ) {
                 return;
             }

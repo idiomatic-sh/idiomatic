@@ -1,6 +1,7 @@
 //! Expansion service: lowers a pack's rules and fragments into numbered, hash-consed steps.
 use crate::arguments::constants::RELATION_ARGUMENTS;
 use crate::arguments::constants::{ARG_FROM, ARG_LEFT, ARG_RIGHT};
+use crate::arguments::types::LoweredArgs;
 use crate::arguments::types::{ArgKey, ArgKeyRef, LoweredArg, LoweredArgValue, OperatorSpelling};
 use crate::deduplication::interface::DeduplicationServicePort;
 use crate::expansion::concepts::fragment_statements::interface::FragmentStatementsServicePort;
@@ -9,6 +10,7 @@ use crate::expansion::concepts::pack::interface::{ObserverAction, PackServicePor
 use crate::expansion::concepts::relations::interface::RelationsServicePort;
 use crate::expansion::concepts::select_conditions::interface::SelectConditionsServicePort;
 use crate::expansion::concepts::state::interface::StateServicePort;
+use crate::expansion::concepts::state::types::ExpansionBaseUses;
 use crate::expansion::concepts::state::types::{
     FragmentAlias, FragmentInstance, ModuleId, ModuleRef, ObservationVisibility, PackExpander,
     ProgramScope, RelationKeyRef, RelationLen, RollbackMark, StepBinding, StepLen, StepLookup,
@@ -33,6 +35,7 @@ use instrumentation::{Instruments, MeasurementCount};
 use ryo_operators::operands::types::CountMark;
 use ryo_operators::operands::types::ProbeMark;
 use ryo_operators::operands::types::SelectSource;
+use ryo_operators::operands::types::StepInputs;
 use ryo_operators::operator_catalog::interface::OperatorCatalogServicePort;
 use ryo_operators::operator_catalog::types::OperatorCall;
 use ryo_operators::operator_catalog::types::OperatorLookup;
@@ -332,7 +335,7 @@ where
             call,
             step_inputs,
             admitted_shape,
-            base_use.into_iter().collect(),
+            ExpansionBaseUses(base_use.into_iter().collect()),
         ))
     }
 
@@ -408,6 +411,7 @@ where
             .parts
             .relations
             .observation_producer_steps(expander, seen)
+            .0
         {
             let projected = self.parts.relations.producer_select(output, &seen.columns);
             parts.push(self.push_step(expander, projected, None, None, origin, span)?);
@@ -617,9 +621,9 @@ where
         }
         let is_rows = matches!(op_lookup, OperatorLookup::Named(OperatorName::Rows));
         let deduped = self.arguments.deduplicate_args(&call.arguments);
-        let mut lowered_args = Vec::with_capacity(deduped.len());
+        let mut lowered_args = Vec::with_capacity(deduped.0.len());
         let mut written_inputs = Vec::new();
-        for arg in deduped {
+        for arg in deduped.0 {
             let name = ArgKeyRef(arg.name.as_ref());
             let value = if RELATION_ARGUMENTS.contains(&name.0) && !(name.0 == ARG_FROM && is_rows)
             {
@@ -645,8 +649,8 @@ where
             .build_operator_call(
                 op_lookup,
                 operator,
-                lowered_args.into(),
-                ryo_operators::operands::types::StepInputs(written_inputs),
+                LoweredArgs(lowered_args),
+                StepInputs(written_inputs),
             )
             .map_err(ExpandedFailure::Lowering)?;
         self.push_step(expander, op_call, None, None, origin, call.span)
@@ -724,7 +728,7 @@ where
         let instance = FragmentInstance {
             fragment: ModuleId(invocation.name.0.to_owned()),
             inputs,
-            values: values.into(),
+            values: values.0,
         };
         if shareable && let Some(&cached) = expander.instances.get(&instance) {
             return Ok(cached);

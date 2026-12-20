@@ -7,6 +7,7 @@ use ryo_language::author::types::{FilePath, GivenProjectInventory};
 use ryo_plan::lower::errors::WrittenText;
 use ryo_plan::lower::schema::RuleId;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase as _;
+use ryo_query::inbound::use_cases::query::types::BatchQueryRequests;
 use ryo_query::inbound::use_cases::query::types::{
     BatchQueryRequest, CacheSelection, CorpusSelection, ExecutableMode, InlineSource,
     QueryBuildIdentity, QueryConfig, QueryCorpus, QueryReport, QuerySourceBody, SchedulerSelection,
@@ -92,15 +93,15 @@ impl ReplayCase<RecordingKit> for MemoryCacheReplay {
             })
             .collect();
         let first_reports: Vec<QueryReport> = uc
-            .query_batch(
-                ryo_query::inbound::use_cases::query::types::BatchQueryRequests(requests.clone()),
-            )
+            .query_batch(BatchQueryRequests(requests.clone()))
+            .0
             .into_iter()
             .collect::<Result<Vec<_>, _>>()
             .map_err(|err| ReplayError::new(err.to_string()))?;
         let after_first = scans.load(Ordering::SeqCst);
         let second_reports: Vec<QueryReport> = uc
-            .query_batch(ryo_query::inbound::use_cases::query::types::BatchQueryRequests(requests))
+            .query_batch(BatchQueryRequests(requests))
+            .0
             .into_iter()
             .collect::<Result<Vec<_>, _>>()
             .map_err(|err| ReplayError::new(err.to_string()))?;

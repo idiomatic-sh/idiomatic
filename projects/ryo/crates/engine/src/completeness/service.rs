@@ -42,6 +42,7 @@ use ryo_table::table_write::interface::TableWriteServicePort as _;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::collections::BTreeSet;
 
+use super::types::RulePartials;
 #[cfg(test)]
 use ryo_operators::prepare::types::Gate;
 
@@ -135,7 +136,7 @@ impl<I: Instruments> CompletenessServicePort for CompletenessService<I> {
         binding_num: BindingNumber,
         layout_partials: &[PartialRead],
         named: impl Iterator<Item = NamedPartial<'a>>,
-    ) -> super::types::RulePartials {
+    ) -> RulePartials {
         let start = self.instruments.enter(ScanPoint::RuleCoverage.into());
         let mut partials = layout_partials.to_vec();
         let mut named = named.peekable();
@@ -151,7 +152,7 @@ impl<I: Instruments> CompletenessServicePort for CompletenessService<I> {
             }
         }
         self.instruments.leave(start, &[]);
-        super::types::RulePartials(partials)
+        RulePartials(partials)
     }
 }
 

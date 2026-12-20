@@ -3,6 +3,7 @@
 use crate::answers::types::AnswerWordsIndex;
 use crate::answers::types::{AbsentWord, RowKeeping};
 use crate::completeness::types::IncompleteRead;
+use crate::cross_file::concepts::framing::types::FileSourceMap;
 use crate::cross_file::concepts::framing::types::WorkEntry;
 use crate::cross_file::concepts::joined::types::{JoinedHandovers, ShardPaths};
 use crate::cross_file::concepts::last_reader::types::WorkScope;
@@ -103,7 +104,7 @@ where
     /// Borrowed shard path table indexed by joined file ordinal.
     pub(crate) paths: &'a ShardPaths<'a>,
     /// Resident bytes or deferred disk paths keyed by joined `FileId`.
-    pub(crate) file_sources: &'a crate::cross_file::concepts::framing::types::FileSourceMap<'a>,
+    pub(crate) file_sources: &'a FileSourceMap<'a>,
     /// Worker symbol dictionary used to decode emitted words.
     pub(crate) words: &'a Dictionary,
     /// Shared answer-side word table reused across published answers.

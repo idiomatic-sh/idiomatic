@@ -101,7 +101,7 @@ fn check(worker: &impl TokenWordsServicePort) {
         Offset::from(5),
     );
     let mut words = TokenWordBuffer(vec![first; 8]);
-    let buffer = words.as_ptr();
+    let buffer = words.0.as_ptr();
     let spellings = [
         Some(NameText::from("second")),
         None,
@@ -122,7 +122,7 @@ fn check(worker: &impl TokenWordsServicePort) {
     ];
     assert_eq!(batch, expected);
     assert_eq!(batch.as_ptr(), buffer);
-    let [second, omitted, original, again] = words.as_slice() else {
+    let [second, omitted, original, again] = words.0.as_slice() else {
         panic!("expected four slots")
     };
     assert_eq!(*omitted, Symbol::NO_SYMBOL);
@@ -132,10 +132,10 @@ fn check(worker: &impl TokenWordsServicePort) {
         author_fixture::table().text_of(&symbols, source, *second),
         SymbolText::Text(NameText::from("second"))
     );
-    assert_eq!(words.as_ptr(), buffer);
+    assert_eq!(words.0.as_ptr(), buffer);
     assert_eq!(
         worker.collect_words(&mut symbols, source, std::iter::empty(), &mut words),
         &[]
     );
-    assert_eq!(words.len(), 0);
+    assert_eq!(words.0.len(), 0);
 }

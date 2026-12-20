@@ -10,6 +10,7 @@ use crate::domain::grammar::types::{ByteIndex, Concrete, GrammarForm, Index};
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use crate::domain::tree_shapes::interface::TreeShapesServicePort as _;
+use crate::domain::tree_shapes::types::ShapeVisitStack;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::reading as found;
 use std::borrow::Cow;
@@ -114,7 +115,7 @@ fn discovery_uses_the_selected_result_spans() {
     let (shapes, _) = crate::fixtures::reading::tree_shapes(QuietKit, grammar, |kit, selected| {
         super::factory::new(kit, ResultSpans(selected))
     });
-    let mut pending = crate::domain::tree_shapes::types::ShapeVisitStack::default();
+    let mut pending = ShapeVisitStack::default();
     for (source, start, end) in [
         ("package p\nfunc f() int {return 1}\n", 19, 22),
         ("package p\nfunc goLong() string {return \"\"}\n", 24, 30),

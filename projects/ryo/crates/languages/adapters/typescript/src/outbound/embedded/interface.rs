@@ -1,6 +1,7 @@
 //! What the `embedded` port asks of the outside: the blocks of typescript a file of another format carries.
 
-use super::types::{Markup, ScriptStretches};
+use super::types::Markup;
+use crate::domain::syntax::types::ScriptStretches;
 use ryo_language::author::types::SourcePath;
 use ryo_language::connection::types::Recognition;
 

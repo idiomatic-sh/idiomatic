@@ -9,6 +9,7 @@ use crate::outcome::remedy::Next;
 use crate::output::progress::{ProgressMode, ProgressService};
 use crate::output::render::factory as render_factory;
 use crate::output::render::interface::RenderOutboundPort;
+use crate::output::render::types::ProgressGuard;
 use crate::output::render::types::{
     AnswerForm, DestinationService, DestinationServicePort as _, Document, EncodedAnswer, Format,
     Held, Opened,
@@ -31,6 +32,9 @@ use ryo_plan::lower::errors::WrittenText;
 use ryo_plan::lower::schema::RuleId;
 use ryo_query::inbound::use_cases::query::errors::QueryError;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
+use ryo_query::inbound::use_cases::query::types::BatchQueryOutcomes;
+use ryo_query::inbound::use_cases::query::types::BatchQueryRequests;
+use ryo_query::inbound::use_cases::query::types::QueryKeptScopes;
 use ryo_query::inbound::use_cases::query::types::{
     BatchQueryRequest, MaxRows as RowLimit, MemorySelection, QueryBatchReport, QueryBuildIdentity,
     QueryCacheKeepOutcome, QueryCacheSnapshot, QueryCell as Cell, QueryCorpus, QueryLanguage,
@@ -901,14 +905,14 @@ impl QueryUseCase for FakeRows {
         })
     }
 
-    fn query_batch(
-        &self,
-        requests: ryo_query::inbound::use_cases::query::types::BatchQueryRequests,
-    ) -> ryo_query::inbound::use_cases::query::types::BatchQueryOutcomes {
-        requests
-            .into_iter()
-            .map(|request| self.query(request))
-            .collect()
+    fn query_batch(&self, requests: BatchQueryRequests) -> BatchQueryOutcomes<QueryError> {
+        BatchQueryOutcomes(
+            requests
+                .0
+                .into_iter()
+                .map(|request| self.query(request))
+                .collect(),
+        )
     }
 
     fn rows(&self, _request: RunRequest) -> Result<RunReport, QueryError> {
@@ -924,10 +928,7 @@ impl QueryUseCase for FakeRows {
         SessionReportOutput::Absent
     }
 
-    fn query_batch_with_tally(
-        &self,
-        requests: ryo_query::inbound::use_cases::query::types::BatchQueryRequests,
-    ) -> QueryBatchReport<QueryError> {
+    fn query_batch_with_tally(&self, requests: BatchQueryRequests) -> QueryBatchReport<QueryError> {
         QueryBatchReport {
             results: self.query_batch(requests).0,
             round_tally: QueryRoundTally::default(),
@@ -940,10 +941,7 @@ impl QueryUseCase for FakeRows {
         })
     }
 
-    fn cache_keep(
-        &self,
-        _scopes: ryo_query::inbound::use_cases::query::types::QueryKeptScopes,
-    ) -> Result<QueryCacheKeepOutcome, QueryError> {
+    fn cache_keep(&self, _scopes: QueryKeptScopes) -> Result<QueryCacheKeepOutcome, QueryError> {
         Err(QueryError::Execution {
             reason: "fake rows double handles rows() only".to_owned(),
         })
@@ -1088,8 +1086,8 @@ impl RenderOutboundPort for CountingRender {
         ProgressMode::Silent
     }
 
-    fn install_progress(&self) -> crate::output::render::types::ProgressGuard {
-        crate::output::render::types::ProgressGuard::Inactive
+    fn install_progress(&self) -> ProgressGuard {
+        ProgressGuard::Inactive
     }
 
     fn document(&self) -> Document {

@@ -2,6 +2,7 @@
 //! before its `index`, an alias of `paths` before `baseUrl`, and a package of the repository or outside it is no file and no doubt.
 use super::interface::LinksServicePort;
 use super::types::ImportOutcome;
+use super::types::TypeScriptFileNote;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::fact_notes::types::{Note, Specifier};
@@ -11,6 +12,8 @@ use crate::domain::packages::types::{
     RepositoryPath,
 };
 use crate::domain::specifiers::interface::SpecifiersServicePort;
+use crate::domain::specifiers::types::NormalizedCandidate;
+use crate::domain::specifiers::types::ProbedFile;
 use crate::domain::specifiers::types::{Candidate, FilePlace};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::FileId;
@@ -33,20 +36,12 @@ impl SpecifiersServicePort for VirtualModule {
     fn file_id(&self, _: FilePlace) -> FileId {
         FileId::from(41_u32)
     }
-    fn normalized(
-        &self,
-        _: Directory<'_>,
-        path: RepositoryPath<'_>,
-    ) -> crate::domain::specifiers::types::NormalizedCandidate {
+    fn normalized(&self, _: Directory<'_>, path: RepositoryPath<'_>) -> NormalizedCandidate {
         (path.0 == "./virtual")
             .then(|| Candidate("virtual-entry".into()))
             .into()
     }
-    fn probed(
-        &self,
-        _: &[FilePath],
-        path: RepositoryPath<'_>,
-    ) -> crate::domain::specifiers::types::ProbedFile {
+    fn probed(&self, _: &[FilePath], path: RepositoryPath<'_>) -> ProbedFile {
         (path.0 == "virtual-entry")
             .then(|| FileId::from(42_u32))
             .into()
@@ -260,8 +255,8 @@ fn succeeds() {
     let found = selected.linked(
         &files,
         &[
-            super::types::FileNote::Absent,
-            super::types::FileNote::Present(Note::default()),
+            TypeScriptFileNote::Absent,
+            TypeScriptFileNote::Present(Note::default()),
         ],
         PackageSet::default(),
     );
@@ -286,8 +281,8 @@ fn succeeds() {
     let alternate = custom.linked(
         &files,
         &[
-            super::types::FileNote::Absent,
-            super::types::FileNote::Present(Note::default()),
+            TypeScriptFileNote::Absent,
+            TypeScriptFileNote::Present(Note::default()),
         ],
         PackageSet::default(),
     );

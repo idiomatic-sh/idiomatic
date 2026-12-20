@@ -26,6 +26,10 @@ use ryo_table::table::types::NameText;
 use ryo_tree::tree_read::types::{FieldCode, KindBits, KindsPresent, Presence};
 
 use super::interface::ClauseBindingServicePort;
+use crate::screen::concepts::clauses::types::BoundShapeClauses;
+use crate::screen::concepts::clauses::types::BoundWordClauses;
+use crate::screen::concepts::clauses::types::ShapeClauseDedup;
+use crate::screen::concepts::clauses::types::WordClauseDedup;
 /// Bound dictionary operations.
 pub(super) struct ClauseBindingService<D, I> {
     /// Recorder for atom binding.
@@ -52,10 +56,10 @@ impl<D: Intern, I: Instruments> ClauseBindingServicePort for ClauseBindingServic
         raw: &RawClause,
         kinds_vocab: &[NameText<'static>],
         fields_vocab: &[NameText<'static>],
-        out: &mut crate::screen::concepts::clauses::types::BoundShapeClauses,
-        dedup: &mut crate::screen::concepts::clauses::types::ShapeClauseDedup,
+        out: &mut BoundShapeClauses,
+        dedup: &mut ShapeClauseDedup,
     ) -> ClauseId {
-        if let Some(&existing) = dedup.get(raw) {
+        if let Some(&existing) = dedup.0.get(raw) {
             return existing;
         }
         let mut kind_codes = Vec::new();
@@ -99,15 +103,15 @@ impl<D: Intern, I: Instruments> ClauseBindingServicePort for ClauseBindingServic
             Presence::Present
         };
         let kinds: KindsPresent = kind_codes.into_iter().collect();
-        let id = ClauseId(out.len());
-        out.push(BoundShapeClause {
+        let id = ClauseId(out.0.len());
+        out.0.push(BoundShapeClause {
             id,
             kinds,
             has_kinds,
             fields: field_codes.into_boxed_slice(),
             has_unknown,
         });
-        let _old = dedup.insert(raw.clone(), id);
+        let _old = dedup.0.insert(raw.clone(), id);
         id
     }
 
@@ -117,14 +121,14 @@ impl<D: Intern, I: Instruments> ClauseBindingServicePort for ClauseBindingServic
         raw: &RawClause,
         origin: WordClauseOrigin,
         words: &mut Dictionary,
-        out: &mut crate::screen::concepts::clauses::types::BoundWordClauses,
-        dedup: &mut crate::screen::concepts::clauses::types::WordClauseDedup,
+        out: &mut BoundWordClauses,
+        dedup: &mut WordClauseDedup,
     ) -> ClauseId {
         let key = WordClauseKey {
             raw: raw.clone(),
             origin,
         };
-        if let Some(&existing) = dedup.get(&key) {
+        if let Some(&existing) = dedup.0.get(&key) {
             return existing;
         }
         let mut ids = Vec::with_capacity(raw.0.len());
@@ -132,14 +136,14 @@ impl<D: Intern, I: Instruments> ClauseBindingServicePort for ClauseBindingServic
             let id: TextId = self.intern(words, TextBytes::from(spelling.0.as_bytes()));
             ids.push(id);
         }
-        let id = ClauseId(out.len());
-        out.push(BoundWordClause {
+        let id = ClauseId(out.0.len());
+        out.0.push(BoundWordClause {
             id,
             words: ids.into_boxed_slice(),
             has_unknown: Presence::Absent,
             origin,
         });
-        let _old = dedup.insert(key, id);
+        let _old = dedup.0.insert(key, id);
         id
     }
 
@@ -154,10 +158,8 @@ impl<D: Intern, I: Instruments> ClauseBindingServicePort for ClauseBindingServic
     ) -> PreparedClauses {
         let start = self.instruments.enter(ScreenPoint::PrepareBindAtoms.into());
         let mut table = ClauseTable::default();
-        let (mut shape_dedup, mut word_dedup) = (
-            crate::screen::concepts::clauses::types::ShapeClauseDedup::default(),
-            crate::screen::concepts::clauses::types::WordClauseDedup::default(),
-        );
+        let (mut shape_dedup, mut word_dedup) =
+            (ShapeClauseDedup::default(), WordClauseDedup::default());
         let mut extra_tree_needs: FxHashMap<BindingNumber, Vec<TreeNeed>> = FxHashMap::default();
         let (kinds_vocab, fields_vocab) = match target {
             ScreenTarget::Claimed(lang) => (lang.kinds, lang.fields),
@@ -179,6 +181,7 @@ impl<D: Intern, I: Instruments> ClauseBindingServicePort for ClauseBindingServic
                 );
                 if table
                     .shape_clauses
+                    .0
                     .get(cid.0)
                     .is_some_and(|clause| !clause.fields.is_empty())
                 {

@@ -5,6 +5,7 @@ use crate::tables::concepts::packed_population::interface::PackedPopulationServi
 use crate::tables::concepts::packed_words::types::{PackedPrefix, Words};
 use crate::tables::concepts::worker_column::types::NodeWord;
 use crate::tables::concepts::worker_room::interface::WorkerRoomServicePort as _;
+use crate::tables::concepts::worker_room::types::RoomSpan;
 use crate::tables::concepts::worker_table::interface::WorkerTableServicePort;
 use crate::tables::concepts::worker_table::types::TableView;
 use crate::tables::concepts::worker_table::types::{FilledInner, TableStorage};
@@ -16,6 +17,7 @@ use ryo_table::column_pool::interface::ColumnPoolServicePort as _;
 use ryo_table::column_pool::types::PoolColumns;
 use ryo_table::row_key::interface::RowKeyServicePort;
 use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::RowBuffer;
 use ryo_table::table::types::{CellKind, CellWord, Count, RowCount, RowNumber};
 use std::rc::Rc;
 
@@ -132,10 +134,10 @@ where
         if kept.capacity() <= MAX_DISTINCT_SCRATCH_CAP {
             let mut returned = kept;
             returned.clear();
-            scratch.kept = ryo_table::table::types::RowBuffer(returned);
+            scratch.kept = RowBuffer(returned);
         }
-        if scratch.order.capacity() > MAX_DISTINCT_SCRATCH_CAP {
-            scratch.order = ryo_table::table::types::RowBuffer::default();
+        if scratch.order.0.capacity() > MAX_DISTINCT_SCRATCH_CAP {
+            scratch.order = RowBuffer::default();
         }
         if scratch.seen.capacity() > MAX_DISTINCT_SCRATCH_CAP {
             scratch.seen = FxHashSet::default();
@@ -153,12 +155,12 @@ where
         let col_len = usize::from(width);
         let row_len = usize::from(rows);
         let mut scratch = self.context.rooms().borrow_distinct();
-        scratch.kept.clear();
+        scratch.kept.0.clear();
         if col_len == 0 {
             if row_len > 0 {
-                scratch.kept.push(RowNumber::from(0));
+                scratch.kept.0.push(RowNumber::from(0));
             }
-            return core::mem::take(&mut scratch.kept);
+            return core::mem::take(&mut scratch.kept.0);
         }
         if col_len == 1 {
             scratch.seen.clear();
@@ -168,10 +170,10 @@ where
                     .seen
                     .insert(view.cell(ColumnNumber::from(0), row_num))
                 {
-                    scratch.kept.push(row_num);
+                    scratch.kept.0.push(row_num);
                 }
             }
-            return core::mem::take(&mut scratch.kept);
+            return core::mem::take(&mut scratch.kept.0);
         }
         let scratch = &mut *scratch;
         let cells = (0..col_len).map(|i| ColumnWords {
@@ -185,10 +187,10 @@ where
             .first_rows(cells, rows, &mut scratch.order, &mut scratch.kept);
         debug_assert_eq!(
             usize::from(kept),
-            scratch.kept.len(),
+            scratch.kept.0.len(),
             "group count agrees with retained rows"
         );
-        core::mem::take(&mut scratch.kept)
+        core::mem::take(&mut scratch.kept.0)
     }
 
     /// Copies the kept distinct row ordinals into a pooled output `WorkerTable`.
@@ -250,7 +252,7 @@ where
         DistinctKeys::from_storage(DistinctKeysStorage::Shared(Rc::new(SharedKeyVec {
             words: buf,
             len,
-            scratch: self.context.rooms().share_key_scratch().0,
+            scratch: self.context.rooms().share_key_scratch(),
         })))
     }
 }
@@ -263,9 +265,7 @@ where
     type Table = C::Table;
     fn distinct(&self, table: Self::Table) -> Self::Table {
         let rows_in = RowCount::from(&*table);
-        let start = crate::tables::concepts::worker_room::types::RoomSpan(
-            self.instruments.enter(StorePoint::TablesDistinct.into()),
-        );
+        let start = RoomSpan(self.instruments.enter(StorePoint::TablesDistinct.into()));
         let result = match TableView::from(&*table) {
             TableView::Attached(inner) => self.deduplicate_storage(&inner.storage).unwrap_or(table),
             TableView::Released => table,

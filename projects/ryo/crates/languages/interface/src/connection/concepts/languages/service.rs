@@ -1,7 +1,7 @@
 //! Recognition, skipped paths and ordered vocabulary export for linked languages.
 
 use super::interface::LanguagesServicePort;
-use super::types::{Languages, SkippedDirectories};
+use super::types::{LanguageSkippedDirectories, Languages};
 use crate::author::types::SourcePath;
 use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
 use crate::connection::concepts::vocabulary::interface::VocabularyServicePort;
@@ -70,7 +70,7 @@ impl<
     }
 
     /// Maps each skipped directory name in sorted order to the linked languages that declare it.
-    fn skipped(&self) -> SkippedDirectories<'_> {
+    fn skipped(&self) -> LanguageSkippedDirectories<'_> {
         let mut skipped: BTreeMap<SkippedDirectory, Vec<&LanguageName>> = BTreeMap::new();
         for language in &self.languages.0 {
             for &directory in language.as_ref().walk.skips() {
@@ -80,7 +80,7 @@ impl<
                     .push(&language.as_ref().identity.name);
             }
         }
-        SkippedDirectories(skipped)
+        LanguageSkippedDirectories(skipped)
     }
     fn collect(&self) -> KindVocabularies {
         let languages = &self.languages;

@@ -27,6 +27,12 @@ impl<I: Instruments, B, R, U> OutputBindingService<I, B, R, U> {
     }
 }
 
+impl<I, B, R, U> AsRef<I> for OutputPolicies<I, B, R, U> {
+    fn as_ref(&self) -> &I {
+        &self.observer
+    }
+}
+
 impl<I: Instruments, B, R, U> ObservationServicePort for OutputBindingService<I, B, R, U> {
     type Kit = I;
     fn operation_observer(&self) -> &I {

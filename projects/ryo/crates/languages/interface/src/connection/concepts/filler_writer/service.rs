@@ -18,6 +18,7 @@ use ryo_relations::{
     row_writer::types::{Missing, ReportText},
     rows::interface::RowsServicePort as Rows,
 };
+use ryo_table::table::types::CellColumn;
 use ryo_table::{table::types::CellWord, table_fill::interface::TableFillServicePort as TableFill};
 
 /// Column encoding and submission policy.
@@ -113,17 +114,16 @@ where
             let push = |row: R::Row| {
                 let words = owner.cells.encode_row::<R>(row);
                 if taken.is_none() {
-                    let mut spares =
-                        [const { ryo_table::table::types::CellColumn(Vec::new()) }; WIDTH];
+                    let mut spares = [const { CellColumn(Vec::new()) }; WIDTH];
                     for column in &mut spares {
                         *column = out.take();
-                        column.clear();
+                        column.0.clear();
                     }
                     taken = Some(spares);
                 }
                 if let Some(columns) = taken.as_mut() {
                     for (column, &word) in columns.iter_mut().zip(words.as_ref()) {
-                        column.push(word);
+                        column.0.push(word);
                     }
                 }
             };
@@ -144,7 +144,7 @@ where
                 let row_count = if let Some(columns) = taken {
                     let written = columns
                         .first()
-                        .map_or(0_u64, |col| u64::try_from(col.len()).unwrap_or(u64::MAX));
+                        .map_or(0_u64, |col| u64::try_from(col.0.len()).unwrap_or(u64::MAX));
                     for cells in columns {
                         out.column(cells);
                     }
@@ -152,7 +152,7 @@ where
                 } else {
                     for _ in 0..WIDTH {
                         let mut spare = out.take();
-                        spare.clear();
+                        spare.0.clear();
                         out.column(spare);
                     }
                     0_u64

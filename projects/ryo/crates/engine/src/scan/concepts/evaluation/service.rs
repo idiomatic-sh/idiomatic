@@ -28,6 +28,7 @@ use crate::scan::concepts::file_relations::types::{
     CatalogSnapshot, ExtentBounds, GroupTableCopy, NamedEntry, NamedReadBuffers, NamedReadContext,
     NamedReadResult,
 };
+use crate::scan::concepts::outcomes::types::QueuedFrontiers;
 use crate::scan::concepts::outcomes::types::{FrontierScope, QueuedFrontier, QueuedFrontierKind};
 use crate::scan::concepts::rule_dispatch::interface::{
     RuleDispatchServicePort, RuleTurnServicePort,
@@ -192,7 +193,7 @@ fn apply_scoped_lazy_failures<A>(
         let Some(failed_rels) = failed_by_group.get(&key) else {
             continue;
         };
-        let Some(group) = shared.groups.get(&key) else {
+        let Some(group) = shared.groups.0.get(&key) else {
             continue;
         };
         let Some(&binding_num) = group.place_to_binding.get(&enabled.binding) else {
@@ -247,7 +248,7 @@ fn is_canonical_binding_order(
             load: spec.load,
             language,
         };
-        let Some(group) = shared.groups.get(&key) else {
+        let Some(group) = shared.groups.0.get(&key) else {
             continue;
         };
         let Some(&binding_num) = group.place_to_binding.get(&enabled.binding) else {
@@ -405,7 +406,7 @@ struct EvalPhaseRuntime<Table> {
     /// Monotonic block counter across carried groups.
     next_block: CarriedBlock,
     /// Pending frontiers flushed after carry.
-    queued_frontiers: crate::scan::concepts::outcomes::types::QueuedFrontiers,
+    queued_frontiers: QueuedFrontiers,
     /// Rule indices certified via the fast path during this file evaluation.
     certified_rules: FxHashSet<Count>,
     /// Per-group dense release cursors updated across canonical rule turns.
@@ -840,7 +841,7 @@ fn empty_eval_phase_state<Table>(first_finding_idx: Count) -> EvalPhaseState<Tab
             project_err: None,
             group_batches: BTreeMap::new(),
             next_block: CarriedBlock::from(0_u32),
-            queued_frontiers: crate::scan::concepts::outcomes::types::QueuedFrontiers::default(),
+            queued_frontiers: QueuedFrontiers::default(),
             certified_rules: FxHashSet::default(),
             next_unreleased: Vec::new(),
         },
@@ -937,6 +938,7 @@ where
         let src_absent = core
             .shared
             .groups
+            .0
             .get(&first_key)
             .map_or(AbsentWord::Missing, |group| group.absent);
         for &peer_key in &prep.peer_keys {
@@ -949,6 +951,7 @@ where
                 let dst_absent = core
                     .shared
                     .groups
+                    .0
                     .get(&peer_key)
                     .map_or(AbsentWord::Missing, |group| group.absent);
                 let mut copied = NamedReadResult {
@@ -1150,7 +1153,7 @@ where
             if key.language != view.file.language {
                 continue;
             }
-            if let Some(group) = shared.groups.get(key)
+            if let Some(group) = shared.groups.0.get(key)
                 && worker_group
                     .buffers
                     .prefix()
@@ -1177,7 +1180,7 @@ where
             if key.language != view.file.language {
                 continue;
             }
-            let Some(group) = frozen.groups.get(key) else {
+            let Some(group) = frozen.groups.0.get(key) else {
                 continue;
             };
             let plan = BoundPlanView::from(&group.bound).0;
@@ -1291,7 +1294,7 @@ where
             language: loc.language,
         };
         let (Some(group), Some(worker_group)) =
-            (shared.groups.get(&key), core.groups.get_mut(&key))
+            (shared.groups.0.get(&key), core.groups.get_mut(&key))
         else {
             return self;
         };
@@ -1595,7 +1598,7 @@ where
     ) -> Self {
         if let Some(core) = self.scratch.core.as_mut()
             && let (Some(group), Some(worker_group)) =
-                (core.shared.groups.get(&key), core.groups.get_mut(&key))
+                (core.shared.groups.0.get(&key), core.groups.get_mut(&key))
         {
             let tables = batch.staged.iter().map(|entry| CarryTable {
                 block: entry.block,
@@ -1692,7 +1695,7 @@ where
         }
         this = this.flush_queued_frontiers(
             view.file.file,
-            &phase.runtime.queued_frontiers,
+            &phase.runtime.queued_frontiers.0,
             &carry_refusals,
         );
         let populated_tables = core::mem::take(&mut phase.inputs.populated.tables);
@@ -1743,9 +1746,9 @@ where
     /// Clears and caps reusable core word buffers at the end of a file visit.
     fn shrink_core_word_buffers(self) -> Self {
         if let Some(core) = self.scratch.core.as_mut() {
-            core.position_words.clear();
-            if core.position_words.capacity() > SOFT_CAP_POSITION_WORDS {
-                core.position_words.shrink_to(SOFT_CAP_POSITION_WORDS);
+            core.position_words.0.clear();
+            if core.position_words.0.capacity() > SOFT_CAP_POSITION_WORDS {
+                core.position_words.0.shrink_to(SOFT_CAP_POSITION_WORDS);
             }
             if let Cow::Owned(field_words) = &mut core.file_field_words.0 {
                 field_words.clear();
@@ -1976,7 +1979,7 @@ where
                 continue;
             }
             let (Some(group), Some(worker_group)) =
-                (shared.groups.get(&key), core.groups.get_mut(&key))
+                (shared.groups.0.get(&key), core.groups.get_mut(&key))
             else {
                 continue;
             };
@@ -2027,7 +2030,7 @@ where
                     continue;
                 }
                 let coloring = if canonical_order == BindingOrder::Canonical
-                    && let Some(group) = core.shared.groups.get(key)
+                    && let Some(group) = core.shared.groups.0.get(key)
                 {
                     group.release_schedule.coloring.clone()
                 } else {

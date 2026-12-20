@@ -15,6 +15,7 @@ use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::errors::TableError;
 use ryo_table::table::interface::TableServicePort as _;
 use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::RowBuffer;
 use ryo_table::table::types::{
     CellKind, CellWord, Count, DirectSlice, Half, MatchedRows, RowCount, RowNumber, WordBinding,
     WordRenumbering,
@@ -419,17 +420,17 @@ where
             .collect::<Vec<_>>(),
         expected
     );
-    let mut found = ryo_table::table::types::RowBuffer(vec![RowNumber::from(1)]);
-    assert_ne!(found, expected);
+    let mut found = RowBuffer(vec![RowNumber::from(1)]);
+    assert_ne!(found.0, expected);
     service
         .open(&table)
         .matching(0.into(), 7_u64.into(), &mut found);
-    assert_eq!(found, expected);
+    assert_eq!(found.0, expected);
     let absent = Vec::<RowNumber>::new();
     service
         .open(&table)
         .matching(0.into(), 11_u64.into(), &mut found);
-    assert_eq!(found, absent);
+    assert_eq!(found.0, absent);
     assert_eq!(
         service.open(&table).rows_of(0.into(), 7_u64.into()),
         MatchedRows(&expected)

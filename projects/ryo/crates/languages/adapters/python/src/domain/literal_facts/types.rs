@@ -134,21 +134,3 @@ impl<'a> From<RawFormatBodyMatch<'a>> for Option<RawFormatBody<'a>> {
         }
     }
 }
-
-/// Reusable buffer of token or element positions collected across a syntax node.
-#[repr(transparent)]
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct TokenPositions(pub Vec<Position>);
-
-impl std::ops::Deref for TokenPositions {
-    type Target = Vec<Position>;
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl std::ops::DerefMut for TokenPositions {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
-    }
-}

@@ -16,6 +16,6 @@ fn passes_contract_and_counts_loaded_groups() {
         languages: &[],
     }];
     let results = scripted.load(LoadGroups { groups: &group });
-    assert_eq!(results.len(), 1_usize);
+    assert_eq!(results.0.len(), 1_usize);
     assert_eq!(scripted.groups_loaded(), 1_usize);
 }

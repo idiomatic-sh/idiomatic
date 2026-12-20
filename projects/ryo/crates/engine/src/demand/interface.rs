@@ -1,7 +1,8 @@
 //! The `demand` contract.
 
-use super::types::{DemandRelation, FileDemandCache, HostRefusals};
+use super::types::DemandRelation;
 use crate::file_visit::types::{FileDemand, FrozenScan};
+use crate::file_visit::types::{FileDemandCache, HostRefusals};
 
 use crate::scan::types::{EnabledRules, FileLanguage};
 use ryo_operators::prepare::types::Demand;

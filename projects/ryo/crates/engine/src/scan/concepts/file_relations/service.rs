@@ -57,6 +57,10 @@ use super::interface::{
     FileRelationsServicePort, GroupCopyServicePort, HostFillServicePort, NamedReadServicePort,
     RelationWriteServicePort, SharedHostServicePort,
 };
+#[cfg(test)]
+use super::types::JobHostTableMap;
+use super::types::SharedHostTableMap;
+use std::collections::BTreeMap;
 mod translation;
 mod validation;
 impl<T> Default for NamedReadResult<T> {
@@ -217,8 +221,10 @@ impl<D: InternServicePort, Tab: TableServicePort, I: Instruments, T: TableFillSe
     ) -> Result<(), FileRefusal> {
         for column in columns? {
             let mut cells = self.fill.take();
-            cells.clear();
-            cells.extend(column.map(|value| self.policy.translate_host(value, words)));
+            cells.0.clear();
+            cells
+                .0
+                .extend(column.map(|value| self.policy.translate_host(value, words)));
             self.fill.column(cells);
         }
         Ok(())
@@ -260,11 +266,11 @@ impl<
         &mut self,
         referenced: &[HostSource],
         words: &mut Dictionary,
-    ) -> super::types::SharedHostTableMap<S::Packed> {
+    ) -> SharedHostTableMap<S::Packed> {
         let store = &mut *self.store;
-        let mut results = super::types::SharedHostTableMap::default();
+        let mut results = SharedHostTableMap(BTreeMap::new());
         for &source in referenced {
-            if results.contains_key(&source) {
+            if results.0.contains_key(&source) {
                 continue;
             }
             let supplier_idx = usize::from(source.supplier);
@@ -277,8 +283,8 @@ impl<
                         let result = host.columns(source.table).map(|columns| {
                             for column in columns {
                                 let mut cells = filler.take();
-                                cells.clear();
-                                cells.extend(
+                                cells.0.clear();
+                                cells.0.extend(
                                     column.map(|value| self.policy.translate_host(value, words)),
                                 );
                                 filler.column(cells);
@@ -309,7 +315,7 @@ impl<
                 },
                 None => Err(FileRefusal::Operator(OperatorFault::MissingInput)),
             };
-            let _old = results.insert(source, result);
+            let _old = results.0.insert(source, result);
         }
         results
     }
@@ -349,11 +355,11 @@ impl<
         &mut self,
         referenced: &[HostSource],
         words: &mut Dictionary,
-    ) -> super::types::JobHostTableMap<S::Table> {
+    ) -> JobHostTableMap<S::Table> {
         let buffers = &mut *self.buffers;
-        let mut results = super::types::JobHostTableMap::default();
+        let mut results = JobHostTableMap(BTreeMap::new());
         for &source in referenced {
-            if results.contains_key(&source) {
+            if results.0.contains_key(&source) {
                 continue;
             }
             let supplier_idx = usize::from(source.supplier);
@@ -377,7 +383,7 @@ impl<
                 },
                 None => Err(FileRefusal::Operator(OperatorFault::MissingInput)),
             };
-            let _old = results.insert(source, result);
+            let _old = results.0.insert(source, result);
         }
         results
     }
@@ -688,7 +694,7 @@ impl<
             let mut sinks = fillers.iter_mut().collect::<Vec<_>>();
             F::Named::from((&mut *self.facts, sinks.as_mut_slice())).named(request)
         };
-        if answers.len() != ctx.schemas.len() {
+        if answers.0.len() != ctx.schemas.len() {
             for schema in ctx.schemas {
                 let rel_name = RelationName::from(<&str>::from(schema.name).to_owned());
                 out.errors.push(NamedEntry {
@@ -701,7 +707,7 @@ impl<
             }
             return out;
         }
-        for ((schema, filler), answer) in ctx.schemas.iter().zip(fillers).zip(answers) {
+        for ((schema, filler), answer) in ctx.schemas.iter().zip(fillers).zip(answers.0) {
             let rel_name = RelationName::from(<&str>::from(schema.name).to_owned());
             if out.record(&rel_name, answer) == Presence::Absent {
                 continue;

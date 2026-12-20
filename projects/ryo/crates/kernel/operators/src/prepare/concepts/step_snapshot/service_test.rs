@@ -9,6 +9,7 @@ use crate::prepare::types::{
 };
 use crate::run::service_test::Calls;
 use crate::snapshot::schema::{GlobPoolId, RegexPoolId};
+use crate::snapshot::types::BoundNodeSnapshots;
 use crate::snapshot::types::{
     BoundNodeSnapshot, CallPoolId, ConsumersSnapshot, FaultRiskSnapshot, FileDomainSnapshot,
     GlobByteOffset, GlobPoolEntry, InterpretedGlobSnapshot, MultiplicityBlindnessSnapshot,
@@ -151,7 +152,7 @@ fn check(service: &impl StepSnapshotServicePort) {
     );
     let mut second = stored_node();
     second.shape_id = ShapePoolId(1);
-    let snapshots = crate::snapshot::types::BoundNodeSnapshots(vec![second, stored_node()]);
+    let snapshots = BoundNodeSnapshots(vec![second, stored_node()]);
     assert_eq!(pools.shapes.len(), 1_usize);
 
     let word = Shape::from(vec![ShapeColumn {
@@ -298,9 +299,12 @@ fn check_projection(service: &impl StepSnapshotServicePort) {
         ..stored_node()
     };
     let nodes = service
-        .restore_nodes(vec![input.clone(), projection(0.into())].into(), &pools)
+        .restore_nodes(
+            BoundNodeSnapshots(vec![input.clone(), projection(0.into())]),
+            &pools,
+        )
         .expect("the second node reads the first");
-    let [base, child] = nodes.as_slice() else {
+    let [base, child] = nodes.0.as_slice() else {
         panic!("the base and projection retain their ordinals");
     };
     assert_eq!(base.call, OperatorCall::Base(0.into()));
@@ -313,7 +317,10 @@ fn check_projection(service: &impl StepSnapshotServicePort) {
     // All three references agree and the id is in range, but a self-edge is invalid.
     assert_eq!(
         service
-            .restore_nodes(vec![input, projection(1.into())].into(), &pools)
+            .restore_nodes(
+                BoundNodeSnapshots(vec![input, projection(1.into())]),
+                &pools
+            )
             .unwrap_err(),
         PreparedRestoreFault::InvalidNodeIndex
     );
@@ -324,7 +331,7 @@ fn snapshot_nodes_keeps_an_empty_program_free_of_pool_entries() {
     let kit = Recorder::default();
     let owner = super::factory::new(kit.clone());
     let mut pools = PoolEncoder::default();
-    assert_eq!(owner.snapshot_nodes(&[], &mut pools).len(), 0);
+    assert_eq!(owner.snapshot_nodes(&[], &mut pools).0.len(), 0);
     assert_eq!(pools.calls.len(), 0);
     assert_eq!(pools.shapes.len(), 0);
     let recorded = kit.snapshot().unwrap();

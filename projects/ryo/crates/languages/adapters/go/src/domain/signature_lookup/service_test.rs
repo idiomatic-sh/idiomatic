@@ -6,6 +6,7 @@ use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::file_view::types::WalkedTree;
 use crate::domain::modfile::interface::TreeOutputServicePort as _;
+use crate::domain::modfile::types::DecodedToken;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
@@ -40,7 +41,7 @@ fn subject((): Input) -> Value {
         Kind::Token(Token::Struct),
         Offset::from(0_u32),
         Offset::from(6_u32),
-        crate::domain::modfile::types::DecodedToken::Raw,
+        DecodedToken::Raw,
     );
     out.enter(Kind::Node(Node::FieldList), Offset::from(7_u32));
     out.leave(Offset::from(9_u32));

@@ -88,42 +88,8 @@ where
 
 /// Stack of pending outer antijoin frames while descending nested restricted antijoins.
 #[repr(transparent)]
-pub struct PendingAntiStack<'a, S: Tables>(pub Vec<PendingAnti<'a, S>>);
-
-impl<S: Tables + std::fmt::Debug> std::fmt::Debug for PendingAntiStack<'_, S>
-where
-    S::Table: std::fmt::Debug,
-{
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_tuple("PendingAntiStack").field(&self.0).finish()
-    }
-}
-
-impl<S: Tables> Default for PendingAntiStack<'_, S> {
-    fn default() -> Self {
-        Self(Vec::new())
-    }
-}
-
-impl<'a, S: Tables> core::ops::Deref for PendingAntiStack<'a, S> {
-    type Target = Vec<PendingAnti<'a, S>>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl<S: Tables> core::ops::DerefMut for PendingAntiStack<'_, S> {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
-    }
-}
-
-impl<'a, S: Tables> From<Vec<PendingAnti<'a, S>>> for PendingAntiStack<'a, S> {
-    fn from(value: Vec<PendingAnti<'a, S>>) -> Self {
-        Self(value)
-    }
-}
+#[derive(Debug)]
+pub struct PendingAntiStack<F>(pub Vec<F>);
 
 /// Target metadata for executing a restricted select probe.
 pub(crate) struct SelectProbe<'a, S>

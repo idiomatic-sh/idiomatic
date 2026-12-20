@@ -5,6 +5,7 @@ use ryo_table::pack_tables::interface::PackTablesServicePort as PackTables;
 use ryo_table::stored_read::interface::StoredReadServicePort as StoredRead;
 use ryo_table::table::errors::TableError;
 use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::CellColumn;
 use ryo_table::table::types::{
     CellKind, CellWord, Count, FileRenumbering, Half, KeyReach, PackedColumn, PopulationEquality,
     RowCount, WordBinding, WordMap, WordRenumbering,
@@ -104,16 +105,18 @@ impl<const COUNTED: bool, const DIRECT: bool> WorkerTablesServicePort for Store<
             for (col, values) in slot.0.0.shape.as_ref().iter().zip(&slot.0.0.columns) {
                 TableFill::column(
                     &mut writer,
-                    values
-                        .iter()
-                        .map(|column| {
-                            if col.kind == CellKind::Symbol {
-                                CellWord::from(u64::from(u32::from(map[*column])))
-                            } else {
-                                *column
-                            }
-                        })
-                        .collect(),
+                    CellColumn(
+                        values
+                            .iter()
+                            .map(|column| {
+                                if col.kind == CellKind::Symbol {
+                                    CellWord::from(u64::from(u32::from(map[*column])))
+                                } else {
+                                    *column
+                                }
+                            })
+                            .collect(),
+                    ),
                 );
             }
             TableWrite::finish(writer)
@@ -198,34 +201,36 @@ impl<const COUNTED: bool, const DIRECT: bool> WorkerTablesServicePort for Store<
         for (col, values) in packed.0.shape.as_ref().iter().zip(&packed.0.columns) {
             TableFill::column(
                 &mut out,
-                values
-                    .iter()
-                    .map(|cell| {
-                        let number = u64::from(*cell);
-                        if number == u64::MAX {
-                            return *cell;
-                        }
-                        let translated = |mapping: &[Half], index: u64| {
-                            let ordinal = super::required(
-                                usize::try_from(index).ok(),
-                                "supported recorded identity",
-                            );
-                            u64::from(u32::from(*super::required(
-                                mapping.get(ordinal),
-                                "mapped recorded identity",
-                            )))
-                        };
-                        match col.kind {
-                            CellKind::File => translated(files.0, number).into(),
-                            CellKind::Node => ((translated(files.0, number >> u32::BITS)
-                                << u32::BITS)
-                                | (number & u64::from(u32::MAX)))
-                            .into(),
-                            CellKind::Symbol => translated(words.0, number).into(),
-                            CellKind::Span | CellKind::Number | CellKind::Flag => *cell,
-                        }
-                    })
-                    .collect(),
+                CellColumn(
+                    values
+                        .iter()
+                        .map(|cell| {
+                            let number = u64::from(*cell);
+                            if number == u64::MAX {
+                                return *cell;
+                            }
+                            let translated = |mapping: &[Half], index: u64| {
+                                let ordinal = super::required(
+                                    usize::try_from(index).ok(),
+                                    "supported recorded identity",
+                                );
+                                u64::from(u32::from(*super::required(
+                                    mapping.get(ordinal),
+                                    "mapped recorded identity",
+                                )))
+                            };
+                            match col.kind {
+                                CellKind::File => translated(files.0, number).into(),
+                                CellKind::Node => ((translated(files.0, number >> u32::BITS)
+                                    << u32::BITS)
+                                    | (number & u64::from(u32::MAX)))
+                                .into(),
+                                CellKind::Symbol => translated(words.0, number).into(),
+                                CellKind::Span | CellKind::Number | CellKind::Flag => *cell,
+                            }
+                        })
+                        .collect(),
+                ),
             );
         }
         TableWrite::finish(out)

@@ -3,6 +3,8 @@ use super::interface::{
     ExactRowsServicePort as _, ExactServicePort, RelationFactsServicePort as _,
     SourceMetadataServicePort as _,
 };
+use super::types::ActivePlanNodes;
+use super::types::ClauseCollectionMemo;
 use super::types::{
     ExactColumn, ExactField, FactKeyColumn, LocationColumn, Proof, RowDerivation, TreeDepth,
 };
@@ -540,8 +542,8 @@ fn collect_rule_clauses_extracts_kind_field_and_text_clauses() {
     let kt_clauses = analyzer.collect_rule_clauses(
         ctx,
         n_kt,
-        &mut super::types::ClauseCollectionMemo::default(),
-        &mut super::types::ActivePlanNodes::default(),
+        &mut ClauseCollectionMemo::default(),
+        &mut ActivePlanNodes::default(),
     );
     let kt_shapes: Vec<Vec<String>> = kt_clauses
         .shape
@@ -561,8 +563,8 @@ fn collect_rule_clauses_extracts_kind_field_and_text_clauses() {
     let field_clauses = analyzer.collect_rule_clauses(
         ctx,
         n_field,
-        &mut super::types::ClauseCollectionMemo::default(),
-        &mut super::types::ActivePlanNodes::default(),
+        &mut ClauseCollectionMemo::default(),
+        &mut ActivePlanNodes::default(),
     );
     let f_shapes: Vec<Vec<String>> = field_clauses
         .shape

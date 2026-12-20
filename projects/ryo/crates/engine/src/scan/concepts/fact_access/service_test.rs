@@ -10,6 +10,7 @@ use ryo_language::author::types::SyntaxCompleteness;
 use ryo_language::connection::concepts::facts::interface::{
     CatalogFillServicePort, FileFactsServicePort, NamedFillServicePort,
 };
+use ryo_language::connection::concepts::facts::types::NamedFillOutcomes;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::connection::types::FactAnswer;
 use ryo_language::connection::types::FileCompleteness;
@@ -74,7 +75,7 @@ where
         relations: &[],
         words: &mut dict,
     });
-    assert_eq!(named.len(), 0_usize);
+    assert_eq!(named.0.len(), 0_usize);
 
     let mut notes = Bytes::default();
     source.notes(tree.as_ref(), ByteSlice::from(&b""[..]), &mut notes);
@@ -121,11 +122,8 @@ impl CatalogFillServicePort for TestDestination {
 }
 
 impl NamedFillServicePort for TestDestination {
-    fn named(
-        self,
-        _request: NamedRequest<'_, '_>,
-    ) -> ryo_language::connection::concepts::facts::types::NamedFillOutcomes {
-        ryo_language::connection::concepts::facts::types::NamedFillOutcomes::default()
+    fn named(self, _request: NamedRequest<'_, '_>) -> NamedFillOutcomes {
+        NamedFillOutcomes::default()
     }
 }
 

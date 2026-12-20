@@ -1,7 +1,10 @@
 //! The types of the `paths` concept: plain data, public fields and derives, with no constructor and no inherent impl.
+use std::collections::btree_set::IntoIter as BTreeSetIntoIter;
+use std::collections::btree_set::Iter as BTreeSetIter;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{Display, Formatter, Result as FmtResult};
 use std::ops::{Deref, DerefMut};
+use std::vec::IntoIter as VecIntoIter;
 
 /// Whether a path is a directory or lies below it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -213,7 +216,7 @@ impl DerefMut for RepoPathSet {
 
 impl IntoIterator for RepoPathSet {
     type Item = RepoPath;
-    type IntoIter = std::collections::btree_set::IntoIter<RepoPath>;
+    type IntoIter = BTreeSetIntoIter<RepoPath>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.0.into_iter()
@@ -222,7 +225,7 @@ impl IntoIterator for RepoPathSet {
 
 impl<'a> IntoIterator for &'a RepoPathSet {
     type Item = &'a RepoPath;
-    type IntoIter = std::collections::btree_set::Iter<'a, RepoPath>;
+    type IntoIter = BTreeSetIter<'a, RepoPath>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.0.iter()
@@ -265,7 +268,7 @@ impl DerefMut for RepoPathList {
 
 impl IntoIterator for RepoPathList {
     type Item = RepoPath;
-    type IntoIter = std::vec::IntoIter<RepoPath>;
+    type IntoIter = VecIntoIter<RepoPath>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.0.into_iter()
@@ -299,7 +302,7 @@ impl DerefMut for DirectoryEntries {
 
 impl IntoIterator for DirectoryEntries {
     type Item = Entry;
-    type IntoIter = std::vec::IntoIter<Entry>;
+    type IntoIter = VecIntoIter<Entry>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.0.into_iter()
@@ -339,7 +342,7 @@ impl<K: Ord> DerefMut for PendingKeys<K> {
 
 impl<K: Ord> IntoIterator for PendingKeys<K> {
     type Item = K;
-    type IntoIter = std::collections::btree_set::IntoIter<K>;
+    type IntoIter = BTreeSetIntoIter<K>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.0.into_iter()

@@ -1,5 +1,5 @@
 //! Operations for worker room.
-use super::types::{DistinctScratch, KeyScratchPool, PieceBlock, RoomStamp};
+use super::types::{DistinctScratch, KeyScratchEntries, PieceBlock, RoomStamp};
 use crate::tables::concepts::packed_table::types::{PackedId, PackedTable};
 use crate::tables::concepts::packed_words::types::WordsId;
 use crate::tables::types::StorePoint;
@@ -11,7 +11,7 @@ use ryo_table::table::types::CellWord;
 use ryo_table::table::types::MatchedRows;
 use ryo_table::table::types::RowCount;
 use ryo_table::table::types::RowNumber;
-use std::cell::RefMut;
+use std::cell::{RefCell, RefMut};
 use std::rc::Rc;
 
 /// Own the worker’s interned shapes, caches and scratch buffers.
@@ -19,7 +19,7 @@ pub trait WorkerRoomServicePort {
     /// Token returned when a measured operation begins.
     type Start;
     /// Clone a handle to this worker room's reusable key scratch pool for `DistinctKeys` release.
-    fn share_key_scratch(&self) -> KeyScratchPool;
+    fn share_key_scratch(&self) -> Rc<RefCell<KeyScratchEntries>>;
     /// Identify the next table created on this worker.
     fn next_stamp(&self) -> RoomStamp;
     /// Allocate an identity for a newly packed table.

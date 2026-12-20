@@ -4,6 +4,7 @@ use crate::domain::catalogs::interface::CatalogsServicePort;
 use crate::domain::language::constants::TYPESCRIPT_MANIFESTS;
 use crate::domain::links::interface::LinksServicePort;
 use crate::domain::links::types::Linked;
+use crate::domain::links::types::TypeScriptFileNote;
 use crate::domain::manifests::collections::manifests::analyzed_source::item::AnalyzedSourceItem;
 use crate::domain::manifests::collections::manifests::file_package::item::FilePackageItem;
 use crate::domain::manifests::collections::manifests::manifest_diagnostic::item::ManifestDiagnosticItem;
@@ -237,9 +238,9 @@ where
             let mut notes = Vec::with_capacity(request.notes.len());
             for &bytes in request.notes {
                 if let Ok(note) = self.ports.notes.note_in(bytes) {
-                    notes.push(crate::domain::links::types::FileNote::Present(note));
+                    notes.push(TypeScriptFileNote::Present(note));
                 } else {
-                    notes.push(crate::domain::links::types::FileNote::Absent);
+                    notes.push(TypeScriptFileNote::Absent);
                 }
             }
             self.ports.links.linked(request.files, &notes, packages)

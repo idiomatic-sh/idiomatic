@@ -2,6 +2,7 @@
 //! It visits in tree order, so parents and preceding siblings are available when a node opens.
 use super::constants::{MODULE, WILDCARD};
 use super::interface::{BuildLexicalServicePort, ModelLexicalServicePort};
+use super::types::FoundNode;
 use super::types::{
     AliasOrigin, AnnotationMark, ImportLevel, ImportOrigin, ImportRename, LexicalModel, NameHazard,
     NameUse, NodeClass, ScopeForm, ScopeOpening, SyntaxForm, TypedTree,
@@ -9,7 +10,6 @@ use super::types::{
 use crate::domain::model_names::constants::NO_NAME;
 use crate::domain::model_names::interface::InternNamesServicePort;
 use crate::domain::model_names::types::{NameCode, NameSlot, NameTable};
-use crate::domain::node::types::FoundNode;
 use crate::domain::syntax::constants::DOT;
 use ruff_python_ast::{AnyNodeRef, Expr, ExprContext, HasNodeIndex as _, NodeKind};
 use ruff_text_size::Ranged as _;

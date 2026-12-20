@@ -198,7 +198,7 @@ impl<O: OperatorCatalogServicePort + Send + Sync, I: Instruments> RootingService
                         .get(call.name.as_ref())
                         .map(|import| import.target.as_ref().map_err(Clone::clone))
                         .transpose()?
-                        .and_then(|id| fragments.get(id));
+                        .and_then(|id| fragments.0.get(id));
                     rewrite_call_declared_arguments(call, shape, fragment, &names);
                 }
             }

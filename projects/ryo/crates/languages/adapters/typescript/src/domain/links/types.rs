@@ -7,14 +7,14 @@ use ryo_language::Offset;
 
 /// Decoded per-file import note passed into link resolution, or absent when no note exists.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum FileNote {
+pub(crate) enum TypeScriptFileNote {
     /// Decoded note for this file.
     Present(Note),
     /// No note is present for this file.
     Absent,
 }
 
-impl From<Option<Note>> for FileNote {
+impl From<Option<Note>> for TypeScriptFileNote {
     fn from(value: Option<Note>) -> Self {
         match value {
             Some(note) => Self::Present(note),
@@ -23,11 +23,11 @@ impl From<Option<Note>> for FileNote {
     }
 }
 
-impl From<FileNote> for Option<Note> {
-    fn from(value: FileNote) -> Self {
+impl From<TypeScriptFileNote> for Option<Note> {
+    fn from(value: TypeScriptFileNote) -> Self {
         match value {
-            FileNote::Present(note) => Some(note),
-            FileNote::Absent => None,
+            TypeScriptFileNote::Present(note) => Some(note),
+            TypeScriptFileNote::Absent => None,
         }
     }
 }

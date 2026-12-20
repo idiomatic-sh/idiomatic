@@ -1,6 +1,8 @@
 //! Merged module definitions.
 
 use ryo_language::Position;
+use std::ops::Deref;
+use std::ops::DerefMut;
 
 /// The place of a specification among the fields of its string.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,14 +49,14 @@ impl From<SpecOwner> for Option<Position> {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct OwnedFields(pub Vec<OwnedField>);
 
-impl std::ops::Deref for OwnedFields {
+impl Deref for OwnedFields {
     type Target = Vec<OwnedField>;
     fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 
-impl std::ops::DerefMut for OwnedFields {
+impl DerefMut for OwnedFields {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.0
     }

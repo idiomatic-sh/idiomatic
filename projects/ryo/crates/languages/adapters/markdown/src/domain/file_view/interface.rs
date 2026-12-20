@@ -1,6 +1,6 @@
 //! Contract for inspecting a walked Markdown file view, resolving link targets, and interning cells.
 use super::types::{
-    DecodedText, Decodings, HeadingLevel, JoinedTarget, MarkdownFile, MarkdownScratch,
+    Decodings, HeadingLevel, JoinedTarget, MarkdownDecodedText, MarkdownFile, MarkdownScratch,
     MarkdownSyntax, MarkerName, RowText, TextSlices,
 };
 use crate::domain::syntax::types::Kind;
@@ -47,7 +47,7 @@ pub(crate) trait FileViewServicePort: Clone + Send + Sync + 'static {
     fn written<'f>(&self, syntax: &MarkdownSyntax<'f>, at: Position) -> NameText<'f>;
 
     /// What the library decoded of the element `at`.
-    fn decoded<'f>(&self, syntax: &MarkdownSyntax<'f>, at: Position) -> DecodedText<'f>;
+    fn decoded<'f>(&self, syntax: &MarkdownSyntax<'f>, at: Position) -> MarkdownDecodedText<'f>;
 
     /// The text the first marker of the construct `at` carries.
     fn named_by<'f>(&self, syntax: &MarkdownSyntax<'f>, at: Position) -> MarkerName<'f>;

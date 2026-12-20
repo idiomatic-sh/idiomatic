@@ -346,14 +346,14 @@ impl<
                         }
                         for (field, &col) in fields.iter_mut().zip(spec.output) {
                             let word = self.project_hit(spec, col, tuple, inputs)?;
-                            field.push(word);
+                            field.0.push(word);
                         }
                     }
                     Ok(())
                 })();
                 for mut field in fields {
                     if written.is_err() {
-                        field.clear();
+                        field.0.clear();
                     }
                     TableFillServicePort::column(&mut out, field);
                 }

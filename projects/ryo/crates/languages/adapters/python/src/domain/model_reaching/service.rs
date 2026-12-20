@@ -7,12 +7,14 @@ use super::types::{
 use crate::domain::model::types::{AnnotatedDeclarations, BindingAction, BindingStep};
 use crate::domain::model_declarations::interface::ModelDeclarationsServicePort;
 use crate::domain::model_definitions::interface::ModelDefinitionsServicePort;
+use crate::domain::model_definitions::types::FoundDefinition;
 use crate::domain::model_frames::interface::FrameLookupServicePort;
 use crate::domain::model_frames::types::{
     Doubt, FrameCode, FrameLookup, FrameModel, NameAbsence, WildcardFrame,
 };
 use crate::domain::model_lexical::constants::MODULE;
 use crate::domain::model_lexical::interface::ModelLexicalServicePort;
+use crate::domain::model_lexical::types::FoundNode;
 use crate::domain::model_lexical::types::{
     NameUse, NamespaceKey, NodeClass, ScopeForm, ScopeOpening,
 };
@@ -73,9 +75,7 @@ impl<
     /// A bare annotation declares a name in a stub. In an executable module it leaves the value uninitialized.
     fn binds(&self, source: FlowSource<'_, '_, '_>, at: Position) -> Binds {
         if source.tree.declarations == AnnotatedDeclarations::Unbound
-            && let crate::domain::node::types::FoundNode::Present(AnyNodeRef::StmtAnnAssign(
-                statement,
-            )) = self
+            && let FoundNode::Present(AnyNodeRef::StmtAnnAssign(statement)) = self
                 .lexical
                 .node_at(source.tree, self.lexical.parent_of(source.tree, at))
             && statement.value.is_none()
@@ -94,9 +94,7 @@ impl<
         region: Position,
     ) -> RegionRepeat {
         let tree = source.tree;
-        let crate::domain::node::types::FoundNode::Present(node) =
-            self.lexical.node_at(source.tree, region)
-        else {
+        let FoundNode::Present(node) = self.lexical.node_at(source.tree, region) else {
             return RegionRepeat::Once;
         };
         let repeated = if matches!(node, AnyNodeRef::StmtWhile(_)) {
@@ -134,7 +132,7 @@ impl<
 
     /// The name and the namespace the binding step at `at` changes.
     fn mutated(&self, source: FlowSource<'_, '_, '_>, at: Position) -> Option<NamespaceKey> {
-        if let crate::domain::model_definitions::types::FoundDefinition::Defined(definition) =
+        if let FoundDefinition::Defined(definition) =
             self.definitions.definition_of(source.definitions, at)
         {
             return Some(NamespaceKey {
@@ -314,17 +312,14 @@ impl<
                     self.lexical
                         .node_at(source.tree, self.lexical.parent_of(tree, at))
                 } else {
-                    crate::domain::node::types::FoundNode::Absent
+                    FoundNode::Absent
                 };
                 for mutation in &relevant {
                     if mutation.phase != phase {
                         continue;
                     }
                     let inside = if handler {
-                        if let crate::domain::node::types::FoundNode::Present(
-                            AnyNodeRef::StmtTry(statement),
-                        ) = protected
-                        {
+                        if let FoundNode::Present(AnyNodeRef::StmtTry(statement)) = protected {
                             statement
                                 .body
                                 .iter()

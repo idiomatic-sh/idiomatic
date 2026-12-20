@@ -442,8 +442,8 @@ impl<I: Instruments, D: Dictionaries> Fillers for MockWalk<I, D> {
                 );
                 for column in schema.columns {
                     let mut cells = sink.take();
-                    cells.clear();
-                    cells.push(match column.kind {
+                    cells.0.clear();
+                    cells.0.push(match column.kind {
                         CellKind::Symbol => CellWord::from(u64::from(u32::from(word))),
                         CellKind::File => CellWord::from(u64::from(u32::from(file.file))),
                         CellKind::Number | CellKind::Node | CellKind::Span | CellKind::Flag => {

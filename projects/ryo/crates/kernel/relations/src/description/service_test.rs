@@ -97,9 +97,10 @@ fn bound_description_preserves_order_types_and_both_dependency_blocks() {
             .iter()
             .map(|&column| catalog.field(column)),
     );
-    assert_eq!(columns.len(), 16);
+    assert_eq!(columns.0.len(), 16);
     assert_eq!(
         columns
+            .0
             .iter()
             .map(|field| field.name.as_ref())
             .collect::<Vec<_>>(),
@@ -122,7 +123,7 @@ fn bound_description_preserves_order_types_and_both_dependency_blocks() {
             "replacement"
         ]
     );
-    for (index, column) in columns.iter().enumerate() {
+    for (index, column) in columns.0.iter().enumerate() {
         assert_eq!(
             column.kind,
             match index {
@@ -174,5 +175,5 @@ fn check(service: &impl DescriptionServicePort) {
             words: Vocabulary::Open,
         },
     ];
-    assert_eq!(service.describe([kind, id].into_iter()), expected);
+    assert_eq!(service.describe([kind, id].into_iter()).0, expected);
 }

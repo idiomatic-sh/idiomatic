@@ -173,7 +173,9 @@ impl<T: Tables, F: FactSource> ConsumeServicePort for Bound<'_, NamedRecorder<'_
             words: file.named_words,
         };
         assert_eq!(
-            F::Named::from((&mut *facts, &mut [&mut writer][..])).named(req),
+            F::Named::from((&mut *facts, &mut [&mut writer][..]))
+                .named(req)
+                .0,
             vec![Ok(FileRows::Complete)],
             "named fill complete",
         );

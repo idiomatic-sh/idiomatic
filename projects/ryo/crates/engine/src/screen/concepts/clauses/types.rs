@@ -198,20 +198,6 @@ pub struct BindingClausePlan {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BoundShapeClauses(pub Vec<BoundShapeClause>);
 
-impl core::ops::Deref for BoundShapeClauses {
-    type Target = Vec<BoundShapeClause>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl core::ops::DerefMut for BoundShapeClauses {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
-    }
-}
-
 impl AsRef<[BoundShapeClause]> for BoundShapeClauses {
     fn as_ref(&self) -> &[BoundShapeClause] {
         &self.0
@@ -222,20 +208,6 @@ impl AsRef<[BoundShapeClause]> for BoundShapeClauses {
 #[repr(transparent)]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BoundWordClauses(pub Vec<BoundWordClause>);
-
-impl core::ops::Deref for BoundWordClauses {
-    type Target = Vec<BoundWordClause>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl core::ops::DerefMut for BoundWordClauses {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
-    }
-}
 
 impl AsRef<[BoundWordClause]> for BoundWordClauses {
     fn as_ref(&self) -> &[BoundWordClause] {
@@ -248,38 +220,10 @@ impl AsRef<[BoundWordClause]> for BoundWordClauses {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ShapeClauseDedup(pub FxHashMap<RawClause, ClauseId>);
 
-impl core::ops::Deref for ShapeClauseDedup {
-    type Target = FxHashMap<RawClause, ClauseId>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl core::ops::DerefMut for ShapeClauseDedup {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
-    }
-}
-
 /// Deduplication map from raw word clause key to its interned [`ClauseId`].
 #[repr(transparent)]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WordClauseDedup(pub FxHashMap<WordClauseKey, ClauseId>);
-
-impl core::ops::Deref for WordClauseDedup {
-    type Target = FxHashMap<WordClauseKey, ClauseId>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl core::ops::DerefMut for WordClauseDedup {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
-    }
-}
 
 /// Shared immutable table of deduplicated clauses and per-binding clause plans.
 #[derive(Clone, Debug, Default)]

@@ -10,6 +10,7 @@ use super::types::{
 };
 use crate::outbound::path_globs::errors::PathGlobsError;
 use crate::outbound::path_globs::interface::PathGlobsOutboundPort;
+use crate::outbound::path_globs::types::SelectedGlobPaths;
 use crate::outbound::path_globs::types::{
     Glob, GlobPathOrdinal, GlobRefusal, GlobSchema, PathGlobsCount, PathGlobsOutcome,
     PathGlobsPoint, SortedPaths,
@@ -346,7 +347,7 @@ impl<I: Instruments> PathGlobsOutboundPort for PathGlobsGlobsetAdapter<I> {
         paths: &SortedPaths,
         includes: &[&Self::Compiled],
         exclude: &Self::Compiled,
-        out: &mut crate::outbound::path_globs::types::SelectedGlobPaths,
+        out: &mut SelectedGlobPaths,
     ) {
         let slice = paths.as_ref();
         let start = self.instruments.enter(PathGlobsPoint::Select.into());

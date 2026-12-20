@@ -1,5 +1,5 @@
 //! Screen a borrowed file against worker-bound policies.
-use super::types::{FileLend, PositionWordBuffer, ScreenedFile, WordProjectionRequest};
+use super::types::{FileLend, ScreenedFile, WordProjectionRequest};
 use crate::file_visit::types::ScanScratch;
 use crate::project_tables::interface::ProjectTablesServicePort;
 use crate::scan::concepts::upfront_fill::interface::UpfrontFillServicePort;
@@ -7,6 +7,7 @@ use crate::scan::concepts::word_projection::interface::WordProjectionServicePort
 use crate::scan::types::ScanFile;
 use crate::screen::interface::ScreenServicePort;
 use crate::screen::types::NonAsciiBareWord;
+use crate::screen::types::PositionWordBuffer;
 
 use instrumentation::Instruments;
 use ryo_language::author::concepts::symbol_table::types::Symbols;

@@ -5,6 +5,8 @@
 use super::interface::DemandServicePort;
 use super::types::DemandRelation;
 use crate::answers::types::AnswerText;
+use crate::file_visit::types::FileDemandCache;
+use crate::file_visit::types::HostRefusals;
 use crate::file_visit::types::{
     FileDemand, FrozenScan, GroupKey, InitialRefusal, PreparedGroup, SelectionKey,
 };
@@ -312,7 +314,7 @@ fn resolve_binding_for_demand<'s>(
         load: binding_spec.load,
         language,
     };
-    let group = shared.groups.get(&group_key).ok_or_else(|| {
+    let group = shared.groups.0.get(&group_key).ok_or_else(|| {
         FileRefusal::Unbound(BindingRefusal::from(MSG_TARGET_NOT_PREPARED.to_owned()))
     })?;
     if let Some(refusal) = group.refusals.get(&binding) {
@@ -426,9 +428,9 @@ where
     }
     fn resolve_file_demand<'a>(
         &self,
-        common_demands: &'a mut super::types::FileDemandCache,
+        common_demands: &'a mut FileDemandCache,
         shared: &FrozenScan<'_>,
-        host_refusals: &super::types::HostRefusals,
+        host_refusals: &HostRefusals,
         language: FileLanguage,
         rules: EnabledRules<'_>,
     ) -> &'a FileDemand {
@@ -440,10 +442,15 @@ where
             selection: rules.selection,
         };
 
-        let (demand, outcome) = match common_demands.entry(key) {
+        let (demand, outcome) = match common_demands.0.entry(key) {
             Entry::Occupied(entry) => (entry.into_mut(), ScanOutcome::Reused),
             Entry::Vacant(entry) => (
-                entry.insert(compute_file_demand(shared, host_refusals, language, rules)),
+                entry.insert(compute_file_demand(
+                    shared,
+                    &host_refusals.0,
+                    language,
+                    rules,
+                )),
                 ScanOutcome::Computed,
             ),
         };

@@ -20,6 +20,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::scope_lookup::interface::ScopeLookupServicePort;
 use crate::domain::signature_lookup::constants::{PARAMETER, RECEIVER, RESULT, VARIADIC};
 use crate::domain::signature_lookup::interface::SignatureLookupServicePort;
+use crate::domain::signature_lookup::types::OwningCallable;
 use crate::domain::signature_lookup::types::{Listing, SignatureRefinement};
 use crate::domain::spec_lookup::interface::SpecLookupServicePort;
 use crate::domain::spec_lookup::types::{Declares, Underlying};
@@ -94,10 +95,8 @@ impl<
         let list = Element::from((tree.table, field)).parent;
         let listed = Option::from(self.readers.signatures.listing(tree, list))?;
         let function = || match self.readers.signatures.callable(tree, list) {
-            crate::domain::signature_lookup::types::OwningCallable::Present(each) => {
-                Some(each.callable)
-            }
-            crate::domain::signature_lookup::types::OwningCallable::Absent => None,
+            OwningCallable::Present(each) => Some(each.callable),
+            OwningCallable::Absent => None,
         };
         let variadic = || {
             Option::from(self.readers.fields.field_type(tree, field))

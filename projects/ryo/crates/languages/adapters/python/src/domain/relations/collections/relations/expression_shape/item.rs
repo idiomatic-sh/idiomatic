@@ -61,7 +61,7 @@ ryo_language::fills! {
             }
             W::Projection::from((&owner.writer, &mut *rows)).expression_shape_rows(
                 &file.syntax,
-                crate::domain::expression_shapes::types::ShapeClasses(&file.buffers.shapes.classes),
+                crate::domain::expression_shapes::types::ExpressionShapeClasses(&file.buffers.shapes.classes),
             );
         }
         key(ryo_language::Column::ExpressionShape(ryo_language::ExpressionShapeColumn::Id)) |file, words, key, rows, owner| {
@@ -89,7 +89,7 @@ ryo_language::fills! {
                 owner.writer.keyed_shape(
                     &file.syntax,
                     key,
-                    crate::domain::expression_shapes::types::ShapeClasses(
+                    crate::domain::expression_shapes::types::ExpressionShapeClasses(
                         &file.buffers.shapes.classes,
                     ),
                 )

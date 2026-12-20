@@ -16,6 +16,7 @@ use crate::test_operations;
 use crate::test_tables::TestWriter;
 use instrumentation::Off;
 use ryo_table::table::schema::Shape;
+use ryo_table::table::types::RowBuffer;
 use ryo_table::table_write::interface::TableWriteServicePort as _;
 #[test]
 fn direct_transform_recovers_after_a_non_transform_call() {
@@ -36,7 +37,7 @@ fn direct_transform_recovers_after_a_non_transform_call() {
             UnaryScratch {
                 graph: &mut GraphScratch::default(),
                 projected: &mut DistinctRows::default(),
-                numbers: &mut ryo_table::table::types::RowBuffer::default(),
+                numbers: &mut RowBuffer::default(),
             },
         ),
         &node.source_shapes[0],

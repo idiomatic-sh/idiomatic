@@ -257,7 +257,7 @@ impl<
         let canon_alias = SourceAlias::Written(AliasName::from(PUSHED_SOURCE_ALIAS.to_owned()));
         let mut pushed_by_slot: Vec<Vec<PlanExpression>> = vec![Vec::new(); select.sources.len()];
         let mut kept_cond = Vec::new();
-        for term in self.columns.flattened_condition(&select.condition) {
+        for term in self.columns.flattened_condition(&select.condition).0 {
             self.partition_conjunct(
                 steps,
                 local,
@@ -552,10 +552,10 @@ impl<
             let mut any_pushed = Presence::Absent;
             for (place, call) in old_calls.iter().enumerate() {
                 let step_num = StepNumber::from(place);
-                let planned = if self.columns.locality_at(&local, step_num) == Locality::Wide
+                let planned = if self.columns.locality_at(&local.0, step_num) == Locality::Wide
                     && let OperatorCall::Select(select) = call
                 {
-                    self.plan_select_pushdown(steps, &local, select)
+                    self.plan_select_pushdown(steps, &local.0, select)
                 } else {
                     None
                 };

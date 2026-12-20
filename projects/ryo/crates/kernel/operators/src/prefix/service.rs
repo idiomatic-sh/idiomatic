@@ -1,5 +1,7 @@
 //! Public and internal orchestration entry points for fused single-pass syntax prefix execution.
+use super::constants::{SOFT_CAP_PREFIX_ACTIVE, SOFT_CAP_PREFIX_HITS};
 use super::interface::{PrefixSelectionServicePort, PrefixServicePort};
+use super::types::PositionStack;
 use super::types::{
     MatcherEvalStatus, PrefixEpoch, PrefixKindDispatch, PrefixScratch, PrefixSuspendDepth,
     SpanEpochs,
@@ -62,7 +64,7 @@ impl Default for PrefixScratch {
             pattern_active: Vec::default(),
             union_active: Vec::default(),
             span_epochs: SpanEpochs::default(),
-            desc_stack: super::types::PositionStack::default(),
+            desc_stack: PositionStack::default(),
             dispatch_cache: PrefixKindDispatch::default(),
             root_cache_fp: PrefixFingerprint::default(),
             root_matchers: FxHashMap::default(),
@@ -712,5 +714,78 @@ impl<T> From<PrefixResolution<T>> for Option<T> {
             PrefixResolution::Ready(answer) => Some(answer),
             PrefixResolution::Fallback => None,
         }
+    }
+}
+
+impl PrefixScratch {
+    /// Advance the file epoch in constant time except on 32-bit wraparound.
+    pub(crate) fn bump_file_epoch(&mut self) -> PrefixEpoch {
+        let next = self.file_epoch.0.wrapping_add(1);
+        if next == 0 {
+            for state in &mut self.states {
+                state.epoch = PrefixEpoch(0);
+            }
+            let spans = &mut self.span_epochs;
+            for slice in [
+                &mut spans.spans_valid_own,
+                &mut spans.spans_invalid_own,
+                &mut spans.spans_valid_whole,
+                &mut spans.spans_invalid_whole,
+            ] {
+                slice.fill(PrefixEpoch(0));
+            }
+            spans.all_spans_valid_own = PrefixEpoch(0);
+            spans.all_spans_invalid_own = PrefixEpoch(0);
+            spans.all_spans_valid_whole = PrefixEpoch(0);
+            spans.all_spans_invalid_whole = PrefixEpoch(0);
+            self.file_epoch = PrefixEpoch(1);
+        } else {
+            self.file_epoch = PrefixEpoch(next);
+        }
+        self.file_epoch
+    }
+
+    /// Clear per-file prefix state in O(1) without releasing cross-file caches.
+    pub(crate) fn clear_file(&mut self) {
+        let _epoch = self.bump_file_epoch();
+        self.hit_positions.clear();
+        self.multi_hits.clear();
+        self.active_list.clear();
+        self.kind_active.clear();
+        self.pattern_active.clear();
+        self.union_active.clear();
+        self.desc_stack.0.clear();
+    }
+
+    /// Clear per-file prefix state and shrink scratch arenas back to soft caps at file end.
+    pub(crate) fn end_file_and_shrink(&mut self) {
+        self.clear_file();
+        if self.hit_positions.capacity() > SOFT_CAP_PREFIX_HITS {
+            self.hit_positions.shrink_to(SOFT_CAP_PREFIX_HITS);
+        }
+        if self.multi_hits.capacity() > SOFT_CAP_PREFIX_HITS {
+            self.multi_hits.shrink_to(SOFT_CAP_PREFIX_HITS);
+        }
+        for vec in [
+            &mut self.active_list,
+            &mut self.kind_active,
+            &mut self.pattern_active,
+            &mut self.union_active,
+        ] {
+            if vec.capacity() > SOFT_CAP_PREFIX_ACTIVE {
+                vec.shrink_to(SOFT_CAP_PREFIX_ACTIVE);
+            }
+        }
+        if self.desc_stack.0.capacity() > SOFT_CAP_PREFIX_ACTIVE {
+            self.desc_stack.0.shrink_to(SOFT_CAP_PREFIX_ACTIVE);
+        }
+    }
+
+    /// Clear cross-file worker caches (`root_matchers`, `dispatch_cache`) at request end.
+    pub(crate) fn clear_request(&mut self) {
+        self.end_file_and_shrink();
+        self.root_matchers.clear();
+        self.root_cache_fp = PrefixFingerprint(0);
+        self.dispatch_cache = PrefixKindDispatch::default();
     }
 }

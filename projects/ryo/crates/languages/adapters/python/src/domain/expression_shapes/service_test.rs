@@ -1,6 +1,8 @@
 //! Unit tests for the `expression_shapes` service.
 use super::interface::{ExpressionShapesProjectionServicePort as _, ExpressionShapesServicePort};
+use super::types::ExpressionShapeClasses;
 use super::types::ShapeMember;
+use super::types::ShapeTokenMatch;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::shape_facts::interface::ShapeFactsServicePort as _;
@@ -64,8 +66,8 @@ fn subject(token: Input) -> Value {
     )
     .shape_token(token)
     {
-        super::types::ShapeTokenMatch::Token(significant) => Some(significant.0),
-        super::types::ShapeTokenMatch::Ignored => None,
+        ShapeTokenMatch::Token(significant) => Some(significant.0),
+        ShapeTokenMatch::Ignored => None,
     }
 }
 
@@ -116,14 +118,14 @@ where
         super::types::ExpressionShapeRowMatch::Row(expected.rows[0])
     );
     assert_eq!(
-        service.keyed_shape(&file, key, super::types::ShapeClasses(&classes)),
+        service.keyed_shape(&file, key, ExpressionShapeClasses(&classes)),
         super::types::ExpressionShapeRowMatch::Row(expected.rows[0])
     );
 
     let mut emitted = Projected::default();
     assert_ne!(emitted, expected);
     S::Projection::from((service, &mut emitted))
-        .expression_shape_rows(&file, super::types::ShapeClasses(&classes));
+        .expression_shape_rows(&file, ExpressionShapeClasses(&classes));
     assert_eq!(emitted, expected);
     check_boundaries(service);
 }
@@ -139,7 +141,7 @@ where
         let mut rows = Projected::default();
         let classes = vec![Some(id); file.nodes.len()];
         S::Projection::from((service, &mut rows))
-            .expression_shape_rows(file, super::types::ShapeClasses(&classes));
+            .expression_shape_rows(file, ExpressionShapeClasses(&classes));
         assert_eq!(rows.rows.len(), 1);
         assert_eq!(rows.rows[0].shape, rows.rows[0].id);
         assert_eq!(rows.rows[0].id, contracts::node(u32::from(id)));

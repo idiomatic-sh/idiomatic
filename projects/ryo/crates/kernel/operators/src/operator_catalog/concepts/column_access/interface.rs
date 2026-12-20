@@ -62,10 +62,12 @@ impl<T: TableColumns> ColumnAccessServicePort for T {
         })
     }
     fn cursors(&self, ordinals: &[ColumnNumber]) -> ColumnCursors<Self::Cursor<'_>> {
-        ordinals
-            .iter()
-            .map(|ordinal| self.column(*ordinal))
-            .collect()
+        ColumnCursors(
+            ordinals
+                .iter()
+                .map(|ordinal| self.column(*ordinal))
+                .collect::<Vec<<T as TableColumns>::Cursor<'_>>>(),
+        )
     }
     fn bind_columns(&self, columns: &[ColumnNumber]) -> BoundCursors<Self::Cursor<'_>> {
         let Some((&first, rest)) = columns.split_first() else {

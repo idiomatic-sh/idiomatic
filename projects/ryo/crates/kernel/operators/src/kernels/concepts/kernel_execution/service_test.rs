@@ -3,6 +3,7 @@ use super::interface::KernelExecutionServicePort;
 use super::service::KernelExecutionService;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::execute::schema::{KernelState, PrimaryCount};
+use crate::kernels::concepts::keyed::schema::PendingAntiStack;
 use crate::kernels::constants::ANTI_PROBE;
 use crate::kernels::service_test;
 use crate::kernels::types::Evaluation;
@@ -127,7 +128,7 @@ where
         probe_span: None,
         anti_phase: None,
         union_next: 0,
-        anti_stack: crate::kernels::concepts::keyed::schema::PendingAntiStack::default(),
+        anti_stack: PendingAntiStack(Vec::new()),
         pair_probe: None,
     }
 }

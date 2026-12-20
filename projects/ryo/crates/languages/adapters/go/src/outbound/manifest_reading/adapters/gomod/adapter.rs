@@ -7,6 +7,7 @@ use super::constants::{
 };
 use super::types::{Block, Directive, LineNumber, LineText, ModLine, Word};
 use crate::domain::literals::interface::LiteralTextServicePort;
+use crate::domain::literals::types::UnquotedLiteral;
 use crate::domain::literals::types::Written;
 use crate::domain::modules::types::{
     Declared, Indirectness, Manifestness, Member, ModulePath, ModuleReplacementTarget,
@@ -73,8 +74,7 @@ impl<I, L: LiteralTextServicePort> ManifestReadingGomodAdapter<I, L> {
                     })?;
                 let end = first.len_utf8() + close + first.len_utf8();
                 let quoted = rest.get(..end).unwrap_or_default();
-                let crate::domain::literals::types::UnquotedLiteral::Valid(decoded) =
-                    self.literals.unquoted(Written(quoted))
+                let UnquotedLiteral::Valid(decoded) = self.literals.unquoted(Written(quoted))
                 else {
                     return Err(ManifestReadingError::Unquoted {
                         line: ManifestLine(number.0),

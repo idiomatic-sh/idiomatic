@@ -1,5 +1,6 @@
 //! Unit tests for `PartialRelation`, `PartialRead`, and `FileAnswers::clear`.
 use super::interface::OutcomesServicePort;
+use super::types::QueuedFrontiers;
 use super::types::{CutCarry, FrontierScope, QueuedFrontierKind};
 use crate::answers::types::RowKeeping;
 use crate::file_visit::types::GroupKey;
@@ -79,7 +80,7 @@ fn check(service: &impl OutcomesServicePort) {
         load: Count::from(2_usize),
         language: FileLanguage::Unclaimed,
     };
-    let mut queued = super::types::QueuedFrontiers::default();
+    let mut queued = QueuedFrontiers::default();
     let mut counters = ScanCounters::default();
     for _ in 0_usize..2_usize {
         assert_eq!(
@@ -94,9 +95,9 @@ fn check(service: &impl OutcomesServicePort) {
             Ok(crate::completeness::types::RulePartials::default())
         );
     }
-    assert_eq!(queued.len(), 1);
-    assert_eq!(queued[0].group, FrontierScope::Unscoped);
-    assert_eq!(queued[0].request, enabled.request);
+    assert_eq!(queued.0.len(), 1);
+    assert_eq!(queued.0[0].group, FrontierScope::Unscoped);
+    assert_eq!(queued.0[0].request, enabled.request);
     let evidence = vec![PartialRead {
         relation: PartialRelation::Catalog(Relation::FilesystemLine),
         cause: PartialCause::from("missing".to_owned()),
@@ -113,9 +114,11 @@ fn check(service: &impl OutcomesServicePort) {
         ),
         Ok(crate::completeness::types::RulePartials(evidence.clone()))
     );
-    assert_eq!(queued.len(), 2);
-    assert_eq!(queued[1].group, FrontierScope::Group(group));
-    assert!(matches!(&queued[1].kind,QueuedFrontierKind::Empty {partial} if partial == &evidence));
+    assert_eq!(queued.0.len(), 2);
+    assert_eq!(queued.0[1].group, FrontierScope::Group(group));
+    assert!(
+        matches!(&queued.0[1].kind,QueuedFrontierKind::Empty {partial} if *partial == evidence)
+    );
     assert_eq!(u64::from(counters.empty), 3);
 }
 

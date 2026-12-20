@@ -12,6 +12,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::scope_lookup::interface::ScopeLookupServicePort;
 use crate::domain::signature_lookup::interface::SignatureLookupServicePort;
 use crate::domain::spec_lookup::interface::SpecLookupServicePort;
+use crate::domain::spec_lookup::types::SpecNode;
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::ChildNodes;
 use crate::domain::syntax::types::Kind;
@@ -111,14 +112,12 @@ impl<
                 FieldSlot::Declares
             }
             Kind::Node(Node::ImportSpec)
-                if self.readers.specs.import_name(tree, holder)
-                    == crate::domain::spec_lookup::types::SpecNode::Present(ident) =>
+                if self.readers.specs.import_name(tree, holder) == SpecNode::Present(ident) =>
             {
                 FieldSlot::Declares
             }
             Kind::Node(Node::TypeSpec)
-                if self.readers.specs.name(tree, holder)
-                    == crate::domain::spec_lookup::types::SpecNode::Present(ident) =>
+                if self.readers.specs.name(tree, holder) == SpecNode::Present(ident) =>
             {
                 FieldSlot::Declares
             }

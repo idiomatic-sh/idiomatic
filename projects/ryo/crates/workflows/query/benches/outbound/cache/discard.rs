@@ -8,6 +8,7 @@ use ryo_language::author::types::GivenProjectInventory;
 use ryo_plan::lower::errors::WrittenText;
 use ryo_plan::lower::schema::RuleId;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase as _;
+use ryo_query::inbound::use_cases::query::types::QueryKeptScopes;
 use ryo_query::inbound::use_cases::query::types::{
     CacheSelection, CorpusSelection, QueryBuildIdentity, QueryCacheKeepOutcome,
     QueryCachePersistence, QueryConfig, SchedulerSelection, SessionReportSelection,
@@ -101,7 +102,7 @@ impl ReplayCase<RecordingKit> for DiscardReplay {
             .cache_read()
             .map_err(|err| ReplayError::new(err.to_string()))?;
         let keep_outcome = verify_uc
-            .cache_keep(ryo_query::inbound::use_cases::query::types::QueryKeptScopes::default())
+            .cache_keep(QueryKeptScopes::default())
             .map_err(|err| ReplayError::new(err.to_string()))?;
         let same_answers = timed_report.rows == first_report.rows
             && timed_report.unread == first_report.unread

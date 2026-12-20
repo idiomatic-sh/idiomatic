@@ -172,7 +172,7 @@ fn classifier_reads_do_not_publish_indexes() {
     let mut tree = service_test::trees(Off).empty();
     let writer_state = service_test::small(&mut tree);
     let mut fields = writer_state.take_fields();
-    for (index, field) in fields.iter_mut().enumerate() {
+    for (index, field) in fields.0.iter_mut().enumerate() {
         let prefix_tree = &*writer_state;
         assert!(index < usize::from(prefix_tree.element_count()));
         *field = {
@@ -203,7 +203,7 @@ fn classification_can_look_ahead_at_later_siblings() {
     sink.leave_node(2.into());
     sink.leave_node(2.into());
     let mut fields = sink.take_fields();
-    for (index, field) in fields.iter_mut().enumerate() {
+    for (index, field) in fields.0.iter_mut().enumerate() {
         let read = &*sink;
         let at = Position::from(u32::try_from(index).unwrap());
         *field = {
@@ -372,7 +372,7 @@ fn kind_csr_rebuilds_when_embedded_segment_follows_finished_or_classification() 
     sink.leave_node(1.into());
 
     let mut fields = sink.take_fields();
-    for (index, field) in fields.iter_mut().enumerate() {
+    for (index, field) in fields.0.iter_mut().enumerate() {
         let read = &*sink;
         assert!(index < usize::from(read.element_count()));
         *field = {
@@ -558,7 +558,7 @@ fn check(service: &mut impl TreeReadServicePort) {
     service.token(2.into(), 3.into(), 0.into(), 1.into());
     service.leave_node(1.into());
     assert_eq!(
-        service.take_fields().as_slice(),
+        service.take_fields().0.as_slice(),
         [0, 3].map(FieldCode::from)
     );
     let token = 1.into();
@@ -683,7 +683,7 @@ fn publishing_an_unpaired_column_cannot_duplicate_postings() {
     let mut tree = service_test::trees(Off).empty();
     let sink = service_test::small(&mut tree);
     let mut fields = sink.take_fields();
-    fields.fill(3.into());
+    fields.0.fill(3.into());
     sink.publish_fields(fields.clone());
     let publish = std::panic::catch_unwind(AssertUnwindSafe(|| {
         sink.publish_fields(fields);

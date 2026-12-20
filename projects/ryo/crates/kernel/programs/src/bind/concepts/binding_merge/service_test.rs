@@ -585,7 +585,13 @@ fn check(owner: &impl BindingMergeServicePort, kit: &Recorder) {
         ExpectedEntry::Unresolved(rule, BindingNumber(1.into())),
     ];
     assert_eq!(
-        owner.publish_entries(slots.into(), Vec::new().into(), &build),
+        owner
+            .publish_entries(
+                slots.into(),
+                crate::bind::concepts::classification::types::PreparedAttempts(Vec::new()),
+                &build
+            )
+            .0,
         expected
     );
     let recording = kit.snapshot().unwrap();

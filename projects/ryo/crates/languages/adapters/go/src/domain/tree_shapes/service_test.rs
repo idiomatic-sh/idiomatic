@@ -1,6 +1,7 @@
 //! The `shapes` service's cases: the nodes of `go/ast` the library's nodes are, whole, with the nodes the other services of the domain find. Each row finds the nodes of a source's tree, in order.
 
 use super::interface::TreeShapesServicePort;
+use super::types::ShapeVisitStack;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::grammar::types::{ByteIndex, GrammarForm};
@@ -346,7 +347,7 @@ fn subject() -> impl Fn(Input) -> Value {
         grammar,
         crate::domain::pieces::factory::new,
     );
-    let pending = RefCell::new(super::types::ShapeVisitStack::default());
+    let pending = RefCell::new(ShapeVisitStack::default());
     move |source| {
         let answer = found::found_by(source, |tree, pieces| {
             shapes.find_into(tree, pieces, &mut pending.borrow_mut());
@@ -360,7 +361,7 @@ fn subject() -> impl Fn(Input) -> Value {
 fn check(service: &impl TreeShapesServicePort) {
     let (tree, _) = found::construct("package p\n", GrammarForm::Source);
     let mut pieces = AstPieces::default();
-    let mut pending = super::types::ShapeVisitStack::default();
+    let mut pending = ShapeVisitStack::default();
     let expected = AstPieces {
         lexemes: vec![
             Lexeme {

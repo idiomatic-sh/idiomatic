@@ -68,6 +68,7 @@ use crate::host_tables::types::HostValue;
 use crate::scan::errors::FileRefusal;
 use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::RequestPlace;
+use framing::types::FileSourceMap;
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
 use rustc_hash::FxHashMap;
 use ryo_language::author::types::FilePath;
@@ -223,7 +224,7 @@ where
         project_for_memo: &[],
         hosted_for_memo: &[],
         paths: &shard_paths,
-        file_sources: &framing::types::FileSourceMap(file_sources),
+        file_sources: &FileSourceMap(file_sources),
         words: &words,
         answer_words: &mut answer_words,
     };
@@ -875,7 +876,7 @@ fn check_window_balance_on_errors<E>(
         project_for_memo: &[],
         hosted_for_memo: &[],
         paths: &shard_paths,
-        file_sources: &framing::types::FileSourceMap(file_sources),
+        file_sources: &FileSourceMap(file_sources),
         words: &dict,
         answer_words: &mut answer_words,
     };

@@ -76,13 +76,13 @@ impl<
             {
                 for &src in self.subjects.step_inputs_of(steps, step_num) {
                     if self.subjects.locality_at(local, src) == Locality::Local {
-                        let _inserted = input_set.insert(src);
+                        let _inserted = input_set.0.insert(src);
                     }
                 }
             }
         }
         if self.subjects.locality_at(local, emit_step) == Locality::Local {
-            let _inserted = input_set.insert(emit_step);
+            let _inserted = input_set.0.insert(emit_step);
         }
         input_set
     }
@@ -164,7 +164,7 @@ impl<
                     }
                 }
                 let input_set = self.collect_crossing_inputs(steps, local, &reached, emit_step);
-                if input_set.is_empty() && cross_emit {
+                if input_set.0.is_empty() && cross_emit {
                     return RuleCut::ProjectOnly;
                 }
                 let cross_readers = self.collect_cross_readers(steps, local, &reached);
@@ -181,6 +181,7 @@ impl<
                     .subjects
                     .compute_subject_scopes(steps, rule, &input_set);
                 let crossing = input_set
+                    .0
                     .iter()
                     .map(|&source| {
                         let source_idx = usize::from(source);
@@ -189,25 +190,23 @@ impl<
                         let projection =
                             self.filters
                                 .project_crossing(steps, rule, source, reader_slice);
-                        let bound = if let Some(&domain) = ancestor.get(&source) {
+                        let bound = if let Some(&domain) = ancestor.0.get(&source) {
                             CrossingBound::BelowAncestorDomain(domain)
-                        } else if let Some(demand) = keyed.get(&source) {
+                        } else if let Some(demand) = keyed.0.get(&source) {
                             CrossingBound::KeyedBy {
                                 column: demand.column,
                                 nodes: demand.nodes.clone(),
                             }
-                        } else if let Some(nodes) = reach.get(&source) {
+                        } else if let Some(nodes) = reach.0.get(&source) {
                             CrossingBound::Reachable(nodes.clone())
                         } else {
                             CrossingBound::All
                         };
-                        let subject = match subjects
-                            .get(source_idx)
-                            .copied()
-                            .unwrap_or(SubjectUse::Unseen)
-                        {
-                            SubjectUse::File(column) => SubjectScope::AdmittedBy(column),
-                            SubjectUse::Unseen | SubjectUse::Whole => SubjectScope::AllRows,
+                        let subject = match subjects.0.get(source_idx).copied() {
+                            Some(SubjectUse::File(column)) => SubjectScope::AdmittedBy(column),
+                            Some(SubjectUse::Unseen | SubjectUse::Whole) | None => {
+                                SubjectScope::AllRows
+                            }
                         };
                         Crossing {
                             step: source,

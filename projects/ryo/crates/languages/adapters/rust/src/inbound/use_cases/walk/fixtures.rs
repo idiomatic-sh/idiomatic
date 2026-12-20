@@ -338,7 +338,7 @@ impl<W: Fillers<Instruments = QuietKit>> ParsedVisitServicePort<W>
             relations: &[&self.unknown],
             words: &mut words,
         });
-        self.unsupported = if matches!(results.as_slice(), [Err(WalkError::Unsupported)]) {
+        self.unsupported = if matches!(results.0.as_slice(), [Err(WalkError::Unsupported)]) {
             Flag::Raised
         } else {
             Flag::Lowered

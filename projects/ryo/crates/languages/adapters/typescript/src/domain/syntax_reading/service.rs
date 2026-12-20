@@ -1,6 +1,9 @@
 //! Implementation of `SyntaxReadingServicePort` over `TypeScriptFile` and `WordSink`.
 use super::interface::NumericLiteralRowsServicePort;
 use super::interface::SyntaxReadingServicePort;
+use super::types::ElementProperty;
+use super::types::InternedText;
+use super::types::TypeScriptDecodedText;
 use super::types::WordSink;
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::{TokenOrdinal, TypeScriptFile};
@@ -216,32 +219,32 @@ where
         &self,
         file: &'a TypeScriptFile<'_>,
         at: Position,
-    ) -> super::types::DecodedText<'a> {
+    ) -> TypeScriptDecodedText<'a> {
         let Ok(index) = usize::try_from(u32::from(at)) else {
-            return super::types::DecodedText::Absent;
+            return TypeScriptDecodedText::Absent;
         };
         let Some(token) = index.checked_sub(usize::from(FileSummary::from(file.table).nodes))
         else {
-            return super::types::DecodedText::Absent;
+            return TypeScriptDecodedText::Absent;
         };
         let Ok(token_u32) = u32::try_from(token) else {
-            return super::types::DecodedText::Absent;
+            return TypeScriptDecodedText::Absent;
         };
         let Ok(found) = file
             .decoded
             .places
             .binary_search_by_key(&TokenOrdinal(token_u32), |place| place.token)
         else {
-            return super::types::DecodedText::Absent;
+            return TypeScriptDecodedText::Absent;
         };
         let Some(entry) = file.decoded.places.get(found).copied() else {
-            return super::types::DecodedText::Absent;
+            return TypeScriptDecodedText::Absent;
         };
         let Ok(from) = usize::try_from(u32::from(entry.start)) else {
-            return super::types::DecodedText::Absent;
+            return TypeScriptDecodedText::Absent;
         };
         let Ok(to) = usize::try_from(u32::from(entry.end)) else {
-            return super::types::DecodedText::Absent;
+            return TypeScriptDecodedText::Absent;
         };
         file.decoded
             .texts
@@ -256,10 +259,10 @@ where
         file: &'a TypeScriptFile<'_>,
         at: Position,
         property: PropertyId,
-    ) -> super::types::ElementProperty<'a> {
+    ) -> ElementProperty<'a> {
         match self.lookup.property_of(file.table, at, property) {
-            PropertyText::Recorded(value) => super::types::ElementProperty::Recorded(value),
-            PropertyText::Unrecorded => super::types::ElementProperty::Unrecorded,
+            PropertyText::Recorded(value) => ElementProperty::Recorded(value),
+            PropertyText::Unrecorded => ElementProperty::Unrecorded,
         }
     }
 
@@ -334,15 +337,11 @@ where
         Symbol::from(u32::from(id))
     }
 
-    fn text_of<'a>(
-        &self,
-        words: &'a WordSink<'_>,
-        symbol: Symbol,
-    ) -> super::types::InternedText<'a> {
+    fn text_of<'a>(&self, words: &'a WordSink<'_>, symbol: Symbol) -> InternedText<'a> {
         let bytes = TextBytes::from(&words.words[TextId::from(u32::from(symbol))]);
         match std::str::from_utf8(<&[u8]>::from(bytes)) {
-            Ok(spelling) => super::types::InternedText::Valid(NameText::from(spelling)),
-            Err(_invalid_utf8) => super::types::InternedText::InvalidUtf8,
+            Ok(spelling) => InternedText::Valid(NameText::from(spelling)),
+            Err(_invalid_utf8) => InternedText::InvalidUtf8,
         }
     }
 

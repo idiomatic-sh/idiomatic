@@ -10,8 +10,7 @@ use ryo_table::table::types::Count;
 use ryo_table::table::types::RowBuffer;
 use ryo_table::table::types::RowCount;
 use ryo_table::table::types::RowNumber;
-use std::cell::{OnceCell, RefCell};
-use std::rc::Rc;
+use std::cell::OnceCell;
 use std::sync::Arc;
 
 /// Nominal span token wrapping an adapter's start state.
@@ -19,18 +18,10 @@ use std::sync::Arc;
 #[derive(Debug)]
 pub struct RoomSpan<I: Instruments>(pub I::Start);
 
-/// Shared handle to a worker room's reusable key scratch pool.
+/// Reusable key scratch buffers owned by one worker room.
 #[repr(transparent)]
 #[derive(Clone, Debug, Default)]
-pub struct KeyScratchPool(pub Rc<RefCell<Vec<Vec<CellWord>>>>);
-
-impl core::ops::Deref for KeyScratchPool {
-    type Target = Rc<RefCell<Vec<Vec<CellWord>>>>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
+pub struct KeyScratchEntries(pub Vec<Vec<CellWord>>);
 
 /// Stable 128-bit identity for one worker room instance (zero global state).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

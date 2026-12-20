@@ -689,6 +689,7 @@ where
             "implicit empty + partial empty + syntax rejected must build empty population cleanly",
         );
     let tbl = tables
+        .0
         .get(&InputNumber::from(0_usize))
         .expect("crossing 0 table");
     assert_eq!(usize::from(buffers.as_ref().read(tbl).rows()), 0_usize);

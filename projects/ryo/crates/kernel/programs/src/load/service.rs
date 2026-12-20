@@ -27,6 +27,7 @@ use crate::load::concepts::catalog_parse::interface::CatalogParseServicePort;
 use crate::load::errors::RuleRefusal;
 use crate::load::types::PlanOrigin;
 use crate::load::types::RestoredPool;
+use crate::selection::interface::SelectedServicePort;
 use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
 };
@@ -51,7 +52,7 @@ pub(super) struct LoadService<P, A, I> {
     /// Measures the complete load.
     instruments: I,
 }
-impl<P, A, I> crate::selection::interface::SelectedServicePort for LoadService<P, A, I> {}
+impl<P, A, I> SelectedServicePort for LoadService<P, A, I> {}
 impl<P: CatalogParseServicePort, A: AssemblyServicePort, I: Instruments> LoadService<P, A, I> {
     /// Bind the dependencies chosen at construction.
     pub(super) fn new(parse: P, assembly: A, instruments: I) -> Self {

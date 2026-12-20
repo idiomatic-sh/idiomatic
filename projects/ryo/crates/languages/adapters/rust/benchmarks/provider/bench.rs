@@ -171,7 +171,7 @@ impl<F: FactSource> ConsumeServicePort for BenchSession<'_, F> {
         };
         let answers = F::Named::from((facts, &mut [&mut visit.sink])).named(request);
         assert!(
-            matches!(answers.as_slice(), [Ok(FileRows::Complete)]),
+            matches!(answers.0.as_slice(), [Ok(FileRows::Complete)]),
             "benchmark mention fill failed: {answers:?}"
         );
         rows_total += visit.sink.columns.first().map_or(0, Vec::len);

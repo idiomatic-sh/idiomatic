@@ -8,14 +8,14 @@ use std::collections::BTreeMap;
 
 /// Decoded per-file import note passed into link resolution, or absent when no note exists.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum FileNote {
+pub(crate) enum GoFileNote {
     /// Decoded note for this file.
     Present(Note),
     /// No note is present for this file.
     Absent,
 }
 
-impl From<Option<Note>> for FileNote {
+impl From<Option<Note>> for GoFileNote {
     fn from(value: Option<Note>) -> Self {
         match value {
             Some(note) => Self::Present(note),
@@ -24,11 +24,11 @@ impl From<Option<Note>> for FileNote {
     }
 }
 
-impl From<FileNote> for Option<Note> {
-    fn from(value: FileNote) -> Self {
+impl From<GoFileNote> for Option<Note> {
+    fn from(value: GoFileNote) -> Self {
         match value {
-            FileNote::Present(note) => Some(note),
-            FileNote::Absent => None,
+            GoFileNote::Present(note) => Some(note),
+            GoFileNote::Absent => None,
         }
     }
 }

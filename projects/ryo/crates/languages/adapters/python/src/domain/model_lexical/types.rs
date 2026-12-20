@@ -341,3 +341,30 @@ impl From<RedirectTarget> for Option<ScopeRedirect> {
         }
     }
 }
+
+/// Outcome of resolving a typed AST node reference.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum FoundNode<'f> {
+    /// A typed syntax node was resolved.
+    Present(AnyNodeRef<'f>),
+    /// No typed syntax node exists for the query.
+    Absent,
+}
+
+impl<'f> From<Option<AnyNodeRef<'f>>> for FoundNode<'f> {
+    fn from(value: Option<AnyNodeRef<'f>>) -> Self {
+        match value {
+            Some(node) => Self::Present(node),
+            None => Self::Absent,
+        }
+    }
+}
+
+impl<'f> From<FoundNode<'f>> for Option<AnyNodeRef<'f>> {
+    fn from(value: FoundNode<'f>) -> Self {
+        match value {
+            FoundNode::Present(node) => Some(node),
+            FoundNode::Absent => None,
+        }
+    }
+}

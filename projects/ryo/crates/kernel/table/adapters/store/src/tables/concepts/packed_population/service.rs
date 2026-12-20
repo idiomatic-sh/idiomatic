@@ -29,6 +29,7 @@ use std::cell::OnceCell;
 use std::rc::Rc;
 
 use super::interface::PackedPopulationServicePort;
+use ryo_table::table::types::RowBuffer;
 
 /// Route lookups over a collection of packed files.
 pub(super) struct PackedPopulationService<I, R, X>
@@ -154,10 +155,10 @@ where
         pop: &Population,
         column: ColumnNumber,
         key: CellWord,
-        into: &mut ryo_table::table::types::RowBuffer,
+        into: &mut RowBuffer,
     ) {
-        into.clear();
-        into.extend(self.find_in_population(pop, column, key));
+        into.0.clear();
+        into.0.extend(self.find_in_population(pop, column, key));
     }
     fn materialize<'a>(&self, pop: &'a Population) -> &'a MaterializedTable {
         pop.materialized.get_or_init(|| {

@@ -9,9 +9,10 @@ use super::types::{
 use crate::domain::format_syntax::types::FormatCharacter;
 use crate::domain::literal_facts::interface::LiteralFactsServicePort;
 use crate::domain::literal_facts::types::{StringValue, StringValueMatch};
+use crate::domain::model_lexical::types::FoundNode;
 use crate::domain::model_names::interface::NameBatchServicePort;
 use crate::domain::node::interface::NodeServicePort;
-use crate::domain::node::types::{FoundNode, NodePosition};
+use crate::domain::node::types::NodePosition;
 use crate::domain::spec_facts::constants::{FSTRING, NO_TEXT};
 use crate::domain::spec_facts::interface::SpecFactsServicePort;
 use crate::domain::spec_facts::types::ParentSpecPlace;

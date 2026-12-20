@@ -73,6 +73,9 @@ use ryo_tree::tree_read::types::Presence;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use ops::prepare::types::AdmissionFaults;
+use ops::prepare::types::StepTests;
+use ryo_operators::prepare::concepts::prefix::types::PrefixOutputColumns;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::table::schema::Shape;
@@ -209,7 +212,7 @@ impl<T: DemandsServicePort> DemandsServicePort for Stage<T> {
         &self,
         graph: &mut PreparedProgram,
         logical: &LogicalProgram<'_>,
-        admission_faults: &ops::prepare::types::AdmissionFaults,
+        admission_faults: &AdmissionFaults,
     ) -> Result<(), OperatorFault> {
         self.1
             .measure_result("operators.plan.collect_demands".into(), || {
@@ -223,7 +226,7 @@ impl<T: DemandsServicePort> DemandsServicePort for Stage<T> {
         shapes: &[&Shape],
         expr: &PlanExpression,
         symbols: &mut Dictionary,
-        output: &mut ops::prepare::types::StepTests,
+        output: &mut StepTests,
     ) {
         self.0.tests(select, shapes, expr, symbols, output);
     }
@@ -413,7 +416,7 @@ impl<S: PrefixExpandServicePort> PrefixExpandServicePort for Observed<'_, S> {
         args: &ExtendArguments,
         symbols: &Dictionary,
         compiler: &mut PrefixCompiler,
-    ) -> Lowering<ryo_operators::prepare::concepts::prefix::types::PrefixOutputColumns> {
+    ) -> Lowering<PrefixOutputColumns> {
         self.inner.compile_extend_values(args, symbols, compiler)
     }
     fn compile_unary_step(
@@ -438,8 +441,8 @@ impl<S: PrefixExpandServicePort> PrefixExpandServicePort for Observed<'_, S> {
             && u64::from(*word) == 7
             && let Lowering::Compiled(values) =
                 self.compile_extend_values(args, symbols, &mut PrefixCompiler::default())
-            && let [PrefixOutCol::Const(CellKind::Number, literal)] = values.as_slice()
-            && u64::from(*literal) == 7
+            && let [PrefixOutCol::Const(CellKind::Number, literal)] = *values.0.as_slice()
+            && u64::from(literal) == 7
         {
             let _previous = self.counts.literal.fetch_add(1, Ordering::Relaxed);
         }

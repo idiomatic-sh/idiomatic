@@ -1,5 +1,4 @@
 //! Token spellings supplied by the syntax reader.
-use core::ops::{Deref, DerefMut};
 use ryo_relations::terms::types::Symbol;
 use ryo_table::table::types::NameText;
 
@@ -7,20 +6,6 @@ use ryo_table::table::types::NameText;
 #[repr(transparent)]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TokenWordBuffer(pub Vec<Symbol>);
-
-impl Deref for TokenWordBuffer {
-    type Target = Vec<Symbol>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl DerefMut for TokenWordBuffer {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
-    }
-}
 
 impl AsRef<[Symbol]> for TokenWordBuffer {
     fn as_ref(&self) -> &[Symbol] {

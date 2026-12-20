@@ -12,6 +12,7 @@ use crate::answers::types::{
 use crate::completeness::interface::{
     CompletenessServicePort, RestrictionServicePort, SessionServicePort as _,
 };
+use crate::completeness::types::RulePartials;
 use crate::file_visit::types::GroupWorkerState;
 use crate::scan::concepts::file_inputs::interface::{
     FileEvalSessionServicePort as _, FileInputsServicePort, FilePlanServicePort as _,
@@ -22,6 +23,8 @@ use crate::scan::concepts::file_inputs::types::{
 use crate::scan::concepts::file_relations::interface::FileRelationsServicePort as _;
 use crate::scan::constants::NULL_WORD;
 use crate::scan::errors::FileRefusal;
+#[cfg(test)]
+use crate::scan::types::PartialRead;
 use crate::scan::types::{FileBytes, RuleAnswer, ScanOutcome, ScanPoint};
 use crate::screen::types::{Completeness, ParseRecovery, PositionWords, ProjectionCoverage};
 use core::fmt::{Debug, Formatter, Result as FmtResult};
@@ -232,7 +235,7 @@ macro_rules! eval_node_frame {
                 $ctx.catalog,
                 $ctx.file,
                 $ctx.syntax_rejected,
-                $partials,
+                &($partials).0,
             );
             if incomplete.is_empty() {
                 let run_res = {
@@ -249,7 +252,7 @@ macro_rules! eval_node_frame {
                     break 'frame Err(fault);
                 }
                 let demanded = inputs.take_demanded_catalog();
-                if $owner.collect_demanded_partials(inputs.fact_cache(), &demanded, $partials)
+                if $owner.collect_demanded_partials(inputs.fact_cache(), &demanded.0, $partials)
                     == Presence::Present
                 {
                     incomplete = $owner.build_incomplete_reads(
@@ -258,7 +261,7 @@ macro_rules! eval_node_frame {
                         $ctx.catalog,
                         $ctx.file,
                         $ctx.syntax_rejected,
-                        $partials,
+                        &($partials).0,
                     );
                 }
                 if incomplete.is_empty() {
@@ -286,7 +289,7 @@ macro_rules! eval_node_frame {
                     break 'frame Err(fault);
                 }
                 let demanded = inputs.take_demanded_catalog();
-                if $owner.collect_demanded_partials(inputs.fact_cache(), &demanded, $partials)
+                if $owner.collect_demanded_partials(inputs.fact_cache(), &demanded.0, $partials)
                     == Presence::Absent
                 {
                     let out = {
@@ -304,7 +307,7 @@ macro_rules! eval_node_frame {
                     $ctx.catalog,
                     $ctx.file,
                     $ctx.syntax_rejected,
-                    $partials,
+                    &($partials).0,
                 );
             }
         };
@@ -386,7 +389,7 @@ where
         catalog: &CatalogSnapshot,
         file: FileId,
         syntax_rejected: Presence,
-        partials: &[crate::scan::types::PartialRead],
+        partials: &[PartialRead],
     ) -> Vec<IncompleteRead> {
         self.build_incomplete_reads(plan, root, catalog, file, syntax_rejected, partials)
     }
@@ -518,9 +521,9 @@ where
     fn evaluate_cut_step(
         self,
         node: PlanNodeId,
-        partials: &mut crate::completeness::types::RulePartials,
+        partials: &mut RulePartials,
     ) -> Result<CutStep<S::Table>, FileRefusal> {
-        if partials.is_empty() && self.ctx.syntax_rejected == Presence::Absent {
+        if partials.0.is_empty() && self.ctx.syntax_rejected == Presence::Absent {
             match self.worker_group.buffers.table(node) {
                 NodeTable::Empty => return Ok(CutStep::Empty),
                 NodeTable::Materialized(table) => {
@@ -561,7 +564,7 @@ where
     fn evaluate_local_emit(
         self,
         target: LocalEmitTarget<'_>,
-        mut partials: crate::completeness::types::RulePartials,
+        mut partials: RulePartials,
     ) -> Result<RuleAnswer<S::Answers>, FileRefusal> {
         let emit_desc = target.emit_desc;
         let node = emit_desc.node;

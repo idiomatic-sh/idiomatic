@@ -324,6 +324,7 @@ impl<I: Instruments, E: PlanExpressionsServicePort> ReachabilityServicePort
                 RowCondition::Tested(condition) => self
                     .expressions
                     .conjuncts(condition.as_ref())
+                    .0
                     .into_iter()
                     .any(|test| {
                         let reads = self.expressions.aliases_read(test);
@@ -351,28 +352,30 @@ impl<I: Instruments, E: PlanExpressionsServicePort> ReachabilityServicePort
         self.instruments.measure(point, || {
             let all_calls = &steps[..];
             let mut memo = vec![Worked::Open; all_calls.len()];
-            all_calls
-                .iter()
-                .enumerate()
-                .filter_map(|(place, step)| {
-                    let OperatorCall::Select(select) = step else {
-                        return None;
-                    };
-                    let step_number = StepNumber::from(place);
-                    let kept = Option::<KeptSource>::from(
-                        self.kept_source(select, JoinTestPolicy::Required),
-                    )?;
-                    if self.multiplicity_view(steps, &mut memo, step_number)
-                        != MultiplicityView::Blind
-                    {
-                        return None;
-                    }
-                    Some(ProbePatch {
-                        step: step_number,
-                        probed: self.probed_source(kept),
+            ProbePatches(
+                all_calls
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(place, step)| {
+                        let OperatorCall::Select(select) = step else {
+                            return None;
+                        };
+                        let step_number = StepNumber::from(place);
+                        let kept = Option::<KeptSource>::from(
+                            self.kept_source(select, JoinTestPolicy::Required),
+                        )?;
+                        if self.multiplicity_view(steps, &mut memo, step_number)
+                            != MultiplicityView::Blind
+                        {
+                            return None;
+                        }
+                        Some(ProbePatch {
+                            step: step_number,
+                            probed: self.probed_source(kept),
+                        })
                     })
-                })
-                .collect()
+                    .collect::<Vec<_>>(),
+            )
         })
     }
 }

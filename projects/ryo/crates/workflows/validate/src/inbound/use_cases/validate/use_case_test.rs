@@ -12,6 +12,7 @@ use crate::cases::Word;
 use crate::domain::validation_languages::interface::ValidationLanguagesServicePort;
 use crate::domain::validation_languages::service_test;
 use crate::domain::validation_languages::service_test::connection_declaring;
+use crate::domain::validation_languages::types::NamedDeclarations;
 use crate::outbound::check::fixtures::fake;
 use crate::outbound::check::fixtures::fake::{
     CallLog, CallStep, CheckFake, NoopInstruments, RootAnswer,
@@ -544,10 +545,7 @@ impl ValidationLanguagesServicePort for FixedDeclarations {
         KindVocabularies(Vec::new())
     }
 
-    fn declarations(
-        &self,
-        mut explicit: crate::domain::validation_languages::types::NamedDeclarations,
-    ) -> crate::domain::validation_languages::types::NamedDeclarations {
+    fn declarations(&self, mut explicit: NamedDeclarations) -> NamedDeclarations {
         let schema = service_test::named_schema("inventory", &[("file", CellKind::File)]);
         if !explicit.iter().any(|item| item.name == schema.name) {
             explicit.push(schema);

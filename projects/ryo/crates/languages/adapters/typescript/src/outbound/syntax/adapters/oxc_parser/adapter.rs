@@ -20,6 +20,8 @@ use super::types::{
     TrackNodes,
 };
 use crate::domain::extras::types::Extra;
+use crate::domain::file_view::types::FlowSemanticsOutput;
+use crate::domain::file_view::types::PatternSemantics;
 use crate::domain::file_view::types::{
     FlowFacts, FlowInput, FlowScope, ParserScratch, PatternFacts, ScriptInput, SemanticFacts,
     SiblingHandle, TokenSpellings,
@@ -390,14 +392,18 @@ impl<
         tree: &FileColumns,
         buffers: &mut Self::Projection,
         out: &mut FlowFacts,
-        semantics_out: crate::outbound::syntax::types::FlowSemanticsOutput<'_>,
+        semantics_out: FlowSemanticsOutput<'_>,
     ) {
         let mark = self.instruments.enter(PointName::from(concat!(
             module_path!(),
             stringify!(::),
             stringify!(SyntaxOxcParserAdapter.read_flow)
         )));
-        self.collect_flow(input, tree, buffers, out, Option::from(semantics_out));
+        let semantics_out = match semantics_out {
+            FlowSemanticsOutput::Collect(facts) => Some(facts),
+            FlowSemanticsOutput::Skip => None,
+        };
+        self.collect_flow(input, tree, buffers, out, semantics_out);
         self.instruments.leave(mark, &[]);
     }
 
@@ -406,16 +412,15 @@ impl<
         text: ByteSlice<'_>,
         tree: &FileColumns,
         decoded: &TokenSpellings,
-        semantics: crate::outbound::syntax::types::PatternSemantics<'_>,
+        semantics: PatternSemantics<'_>,
         out: &mut PatternFacts,
     ) {
-        <Self as ParserSession>::Pass::from((&self.instruments, &self.source)).pattern_facts(
-            text,
-            tree,
-            decoded,
-            Option::from(semantics),
-            out,
-        );
+        let semantics = match semantics {
+            PatternSemantics::Present(facts) => Some(facts),
+            PatternSemantics::Absent => None,
+        };
+        <Self as ParserSession>::Pass::from((&self.instruments, &self.source))
+            .pattern_facts(text, tree, decoded, semantics, out);
     }
 
     fn source_words(&self) -> SourceWords {

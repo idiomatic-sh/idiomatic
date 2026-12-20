@@ -1,16 +1,15 @@
 //! The types of the model's `view` part: plain data, public fields and derives, with no constructor and no inherent impl.
 use crate::domain::annotation_evaluation::types::AnnotationScratch;
 use crate::domain::expression_types::types::TypeResolutions;
+use crate::domain::format_syntax::types::FormatParseSlot;
 use crate::domain::layout_facts::types::{FileLines, IndentationRegions, LinkIndex};
-use crate::domain::literal_facts::types::TokenPositions;
 use crate::domain::model::types::{BindingSchedule, KeyClass, KeyTable, KeyWord, TextBuffer};
 use crate::domain::model_definitions::types::DefinitionModel;
 use crate::domain::model_flow::types::{FlowModel, ScheduleOrder};
 use crate::domain::model_lexical::types::{LexicalModel, TypedTree};
 use crate::domain::model_names::types::{FactWords, NameTable};
 use crate::domain::model_resolution::types::ResolutionModel;
-use crate::domain::node::types::{SyntaxFile, TypedIndex, WalkBuffers, WalkedAst};
-use crate::domain::raw_format::types::FormatParseSlot;
+use crate::domain::node::types::{SyntaxFile, TokenPositions, TypedIndex, WalkBuffers, WalkedAst};
 use crate::domain::spec_facts::types::OwnedFields;
 use crate::domain::standard_library::types::TargetVersion;
 use crate::domain::token_links::types::OpenerStack;

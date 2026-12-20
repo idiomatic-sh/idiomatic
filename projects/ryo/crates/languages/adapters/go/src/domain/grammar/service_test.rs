@@ -1,6 +1,7 @@
 //! The `grammar` service's cases: moving about the library's tree held as plain data, and where `go/ast` ends a node.
 
 use super::interface::{GrammarAssemblyServicePort, GrammarServicePort, GrammarSpanServicePort};
+use super::types::RawNodes;
 use super::types::{
     ByteIndex, Concrete, GoText, GrammarForm, Index, Naming, NodeLink, NodePresence, Raw, Role,
 };
@@ -152,7 +153,7 @@ fn tree() -> Concrete<'static> {
     let named = Naming::Named;
     let bare = Naming::Anonymous;
     Concrete {
-        nodes: super::types::RawNodes::from(vec![
+        nodes: RawNodes::from(vec![
             raw(
                 GrammarForm::Source,
                 None,

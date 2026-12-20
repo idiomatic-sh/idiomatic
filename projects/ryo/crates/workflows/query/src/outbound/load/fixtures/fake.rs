@@ -5,7 +5,7 @@ use crate::cases_test::catalog;
 use crate::cases_test::loader;
 use instrumentation::{Instruments, Off};
 use ryo_programs::load::interface::LoadServicePort;
-use ryo_programs::load::types::{LoadedRules, ProgramParts, Programs};
+use ryo_programs::load::types::{LoadedRuleGroups, LoadedRules, ProgramParts, Programs};
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes};
 use std::collections::VecDeque;
@@ -68,7 +68,7 @@ impl LoadFake {
 }
 
 impl LoadOutboundPort for LoadFake {
-    fn load(&self, groups: LoadGroups<'_>) -> super::super::types::LoadedRuleGroups {
+    fn load(&self, groups: LoadGroups<'_>) -> LoadedRuleGroups {
         let mut count = self
             .groups_loaded
             .lock()
@@ -83,7 +83,7 @@ impl LoadOutboundPort for LoadFake {
             out.push(entry);
         }
         drop(queue);
-        super::super::types::LoadedRuleGroups(out)
+        LoadedRuleGroups(out)
     }
 }
 

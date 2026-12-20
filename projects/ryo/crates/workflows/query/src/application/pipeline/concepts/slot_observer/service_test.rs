@@ -2,6 +2,8 @@
 
 use super::factory as slot_observer_factory;
 use super::interface::{SlotObserverServicePort, SlotObserverSessionServicePort as _};
+use super::types::ScannedDigests;
+use super::types::WorkerReadFailures;
 use super::types::{ReadMeasurement, SlotProjectInit, SlotProjectPhase};
 use crate::application::pipeline::types::{DiskAccess, ObservationCompleteness, SelectedCorpus};
 use crate::domain::answer_codec::factory as answer_codec_factory;
@@ -90,10 +92,10 @@ where
         ObservedEntryState::File
     );
     obs.set_phase(SlotProjectPhase::Physical);
-    obs.set_scanned_digests(super::types::ScannedDigests::default());
+    obs.set_scanned_digests(ScannedDigests::default());
     obs.record_entry(Path::new("a.txt"), ObservedEntryState::File);
     obs.record_entry(Path::new("a.txt"), ObservedEntryState::Missing);
-    let mut failures = super::types::WorkerReadFailures::default();
+    let mut failures = WorkerReadFailures::default();
     let finished = obs.finish_entries(&mut failures);
     assert_eq!(
         finished.completeness,

@@ -52,14 +52,14 @@ pub(crate) struct Note {
 
 /// Decoded note slot for one file in project-level linking and namespace resolution.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum FileNote {
+pub(crate) enum PythonFileNote {
     /// Decoded note recorded for the file.
     Recorded(Note),
     /// No note was recorded for the file.
     Absent,
 }
 
-impl From<Option<Note>> for FileNote {
+impl From<Option<Note>> for PythonFileNote {
     fn from(value: Option<Note>) -> Self {
         match value {
             Some(note) => Self::Recorded(note),
@@ -68,11 +68,11 @@ impl From<Option<Note>> for FileNote {
     }
 }
 
-impl From<FileNote> for Option<Note> {
-    fn from(value: FileNote) -> Self {
+impl From<PythonFileNote> for Option<Note> {
+    fn from(value: PythonFileNote) -> Self {
         match value {
-            FileNote::Recorded(note) => Some(note),
-            FileNote::Absent => None,
+            PythonFileNote::Recorded(note) => Some(note),
+            PythonFileNote::Absent => None,
         }
     }
 }

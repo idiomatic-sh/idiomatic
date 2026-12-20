@@ -273,7 +273,7 @@ where
     assert_eq!(service.end_of(&input, root), end);
     assert_eq!(
         service.decoded_of(&input, token),
-        super::types::DecodedText::Absent
+        super::types::TypeScriptDecodedText::Absent
     );
     assert_eq!(
         service.property_of(&input, root, NUMERIC_VALUE),

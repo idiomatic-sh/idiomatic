@@ -4,6 +4,7 @@ use crate::tables::concepts::worker_table::interface::WorkerTableServicePort;
 use crate::tables::types_test;
 use crate::tables::types_test::test_node;
 use instrumentation::Off;
+use ryo_table::column_pool::types::PoolColumns;
 use ryo_table::fill_writer::interface::FillWriterServicePort as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::interface::TableServicePort as _;
@@ -33,7 +34,7 @@ where
     let table = tables.wrap_owned(
         shape,
         RowCount::from(4),
-        ryo_table::column_pool::types::PoolColumns(vec![vec![
+        PoolColumns(vec![vec![
             CellWord::from(9_u64),
             CellWord::from(2_u64),
             CellWord::from(9_u64),
