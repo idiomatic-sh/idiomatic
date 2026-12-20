@@ -73,7 +73,7 @@ counts = {}
 [[points]]
 operation = "policy.ordered"
 point = "operators.policy.choose_pair_partner"
-calls = 3
+calls = 1
 counts = {}
 
 [[points]]

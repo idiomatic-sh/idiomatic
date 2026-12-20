@@ -183,7 +183,7 @@ outcomes = { Succeeded = 1 }
 [[points]]
 operation = "select"
 point = "operators.policy.choose_pair_partner"
-calls = 2
+calls = 1
 counts = {}
 
 [[points]]
