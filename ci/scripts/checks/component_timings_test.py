@@ -163,7 +163,7 @@ def test_two_independent_blocks_detect_either_clock(slower):
     def measure(arm):
         calls.append(arm)
         return {
-            key: 15_000 if key == slower and arm else 10_000 for key in (KEY, POINT)
+            key: 75_000 if key == slower and arm else 50_000 for key in (KEY, POINT)
         }
 
     assert timings.compare("probe", measure, {FIXTURE})
@@ -176,7 +176,7 @@ def test_burst_in_first_block_must_recur_in_second():
 
     def measure(arm):
         calls[arm] += 1
-        return {KEY: 15_000 if arm and calls[arm] <= 6 else 10_000}
+        return {KEY: 75_000 if arm and calls[arm] <= 6 else 50_000}
 
     assert not timings.compare("probe", measure, {FIXTURE})
     assert calls == {0: 11, 1: 11}
@@ -184,8 +184,16 @@ def test_burst_in_first_block_must_recur_in_second():
 
 def test_submicrosecond_clock_jitter():
     assert not timings.deterioration({KEY: [(200, 500)] * 5})
-    # Observed stable-source HTML capture across independently linked binaries.
+    # Observed stable-source captures across independently linked LTO=off binaries.
     assert not timings.deterioration({KEY: [(3_100, 4_000)] * 5})
+    assert not timings.deterioration({KEY: [(1_248, 4_474)] * 5})
+    assert not timings.deterioration({KEY: [(3_085, 5_388)] * 5})
+    # Material regression above the 10us floor still fails, and exact boundaries hold.
+    assert not timings.deterioration({KEY: [(0, 10_000)] * 5})
+    assert timings.deterioration({KEY: [(0, 10_001)] * 5}) == {KEY}
+    assert not timings.deterioration({KEY: [(40_000, 50_000)] * 5})
+    assert timings.deterioration({KEY: [(40_000, 50_001)] * 5}) == {KEY}
+    assert timings.deterioration({KEY: [(50_000, 65_000)] * 5}) == {KEY}
 
 
 def test_workload_identity_separates_new_changed_and_removed_captures():
@@ -352,7 +360,7 @@ def test_point_calls_must_match_manifest_even_if_both_arms_omit_them():
 def test_sub_resolution_sample_can_still_expose_a_slowdown():
     output = finished(sample(DIGEST, "corpus")).replace("wall_ns=5", "wall_ns=0")
     assert timings.read_clocks("probe", {FIXTURE: CAPTURE}, output)[KEY] == 0
-    assert timings.compare("probe", lambda arm: {KEY: 3000 * arm}, {FIXTURE})
+    assert timings.compare("probe", lambda arm: {KEY: 11_000 * arm}, {FIXTURE})
 
 
 def test_baseline_without_compatible_verifier_is_unpriced(tmp_path):
@@ -416,7 +424,7 @@ def test_new_instrumentation_preserves_common_timed_work():
     ) == {(FIXTURE, "point.outer")}
 
 
-@pytest.mark.parametrize(("ns", "result"), [(10_000, 0), (17_000, 1)])
+@pytest.mark.parametrize(("ns", "result"), [(50_000, 0), (70_000, 1)])
 @pytest.mark.parametrize("moved", [False, True])
 def test_gate_exit_for_stable_and_slower_verified_processes(
     tmp_path, monkeypatch, ns, result, moved, capsys
@@ -446,7 +454,7 @@ def test_gate_exit_for_stable_and_slower_verified_processes(
     monkeypatch.setattr(timings, "build_binary", build)
 
     def receipt(command, **kwargs):
-        cost = ns if command[0] == "head" else 10_000
+        cost = ns if command[0] == "head" else 50_000
         rows = finished(sample(DIGEST, "corpus"))
         return rows.replace("wall_ns=5", f"wall_ns={cost}")
 
@@ -460,7 +468,7 @@ def test_gate_exit_for_stable_and_slower_verified_processes(
         path = "moved/case.toml" if moved else FIXTURE
         tail = "\n".join(output.err.splitlines()[-20:])
         assert f"REGRESSION pkg/probe {path} operation wall_ns" in tail
-        assert "10000" in output.err and "17000" in output.err
+        assert "50000" in output.err and "70000" in output.err
         assert "REGRESSION" in output.out
     else:
         assert "REGRESSION" not in output.err
@@ -804,9 +812,9 @@ def test_moved_component_compares_the_original_and_extracted_binaries(
         calls[operation, binary] += 1
         (fixture,) = captures(cwd, operation)[operation].values()
         cost = (
-            17_000
+            70_000
             if slow and cwd == new / "crates/extracted" and operation == "probe"
-            else 10_000
+            else 50_000
         )
         rows = sample(fixture.digest, "one")
         for stage, value in [("present", "true"), ("calls", "1")]:
@@ -1053,7 +1061,7 @@ def test_extended_answers_price_both_original_receipts(
                 f"CHECK\tPASS\tprobe\tpoint.index.run.{stage}\tcorpus=corpus sample=1 expected={value} observed={value}",
             )
         rows.append("POINT\tindex.run\tcalls=1\twall_ns=5\tthread_cpu_ns=4")
-        price = 20_000 if slow and cwd.is_relative_to(head) else 10_000
+        price = 75_000 if slow and cwd.is_relative_to(head) else 50_000
         return finished(rows).replace("wall_ns=5", f"wall_ns={price}")
 
     monkeypatch.setattr("subprocess.check_output", receipt)
