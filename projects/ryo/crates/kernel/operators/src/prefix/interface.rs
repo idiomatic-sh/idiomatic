@@ -8,7 +8,6 @@ use crate::prepare::types::PreparedProgram;
 use crate::run::types::FileBuffers;
 use crate::run::types::WorkerStorage;
 
-use crate::prefix::types::PrefixEpoch;
 use crate::prefix_pass::interface::PrefixPassServicePort;
 use crate::run::types::NativeExtent;
 use crate::steps::types::PlanNodeId;
@@ -29,9 +28,6 @@ pub trait PrefixServicePort: Clone + Send + Sync {
     /// Number of `PlanNodeId`s bound to a syntax prefix matcher in `program`.
     #[must_use = "Inspect compiled prefix node count for diagnostics or verification."]
     fn compiled_node_count(&self, program: &PreparedProgram) -> Count;
-
-    /// Worker-local scratch storage reset between files and requests.
-    type Scratch: PrefixScratchServicePort;
 
     /// Start with no active roots, retaining the worker's per-program matcher cache.
     type Selection<'a, T: 'a, P: 'a, F>: PrefixSelectionServicePort
@@ -65,16 +61,4 @@ pub trait PrefixSelectionServicePort: Sized {
     fn activate_root(&mut self, program: &PreparedProgram, root: PlanNodeId);
     /// Replace the current selection with exactly the supplied nodes, including an empty list.
     fn activate_nodes(&mut self, program: &PreparedProgram, active_nodes: &[PlanNodeId]);
-}
-
-/// Reset and advance epoch state on worker-local prefix scratch buffers.
-pub trait PrefixScratchServicePort {
-    /// Advance the file epoch in constant time except on 32-bit wraparound.
-    fn bump_file_epoch(&mut self) -> PrefixEpoch;
-    /// Clear per-file prefix state in O(1) without releasing cross-file caches.
-    fn clear_file(&mut self);
-    /// Clear per-file prefix state and shrink scratch arenas back to soft caps at file end.
-    fn end_file_and_shrink(&mut self);
-    /// Clear cross-file worker caches (`root_matchers`, `dispatch_cache`) at request end.
-    fn clear_request(&mut self);
 }

@@ -5,7 +5,6 @@ use super::types::{
     CachedRelationExtent, ExtentScope, KindBucketSlice, KindSlice, KindState, SeededMatchers,
 };
 use crate::compare::types::LiteralWord;
-use crate::prefix::interface::PrefixScratchServicePort as _;
 use crate::prefix::types::PrefixResolution;
 use crate::prefix::types::{
     MatcherEvalStatus, MatcherFileState, PrefixEpoch, PrefixHit, PrefixHitOffset, PrefixScratch,
@@ -275,7 +274,7 @@ impl<
         self.instruments.measure(
             concat!(module_path!(), stringify!(::run_active_pass)).into(),
             || {
-                let file_epoch = self.file.bump_file_epoch();
+                let file_epoch = bump_file_epoch(self.file);
                 self.file.evaluated_fingerprint = program.fingerprint;
                 self.file.hit_positions.clear();
                 self.file.multi_hits.clear();
@@ -767,4 +766,27 @@ impl<
             }
         }
     }
+}
+
+/// Advance the prefix file epoch, invalidating cached stamps on 32-bit wraparound.
+fn bump_file_epoch(scratch: &mut PrefixScratch) -> PrefixEpoch {
+    let next = scratch.file_epoch.0.wrapping_add(1);
+    if next == 0 {
+        for state in &mut scratch.states {
+            state.epoch = PrefixEpoch(0);
+        }
+        let spans = &mut scratch.span_epochs;
+        spans.spans_valid_own.fill(PrefixEpoch(0));
+        spans.spans_invalid_own.fill(PrefixEpoch(0));
+        spans.spans_valid_whole.fill(PrefixEpoch(0));
+        spans.spans_invalid_whole.fill(PrefixEpoch(0));
+        spans.all_spans_valid_own = PrefixEpoch(0);
+        spans.all_spans_invalid_own = PrefixEpoch(0);
+        spans.all_spans_valid_whole = PrefixEpoch(0);
+        spans.all_spans_invalid_whole = PrefixEpoch(0);
+        scratch.file_epoch = PrefixEpoch(1);
+    } else {
+        scratch.file_epoch = PrefixEpoch(next);
+    }
+    scratch.file_epoch
 }

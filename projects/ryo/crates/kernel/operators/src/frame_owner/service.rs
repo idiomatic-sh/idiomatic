@@ -6,7 +6,9 @@ use crate::compare::constants::{
     SOFT_CAP_DYNAMIC_LOCAL, SOFT_CAP_PAGE_EXCEPTIONS, SOFT_CAP_PAGE_SLOTS, SOFT_CAP_TESTED_PAGES,
 };
 use crate::observation::interface::ObservationServicePort;
-use crate::prefix::interface::PrefixScratchServicePort as _;
+use crate::prefix::constants::{SOFT_CAP_PREFIX_ACTIVE, SOFT_CAP_PREFIX_HITS};
+use crate::prefix::types::{PrefixEpoch, PrefixKindDispatch, PrefixScratch};
+use crate::prepare::concepts::prefix::types::PrefixFingerprint;
 use crate::run::concepts::frame_access::interface::FrameAccessServicePort;
 use crate::run::concepts::frame_storage::interface::FrameStorageServicePort;
 use crate::run::constants::ROWS_IN;
@@ -434,7 +436,7 @@ impl<
         #[cfg(debug_assertions)]
         state.released_nodes.clear();
         if let Some(prefix) = state.prefix.as_mut() {
-            prefix.clear_file();
+            clear_prefix_file(prefix);
         }
         let target_len = match &coloring {
             FrameColoring::Identity => 0_usize,
@@ -477,7 +479,7 @@ impl<
         shrink_worklist(&mut state.worklist, graph_cap);
         shrink_ordered_dfs(&mut state.ordered_walk, graph_cap);
         if let Some(prefix) = frame.scratch.prefix.as_mut() {
-            prefix.end_file_and_shrink();
+            end_prefix_file_and_shrink(prefix);
         }
         clear_local(&mut frame.scratch.answers);
         frame.scratch.counts = RunCounts {
@@ -500,7 +502,7 @@ impl<
         state.empty_fills_mask = EmptyRelationMask(0);
         state.empty_fills_overflow = OverflowEpoch(0);
         if let Some(prefix) = frame.scratch.prefix.as_mut() {
-            prefix.clear_file();
+            clear_prefix_file(prefix);
         }
     }
     fn request_ended(&mut self) {
@@ -519,7 +521,7 @@ impl<
         state.prepared.clear();
         state.steps.clear();
         if let Some(prefix) = state.prefix.as_mut() {
-            prefix.clear_request();
+            clear_prefix_request(prefix);
         }
         clear_local(&mut state.answers);
     }
@@ -601,11 +603,8 @@ fn clear_local(bank: &mut AnswerBank) {
     }
     // A dictionary switch can already have drained the file-local entries.
     bank.dynamic_local.clear();
-    if bank.dynamic_local.capacity() > SOFT_CAP_DYNAMIC_LOCAL {
-        bank.dynamic_local.shrink_to(SOFT_CAP_DYNAMIC_LOCAL);
-    }
+    shrink_map(&mut bank.dynamic_local, Count::from(SOFT_CAP_DYNAMIC_LOCAL));
 }
-
 /// Shrink `vec` back to `cap` (clearing first) only when its capacity exceeds `cap`.
 #[inline]
 fn shrink_vec<T>(vec: &mut Vec<T>, cap: Count) {
@@ -615,7 +614,6 @@ fn shrink_vec<T>(vec: &mut Vec<T>, cap: Count) {
         vec.shrink_to(limit);
     }
 }
-
 /// Shrink oversized DFS scratch buffers back to `cap` at file boundaries; small files do no work.
 fn shrink_ordered_dfs(walk: &mut Walk, cap: Count) {
     let limit = usize::from(cap);
@@ -624,10 +622,7 @@ fn shrink_ordered_dfs(walk: &mut Walk, cap: Count) {
         walk.outgoing.clear();
         walk.outgoing.shrink_to(limit, |entry| entry.hash.0);
     }
-    if walk.visited.capacity() > limit {
-        walk.visited.clear();
-        walk.visited.shrink_to(limit);
-    }
+    shrink_set(&mut walk.visited, cap);
     if walk.roots_seen.groups.capacity() > limit {
         walk.roots_seen.groups.clear();
         walk.roots_seen
@@ -636,7 +631,6 @@ fn shrink_ordered_dfs(walk: &mut Walk, cap: Count) {
     }
     shrink_vec(&mut walk.stack, cap);
 }
-
 /// Shrink oversized worklist scratch buffers back to `cap` at file boundaries; small files do no work.
 fn shrink_worklist(queue: &mut WorkQueue, cap: Count) {
     let limit = usize::from(cap);
@@ -646,27 +640,53 @@ fn shrink_worklist(queue: &mut WorkQueue, cap: Count) {
     shrink_vec(&mut queue.lattice.above, cap);
     shrink_vec(&mut queue.lattice.joins, cap);
     shrink_vec(&mut queue.lattice.counts, cap);
-    if queue.traversal.held.capacity() > limit {
-        queue.traversal.held.clear();
-        queue.traversal.held.shrink_to(limit);
-    }
+    shrink_map(&mut queue.traversal.held, cap);
     if queue.traversal.queue.capacity() > limit {
         queue.traversal.queue.clear();
         queue.traversal.queue.shrink_to(limit);
     }
-    if queue.traversal.emitted.capacity() > limit {
-        queue.traversal.emitted.clear();
-        queue.traversal.emitted.shrink_to(limit);
-    }
+    shrink_set(&mut queue.traversal.emitted, cap);
 }
 
+/// Shrink an oversized `FxHashMap` back to `cap`.
+fn shrink_map<K, V>(map: &mut FxHashMap<K, V>, cap: Count)
+where
+    K: Eq + std::hash::Hash,
+{
+    let limit = usize::from(cap);
+    if map.capacity() > limit {
+        map.clear();
+        map.shrink_to(limit);
+    }
+}
+/// Shrink an oversized `FxHashSet` back to `cap`.
+fn shrink_set<K>(set: &mut FxHashSet<K>, cap: Count)
+where
+    K: Eq + std::hash::Hash,
+{
+    let limit = usize::from(cap);
+    if set.capacity() > limit {
+        set.clear();
+        set.shrink_to(limit);
+    }
+}
+/// Shrink an adjacency list vector and its inner edge lists back to soft caps.
+fn shrink_adj<T>(lists: &mut Vec<Vec<T>>, outer: Count, inner: Count) {
+    if lists.capacity() > usize::from(outer) {
+        lists.clear();
+        lists.shrink_to(usize::from(outer));
+    } else {
+        for list in lists {
+            shrink_vec(list, inner);
+        }
+    }
+}
 impl GraphScratch {
     /// Keep small graph allocations warm and bound oversized buffers at file end.
     fn trim_after_file(&mut self) {
         let edge_cap = Count::from(SOFT_CAP_GRAPH_EDGES);
         let graph_cap = Count::from(SOFT_CAP_GRAPH);
         let adj_cap = Count::from(SOFT_CAP_GRAPH_ADJ);
-
         shrink_vec(&mut self.edges.partition_columns, graph_cap);
         shrink_vec(&mut self.partition_kinds, graph_cap);
         if self.edges.groups.groups.capacity() > SOFT_CAP_GRAPH_EDGES {
@@ -676,58 +696,22 @@ impl GraphScratch {
                 .groups
                 .shrink_to(SOFT_CAP_GRAPH_EDGES, |entry| entry.hash.0);
         }
-        if self.edges.starts.capacity() > SOFT_CAP_GRAPH_EDGES {
-            self.edges.starts.clear();
-            self.edges.starts.shrink_to(SOFT_CAP_GRAPH_EDGES);
-        }
+        shrink_map(&mut self.edges.starts, edge_cap);
         shrink_vec(&mut self.edges.start_order, edge_cap);
-        if self.edges.outgoing.capacity() > SOFT_CAP_GRAPH_EDGES {
-            self.edges.outgoing.clear();
-            self.edges.outgoing.shrink_to(SOFT_CAP_GRAPH_EDGES);
-        } else {
-            for list in &mut self.edges.outgoing {
-                shrink_vec(list, adj_cap);
-            }
-        }
-        if self.edges.fixed.capacity() > SOFT_CAP_GRAPH_EDGES {
-            self.edges.fixed.clear();
-            self.edges.fixed.shrink_to(SOFT_CAP_GRAPH_EDGES);
-        }
+        shrink_adj(&mut self.edges.outgoing, edge_cap, adj_cap);
+        shrink_set(&mut self.edges.fixed, edge_cap);
         shrink_vec(&mut self.walk.stack, graph_cap);
-        if self.walk.visited.capacity() > SOFT_CAP_GRAPH {
-            self.walk.visited.clear();
-            self.walk.visited.shrink_to(SOFT_CAP_GRAPH);
-        }
+        shrink_set(&mut self.walk.visited, graph_cap);
         shrink_vec(&mut self.walk.touched, graph_cap);
         shrink_vec(&mut self.walk.found, graph_cap);
-        if self.runs.capacity() > SOFT_CAP_GRAPH {
-            self.runs.clear();
-            self.runs.shrink_to(SOFT_CAP_GRAPH);
-        }
+        shrink_map(&mut self.runs, graph_cap);
         shrink_vec(&mut self.reached_rows, graph_cap);
 
         let comp = &mut self.components;
-        if comp.slots.capacity() > SOFT_CAP_GRAPH {
-            comp.slots.clear();
-            comp.slots.shrink_to(SOFT_CAP_GRAPH);
-        }
+        shrink_map(&mut comp.slots, graph_cap);
         shrink_vec(&mut comp.nodes, graph_cap);
-        if comp.forward.capacity() > SOFT_CAP_GRAPH {
-            comp.forward.clear();
-            comp.forward.shrink_to(SOFT_CAP_GRAPH);
-        } else {
-            for list in &mut comp.forward {
-                shrink_vec(list, adj_cap);
-            }
-        }
-        if comp.reverse.capacity() > SOFT_CAP_GRAPH {
-            comp.reverse.clear();
-            comp.reverse.shrink_to(SOFT_CAP_GRAPH);
-        } else {
-            for list in &mut comp.reverse {
-                shrink_vec(list, adj_cap);
-            }
-        }
+        shrink_adj(&mut comp.forward, graph_cap, adj_cap);
+        shrink_adj(&mut comp.reverse, graph_cap, adj_cap);
         shrink_vec(&mut comp.visited, graph_cap);
         shrink_vec(&mut comp.cyclic, graph_cap);
         shrink_vec(&mut comp.finish, graph_cap);
@@ -736,11 +720,79 @@ impl GraphScratch {
         shrink_vec(&mut comp.members, graph_cap);
     }
 }
-
 // Only the frame owner's tests can take initialized storage out of its worker.
 #[cfg(test)]
 impl<S: Tables, I: WritePolicyServicePort> From<FrameOwnerService<S, I>> for FileBuffers<S> {
     fn from(owner: FrameOwnerService<S, I>) -> Self {
         owner.storage.0
+    }
+}
+/// Advance the prefix file epoch, invalidating cached stamps on 32-bit wraparound.
+fn bump_prefix_file_epoch(scratch: &mut PrefixScratch) -> PrefixEpoch {
+    let next = scratch.file_epoch.0.wrapping_add(1);
+    if next == 0 {
+        let zero = PrefixEpoch(0);
+        for state in &mut scratch.states {
+            state.epoch = zero;
+        }
+        let spans = &mut scratch.span_epochs;
+        spans.spans_valid_own.fill(zero);
+        spans.spans_invalid_own.fill(zero);
+        spans.spans_valid_whole.fill(zero);
+        spans.spans_invalid_whole.fill(zero);
+        spans.all_spans_valid_own = zero;
+        spans.all_spans_invalid_own = zero;
+        spans.all_spans_valid_whole = zero;
+        spans.all_spans_invalid_whole = zero;
+        scratch.file_epoch = PrefixEpoch(1);
+    } else {
+        scratch.file_epoch = PrefixEpoch(next);
+    }
+    scratch.file_epoch
+}
+/// Clear per-file prefix scratch in O(1) while retaining cross-file caches.
+fn clear_prefix_file(scratch: &mut PrefixScratch) {
+    let _epoch = bump_prefix_file_epoch(scratch);
+    scratch.hit_positions.clear();
+    scratch.multi_hits.clear();
+    scratch.active_list.clear();
+    scratch.kind_active.clear();
+    scratch.pattern_active.clear();
+    scratch.union_active.clear();
+    scratch.desc_stack.0.clear();
+}
+/// Clear per-file prefix scratch and shrink oversized arenas to soft caps.
+fn end_prefix_file_and_shrink(scratch: &mut PrefixScratch) {
+    clear_prefix_file(scratch);
+    let hits = Count::from(SOFT_CAP_PREFIX_HITS);
+    let active = Count::from(SOFT_CAP_PREFIX_ACTIVE);
+    shrink_vec(&mut scratch.hit_positions, hits);
+    shrink_vec(&mut scratch.multi_hits, hits);
+    shrink_vec(&mut scratch.active_list, active);
+    shrink_vec(&mut scratch.kind_active, active);
+    shrink_vec(&mut scratch.pattern_active, active);
+    shrink_vec(&mut scratch.union_active, active);
+    shrink_vec(&mut scratch.desc_stack.0, active);
+}
+/// Clear cross-file prefix worker caches at request end.
+fn clear_prefix_request(scratch: &mut PrefixScratch) {
+    end_prefix_file_and_shrink(scratch);
+    scratch.root_matchers.clear();
+    scratch.root_cache_fp = PrefixFingerprint(0);
+    scratch.dispatch_cache = PrefixKindDispatch::default();
+}
+#[cfg(test)]
+impl PrefixScratch {
+    pub(crate) fn bump_file_epoch(&mut self) -> PrefixEpoch {
+        bump_prefix_file_epoch(self)
+    }
+    pub(crate) fn clear_file(&mut self) {
+        clear_prefix_file(self);
+    }
+    pub(crate) fn end_file_and_shrink(&mut self) {
+        end_prefix_file_and_shrink(self);
+    }
+    pub(crate) fn clear_request(&mut self) {
+        clear_prefix_request(self);
     }
 }
