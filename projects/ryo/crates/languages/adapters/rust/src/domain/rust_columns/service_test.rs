@@ -2,6 +2,7 @@
 use super::interface::RustColumnsServicePort;
 use crate::cases::{self, Case, CaseName, Expect, Word};
 use crate::domain::file_view::types::RustTree;
+use crate::domain::syntax::types::LiteralBuffer;
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax::fixtures::script;
 use ryo_language::author::types::ByteSlice;
@@ -38,7 +39,12 @@ fn check(reader: &impl RustColumnsServicePort) -> Value {
     };
     assert_eq!(
         reader
-            .decoded(input.elements, input.source, token)
+            .decoded(
+                input.elements,
+                input.source,
+                token,
+                &mut LiteralBuffer::default()
+            )
             .map(|value| value.0)
             .as_deref(),
         Some("a\nb")

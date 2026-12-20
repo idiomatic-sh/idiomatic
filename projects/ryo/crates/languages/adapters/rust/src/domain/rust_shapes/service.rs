@@ -50,6 +50,7 @@ impl<I: Instruments, K: KeysServicePort, R: StructuralKeysServicePort> RustShape
                 at,
                 &mut indexes.keys,
                 classes,
+                &mut indexes.literal,
             ) {
                 ShapeStep::Built => match self.keys.intern_key(&mut indexes.keys, at) {
                     InternedKey::Representative(rep) => rep,

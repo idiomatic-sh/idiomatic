@@ -99,6 +99,18 @@ fn subject(scenario: Scenario) -> &'static str {
 
 /// The same file identity and traversal order must survive a measured relation borrow.
 fn check(service: &impl FileViewServicePort) {
+    let mixed =
+        crate::scripted_tree!(ArgList { LParen("("), Literal { String("\"x\"") }, RParen(")") });
+    let (tree, _, _) = script::table_of(&mixed);
+    for scope in [VisitScope::OwnOnly, VisitScope::WithExpansions] {
+        assert_eq!(
+            service
+                .visited(tree.as_ref(), scope)
+                .map(u32::from)
+                .collect::<Vec<_>>(),
+            [0, 2, 1, 3, 4]
+        );
+    }
     let piece = crate::scripted_tree!(SourceFile { Ident("hello") });
     let (elements, mut symbols, text) = script::table_of(&piece);
     let mut model = ReadIndexes::default();

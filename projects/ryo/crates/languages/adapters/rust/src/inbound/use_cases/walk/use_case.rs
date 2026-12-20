@@ -125,8 +125,8 @@ where
 impl<S, N, I, F, H, M, View, D, L, A, Y, Reset, Buffers> WalkProviderServicePort
     for WalkProviderService<WalkPorts<S, N, I, F, H, M, View, D, L, A, Y>, Reset>
 where
-    View: FileViewServicePort + Send + Sync + 'static,
-    D: ModelServicePort + Send + Sync + 'static,
+    View: FileViewServicePort + Clone + Send + Sync + 'static,
+    D: ModelServicePort + Clone + Send + Sync + 'static,
     L: LanguageServicePort + Send + Sync + 'static,
     A: FieldsServicePort<Instruments = I> + Send + Sync + 'static,
     Y: SyntaxServicePort + Send + Sync + 'static,
@@ -135,7 +135,7 @@ where
     M: MentionServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort<I, Scratch = ParserScratch> + RustSyntaxOutboundPort,
     N: NotesOutboundPort + 'static,
-    Reset: Fn(I, RustScratch) -> Buffers + Send + Sync + 'static,
+    Reset: Fn(I, RustScratch, View, D) -> Buffers + Send + Sync + 'static,
     Buffers: BuffersServicePort,
     I: Instruments,
 {
@@ -147,6 +147,8 @@ where
                 parser: self.ports.syntax.scratch(),
                 ..RustScratch::default()
             },
+            self.ports.files.clone(),
+            self.ports.model.clone(),
         )
     }
     type UseCase<'a, Tree: TreeRead, V: ParsedVisitServicePort<Self> + 'a> =
@@ -232,8 +234,8 @@ impl<S, N, I, F, H, M, View, D, L, A, Y, Reset, Buffers, V, Tree> WalkUseCase
     >
 where
     Tree: TreeRead,
-    View: FileViewServicePort + Send + Sync + 'static,
-    D: ModelServicePort + Send + Sync + 'static,
+    View: FileViewServicePort + Clone + Send + Sync + 'static,
+    D: ModelServicePort + Clone + Send + Sync + 'static,
     L: LanguageServicePort + Send + Sync + 'static,
     A: FieldsServicePort<Instruments = I> + Send + Sync + 'static,
     Y: SyntaxServicePort + Send + Sync + 'static,
@@ -242,7 +244,7 @@ where
     M: MentionServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort<I, Scratch = ParserScratch> + RustSyntaxOutboundPort,
     N: NotesOutboundPort + 'static,
-    Reset: Fn(I, RustScratch) -> Buffers + Send + Sync + 'static,
+    Reset: Fn(I, RustScratch, View, D) -> Buffers + Send + Sync + 'static,
     Buffers: BuffersServicePort,
     I: Instruments,
     V: ParsedVisitServicePort<
@@ -253,74 +255,67 @@ where
         let provider = self.provider;
         let tree = &mut *self.tree;
         let scratch = self.scratch.state();
-        let outcome = (|| {
-            {
-                let start = provider
-                    .ports
-                    .instruments
-                    .enter(PointName::from(RustPoint::WalkSyntax));
-                let syntax_result =
-                    S::Reader::from((&provider.ports.syntax, tree, &mut scratch.parser))
-                        .read(&request);
-                provider.ports.instruments.leave(start, &[]);
-                syntax_result?;
-            }
-            {
-                let start = provider
-                    .ports
-                    .instruments
-                    .enter(PointName::from(RustPoint::WalkTree));
-                if request.fields == FieldRequest::Wanted {
-                    let classify = provider.ports.fields.classify();
-                    let mut fields = tree.take_fields();
-                    for (index, field) in (0_u32..=u32::MAX).zip(&mut fields.0) {
-                        *field = classify(tree.as_ref(), Position::from(index));
-                    }
-                    tree.publish_fields(fields);
+
+        {
+            let start = provider
+                .ports
+                .instruments
+                .enter(PointName::from(RustPoint::WalkSyntax));
+            let syntax_result =
+                S::Reader::from((&provider.ports.syntax, tree, &mut scratch.parser)).read(&request);
+            provider.ports.instruments.leave(start, &[]);
+            syntax_result?;
+        }
+        {
+            let start = provider
+                .ports
+                .instruments
+                .enter(PointName::from(RustPoint::WalkTree));
+            if request.fields == FieldRequest::Wanted {
+                let classify = provider.ports.fields.classify(&scratch.parser.boundaries);
+                let mut fields = tree.take_fields();
+                for (index, field) in (0_u32..=u32::MAX).zip(&mut fields.0) {
+                    *field = classify(tree.as_ref(), Position::from(index));
                 }
-                provider.ports.instruments.leave(
-                    start,
-                    &[MeasurementCount {
-                        name: CountName::from(COUNT_ELEMENTS),
-                        value: u64::try_from(usize::from(scratch.parser.written))
-                            .unwrap_or(u64::MAX)
-                            .into(),
-                    }],
-                );
+                tree.publish_fields(fields);
             }
-            let finished_tree = {
-                let start = provider
-                    .ports
-                    .instruments
-                    .enter(PointName::from(RustPoint::WalkFinished));
-                let built = tree.finished().as_ref();
-                provider.ports.instruments.leave(start, &[]);
-                built
-            };
-            debug_assert_eq!(
-                FileSummary::from(finished_tree).elements,
-                scratch.parser.written,
-                "the measured Rust element count must include every written node and token"
+            provider.ports.instruments.leave(
+                start,
+                &[MeasurementCount {
+                    name: CountName::from(COUNT_ELEMENTS),
+                    value: u64::try_from(usize::from(scratch.parser.written))
+                        .unwrap_or(u64::MAX)
+                        .into(),
+                }],
             );
-            let mut file = RustFile {
-                elements: finished_tree,
-                source: request.source,
-                file: request.file,
-                symbols: &mut scratch.symbols,
-                model: &mut scratch.model,
-            };
-            self.visit.visit(ParsedFile {
-                tree: finished_tree,
-                request,
-                model: &mut file,
-            });
-            Ok(())
-        })();
-        // Reset through the same services that populated this worker. The
-        // numbered reader trims retained buffer capacity after every attempt.
-        provider.ports.files.clear_symbols(&mut scratch.symbols);
-        provider.ports.model.clear(&mut scratch.model);
-        outcome
+        }
+        let finished_tree = {
+            let start = provider
+                .ports
+                .instruments
+                .enter(PointName::from(RustPoint::WalkFinished));
+            let built = tree.finished().as_ref();
+            provider.ports.instruments.leave(start, &[]);
+            built
+        };
+        debug_assert_eq!(
+            FileSummary::from(finished_tree).elements,
+            scratch.parser.written,
+            "the measured Rust element count must include every written node and token"
+        );
+        let mut file = RustFile {
+            elements: finished_tree,
+            source: request.source,
+            file: request.file,
+            symbols: &mut scratch.symbols,
+            model: &mut scratch.model,
+        };
+        self.visit.visit(ParsedFile {
+            tree: finished_tree,
+            request,
+            model: &mut file,
+        });
+        Ok(())
     }
 }
 
@@ -361,8 +356,8 @@ macro_rules! absent {
 impl<S, N, I, F, H, M, V, D, L, A, Y, Reset, Buffers> FillersServicePort
     for WalkProviderService<WalkPorts<S, N, I, F, H, M, V, D, L, A, Y>, Reset>
 where
-    V: FileViewServicePort + Send + Sync + 'static,
-    D: ModelServicePort + Send + Sync + 'static,
+    V: FileViewServicePort + Clone + Send + Sync + 'static,
+    D: ModelServicePort + Clone + Send + Sync + 'static,
     L: LanguageServicePort + Send + Sync + 'static,
     A: FieldsServicePort<Instruments = I> + Send + Sync + 'static,
     Y: SyntaxServicePort + Send + Sync + 'static,
@@ -371,7 +366,7 @@ where
     M: MentionServicePort + Send + Sync + 'static,
     S: Send + Sync + 'static,
     N: NotesOutboundPort + 'static,
-    Reset: Fn(I, RustScratch) -> Buffers + Send + Sync + 'static,
+    Reset: Fn(I, RustScratch, V, D) -> Buffers + Send + Sync + 'static,
     Buffers: BuffersServicePort,
     I: Instruments,
 {

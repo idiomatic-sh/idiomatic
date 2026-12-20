@@ -1,13 +1,16 @@
 //! Read published positions without a second tree or a token bitset.
 use super::interface::RustColumnsServicePort;
 use crate::domain::spelling::types::RustSpelling;
-use crate::domain::syntax::types::{LexemeText, LiteralDecoder, LiteralValue};
-use ryo_language::author::concepts::symbol_table::types::SymbolText;
+use crate::domain::syntax::types::LiteralBuffer;
+use crate::domain::syntax::types::Repaired;
+use crate::domain::syntax::types::{LexemeText, LiteralDecoder, LiteralInput, LiteralValue};
 use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::ValidatedSource;
 use ryo_language::{
     Element, ElementForm, FileColumns, FileSummary, Instruments, KindBits, Offset, PointName,
     Position, PropertyId, PropertyText, TreeLookupServicePort,
 };
+use std::borrow::Cow;
 
 #[derive(Clone)]
 /// Rust grammar reads over the numbered file.
@@ -73,12 +76,17 @@ impl<I: Instruments, L: TreeLookupServicePort> RustColumnsServicePort for RustCo
         file: &FileColumns,
         source: ByteSlice<'a>,
         at: Position,
+        buffer: &'a mut LiteralBuffer,
     ) -> Option<LiteralValue<'a>> {
         let span = Element::from((file, at)).span;
-        let SymbolText::Text(written) = SymbolText::from((source, span.start, span.end)) else {
-            return None;
-        };
-        (self.decode)(LexemeText(written.into()))
+        let source = ValidatedSource::from(source);
+        match Repaired::from((&source, span)).0 {
+            Cow::Borrowed(written) => (self.decode)(LiteralInput(LexemeText(written), buffer)),
+            Cow::Owned(written) => {
+                let value = (self.decode)(LiteralInput(LexemeText(&written), buffer))?;
+                Some(LiteralValue(Cow::Owned(value.0.into_owned())))
+            }
+        }
     }
     fn property<'a>(
         &self,

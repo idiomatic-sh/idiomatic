@@ -1,5 +1,6 @@
 //! Classify each element after its children.
 
+use crate::domain::syntax::types::LiteralBuffer;
 use ryo_language::Position;
 
 use crate::domain::file_view::types::RustTree;
@@ -18,5 +19,6 @@ pub(crate) trait StructuralKeysServicePort {
         at: Position,
         key: &mut RetainedKeyIndex<Position, ShapeWord>,
         classes: &[Option<Position>],
+        buffer: &mut LiteralBuffer,
     ) -> ShapeStep;
 }

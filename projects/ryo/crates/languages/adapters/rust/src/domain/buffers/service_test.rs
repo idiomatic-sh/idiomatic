@@ -2,9 +2,11 @@
 use super::interface::BuffersServicePort;
 use crate::cases::{self, Case, CaseName, Expect, Word};
 use crate::domain::file_view::types::RustScratch;
-use crate::domain::spelling::types::TypeDeclaration;
+use crate::domain::spelling::types::{DeclarationState, TypeDeclaration};
 use crate::fixtures::contract::QuietKit;
-use ryo_language::ByteSpan;
+use crate::fixtures::contracts;
+use ryo_language::author::concepts::keys::types::KeyBatch;
+use ryo_language::{ByteSpan, Instruments};
 use ryo_language::{Offset, Position};
 
 use ryo_replay::PointProbe;
@@ -15,11 +17,27 @@ type Failure = ();
 const CASES: &[Case<Input, Value, Failure>] = &[Case {
     name: CaseName("reset_clears_oversized_document"),
     word: Word::Succeeds,
-    input: || 16384,
+    input: || 32768,
     expect: Expect::Value(0),
 }];
+fn buffers(kit: impl Instruments) -> impl BuffersServicePort {
+    super::factory::new(
+        kit,
+        RustScratch::default(),
+        contracts::file_view(
+            QuietKit,
+            ryo_provider_fixtures::dictionaries(QuietKit),
+            contracts::columns(QuietKit),
+        ),
+        crate::domain::model::factory::new(
+            QuietKit,
+            crate::lib_test::wiring::table(QuietKit),
+            ryo_language::author::concepts::keys::factory::new(QuietKit),
+        ),
+    )
+}
 fn subject(input: Input) -> Value {
-    let mut service = super::factory::new(QuietKit, RustScratch::default());
+    let mut service = buffers(QuietKit);
     reset(&mut service, input)
 }
 fn check(service: &mut impl BuffersServicePort) {
@@ -35,8 +53,9 @@ fn reset(service: &mut impl BuffersServicePort, size: usize) -> usize {
         },
     );
     state.model.line_starts.resize(size, Offset::from(1_u32));
-    // The walk clears the service-owned index on both success and failure.
-    state.model.line_starts.clear();
+    state.symbols.indexed = DeclarationState::Sorted;
+    state.model.prepared = Some(KeyBatch::Complete);
+    state.model.classes.resize(size, Some(Position::from(1)));
     let mut starts = Vec::<Offset>::with_capacity(state.model.line_starts.capacity());
     starts.shrink_to(8192);
     state.symbols.text.0 = "a".repeat(size * 4);
@@ -48,6 +67,11 @@ fn reset(service: &mut impl BuffersServicePort, size: usize) -> usize {
     service.reset_after_file();
     let cleared = service.state();
     assert_eq!(cleared.symbols.declarations.len(), 0);
+    assert_eq!(cleared.symbols.indexed, DeclarationState::Unbuilt);
+    assert_eq!(cleared.model.line_starts.len(), 0);
+    assert_eq!(cleared.model.classes.len(), 0);
+    assert!(cleared.model.classes.capacity() <= 4096);
+    assert!(cleared.model.prepared.is_none());
     assert_eq!(cleared.model.line_starts.capacity(), starts.capacity());
     assert_eq!(cleared.symbols.declarations.capacity(), lines.capacity());
     assert_eq!(cleared.symbols.text.0, "");
@@ -59,7 +83,7 @@ fn reset(service: &mut impl BuffersServicePort, size: usize) -> usize {
 fn succeeds() {
     let name = "ryo_rust::domain::buffers::service::BuffersService.reset_after_file";
     let probe = PointProbe::new(name);
-    let mut service = super::factory::new(probe.worker().at_point(name), RustScratch::default());
+    let mut service = buffers(probe.worker().at_point(name));
     probe
         .verify_once(|| check(&mut service))
         .expect("one measured reset");

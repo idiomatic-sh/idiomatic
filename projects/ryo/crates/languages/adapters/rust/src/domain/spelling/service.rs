@@ -1,8 +1,10 @@
 //! Keep source spellings borrowed and append only composed text.
 use super::interface::SpellingServicePort;
 use super::types::{Names, RustNameStart, RustSpelling};
+use crate::domain::syntax::types::Repaired;
+use ryo_language::ByteSpan;
 use ryo_language::author::concepts::symbol_table::types::SymbolText;
-use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::{ByteSlice, ValidatedSource};
 use ryo_language::{Instruments, NameText, Offset, PointName};
 
 #[derive(Clone)]
@@ -42,9 +44,9 @@ impl<I: Instruments> SpellingServicePort for SpellingService<I> {
         }
     }
     fn push_span(&self, names: &mut Names, source: ByteSlice<'_>, start: Offset, end: Offset) {
-        if let SymbolText::Text(text) = SymbolText::from((source, start, end)) {
-            self.push_text(names, text);
-        }
+        let source = ValidatedSource::from(source);
+        let written = Repaired::from((&source, ByteSpan { start, end }));
+        self.push_text(names, NameText::from(written.0.as_ref()));
     }
     fn push_text(&self, names: &mut Names, text: NameText<'_>) {
         names.text.0.push_str(<&str>::from(text));
@@ -61,7 +63,7 @@ impl<I: Instruments> SpellingServicePort for SpellingService<I> {
         name: RustSpelling,
     ) -> SymbolText<'a> {
         match name {
-            RustSpelling::Source(span) => SymbolText::from((source, span.start, span.end)),
+            RustSpelling::Source(span) => SymbolText::from((&ValidatedSource::from(source), span)),
             RustSpelling::Derived { start, end } => names
                 .text
                 .0

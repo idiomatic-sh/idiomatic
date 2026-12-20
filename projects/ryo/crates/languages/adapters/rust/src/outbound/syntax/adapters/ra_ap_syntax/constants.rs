@@ -81,8 +81,5 @@ pub(super) const MATCHES: &str = "matches";
 /// A carriage return and a line feed, which a raw string reads as one line feed.
 pub(super) const CRLF: &str = "\r\n";
 
-/// What a byte that is not part of a character is read as: one byte the lexer reports, so the offsets of the rest do not move.
-pub(super) const UNREADABLE: char = '\u{1}';
-
 /// Preserve the UTF-8 marker as leading trivia on the outer root.
 pub(super) const BOM: &str = "\u{feff}";

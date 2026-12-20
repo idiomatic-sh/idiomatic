@@ -328,7 +328,10 @@ fn probe_accepts_named() -> Result<&'static str, WalkError> {
 
 /// Verifies a failing syntax port still closes its `rust.walk.syntax` instrument span.
 fn probe_error_closes_span() -> &'static str {
-    let kit = CountingKit::default();
+    let kit = CountingKit {
+        point: Some("rust.walk.syntax".into()),
+        ..CountingKit::default()
+    };
     let bad = fixtures::failing_walk_with(kit.clone());
     let storage = CountingKit::default();
     let result = FillProbe::new(
@@ -806,6 +809,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
 
 #[test]
 fn succeeds() {
+    literal_rows_keep_preorder_and_repaired_values_before_sorting();
     check_path_readers();
     check_numeric_decoder();
     cases::run(CASES, Word::Succeeds, subject);
@@ -1165,4 +1169,33 @@ where
     W: WalkEngineServicePort,
 {
     R::Session::from((reader, check)).visit(request, symbols)
+}
+
+fn literal_rows_keep_preorder_and_repaired_values_before_sorting() {
+    let worker = contracts::walk();
+    let source = b"extern \"C\" fn f() { let s = \"x\"; } #[path = \"m\xff.rs\"] mod m; fn g(){call!(\"a\xfe\xff\\nb\");}";
+    let result = FillProbe::new(
+        &worker,
+        QuietKit,
+        ryo_provider_fixtures::trees(QuietKit).empty(),
+    )
+    .fill(
+        SourcePath::from("mixed.rs"),
+        ByteSlice::from(source.as_slice()),
+        Relation::StringLiteral,
+        fixtures::all_columns(Count::from(StringLiteral::TYPED_COLUMNS.len())),
+    )
+    .expect("string facts");
+    let values = result
+        .values
+        .iter()
+        .map(|row| {
+            let id = TextId::from(u32::try_from(row[2]).expect("dictionary id"));
+            <&[u8]>::from(TextBytes::from(&result.lookup[id]))
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        values,
+        [b"C".as_slice(), b"x", b"m\x01.rs", b"a\x01\x01\nb"]
+    );
 }

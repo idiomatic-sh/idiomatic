@@ -15,13 +15,13 @@ use ryo_language::author::types::ValidatedSource;
 use ryo_language::connection::concepts::source_words::types::SourceWords;
 use ryo_language::connection::concepts::vocabulary::types::WordForm;
 use ryo_language::connection::errors::WalkError;
+use ryo_language::connection::types::FieldRequest;
 use ryo_language::connection::types::WalkRequest;
 use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort as BoundSyntaxServicePort;
 use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort;
 use ryo_language::{
     FileSummary, Instruments, NameText, PointName, TreeReadServicePort as TreeRead,
 };
-use std::collections::VecDeque;
 
 /// The `ra_ap_syntax` syntax adapter.
 #[derive(Debug)]
@@ -126,6 +126,8 @@ impl<Tree: TreeRead, I: Instruments, D: Decoded> BoundSyntaxServicePort
         )));
         // Dispose the repaired source and all live syntax roots before publication.
         {
+            self.scratch.pending.clear();
+            self.scratch.boundaries.clear();
             let source = ValidatedSource::from(request.source);
             let repaired = schemas::repaired(&source, <&[u8]>::from(request.source).len());
             let whole = LexemeText(&repaired.0);
@@ -134,9 +136,14 @@ impl<Tree: TreeRead, I: Instruments, D: Decoded> BoundSyntaxServicePort
                 &mut *self.writer,
                 &worker.decoded,
                 worker.opaque,
+                &mut *self.scratch,
+                request.fields,
             ));
             passes.stream_file(whole);
             passes.expand_arguments(whole)?;
+            self.scratch
+                .boundaries
+                .sort_unstable_by_key(|boundary| boundary.parent);
         }
         worker.instruments.leave(mark, &[]);
         self.scratch.written = FileSummary::from(self.writer.as_ref()).elements;
@@ -147,8 +154,14 @@ impl<Tree: TreeRead, I: Instruments, D: Decoded> BoundSyntaxServicePort
 /// Pass selection belongs to the parser factory.
 pub(super) trait ParserSession<I, T, D> {
     /// A live visitor for one file, its syntax writer and its expansion queue.
-    type Pass<'a>: From<(&'a I, &'a mut T, &'a D, OpaqueMacros<'static>)>
-        + SourceStreamServicePort
+    type Pass<'a>: From<(
+            &'a I,
+            &'a mut T,
+            &'a D,
+            OpaqueMacros<'static>,
+            &'a mut ParserScratch,
+            FieldRequest,
+        )> + SourceStreamServicePort
         + ArgumentExpansionServicePort
     where
         Self: 'a,
@@ -157,19 +170,33 @@ pub(super) trait ParserSession<I, T, D> {
         D: 'a;
 }
 
-impl<'a, I, T, D> From<(&'a I, &'a mut T, &'a D, OpaqueMacros<'static>)>
-    for RustPassesReader<'a, I, T, D>
+impl<'a, I, T, D>
+    From<(
+        &'a I,
+        &'a mut T,
+        &'a D,
+        OpaqueMacros<'static>,
+        &'a mut ParserScratch,
+        FieldRequest,
+    )> for RustPassesReader<'a, I, T, D>
 {
     fn from(
-        (instruments, writer, decoded, opaque): (&'a I, &'a mut T, &'a D, OpaqueMacros<'static>),
+        (instruments, writer, decoded, opaque, scratch, fields): (
+            &'a I,
+            &'a mut T,
+            &'a D,
+            OpaqueMacros<'static>,
+            &'a mut ParserScratch,
+            FieldRequest,
+        ),
     ) -> Self {
         Self {
             instruments,
             writer,
             decoded,
             opaque,
-            stack: Vec::new(),
-            pending: VecDeque::new(),
+            scratch,
+            fields,
         }
     }
 }

@@ -157,7 +157,7 @@ where
     M: MentionServicePort + Send + Sync + 'static,
     S: AsRef<SourceWords> + RustSyntaxOutboundPort + SyntaxOutboundPort<I, Scratch = ParserScratch>,
     N: NotesOutboundPort + 'static,
-    Reset: Fn(I, RustScratch) -> Buffers + Send + Sync + 'static,
+    Reset: Fn(I, RustScratch, V, D) -> Buffers + Send + Sync + 'static,
     Buffers: BuffersServicePort,
 {
     let (

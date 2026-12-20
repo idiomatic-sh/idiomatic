@@ -1,7 +1,8 @@
 //! Source and argument passes share one live projection.
-use super::types::{Frame, MacroArgument};
 use crate::domain::syntax::types::OpaqueMacros;
-use std::collections::VecDeque;
+use crate::domain::syntax::types::ParserScratch;
+use ryo_language::connection::types::FieldRequest;
+
 pub(super) mod arguments;
 pub(super) mod writer;
 
@@ -15,8 +16,8 @@ pub(super) struct RustPassesReader<'a, I, Tree, D> {
     pub(super) decoded: &'a D,
     /// Macros whose arguments are data.
     pub(super) opaque: OpaqueMacros<'static>,
-    /// Reusable traversal stack.
-    pub(super) stack: Vec<Frame>,
-    /// Live argument roots awaiting their own segment.
-    pub(super) pending: VecDeque<MacroArgument>,
+    /// Reusable traversal buffers.
+    pub(super) scratch: &'a mut ParserScratch,
+    /// Whether to retain grammar separators.
+    pub(super) fields: FieldRequest,
 }

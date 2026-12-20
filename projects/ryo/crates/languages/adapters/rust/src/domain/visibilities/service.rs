@@ -118,16 +118,13 @@ impl<
         let holder = self.navigation.parent(tree, at);
         let element = self.navigation.kind(tree, holder);
         let used = element == Kind::Node(Node::Use);
-        let until = self.navigation.end(tree, holder);
-        let leaves = Columns::positions(&self.elements, tree.elements)
-            .skip(if used {
-                usize::try_from(u32::from(holder))
-                    .unwrap_or(usize::MAX)
-                    .saturating_add(1)
-            } else {
-                usize::MAX
-            })
-            .take_while(move |each| self.navigation.start(tree, *each) < until)
+        let last = if used {
+            self.navigation.last_descendant(tree, holder)
+        } else {
+            holder
+        };
+        let leaves = (u32::from(holder).saturating_add(1)..=u32::from(last))
+            .map(Position::from)
             .filter(move |each| {
                 self.navigation.kind(tree, *each) == Kind::Node(Node::UseTree)
                     && matches!(

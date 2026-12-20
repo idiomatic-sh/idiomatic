@@ -1,5 +1,6 @@
 //! Build structural keys from canonical children and spellings.
 use super::interface::StructuralKeysServicePort;
+use crate::domain::syntax::types::LiteralBuffer;
 
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::NUMERIC_KIND;
@@ -59,6 +60,7 @@ impl<I: Instruments, E: Columns, T: SymbolTableServicePort, S: KeysServicePort>
         at: Position,
         key: &mut RetainedKeyIndex<Position, ShapeWord>,
         classes: &[Option<Position>],
+        buffer: &mut LiteralBuffer,
     ) -> ShapeStep {
         self.instruments.measure_leaf(
             concat!(
@@ -69,7 +71,7 @@ impl<I: Instruments, E: Columns, T: SymbolTableServicePort, S: KeysServicePort>
             .into(),
             || match self.parenthesized(tree, at) {
                 Some(inner) => ShapeStep::SameAs(inner),
-                None => match self.key(tree, at, symbols, key, classes) {
+                None => match self.key(tree, at, symbols, key, classes, buffer) {
                     Some(()) => ShapeStep::Built,
                     None => ShapeStep::Unbuilt,
                 },
@@ -87,6 +89,7 @@ impl<I: Instruments, E: Columns, T: SymbolTableServicePort, S: KeysServicePort>
         at: Position,
         symbols: &mut Symbols,
         numeric: Option<NameText<'_>>,
+        buffer: &mut LiteralBuffer,
     ) -> Option<ShapeWord> {
         match syntax_types::kind_of(self.elements.kind_at(tree.elements, at)) {
             Kind::Token(Token::Whitespace | Token::Newline | Token::Comment)
@@ -97,7 +100,9 @@ impl<I: Instruments, E: Columns, T: SymbolTableServicePort, S: KeysServicePort>
                 kind: self.elements.kind_at(tree.elements, at),
                 text: if self.elements.kind_at(tree.elements, at)
                     == syntax_types::kind_bits(Kind::Token(Token::String))
-                    && let Some(decoded) = self.elements.decoded(tree.elements, tree.source, at)
+                    && let Some(decoded) =
+                        self.elements
+                            .decoded(tree.elements, tree.source, at, buffer)
                 {
                     self.intern.intern_derived(
                         symbols,
@@ -139,6 +144,7 @@ impl<I: Instruments, E: Columns, T: SymbolTableServicePort, S: KeysServicePort>
         symbols: &mut Symbols,
         key: &mut RetainedKeyIndex<Position, ShapeWord>,
         classes: &[Option<Position>],
+        buffer: &mut LiteralBuffer,
     ) -> Option<()> {
         let _growth = self.shapes.push_key_word(
             key,
@@ -177,7 +183,7 @@ impl<I: Instruments, E: Columns, T: SymbolTableServicePort, S: KeysServicePort>
                         classes.get(index).copied().flatten()?
                     },
                 },
-                Leaf::Token => match self.token_word(tree, child, symbols, numeric) {
+                Leaf::Token => match self.token_word(tree, child, symbols, numeric, buffer) {
                     Some(word) => word,
                     None => continue,
                 },

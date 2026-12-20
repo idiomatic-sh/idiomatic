@@ -24,7 +24,7 @@ pub(crate) trait FileViewServicePort {
     /// Splits `file` into independent borrows of its tree, symbols and model.
     fn split<'a>(&self, file: &'a mut RustFile<'_>) -> FileParts<'a>;
 
-    /// Visit the node prefix and token suffix of each segment selected by `scope`.
+    /// Visit nodes and tokens in preorder within each segment selected by `scope`.
     fn visited(&self, elements: &FileColumns, scope: VisitScope) -> impl Iterator<Item = Position>;
 
     /// Borrow a derived spelling for a dictionary cell.

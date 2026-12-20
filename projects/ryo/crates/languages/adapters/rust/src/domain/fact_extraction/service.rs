@@ -10,6 +10,7 @@ use crate::domain::module_tree::constants::{CRATE, GLOB, SELF, SELF_TYPE, SUPER}
 use crate::domain::nodes::types::Node;
 use crate::domain::rust_columns::interface::RustColumnsServicePort as Columns;
 use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::LiteralBuffer;
 use crate::domain::syntax::types::{Kind, Leaf, LexemeText};
 use crate::domain::tokens::types::Token;
 use ryo_language::ByteSpan;
@@ -157,7 +158,12 @@ impl<I: Instruments, E: Columns> FactExtractionService<I, E> {
                     .children(tree.elements, literal)
                     .find(|each| self.kind(tree, *each) == Kind::Token(Token::String))?;
                 self.elements
-                    .decoded(tree.elements, tree.source, text)
+                    .decoded(
+                        tree.elements,
+                        tree.source,
+                        text,
+                        &mut LiteralBuffer::default(),
+                    )
                     .map(|value| NotePath(value.0.into_owned()))
             })
     }

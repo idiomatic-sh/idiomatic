@@ -1,5 +1,6 @@
 //! Rust grammar access to the canonical syntax columns.
 use crate::domain::spelling::types::RustSpelling;
+use crate::domain::syntax::types::LiteralBuffer;
 use crate::domain::syntax::types::LiteralValue;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::{
@@ -36,6 +37,7 @@ pub(crate) trait RustColumnsServicePort {
         file: &FileColumns,
         source: ByteSlice<'a>,
         at: Position,
+        buffer: &'a mut LiteralBuffer,
     ) -> Option<LiteralValue<'a>>;
     /// Property attached by the parser.
     fn property<'a>(&self, file: &'a FileColumns, at: Position, id: PropertyId)

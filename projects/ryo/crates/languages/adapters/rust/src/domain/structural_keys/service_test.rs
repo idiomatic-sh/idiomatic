@@ -35,7 +35,14 @@ fn check(service: &impl StructuralKeysServicePort) -> Value {
     let root = Position::from(0_u32);
     let keys = ryo_language::author::concepts::keys::factory::new(QuietKit);
     assert!(matches!(
-        service.build(&tree, &mut model.shape_words, root, &mut model.keys, &[]),
+        service.build(
+            &tree,
+            &mut model.shape_words,
+            root,
+            &mut model.keys,
+            &[],
+            &mut model.literal
+        ),
         ShapeStep::Built
     ));
     assert!(

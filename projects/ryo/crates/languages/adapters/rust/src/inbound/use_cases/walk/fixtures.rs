@@ -43,7 +43,9 @@ use ryo_language::walk::concepts::language::interface::LanguageServicePort;
 use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort as SyntaxReadServicePort;
 use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort as SyntaxOutboundPort;
 use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
-use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort as _;
+use ryo_language::walk::concepts::walk_provider::interface::{
+    WalkScratchServicePort as _, WalkServicePort as _,
+};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -300,7 +302,9 @@ impl<'a, W: WalkProviderServicePort, T: TreeRead> FillProbe<'a, W, T> {
             source,
             fields: FieldRequest::Wanted,
         };
-        W::UseCase::from((self.walk, tree, &mut scratch, &mut visitor)).walk(request)?;
+        let result = W::UseCase::from((self.walk, tree, &mut scratch, &mut visitor)).walk(request);
+        scratch.reset_after_file();
+        result?;
         Ok(FillSummary {
             answer: visitor.answer.expect("one visit per file"),
             columns: visitor.columns,

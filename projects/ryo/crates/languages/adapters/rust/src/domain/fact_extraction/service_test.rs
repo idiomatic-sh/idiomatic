@@ -10,7 +10,7 @@ use crate::inbound::use_cases::walk::fixtures::CountingKit;
 use crate::outbound::syntax::fixtures::script;
 use crate::outbound::syntax::fixtures::script::Piece;
 use ryo_language::FileId;
-use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::{ByteSlice, ValidatedSource};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -75,6 +75,7 @@ fn subject(scenario: Scenario) -> &'static str {
 
 #[test]
 fn succeeds() {
+    malformed_module_path_keeps_each_original_byte();
     let kit = CountingKit {
         point: Some("ryo_rust::domain::fact_extraction::service::NoteExtractor.note_of".into()),
         ..CountingKit::default()
@@ -145,4 +146,27 @@ fn check(service: &impl FactExtractionServicePort) {
         written: Vec::new(),
     };
     assert_eq!(service.note_of(&tree), expected);
+}
+
+fn malformed_module_path_keeps_each_original_byte() {
+    let (elements, _, text) = script::table_of(&module_with_path());
+    let mut raw = text.into_bytes();
+    let start = raw
+        .iter()
+        .position(|byte| *byte == b'"')
+        .expect("path literal")
+        + 1;
+    raw[start..start + 2].copy_from_slice(&[0xff, 0xfe]);
+    let validated = ValidatedSource::from(ByteSlice::from(raw.as_slice()));
+    let tree = RustTree {
+        elements: elements.as_ref(),
+        source: ByteSlice::from(&validated),
+        file: FileId::from(0),
+    };
+    let note =
+        super::factory::new(QuietKit, crate::fixtures::contracts::columns(QuietKit)).note_of(&tree);
+    assert_eq!(
+        note.declared[0].path,
+        Some(NotePath("\x01\x01iginal.rs".to_owned()))
+    );
 }

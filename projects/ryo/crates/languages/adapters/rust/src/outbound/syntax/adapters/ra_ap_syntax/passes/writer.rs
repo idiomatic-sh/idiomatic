@@ -1,10 +1,12 @@
 //! Project one live syntax segment and its optional token suffix.
 use super::super::constants::BOM;
 use super::super::schemas;
-use super::super::types::Frame;
+use super::super::types::{Event, Step};
 use super::RustPassesReader;
+use super::arguments;
 use super::arguments::ParseServicePort as _;
 use super::arguments::SegmentServicePort;
+use crate::domain::nodes::types::Node;
 use crate::domain::numeric_literals::constants::BASES;
 use crate::domain::numeric_literals::constants::DECIMAL;
 use crate::domain::numeric_literals::constants::F32_SUFFIX;
@@ -21,7 +23,9 @@ use crate::domain::numeric_literals::types::Radix;
 use crate::domain::syntax::constants::{NUMERIC_KIND, NUMERIC_SUFFIX, NUMERIC_VALUE};
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::LexemeText;
-use ra_ap_syntax::{NodeOrToken, SyntaxNode, WalkEvent};
+use crate::domain::syntax::types::{FieldBoundary, Frame, Kind};
+use ryo_language::connection::types::FieldRequest;
+
 use ryo_language::Count;
 use ryo_language::author::concepts::decoded::interface::DecodedServicePort as Decoded;
 use ryo_language::author::concepts::decoded::types::FloatBuffer;
@@ -178,8 +182,8 @@ impl<I: Instruments, T: TreeRead, D: Decoded> SourceStreamServicePort
                 &TopEntryPoint::SourceFile,
                 Count::from(whole.0.len() - text.len()),
             )
-            .root;
-        self.segment(root, whole, Offset::from(0), None);
+            .events;
+        self.segment(Cow::Owned(root), whole, Offset::from(0), None);
         self.instruments.leave(mark, &[]);
     }
 }
@@ -187,155 +191,190 @@ impl<I: Instruments, T: TreeRead, D: Decoded> SourceStreamServicePort
 impl<I: Instruments, T: TreeRead, D: Decoded> SegmentServicePort for RustPassesReader<'_, I, T, D> {
     fn segment(
         &mut self,
-        root: SyntaxNode,
-        text: LexemeText<'_>,
+        events: Cow<'_, [Event]>,
+        whole: LexemeText<'_>,
         base: Offset,
         host: Option<Position>,
     ) {
-        let writer = &mut *self.writer;
-        let demand = writer.token_demand();
-        let range = root.text_range();
+        let (Some(root), Some(last)) = (events.first(), events.last()) else {
+            return;
+        };
+        let relative = |event: &Event| u32::from(event.offset) - u32::from(root.offset);
+        let start = usize::try_from(u32::from(base)).unwrap_or(usize::MAX);
+        let length = usize::try_from(relative(last)).unwrap_or(usize::MAX);
+        let Some(text) = whole.0.get(start..start.saturating_add(length)) else {
+            return;
+        };
+        let demand = self.writer.token_demand();
         let first = match host {
             None => Position::from(0),
             Some(host) => {
-                writer
+                self.writer
                     .embed(
                         host,
                         EmbeddedText {
-                            text: NameText::from(text.0),
+                            text: NameText::from(text),
                             mapping: EmbeddedMapping::Exact(base),
                         },
                     )
                     .0
             }
         };
-        writer.defer_tokens();
+        self.writer.defer_tokens();
         let mut next = u32::from(first);
-        for event in root.preorder() {
-            match event {
-                WalkEvent::Enter(node) => {
-                    let from = node.text_range().start() - range.start();
+        self.scratch.stack.clear();
+        for (index, event) in events.iter().enumerate() {
+            let from = relative(event);
+            match event.step {
+                Step::Enter(kind) => {
+                    let at = Position::from(next);
+                    let mapped = schemas::kind_of(kind);
                     self.writer.enter_node(
-                        syntax_types::kind_bits(schemas::kind_of(node.kind())),
+                        syntax_types::kind_bits(mapped),
                         FieldCode::NO_FIELD,
-                        Offset::from(u32::from(from)),
+                        Offset::from(from),
                     );
-                    if node.kind() == SyntaxKind::MACRO_CALL
-                        && let Some(call) = text.0.get(
-                            usize::from(from)..usize::from(node.text_range().end() - range.start()),
-                        )
+                    if kind == SyntaxKind::MACRO_CALL
+                        && let Some(rest) = events.get(index..)
+                        && let Some(call) =
+                            arguments::invocation(rest, at, Offset::from(u32::from(base) + from))
+                        && let Some(name) = arguments::slice(whole, call.name)
+                        && !self.opaque.0.contains(&name.0)
                     {
-                        self.discover(
-                            &node,
-                            LexemeText(call),
-                            Position::from(next),
-                            Offset::from(u32::from(base) + u32::from(from)),
-                        );
+                        self.scratch.pending.push_back(call);
                     }
-                    if demand == TokenDemand::WithTokens
-                        && node.kind() == SyntaxKind::LITERAL
-                        && let Some(token) = node.first_token()
-                        && matches!(
-                            token.kind(),
-                            SyntaxKind::INT_NUMBER | SyntaxKind::FLOAT_NUMBER
-                        )
-                        && let Some(literal) = decoded(LexemeText(token.text()))
-                    {
-                        match literal.value {
-                            NumberValue::Integer(value) => {
-                                self.writer
-                                    .node_property(NUMERIC_KIND, NameText::from(INTEGER_NUMBER));
-                                let formatted = self
-                                    .writer
-                                    .node_property_fmt(NUMERIC_VALUE, format_args!("{}", value.0));
-                                debug_assert!(
-                                    formatted.is_ok(),
-                                    "write numeric value into a string"
-                                );
-                            }
-                            NumberValue::Float(bits) => {
-                                self.writer
-                                    .node_property(NUMERIC_KIND, NameText::from(FLOAT_NUMBER));
-                                self.writer.node_property(
-                                    NUMERIC_VALUE,
-                                    self.decoded
-                                        .binary64_text(bits, &mut FloatBuffer::default()),
-                                );
-                            }
-                        }
-                        if let Some(suffix) = literal.suffix {
-                            self.writer.node_property(NUMERIC_SUFFIX, suffix);
-                        }
-                    }
-                    next += 1;
-                }
-                WalkEvent::Leave(node) => self.writer.leave_node(Offset::from(u32::from(
-                    node.text_range().end() - range.start(),
-                ))),
-            }
-        }
-        if demand == TokenDemand::WithTokens {
-            let tokens = projections(root, first, &mut self.stack);
-            let _mixed = self.writer.materialize_tokens(tokens);
-        }
-    }
-}
-
-/// The stack owns only the open green nodes. Rust-analyzer shares their immutable
-/// subtrees, so projection needs no cursor allocation per node or token.
-fn projections(
-    root: SyntaxNode,
-    first: Position,
-    stack: &mut Vec<Frame>,
-) -> impl Iterator<Item = TokenProjection<'static>> {
-    stack.push(Frame {
-        node: root.green().to_owned(),
-        at: first,
-        next: ChildOrdinal::from(0),
-    });
-    drop(root);
-    let mut next = u32::from(first) + 1;
-    let mut offset = 0_u32;
-    std::iter::from_fn(move || {
-        loop {
-            let frame = stack.last_mut()?;
-            let ordinal = frame.next;
-            let Some(child) = frame
-                .node
-                .children()
-                .nth(usize::try_from(u32::from(ordinal)).unwrap_or(usize::MAX))
-            else {
-                let _closed = stack.pop();
-                continue;
-            };
-            frame.next = ChildOrdinal::from(u32::from(ordinal) + 1);
-            match child {
-                NodeOrToken::Node(inner) => {
-                    let node = inner.to_owned();
-                    stack.push(Frame {
-                        node,
-                        at: Position::from(next),
+                    self.scratch.stack.push(Frame {
+                        at,
+                        kind: mapped,
                         next: ChildOrdinal::from(0),
                     });
                     next += 1;
                 }
-                NodeOrToken::Token(token) => {
-                    let start = offset;
-                    offset += u32::from(token.text_len());
+                Step::Exit => {
+                    let _closed = self.scratch.stack.pop();
+                    self.writer.leave_node(Offset::from(from));
+                }
+                Step::Token(kind) => {
+                    let Some(parent) = self.scratch.stack.last() else {
+                        continue;
+                    };
+                    if self.fields == FieldRequest::Wanted
+                        && matches!(
+                            (parent.kind, kind),
+                            (Kind::Node(Node::IfExpr), SyntaxKind::ELSE_KW)
+                                | (Kind::Node(Node::Impl), SyntaxKind::FOR_KW)
+                                | (
+                                    Kind::Node(Node::RangeExpr | Node::RangePat),
+                                    SyntaxKind::DOT2 | SyntaxKind::DOT2EQ
+                                )
+                        )
+                    {
+                        self.scratch.boundaries.push(FieldBoundary {
+                            parent: parent.at,
+                            next: Position::from(next),
+                        });
+                    }
+                    if demand == TokenDemand::WithTokens
+                        && parent.kind == Kind::Node(Node::Literal)
+                        && matches!(kind, SyntaxKind::INT_NUMBER | SyntaxKind::FLOAT_NUMBER)
+                        && let Some(end) = events.get(index + 1)
+                        && let (Ok(lo), Ok(hi)) =
+                            (usize::try_from(from), usize::try_from(relative(end)))
+                        && let Some(raw) = text.get(lo..hi)
+                        && let Some(literal) = decoded(LexemeText(raw))
+                    {
+                        self.number(literal);
+                    }
+                }
+            }
+        }
+        if demand == TokenDemand::WithTokens {
+            // Consume the outer stream before allocating the mixed columns.
+            match events {
+                Cow::Owned(stream) => self.tokens(stream.into_iter(), first),
+                Cow::Borrowed(stream) => self.tokens(stream.iter().copied(), first),
+            }
+        }
+    }
+
+    fn tokens(&mut self, events: impl Iterator<Item = Event>, first: Position) {
+        let tokens = projections(events, first, &mut self.scratch.stack);
+        let _mixed = self.writer.materialize_tokens(tokens);
+    }
+
+    fn number(&mut self, literal: DecodedNumber<'_>) {
+        match literal.value {
+            NumberValue::Integer(value) => {
+                self.writer
+                    .node_property(NUMERIC_KIND, NameText::from(INTEGER_NUMBER));
+                let formatted = self
+                    .writer
+                    .node_property_fmt(NUMERIC_VALUE, format_args!("{}", value.0));
+                debug_assert!(formatted.is_ok(), "write numeric value into a string");
+            }
+            NumberValue::Float(bits) => {
+                self.writer
+                    .node_property(NUMERIC_KIND, NameText::from(FLOAT_NUMBER));
+                self.writer.node_property(
+                    NUMERIC_VALUE,
+                    self.decoded
+                        .binary64_text(bits, &mut FloatBuffer::default()),
+                );
+            }
+        }
+        if let Some(suffix) = literal.suffix {
+            self.writer.node_property(NUMERIC_SUFFIX, suffix);
+        }
+    }
+}
+
+/// Replay the same events, counting both nodes and tokens for sibling ordinals.
+fn projections<'a>(
+    events: impl Iterator<Item = Event> + 'a,
+    first: Position,
+    stack: &'a mut Vec<Frame>,
+) -> impl Iterator<Item = TokenProjection<'static>> + 'a {
+    stack.clear();
+    let mut events = events.peekable();
+    let origin = events.peek().map_or(0, |event| u32::from(event.offset));
+    let mut next = u32::from(first);
+    std::iter::from_fn(move || {
+        loop {
+            let event = events.next()?;
+            if event.step == Step::Exit {
+                let _closed = stack.pop();
+                continue;
+            }
+            let parent = stack.last_mut().map(|frame| {
+                let ordinal = frame.next;
+                frame.next = ChildOrdinal::from(u32::from(ordinal) + 1);
+                (frame.at, ordinal)
+            });
+            match event.step {
+                Step::Enter(kind) => {
+                    stack.push(Frame {
+                        at: Position::from(next),
+                        kind: schemas::kind_of(kind),
+                        next: ChildOrdinal::from(0),
+                    });
+                    next += 1;
+                }
+                Step::Token(kind) => {
+                    let following = events.peek()?;
+                    let (parent, ordinal) = parent?;
                     return Some(TokenProjection {
-                        parent: frame.at,
+                        parent,
                         ordinal,
-                        kind: syntax_types::kind_bits(schemas::kind_of(SyntaxKind::from(
-                            token.kind().0,
-                        ))),
+                        kind: syntax_types::kind_bits(schemas::kind_of(kind)),
                         field: FieldCode::NO_FIELD,
                         span: ByteSpan {
-                            start: Offset::from(start),
-                            end: Offset::from(offset),
+                            start: Offset::from(u32::from(event.offset) - origin),
+                            end: Offset::from(u32::from(following.offset) - origin),
                         },
                         text: TokenText::AsWritten,
                     });
                 }
+                Step::Exit => {}
             }
         }
     })

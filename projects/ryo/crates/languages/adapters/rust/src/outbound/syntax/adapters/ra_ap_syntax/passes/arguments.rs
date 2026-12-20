@@ -1,34 +1,34 @@
 //! Locate macro arguments on the live syntax tree and visit them in FIFO order.
-use super::super::constants::BOM;
 use super::super::constants::{ARRAY_ROOTS, LIST_ROOTS, MATCHES, VEC};
 use super::super::types::MacroArgument;
+use super::super::types::{Event, Step};
 use super::super::types::{ParseStatus, ParsedRust};
 use super::RustPassesReader;
+use crate::domain::numeric_literals::types::DecodedNumber;
 use crate::domain::syntax::types::LexemeText;
+use crate::domain::syntax::types::MacroCall;
 use ra_ap_parser::StrStep;
 use ra_ap_parser::{LexedStr, PrefixEntryPoint, Step as RaApParserStep, TopEntryPoint};
-use ra_ap_syntax::SyntaxTreeBuilder;
-use ra_ap_syntax::{Edition, NodeOrToken, SyntaxKind, SyntaxNode};
+use ra_ap_syntax::{Edition, SyntaxKind};
+use ryo_language::ByteSpan;
 use ryo_language::Count;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::{Instruments, PointName};
 use ryo_language::{NameText, Offset, Position, TreeReadServicePort as TreeRead};
+use std::borrow::Cow;
 
 /// Build live Rust roots and discover valid macro argument trees.
 pub(super) trait ParseServicePort {
     /// Parse one entry point, reporting diagnostics only for the source file.
     fn parse(&mut self, text: LexemeText<'_>, entry: &TopEntryPoint, bom: Count) -> ParsedRust;
     /// Queue valid arguments for one host.
-    fn discover(&mut self, call: &SyntaxNode, source: LexemeText<'_>, host: Position, base: Offset);
+    fn expand(&mut self, call: MacroCall, source: LexemeText<'_>) -> Option<()>
+    where
+        Self: SegmentServicePort;
     /// Split the expression, pattern and optional guard of a matches invocation.
-    fn matched(
-        &mut self,
-        text: LexemeText<'_>,
-        start: Offset,
-        host: Position,
-    ) -> Option<Vec<MacroArgument>>;
+    fn matched(&mut self, text: LexemeText<'_>, start: Offset) -> Option<Vec<MacroArgument>>;
     /// Require a clean argument parse.
-    fn read_as(&mut self, text: LexemeText<'_>, entry: &TopEntryPoint) -> Option<SyntaxNode>;
+    fn read_as(&mut self, text: LexemeText<'_>, entry: &TopEntryPoint) -> Option<Vec<Event>>;
 }
 impl<I, T: TreeRead, D> ParseServicePort for RustPassesReader<'_, I, T, D> {
     /// Keep the parser's original diagnostic order, including lexer ranges.
@@ -53,19 +53,38 @@ impl<I, T: TreeRead, D> ParseServicePort for RustPassesReader<'_, I, T, D> {
                 offset(Count::from(range.end)),
             );
         }
-        let mut builder = SyntaxTreeBuilder::default();
+        // Retain only the compact event stream through the two projections.
+        // No Parse or syntax root escapes to a background destructor.
+        let mut events = Vec::with_capacity(lexed.len());
+        let mut cursor = 0_u32;
         let whole = lexed.intersperse_trivia(&output, &mut |step| match step {
             StrStep::Enter { kind } => {
-                builder.start_node(kind);
+                events.push(Event {
+                    offset: Offset::from(cursor),
+                    step: Step::Enter(kind),
+                });
                 if bom > 0 && kind == SyntaxKind::SOURCE_FILE {
-                    builder.token(SyntaxKind::WHITESPACE, BOM);
+                    events.push(Event {
+                        offset: Offset::from(cursor),
+                        step: Step::Token(SyntaxKind::WHITESPACE),
+                    });
+                    cursor = u32::try_from(bom).unwrap_or(u32::MAX);
                 }
             }
             StrStep::Token {
                 kind,
                 text: spelling,
-            } => builder.token(kind, spelling),
-            StrStep::Exit => builder.finish_node(),
+            } => {
+                events.push(Event {
+                    offset: Offset::from(cursor),
+                    step: Step::Token(kind),
+                });
+                cursor += u32::try_from(spelling.len()).unwrap_or(u32::MAX);
+            }
+            StrStep::Exit => events.push(Event {
+                offset: Offset::from(cursor),
+                step: Step::Exit,
+            }),
             StrStep::Error { msg, pos } => report(
                 NameText::from(msg),
                 offset(Count::from(pos)),
@@ -73,58 +92,30 @@ impl<I, T: TreeRead, D> ParseServicePort for RustPassesReader<'_, I, T, D> {
             ),
         });
         debug_assert!(whole, "top-level parsers consume the entire input");
-        ParsedRust {
-            root: builder.finish().syntax_node(),
-            status,
-        }
+        ParsedRust { events, status }
     }
 
-    fn discover(
-        &mut self,
-        call: &SyntaxNode,
-        source: LexemeText<'_>,
-        host: Position,
-        base: Offset,
-    ) {
-        let Some(tree) = call
-            .children()
-            .find(|node| node.kind() == SyntaxKind::TOKEN_TREE)
-        else {
-            return;
-        };
-        let Some(path) = call.children().find(|node| node.kind() == SyntaxKind::PATH) else {
-            return;
-        };
-        let Some(token) = path.last_token() else {
-            return;
-        };
-        let name = token.text();
-        if self.opaque.0.contains(&name) {
-            return;
-        }
-        let relative = tree.text_range().start() - call.text_range().start();
-        let from = usize::from(relative);
-        let Some(text) = source
-            .0
-            .get(from..from + usize::from(tree.text_range().len()))
-        else {
-            return;
-        };
+    fn expand(&mut self, call: MacroCall, source: LexemeText<'_>) -> Option<()>
+    where
+        Self: SegmentServicePort,
+    {
+        let name = slice(source, call.name)?.0;
+        let text = slice(source, call.tree)?.0;
+        let host = call.host;
+        let start = u32::from(call.tree.start);
         if !matches!(
             (text.as_bytes().first(), text.as_bytes().last()),
             (Some(b'('), Some(b')')) | (Some(b'['), Some(b']')) | (Some(b'{'), Some(b'}'))
         ) {
-            return;
+            return None;
         }
-        let Some(inside) = text.get(1..text.len() - 1) else {
-            return;
-        };
-        let start = u32::from(base) + u32::from(relative);
+        let inside = text.get(1..text.len() - 1)?;
         if name == MATCHES {
-            if let Some(pieces) = self.matched(LexemeText(inside), Offset::from(start + 1), host) {
-                self.pending.extend(pieces);
+            // Validate every part before committing the first segment.
+            for piece in self.matched(LexemeText(inside), Offset::from(start + 1))? {
+                self.segment(Cow::Owned(piece.events), source, piece.base, Some(host));
             }
-            return;
+            return Some(());
         }
         let (open, close, roots) = if name == VEC {
             ('[', ']', ARRAY_ROOTS.as_slice())
@@ -138,33 +129,28 @@ impl<I, T: TreeRead, D> ParseServicePort for RustPassesReader<'_, I, T, D> {
             wrapped = format!("{open}{inside}{close}");
             &wrapped
         };
-        let Some(root) = self.read_as(LexemeText(input), &TopEntryPoint::Expr) else {
-            return;
-        };
-        if !roots.contains(&root.kind()) {
-            return;
+        let events = self.read_as(LexemeText(input), &TopEntryPoint::Expr)?;
+        if !matches!(events.first()?.step, Step::Enter(kind) if roots.contains(&kind)) {
+            return None;
         }
-        for child in root.children() {
+        for child in children(&events) {
             let node = if name == VEC {
                 child
             } else {
                 named_value(child)
             };
-            self.pending.push_back(MacroArgument {
-                host,
-                base: Offset::from(start + u32::from(node.text_range().start())),
-                node,
-            });
+            self.segment(
+                Cow::Borrowed(node),
+                source,
+                Offset::from(start + u32::from(node.first()?.offset)),
+                Some(host),
+            );
         }
+        Some(())
     }
 
     /// Split matches! at its top-level expression, pattern and optional guard.
-    fn matched(
-        &mut self,
-        text: LexemeText<'_>,
-        start: Offset,
-        host: Position,
-    ) -> Option<Vec<MacroArgument>> {
+    fn matched(&mut self, text: LexemeText<'_>, start: Offset) -> Option<Vec<MacroArgument>> {
         let lexed = LexedStr::new(Edition::CURRENT, text.0);
         if lexed.errors().next().is_some() {
             return None;
@@ -212,42 +198,110 @@ impl<I, T: TreeRead, D> ParseServicePort for RustPassesReader<'_, I, T, D> {
                     return None;
                 };
                 Some(MacroArgument {
-                    host,
                     base: Offset::from(u32::from(start) + relative),
-                    node: self.read_as(LexemeText(text.0.get(from..to)?), &entry)?,
+                    events: self.read_as(LexemeText(text.0.get(from..to)?), &entry)?,
                 })
             })
             .collect()
     }
 
     /// Refuse incomplete syntax instead of publishing partial macro arguments.
-    fn read_as(&mut self, text: LexemeText<'_>, entry: &TopEntryPoint) -> Option<SyntaxNode> {
-        let ParsedRust { root, status } = self.parse(text, entry, Count::from(0_usize));
+    fn read_as(&mut self, text: LexemeText<'_>, entry: &TopEntryPoint) -> Option<Vec<Event>> {
+        let ParsedRust { events, status } = self.parse(text, entry, Count::from(0_usize));
         (status == ParseStatus::Clean
-            && !root
-                .descendants()
-                .any(|node| node.kind() == SyntaxKind::ERROR))
-        .then_some(root)
+            && !events
+                .iter()
+                .any(|event| event.step == Step::Enter(SyntaxKind::ERROR)))
+        .then_some(events)
     }
 }
+
+/// Yield each direct node child as a balanced slice of parser events.
+fn children(events: &[Event]) -> impl Iterator<Item = &[Event]> {
+    let mut depth = 0_usize;
+    let mut start = 0;
+    events
+        .iter()
+        .enumerate()
+        .skip(1)
+        .map_while(move |(index, event)| {
+            match event.step {
+                Step::Enter(_) => {
+                    if depth == 0 {
+                        start = index;
+                    }
+                    depth += 1;
+                }
+                Step::Exit => {
+                    depth = depth.checked_sub(1)?;
+                    if depth == 0 {
+                        return Some(events.get(start..=index));
+                    }
+                }
+                Step::Token(_) => {}
+            }
+            Some(None)
+        })
+        .flatten()
+}
+
+/// Borrow a macro name or delimited argument list at its original byte offsets.
+pub(super) fn slice(source: LexemeText<'_>, span: ByteSpan) -> Option<LexemeText<'_>> {
+    let start = usize::try_from(u32::from(span.start)).unwrap_or(usize::MAX);
+    let end = usize::try_from(u32::from(span.end)).unwrap_or(usize::MAX);
+    source.0.get(start..end).map(LexemeText)
+}
+
+/// Locate the macro name and delimiters before releasing the current stream.
+pub(super) fn invocation(events: &[Event], host: Position, base: Offset) -> Option<MacroCall> {
+    let origin = u32::from(events.first()?.offset);
+    let absolute = |offset: Offset| Offset::from(u32::from(base) + (u32::from(offset) - origin));
+    let mut nodes = children(events);
+    let path = nodes.find(
+        |node| matches!(node.first(), Some(event) if event.step == Step::Enter(SyntaxKind::PATH)),
+    )?;
+    let tree = nodes.find(|node| matches!(node.first(), Some(event) if event.step == Step::Enter(SyntaxKind::TOKEN_TREE)))?;
+    let token = path
+        .iter()
+        .rev()
+        .find(|event| matches!(event.step, Step::Token(_)))?;
+    Some(MacroCall {
+        host,
+        name: ByteSpan {
+            start: absolute(token.offset),
+            end: absolute(path.last()?.offset),
+        },
+        tree: ByteSpan {
+            start: absolute(tree.first()?.offset),
+            end: absolute(tree.last()?.offset),
+        },
+    })
+}
+
 /// A named argument contributes only its right-hand value.
-fn named_value(node: SyntaxNode) -> SyntaxNode {
-    if node.kind() == SyntaxKind::BIN_EXPR {
-        let mut children = node.children();
-        let mut operators = node
-            .children_with_tokens()
-            .filter_map(NodeOrToken::into_token)
-            .filter(|token| !token.kind().is_trivia());
-        if let (Some(label), Some(value), None) =
-            (children.next(), children.next(), children.next())
-            && label.kind() == SyntaxKind::PATH_EXPR
-            && label.first_token().is_some_and(|token| {
-                token.kind() == SyntaxKind::IDENT && token.text_range() == label.text_range()
-            })
-            && operators
-                .next()
-                .is_some_and(|token| token.kind() == SyntaxKind::EQ)
-            && operators.next().is_none()
+fn named_value(node: &[Event]) -> &[Event] {
+    if matches!(node.first(),Some(event) if event.step == Step::Enter(SyntaxKind::BIN_EXPR)) {
+        let mut nodes = children(node);
+        if let (Some(label), Some(value), None) = (nodes.next(), nodes.next(), nodes.next())
+            && matches!(label.first(),Some(event) if event.step == Step::Enter(SyntaxKind::PATH_EXPR))
+            && label
+                .iter()
+                .filter_map(|event| match event.step {
+                    Step::Token(kind) => Some(kind),
+                    Step::Enter(_) | Step::Exit => None,
+                })
+                .eq([SyntaxKind::IDENT])
+            && node
+                .get(1 + label.len()..node.len() - 1 - value.len())
+                .is_some_and(|between| {
+                    between
+                        .iter()
+                        .filter_map(|event| match event.step {
+                            Step::Token(kind) if !kind.is_trivia() => Some(kind),
+                            Step::Enter(_) | Step::Token(_) | Step::Exit => None,
+                        })
+                        .eq([SyntaxKind::EQ])
+                })
         {
             return value;
         }
@@ -257,11 +311,15 @@ fn named_value(node: SyntaxNode) -> SyntaxNode {
 
 /// A source or a macro argument must be complete before the next root opens.
 pub(super) trait SegmentServicePort {
+    /// Publish scalar properties while the literal node is open.
+    fn number(&mut self, literal: DecodedNumber<'_>);
+    /// Complete the requested token suffix for a closed segment.
+    fn tokens(&mut self, events: impl Iterator<Item = Event>, first: Position);
     /// Complete a live root before opening the next segment.
     fn segment(
         &mut self,
-        root: SyntaxNode,
-        text: LexemeText<'_>,
+        events: Cow<'_, [Event]>,
+        whole: LexemeText<'_>,
         base: Offset,
         host: Option<Position>,
     );
@@ -273,10 +331,10 @@ pub(in super::super) trait ArgumentExpansionServicePort {
 }
 impl<I: Instruments, T, D> ArgumentExpansionServicePort for RustPassesReader<'_, I, T, D>
 where
-    Self: SegmentServicePort,
+    Self: SegmentServicePort + ParseServicePort,
 {
     fn expand_arguments(&mut self, whole: LexemeText<'_>) -> Result<(), WalkError> {
-        if self.pending.is_empty() {
+        if self.scratch.pending.is_empty() {
             return Ok(());
         }
         let mark = self.instruments.enter(PointName::from(concat!(
@@ -284,20 +342,8 @@ where
             stringify!(::),
             stringify!(RustPassesReader.expand_arguments)
         )));
-        while let Some(argument) = self.pending.pop_front() {
-            let start = usize::try_from(u32::from(argument.base))
-                .map_err(|_overflow| WalkError::Library)?;
-            let length = usize::from(argument.node.text_range().len());
-            let text = whole
-                .0
-                .get(start..start + length)
-                .ok_or(WalkError::Library)?;
-            self.segment(
-                argument.node,
-                LexemeText(text),
-                argument.base,
-                Some(argument.host),
-            );
+        while let Some(call) = self.scratch.pending.pop_front() {
+            let _accepted = self.expand(call, whole);
         }
         self.instruments.leave(mark, &[]);
         Ok(())

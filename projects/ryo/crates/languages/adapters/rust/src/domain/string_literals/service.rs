@@ -106,6 +106,7 @@ impl<
             stringify!(StringLiteralsService.string_literal_rows)
         )));
         let tree = &file.tree;
+        let buffer = &mut file.model.literal;
         let wanted = [
             syntax_types::kind_bits(Kind::Node(Node::Literal)),
             syntax_types::kind_bits(Kind::Token(Token::String)),
@@ -120,7 +121,9 @@ impl<
                 let StringToken::Token(string) = self.string_token(tree, at) else {
                     return None;
                 };
-                let decoded = self.columns.decoded(tree.elements, tree.source, string)?;
+                let decoded = self
+                    .columns
+                    .decoded(tree.elements, tree.source, string, buffer)?;
                 let owner = self.scopes.owner(tree, at);
                 Some(StringLiteralRow {
                     occurrence: self.cells.node_id(tree.file, at),

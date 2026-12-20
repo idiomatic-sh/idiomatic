@@ -60,7 +60,7 @@ fn classified_function(service: &impl FieldsServicePort<Instruments = QuietKit>)
     writer.leave_node(9_u32.into());
     let mut fields = writer.take_fields();
     for (index, field) in (0_u32..=u32::MAX).zip(&mut fields.0) {
-        *field = service.classify()(writer.as_ref(), Position::from(index));
+        *field = service.classify(&[])(writer.as_ref(), Position::from(index));
     }
     writer.publish_fields(fields);
     let _published = TreeRead::finished(writer).as_ref();
@@ -111,7 +111,7 @@ fn check(service: &impl FieldsServicePort<Instruments = QuietKit>) {
     let name = service.field_bits(Field::Name);
     assert_eq!(&table.as_ref()[name], &[Position::from(1_u32)]);
     assert_eq!(
-        service.classify()(table.as_ref(), Position::from(1_u32)),
+        service.classify(&[])(table.as_ref(), Position::from(1_u32)),
         ryo_language::FieldCode(1_u16)
     );
     assert_eq!(

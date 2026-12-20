@@ -1,5 +1,6 @@
 //! Contract for assigning Rust grammar field roles to elements under their parents.
 use crate::domain::labels::types::Field;
+use crate::domain::syntax::types::FieldBoundary;
 use ryo_language::FieldCode;
 use ryo_language::FileColumns;
 use ryo_language::Instruments as InstrumentsPort;
@@ -18,5 +19,8 @@ pub(crate) trait FieldsServicePort {
     fn vocabulary(&self) -> FieldNames;
 
     /// Bind the worker's column reader for the duration of the tree's field pass.
-    fn classify(&self) -> impl Fn(&FileColumns, Position) -> FieldCode + '_;
+    fn classify<'a>(
+        &'a self,
+        boundaries: &'a [FieldBoundary],
+    ) -> impl Fn(&FileColumns, Position) -> FieldCode + 'a;
 }

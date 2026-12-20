@@ -1,13 +1,14 @@
 //! Convert Rust grammar kinds and preserve original byte offsets during recovery.
-use super::constants::{CRLF, UNREADABLE};
-use super::types::Repaired;
+use super::constants::CRLF;
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
-use crate::domain::syntax::types::{LexemeText, LiteralValue};
+use crate::domain::syntax::types::Repaired;
+use crate::domain::syntax::types::{LexemeText, LiteralBuffer, LiteralInput, LiteralValue};
 use crate::domain::tokens::types::Token;
 use ra_ap_syntax::SyntaxKind;
 use ryo_language::author::types::ValidatedSource;
+use ryo_language::{ByteSpan, Offset};
 use std::borrow::Cow;
 
 /// Expands an exhaustive `const fn kind_of(SyntaxKind) -> Kind` mapping without a catch-all arm.
@@ -363,58 +364,57 @@ syntax_kind_map! {
 
 /// The text of `source`, replacing invalid UTF-8 bytes with `UNREADABLE` so byte offsets are preserved.
 pub(super) fn repaired<'a>(source: &ValidatedSource<'a>, length: usize) -> Repaired<'a> {
-    let prefix = <&str>::from(source);
-    if prefix.len() == length {
-        return Repaired(Cow::Borrowed(prefix));
-    }
-    let mut text = String::with_capacity(length);
-    text.push_str(prefix);
-    for run in source.as_ref() {
-        text.extend((text.len()..run.start).map(|_| UNREADABLE));
-        text.push_str(run.text);
-    }
-    text.extend((text.len()..length).map(|_| UNREADABLE));
-    Repaired(Cow::Owned(text))
+    Repaired::from((
+        source,
+        ByteSpan {
+            start: Offset::from(0),
+            end: Offset::from(u32::try_from(length).unwrap_or(u32::MAX)),
+        },
+    ))
 }
 
 /// Syntax words retain quotes and escapes. Only literal readers request the value.
-pub(super) fn string_value(written: LexemeText<'_>) -> Option<LiteralValue<'_>> {
-    LiteralSchema(written).into()
+pub(super) fn string_value(input: LiteralInput<'_>) -> Option<LiteralValue<'_>> {
+    LiteralSchema(input).into()
 }
 
-/// A Rust token with its original delimiters and escape sequences.
-struct LiteralSchema<'a>(LexemeText<'a>);
+/// A Rust token with its original delimiters and a destination for normalized text.
+struct LiteralSchema<'a>(LiteralInput<'a>);
 impl<'a> From<LiteralSchema<'a>> for Option<LiteralValue<'a>> {
-    fn from(LiteralSchema(LexemeText(written)): LiteralSchema<'a>) -> Self {
-        unescaped(written).map(LiteralValue)
+    fn from(LiteralSchema(LiteralInput(LexemeText(written), buffer)): LiteralSchema<'a>) -> Self {
+        unescaped(written, buffer).map(|text| LiteralValue(Cow::Borrowed(text)))
     }
 }
 
-/// Borrow plain literal contents and allocate only for normalized values.
-fn unescaped(written: &str) -> Option<Cow<'_, str>> {
+/// Borrow plain literal contents or normalize into the worker's reusable buffer.
+fn unescaped<'a>(written: &'a str, buffer: &'a mut LiteralBuffer) -> Option<&'a str> {
+    let value = &mut buffer.0;
+    value.clear();
     if let Some(raw) = written.strip_prefix('r') {
         let hashes = raw.len() - raw.trim_start_matches('#').len();
-        let inner = raw.get(hashes + 1..raw.len().checked_sub(hashes + 1)?)?;
-        return Some(if inner.contains(CRLF) {
-            Cow::Owned(inner.replace(CRLF, "\n"))
-        } else {
-            Cow::Borrowed(inner)
-        });
+        let mut inner = raw.get(hashes + 1..raw.len().checked_sub(hashes + 1)?)?;
+        if !inner.contains(CRLF) {
+            return Some(inner);
+        }
+        while let Some((line, rest)) = inner.split_once(CRLF) {
+            value.push_str(line);
+            value.push('\n');
+            inner = rest;
+        }
+        value.push_str(inner);
+        return Some(value);
     }
     let inner = written.strip_prefix('"')?.strip_suffix('"')?;
     if !inner.contains(['\\', '\r']) {
-        return Some(Cow::Borrowed(inner));
+        return Some(inner);
     }
-    let mut value = Some(String::with_capacity(inner.len()));
+    let mut valid = Some(());
     rustc_literal_escaper::unescape_str(inner, |_, character| match character {
-        Ok(ch) => {
-            if let Some(text) = &mut value {
-                text.push(ch);
-            }
-        }
-        Err(_) => value = None,
+        Ok(ch) => value.push(ch),
+        Err(_) => valid = None,
     });
-    value.map(Cow::Owned)
+    valid?;
+    Some(value)
 }
 
 #[cfg(test)]

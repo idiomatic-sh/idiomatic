@@ -35,7 +35,12 @@ impl<I: Instruments, S: Keys, W: SymbolTableServicePort> ModelServicePort
     fn clear(&self, indexes: &mut ReadIndexes) {
         self.keys.clear_keys(&mut indexes.keys);
         self.words.clear_symbols(&mut indexes.shape_words);
+        indexes.literal.0.clear();
+        indexes.literal.0.shrink_to(32 * 1024);
         indexes.classes.clear();
+        if indexes.classes.capacity() > 16_384 {
+            indexes.classes.shrink_to(4096);
+        }
         indexes.prepared = None;
         indexes.line_starts.clear();
     }

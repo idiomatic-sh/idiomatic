@@ -126,3 +126,6 @@ pub(crate) const SHAPES_INCOMPLETE: &str = "expression shapes require a complete
 
 /// A numeric literal a compiler refuses (a digit outside its base, past 128 bits, a suffix naming no numeric type) has no value.
 pub(crate) const NUMBER_UNREAD: &str = "a numeric literal the compiler refuses has no value";
+
+/// What a byte that is not part of a character is read as: one byte the lexer reports, so the offsets of the rest do not move.
+pub(crate) const UNREADABLE: char = '\u{1}';

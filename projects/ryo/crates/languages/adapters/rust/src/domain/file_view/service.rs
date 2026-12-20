@@ -8,16 +8,16 @@ use crate::domain::spelling::types::DeclarationState;
 use crate::domain::spelling::types::Names as NameBuffer;
 use crate::domain::spelling::types::RustSpelling;
 use ryo_language::Dictionary;
-use ryo_language::FileColumns;
 use ryo_language::Instruments;
 use ryo_language::InternServicePort as Dictionaries;
 use ryo_language::NameText;
 use ryo_language::PointName;
 use ryo_language::Position;
+use ryo_language::Symbol;
 use ryo_language::TextBytes;
 use ryo_language::author::concepts::symbol_table::types::SymbolText;
 use ryo_language::author::types::ByteSlice;
-use ryo_language::{FileSummary, Symbol};
+use ryo_language::{Element, EmbeddedSpans, FileColumns};
 
 /// Walked-file access shared by all readers on a worker.
 #[derive(Clone, Debug)]
@@ -78,13 +78,36 @@ impl<D: Dictionaries, I: Instruments, E: Columns, S: SpellingServicePort> FileVi
     }
 
     fn visited(&self, elements: &FileColumns, scope: VisitScope) -> impl Iterator<Item = Position> {
-        let end = match scope {
-            VisitScope::OwnOnly => u32::from(self.elements.own_end(elements)),
-            VisitScope::WithExpansions => {
-                u32::try_from(usize::from(FileSummary::from(elements).elements)).unwrap_or(u32::MAX)
-            }
-        };
-        (0_u32..end).map(Position::from)
+        // Each root starts a separate preorder. Child ordinals let us climb
+        // to the next sibling without allocating a traversal stack.
+        let first = (u32::from(self.elements.own_end(elements)) > 0).then_some(Position::from(0));
+        let expansions = EmbeddedSpans::from(elements)
+            .take(if scope == VisitScope::WithExpansions {
+                usize::MAX
+            } else {
+                0
+            })
+            .map(|segment| segment.root);
+        first.into_iter().chain(expansions).flat_map(move |root| {
+            std::iter::successors(Some(root), move |&at| {
+                let mut row = Element::from((elements, at));
+                if let Some(child) = row.children.first() {
+                    return Some(*child);
+                }
+                let mut cursor = at;
+                while cursor != root {
+                    cursor = row.parent;
+                    let next = usize::try_from(u32::from(row.ordinal))
+                        .unwrap_or(usize::MAX)
+                        .checked_add(1)?;
+                    row = Element::from((elements, cursor));
+                    if let Some(sibling) = row.children.get(next) {
+                        return Some(*sibling);
+                    }
+                }
+                None
+            })
+        })
     }
 
     fn derived(&self, names: &mut NameBuffer, text: NameText<'_>) -> RustSpelling {

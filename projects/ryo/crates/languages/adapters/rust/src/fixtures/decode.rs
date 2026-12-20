@@ -4,6 +4,7 @@ use crate::domain::spelling::types::RustSpelling;
 use crate::domain::syntax::constants::{NUMERIC_KIND, NUMERIC_VALUE};
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::types::LiteralBuffer;
 use crate::domain::syntax::types::LiteralValue;
 use crate::domain::tokens::types::Token;
 use ryo_language::ByteSpan;
@@ -250,12 +251,13 @@ impl<C: RustColumnsServicePort> RustColumnsServicePort for Selected<C> {
         file: &FileColumns,
         source: ByteSlice<'a>,
         at: Position,
+        buffer: &'a mut LiteralBuffer,
     ) -> Option<LiteralValue<'a>> {
         if let Change::Text(count) = &self.1 {
             let _previous = count.fetch_add(1, Ordering::Relaxed);
             return Some(LiteralValue(Cow::Borrowed("selected.rs")));
         }
-        self.0.decoded(file, source, at)
+        self.0.decoded(file, source, at, buffer)
     }
     fn property<'a>(
         &self,
