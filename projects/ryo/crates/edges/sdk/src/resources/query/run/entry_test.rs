@@ -15,8 +15,8 @@ use super::super::types::{self as query_types, DeclaredLanguage};
 use super::super::validate::types::QueryTextSchema;
 use super::errors::{RegistrationError, RunError, SchedulerError};
 use super::types::{
-    BasisPoints, LanguageRegistrations, MemoryBudget, ProviderWiring, RowLimit, RunReport,
-    RunRequest, Runner, WorkerCount, WorkerPool, Workers,
+    BasisPoints, LanguageRegistrations, MemoryBudget, ProviderWiring, RepositoryRowsUseCaseImpl,
+    RowLimit, RunReport, RunRequest, Runner, WorkerCount, WorkerPool, Workers,
 };
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::query::types::{Cell, CellNumber, RyoQlQuery, Slot};
@@ -74,10 +74,12 @@ use ryo_query::inbound::use_cases::query::types::BatchQueryOutcomes;
 use ryo_query::inbound::use_cases::query::types::BatchQueryRequests;
 use ryo_query::inbound::use_cases::query::types::QueryKeptScopes;
 use ryo_query::inbound::use_cases::query::types::{
-    BatchQueryRequest, FailedPort, MemorySelection, QueryBatchReport, QueryBuildIdentity,
-    QueryCacheKeepOutcome, QueryCacheSnapshot, QueryDiagnostic, QueryMemoryBytes,
-    QueryReport as CoreQueryReport, QueryRoundTally, RefusalAttribution,
-    RunReport as CoreRunReport, RunRequest as CoreRunRequest, SessionReportOutput,
+    BatchQueryRequest, DiskListing, FailedPort, MemorySelection, QueryBatchReport,
+    QueryBuildIdentity, QueryCacheKeepOutcome, QueryCacheSnapshot, QueryCorpus, QueryDiagnostic,
+    QueryLanguage, QueryMemoryBytes, QueryNumber, QueryProjectScope,
+    QueryReport as CoreQueryReport, QueryRoundTally, QueryRule, RefusalAttribution,
+    RuleApplicability, RulePathFilter, RunReport as CoreRunReport, RunRequest as CoreRunRequest,
+    SessionReportOutput,
 };
 use ryo_relations::catalog::types::{
     Expansions, NameRef, OptionalCapability, Provenance, Relation,
@@ -107,6 +109,7 @@ use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
 use ryo_validate::inbound::use_cases::validate::types::{ValidateReport, ValidateRequest};
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::{Error as IoError, ErrorKind};
 use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -336,6 +339,8 @@ enum RunCase {
     RunPropagatesMemoryProbeFailure,
     /// `LanguageRegistrations` rejects invalid vocabularies, duplicate language names, and conflicting named relations.
     RejectsDuplicateAndConflictingRegistrations,
+    /// `RepositoryRowsUseCaseImpl::query_batch_with_tally` counts each refused slot and submitted rule.
+    RepositoryRowsBatchTallyCountsRefusedSlotsAndRules,
 }
 
 /// Structured observation returned by each succeeding scenario.
@@ -347,6 +352,8 @@ enum RunVerdict {
     Unavailable,
     /// Recorder coverage of the selected root and module grammars.
     Grammar,
+    /// `RepositoryRowsUseCaseImpl::query_batch_with_tally` refused-slot and rule counter check.
+    BatchRefusalTally,
     /// Pool sizing, clamping, and empty-batch measurement check.
     PoolAndEmpty {
         /// `default_with` worker count matches `host_parallelism()`.
@@ -716,6 +723,14 @@ const CASES: &[Case<Input, Value, Failure>] = &[
             duplicate_rejected: true,
             conflict_rejected: true,
         }),
+    },
+    Case {
+        name: CaseName(
+            "RepositoryRowsUseCaseImpl batch tally counts each refused slot and all submitted rules",
+        ),
+        word: Word::Succeeds,
+        input: || RunCase::RepositoryRowsBatchTallyCountsRefusedSlotsAndRules,
+        expect: Expect::Value(RunVerdict::BatchRefusalTally),
     },
 ];
 
@@ -2102,6 +2117,9 @@ fn subject(case: RunCase) -> Result<RunVerdict, RunCaseError> {
         RunCase::RunEnforcesFixedBudget => check_memory_probe_case(false),
         RunCase::RunPropagatesMemoryProbeFailure => check_memory_probe_case(true),
         RunCase::RejectsDuplicateAndConflictingRegistrations => check_registration_rejections(),
+        RunCase::RepositoryRowsBatchTallyCountsRefusedSlotsAndRules => {
+            Ok(check_repository_rows_batch_tally())
+        }
     }
 }
 
@@ -2362,7 +2380,6 @@ impl QueryUseCase for EchoValidBatch {
         &self,
         requests: BatchQueryRequests,
     ) -> QueryBatchReport<CoreQueryError> {
-        use ryo_query::inbound::use_cases::query::types::QueryNumber;
         let calls = i64::try_from(requests.len()).expect("calls");
         let rules: usize = requests.iter().map(|req| req.rules.len()).sum();
         let rules = i64::try_from(rules).expect("rules");
@@ -2398,16 +2415,7 @@ impl QueryUseCase for EchoValidBatch {
     }
 }
 
-#[test]
-fn repository_rows_batch_tally_counts_each_refused_slot_and_all_submitted_rules() {
-    use ryo_plan::lower::schema::RuleId as CoreRuleId;
-    use ryo_query::inbound::use_cases::query::types::{
-        DiskListing, QueryCorpus, QueryDiagnostic, QueryLanguage, QueryNumber, QueryProjectScope,
-        QueryRule, RuleApplicability, RulePathFilter,
-    };
-    use ryo_ryoql::ryo_ql_syntax::schema::RyoQlQuery as CoreQuery;
-    use std::collections::BTreeMap;
-
+fn check_repository_rows_batch_tally() -> RunVerdict {
     let dir = tempfile::tempdir().expect("tempdir");
     let existing = dir.path().join("existing");
     fs::create_dir_all(&existing).expect("create existing");
@@ -2419,7 +2427,7 @@ fn repository_rows_batch_tally_counts_each_refused_slot_and_all_submitted_rules(
                 CoreRuleId::from(RuleId::try_from(*name).expect("id")),
                 QueryRule {
                     observations: Vec::new(),
-                    query: CoreQuery::from(
+                    query: CoreRyoQlQuery::from(
                         RyoQlQuery::try_from("let f = source(); emit f subject file key(file);")
                             .expect("query"),
                     ),
@@ -2441,7 +2449,7 @@ fn repository_rows_batch_tally_counts_each_refused_slot_and_all_submitted_rules(
         }
     };
 
-    let wrapper = super::types::RepositoryRowsUseCaseImpl {
+    let wrapper = RepositoryRowsUseCaseImpl {
         inner: Ok(EchoValidBatch),
     };
     let report = wrapper.query_batch_with_tally(BatchQueryRequests(vec![
@@ -2449,7 +2457,7 @@ fn repository_rows_batch_tally_counts_each_refused_slot_and_all_submitted_rules(
         make_req(existing, &["r3"]),
         make_req(invalid, &["r4"]),
     ]));
-    let missing = std::io::Error::from(std::io::ErrorKind::NotFound).to_string();
+    let missing = IoError::from(ErrorKind::NotFound).to_string();
     assert!(matches!(report.results.as_slice(), [Err(_), Ok(_), Err(_)]));
     assert_eq!(report.round_tally.calls, QueryNumber(3));
     assert_eq!(report.round_tally.requests, QueryNumber(4));
@@ -2462,4 +2470,5 @@ fn repository_rows_batch_tally_counts_each_refused_slot_and_all_submitted_rules(
             .get(&QueryDiagnostic::from(missing)),
         Some(&QueryNumber(2))
     );
+    RunVerdict::BatchRefusalTally
 }
