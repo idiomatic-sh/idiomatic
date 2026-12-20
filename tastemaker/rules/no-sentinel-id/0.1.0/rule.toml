@@ -1,28 +1,34 @@
 description = "Keep integer extrema out of semantic identifiers."
 why = """
 An extreme value can become a real identifier. Check written integer and identifier MAX or MIN paths at tuple, record, cast and factory sites, including Self in identifier impls and eager or lazy defaults. Identifier suffixes are Id, ID, Key, Index, Number, Position, Offset and Ordinal.
-Direct range endpoints are bounds. Standalone constructions, even ones later used as bounds, need an explicit range or a reviewed boundary. Primitive arithmetic, telemetry and floating point extrema remain available. This check cannot infer types or follow data flow.
+Use the innermost visible import for primitive aliases and bare extrema within each module. Direct range endpoints are bounds. Standalone constructions, even ones later used as bounds, need an explicit range or a reviewed boundary. Primitive arithmetic, telemetry and floating point extrema remain available. This check cannot infer types or follow data flow.
 """
 
 query = '''
 let extreme-paths = select occurrence as id from "reference" where matches(target, "(^|::)([iu](8|16|32|64|128|size)|([A-Z]\w*)?(Id|ID|Key|Index|Number|Position|Offset|Ordinal)|Self)::(MAX|MIN)$");
-let imported = select file, binding from "static-import" where matches(target, "^(std|core)::primitive::[iu](8|16|32|64|128|size)$");
-let extrema = select occurrence as id, file, target from "reference" where matches(target, "^\w+::(MAX|MIN)$");
-let prefixes = replace(from=extrema, text="target", pattern="::.*", replacement="", output="prefix");
-let aliases = select r.id as id from prefixes as r join imported as i on r.file = i.file and r.prefix = i.binding;
-let qualified-limits = union(left=extreme-paths, right=aliases);
-let constants = select occurrence as id, binding from "static-import" where matches(target, "^(::)?(std|core)::[iu](8|16|32|64|128|size)::(MAX|MIN)$");
-let modules = select id from "syntax-tree" where glob_any(kind, "{source-file,item-list}");
+let references = select occurrence as id, target from "reference" where matches(target, "^\w+(::(MAX|MIN))?$");
+let prefixes = replace(from=references, text="target", pattern="::.*", replacement="", output="prefix");
+let lookups = project(from=prefixes, columns=["id","prefix"]);
+let imports = select occurrence as id, binding, target from "static-import" where binding != "*";
 let scopes = select id from "syntax-tree" where glob_any(kind, "{source-file,item-list,stmt-list}");
-let declared = axis(from=constants, relation="syntax-child", direction=nearest-ancestor, domain=scopes);
-let names = select id, binding, related as scope from declared;
-let origins = axis(from=names, relation="syntax-child", direction=nearest-ancestor, domain=modules);
-let references = select occurrence as id, target from "reference" where matches(target, "^\w+$");
-let constant-sites = axis(from=references, relation="syntax-child", direction=nearest-ancestor, domain=modules);
-let possible = select r.id as id, i.scope as scope from constant-sites as r join origins as i on r.related = i.related and r.target = i.binding;
-let visible = axis(from=possible, relation="syntax-child", direction=ancestor, domain=scopes);
-let bare = select id from visible where scope = related;
+let namespaces = select id from "syntax-tree" where glob_any(kind, "{source-file,item-list}");
+let declared-in = axis(from=imports, relation="syntax-child", direction=nearest-ancestor, domain=scopes);
+let scoped = select id, binding, target, related as scope from declared-in;
+let origins = axis(from=scoped, relation="syntax-child", direction=nearest-ancestor, domain=namespaces);
+let uses = axis(from=lookups, relation="syntax-child", direction=nearest-ancestor, domain=namespaces);
+let possible = select u.id as id, i.scope as scope, i.target as target from uses as u join origins as i on u.related = i.related and u.prefix = i.binding;
+let enclosing-scopes = axis(from=possible, relation="syntax-child", direction=ancestor, domain=scopes);
+let visible = select scope as id, id as site, target from enclosing-scopes where related = scope;
+let hidden = axis(from=visible, relation="syntax-child", direction=ancestor, domain=scopes);
+let current = antijoin(left=visible, right=hidden, left-on=["site","id"], right-on=["site","related"]);
+
+let imported = select site as id from current where matches(target, "^(::)?(std|core)::primitive::[iu](8|16|32|64|128|size)$");
+let aliases = select p.id as id from prefixes as p join imported as i on p.id = i.id where p.target != p.prefix;
+let qualified-limits = union(left=extreme-paths, right=aliases);
+let constants = select site as id from current where matches(target, "^(::)?(std|core)::[iu](8|16|32|64|128|size)::(MAX|MIN)$");
+let bare = select p.id as id from prefixes as p join constants as i on p.id = i.id where p.target = p.prefix;
 let limits = union(left=qualified-limits, right=bare);
+
 let calls = select e.parent as id, c.target as target, c.file as file, c.span as span from "static-call" as c join "syntax-child" as e on c.occurrence = e.child;
 let records = select id from "syntax-tree" where kind = "record-expr";
 let paths = select e.child as path, r.id as id from records as r join "syntax-child" as e on r.id = e.parent where e.field = "path";
@@ -308,3 +314,41 @@ pub mod floats {
 }
 '''
 then.findings = [{ path = "src/lib.rs", line = 4 }, { path = "src/lib.rs", line = 7 }]
+
+[[scenarios]]
+id = "shadowed-limit"
+scenario = "A local float limit hides the integer import without changing the enclosing binding."
+given.files.'src/lib.rs' = '''
+#![expect(deprecated, reason = "Exercise bare imports of legacy integer and float limits")]
+use std::u32::MAX;
+pub struct RowIndex(pub u32);
+pub struct Position(pub f32);
+pub fn bound() -> Position {
+    use std::f32::MAX;
+    Position(MAX)
+}
+pub fn last() -> RowIndex { RowIndex(MAX) }
+'''
+then.findings = [{ path = "src/lib.rs", line = 9 }]
+
+[[scenarios]]
+id = "local-limit"
+scenario = "Local integer imports override floating limits and primitive aliases only inside their scope."
+given.files.'src/lib.rs' = '''
+#![expect(deprecated, reason = "Exercise bare imports of legacy integer and float limits")]
+use std::f32::MIN;
+use ::core::primitive::u32 as Raw;
+pub struct RowIndex(pub u32);
+pub struct Position(pub f32);
+pub fn first() -> RowIndex {
+    use core::u32::MIN;
+    RowIndex(MIN)
+}
+pub fn bound() -> Position {
+    use std::primitive::f32 as Raw;
+    Position(Raw::MAX)
+}
+pub fn other() -> Position { Position(MIN) }
+pub fn last() -> RowIndex { RowIndex(Raw::MAX) }
+'''
+then.findings = [{ path = "src/lib.rs", line = 8 }, { path = "src/lib.rs", line = 15 }]

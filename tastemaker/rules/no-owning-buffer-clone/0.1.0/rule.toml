@@ -1,6 +1,6 @@
 description = "Keep owning writer and store buffers single-owner."
 why = """
-In writer and store roles, cloning execution storage duplicates a table or splits publication authority. Check derives and same-file implementations for structs and enums. Follow owned field types through local wrappers. References, pointers, shared and channel handles, markers and Copy values remain available.
+In writer and store roles, cloning execution storage duplicates a table or splits publication authority. Check derives and same-file implementations for structs and enums. Follow owned field types through local wrappers. For qualified paths, compare each segment with the module at the same distance from the type, starting at the written anchor. References, pointers, shared and channel handles, markers and Copy values remain available.
 External writer, sink, arena, buffer and builder names indicate capabilities. String or HashMap alone is ambiguous in metadata, configuration and key types. These names express a convention. The query cannot infer size. Macros, arbitrary aliases and cross-file ownership need separate review.
 """
 
@@ -40,26 +40,52 @@ let resolved = select r.occurrence as id, s.id as target from "resolves" as r jo
 let unqualified = select e.child as id, r.target as target from resolved as r join "syntax-child" as e on r.id = e.parent where e.field = "path";
 let modules = select id from "syntax-tree" where glob_any(kind, "{source-file,module}");
 let declared = axis(from=structs, relation="syntax-child", direction=nearest-ancestor, domain=modules);
-let qualified = select id, file, target from paths where matches(target, "^((self|super|crate)::)?\w+::\w+$");
+
+let qualified = select id, file, target from paths where matches(target, "^((r#)?\w+::)+(r#)?\w+$");
+let qualifiers = select parent, child from "syntax-child" where field = "qualifier";
+let chains = closure(edges=qualifiers, source="parent", destination="child");
+let positions = group-count(from=chains, keys=["child"], distinct="parent", count="depth");
+let parts = select q.id as path, c.child as part from qualified as q join chains as c on q.id = c.parent;
+let segments = select p.path as path, p.part as part, e.child as segment from parts as p join "syntax-child" as e on p.part = e.parent where e.field = "segment";
+let labels = select s.path as path, s.part as part, e.child as label from segments as s join "syntax-child" as e on s.segment = e.parent where e.field = "name-ref";
+let tokens = select l.path as path, l.part as part, e.child as token from labels as l join "syntax-child" as e on l.label = e.parent;
+let identifiers = select t.path as path, t.part as part, n.text as name from tokens as t join "syntax-tree" as n on t.token = n.id where n.kind = "ident";
+let written = select i.path as path, i.name as name, p.depth as depth from identifiers as i join positions as p on i.part = p.child;
+let lengths = group-count(from=written, keys=["path"], distinct="depth", count="size");
+let supers = select t.path as id, t.part as part from tokens as t join "syntax-tree" as n on t.token = n.id where n.kind = "super-kw";
+let hops = group-count(from=supers, keys=["id"], distinct="part", count="hops");
+let relative-paths = select id, file, target as name from qualified where glob_any(target, "super::*");
+let upward = select r.id as id, r.name as name, h.hops as hops from relative-paths as r join hops as h on r.id = h.id;
+
+let namespaces = select id, name from "defines" where kind = "namespace";
+let children = axis(from=namespaces, relation="syntax-child", direction=nearest-ancestor, domain=modules);
+let owners-and-paths = union(left=structs, right=relative-paths);
+let enclosing = axis(from=owners-and-paths, relation="syntax-child", direction=ancestor, domain=namespaces);
+let ancestors = axis(from=namespaces, relation="syntax-child", direction=ancestor, domain=modules);
+let between = select e.id as owner, e.name as leaf, a.related as scope, a.id as part from enclosing as e join ancestors as a on e.related = a.id;
+let distances = group-count(from=between, keys=["owner","leaf","scope"], distinct="part", count="depth");
+let levels = select e.id as owner, c.related as scope, c.name as name from enclosing as e join children as c on e.related = c.id;
+let locations = select l.owner as owner, d.depth as depth, l.name as name from levels as l join distances as d on l.owner = d.owner and l.scope = d.scope;
+
 let here = axis(from=qualified, relation="syntax-child", direction=nearest-ancestor, domain=modules);
 let relative = select id, target, related as scope from here where not glob_any(target, "{super,crate}::*");
-let nested-paths = select related as id, id as path, target from here where glob_any(target, "super::*");
-let parents = axis(from=nested-paths, relation="syntax-child", direction=nearest-ancestor, domain=modules);
-let parent = select path as id, target, related as scope from parents;
+let parent = select u.id as id, u.name as target, d.scope as scope from upward as u join distances as d on u.id = d.owner and u.hops = d.depth;
 let files = select id, file from "syntax-tree" where kind = "source-file";
 let absolute = select q.id as id, q.target as target, f.id as scope from qualified as q join files as f on q.file = f.file where glob_any(q.target, "crate::*");
 let outer = union(left=parent, right=absolute);
 let anchored = union(left=relative, right=outer);
-let stripped = replace(from=anchored, text="target", pattern="^(self|super|crate)::", replacement="", output="path");
-let simple = select id, scope, path as leaf from stripped where not glob_any(path, "*::*");
-let prefixes = replace(from=stripped, text="path", pattern="::.*", replacement="", output="prefix");
-let leaves = replace(from=prefixes, text="path", pattern="^.*::", replacement="", output="leaf");
-let namespaces = select id, name from "defines" where kind = "namespace";
-let children = axis(from=namespaces, relation="syntax-child", direction=nearest-ancestor, domain=modules);
-let inside = select l.id as id, m.id as scope, l.leaf as leaf from leaves as l join children as m on l.scope = m.related and l.prefix = m.name where glob_any(l.path, "*::*");
-let scoped = union(left=simple, right=inside);
-let linked = select p.id as id, d.id as target from scoped as p join declared as d on p.scope = d.related and p.leaf = d.name;
+let leaves = replace(from=anchored, text="target", pattern="^.*::", replacement="", output="leaf");
+let simple = select p.id as id, d.id as target from leaves as p join declared as d on p.scope = d.related and p.leaf = d.name where matches(p.target, "^((self|crate)::|(super::)+)(r#)?\w+$");
+
+let requests = select p.id as path, p.scope as scope, p.leaf as leaf, l.size as size from leaves as p join lengths as l on p.id = l.path;
+let pairs = select r.path as path, d.owner as owner from requests as r join distances as d on r.scope = d.scope and r.leaf = d.leaf and r.size = d.depth;
+let expected = select p.path as path, p.owner as owner, w.depth as depth, w.name as name from pairs as p join written as w on p.path = w.path;
+let mismatches = antijoin(left=expected, right=locations, left-on=["owner","depth","name"], right-on=["owner","depth","name"]);
+let exact = antijoin(left=pairs, right=mismatches, left-on=["path","owner"], right-on=["path","owner"]);
+let deep = select path as id, owner as target from exact;
+let linked = union(left=simple, right=deep);
 let local = union(left=unqualified, right=linked);
+
 let external = antijoin(left=capabilities, right=local, left-on=["id"], right-on=["id"]);
 let buffers = union(left=storage, right=external);
 let data = select id from types where glob_any(target, "{,*::}{String,HashMap}");
@@ -343,3 +369,49 @@ impl Clone for crate::owned::Rows { fn clone(&self) -> Self { Self(self.0.clone(
 #[derive(Clone)] pub struct Batch(pub self::owned::Rows);
 '''
 then.findings = [{ path = "src/lib.rs", line = 8 }, { path = "src/lib.rs", line = 10 }]
+
+[[scenarios]]
+id = "deep-owners"
+scenario = "Resolve every module segment for Clone and wrapper fields, including identical leaves under different parents."
+given.files.'src/lib.rs' = '''
+pub mod outer {
+    pub mod inner {
+        pub struct Rows(pub Vec<u8>);
+        pub mod more { pub struct Rows(pub Vec<u8>); }
+    }
+    pub mod shared { pub struct Rows(pub std::sync::Arc<Vec<u8>>); }
+}
+pub mod other {
+    pub mod inner { pub struct Rows(pub std::sync::Arc<Vec<u8>>); }
+    pub mod owned { pub struct Rows(pub Vec<u8>); }
+}
+impl Clone for crate::outer::inner::Rows { fn clone(&self) -> Self { Self(self.0.clone()) } }
+impl Clone for self::outer::inner::more::Rows { fn clone(&self) -> Self { Self(self.0.clone()) } }
+impl Clone for outer::shared::Rows { fn clone(&self) -> Self { Self(self.0.clone()) } }
+pub mod copies {
+    impl Clone for super::other::owned::Rows { fn clone(&self) -> Self { Self(self.0.clone()) } }
+    impl Clone for super::other::inner::Rows { fn clone(&self) -> Self { Self(self.0.clone()) } }
+    #[derive(Clone)] pub struct Batch(pub super::outer::inner::Rows);
+    #[derive(Clone)] pub struct Handle(pub crate::other::inner::Rows);
+}
+'''
+then.findings = [{ path = "src/lib.rs", line = 12 }, { path = "src/lib.rs", line = 13 }, { path = "src/lib.rs", line = 16 }, { path = "src/lib.rs", line = 18 }]
+
+[[scenarios]]
+id = "relative-owners"
+scenario = "Relative paths start at the enclosing module and can climb more than one level before descending."
+given.files.'src/lib.rs' = '''
+pub mod store {
+    pub mod a { pub mod b { pub struct Rows(pub Vec<u8>); } }
+    pub mod c { pub mod b { pub struct Rows(pub std::sync::Arc<Vec<u8>>); } }
+    impl Clone for self::a::b::Rows { fn clone(&self) -> Self { Self(self.0.clone()) } }
+    pub mod nested {
+        pub mod impls {
+            impl Clone for super::super::c::b::Rows { fn clone(&self) -> Self { Self(self.0.clone()) } }
+            #[derive(Clone)] pub struct Batch(pub super::super::a::b::Rows);
+            #[derive(Clone)] pub struct Handle(pub super::super::c::b::Rows);
+        }
+    }
+}
+'''
+then.findings = [{ path = "src/lib.rs", line = 4 }, { path = "src/lib.rs", line = 8 }]
