@@ -34,7 +34,6 @@ use ryo_language::connection::concepts::walk_engine::interface::{
 };
 use ryo_language::connection::types::Coverage;
 use ryo_language::connection::types::FactAnswer;
-use ryo_language::connection::types::FieldRequest;
 use ryo_language::connection::types::FillExtent;
 use ryo_language::connection::types::LanguageConnection;
 use ryo_language::connection::types::LanguageNaming;
@@ -43,6 +42,7 @@ use ryo_language::connection::types::RenderSupport;
 use ryo_language::connection::types::VisitRequest;
 use ryo_language::connection::types::WalkRequest;
 use ryo_language::connection::types::WordRequest;
+use ryo_language::connection::types::{FieldRequest, FillDemand};
 use ryo_language::project::concepts::linked::interface::LinkedServicePort;
 use ryo_language::walk::concepts::parse_memory::interface::ParseMemoryServicePort as _;
 use ryo_language::walk::concepts::parse_memory::types::BrokenManifestProbe;
@@ -303,6 +303,7 @@ fn read_fixture(
             file: FileId::from(0_u32),
             source: ByteSlice::from(source),
             fields: FieldRequest::Wanted,
+            fills: FillDemand::Unwanted,
         },
         naming: LanguageNaming::Detected,
         notes: NoteRequest::Unwanted,
@@ -476,6 +477,7 @@ fn walk_pinned_files(
                 file: FileId::from(0_u32),
                 source: ByteSlice::from(bytes.as_slice()),
                 fields: FieldRequest::Wanted,
+                fills: FillDemand::Unwanted,
             },
             naming: LanguageNaming::Detected,
             notes: NoteRequest::Unwanted,

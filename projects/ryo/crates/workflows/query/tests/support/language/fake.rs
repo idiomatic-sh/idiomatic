@@ -1,6 +1,7 @@
 //! Empty `LanguagePortServicePort` doubles for tests and replays that link no real language providers.
 use core::marker::PhantomData;
 use instrumentation::Instruments;
+use ryo_language::TokenDemand;
 use ryo_language::author::concepts::symbol_table::types::Symbols;
 use ryo_language::author::types::{
     Bytes, FilePath, FixedNames, ManifestName, ObservedEntries, PrimaryFileRole, ProjectEntries,
@@ -28,6 +29,7 @@ use ryo_language::connection::concepts::walk_engine::interface::{
 };
 use ryo_language::connection::concepts::walk_engine::types::OptionalCapabilities;
 use ryo_language::connection::errors::{ProjectError, WalkError};
+use ryo_language::connection::types::FillDemand;
 use ryo_language::connection::types::{
     Coverage, FileRelation, LanguageConnection, ProjectUse, Recognition, RenderSupport,
     VisitRequest,
@@ -100,6 +102,12 @@ impl WalkEngineServicePort for EmptyWalk {
     }
     fn open(&self) -> Self::Reader<'_> {
         EmptyWalkReader
+    }
+    fn fill_demand(&self, _: Relation) -> FillDemand {
+        FillDemand::Unwanted
+    }
+    fn node_id_demand(&self) -> TokenDemand {
+        TokenDemand::NodesOnly
     }
     fn projections(&self) -> &'static [Relation] {
         &[]

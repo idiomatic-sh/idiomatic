@@ -31,10 +31,10 @@ use ryo_language::connection::concepts::fillers::interface::FillersServicePort a
 use ryo_language::connection::concepts::fillers::interface::NamedFills;
 use ryo_language::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
 use ryo_language::connection::concepts::parsed_file_visit::types::ParsedFile;
-use ryo_language::connection::types::FieldRequest;
 use ryo_language::connection::types::FileRows;
 use ryo_language::connection::types::NamedRequest;
 use ryo_language::connection::types::WalkRequest;
+use ryo_language::connection::types::{FieldRequest, FillDemand};
 use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort as _;
 use std::collections::BTreeSet;
 use std::sync::atomic::Ordering;
@@ -103,6 +103,7 @@ fn run_mention(shown: &str, source: &str) -> (bool, usize, Vec<Vec<Cell>>) {
         file: FileId::from(0_u32),
         source: ByteSlice::from(source.as_bytes()),
         fields: FieldRequest::Wanted,
+        fills: FillDemand::Unwanted,
     };
     let mut scratch = instance.parser_scratch();
     let mut file_tree = FileTrees::empty(&ryo_provider_fixtures::trees(kit.clone()));

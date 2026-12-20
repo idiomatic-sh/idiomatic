@@ -3,7 +3,7 @@ use crate::screen_fixture::DEMO_IDENTIFIERS;
 use crate::subject::source_read::interface::SourceReadServicePort as CrossFileSource;
 use crate::subject::source_read::types::ProjectSource;
 use crate::{fake_store, graph, workers};
-use instrumentation::Instruments;
+use instrumentation::{Instruments, OutcomeName, PointName};
 use ryo_language::AbsenceCause;
 use ryo_language::CellsServicePort;
 use ryo_language::Demand;
@@ -66,13 +66,13 @@ use ryo_language::connection::interface::ConnectionServicePort as _;
 use ryo_language::connection::types::Coverage;
 use ryo_language::connection::types::FileCompleteness;
 use ryo_language::connection::types::FileRelation;
-use ryo_language::connection::types::Fill;
 use ryo_language::connection::types::FillCompleteness;
 use ryo_language::connection::types::LanguageBuild;
 use ryo_language::connection::types::LanguageConnection;
 use ryo_language::connection::types::ProjectUse;
 use ryo_language::connection::types::Recognition;
 use ryo_language::connection::types::WalkRequest;
+use ryo_language::connection::types::{Fill, FillDemand};
 use ryo_language::project::concepts::linked::interface::LinkedServicePort as ProjectEngine;
 use ryo_language::walk::concepts::numbered::interface::NumberedServicePort;
 use ryo_language::walk::concepts::numbered::schema::{CheckedVocabulary, ReaderParts};
@@ -337,6 +337,13 @@ impl<
     fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> {
         ParseConfigurationIdentity::literal(b"demo-walk-v1")
     }
+    const FILL_DEMAND: fn(Relation) -> FillDemand = |relation| {
+        if relation == Relation::Function {
+            FillDemand::Wanted
+        } else {
+            FillDemand::Unwanted
+        }
+    };
     fn includes_expansions(&self, _relation: Relation) -> Expansions {
         Expansions::Excluded
     }
@@ -379,7 +386,14 @@ impl<
     )>
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
-        let (_, tree, _, visit) = &mut self.0;
+        let (worker, tree, _, visit) = &mut self.0;
+        worker.instruments().outcome(
+            PointName::from("demo.analysis"),
+            OutcomeName::from(match request.fills {
+                FillDemand::Unwanted => "skipped",
+                FillDemand::Wanted => "requested",
+            }),
+        );
         let raw: &[u8] = request.source.into();
         let end = Offset::from(u32::try_from(raw.len()).unwrap_or(u32::MAX));
         tree.enter_node(

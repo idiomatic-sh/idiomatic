@@ -1,7 +1,7 @@
 //! Debugging a visit identifies the request without exposing source or model contents.
 use super::types::ParsedFile;
 use crate::author::types::{ByteSlice, SourcePath};
-use crate::connection::types::{FieldRequest, WalkRequest};
+use crate::connection::types::{FieldRequest, FillDemand, WalkRequest};
 use instrumentation::Off;
 use ryo_relations::cells::types::FileId;
 use ryo_tree::trees::interface::TreesServicePort as _;
@@ -17,6 +17,7 @@ fn parsed_file_debug_identifies_the_request_without_dumping_the_model() {
             file: FileId::from(3_u32),
             path: SourcePath::from("a.src"),
             fields: FieldRequest::Unwanted,
+            fills: FillDemand::Unwanted,
         },
         model: &mut model,
     };

@@ -77,13 +77,13 @@ use ryo_language::author::concepts::symbol_table::types::Symbols;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::author::types::SourcePath;
 use ryo_language::connection::types::FactAnswer;
-use ryo_language::connection::types::FieldRequest;
 use ryo_language::connection::types::LanguageConnection;
 use ryo_language::connection::types::LanguageNaming;
 use ryo_language::connection::types::NoteRequest;
 use ryo_language::connection::types::VisitRequest;
 use ryo_language::connection::types::WalkRequest;
 use ryo_language::connection::types::WordRequest;
+use ryo_language::connection::types::{FieldRequest, FillDemand};
 
 /// Quiet `Instruments` implementation for unit tests.
 #[derive(Clone, Copy, Debug, Default)]
@@ -364,6 +364,7 @@ impl<C: Cells, D: Dictionaries, W: NumberedServicePort, P: LinkedServicePort>
                 file: file_id,
                 source: ByteSlice::from(source.as_bytes()),
                 fields: FieldRequest::Wanted,
+                fills: FillDemand::Unwanted,
             },
             naming: LanguageNaming::Detected,
             notes: NoteRequest::Unwanted,
@@ -712,6 +713,7 @@ where
         file: FileId::from(0_u32),
         source: ByteSlice::from(bytes),
         fields: FieldRequest::Wanted,
+        fills: FillDemand::Unwanted,
     })
 }
 

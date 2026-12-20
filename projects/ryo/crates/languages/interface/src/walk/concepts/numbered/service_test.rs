@@ -41,8 +41,8 @@ use crate::connection::concepts::typed_reader::interface::{
 use crate::connection::concepts::typed_reader::types::NumberedFile;
 use crate::connection::concepts::walk_engine::interface::NumberedReaderServicePort as NumberedReader;
 use crate::connection::types::{
-    Coverage, FieldRequest, FileCompleteness, FileRelation, FillCompleteness, LanguageNaming,
-    NoteRequest, ProjectUse, Recognition, VisitRequest, WalkRequest, WordRequest,
+    Coverage, FieldRequest, FileCompleteness, FileRelation, FillCompleteness, FillDemand,
+    LanguageNaming, NoteRequest, ProjectUse, Recognition, VisitRequest, WalkRequest, WordRequest,
 };
 use crate::walk::concepts::walk_provider::interface::WalkProviderServicePort;
 use crate::walk::concepts::walk_provider::interface::WalkScratchServicePort;
@@ -221,6 +221,7 @@ fn a_parser_failure_propagates_library_error_through_numbered_walk() {
         file: FileId::from(0_u32),
         source: ByteSlice::from(&b"bad"[..]),
         fields: FieldRequest::Unwanted,
+        fills: FillDemand::Unwanted,
     };
     let visited = observe(
         &mut reader,
@@ -262,6 +263,7 @@ fn a_walk_that_returns_ok_without_calling_visit_is_refused_as_unsupported() {
         file: FileId::from(1_u32),
         source: ByteSlice::from(&b"ok"[..]),
         fields: FieldRequest::Unwanted,
+        fills: FillDemand::Unwanted,
     };
     let visited = observe(
         &mut reader,
@@ -492,6 +494,7 @@ fn test_visit(path: &str, file: u32, naming: LanguageNaming) -> VisitRequest<'_>
             file: FileId::from(file),
             source: ByteSlice::from(&b"x"[..]),
             fields: FieldRequest::Unwanted,
+            fills: FillDemand::Unwanted,
         },
         naming,
         notes: NoteRequest::Unwanted,

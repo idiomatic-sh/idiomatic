@@ -37,13 +37,13 @@ use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
 use ryo_language::connection::concepts::typed_reader::types::NumberedFile;
 use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort as _;
 use ryo_language::connection::types::FactAnswer;
-use ryo_language::connection::types::FieldRequest;
 use ryo_language::connection::types::FillExtent;
 use ryo_language::connection::types::LanguageNaming;
 use ryo_language::connection::types::NoteRequest;
 use ryo_language::connection::types::VisitRequest;
 use ryo_language::connection::types::WalkRequest;
 use ryo_language::connection::types::WordRequest;
+use ryo_language::connection::types::{FieldRequest, FillDemand};
 use ryo_language::project::concepts::linked::interface::LinkedServicePort as _;
 use std::sync::{Arc, Mutex};
 /// Expected Go measurement point names.
@@ -338,6 +338,7 @@ fn check_batches<const N: usize>(
             file: FileId::from(0_u32),
             source: ByteSlice::from(source),
             fields: FieldRequest::Wanted,
+            fills: FillDemand::Unwanted,
         },
         naming: LanguageNaming::Detected,
         notes: NoteRequest::Unwanted,
@@ -470,6 +471,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
                 file: file_id,
                 source: ByteSlice::from(*bytes),
                 fields: FieldRequest::Wanted,
+                fills: FillDemand::Unwanted,
             },
             naming: LanguageNaming::Detected,
             notes: NoteRequest::Wanted,
@@ -501,6 +503,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
             file: FileId::from(99_u32),
             source: ByteSlice::from(&b"def f(): pass\n"[..]),
             fields: FieldRequest::Unwanted,
+            fills: FillDemand::Unwanted,
         },
         naming: LanguageNaming::Detected,
         notes: NoteRequest::Unwanted,
@@ -621,6 +624,7 @@ fn check_shape_productions() -> Result<(), String> {
                 file: FileId::from(0_u32),
                 source: ByteSlice::from(source),
                 fields: FieldRequest::Wanted,
+                fills: FillDemand::Unwanted,
             },
             naming: LanguageNaming::Detected,
             notes: NoteRequest::Unwanted,

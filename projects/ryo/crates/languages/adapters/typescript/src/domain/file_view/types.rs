@@ -15,6 +15,7 @@ use ryo_language::author::concepts::flow::types::FlowEdgeFact;
 use ryo_language::author::concepts::flow::types::FlowMemberFact;
 use ryo_language::author::concepts::flow::types::FlowStepFact;
 use ryo_language::author::types::ByteSlice;
+use ryo_language::connection::types::FillDemand;
 
 /// The control-flow facts of a file as the parser's semantic pass drafted them, each node as its id in the numbered table.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -191,7 +192,7 @@ pub(crate) struct TypeScriptFile<'f> {
 
 /// Per-file syntax tree and reusable lazy-pass buffers lent for the duration of a file visit.
 #[derive(Debug)]
-pub(crate) struct TypeScriptWalkState<'f, P> {
+pub(crate) struct TypeScriptWalkState<'f> {
     /// Finalized engine file tree (syntax-only walk output).
     pub table: &'f FileColumns,
     /// Original file bytes handed to `WalkRequest`.
@@ -202,8 +203,8 @@ pub(crate) struct TypeScriptWalkState<'f, P> {
     pub file: FileId,
     /// Reusable per-file reader indexes.
     pub model: &'f mut ReadIndexes,
-    /// Taken once when a fill needs semantic or control-flow facts.
-    pub program: Option<P>,
+    /// Analysis prepared by the parser for this file.
+    pub fills: FillDemand,
     /// Facts shared by all fills during this visit.
     pub buffers: &'f mut WalkBuffers,
     /// Whether the pattern facts have already been extracted.

@@ -1525,24 +1525,19 @@ fn scan_partial_attribution_is_independent_of_other_enabled_rules() {
             0_u32,
             b"fn_one",
             perm,
-            SelectionNumber::from(0_u32),
+            SelectionNumber::from(1_u32),
             &[r_func, r_syntax],
             ProjectNotes::Unwanted,
         );
         pair_res.status.expect("paired scan ok");
-        let RuleAnswer::Rows {
-            partial: func_partial,
-            ..
-        } = &pair_ans.rules[0].answer
-        else {
-            panic!(
-                "expected Function rule to return Rows with partial, got {:?}",
-                pair_ans.rules[0].answer
-            );
-        };
+        assert_eq!(log.outcomes("demo.analysis"), ["skipped", "requested"]);
         assert!(
-            !func_partial.is_empty(),
-            "Function rule must record its partial read"
+            matches!(
+                &pair_ans.rules[0].answer,
+                RuleAnswer::Rows { partial, .. } if !partial.is_empty()
+            ),
+            "Function rule must return rows and record its partial read, got {:?}",
+            pair_ans.rules[0].answer
         );
         assert!(
             matches!(

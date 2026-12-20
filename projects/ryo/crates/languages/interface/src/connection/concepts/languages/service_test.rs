@@ -1,5 +1,6 @@
 //! Unit tests for `Languages::reads` and `Languages::skipped`.
 use super::types::Languages;
+use crate::TokenDemand;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{
     Bytes, ManifestName, ObservedEntries, PrimaryFileRole, ProjectEntries, SourcePath,
@@ -24,6 +25,7 @@ use crate::connection::concepts::walk_engine::types::OptionalCapabilities;
 use crate::connection::concepts::{project_rows, vocabulary};
 use crate::connection::errors::{ProjectError, WalkError};
 use crate::connection::interface::ConnectionServicePort as _;
+use crate::connection::types::FillDemand;
 use crate::connection::types::LanguageBuild;
 use crate::connection::types::LanguageConnection;
 use crate::connection::types::{
@@ -89,6 +91,12 @@ impl WalkEngine for ExtWalk {
     }
     fn open(&self) -> Self::Reader<'_> {
         EmptyReader
+    }
+    fn fill_demand(&self, _: Relation) -> FillDemand {
+        FillDemand::Unwanted
+    }
+    fn node_id_demand(&self) -> TokenDemand {
+        TokenDemand::NodesOnly
     }
     fn projections(&self) -> &'static [Relation] {
         &[]

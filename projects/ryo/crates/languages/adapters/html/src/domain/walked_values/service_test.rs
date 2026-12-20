@@ -45,8 +45,8 @@ use ryo_language::author::types::ByteSlice;
 use ryo_language::author::types::SourcePath;
 use ryo_language::connection::concepts::fill_binding::interface::FillBindingServicePort;
 use ryo_language::connection::concepts::fill_item::interface::FillItemServicePort as _;
-use ryo_language::connection::types::FieldRequest;
 use ryo_language::connection::types::WalkRequest;
+use ryo_language::connection::types::{FieldRequest, FillDemand};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -90,6 +90,7 @@ fn check(service: &impl WalkedValuesServicePort<QuietKit>, probe: &ViewProbe) {
         file: FileId::from(7_u32),
         source: ByteSlice::from(source),
         fields: FieldRequest::Wanted,
+        fills: FillDemand::Unwanted,
     };
     contract::read(&contracts::syntax(), writer, &request).expect("HTML syntax");
     let mut scratch = HtmlScratch::default();
@@ -311,6 +312,7 @@ fn direct_readers_use_the_injected_view() {
         file: FileId::from(7_u32),
         source: ByteSlice::from(source.as_slice()),
         fields: FieldRequest::Wanted,
+        fills: FillDemand::Unwanted,
     };
     let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
     let writer = TreeRead::writer(&mut tree, Count::from(32_usize));

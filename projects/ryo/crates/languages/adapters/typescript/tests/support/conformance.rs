@@ -54,7 +54,6 @@ use ryo_language::connection::concepts::manifest::types::ProjectRequest;
 use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
 use ryo_language::connection::types::Coverage;
 use ryo_language::connection::types::FactAnswer;
-use ryo_language::connection::types::FieldRequest;
 use ryo_language::connection::types::FillExtent;
 use ryo_language::connection::types::LanguageNaming;
 use ryo_language::connection::types::NoteRequest;
@@ -63,6 +62,7 @@ use ryo_language::connection::types::RenderSupport;
 use ryo_language::connection::types::VisitRequest;
 use ryo_language::connection::types::WalkRequest;
 use ryo_language::connection::types::WordRequest;
+use ryo_language::connection::types::{FieldRequest, FillDemand};
 use ryo_language::walk::concepts::parse_memory::types::BrokenManifestProbe;
 use ryo_replay::Capture;
 use std::collections::BTreeSet;
@@ -198,6 +198,7 @@ pub(super) fn read_relation_file(
             file: FileId::from(0_u32),
             source: ByteSlice::from(source),
             fields: FieldRequest::Wanted,
+            fills: walk.fill_demand(relation),
         },
         naming: LanguageNaming::Detected,
         notes: NoteRequest::Unwanted,
@@ -470,6 +471,7 @@ fn collect_project_fixture(
                     file: FileId::from(u32::try_from(idx).unwrap_or(u32::MAX)),
                     source: ByteSlice::from(bytes.as_slice()),
                     fields: FieldRequest::Unwanted,
+                    fills: FillDemand::Unwanted,
                 },
                 naming: LanguageNaming::Detected,
                 notes: NoteRequest::Wanted,
@@ -926,6 +928,7 @@ fn walk_pinned_directories(
                     file: FileId::from(0_u32),
                     source: ByteSlice::from(bytes.as_slice()),
                     fields: FieldRequest::Wanted,
+                    fills: FillDemand::Unwanted,
                 },
                 naming: LanguageNaming::Detected,
                 notes: NoteRequest::Unwanted,

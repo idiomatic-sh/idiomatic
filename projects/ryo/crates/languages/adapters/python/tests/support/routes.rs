@@ -48,7 +48,6 @@ use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServic
 use ryo_language::connection::errors::WalkError;
 use ryo_language::connection::types::Coverage;
 use ryo_language::connection::types::FactAnswer;
-use ryo_language::connection::types::FieldRequest;
 use ryo_language::connection::types::FileRelation;
 use ryo_language::connection::types::FileRows;
 use ryo_language::connection::types::LanguageNaming;
@@ -58,6 +57,7 @@ use ryo_language::connection::types::Recognition;
 use ryo_language::connection::types::VisitRequest;
 use ryo_language::connection::types::WalkRequest;
 use ryo_language::connection::types::WordRequest;
+use ryo_language::connection::types::{FieldRequest, FillDemand};
 use sha2::{Digest as _, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::{Result as FmtResult, Write as _};
@@ -738,6 +738,7 @@ fn check_spelled_coverage(
                 file: FileId::from(0_u32),
                 source: ByteSlice::from(sample.bytes.as_slice()),
                 fields: FieldRequest::Wanted,
+                fills: FillDemand::Unwanted,
             },
             naming: LanguageNaming::Detected,
             notes: NoteRequest::Unwanted,
@@ -1068,6 +1069,7 @@ fn walk_route_samples(
             file: FileId::from(0_u32),
             source: ByteSlice::from(sample.bytes.as_slice()),
             fields: FieldRequest::Wanted,
+            fills: FillDemand::Unwanted,
         };
         let request = VisitRequest {
             request: walk_request,

@@ -1,6 +1,6 @@
 //! Merge parser lexemes and trivia lazily while the Oxc program is live.
 use super::super::schemas;
-use super::super::types::{Context, Ownership};
+use super::super::types::{Context, Ownership, OxcGap};
 use super::SyntaxOxcWriterReader;
 use crate::domain::extras::types::Extra;
 use crate::domain::syntax::types as syntax_types;
@@ -11,7 +11,8 @@ use oxc_parser::ParserReturn;
 
 use oxc_span::Span;
 use ryo_language::{
-    ByteSpan, Instruments, PointName, TokenProjection, TokenText, TreeReadServicePort as TreeRead,
+    ByteSpan, Instruments, NameText, PointName, TokenProjection, TokenText,
+    TreeReadServicePort as TreeRead,
 };
 
 /// Refine lexemes whose grammar depends on the containing node.
@@ -29,27 +30,25 @@ fn lexical_kind(owner: Ownership, kind: Kind) -> Kind {
     Kind::Token(token)
 }
 
-/// ECMAScript whitespace includes a byte order mark.
-fn space(character: char) -> bool {
-    character.is_whitespace() || character == '\u{feff}'
-}
-
 /// Split unlexed bytes at transitions between whitespace and recovery text.
-fn gap(source: &str, start: u32, limit: u32) -> (Span, Kind) {
-    let bytes = Span::new(start, limit).source_text(source);
+fn gap(source: NameText<'_>, range: Span) -> OxcGap {
+    let start = range.start;
+    let bytes = range.source_text(source.into());
+    // ECMAScript whitespace includes a byte order mark.
+    let space = |character| char::is_whitespace(character) || character == '\u{feff}';
     let whitespace = bytes.starts_with(space);
     let length = bytes
         .find(|character| space(character) != whitespace)
         .unwrap_or(bytes.len());
     let end = start + u32::try_from(length).unwrap_or(u32::MAX);
-    (
-        Span::new(start, end),
-        Kind::Extra(if whitespace {
+    OxcGap {
+        span: Span::new(start, end),
+        extra: if whitespace {
             Extra::Whitespace
         } else {
             Extra::Error
-        }),
-    )
+        },
+    }
 }
 
 /// Project a live parser token stream after the root closes.
@@ -62,10 +61,10 @@ impl<I: Instruments, R, D, Tree: TreeRead> TokenProjectionServicePort
     for SyntaxOxcWriterReader<'_, '_, I, R, D, Tree>
 {
     fn project_tokens(&mut self, parsed: &ParserReturn<'_>) {
-        let source = self.prefix;
+        let source = <&str>::from(self.prefix);
         let mark = self.instruments.enter(PointName::from(concat!(
             module_path!(),
-            "::",
+            stringify!(::),
             stringify!(SyntaxOxcWriterReader.project_tokens)
         )));
         let mut tokens = parsed
@@ -96,7 +95,8 @@ impl<I: Instruments, R, D, Tree: TreeRead> TokenProjectionServicePort
             let next = tokens.peek().map_or(readable, |token| token.start());
             let comment = trivia.peek().map_or(readable, |entry| entry.0.start);
             let (span, kind) = if cursor < next.min(comment) {
-                gap(source, cursor, next.min(comment))
+                let run = gap(source.into(), Span::new(cursor, next.min(comment)));
+                (run.span, Kind::Extra(run.extra))
             } else if comment <= next && trivia.peek().is_some() {
                 trivia.next()?
             } else {
@@ -114,16 +114,20 @@ impl<I: Instruments, R, D, Tree: TreeRead> TokenProjectionServicePort
             cursor = cursor.max(span.end);
             Some((span, kind))
         });
-        let suffix = (readable < self.length)
-            .then(|| (Span::new(readable, self.length), Kind::Extra(Extra::Error)));
+        let length = u32::from(self.length);
+        let suffix =
+            (readable < length).then(|| (Span::new(readable, length), Kind::Extra(Extra::Error)));
         let mut owners = self.projection.owners.iter().peekable();
         let counts = &mut self.projection.token_counts;
-        counts.resize(self.builder.kind_codes().len(), 0);
+        counts.resize(self.builder.kind_codes().len(), 0_u32.into());
         let mut valid = true;
         let _published = self
             .builder
             .materialize_tokens(lexemes.chain(suffix).map_while(|(span, kind)| {
-                while owners.peek().is_some_and(|owner| owner.end <= span.start) {
+                while owners
+                    .peek()
+                    .is_some_and(|owner| u32::from(owner.end) <= span.start)
+                {
                     let _covered = owners.next();
                 }
                 let Some(&&owner) = owners.peek() else {
@@ -136,8 +140,8 @@ impl<I: Instruments, R, D, Tree: TreeRead> TokenProjectionServicePort
                     valid = false;
                     return None;
                 };
-                let ordinal = owner.preceding_nodes + *count;
-                *count += 1;
+                let ordinal = u32::from(owner.preceding_nodes) + u32::from(*count);
+                *count = (u32::from(*count) + 1).into();
                 Some(TokenProjection {
                     parent: owner.parent,
                     ordinal: ordinal.into(),

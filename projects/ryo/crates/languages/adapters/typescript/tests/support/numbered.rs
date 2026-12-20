@@ -12,13 +12,13 @@ use ryo_language::author::types::ByteSlice;
 use ryo_language::author::types::ProjectDependencies;
 use ryo_language::author::types::SourcePath;
 use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort as _;
-use ryo_language::connection::types::FieldRequest;
 use ryo_language::connection::types::LanguageNaming;
 use ryo_language::connection::types::NoteRequest;
 use ryo_language::connection::types::ProjectUse;
 use ryo_language::connection::types::VisitRequest;
 use ryo_language::connection::types::WalkRequest;
 use ryo_language::connection::types::WordRequest;
+use ryo_language::connection::types::{FieldRequest, FillDemand};
 use ryo_language::project::types::FlowRoles;
 
 use ryo_language::project::types::TextRoles;
@@ -131,6 +131,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
             file: FileId::from(0_u32),
             source: ByteSlice::from(&b"export const a: number = 1;\n"[..]),
             fields: FieldRequest::Wanted,
+            fills: FillDemand::Unwanted,
         },
         naming: LanguageNaming::Detected,
         notes: NoteRequest::Unwanted,

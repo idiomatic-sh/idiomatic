@@ -35,12 +35,12 @@ use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServic
 use ryo_language::connection::errors::WalkError;
 use ryo_language::connection::types::Coverage;
 use ryo_language::connection::types::FactAnswer;
-use ryo_language::connection::types::FieldRequest;
 use ryo_language::connection::types::LanguageNaming;
 use ryo_language::connection::types::NoteRequest;
 use ryo_language::connection::types::VisitRequest;
 use ryo_language::connection::types::WalkRequest;
 use ryo_language::connection::types::WordRequest;
+use ryo_language::connection::types::{FieldRequest, FillDemand};
 use ryo_language::project::types::TextRoles;
 use ryo_language::walk::concepts::numbered::interface::NumberedServicePort as _;
 use ryo_language::walk::concepts::registrar::interface::RegistrarServicePort;
@@ -234,6 +234,7 @@ where
                 file: FileId::from(0_u32),
                 source: ByteSlice::from(text.as_bytes()),
                 fields: FieldRequest::Unwanted,
+                fills: FillDemand::Unwanted,
             },
             naming: LanguageNaming::Detected,
             notes: NoteRequest::Unwanted,

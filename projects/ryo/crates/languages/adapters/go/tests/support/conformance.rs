@@ -50,7 +50,6 @@ use ryo_language::connection::concepts::walk_engine::interface::NumberedReaderSe
 use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort;
 use ryo_language::connection::types::Coverage;
 use ryo_language::connection::types::FactAnswer;
-use ryo_language::connection::types::FieldRequest;
 use ryo_language::connection::types::FillExtent;
 use ryo_language::connection::types::LanguageConnection;
 use ryo_language::connection::types::LanguageNaming;
@@ -59,6 +58,7 @@ use ryo_language::connection::types::RenderSupport;
 use ryo_language::connection::types::VisitRequest;
 use ryo_language::connection::types::WalkRequest;
 use ryo_language::connection::types::WordRequest;
+use ryo_language::connection::types::{FieldRequest, FillDemand};
 use ryo_language::project::concepts::linked::interface::LinkedServicePort;
 use ryo_language::walk::concepts::parse_memory::interface::ParseMemoryServicePort as _;
 use ryo_language::walk::concepts::parse_memory::types::BrokenManifestProbe;
@@ -260,6 +260,7 @@ impl<R: NumberedReader> FixtureReader<R> {
                 file: FileId::from(0_u32),
                 source: ByteSlice::from(bytes),
                 fields: FieldRequest::Wanted,
+                fills: FillDemand::Unwanted,
             },
             naming: LanguageNaming::Detected,
             notes: NoteRequest::Unwanted,
@@ -642,6 +643,7 @@ where
                     file: FileId::from(u32::try_from(idx).unwrap_or(u32::MAX)),
                     source: ByteSlice::from(raw_bytes.as_slice()),
                     fields: FieldRequest::Unwanted,
+                    fills: FillDemand::Unwanted,
                 },
                 naming: LanguageNaming::Detected,
                 notes: NoteRequest::Wanted,
@@ -813,6 +815,7 @@ fn check_corpus_suite_and_spelled(
                     file: FileId::from(0_u32),
                     source: ByteSlice::from(bytes.as_slice()),
                     fields: FieldRequest::Wanted,
+                    fills: FillDemand::Unwanted,
                 },
                 naming: LanguageNaming::Detected,
                 notes: NoteRequest::Unwanted,

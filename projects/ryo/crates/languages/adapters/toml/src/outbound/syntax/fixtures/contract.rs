@@ -22,8 +22,8 @@ use ryo_language::TreesServicePort as FileTrees;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::author::types::SourcePath;
 use ryo_language::author::types::ValidatedSource;
-use ryo_language::connection::types::FieldRequest;
 use ryo_language::connection::types::WalkRequest;
+use ryo_language::connection::types::{FieldRequest, FillDemand};
 use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort as _;
 use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort;
 use ryo_language::{
@@ -61,6 +61,7 @@ pub(crate) fn request(source: &[u8]) -> WalkRequest<'_> {
         file: FileId::from(0_u32),
         source: ByteSlice::from(source),
         fields: FieldRequest::Wanted,
+        fills: FillDemand::Unwanted,
     }
 }
 
@@ -270,6 +271,7 @@ where
             source: ByteSlice::from(&source),
             file: FileId::from(1_u32),
             fields: FieldRequest::Wanted,
+            fills: FillDemand::Unwanted,
         };
         let mut prefix = Vec::new();
         let mut reports = Vec::new();

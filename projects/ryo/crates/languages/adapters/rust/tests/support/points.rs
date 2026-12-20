@@ -37,13 +37,13 @@ use ryo_language::connection::concepts::typed_reader::types::NumberedFile;
 use ryo_language::connection::concepts::walk_engine::interface::NumberedReaderServicePort as NumberedReader;
 use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort as _;
 use ryo_language::connection::types::FactAnswer;
-use ryo_language::connection::types::FieldRequest;
 use ryo_language::connection::types::FillExtent;
 use ryo_language::connection::types::LanguageNaming;
 use ryo_language::connection::types::NoteRequest;
 use ryo_language::connection::types::VisitRequest;
 use ryo_language::connection::types::WalkRequest;
 use ryo_language::connection::types::WordRequest;
+use ryo_language::connection::types::{FieldRequest, FillDemand};
 use ryo_language::project::concepts::linked::interface::LinkedServicePort as _;
 use ryo_language::{
     ElementForm, EmbeddedSpans, FileSummary, Position, TreeLookupServicePort as _,
@@ -207,6 +207,7 @@ where
             file: FileId::from(99_u32),
             source: ByteSlice::from(&b"def f(): pass\n"[..]),
             fields: FieldRequest::Unwanted,
+            fills: FillDemand::Unwanted,
         },
         naming: LanguageNaming::Detected,
         notes: NoteRequest::Unwanted,
@@ -248,13 +249,13 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     let mut notes = Vec::with_capacity(sources.len() + 1);
     notes.push(Bytes::default());
     for (idx, (path, bytes)) in sources.iter().enumerate() {
-        let file_id = FileId::from(u32::try_from(idx + 1).unwrap_or(u32::MAX));
         let visit = VisitRequest {
             request: WalkRequest {
                 path: SourcePath::from(*path),
-                file: file_id,
+                file: FileId::from(u32::try_from(idx + 1).unwrap_or(u32::MAX)),
                 source: ByteSlice::from(*bytes),
                 fields: FieldRequest::Wanted,
+                fills: FillDemand::Unwanted,
             },
             naming: LanguageNaming::Detected,
             notes: NoteRequest::Wanted,
@@ -395,6 +396,7 @@ fn check_writer_cases<const N: usize, const M: usize>(
                 file: FileId::from(1_u32),
                 source: ByteSlice::from(source.as_bytes()),
                 fields: FieldRequest::Wanted,
+                fills: FillDemand::Unwanted,
             },
             naming: LanguageNaming::Detected,
             notes: NoteRequest::Unwanted,
@@ -696,6 +698,7 @@ fn check_line_index_lifetime() -> Result<(), String> {
                 file: FileId::from(id),
                 source: ByteSlice::from(source.as_bytes()),
                 fields: FieldRequest::Wanted,
+                fills: FillDemand::Unwanted,
             },
             naming: LanguageNaming::Detected,
             notes: NoteRequest::Unwanted,
@@ -964,6 +967,7 @@ fn check_field_classification() -> Result<(), String> {
                         file: FileId::from(1_u32),
                         source: ByteSlice::from(SOURCE),
                         fields,
+                        fills: FillDemand::Unwanted,
                     },
                     naming: LanguageNaming::Detected,
                     notes: NoteRequest::Unwanted,
@@ -1149,6 +1153,7 @@ fn check_node_fields() -> Result<(), String> {
                 file: FileId::from(1),
                 source: ByteSlice::from(source.as_slice()),
                 fields: FieldRequest::Wanted,
+                fills: FillDemand::Unwanted,
             },
             naming: LanguageNaming::Detected,
             notes: NoteRequest::Unwanted,
@@ -1267,6 +1272,7 @@ fn check_interrupted_visit() -> Result<(), String> {
             file: FileId::from(1),
             source: ByteSlice::from(source.as_bytes()),
             fields: FieldRequest::Wanted,
+            fills: FillDemand::Unwanted,
         },
         naming: LanguageNaming::Detected,
         notes: NoteRequest::Unwanted,

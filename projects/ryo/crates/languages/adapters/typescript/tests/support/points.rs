@@ -40,13 +40,13 @@ use ryo_language::connection::concepts::manifest::types::ProjectRequest;
 use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
 use ryo_language::connection::concepts::walk_engine::interface::NumberedReaderServicePort as NumberedReader;
 use ryo_language::connection::types::FactAnswer;
-use ryo_language::connection::types::FieldRequest;
 use ryo_language::connection::types::FillExtent;
 use ryo_language::connection::types::LanguageNaming;
 use ryo_language::connection::types::NoteRequest;
 use ryo_language::connection::types::VisitRequest;
 use ryo_language::connection::types::WalkRequest;
 use ryo_language::connection::types::WordRequest;
+use ryo_language::connection::types::{FieldRequest, FillDemand};
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
@@ -145,6 +145,7 @@ where
             file: FileId::from(99_u32),
             source: ByteSlice::from(&b"fn main() {}\n"[..]),
             fields: FieldRequest::Unwanted,
+            fills: FillDemand::Unwanted,
         },
         naming: LanguageNaming::Detected,
         notes: NoteRequest::Unwanted,
@@ -219,6 +220,13 @@ fn check_binding_index_lifetime() -> Result<(), String> {
                 file: FileId::from(file_id),
                 source: ByteSlice::from(source.as_slice()),
                 fields: FieldRequest::Wanted,
+                fills: if order.iter().any(|&relation| {
+                    linked.as_ref().walk.as_ref().fill_demand(relation) == FillDemand::Wanted
+                }) {
+                    FillDemand::Wanted
+                } else {
+                    FillDemand::Unwanted
+                },
             },
             naming: LanguageNaming::Detected,
             notes: NoteRequest::Unwanted,
@@ -282,6 +290,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
                 file: file_id,
                 source: ByteSlice::from(*bytes),
                 fields: FieldRequest::Wanted,
+                fills: FillDemand::Unwanted,
             },
             naming: LanguageNaming::Detected,
             notes: NoteRequest::Wanted,
@@ -555,6 +564,13 @@ fn check_writer_batches<const N: usize>(
                 file: FileId::from(0_u32),
                 source: ByteSlice::from(source.as_bytes()),
                 fields: FieldRequest::Wanted,
+                fills: if writers.iter().any(|&(relation, _)| {
+                    linked.as_ref().walk.as_ref().fill_demand(relation) == FillDemand::Wanted
+                }) {
+                    FillDemand::Wanted
+                } else {
+                    FillDemand::Unwanted
+                },
             },
             naming: LanguageNaming::Detected,
             notes: NoteRequest::Unwanted,
@@ -670,6 +686,7 @@ fn check_field_projections() -> Result<(), String> {
                 file: FileId::from(0_u32),
                 source: ByteSlice::from(source.as_bytes()),
                 fields: FieldRequest::Wanted,
+                fills: FillDemand::Unwanted,
             },
             naming: LanguageNaming::Detected,
             notes: NoteRequest::Unwanted,

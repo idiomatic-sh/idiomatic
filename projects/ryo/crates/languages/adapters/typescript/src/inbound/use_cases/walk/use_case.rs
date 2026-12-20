@@ -11,7 +11,9 @@ use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::{
     ParserScratch, PassState, TypeScriptFile, TypeScriptWalkState,
 };
-use crate::domain::language::constants::{COUNT_ELEMENTS, SKIPS, UNKNOWN_REASONS};
+use crate::domain::language::constants::{
+    ANALYSIS_UNREQUESTED, COUNT_ELEMENTS, SKIPS, UNKNOWN_REASONS,
+};
 use crate::domain::model::interface::ModelServicePort;
 use crate::domain::model::types::ReadIndexes;
 use crate::domain::nodes::types::Node;
@@ -23,7 +25,7 @@ use crate::domain::tokens::types::Token;
 use crate::outbound::embedded::interface::EmbeddedOutboundPort;
 use crate::outbound::embedded::types::Markup;
 use crate::outbound::notes::interface::NotesOutboundPort;
-use crate::outbound::syntax::interface::{ScriptReadServicePort as _, SyntaxOutboundPort};
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::types::{TypescriptPoint, WalkNotes};
 use ryo_language::author::types::{
     ByteSlice, Bytes, SourcePath, SyntaxCompleteness, ValidatedSource,
@@ -40,19 +42,21 @@ use ryo_language::connection::concepts::vocabulary::types::{
 };
 use ryo_language::connection::errors::WalkError;
 use ryo_language::connection::types::{
-    Coverage, FileCompleteness, FileRelation, Fill, FillCompleteness, ProjectUse, Recognition,
-    WalkRequest,
+    Coverage, FileCompleteness, FileRelation, Fill, FillCompleteness, FillDemand, FillExtent,
+    ProjectUse, Recognition, WalkRequest,
 };
 use ryo_language::walk::concepts::language::interface::LanguageServicePort;
 use ryo_language::walk::concepts::syntax::interface::SyntaxServicePort;
-use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort;
+use ryo_language::walk::concepts::syntax_read::interface::{
+    ReadServicePort as _, SyntaxReadServicePort,
+};
 use ryo_language::walk::concepts::walk_provider::interface::{
     WalkProviderServicePort, WalkServicePort as WalkUseCase,
 };
 use ryo_language::{
     AbsenceCause, Count, CountName, Demand, Dictionary, Expansions, FileSummary, Instruments,
-    KindBits, MeasurementCount, NameText, OptionalCapability, PointName, Relation, RelationsItem,
-    RowsServicePort, TableFillServicePort as TableFill, TextCarriage,
+    KindBits, MeasurementCount, Missing, NameText, OptionalCapability, PointName, Relation,
+    RelationsItem, ReportText, RowsServicePort, TableFillServicePort as TableFill, TextCarriage,
     TreeReadServicePort as TreeRead, UnknownName,
 };
 use strum::EnumCount as _;
@@ -338,6 +342,18 @@ where
         }
     }
 
+    const FILL_DEMAND: fn(Relation) -> FillDemand = |relation| {
+        macro_rules! demand {
+            ($( $module:ident: $relation:ident => $with:ident; )*) => {
+                match relation {
+                    $(Relation::$relation => FillDemand::from(FileView::$with),)*
+                    _ => FillDemand::Unwanted,
+                }
+            };
+        }
+        each_reader!(demand)
+    };
+
     fn named_declarations(&self) -> &'static [FileRelation] {
         &[]
     }
@@ -434,60 +450,52 @@ where
             .ports
             .instruments
             .enter(PointName::from(TypescriptPoint::Syntax));
-        let mut mark = Some(syntax_mark);
-        let mut report = |elements: u64| {
-            if let Some(start) = mark.take() {
-                provider.ports.instruments.leave(
-                    start,
-                    &[MeasurementCount {
-                        name: CountName::from(COUNT_ELEMENTS),
-                        value: elements.into(),
-                    }],
-                );
-            }
-        };
         let result = S::Script::from((
             &provider.ports.syntax,
             &mut *tree,
             &mut scratch.parser,
             dialect,
         ))
-        .read_with(
-            &WalkRequest {
-                source: script_bytes,
-                ..request
-            },
-            |writer, buffers, program| {
-                let opened = provider.ports.views.open(writer.finished().as_ref());
-                let table = opened.table;
-                report(u64::try_from(usize::from(opened.elements)).unwrap_or(u64::MAX));
-                provider.ports.indexes.clear(&mut scratch.model);
-                let mut file = TypeScriptWalkState {
-                    table,
-                    source: request.source,
-                    script: script_bytes,
-                    file: request.file,
-                    model: &mut scratch.model,
-                    program,
-                    buffers,
-                    patterns_ready: PassState::Unloaded,
-                };
-                self.visit.visit(ParsedFile {
-                    tree: table,
-                    request,
-                    model: &mut file,
-                });
-                provider.ports.indexes.clear(&mut scratch.model);
-            },
+        .read(&WalkRequest {
+            source: script_bytes,
+            ..request
+        });
+        let opened = result.map(|()| provider.ports.views.open(tree.finished().as_ref()));
+        provider.ports.instruments.leave(
+            syntax_mark,
+            &[MeasurementCount {
+                name: CountName::from(COUNT_ELEMENTS),
+                value: opened
+                    .as_ref()
+                    .map_or(0, |view| {
+                        u64::try_from(usize::from(view.elements)).unwrap_or(u64::MAX)
+                    })
+                    .into(),
+            }],
         );
-        if result.is_err() {
-            report(0);
-        }
-        result
+        let table = opened?.table;
+        provider.ports.indexes.clear(&mut scratch.model);
+        let mut file = TypeScriptWalkState {
+            table,
+            source: request.source,
+            script: script_bytes,
+            file: request.file,
+            model: &mut scratch.model,
+            fills: request.fills,
+            buffers: &mut scratch.parser.walk,
+            patterns_ready: PassState::Unloaded,
+        };
+        self.visit.visit(ParsedFile {
+            tree: table,
+            request,
+            model: &mut file,
+        });
+        provider.ports.indexes.clear(&mut scratch.model);
+        Ok(())
     }
 }
 
-/// Which lazy passes a relation requires before borrowing `TypeScriptFile`.
+/// Facts required by each supported reader.
 #[derive(Clone, Copy)]
 enum FileView {
     /// Syntax-only view without running any lazy pass.
@@ -500,6 +508,15 @@ enum FileView {
     Patterns,
 }
 
+impl From<FileView> for FillDemand {
+    fn from(view: FileView) -> Self {
+        match view {
+            FileView::Syntax => Self::Unwanted,
+            FileView::Semantics | FileView::Flow | FileView::Patterns => Self::Wanted,
+        }
+    }
+}
+
 impl<S, E, H, N, I, L, F, R, K, T, M, Q>
     WalkProviderService<WalkPorts<S, E, H, N, I, L, F, R, K, T, M, Q>>
 where
@@ -510,7 +527,7 @@ where
     I: Instruments,
 {
     /// Extracts and encodes per-file project notes when requested by the engine.
-    fn write_notes(&self, state: &mut TypeScriptWalkState<'_, S::Analysis>, out: &mut Bytes) {
+    fn write_notes(&self, state: &mut TypeScriptWalkState<'_>, out: &mut Bytes) {
         let note = self.ports.notes.facts.noted(&TypeScriptFile {
             table: state.table,
             source: state.source,
@@ -523,17 +540,12 @@ where
         self.ports.notes.codec.write(&note, out);
     }
 
-    /// Runs any unloaded lazy passes required by `view` and borrows a `TypeScriptFile`.
+    /// Parse pattern carriers once, only if a reader asks for them.
     fn open_view<'v>(
         &self,
-        state: &'v mut TypeScriptWalkState<'_, S::Analysis>,
+        state: &'v mut TypeScriptWalkState<'_>,
         view: FileView,
     ) -> TypeScriptFile<'v> {
-        if !matches!(view, FileView::Syntax)
-            && let Some(program) = state.program.take()
-        {
-            self.ports.syntax.analyze(program, state.buffers);
-        }
         if matches!(view, FileView::Patterns) && state.patterns_ready == PassState::Unloaded {
             self.ports.syntax.read_patterns(
                 state.script,
@@ -566,6 +578,10 @@ macro_rules! forward {
                 demand: &Demand,
                 rows: &mut impl RowsServicePort<<ryo_language::$relation as RelationsItem>::Row>,
             ) -> Fill {
+                if file.fills == FillDemand::Unwanted && FillDemand::from(FileView::$with) == FillDemand::Wanted {
+                    rows.partial_at(file.file, ReportText::from(ANALYSIS_UNREQUESTED), Missing::Any);
+                    return Fill::Written(FillExtent::Asked);
+                }
                 let mut view = self.open_view(file, FileView::$with);
                 self.ports.fills.$module(&mut view, words, demand, rows)
             }
@@ -611,7 +627,7 @@ where
         &self.ports.instruments
     }
     type File<'f>
-        = TypeScriptWalkState<'f, S::Analysis>
+        = TypeScriptWalkState<'f>
     where
         Self: 'f;
 

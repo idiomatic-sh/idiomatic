@@ -37,13 +37,13 @@ use ryo_language::connection::concepts::typed_reader::types::NumberedFile;
 use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
 use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort;
 use ryo_language::connection::types::FactAnswer;
-use ryo_language::connection::types::FieldRequest;
 use ryo_language::connection::types::LanguageConnection;
 use ryo_language::connection::types::LanguageNaming;
 use ryo_language::connection::types::NoteRequest;
 use ryo_language::connection::types::VisitRequest;
 use ryo_language::connection::types::WalkRequest;
 use ryo_language::connection::types::WordRequest;
+use ryo_language::connection::types::{FieldRequest, FillDemand};
 use ryo_language::project::concepts::linked::interface::LinkedServicePort;
 use ryo_python::settings::{PythonTargetVersion, Settings};
 use ryo_replay::rows::{
@@ -206,6 +206,7 @@ fn field_request<'a>(shown: &'a str, bytes: &'a [u8], file_id: FileId) -> VisitR
             file: file_id,
             source: ByteSlice::from(bytes),
             fields: FieldRequest::Wanted,
+            fills: FillDemand::Unwanted,
         },
         naming: LanguageNaming::Detected,
         notes: NoteRequest::Unwanted,
@@ -1227,6 +1228,7 @@ impl<W: WalkEngineServicePort + 'static, P: LinkedServicePort + 'static>
                 file: FileId::from(0_u32),
                 source: ByteSlice::from(input.as_slice()),
                 fields: FieldRequest::Wanted,
+                fills: FillDemand::Unwanted,
             },
             naming: LanguageNaming::Detected,
             notes: NoteRequest::Unwanted,

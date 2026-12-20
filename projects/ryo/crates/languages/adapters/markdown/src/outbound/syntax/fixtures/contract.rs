@@ -24,8 +24,8 @@ use ryo_language::TreesServicePort as FileTrees;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::author::types::SourcePath;
 use ryo_language::author::types::ValidatedSource;
-use ryo_language::connection::types::FieldRequest;
 use ryo_language::connection::types::WalkRequest;
+use ryo_language::connection::types::{FieldRequest, FillDemand};
 use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort as _;
 use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort as SyntaxOutboundPort;
 use ryo_language::{
@@ -39,6 +39,7 @@ fn request(source: &[u8]) -> WalkRequest<'_> {
         source: source.into(),
         file: FileId::from(0_u32),
         fields: FieldRequest::Wanted,
+        fills: FillDemand::Unwanted,
     }
 }
 
@@ -283,9 +284,9 @@ where
             source: ByteSlice::from(&source),
             file: FileId::from(1_u32),
             fields: FieldRequest::Wanted,
+            fills: FillDemand::Unwanted,
         };
-        let mut prefix = Vec::new();
-        let mut reports = Vec::new();
+        let (mut prefix, mut reports) = (Vec::new(), Vec::new());
         for demand in [TokenDemand::NodesOnly, TokenDemand::WithTokens] {
             let writer = tree.projected_writer(kinds, demand, Count::from(bytes.len()));
             S::Reader::from((adapter, &mut *writer, &mut scratch))

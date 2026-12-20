@@ -43,8 +43,8 @@ use ryo_language::connection::concepts::fillers::interface::FileNotes;
 use ryo_language::connection::concepts::fillers::interface::FillersServicePort;
 use ryo_language::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
 use ryo_language::connection::concepts::parsed_file_visit::types::ParsedFile;
-use ryo_language::connection::types::FieldRequest;
 use ryo_language::connection::types::WalkRequest;
+use ryo_language::connection::types::{FieldRequest, FillDemand};
 
 use crate::domain::syntax_reading::types::ElementProperty;
 use crate::domain::syntax_reading::types::InternedText;
@@ -356,6 +356,7 @@ where
         file: FileId::from(0_u32),
         source: ByteSlice::from(&b"import './a'; const other = 'ignored';"[..]),
         fields: FieldRequest::Wanted,
+        fills: FillDemand::Unwanted,
     });
     if let Err(error) = result {
         panic!("walk failed {error:?}");

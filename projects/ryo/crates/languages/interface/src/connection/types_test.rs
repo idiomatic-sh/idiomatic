@@ -1,11 +1,12 @@
 //! Unit tests for connection value types (`FillerSentence`, `NamedRequest`, `ProjectUse`, `FillCompleteness`).
 use super::concepts::file_project::interface::FileProjectServicePort as FileProject;
+use crate::TokenDemand;
 use crate::author::types::{
     ByteSlice, FilePath, ObservedEntries, ObservedEntryState, ProjectSearchScope, SourcePath,
 };
 use crate::connection::types::{
-    FieldRequest, FillCompleteness, FillerSentence, LanguageNaming, NamedRequest, NoteRequest,
-    ProjectUse, VisitRequest, WalkRequest, WordRequest,
+    FieldRequest, FillCompleteness, FillDemand, FillerSentence, LanguageNaming, NamedRequest,
+    NoteRequest, ProjectUse, VisitRequest, WalkRequest, WordRequest,
 };
 use instrumentation::Off;
 use ryo_relations::cells::types::FileId;
@@ -91,6 +92,7 @@ fn connection_types_round_trip_and_format() {
         file: FileId::from(1_u32),
         source: ByteSlice::from(&b""[..]),
         fields: FieldRequest::Wanted,
+        fills: FillDemand::Unwanted,
     };
     let request = NamedRequest {
         relations: &[],
@@ -170,6 +172,12 @@ impl WalkEngine for StubWalk {
     }
     fn open(&self) -> Self::Reader<'_> {
         StubReader
+    }
+    fn fill_demand(&self, _: Relation) -> FillDemand {
+        FillDemand::Unwanted
+    }
+    fn node_id_demand(&self) -> TokenDemand {
+        TokenDemand::NodesOnly
     }
     fn projections(&self) -> &'static [Relation] {
         &[]

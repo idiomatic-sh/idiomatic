@@ -1,3 +1,7 @@
+## 0.2.28
+
+Pass explicit fill demand in provider benchmarks.
+
 ## 0.2.27
 
 Use `benchmark-linter@0.3.2` for Tastemaker 0.3.0.

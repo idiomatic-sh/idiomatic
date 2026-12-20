@@ -41,7 +41,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::author::concepts::symbol_table::types::Symbols;
 use ryo_language::connection::concepts::source_words::interface::SourceWordsServicePort;
 use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort;
-use ryo_language::connection::types::Coverage;
+use ryo_language::connection::types::{Coverage, FillDemand};
 use ryo_operators::compare::types::{Comparator, Function, PlanConstant, PlanExpression};
 use ryo_operators::operands::types::RowCondition;
 use ryo_operators::operator_catalog::types::OperatorName;
@@ -109,6 +109,7 @@ impl Default for FileDemand {
             absent_named: Vec::new(),
             needs_words: Presence::Absent,
             needs_tokens: Presence::Absent,
+            fills: FillDemand::Unwanted,
             needs_fields: Presence::Absent,
             needs_native: Presence::Absent,
             initial_refusals: Vec::new(),
@@ -1786,6 +1787,9 @@ impl<W: WalkEngineServicePort> From<(&LanguageName, &W, &CatalogSnapshot)> for S
             ..LanguageWalkSnapshot::default()
         };
         for &rel in catalog.all {
+            if walk.fill_demand(rel) == FillDemand::Wanted {
+                let _inserted = walk_snapshot.analysis_relations.insert(rel);
+            }
             if walk.includes_expansions(rel) == Expansions::Included {
                 let _inserted = walk_snapshot.expansions_included.insert(rel);
             }

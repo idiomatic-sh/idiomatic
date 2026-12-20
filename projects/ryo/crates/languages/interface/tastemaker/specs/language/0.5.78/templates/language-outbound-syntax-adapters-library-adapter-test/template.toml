@@ -10,7 +10,7 @@ use crate::fixtures::contract::QuietKit;
 
 use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort;
 use ryo_language::TreesServicePort as _;
-use ryo_language::{FileId, author::types::{ByteSlice, SourcePath}, connection::types::{FieldRequest, WalkRequest}};
+use ryo_language::{FileId, author::types::{ByteSlice, SourcePath}, connection::types::{FieldRequest, FillDemand, WalkRequest}};
 
 enum Input {
     Text(&'static str, &'static str),
@@ -58,6 +58,7 @@ fn subject(input: Input) -> Result<Value, Failure> {
             file: FileId::from(0_u32),
             source: ByteSlice::from(text.as_bytes()),
             fields: FieldRequest::Wanted,
+            fills: FillDemand::Unwanted,
         };
         parse(&adapter, &mut tree, &mut scratch, &request)?;
         let actual: String = compile_error!("TM: serialize the complete ordered tree with spans and diagnostics for comparison");

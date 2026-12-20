@@ -1,6 +1,7 @@
 //! Minimal language walk and project stubs shared by `ryo_validate` integration tests.
 
 use ryo_language::KindBits;
+use ryo_language::TokenDemand;
 use ryo_language::author::concepts::symbol_table::types::Symbols;
 use ryo_language::author::types::{
     Bytes, ManifestName, ObservedEntries, PrimaryFileRole, ProjectEntries, SourcePath,
@@ -21,6 +22,7 @@ use ryo_language::connection::concepts::walk_engine::interface::{
 };
 use ryo_language::connection::concepts::walk_engine::types::OptionalCapabilities;
 use ryo_language::connection::errors::{ProjectError, WalkError};
+use ryo_language::connection::types::FillDemand;
 use ryo_language::connection::types::{
     Coverage, FileRelation, ProjectUse, Recognition, RenderSupport, VisitRequest,
 };
@@ -92,6 +94,12 @@ impl WalkEngineServicePort for StubWalk {
         StubReader
     }
 
+    fn fill_demand(&self, _: Relation) -> FillDemand {
+        FillDemand::Unwanted
+    }
+    fn node_id_demand(&self) -> TokenDemand {
+        TokenDemand::NodesOnly
+    }
     fn projections(&self) -> &'static [Relation] {
         &[]
     }

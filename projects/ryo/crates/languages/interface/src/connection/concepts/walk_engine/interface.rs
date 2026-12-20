@@ -10,7 +10,9 @@ use crate::connection::concepts::typed_reader::interface::{
 use crate::connection::concepts::vocabulary::types::{
     ParseConfigurationIdentity, SkippedDirectory, WalkVocabulary, WordForm,
 };
-use crate::connection::types::{Coverage, FileRelation, ProjectUse, Recognition, RenderSupport};
+use crate::connection::types::{
+    Coverage, FileRelation, FillDemand, ProjectUse, Recognition, RenderSupport,
+};
 
 use ryo_operators::run::types::TextCarriage;
 
@@ -51,10 +53,11 @@ pub trait WalkEngineServicePort: Send + Sync {
     /// Whether `relation` includes embedded or macro expansions.
     fn includes_expansions(&self, relation: Relation) -> Expansions;
 
+    /// Analysis required before the parser releases its input for this relation.
+    fn fill_demand(&self, relation: Relation) -> FillDemand;
+
     /// Whether dropping tokens changes the IDs of outer nodes.
-    fn node_id_demand(&self) -> TokenDemand {
-        TokenDemand::NodesOnly
-    }
+    fn node_id_demand(&self) -> TokenDemand;
 
     /// Number of grammar kinds in the language's vocabulary.
     fn kind_count(&self) -> Count;

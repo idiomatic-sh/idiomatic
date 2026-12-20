@@ -33,8 +33,8 @@ use crate::connection::concepts::walk_engine::interface::{
 use crate::connection::concepts::walk_engine::types::OptionalCapabilities;
 use crate::connection::errors::WalkError;
 use crate::connection::types::{
-    Coverage, FileRelation, LanguageNaming, ProjectUse, Recognition, RenderSupport, VisitRequest,
-    WordRequest,
+    Coverage, FileRelation, FillDemand, LanguageNaming, ProjectUse, Recognition, RenderSupport,
+    VisitRequest, WordRequest,
 };
 use crate::walk::concepts::walk_factory::interface::WalkFactoryServicePort;
 use crate::walk::concepts::walk_provider::interface::WalkProviderServicePort;
@@ -406,6 +406,9 @@ where
     }
     fn includes_expansions(&self, relation: Relation) -> Expansions {
         self.registration.walk.includes_expansions(relation)
+    }
+    fn fill_demand(&self, relation: Relation) -> FillDemand {
+        (W::Worker::FILL_DEMAND)(relation)
     }
     fn node_id_demand(&self) -> TokenDemand {
         W::Worker::NODE_ID_DEMAND

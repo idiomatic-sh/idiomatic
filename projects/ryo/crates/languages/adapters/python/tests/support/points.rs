@@ -44,7 +44,6 @@ use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServic
 use ryo_language::connection::errors::ProjectError;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::connection::types::FactAnswer;
-use ryo_language::connection::types::FieldRequest;
 use ryo_language::connection::types::FillExtent;
 use ryo_language::connection::types::LanguageConnection;
 use ryo_language::connection::types::LanguageNaming;
@@ -52,6 +51,7 @@ use ryo_language::connection::types::NoteRequest;
 use ryo_language::connection::types::VisitRequest;
 use ryo_language::connection::types::WalkRequest;
 use ryo_language::connection::types::WordRequest;
+use ryo_language::connection::types::{FieldRequest, FillDemand};
 use ryo_language::project::concepts::linked::interface::LinkedServicePort;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -332,6 +332,7 @@ fn exercise_string_rounds(
                 file: FileId::from(0_u32),
                 source: ByteSlice::from(source.as_bytes()),
                 fields: FieldRequest::Wanted,
+                fills: FillDemand::Unwanted,
             },
             naming: LanguageNaming::Detected,
             notes: NoteRequest::Unwanted,
@@ -395,6 +396,7 @@ fn exercise_walk_points(
             file: FileId::from(0_u32),
             source: ByteSlice::from(&source[..]),
             fields: FieldRequest::Wanted,
+            fills: FillDemand::Unwanted,
         },
         naming: LanguageNaming::Detected,
         notes: NoteRequest::Wanted,
@@ -443,6 +445,7 @@ fn exercise_walk_error_points(
             file: FileId::from(1_u32),
             source: ByteSlice::from(&b"def broken(:\n    pass\n"[..]),
             fields: FieldRequest::Unwanted,
+            fills: FillDemand::Unwanted,
         },
         naming: LanguageNaming::Detected,
         notes: NoteRequest::Unwanted,
@@ -483,6 +486,7 @@ fn exercise_walk_error_points(
             file: FileId::from(2_u32),
             source: ByteSlice::from(&b"# readme\n"[..]),
             fields: FieldRequest::Unwanted,
+            fills: FillDemand::Unwanted,
         },
         naming: LanguageNaming::Detected,
         notes: NoteRequest::Unwanted,
@@ -904,6 +908,7 @@ fn check_semantic_passes(
             file: FileId::from(0_u32),
             source: ByteSlice::from(source.as_bytes()),
             fields: FieldRequest::Wanted,
+            fills: FillDemand::Unwanted,
         },
         naming: LanguageNaming::Detected,
         notes: NoteRequest::Unwanted,
@@ -959,6 +964,7 @@ fn exercise_writers(
                 file: FileId::from(0_u32),
                 source: ByteSlice::from(source.as_bytes()),
                 fields: FieldRequest::Wanted,
+                fills: FillDemand::Unwanted,
             },
             naming: LanguageNaming::Detected,
             notes: NoteRequest::Unwanted,
@@ -1029,6 +1035,7 @@ fn exercise_expression_passes(
             file: FileId::from(0_u32),
             source: ByteSlice::from(source.as_bytes()),
             fields: FieldRequest::Wanted,
+            fills: FillDemand::Unwanted,
         },
         naming: LanguageNaming::Detected,
         notes: NoteRequest::Unwanted,
@@ -1073,6 +1080,7 @@ fn exercise_keyed_writers(
             file: FileId::from(0_u32),
             source: ByteSlice::from(b"x = 1\nx = 2\ny = [a for a in b]\nz = x + x\n".as_slice()),
             fields: FieldRequest::Wanted,
+            fills: FillDemand::Unwanted,
         },
         naming: LanguageNaming::Detected,
         notes: NoteRequest::Unwanted,
@@ -1265,6 +1273,7 @@ fn exercise_row_clocks<const N: usize>(
                 file: FileId::from(0_u32),
                 source: ByteSlice::from(source.as_bytes()),
                 fields: FieldRequest::Wanted,
+                fills: FillDemand::Unwanted,
             },
             naming: LanguageNaming::Detected,
             notes: NoteRequest::Unwanted,

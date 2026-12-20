@@ -27,8 +27,8 @@ use ryo_language::TreeReadServicePort as TreeRead;
 use ryo_language::TreesServicePort as FileTrees;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::author::types::SourcePath;
-use ryo_language::connection::types::FieldRequest;
 use ryo_language::connection::types::WalkRequest;
+use ryo_language::connection::types::{FieldRequest, FillDemand};
 use ryo_replay::PointProbe;
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -124,6 +124,7 @@ where
         file: FileId::from(2_u32),
         path: SourcePath::from("a.json"),
         fields: FieldRequest::Wanted,
+        fills: FillDemand::Unwanted,
     };
     assert_eq!(
         W::Reader::from((service, &mut scratch)).open(TreeRead::finished(sink).as_ref(), &request),
@@ -198,6 +199,7 @@ fn subject(raw: Input) -> Value {
         file: FileId::from(0_u32),
         path: SourcePath::from("a.json"),
         fields: FieldRequest::Wanted,
+        fills: FillDemand::Unwanted,
     };
     crate::outbound::syntax::fixtures::contract::read(
         &crate::outbound::syntax::adapters::jsonc_parser::factory::new(

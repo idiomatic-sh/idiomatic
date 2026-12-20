@@ -581,6 +581,7 @@ where
             file: file.file,
             source: ByteSlice::from(source_bytes),
             fields: field_request(demand.needs_fields),
+            fills: demand.fills,
         };
         let mut worker_symbols = core::mem::take(&mut core.visit_symbols);
         let findings_before = Count::from(findings.rules.len());

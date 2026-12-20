@@ -29,7 +29,6 @@ use ryo_language::author::types::SourcePath;
 use ryo_language::author::types::SyntaxCompleteness;
 use ryo_language::author::types::ToolMessage;
 use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort as _;
-use ryo_language::connection::types::FieldRequest;
 use ryo_language::connection::types::FileRows;
 use ryo_language::connection::types::LanguageNaming;
 use ryo_language::connection::types::NamedRequest;
@@ -37,6 +36,7 @@ use ryo_language::connection::types::NoteRequest;
 use ryo_language::connection::types::VisitRequest;
 use ryo_language::connection::types::WalkRequest;
 use ryo_language::connection::types::WordRequest;
+use ryo_language::connection::types::{FieldRequest, FillDemand};
 
 /// Source snippet fed into the `indent-region` named relation test.
 #[derive(Clone, Copy, Debug)]
@@ -108,6 +108,7 @@ fn subject(indentation: &impl IndentRegionServicePort, input: Input) -> Value {
             file: FileId::from(0_u32),
             source: ByteSlice::from(source),
             fields: FieldRequest::Wanted,
+            fills: FillDemand::Unwanted,
         },
         naming: LanguageNaming::Detected,
         notes: NoteRequest::Unwanted,

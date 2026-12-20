@@ -82,6 +82,15 @@ pub enum NoteRequest {
     Unwanted,
 }
 
+/// Whether any selected relation needs analysis while the parser owns the file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum FillDemand {
+    /// Prepare the facts needed by analysis-dependent fills.
+    Wanted,
+    /// Only fills independent of parser analysis may be requested.
+    Unwanted,
+}
+
 /// Whether the caller requests grammar field codes on tree edges during a walk.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum FieldRequest {
@@ -208,6 +217,14 @@ pub struct FileRelation {
 }
 
 /// Per-file parameters passed to `WalkUseCase::walk`.
+///
+/// Borrow the validated prefix with `ValidatedSource::from(request.source)`. Its
+/// text includes a leading BOM and stops at the first invalid byte. The remaining
+/// valid runs and `InvalidSequences` support recovery without revalidating input.
+///
+/// Defer tokens before opening a segment. Materialize the requested tokens after
+/// closing nodes and before calling `embed` or `finished`. Sibling classifiers
+/// can still take and publish fields after materialization.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WalkRequest<'a> {
     /// Repository-relative path of the file.
@@ -218,6 +235,8 @@ pub struct WalkRequest<'a> {
     pub source: ByteSlice<'a>,
     /// Whether the caller requests field codes on tree edges.
     pub fields: FieldRequest,
+    /// Union of the provider's analysis requirements for the selected relations.
+    pub fills: FillDemand,
 }
 
 /// Request passed to `FactSource::named` and the provider selected by `Fillers::named`.

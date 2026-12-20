@@ -33,12 +33,12 @@ use ryo_language::connection::concepts::parsed_file_visit::types::ParsedFile;
 use ryo_language::connection::concepts::source_words::types::SourceWords;
 use ryo_language::connection::concepts::vocabulary::types::WordForm;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::connection::types::FieldRequest;
 use ryo_language::connection::types::FileRelation;
 use ryo_language::connection::types::Fill;
 use ryo_language::connection::types::NamedRequest;
 use ryo_language::connection::types::Recognition;
 use ryo_language::connection::types::WalkRequest;
+use ryo_language::connection::types::{FieldRequest, FillDemand};
 use ryo_language::walk::concepts::language::interface::LanguageServicePort;
 use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort as SyntaxReadServicePort;
 use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort as SyntaxOutboundPort;
@@ -301,6 +301,7 @@ impl<'a, W: WalkProviderServicePort, T: TreeRead> FillProbe<'a, W, T> {
             file: FileId::from(0_u32),
             source,
             fields: FieldRequest::Wanted,
+            fills: FillDemand::Unwanted,
         };
         let result = W::UseCase::from((self.walk, tree, &mut scratch, &mut visitor)).walk(request);
         scratch.reset_after_file();

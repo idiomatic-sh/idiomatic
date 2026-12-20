@@ -28,10 +28,10 @@ use ryo_language::connection::concepts::walk_engine::interface::NumberedReaderSe
 use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort;
 use ryo_language::connection::types::Coverage;
 use ryo_language::connection::types::FactAnswer;
-use ryo_language::connection::types::FieldRequest;
 use ryo_language::connection::types::LanguageConnection;
 use ryo_language::connection::types::LanguageNaming;
 use ryo_language::connection::types::NoteRequest;
+use ryo_language::connection::types::{FieldRequest, FillDemand};
 use ryo_language::project::concepts::linked::interface::LinkedServicePort;
 use ryo_language::walk::concepts::parse_memory::interface::ParseMemoryServicePort as _;
 use ryo_language::walk::concepts::parse_memory::types::HeapBytes;
@@ -175,6 +175,7 @@ where
             file: FileId::from(0_u32),
             source: ByteSlice::from(source),
             fields: FieldRequest::Wanted,
+            fills: FillDemand::Unwanted,
         },
         naming: LanguageNaming::Detected,
         notes: NoteRequest::Unwanted,
@@ -305,6 +306,7 @@ fn paired_allocation_comparison(
                 file: FileId::from(0_u32),
                 source: ByteSlice::from(bytes.as_slice()),
                 fields: FieldRequest::Unwanted,
+                fills: FillDemand::Unwanted,
             },
             naming: LanguageNaming::Detected,
             notes: NoteRequest::Unwanted,
@@ -417,6 +419,7 @@ where
             file: FileId::from(0_u32),
             source: ByteSlice::from(sample.src.as_bytes()),
             fields: FieldRequest::Wanted,
+            fills: FillDemand::Unwanted,
         },
         naming: LanguageNaming::Detected,
         notes: NoteRequest::Unwanted,
@@ -464,6 +467,7 @@ where
             file: FileId::from(0_u32),
             source: ByteSlice::from(source.as_bytes()),
             fields: FieldRequest::Wanted,
+            fills: FillDemand::Unwanted,
         },
         naming: LanguageNaming::Detected,
         notes: NoteRequest::Unwanted,

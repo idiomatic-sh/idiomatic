@@ -1,5 +1,5 @@
 //! Worker storage and visit-local Oxc coordinates.
-use crate::domain::file_view::types::WalkBuffers;
+use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use core::fmt::{Debug, Formatter, Result as FmtResult};
 use oxc_allocator::Allocator;
@@ -7,12 +7,20 @@ use oxc_allocator::Allocator;
 use oxc_ast::AstKind;
 use oxc_ast::ast::Program;
 use oxc_span::Span;
-use ryo_language::{NameText, Position};
-use std::sync::mpsc::SyncSender;
+use ryo_language::{ChildOrdinal, NameText, Offset, Position};
+
+/// Unlexed source between parser tokens.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct OxcGap {
+    /// Consecutive whitespace or recovery bytes.
+    pub(super) span: Span,
+    /// The category assigned to the whole gap.
+    pub(super) extra: Extra,
+}
 
 /// Lexical interpretation of the bytes between a node's children.
 #[derive(Clone, Copy, Debug)]
-pub(super) enum Context {
+pub(crate) enum Context {
     /// Use the parser category.
     Ordinary,
     /// A name may use a reserved word.
@@ -27,36 +35,28 @@ pub(super) enum Context {
 
 /// A contiguous interval of source owned by one node, independent of the token count.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Ownership {
+pub(crate) struct Ownership {
     /// Exclusive byte boundary.
-    pub(super) end: u32,
+    pub(crate) end: Offset,
     /// Absolute position assigned on entry.
-    pub(super) parent: Position,
+    pub(crate) parent: Position,
     /// Node siblings preceding this interval.
-    pub(super) preceding_nodes: u32,
+    pub(crate) preceding_nodes: ChildOrdinal,
     /// Grammar treatment of contained tokens.
-    pub(super) context: Context,
+    pub(crate) context: Context,
 }
 
 /// Active ancestor during the visitor callbacks.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct OpenNode {
+pub(crate) struct OxcAncestor {
     /// Normalized grammar node.
-    pub(super) kind: Node,
+    pub(crate) kind: Node,
     /// Open interval and sibling count.
-    pub(super) owner: Ownership,
-}
-
-/// Transfer reusable output buffers to the thread that owns the Oxc program.
-pub(crate) struct AnalysisRequest {
-    /// Empty buffers for this visit.
-    pub(super) buffers: WalkBuffers,
-    /// Return completed facts to the requesting fill.
-    pub(super) reply: SyncSender<WalkBuffers>,
+    pub(crate) owner: Ownership,
 }
 
 /// Borrowed identities in writer order. Oxc assigns their IDs only when analysis starts.
-pub(crate) struct LiveProgram<'ast> {
+pub(super) struct LiveProgram<'ast> {
     /// Original syntax and source allocated for this visit.
     pub(super) program: &'ast Program<'ast>,
     /// Synthetic `ESTree` nodes have no Oxc identity.
@@ -69,15 +69,15 @@ pub(crate) struct LiveProgram<'ast> {
 #[derive(Default)]
 pub(crate) struct OxcBuffers {
     /// Parser storage retained between normal files.
-    pub(super) allocator: Allocator,
+    pub(crate) allocator: Allocator,
     /// Unclosed ancestors, in root order.
-    pub(super) open: Vec<OpenNode>,
+    pub(crate) open: Vec<OxcAncestor>,
     /// Consecutive ranges between child nodes in source order.
-    pub(super) owners: Vec<Ownership>,
+    pub(crate) owners: Vec<Ownership>,
     /// Numbered position of each visible Oxc semantic node.
-    pub(super) positions: Vec<Option<Position>>,
+    pub(crate) positions: Vec<Option<Position>>,
     /// Token siblings already projected for each parent.
-    pub(super) token_counts: Vec<u32>,
+    pub(crate) token_counts: Vec<ChildOrdinal>,
 }
 
 impl Debug for OxcBuffers {

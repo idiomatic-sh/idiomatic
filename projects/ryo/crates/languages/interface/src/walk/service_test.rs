@@ -36,8 +36,8 @@ use crate::connection::interface::ConnectionServicePort as _;
 use crate::connection::types::LanguageBuild;
 use crate::connection::types::{
     Coverage, FactAnswer, FieldRequest, FileCompleteness, FileRelation, Fill, FillCompleteness,
-    FillExtent, LanguageNaming, NoteRequest, ProjectUse, Recognition, VisitRequest, WalkRequest,
-    WordRequest,
+    FillDemand, FillExtent, LanguageNaming, NoteRequest, ProjectUse, Recognition, VisitRequest,
+    WalkRequest, WordRequest,
 };
 use crate::connection::types_test::test_tables;
 use crate::project::concepts::linked::interface::LinkedServicePort as _;
@@ -452,6 +452,7 @@ fn visit_parses_once_per_file() {
         file: FileId::from(1_u32),
         source: ByteSlice::from(&b"hello"[..]),
         fields: FieldRequest::Unwanted,
+        fills: FillDemand::Unwanted,
     };
     let (mut filled_errors, mut seen_words, mut seen_notes) = (0_usize, 0_usize, Vec::new());
     let result = worker_fixture::deliver(
@@ -551,6 +552,7 @@ fn detected_visits_use_the_same_recognition_policy_as_registration() {
             file: FileId::from(0_u32),
             source: ByteSlice::from(&b"hello"[..]),
             fields: FieldRequest::Unwanted,
+            fills: FillDemand::Unwanted,
         };
         assert_eq!(walk.recognizes(request.path), recognition);
         let result = worker_fixture::observe(
@@ -611,6 +613,7 @@ fn word_request_controls_token_word_population() {
             file: FileId::from(ordinal),
             source: ByteSlice::from(source.as_bytes()),
             fields: FieldRequest::Unwanted,
+            fills: FillDemand::Unwanted,
         };
         let mut seen = false;
         worker_fixture::observe(

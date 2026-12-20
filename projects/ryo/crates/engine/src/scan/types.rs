@@ -294,6 +294,8 @@ pub struct LanguageWalkSnapshot {
     pub node_kinds: Count,
     /// Token projection needed to preserve physical node IDs.
     pub node_id_demand: TokenDemand,
+    /// Provider relations requiring analysis during the parse.
+    pub analysis_relations: FxHashSet<Relation>,
     /// Dense bindings whose prepared tree reads can observe tokens.
     pub token_bindings: FxHashSet<BindingNumber>,
     /// Relations for which `WalkEngine::includes_expansions(rel)` returns `Included`.

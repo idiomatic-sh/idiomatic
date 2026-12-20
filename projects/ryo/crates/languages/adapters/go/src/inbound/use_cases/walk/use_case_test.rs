@@ -36,7 +36,6 @@ use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServic
 use ryo_language::connection::errors::WalkError;
 use ryo_language::connection::types::Coverage;
 use ryo_language::connection::types::FactAnswer;
-use ryo_language::connection::types::FieldRequest;
 use ryo_language::connection::types::FileRelation;
 use ryo_language::connection::types::FillExtent;
 use ryo_language::connection::types::LanguageNaming;
@@ -45,12 +44,15 @@ use ryo_language::connection::types::Recognition;
 use ryo_language::connection::types::VisitRequest;
 use ryo_language::connection::types::WalkRequest;
 use ryo_language::connection::types::WordRequest;
+use ryo_language::connection::types::{FieldRequest, FillDemand};
 use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort as _;
 use ryo_language::{ByteSpan, Element, FieldCode, FileSummary, Position, TokenDemand};
 /// Scenarios exercised against `WalkServicePort` and `FillersServicePort`.
 #[derive(Clone, Copy)]
 enum Given {
+    /// Compare the node fields projected with and without tokens.
+    CompareFields(fn()),
     /// The caller can select a file that the native language would skip.
     SelectedRecognition,
     /// Verifies `KIND_COUNT` equals the exact count of Go grammar kinds.
@@ -84,6 +86,18 @@ type Failure = WalkError;
 
 /// Table of `walk` behavioral cases.
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("illegal_gaps_preserve_node_fields_across_token_demands"),
+        word: Word::Succeeds,
+        input: || Given::CompareFields(illegal_gaps_preserve_node_fields_across_token_demands),
+        expect: Expect::Value("matches"),
+    },
+    Case {
+        name: CaseName("node_fields_match_across_token_demands"),
+        word: Word::Succeeds,
+        input: || Given::CompareFields(node_fields_match_across_token_demands),
+        expect: Expect::Value("matches"),
+    },
     Case {
         name: CaseName("the_walk_uses_the_injected_recognition_policy"),
         word: Word::Succeeds,
@@ -191,6 +205,7 @@ where
         file: FileId::from(0_u32),
         source: ByteSlice::from(b"package p\nfunc f() {}\n".as_slice()),
         fields: FieldRequest::Wanted,
+        fills: FillDemand::Unwanted,
     };
     let mut scratch = instance.parser_scratch();
     let mut file_tree = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
@@ -252,6 +267,7 @@ fn probe_linked_naming(
                     file: FileId::from(0_u32),
                     source: ByteSlice::from(b"package p\nfunc f() {}\n".as_slice()),
                     fields,
+                    fills: FillDemand::Unwanted,
                 },
                 naming,
                 notes: NoteRequest::Unwanted,
@@ -307,11 +323,14 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
     let instance = contracts::walk();
     let dictionaries = ryo_provider_fixtures::dictionaries(QuietKit);
     match given {
+        Given::CompareFields(check) => {
+            check();
+            Ok("matches")
+        }
         Given::SelectedRecognition => visit_selected(&instance),
         Given::KindCount => {
-            if kind_count_of(&instance) == syntax_types::kinds().count()
-                && syntax_types::kinds().count() > 0
-            {
+            let count = syntax_types::kinds().count();
+            if kind_count_of(&instance) == count && count > 0 {
                 Ok("matches")
             } else {
                 Ok("mismatch")
@@ -456,6 +475,7 @@ where
             file: FileId::from(0_u32),
             source: ByteSlice::from(bytes),
             fields: FieldRequest::Wanted,
+            fills: FillDemand::Unwanted,
         })
         .expect("walk Go source");
     let summary = FileSummary::from(writer.as_ref());
@@ -466,7 +486,6 @@ where
     rows
 }
 
-#[test]
 fn illegal_gaps_preserve_node_fields_across_token_demands() {
     let worker = contracts::walk();
     let roles = crate::domain::roles::factory::new(
@@ -493,7 +512,6 @@ fn illegal_gaps_preserve_node_fields_across_token_demands() {
     }
 }
 
-#[test]
 fn node_fields_match_across_token_demands() {
     let worker = contracts::walk();
     let roles = crate::domain::roles::factory::new(

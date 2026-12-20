@@ -32,7 +32,6 @@ use ryo_language::connection::concepts::typed_reader::types::NumberedFile;
 use ryo_language::connection::concepts::walk_engine::interface::NumberedReaderServicePort as NumberedReader;
 use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort as _;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::connection::types::FieldRequest;
 use ryo_language::connection::types::FileRelation;
 use ryo_language::connection::types::LanguageNaming;
 use ryo_language::connection::types::NoteRequest;
@@ -41,6 +40,7 @@ use ryo_language::connection::types::VisitRequest;
 use ryo_language::connection::types::WalkRequest;
 use ryo_language::connection::types::WordRequest;
 use ryo_language::connection::types::{FactAnswer, FileRows, FillExtent, NamedRequest};
+use ryo_language::connection::types::{FieldRequest, FillDemand};
 use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort as _;
 
 /// Verifies `uses_project()` reports `ProjectUse::Reads` both directly and via `linked()`.
@@ -82,6 +82,7 @@ fn check_unsupported_render_reason(
             file: FileId::from(1_u32),
             source: ByteSlice::from(unsupported_bytes.as_slice()),
             fields: FieldRequest::Wanted,
+            fills: FillDemand::Unwanted,
         },
         naming: LanguageNaming::Detected,
         notes: NoteRequest::Unwanted,
@@ -117,6 +118,7 @@ fn check_render_in_request_order() -> Result<String, WalkError> {
             file: FileId::from(0_u32),
             source: ByteSlice::from(source.as_slice()),
             fields: FieldRequest::Wanted,
+            fills: FillDemand::Unwanted,
         },
         naming: LanguageNaming::Detected,
         notes: NoteRequest::Unwanted,
@@ -217,6 +219,7 @@ fn check_ordered_named_results() -> Result<String, WalkError> {
             file: FileId::from(u32::try_from(idx).unwrap_or(u32::MAX)),
             source: ByteSlice::from(*bytes),
             fields: FieldRequest::Wanted,
+            fills: FillDemand::Unwanted,
         };
         let request = VisitRequest {
             request: walk_req,

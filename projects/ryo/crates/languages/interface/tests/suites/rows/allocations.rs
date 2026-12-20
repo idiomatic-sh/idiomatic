@@ -8,8 +8,8 @@ use crate::subject::connection::concepts::facts::interface::FileFactsServicePort
 use crate::subject::connection::concepts::typed_reader::interface::NumberedConsumerServicePort as NumberedConsumer;
 use crate::subject::connection::concepts::typed_reader::types::NumberedFile;
 use crate::subject::connection::types::{
-    FactAnswer, FieldRequest, FillExtent, LanguageNaming, NoteRequest, VisitRequest, WalkRequest,
-    WordRequest,
+    FactAnswer, FieldRequest, FillDemand, FillExtent, LanguageNaming, NoteRequest, VisitRequest,
+    WalkRequest, WordRequest,
 };
 use crate::subject::walk::concepts::numbered::interface::NumberedServicePort as _;
 use crate::visit_fixture::Bound;
@@ -207,6 +207,7 @@ fn measure_fill() {
                 file,
                 source,
                 fields: FieldRequest::Unwanted,
+                fills: FillDemand::Unwanted,
             };
             consumer.current_file = file;
             crate::visit_fixture::visit(

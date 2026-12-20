@@ -26,8 +26,8 @@ use ryo_language::TreeReadServicePort as TreeRead;
 use ryo_language::TreesServicePort as FileTrees;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::author::types::SourcePath;
-use ryo_language::connection::types::FieldRequest;
 use ryo_language::connection::types::WalkRequest;
+use ryo_language::connection::types::{FieldRequest, FillDemand};
 use ryo_replay::PointProbe;
 use std::collections::HashMap;
 use std::fmt::Debug;
@@ -163,6 +163,7 @@ where
         file: FileId::from(2_u32),
         path: SourcePath::from("a.toml"),
         fields: FieldRequest::Wanted,
+        fills: FillDemand::Unwanted,
     };
     assert_eq!(
         V::Reader::from((service, &mut scratch))

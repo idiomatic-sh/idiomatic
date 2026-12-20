@@ -12,7 +12,7 @@ use crate::domain::tokens::types::Token;
 use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort, ReadServicePort as _};
 use ryo_language::{Count, TreesServicePort as _, TreeReadServicePort as TreeRead};
 use strum::EnumCount as _;
-use ryo_language::{FileId, author::types::{ByteSlice, SourcePath}, connection::{errors::WalkError, types::{FieldRequest, WalkRequest}}};
+use ryo_language::{FileId, author::types::{ByteSlice, SourcePath}, connection::{errors::WalkError, types::{FieldRequest, FillDemand, WalkRequest}}};
 
 type Input = WalkRequest<'static>;
 type Value = compile_error!("TM: specify the syntax observations to compare");
@@ -24,6 +24,7 @@ fn request(text: &str) -> WalkRequest<'_> {
         file: FileId::from(0_u32),
         source: ByteSlice::from(text.as_bytes()),
         fields: FieldRequest::Wanted,
+        fills: FillDemand::Unwanted,
     }
 }
 
@@ -71,7 +72,7 @@ pub(crate) fn check(adapter: &impl SyntaxReadServicePort<QuietKit, Scratch = Par
 {% else -%}
 //! What every `syntax` adapter must pass.
 
-use ryo_language::{FileId, author::types::{ByteSlice, SourcePath}, connection::{errors::WalkError, types::{FieldRequest, WalkRequest}}};
+use ryo_language::{FileId, author::types::{ByteSlice, SourcePath}, connection::{errors::WalkError, types::{FieldRequest, FillDemand, WalkRequest}}};
 use crate::fixtures::contract::QuietKit;
 
 use crate::domain::extras::types::Extra;
@@ -96,6 +97,7 @@ fn request(text: &str) -> WalkRequest<'_> {
         file: FileId::from(0_u32),
         source: ByteSlice::from(text.as_bytes()),
         fields: FieldRequest::Wanted,
+        fills: FillDemand::Unwanted,
     }
 }
 
@@ -141,7 +143,7 @@ scenario = 'The rendered template passes.'
 given.files.'src/outbound/syntax/fixtures/contract.rs' = '''
 //! What every `syntax` adapter must pass.
 
-use ryo_language::{FileId, author::types::{ByteSlice, SourcePath}, connection::{errors::WalkError, types::{FieldRequest, WalkRequest}}};
+use ryo_language::{FileId, author::types::{ByteSlice, SourcePath}, connection::{errors::WalkError, types::{FieldRequest, FillDemand, WalkRequest}}};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::Position;
 
@@ -167,6 +169,7 @@ fn request(text: &str) -> WalkRequest<'_> {
         file: FileId::from(0_u32),
         source: ByteSlice::from(text.as_bytes()),
         fields: FieldRequest::Wanted,
+        fills: FillDemand::Unwanted,
     }
 }
 
@@ -251,7 +254,7 @@ scenario = 'A file may carry more than its template.'
 given.files.'src/outbound/syntax/fixtures/contract.rs' = '''
 //! What every `syntax` adapter must pass.
 
-use ryo_language::{FileId, author::types::{ByteSlice, SourcePath}, connection::{errors::WalkError, types::{FieldRequest, WalkRequest}}};
+use ryo_language::{FileId, author::types::{ByteSlice, SourcePath}, connection::{errors::WalkError, types::{FieldRequest, FillDemand, WalkRequest}}};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::Position;
 
@@ -277,6 +280,7 @@ fn request(text: &str) -> WalkRequest<'_> {
         file: FileId::from(0_u32),
         source: ByteSlice::from(text.as_bytes()),
         fields: FieldRequest::Wanted,
+        fills: FillDemand::Unwanted,
     }
 }
 

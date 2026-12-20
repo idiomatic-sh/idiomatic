@@ -74,9 +74,12 @@ fn refuses() {
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort as _;
-use ryo_language::{
-    ByteSlice, FieldRequest, FileId, LanguageNaming, NoteRequest, ProjectUse, Recognition, SourcePath,
-    VisitRequest, WalkError, WalkRequest, WordRequest,
+use ryo_language::FileId;
+use ryo_language::author::types::{ByteSlice, SourcePath};
+use ryo_language::connection::errors::WalkError;
+use ryo_language::connection::types::{
+    FieldRequest, FillDemand, LanguageNaming, NoteRequest, ProjectUse, Recognition, VisitRequest,
+    WalkRequest, WordRequest,
 };
 
 /// How the caller selects the language for a path without an extension.
@@ -123,6 +126,7 @@ fn subject(given: Input) -> Result<Value, Failure> {
                 file: FileId::from(0_u32),
                 source: ByteSlice::from(b"source".as_slice()),
                 fields: FieldRequest::Unwanted,
+                fills: FillDemand::Unwanted,
             },
             naming,
             notes: NoteRequest::Unwanted,
@@ -236,9 +240,12 @@ given.files.'use_case_test.rs' = '''
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort as _;
-use ryo_language::{
-    ByteSlice, FieldRequest, FileId, LanguageNaming, NoteRequest, ProjectUse, Recognition, SourcePath,
-    VisitRequest, WalkError, WalkRequest, WordRequest,
+use ryo_language::FileId;
+use ryo_language::author::types::{ByteSlice, SourcePath};
+use ryo_language::connection::errors::WalkError;
+use ryo_language::connection::types::{
+    FieldRequest, FillDemand, LanguageNaming, NoteRequest, ProjectUse, Recognition, VisitRequest,
+    WalkRequest, WordRequest,
 };
 
 /// How the caller selects the language for a path without an extension.
@@ -285,6 +292,7 @@ fn subject(given: Input) -> Result<Value, Failure> {
                 file: FileId::from(0_u32),
                 source: ByteSlice::from(b"source".as_slice()),
                 fields: FieldRequest::Unwanted,
+                fills: FillDemand::Unwanted,
             },
             naming,
             notes: NoteRequest::Unwanted,
@@ -395,9 +403,12 @@ given.files.'use_case_test.rs' = '''
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort as _;
-use ryo_language::{
-    ByteSlice, FieldRequest, FileId, LanguageNaming, NoteRequest, ProjectUse, Recognition, SourcePath,
-    VisitRequest, WalkError, WalkRequest, WordRequest,
+use ryo_language::FileId;
+use ryo_language::author::types::{ByteSlice, SourcePath};
+use ryo_language::connection::errors::WalkError;
+use ryo_language::connection::types::{
+    FieldRequest, FillDemand, LanguageNaming, NoteRequest, ProjectUse, Recognition, VisitRequest,
+    WalkRequest, WordRequest,
 };
 
 /// How the caller selects the language for a path without an extension.
@@ -444,6 +455,7 @@ fn subject(given: Input) -> Result<Value, Failure> {
                 file: FileId::from(0_u32),
                 source: ByteSlice::from(b"source".as_slice()),
                 fields: FieldRequest::Unwanted,
+                fills: FillDemand::Unwanted,
             },
             naming,
             notes: NoteRequest::Unwanted,

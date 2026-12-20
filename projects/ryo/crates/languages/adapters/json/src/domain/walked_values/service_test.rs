@@ -39,8 +39,8 @@ use ryo_language::author::concepts::decoded::types::FloatBuffer;
 use ryo_language::author::concepts::element_reads::types::Elements;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::author::types::SourcePath;
-use ryo_language::connection::types::FieldRequest;
 use ryo_language::connection::types::WalkRequest;
+use ryo_language::connection::types::{FieldRequest, FillDemand};
 use ryo_replay::PointProbe;
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -205,6 +205,7 @@ fn check(service: &impl WalkedValuesServicePort<QuietKit>) {
         file: FileId::from(2_u32),
         path: SourcePath::from("a.jsonc"),
         fields: FieldRequest::Wanted,
+        fills: FillDemand::Unwanted,
     };
     contract::read(&parser, &mut *sink, &request, &mut scratch);
     let mut file = crate::fixtures::reading::file_reader(&view, &mut scratch)
@@ -380,6 +381,7 @@ fn measured_places() {
             file: FileId::from(1_u32),
             path: SourcePath::from("array.json"),
             fields: FieldRequest::Wanted,
+            fills: FillDemand::Unwanted,
         };
         contract::read(&parser, &mut *sink, &request, &mut scratch);
         let mut file = crate::fixtures::reading::file_reader(&view, &mut scratch)

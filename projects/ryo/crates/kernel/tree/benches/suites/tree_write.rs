@@ -76,16 +76,21 @@ pub(crate) fn token_tree(size: u32) -> impl TreeReadServicePort {
 }
 /// Build a single-root file with one token per successive byte.
 pub(crate) fn write_tokens(tree: &mut impl TreeReadServicePort, size: u32) {
-    let length = usize::try_from(size - 1).unwrap().into();
+    let tokens = 1..size;
+    let length = tokens.len().into();
     let sink = tree.projected_writer(2.into(), TokenDemand::WithTokens, length);
     sink.defer_tokens();
     sink.enter_node(0.into(), 0.into(), 0.into());
     sink.leave_node((size - 1).into());
     let demand = sink.token_demand();
     let initial = sink.token_state();
-    assert_eq!(demand, TokenDemand::WithTokens);
-    assert_eq!(initial, TokenState::Deferred);
-    let _mixed = sink.materialize_tokens((1..size).map(|ordinal| TokenProjection {
+    assert_eq!(
+        demand,
+        TokenDemand::WithTokens,
+        "the benchmark requests tokens"
+    );
+    assert_eq!(initial, TokenState::Deferred, "tokens start deferred");
+    let _mixed = sink.materialize_tokens(tokens.map(|ordinal| TokenProjection {
         parent: 0.into(),
         ordinal: (ordinal - 1).into(),
         kind: 1.into(),
@@ -98,12 +103,20 @@ pub(crate) fn write_tokens(tree: &mut impl TreeReadServicePort, size: u32) {
     }));
     let read = sink.finished();
     let state = read.token_state();
-    assert_eq!(state, TokenState::Materialized);
+    assert_eq!(
+        state,
+        TokenState::Materialized,
+        "the writer must materialize the requested tokens"
+    );
     let text =
         SpanValidity::from((read.as_ref(), 1.into(), length, Presence::Present)).invalid_text;
     let places =
         SpanValidity::from((read.as_ref(), 1.into(), length, Presence::Absent)).invalid_places;
-    assert_eq!((text, places), (Presence::Absent, Presence::Absent));
+    assert_eq!(
+        (text, places),
+        (Presence::Absent, Presence::Absent),
+        "token spans must be valid for both projections"
+    );
 }
 
 /// Price enter node on a real file writer over the indicated number of calls.

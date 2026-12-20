@@ -7,6 +7,7 @@ use crate::language_capture::LanguageFixture;
 use crate::{connection_fake, language_capture, store_table};
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
+use ryo_language::TokenDemand;
 use ryo_language::author::concepts::diagnostics::interface::DiagnosticsServicePort;
 use ryo_language::author::concepts::symbol_table::types::{SymbolText, Symbols};
 use ryo_language::author::concepts::token_words;
@@ -51,6 +52,7 @@ use ryo_language::connection::concepts::{
 use ryo_language::connection::errors::WalkError;
 use ryo_language::connection::interface::ConnectionServicePort;
 use ryo_language::connection::types::Fill;
+use ryo_language::connection::types::FillDemand;
 use ryo_language::connection::types::LanguageBuild;
 use ryo_language::connection::types::LanguageConnection;
 use ryo_language::connection::types::{
@@ -263,8 +265,12 @@ fn check_fixed_names(count: usize) -> u64 {
             let source = ValidatedSource::from(ByteSlice::from(name.as_bytes()));
             let prefix = <&str>::from(&source);
             let written = SymbolText::from((&source, span));
-            assert_eq!(prefix, name);
-            assert_eq!(written, SymbolText::Text(NameText::from(prefix)));
+            assert_eq!(prefix, name, "validation must preserve the full fixed name");
+            assert_eq!(
+                written,
+                SymbolText::Text(NameText::from(prefix)),
+                "the span must select the entire fixed name"
+            );
             let spelling = FactsServicePort::spelling(&facts, TokenText::AsWritten, &source, span);
             assert_eq!(
                 spelling,
@@ -610,6 +616,8 @@ where
         && usize::from(walk.kind_count()) == 4
         && walk.spells(KindBits::from(1)) == TextCarriage::Carries
         && walk.configuration_identity() == ParseConfigurationIdentity::default()
+        && walk.node_id_demand() == TokenDemand::NodesOnly
+        && walk.fill_demand(Relation::TokenLink) == FillDemand::Unwanted
         && walk.includes_expansions(Relation::TokenLink) == Expansions::Excluded
         && walk.named_declarations() == std::slice::from_ref(&NAMED_SCHEMA)
         && walk.recognizes(path) == Recognition::Reads

@@ -1,3 +1,7 @@
+## 0.8.33
+
+Use the provider connection types and pass explicit fill demand in contract tests.
+
 ## 0.8.32
 
 Bind walk and project use cases to the selected language ports, including the typed manifest worker.

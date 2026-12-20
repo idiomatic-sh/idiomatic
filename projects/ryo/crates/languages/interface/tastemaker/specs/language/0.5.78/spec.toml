@@ -9,9 +9,9 @@ specs = [
   { spec = "idiomatic.ryo.language/provider-adapter@0.1.7", include = ["src/outbound/{port}/adapters/{implementation}"], exclude = ["src/outbound/syntax/adapters/*"], count = { min = 0 }, params = { contracts = ["*OutboundPort"] }, description = "Discover each adapter and apply the same shared contract proof to every port." },
   { alias = "domain-concept", spec = "idiomatic.arch/concept@0.2.17", include = ["src/domain/{concept}"], exclude = ["src/domain/extras", "src/domain/language", "src/domain/manifests", "src/domain/nodes", "src/domain/relations", "src/domain/syntax", "src/domain/tokens"], count = { min = 0 }, params = { item-trait = ["relations=ryo_language::connection::concepts::fill_binding::interface::FillBindingServicePort", "links=ryo_language::connection::concepts::manifest_item::interface::ManifestItemServicePort"], implements = [], contracts = [], macros = ["reads", "reads_manifest"] }, description = "Apply the standard domain contract outside the dedicated provider concepts." },
   { spec = "idiomatic.ryo.language/manifest-domain@0.1.0", include = ["src/domain/manifests"], count = { min = 0 }, description = "A manifest worker selects dependencies once for all its stateless relation routes." },
-  { alias = "benchmark", spec = "idiomatic.ryo.language/benchmark@0.2.27", include = ["benchmarks"], count = { min = 1 }, params = { lang = { param = "lang" } }, description = "Comparative lint benchmarks, when this language has begun its rollout; the shared harness audits completeness." },
-  { alias = "walk-contract", spec = "idiomatic.ryo.language/contract@0.8.32", include = ["src/inbound/use_cases/walk"], params = { lang = { param = "lang" }, trait = "ryo_language::walk::concepts::walk_provider::interface::WalkServicePort" }, description = "The provider implements `WalkServicePort` for file visits and lazy syntax facts." },
-  { alias = "project-contract", spec = "idiomatic.ryo.language/contract@0.8.32", include = ["src/inbound/use_cases/project"], params = { lang = { param = "lang" }, trait = "ryo_language::project::concepts::provider::interface::ProviderServicePort" }, description = "The provider implements `ProviderServicePort` for manifest resolution and project relations." },
+  { alias = "benchmark", spec = "idiomatic.ryo.language/benchmark@0.2.28", include = ["benchmarks"], count = { min = 1 }, params = { lang = { param = "lang" } }, description = "Comparative lint benchmarks, when this language has begun its rollout; the shared harness audits completeness." },
+  { alias = "walk-contract", spec = "idiomatic.ryo.language/contract@0.8.33", include = ["src/inbound/use_cases/walk"], params = { lang = { param = "lang" }, trait = "ryo_language::walk::concepts::walk_provider::interface::WalkServicePort" }, description = "The provider implements `WalkServicePort` for file visits and lazy syntax facts." },
+  { alias = "project-contract", spec = "idiomatic.ryo.language/contract@0.8.33", include = ["src/inbound/use_cases/project"], params = { lang = { param = "lang" }, trait = "ryo_language::project::concepts::provider::interface::ProviderServicePort" }, description = "The provider implements `ProviderServicePort` for manifest resolution and project relations." },
 ]
 templates = [
   { alias = "scripted-syntax", template = "idiomatic.ryo.language/provider-test-role@0.1.0", file = "src/outbound/syntax/fixtures/script.rs", count = { min = 0, max = 1 }, params = { purpose = "Construct parser-independent syntax examples for comparison with adapter output." }, description = "Construct parser-independent syntax examples for comparison with adapter output." },
@@ -2049,9 +2049,12 @@ files.'demo/src/inbound/use_cases/walk/use_case_test.rs' = '''
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort as _;
-use ryo_language::{
-    ByteSlice, FieldRequest, FileId, LanguageNaming, NoteRequest, ProjectUse, Recognition, SourcePath,
-    VisitRequest, WalkError, WalkRequest, WordRequest,
+use ryo_language::FileId;
+use ryo_language::author::types::{ByteSlice, SourcePath};
+use ryo_language::connection::errors::WalkError;
+use ryo_language::connection::types::{
+    FieldRequest, FillDemand, LanguageNaming, NoteRequest, ProjectUse, Recognition, VisitRequest,
+    WalkRequest, WordRequest,
 };
 
 /// How the caller selects the language for a path without an extension.
@@ -2098,6 +2101,7 @@ fn subject(given: Input) -> Result<Value, Failure> {
                 file: FileId::from(0_u32),
                 source: ByteSlice::from(b"source".as_slice()),
                 fields: FieldRequest::Unwanted,
+                fills: FillDemand::Unwanted,
             },
             naming,
             notes: NoteRequest::Unwanted,
@@ -2680,7 +2684,7 @@ pub(crate) mod library;
 files.'demo/src/outbound/syntax/fixtures/contract.rs' = '''
 //! What every `syntax` adapter must pass.
 
-use ryo_language::{FileId, author::types::{ByteSlice, SourcePath}, connection::{errors::WalkError, types::{FieldRequest, WalkRequest}}};
+use ryo_language::{FileId, author::types::{ByteSlice, SourcePath}, connection::{errors::WalkError, types::{FieldRequest, FillDemand, WalkRequest}}};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::Position;
 
@@ -2706,6 +2710,7 @@ fn request(text: &str) -> WalkRequest<'_> {
         file: FileId::from(0_u32),
         source: ByteSlice::from(text.as_bytes()),
         fields: FieldRequest::Wanted,
+        fills: FillDemand::Unwanted,
     }
 }
 
@@ -3066,7 +3071,7 @@ use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServic
 use ryo_language::connection::errors::WalkError;
 use ryo_language::connection::types::Coverage;
 use ryo_language::connection::types::FactAnswer;
-use ryo_language::connection::types::FieldRequest;
+use ryo_language::connection::types::{FieldRequest, FillDemand};
 use ryo_language::connection::types::LanguageNaming;
 use ryo_language::connection::types::NoteRequest;
 use ryo_language::connection::types::VisitRequest;
@@ -3276,6 +3281,7 @@ where
                 file: FileId::from(0_u32),
                 source: ByteSlice::from(text.as_bytes()),
                 fields: FieldRequest::Unwanted,
+                fills: FillDemand::Unwanted,
             },
             naming: LanguageNaming::Detected,
             notes: NoteRequest::Unwanted,
@@ -5449,7 +5455,7 @@ use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServic
 use ryo_language::connection::errors::WalkError;
 use ryo_language::connection::types::Coverage;
 use ryo_language::connection::types::FactAnswer;
-use ryo_language::connection::types::FieldRequest;
+use ryo_language::connection::types::{FieldRequest, FillDemand};
 use ryo_language::connection::types::LanguageNaming;
 use ryo_language::connection::types::NoteRequest;
 use ryo_language::connection::types::VisitRequest;
@@ -5659,6 +5665,7 @@ where
                 file: FileId::from(0_u32),
                 source: ByteSlice::from(text.as_bytes()),
                 fields: FieldRequest::Unwanted,
+                fills: FillDemand::Unwanted,
             },
             naming: LanguageNaming::Detected,
             notes: NoteRequest::Unwanted,
@@ -6204,7 +6211,7 @@ use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServic
 use ryo_language::connection::errors::WalkError;
 use ryo_language::connection::types::Coverage;
 use ryo_language::connection::types::FactAnswer;
-use ryo_language::connection::types::FieldRequest;
+use ryo_language::connection::types::{FieldRequest, FillDemand};
 use ryo_language::connection::types::LanguageNaming;
 use ryo_language::connection::types::NoteRequest;
 use ryo_language::connection::types::VisitRequest;
@@ -6414,6 +6421,7 @@ where
                 file: FileId::from(0_u32),
                 source: ByteSlice::from(text.as_bytes()),
                 fields: FieldRequest::Unwanted,
+                fills: FillDemand::Unwanted,
             },
             naming: LanguageNaming::Detected,
             notes: NoteRequest::Unwanted,
@@ -6800,7 +6808,7 @@ use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServic
 use ryo_language::connection::errors::WalkError;
 use ryo_language::connection::types::Coverage;
 use ryo_language::connection::types::FactAnswer;
-use ryo_language::connection::types::FieldRequest;
+use ryo_language::connection::types::{FieldRequest, FillDemand};
 use ryo_language::connection::types::LanguageNaming;
 use ryo_language::connection::types::NoteRequest;
 use ryo_language::connection::types::VisitRequest;
@@ -7010,6 +7018,7 @@ where
                 file: FileId::from(0_u32),
                 source: ByteSlice::from(text.as_bytes()),
                 fields: FieldRequest::Unwanted,
+                fills: FillDemand::Unwanted,
             },
             naming: LanguageNaming::Detected,
             notes: NoteRequest::Unwanted,
@@ -7498,7 +7507,7 @@ use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServic
 use ryo_language::connection::errors::WalkError;
 use ryo_language::connection::types::Coverage;
 use ryo_language::connection::types::FactAnswer;
-use ryo_language::connection::types::FieldRequest;
+use ryo_language::connection::types::{FieldRequest, FillDemand};
 use ryo_language::connection::types::LanguageNaming;
 use ryo_language::connection::types::NoteRequest;
 use ryo_language::connection::types::VisitRequest;
@@ -7708,6 +7717,7 @@ where
                 file: FileId::from(0_u32),
                 source: ByteSlice::from(text.as_bytes()),
                 fields: FieldRequest::Unwanted,
+                fills: FillDemand::Unwanted,
             },
             naming: LanguageNaming::Detected,
             notes: NoteRequest::Unwanted,
@@ -11509,7 +11519,7 @@ use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServic
 use ryo_language::connection::errors::WalkError;
 use ryo_language::connection::types::Coverage;
 use ryo_language::connection::types::FactAnswer;
-use ryo_language::connection::types::FieldRequest;
+use ryo_language::connection::types::{FieldRequest, FillDemand};
 use ryo_language::connection::types::LanguageNaming;
 use ryo_language::connection::types::NoteRequest;
 use ryo_language::connection::types::VisitRequest;
@@ -11719,6 +11729,7 @@ where
                 file: FileId::from(0_u32),
                 source: ByteSlice::from(text.as_bytes()),
                 fields: FieldRequest::Unwanted,
+                fills: FillDemand::Unwanted,
             },
             naming: LanguageNaming::Detected,
             notes: NoteRequest::Unwanted,
@@ -12266,7 +12277,7 @@ use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServic
 use ryo_language::connection::errors::WalkError;
 use ryo_language::connection::types::Coverage;
 use ryo_language::connection::types::FactAnswer;
-use ryo_language::connection::types::FieldRequest;
+use ryo_language::connection::types::{FieldRequest, FillDemand};
 use ryo_language::connection::types::LanguageNaming;
 use ryo_language::connection::types::NoteRequest;
 use ryo_language::connection::types::VisitRequest;
@@ -12476,6 +12487,7 @@ where
                 file: FileId::from(0_u32),
                 source: ByteSlice::from(text.as_bytes()),
                 fields: FieldRequest::Unwanted,
+                fills: FillDemand::Unwanted,
             },
             naming: LanguageNaming::Detected,
             notes: NoteRequest::Unwanted,
@@ -13031,7 +13043,7 @@ use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServic
 use ryo_language::connection::errors::WalkError;
 use ryo_language::connection::types::Coverage;
 use ryo_language::connection::types::FactAnswer;
-use ryo_language::connection::types::FieldRequest;
+use ryo_language::connection::types::{FieldRequest, FillDemand};
 use ryo_language::connection::types::LanguageNaming;
 use ryo_language::connection::types::NoteRequest;
 use ryo_language::connection::types::VisitRequest;
@@ -13241,6 +13253,7 @@ where
                 file: FileId::from(0_u32),
                 source: ByteSlice::from(text.as_bytes()),
                 fields: FieldRequest::Unwanted,
+                fills: FillDemand::Unwanted,
             },
             naming: LanguageNaming::Detected,
             notes: NoteRequest::Unwanted,
@@ -13790,7 +13803,7 @@ use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServic
 use ryo_language::connection::errors::WalkError;
 use ryo_language::connection::types::Coverage;
 use ryo_language::connection::types::FactAnswer;
-use ryo_language::connection::types::FieldRequest;
+use ryo_language::connection::types::{FieldRequest, FillDemand};
 use ryo_language::connection::types::LanguageNaming;
 use ryo_language::connection::types::NoteRequest;
 use ryo_language::connection::types::VisitRequest;
@@ -14000,6 +14013,7 @@ where
                 file: FileId::from(0_u32),
                 source: ByteSlice::from(text.as_bytes()),
                 fields: FieldRequest::Unwanted,
+                fills: FillDemand::Unwanted,
             },
             naming: LanguageNaming::Detected,
             notes: NoteRequest::Unwanted,
@@ -18908,7 +18922,7 @@ pub(crate) mod library;
 given.files.'demo/src/outbound/syntax/fixtures/contract.rs' = '''
 //! What every `syntax` adapter must pass.
 
-use ryo_language::{FileId, author::types::{ByteSlice, SourcePath}, connection::{errors::WalkError, types::{FieldRequest, WalkRequest}}};
+use ryo_language::{FileId, author::types::{ByteSlice, SourcePath}, connection::{errors::WalkError, types::{FieldRequest, FillDemand, WalkRequest}}};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::Position;
 
@@ -18934,6 +18948,7 @@ fn request(text: &str) -> WalkRequest<'_> {
         file: FileId::from(0_u32),
         source: ByteSlice::from(text.as_bytes()),
         fields: FieldRequest::Wanted,
+        fills: FillDemand::Unwanted,
     }
 }
 
@@ -19884,7 +19899,7 @@ pub(crate) mod library;
 given.files.'demo/src/outbound/syntax/fixtures/contract.rs' = '''
 //! What every `syntax` adapter must pass.
 
-use ryo_language::{FileId, author::types::{ByteSlice, SourcePath}, connection::{errors::WalkError, types::{FieldRequest, WalkRequest}}};
+use ryo_language::{FileId, author::types::{ByteSlice, SourcePath}, connection::{errors::WalkError, types::{FieldRequest, FillDemand, WalkRequest}}};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::Position;
 
@@ -19910,6 +19925,7 @@ fn request(text: &str) -> WalkRequest<'_> {
         file: FileId::from(0_u32),
         source: ByteSlice::from(text.as_bytes()),
         fields: FieldRequest::Wanted,
+        fills: FillDemand::Unwanted,
     }
 }
 
@@ -20615,7 +20631,7 @@ pub(crate) mod library;
 given.files.'demo/src/outbound/syntax/fixtures/contract.rs' = '''
 //! What every `syntax` adapter must pass.
 
-use ryo_language::{FileId, author::types::{ByteSlice, SourcePath}, connection::{errors::WalkError, types::{FieldRequest, WalkRequest}}};
+use ryo_language::{FileId, author::types::{ByteSlice, SourcePath}, connection::{errors::WalkError, types::{FieldRequest, FillDemand, WalkRequest}}};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::Position;
 
@@ -20641,6 +20657,7 @@ fn request(text: &str) -> WalkRequest<'_> {
         file: FileId::from(0_u32),
         source: ByteSlice::from(text.as_bytes()),
         fields: FieldRequest::Wanted,
+        fills: FillDemand::Unwanted,
     }
 }
 
@@ -21590,7 +21607,7 @@ pub(crate) mod library;
 given.files.'demo/src/outbound/syntax/fixtures/contract.rs' = '''
 //! What every `syntax` adapter must pass.
 
-use ryo_language::{FileId, author::types::{ByteSlice, SourcePath}, connection::{errors::WalkError, types::{FieldRequest, WalkRequest}}};
+use ryo_language::{FileId, author::types::{ByteSlice, SourcePath}, connection::{errors::WalkError, types::{FieldRequest, FillDemand, WalkRequest}}};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::Position;
 
@@ -21616,6 +21633,7 @@ fn request(text: &str) -> WalkRequest<'_> {
         file: FileId::from(0_u32),
         source: ByteSlice::from(text.as_bytes()),
         fields: FieldRequest::Wanted,
+        fills: FillDemand::Unwanted,
     }
 }
 
@@ -22565,7 +22583,7 @@ pub(crate) mod library;
 given.files.'demo/src/outbound/syntax/fixtures/contract.rs' = '''
 //! What every `syntax` adapter must pass.
 
-use ryo_language::{FileId, author::types::{ByteSlice, SourcePath}, connection::{errors::WalkError, types::{FieldRequest, WalkRequest}}};
+use ryo_language::{FileId, author::types::{ByteSlice, SourcePath}, connection::{errors::WalkError, types::{FieldRequest, FillDemand, WalkRequest}}};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::Position;
 
@@ -22591,6 +22609,7 @@ fn request(text: &str) -> WalkRequest<'_> {
         file: FileId::from(0_u32),
         source: ByteSlice::from(text.as_bytes()),
         fields: FieldRequest::Wanted,
+        fills: FillDemand::Unwanted,
     }
 }
 

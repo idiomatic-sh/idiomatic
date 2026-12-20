@@ -25,8 +25,8 @@ use ryo_language::author::types::SourcePath;
 use ryo_language::connection::concepts::source_words::types::SourceWords;
 use ryo_language::connection::concepts::vocabulary::types::WordForm;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::connection::types::FieldRequest;
 use ryo_language::connection::types::WalkRequest;
+use ryo_language::connection::types::{FieldRequest, FillDemand};
 use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort as _;
 use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort;
 use ryo_language::{TokenDemand, TokenState};
@@ -39,6 +39,7 @@ pub(crate) fn request<'a>(source: &'a [u8], path: &'a str) -> WalkRequest<'a> {
         source: ByteSlice::from(source),
         file: FileId::from(0_u32),
         fields: FieldRequest::Wanted,
+        fills: FillDemand::Unwanted,
     }
 }
 

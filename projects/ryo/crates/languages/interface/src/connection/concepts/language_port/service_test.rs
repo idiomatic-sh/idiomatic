@@ -7,6 +7,7 @@ use super::interface::LanguagePortServicePort;
 use super::types::{
     FileNote, LanguageNumber, ManifestReading, ProjectAnswer, ProjectToRead, RefusedManifest,
 };
+use crate::TokenDemand;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{
     Bytes, DependencyFingerprint, EntryObservation, FilePath, FixedNames, GivenProjectInventory,
@@ -34,6 +35,7 @@ use crate::connection::concepts::walk_engine::interface::{
 use crate::connection::concepts::{languages, project_rows, vocabulary};
 use crate::connection::errors::{ProjectError, WalkError};
 use crate::connection::interface::ConnectionServicePort as _;
+use crate::connection::types::FillDemand;
 use crate::connection::types::LanguageBuild;
 use crate::connection::types::LanguageConnection;
 use crate::connection::types::{
@@ -98,6 +100,8 @@ impl WalkEngine for StubWalk {
         fn kind_count(&self) -> Count { Count::from(1_usize) }
         fn named_declarations(&self) -> &'static [FileRelation] { &[] }
         fn open(&self) -> Self::Reader<'_> { NoopReader }
+        fn fill_demand(&self, _: Relation) -> FillDemand { FillDemand::Unwanted }
+        fn node_id_demand(&self) -> TokenDemand { TokenDemand::NodesOnly }
         fn projections(&self) -> &'static [Relation] { &[] }
         fn recognizes(&self, _: SourcePath<'_>) -> Recognition { Recognition::Declines }
         fn render_support(&self) -> RenderSupport { RenderSupport::Unsupported }

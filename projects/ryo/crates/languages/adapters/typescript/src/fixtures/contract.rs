@@ -193,6 +193,7 @@ impl<W: WalkEngineServicePort, P> RelationProbe<W, P> {
                 file: FileId::from(0_u32),
                 source: ByteSlice::from(source.0.as_bytes()),
                 fields: FieldRequest::Wanted,
+                fills: walk.fill_demand(relation),
             },
             naming: LanguageNaming::Detected,
             notes: NoteRequest::Unwanted,

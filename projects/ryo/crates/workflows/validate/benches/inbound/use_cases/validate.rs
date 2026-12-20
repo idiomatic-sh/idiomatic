@@ -1,6 +1,7 @@
 //! Replay the `validate` inbound use case across all four corpora and measure paired N/4N growth.
 use instrumentation::{Instruments, Off};
 use ryo_language::KindBits;
+use ryo_language::TokenDemand;
 use ryo_language::author::concepts::symbol_table::types::Symbols;
 use ryo_language::author::types::{
     Bytes, FilePath, ManifestName, ObservedEntries, PrimaryFileRole, ProjectEntries, SourcePath,
@@ -29,6 +30,7 @@ use ryo_language::connection::concepts::walk_engine::interface::{
 use ryo_language::connection::concepts::walk_engine::types::OptionalCapabilities;
 use ryo_language::connection::errors::{ProjectError, WalkError};
 use ryo_language::connection::interface::ConnectionServicePort as _;
+use ryo_language::connection::types::FillDemand;
 use ryo_language::connection::types::{
     Coverage, FileColumn, FileRelation, LanguageBuild, LanguageConnection, ProjectUse, Recognition,
     RenderSupport, VisitRequest,
@@ -167,6 +169,12 @@ impl WalkEngineServicePort for CorpusWalk {
         CorpusReader
     }
 
+    fn fill_demand(&self, _: Relation) -> FillDemand {
+        FillDemand::Unwanted
+    }
+    fn node_id_demand(&self) -> TokenDemand {
+        TokenDemand::NodesOnly
+    }
     fn projections(&self) -> &'static [Relation] {
         &[]
     }

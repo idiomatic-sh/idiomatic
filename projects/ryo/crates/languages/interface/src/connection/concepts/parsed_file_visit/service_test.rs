@@ -16,7 +16,7 @@ use crate::connection::concepts::typed_reader::interface::NumberedConsumerServic
 use crate::connection::concepts::typed_reader::types::NumberedFile;
 use crate::connection::concepts::vocabulary::types::FieldNames;
 use crate::connection::types::{
-    FieldRequest, FileCompleteness, NoteRequest, WalkRequest, WordRequest,
+    FieldRequest, FileCompleteness, FillDemand, NoteRequest, WalkRequest, WordRequest,
 };
 use crate::walk::concepts::numbered::service_test::SpelledWalk;
 use instrumentation::{CountAmount, Off};
@@ -82,6 +82,7 @@ fn check(
         file: FileId::from(7_u32),
         path: SourcePath::from("one.src"),
         fields: FieldRequest::Wanted,
+        fills: FillDemand::Unwanted,
     };
     assert_ne!(seen.get(), 1);
     service.visit(ParsedFile {

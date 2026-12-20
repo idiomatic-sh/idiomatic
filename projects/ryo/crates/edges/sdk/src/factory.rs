@@ -126,7 +126,7 @@ use ryo_language::connection::concepts::walk_engine::types::OptionalCapabilities
 use ryo_language::connection::errors::{ProjectError, WalkError};
 use ryo_language::connection::interface::ConnectionServicePort as _;
 use ryo_language::connection::types::{
-    Coverage, FileRelation, LanguageBuild, LanguageConnection, ProjectUse, Recognition,
+    Coverage, FileRelation, FillDemand, LanguageBuild, LanguageConnection, ProjectUse, Recognition,
     RenderSupport, VisitRequest,
 };
 use ryo_language::project::concepts::linked::interface::LinkedServicePort;
@@ -3495,6 +3495,15 @@ impl WalkEngineServicePort for NoWalkService {
         match *self {}
     }
 
+    fn fill_demand(&self, relation: Relation) -> FillDemand {
+        mark_read(&relation);
+        match *self {}
+    }
+
+    fn node_id_demand(&self) -> TokenDemand {
+        match *self {}
+    }
+
     fn projections(&self) -> &'static [Relation] {
         match *self {}
     }
@@ -3795,6 +3804,12 @@ impl<A: WalkEngineServicePort, B: WalkEngineServicePort> WalkEngineServicePort
         }
     }
 
+    fn fill_demand(&self, relation: Relation) -> FillDemand {
+        match self {
+            Self::First(inner) => inner.fill_demand(relation),
+            Self::Second(inner) => inner.fill_demand(relation),
+        }
+    }
     fn node_id_demand(&self) -> TokenDemand {
         match self {
             Self::First(inner) => inner.node_id_demand(),

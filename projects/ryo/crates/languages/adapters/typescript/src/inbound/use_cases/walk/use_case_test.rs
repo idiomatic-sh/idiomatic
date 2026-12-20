@@ -4,11 +4,10 @@ use super::fixtures::WalkQuietInstruments;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::buffers::constants::{SOFT_CAP_TEXT_BYTES, SOFT_CAP_WALK_ITEMS};
-use crate::domain::file_view::types::{PatternFacts, SemanticFacts, WalkBuffers};
 use crate::domain::model::interface::ModelServicePort;
 use crate::domain::model::types::{ReadIndexes, ShapeTable};
 use crate::domain::syntax::types::ScriptStretches;
-use crate::domain::syntax::types::{Dialect, Stretch, Written};
+use crate::domain::syntax::types::{Stretch, Written};
 use crate::fixtures::contract::{ColumnSink, QuietKit};
 use crate::lib_test::observe::Observe as _;
 use crate::outbound::embedded::adapters::{svelte, vue};
@@ -17,7 +16,6 @@ use crate::outbound::embedded::interface::EmbeddedOutboundPort;
 use crate::outbound::embedded::types::Markup;
 use crate::outbound::syntax::adapters::oxc_parser;
 use crate::outbound::syntax::fixtures::fake::SyntaxFake;
-use crate::outbound::syntax::interface::{ScriptReadServicePort, SyntaxOutboundPort};
 use ryo_language::Dictionary;
 use ryo_language::connection::concepts::facts::interface::{
     CatalogFillServicePort as _, FileFactsServicePort,
@@ -35,7 +33,6 @@ use ryo_language::ColumnNumber;
 use ryo_language::ColumnSet;
 use ryo_language::Count;
 use ryo_language::Demand;
-use ryo_language::FileColumns;
 use ryo_language::FileId;
 use ryo_language::FrozenDictionary;
 use ryo_language::Instruments;
@@ -50,6 +47,7 @@ use ryo_language::TextLookup;
 use ryo_language::TreeReadServicePort as TreeRead;
 use ryo_language::TreesServicePort as FileTrees;
 use ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort as _;
+use ryo_language::{MeasurementCount, OutcomeName, PointName};
 
 use ryo_language::author::concepts::symbol_table::types::SymbolText;
 use ryo_language::author::concepts::symbol_table::types::Symbols;
@@ -64,7 +62,6 @@ use ryo_language::connection::concepts::vocabulary::types::DeclaredColumn;
 use ryo_language::connection::concepts::vocabulary::types::Spelling;
 use ryo_language::connection::concepts::vocabulary::types::WordForm;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::connection::types::FieldRequest;
 use ryo_language::connection::types::LanguageNaming;
 use ryo_language::connection::types::NoteRequest;
 use ryo_language::connection::types::ProjectUse;
@@ -73,10 +70,9 @@ use ryo_language::connection::types::VisitRequest;
 use ryo_language::connection::types::WalkRequest;
 use ryo_language::connection::types::WordRequest;
 use ryo_language::connection::types::{FactAnswer, Fill};
+use ryo_language::connection::types::{FieldRequest, FillDemand};
 
 use crate::domain::model::types::LineStarts;
-use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort;
-use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::WalkScratchServicePort as _;
 use std::collections::HashSet;
@@ -87,6 +83,8 @@ use strum::EnumCount as _;
 /// Case inputs exercised against the `walk` use case.
 #[derive(Clone, Copy, Debug)]
 enum Given {
+    /// Request analysis relations after a syntax-only visit.
+    UnrequestedAnalysis,
     /// Walk consecutive embedded files with the same engine scratch.
     WarmHost,
     /// Both real adapters feed aligned TypeScript and TSX to the parser.
@@ -103,7 +101,7 @@ enum Given {
     SelectedVocabulary,
     /// Attempts to walk an unowned path, expecting `WalkError::Unsupported`.
     WalkDeclined(&'static str),
-    /// Walks TypeScript source through `CountingSyntax` and fills the given relations.
+    /// Walks TypeScript source through `PassLog` and fills the given relations.
     LazyProbe(&'static str, &'static [Relation]),
     /// Verifies every declared `SourceWords` column's emitted identifiers appear in TypeScript's token words.
     SourceWordsDeclaredColumns,
@@ -112,6 +110,8 @@ enum Given {
 /// Case outcome on success.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Outcome {
+    /// Number of requests that reported missing provider facts.
+    PartialFills(usize),
     /// Number of embedded visits that reached the consumer.
     Visits(usize),
     /// Native and selected verdicts, followed by whether the selected worker produced binding rows.
@@ -152,6 +152,12 @@ type Value = Outcome;
 type Failure = WalkError;
 
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("syntax_only_visit_reports_missing_analysis_instead_of_empty_facts"),
+        word: Word::Succeeds,
+        input: || Given::UnrequestedAnalysis,
+        expect: Expect::Value(Outcome::PartialFills(3)),
+    },
     Case {
         name: CaseName("vue_and_svelte_preserve_host_offsets_and_select_tsx"),
         word: Word::Succeeds,
@@ -476,6 +482,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(given: Input) -> Result<Value, Failure> {
     let walk = fixtures::fake_walk();
     match given {
+        Given::UnrequestedAnalysis => unrequested_analysis(),
         Given::WarmHost => warm_host(),
         Given::MixedHosts => mixed_hosts(),
         Given::BadRange(start, end) => bad_range(start, end),
@@ -519,6 +526,7 @@ fn subject(given: Input) -> Result<Value, Failure> {
                         file: FileId::from(0_u32),
                         source: ByteSlice::from(b"fn main() {}".as_slice()),
                         fields: FieldRequest::Unwanted,
+                        fills: FillDemand::Unwanted,
                     },
                     naming: LanguageNaming::Detected,
                     notes: NoteRequest::Unwanted,
@@ -597,6 +605,7 @@ fn mixed_hosts() -> Result<Outcome, WalkError> {
             file: FileId::from(0_u32),
             source: ByteSlice::from(host.as_bytes()),
             fields: FieldRequest::Wanted,
+            fills: FillDemand::Unwanted,
         })?;
         assert_eq!(scratch.as_mut().script.0, masked.as_bytes());
         for spelling in ["const n", "const x", "é{n}"] {
@@ -673,6 +682,7 @@ fn bad_range(start: usize, end: usize) -> Result<Outcome, WalkError> {
         file: FileId::from(0_u32),
         source: ByteSlice::from(b"x;y;".as_slice()),
         fields: FieldRequest::Wanted,
+        fills: FillDemand::Unwanted,
     });
     assert_eq!(visits.count, 0);
     scratch.reset_after_file();
@@ -703,6 +713,7 @@ fn warm_host() -> Result<Outcome, WalkError> {
             file: FileId::from(0_u32),
             source: ByteSlice::from(source),
             fields: FieldRequest::Wanted,
+            fills: FillDemand::Unwanted,
         })
     };
     read(b"<script lang=\"ts\">long;\r\n</script>", &mut scratch)?;
@@ -739,17 +750,8 @@ fn warm_host() -> Result<Outcome, WalkError> {
     Ok(Outcome::Visits(visits.count))
 }
 
-/// Counting spy wrapping `SyntaxOxcParserAdapter` to assert exact lazy invocation counts.
-#[derive(Default)]
-struct CountingSyntax<S> {
-    /// Underlying real syntax adapter.
-    inner: S,
-    /// The test retains a handle while the worker owns the adapter.
-    counts: Arc<PassCounts>,
-}
-
 /// Model and lazy pass invocations observed through the worker ports.
-#[derive(Default)]
+#[derive(Default, Debug)]
 struct PassCounts {
     /// Per-file index resets by the selected model.
     clears: AtomicUsize,
@@ -763,106 +765,32 @@ struct PassCounts {
     patterns: AtomicUsize,
 }
 
-impl<S: SyntaxReadServicePort<I>, I: Instruments> SyntaxReadServicePort<I> for CountingSyntax<S> {
-    type Scratch = S::Scratch;
-    fn scratch(&self) -> Self::Scratch {
-        self.inner.scratch()
-    }
-    type Reader<'a, Tree: TreeRead> = CountingReader<'a, S::Reader<'a, Tree>>;
-}
+/// Count completed production passes, including any extra parse or analysis.
+#[derive(Clone, Debug)]
+struct PassLog(Arc<PassCounts>);
 
-/// Counts actual reads through the bound reader.
-struct CountingReader<'a, R> {
-    /// Selected parser's bound reader.
-    inner: R,
-    /// Shared pass counts.
-    counts: &'a PassCounts,
-}
+impl Instruments for PassLog {
+    type Start = PointName;
 
-impl<'a, Tree, S, R, B> From<(&'a CountingSyntax<S>, &'a mut Tree, &'a mut B)>
-    for CountingReader<'a, R>
-where
-    R: From<(&'a S, &'a mut Tree, &'a mut B)>,
-{
-    fn from((parser, writer, scratch): (&'a CountingSyntax<S>, &'a mut Tree, &'a mut B)) -> Self {
-        Self {
-            inner: R::from((&parser.inner, writer, scratch)),
-            counts: &parser.counts,
-        }
-    }
-}
-
-impl<'a, Tree, S, R, B> From<(&'a CountingSyntax<S>, &'a mut Tree, &'a mut B, Dialect)>
-    for CountingReader<'a, R>
-where
-    R: From<(&'a S, &'a mut Tree, &'a mut B, Dialect)>,
-{
-    fn from(
-        (parser, writer, buffers, dialect): (
-            &'a CountingSyntax<S>,
-            &'a mut Tree,
-            &'a mut B,
-            Dialect,
-        ),
-    ) -> Self {
-        Self {
-            inner: R::from((&parser.inner, writer, buffers, dialect)),
-            counts: &parser.counts,
-        }
-    }
-}
-impl<R: ReadServicePort> ReadServicePort for CountingReader<'_, R> {
-    fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
-        let _prev = self.counts.reads.fetch_add(1_usize, Ordering::Relaxed);
-        self.inner.read(request)
-    }
-}
-
-impl<Tree: TreeRead, S: SyntaxOutboundPort, R: ScriptReadServicePort<S, Tree>>
-    ScriptReadServicePort<CountingSyntax<S>, Tree> for CountingReader<'_, R>
-{
-    fn read_with(
-        &mut self,
-        request: &WalkRequest<'_>,
-        visit: impl for<'f> FnOnce(&'f mut Tree, &'f mut WalkBuffers, Option<S::Analysis>),
-    ) -> Result<(), WalkError> {
-        let _prev = self.counts.reads.fetch_add(1, Ordering::Relaxed);
-        self.inner.read_with(request, visit)
-    }
-}
-
-impl<S> SyntaxOutboundPort for CountingSyntax<S>
-where
-    S: SyntaxOutboundPort,
-{
-    type Projection = S::Projection;
-    type Analysis = S::Analysis;
-    fn analyze(&self, program: Self::Analysis, buffers: &mut WalkBuffers) {
-        let _prev = self.counts.analyses.fetch_add(1, Ordering::Relaxed);
-        self.inner.analyze(program, buffers);
-    }
-    type Script<'a, Tree: TreeRead> = CountingReader<'a, S::Script<'a, Tree>>;
-    fn release(&self) -> fn(&mut Self::Projection) {
-        self.inner.release()
-    }
-    fn read_patterns(
-        &self,
-        text: ByteSlice<'_>,
-        tree: &FileColumns,
-        semantics: &SemanticFacts,
-        out: &mut PatternFacts,
-    ) {
-        let _prev = self.counts.patterns.fetch_add(1_usize, Ordering::Relaxed);
-        self.inner.read_patterns(text, tree, semantics, out);
+    fn enter(&self, point: PointName) -> PointName {
+        point
     }
 
-    fn source_words(&self) -> SourceWords {
-        self.inner.source_words()
+    fn leave(&self, start: PointName, _counts: &[MeasurementCount]) {
+        let point = <&str>::from(start);
+        let counter = if point.ends_with("SyntaxOxcParserAdapter.read") {
+            &self.0.reads
+        } else if point.ends_with("SyntaxOxcParserAdapter.analyze") {
+            &self.0.analyses
+        } else if point.ends_with("SyntaxOxcPassReader.pattern_facts") {
+            &self.0.patterns
+        } else {
+            return;
+        };
+        let _previous = counter.fetch_add(1, Ordering::Relaxed);
     }
 
-    fn classify_source_words(&self, texts: &[NameText<'_>], out: &mut [WordForm]) {
-        self.inner.classify_source_words(texts, out);
-    }
+    fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
 }
 
 /// Builds a `Demand::Columns` requesting every column of `relation`.
@@ -884,11 +812,11 @@ struct FillListVisit<'a, W> {
     relations: &'a [Relation],
     /// Row counts recorded for each relation.
     counts: Vec<usize>,
+    /// Number of incomplete results reported by the requested readers.
+    partial: usize,
 }
 
-impl<W: FillersServicePort<Instruments = QuietKit>> ParsedVisitServicePort<W>
-    for FillListVisit<'_, W>
-{
+impl<W: FillersServicePort> ParsedVisitServicePort<W> for FillListVisit<'_, W> {
     fn visit<'file>(&mut self, file: ParsedFile<'file, &mut W::File<'file>>)
     where
         W: 'file,
@@ -904,6 +832,7 @@ impl<W: FillersServicePort<Instruments = QuietKit>> ParsedVisitServicePort<W>
                         $(Relation::$relation=>{
                             let mut rows=crate::fixtures::contracts::rows([]);
                             let answer=self.worker.$module(file.model,&mut words,&demand,&mut rows);
+                            self.partial += rows.partial;
                             (answer,rows.rows.len())
                         },)*
                         _=>panic!("unexpected relation {rel:?}"),
@@ -925,7 +854,7 @@ fn visit_counts<W>(
     relations: &[Relation],
 ) -> Result<Vec<usize>, WalkError>
 where
-    W: WalkProviderServicePort<Instruments = QuietKit>,
+    W: WalkProviderServicePort,
 {
     let mut scratch = walk.parser_scratch();
     scratch.reset_after_file();
@@ -934,6 +863,7 @@ where
         worker: walk,
         relations,
         counts: Vec::new(),
+        partial: 0,
     };
     bind_walk(
         walk,
@@ -946,35 +876,76 @@ where
         file: FileId::from(0_u32),
         source: ByteSlice::from(source.as_bytes()),
         fields: FieldRequest::Wanted,
+        fills: if relations
+            .iter()
+            .any(|&relation| (W::FILL_DEMAND)(relation) == FillDemand::Wanted)
+        {
+            FillDemand::Wanted
+        } else {
+            FillDemand::Unwanted
+        },
     })?;
     scratch.reset_after_file();
+    assert_eq!(visitor.partial, 0);
     Ok(visitor.counts)
 }
 
-/// Runs `walk()` on `source` with `CountingSyntax`, fills `relations`, and returns pass counts.
+/// Open all three analysis views without asking the parser for analysis.
+fn unrequested_analysis() -> Result<Outcome, WalkError> {
+    let walk = crate::fixtures::contracts::walk();
+    let mut scratch = walk.parser_scratch();
+    let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
+    let relations = [
+        Relation::BindingRead,
+        Relation::FlowEdge,
+        Relation::PatternSyntax,
+    ];
+    let mut visitor = FillListVisit {
+        worker: &walk,
+        relations: &relations,
+        counts: Vec::new(),
+        partial: 0,
+    };
+    let kinds = Count::from(walk.vocabulary().kinds.0.len());
+    bind_walk(
+        &walk,
+        TreeRead::writer(&mut tree, kinds),
+        &mut scratch,
+        &mut visitor,
+    )
+    .walk(WalkRequest {
+        path: SourcePath::from("syntax.ts"),
+        file: FileId::from(0_u32),
+        source: ByteSlice::from(LAZY_SAMPLE.as_bytes()),
+        fields: FieldRequest::Unwanted,
+        fills: FillDemand::Unwanted,
+    })?;
+    assert_eq!(visitor.counts, [0, 0, 0]);
+    Ok(Outcome::PartialFills(visitor.partial))
+}
+
+/// Runs `walk()` on `source` with `PassLog`, fills `relations`, and returns pass counts.
 fn probe_lazy_walk(source: &str, relations: &[Relation]) -> Result<Outcome, WalkError> {
     let counts = Arc::new(PassCounts::default());
-    let syntax = CountingSyntax {
-        inner: oxc_parser::factory::new(
-            QuietKit,
-            ryo_language::author::concepts::decoded::factory::new(QuietKit),
-            crate::fixtures::contracts::numbered_fields(QuietKit),
-            crate::lib_test::wiring::source(QuietKit),
-            ryo_provider_fixtures::trees(QuietKit).lookup().clone(),
-        ),
-        counts: Arc::clone(&counts),
-    };
-    let keys = ryo_language::author::concepts::keys::factory::new(QuietKit);
+    let kit = PassLog(Arc::clone(&counts));
+    let syntax = oxc_parser::factory::new(
+        kit.clone(),
+        ryo_language::author::concepts::decoded::factory::new(kit.clone()),
+        crate::fixtures::contracts::numbered_fields(kit.clone()),
+        crate::lib_test::wiring::source(kit.clone()),
+        ryo_provider_fixtures::trees(kit.clone()).lookup().clone(),
+    );
+    let keys = ryo_language::author::concepts::keys::factory::new(kit.clone());
     let indexes = CountingModel {
-        inner: crate::domain::model::factory::new(QuietKit, keys),
+        inner: crate::domain::model::factory::new(kit.clone(), keys),
         counts: Arc::clone(&counts),
     };
     let walk = fixtures::selected_worker(
-        QuietKit,
+        kit.clone(),
         syntax,
         EmbeddedFake,
         EmbeddedFake,
-        crate::domain::fields::factory::new(QuietKit),
+        crate::domain::fields::factory::new(kit),
         indexes,
     );
     let row_counts = visit_counts(&walk, SourcePath::from("lazy.ts"), source, relations)?;
@@ -1125,6 +1096,7 @@ fn check_source_words_declared_columns() {
                 file: FileId::from(0_u32),
                 source: src_bytes,
                 fields: FieldRequest::Wanted,
+                fills: FillDemand::Wanted,
             },
             naming: LanguageNaming::Detected,
             notes: NoteRequest::Unwanted,

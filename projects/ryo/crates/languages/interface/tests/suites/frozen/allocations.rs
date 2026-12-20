@@ -8,8 +8,8 @@ use crate::subject::connection::concepts::facts::interface::FileFactsServicePort
 use crate::subject::connection::concepts::typed_reader::interface::NumberedConsumerServicePort as NumberedConsumer;
 use crate::subject::connection::concepts::typed_reader::types::NumberedFile;
 use crate::subject::connection::types::{
-    FactAnswer, FieldRequest, FillExtent, LanguageNaming, NoteRequest, VisitRequest, WalkRequest,
-    WordRequest,
+    FactAnswer, FieldRequest, FillDemand, FillExtent, LanguageNaming, NoteRequest, VisitRequest,
+    WalkRequest, WordRequest,
 };
 use crate::subject::walk::concepts::numbered::interface::NumberedServicePort as _;
 use crate::subject::walk::concepts::walk_provider::interface::WalkProviderServicePort as _;
@@ -137,6 +137,7 @@ fn held(language: AllocatingLanguage) -> bool {
         file: FileId::from(1_u32),
         source: ByteSlice::from(SAMPLE),
         fields: FieldRequest::Unwanted,
+        fills: FillDemand::Unwanted,
     };
     let mut consumer = PooledFunctionConsumer {
         store: &mut store,

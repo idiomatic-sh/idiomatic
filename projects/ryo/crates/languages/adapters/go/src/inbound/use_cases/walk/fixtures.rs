@@ -28,10 +28,10 @@ use ryo_language::connection::concepts::parsed_file_visit::interface::ParsedVisi
 use ryo_language::connection::concepts::parsed_file_visit::types::ParsedFile;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::connection::types::FactAnswer;
-use ryo_language::connection::types::FieldRequest;
 use ryo_language::connection::types::FileRelation;
 use ryo_language::connection::types::NamedRequest;
 use ryo_language::connection::types::WalkRequest;
+use ryo_language::connection::types::{FieldRequest, FillDemand};
 use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort as _;
 /// Summary of one relation fill produced by `Reader::fill`.
@@ -140,6 +140,7 @@ impl<W: WalkProviderServicePort, D: Dictionaries, T: FileTrees> Reader<W, D, T> 
             file: FileId::from(0_u32),
             source,
             fields: FieldRequest::Wanted,
+            fills: FillDemand::Unwanted,
         };
         W::UseCase::from((walk, tree, &mut scratch, &mut visitor)).walk(request)?;
         let answer = visitor

@@ -33,7 +33,6 @@ use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServic
 use ryo_language::connection::errors::WalkError;
 use ryo_language::connection::types::Coverage;
 use ryo_language::connection::types::FactAnswer;
-use ryo_language::connection::types::FieldRequest;
 use ryo_language::connection::types::FileRelation;
 use ryo_language::connection::types::FillExtent;
 use ryo_language::connection::types::LanguageNaming;
@@ -42,6 +41,7 @@ use ryo_language::connection::types::Recognition;
 use ryo_language::connection::types::VisitRequest;
 use ryo_language::connection::types::WalkRequest;
 use ryo_language::connection::types::WordRequest;
+use ryo_language::connection::types::{FieldRequest, FillDemand};
 use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort as _;
 use strum::IntoEnumIterator as _;
@@ -204,6 +204,7 @@ where
         file: FileId::from(0_u32),
         source: ByteSlice::from(&b"# a\n"[..]),
         fields: FieldRequest::Wanted,
+        fills: FillDemand::Unwanted,
     };
     let mut scratch = instance.parser_scratch();
     let mut file_tree = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
@@ -352,6 +353,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
                         file: FileId::from(0_u32),
                         source: ByteSlice::from(&b"hello\n"[..]),
                         fields: FieldRequest::Wanted,
+                        fills: FillDemand::Unwanted,
                     },
                     naming: LanguageNaming::Detected,
                     notes: NoteRequest::Unwanted,
