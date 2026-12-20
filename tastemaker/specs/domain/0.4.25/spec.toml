@@ -1,7 +1,7 @@
 description = "A pure domain crate organizes behavior and data by concept. Consumers depend on contracts. The edge selects dependencies and the crate factory forwards them to its entry component."
 why = "Each discovered collection uses the domain item contract and its construction and proof requirements. A domain with no collections still inherits the same service and concept checks."
 specs = [
-  { spec = "idiomatic.arch/domain-structure@0.1.14", include = ["."], params = { surface = "domain", adapter-packages = { param = "adapter-packages" } }, description = "Require the standard domain concepts, service boundaries and structural checks." },
+  { spec = "idiomatic.arch/domain-structure@0.1.15", include = ["."], params = { surface = "domain", adapter-packages = { param = "adapter-packages" } }, description = "Require the standard domain concepts, service boundaries and structural checks." },
   { spec = "idiomatic.arch/domain-collection@0.1.9", include = ["src/{concept}/collections/{collection}"], count = { min = 0 }, description = "Each collection owns its interface, entry modules and item proofs." },
 ]
 
@@ -97,6 +97,31 @@ fn first_matching_row() {
 [[scenarios]]
 id = "pure-domain-and-injected-service-pass"
 scenario = "A service implements a consumer contract with a private constructor-injected setting."
+
+[[scenarios]]
+id = "service-reads-host-clock"
+scenario = "A domain service cannot sample the host clock while looking up a row."
+given.files.'engine/src/row_lookup/service.rs' = '''
+use super::interface::RowLookupServicePort;
+
+pub(super) struct RowLookupService {
+    limit: usize,
+}
+impl RowLookupService {
+    pub(super) const fn new(limit: usize) -> Self {
+        Self { limit }
+    }
+}
+impl RowLookupServicePort for RowLookupService {
+    fn first(&self, rows: &[usize], key: usize) -> Option<usize> {
+        let _start = std::time::Instant::now();
+        rows.iter().take(self.limit).position(|row| *row == key)
+    }
+}
+'''
+then.findings = [
+  { rule = "idiomatic.arch/io-at-boundary", path = "engine/src/row_lookup/service.rs", line = 13 },
+]
 
 [[scenarios]]
 id = "rejects-uninjected-service-field-adapter-dep-and-direct-item"

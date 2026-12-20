@@ -1,4 +1,8 @@
-# domain 0.4.24
+# domain 0.4.25
+
+- Pin `domain-structure` to `0.1.15` and verify that a service calling `std::time::Instant::now()` is rejected.
+
+## 0.4.24
 
 - Bump `domain-structure` to `0.1.14`.
 
