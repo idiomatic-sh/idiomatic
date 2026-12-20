@@ -36,9 +36,14 @@ class GitDiff(Diff):
         fields = iter(listed.rstrip("\0").split("\0")) if listed else iter(())
         changes = list(zip(fields, fields, strict=True))
         added = {path for status, path in changes if status == "A"}
+        reclassified = any(path == "ci/changes/use_case.py" for _, path in changes)
         # Git reports the product-root migration as a deletion and an addition. Classify that product under its
-        # new path once. Unpaired deletions and other moves still go through the normal path ownership checks.
+        # new path once. When a PR retires a top-level file alongside removing it from `ci/changes/use_case.py`,
+        # the updated classification file is itself shared and already in the diff; omit the deleted top-level name
+        # so `place()` does not reject a file the PR just retired.
         return tuple(
-            path for status, path in changes
+            path
+            for status, path in changes
             if not (status == "D" and path.startswith("crates/") and "projects/" + path.removeprefix("crates/") in added)
+            and not (status == "D" and reclassified and "/" not in path)
         )
