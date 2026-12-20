@@ -121,7 +121,7 @@ def test_invalid_evidence_fails_closed(monkeypatch, value):
 @pytest.mark.parametrize(("branch", "repo", "verified"), [
     ("release-ryo", {"id": 1}, True), ("other", {"id": 1}, False), ("release-ryo", {"id": 2}, False),
 ])
-def test_release_pr_dispatch_must_match_the_merged_branch_and_head(monkeypatch, branch, repo, verified):
+def test_workflow_dispatch_must_match_the_merged_branch_and_head(monkeypatch, branch, repo, verified):
     pr = PR | {"head": LINK["head"] | {"repo": repo}}
     run = MANUAL | {"head_branch": branch, "head_sha": HEAD}
     checks = github(monkeypatch, pulls=[pr], runs=[], branch_runs=[run])

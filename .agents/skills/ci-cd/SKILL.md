@@ -37,7 +37,7 @@ Crates are the unit of change, caching, and verification.
 - The `workspace-tests` group combines default and smoke tests locally. CI runs them separately.
 - **Keep the required `gate` stable.** Keep the job IDs in [the change planner](../../../ci/changes/use_case.py) aligned with the skip conditions and the gate’s `needs` list. Pass all dependencies and the planner’s allowed skips to `re-actors/alls-green`.
 - Expand workspace suites for manual checks, shared infrastructure edits (`SHARED`), workspace manifests/lockfiles, or cross-product readers.
-- **Route root-only and doc-only edits cleanly:** prose, skills, and root-only config files (`ROOT_ONLY`, `ROOT_ONLY_DIRS`) run root checks only with zero Rust builds.
+- **Keep documentation changes scoped.** Root prose, skills, root-only CI paths and root-only settings run just the repository checks. Product documentation (`projects/<product>/docs/**` and product changelogs) runs only that product’s lint job. Neither requires a Rust build.
 
 ## 4. Zero duplication across workflows (`nightly.yml` is strictly nightly-only)
 
