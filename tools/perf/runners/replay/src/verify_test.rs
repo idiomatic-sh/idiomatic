@@ -1,13 +1,15 @@
 //! Comprehensive unit tests for the native Rust replay, audit, keyed-fill, baseline, and tool-deps verifiers.
 
+#[cfg(unix)]
+use crate::verify::tool_deps::check_tool_symlink;
 use crate::verify::{
     CallgrindMetrics, Contract, DispatchedKey, base_revision_from_event, callgrind_benchmark_name,
     contract_for, dispatched_key, fill_clock, format_callgrind_bmf, operator_identities,
     parse_callgrind_summary, run_baseline, run_cli,
     runner::{inventory, inventory_json},
     tool_deps::{
-        check_config_table, check_manifest_git_pins, check_tool_symlink, check_workspace_git_pins,
-        normalize_git_url, validate_graph,
+        check_config_table, check_manifest_git_pins, check_workspace_git_pins, normalize_git_url,
+        validate_graph,
     },
     validate_workload_files, verify_audit_report, verify_complete, verify_report, verify_workflow,
 };

@@ -328,6 +328,13 @@ pub(crate) fn seeded() -> Programs {
     })
 }
 
+/// Initialize lazy platform locks along with the scripted answers, before profiling.
+fn scripted_answer<T>(answer: T) -> Mutex<Option<T>> {
+    let slot = Mutex::new(None);
+    *slot.lock().expect("fresh answer slot") = Some(answer);
+    slot
+}
+
 /// Construct the scripted collaborator's answers before measuring the programs service.
 /// The reusable template supplies stable borrows for the plan's single literal operator.
 fn scripted_graph() -> (impl LowerServicePort, ContractPrepare) {
@@ -361,11 +368,11 @@ fn scripted_graph() -> (impl LowerServicePort, ContractPrepare) {
     };
     (
         ContractLower {
-            plan: Mutex::new(Some(TEMPLATE.clone())),
-            graph: Mutex::new(Some(graph)),
+            plan: scripted_answer(TEMPLATE.clone()),
+            graph: scripted_answer(graph),
             delegate,
         },
-        ContractPrepare(Mutex::new(Some(prepared))),
+        ContractPrepare(scripted_answer(prepared)),
     )
 }
 

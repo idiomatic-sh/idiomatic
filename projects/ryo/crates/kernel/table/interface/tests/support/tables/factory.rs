@@ -1,3 +1,4 @@
+//! Build table fixtures and compare their contents through the public ports.
 use super::super::table_read::fake::LocalTable;
 use super::fake::CountingStore;
 use crate::subject::pack_tables::interface::PackTablesServicePort;

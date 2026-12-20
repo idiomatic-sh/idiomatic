@@ -32,7 +32,9 @@ enum Source<'a> {
 /// A copyable cursor factory that retains no cells.
 #[derive(Clone, Copy)]
 pub(crate) struct CountingReader<'a> {
+    /// Borrowed cells backing this reader.
     source: Source<'a>,
+    /// Observations shared with the originating table.
     counters: &'a Crossings,
 }
 impl<'a> CountingReader<'a> {
@@ -172,7 +174,9 @@ impl StoredReadServicePort for CountingReader<'_> {
 /// Cursor to one borrowed column.
 #[derive(Clone, Copy)]
 pub(crate) struct CountingColumn<'a> {
+    /// Reader providing the cells and recording each access.
     reader: CountingReader<'a>,
+    /// Zero-based position in the schema.
     column: usize,
 }
 impl ColumnReadServicePort for CountingColumn<'_> {
@@ -229,8 +233,11 @@ impl TableReadServicePort for CountingReader<'_> {
 }
 /// Ordered in-place view over selected blocks, or a standalone table.
 pub(crate) struct CountingPieces<'a> {
+    /// Source table or population.
     table: &'a LocalTable,
+    /// First piece not yet examined.
     next: usize,
+    /// File number restricting the selected pieces, if any.
     home: Option<u64>,
 }
 impl<'a> CountingPieces<'a> {

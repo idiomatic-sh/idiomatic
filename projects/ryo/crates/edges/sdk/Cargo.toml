@@ -33,20 +33,20 @@ harness = false
 
 [dependencies]
 instrumentation = { package = "idiomatic-instrumentation", path = "../../../../../tools/perf/instrumentation/interface", version = "0.1.0" }
-ryo_engine = { package = "idiomatic-sh-ryo-engine", path = "../../engine", version = "0.3.1" }
-ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../languages/interface", version = "0.3.1" }
-ryo_operators = { package = "idiomatic-sh-ryo-operators", path = "../../kernel/operators", version = "0.3.1" }
-ryo_plan = { package = "idiomatic-sh-ryo-plan", path = "../../kernel/plan", version = "0.3.1" }
-ryo_programs = { package = "idiomatic-sh-ryo-programs", path = "../../kernel/programs", version = "0.3.1" }
-ryo_query = { package = "idiomatic-sh-ryo-query", path = "../../workflows/query", version = "0.3.1" }
-ryo_relations = { package = "idiomatic-sh-ryo-relations", path = "../../kernel/relations", version = "0.3.1" }
-ryo_ryoql = { package = "idiomatic-sh-ryo-ryoql", path = "../../kernel/ryoql", version = "0.3.1" }
-ryo_column_pool = { package = "idiomatic-sh-ryo-column-pool", path = "../../kernel/table/adapters/column_pool", version = "0.3.1" }
-ryo_store = { package = "idiomatic-sh-ryo-store", path = "../../kernel/table/adapters/store", version = "0.3.1" }
-ryo_symbols = { package = "idiomatic-sh-ryo-symbols", path = "../../kernel/symbols", version = "0.3.1" }
-ryo_table = { package = "idiomatic-sh-ryo-table", path = "../../kernel/table/interface", version = "0.3.1" }
-ryo_tree = { package = "idiomatic-sh-ryo-tree", path = "../../kernel/tree", version = "0.3.1" }
-ryo_validate = { package = "idiomatic-sh-ryo-validate", path = "../../workflows/validate", version = "0.3.1" }
+ryo_engine = { package = "idiomatic-sh-ryo-engine", path = "../../engine", version = "0.3.2" }
+ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../languages/interface", version = "0.3.2" }
+ryo_operators = { package = "idiomatic-sh-ryo-operators", path = "../../kernel/operators", version = "0.3.2" }
+ryo_plan = { package = "idiomatic-sh-ryo-plan", path = "../../kernel/plan", version = "0.3.2" }
+ryo_programs = { package = "idiomatic-sh-ryo-programs", path = "../../kernel/programs", version = "0.3.2" }
+ryo_query = { package = "idiomatic-sh-ryo-query", path = "../../workflows/query", version = "0.3.2" }
+ryo_relations = { package = "idiomatic-sh-ryo-relations", path = "../../kernel/relations", version = "0.3.2" }
+ryo_ryoql = { package = "idiomatic-sh-ryo-ryoql", path = "../../kernel/ryoql", version = "0.3.2" }
+ryo_column_pool = { package = "idiomatic-sh-ryo-column-pool", path = "../../kernel/table/adapters/column_pool", version = "0.3.2" }
+ryo_store = { package = "idiomatic-sh-ryo-store", path = "../../kernel/table/adapters/store", version = "0.3.2" }
+ryo_symbols = { package = "idiomatic-sh-ryo-symbols", path = "../../kernel/symbols", version = "0.3.2" }
+ryo_table = { package = "idiomatic-sh-ryo-table", path = "../../kernel/table/interface", version = "0.3.2" }
+ryo_tree = { package = "idiomatic-sh-ryo-tree", path = "../../kernel/tree", version = "0.3.2" }
+ryo_validate = { package = "idiomatic-sh-ryo-validate", path = "../../workflows/validate", version = "0.3.2" }
 thiserror.workspace = true
 tracing.workspace = true
 

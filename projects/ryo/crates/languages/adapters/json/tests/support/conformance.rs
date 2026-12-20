@@ -51,7 +51,7 @@ use ryo_language::walk::concepts::parse_memory::interface::ParseMemoryServicePor
 use ryo_language::walk::concepts::parse_memory::types::BrokenManifestProbe;
 use ryo_language::walk::concepts::parse_memory::types::HeapBytes;
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 
 /// Maps every `FileColumns` position to its DFS pre-order index (matching `expected.rs` node numbering).
 fn dfs_order_map(tree: &FileColumns) -> Vec<u32> {
@@ -472,15 +472,22 @@ fn check_fixture_group(
     collect_files(fixtures_root, &fixtures_root.join(subdir), &mut files)?;
     let mut checked = 0_usize;
     for rel in &files {
-        let shown = rel.to_string_lossy();
-        if !shown.ends_with(".json") && !shown.ends_with(".jsonc") {
+        // SourcePath uses repository separators, including for tsconfig dialect detection.
+        let shown = rel
+            .to_str()
+            .ok_or_else(|| format!("non-UTF-8 fixture: {}", rel.display()))?
+            .replace(MAIN_SEPARATOR, "/");
+        if !matches!(
+            rel.extension().and_then(|ext| ext.to_str()),
+            Some("json" | "jsonc")
+        ) {
             continue;
         }
         let bytes =
             std::fs::read(fixtures_root.join(rel)).map_err(|err| format!("read {shown}: {err}"))?;
         let visit = VisitRequest {
             request: WalkRequest {
-                path: SourcePath::from(shown.as_ref()),
+                path: SourcePath::from(shown.as_str()),
                 file: FileId::from(0_u32),
                 source: ByteSlice::from(bytes.as_slice()),
                 fields: FieldRequest::Wanted,

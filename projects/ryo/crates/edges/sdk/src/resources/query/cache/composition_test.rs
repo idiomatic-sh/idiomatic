@@ -374,6 +374,7 @@ fn eval_symlinked_root_skip() -> Result<PolicyValue, PolicyFailure> {
     let real_root = base.path().join("real-repo");
     let existing_store = real_root.join(".ryo-cache");
     fs::create_dir_all(&existing_store).map_err(|_err| "mkdir failed")?;
+    #[cfg(unix)]
     let link_root = base.path().join("link-repo");
     #[cfg(unix)]
     std::os::unix::fs::symlink(&real_root, &link_root).map_err(|_err| "symlink failed")?;

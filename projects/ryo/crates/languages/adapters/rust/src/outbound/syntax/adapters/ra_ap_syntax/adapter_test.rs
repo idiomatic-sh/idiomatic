@@ -207,14 +207,15 @@ fn collect_rasts(dir: &Path, out: &mut Vec<PathBuf>) -> IoResult<()> {
 /// Resolves the matching `.rs` source path for a pinned `.rast` dump under `tests/fixtures/standard/`.
 fn source_for_rast(fixtures_root: &Path, standard_root: &Path, rast: &Path) -> Option<PathBuf> {
     let rel = rast.strip_prefix(standard_root).ok()?;
-    let rel_str = rel.to_str()?;
-    let stem = rel_str.strip_suffix(".rast")?;
-    if let Some(rest) = stem.strip_prefix("corpus/") {
-        Some(fixtures_root.join("corpus").join(format!("{rest}.rs")))
-    } else if let Some(rest) = stem.strip_prefix("suite/") {
-        Some(fixtures_root.join("suite").join(format!("{rest}.rs")))
+    if rel.starts_with("corpus") || rel.starts_with("suite") {
+        Some(fixtures_root.join(rel.with_extension("rs")))
     } else {
-        Some(fixtures_root.join("relations").join(stem).join("input.rs"))
+        Some(
+            fixtures_root
+                .join("relations")
+                .join(rel.with_extension(""))
+                .join("input.rs"),
+        )
     }
 }
 

@@ -395,7 +395,9 @@ fn check_unix_non_utf8_and_fifo() {
 
     // Non-UTF-8 filename emits CorpusInput::Unreadable without failing walk (M12).
     let non_utf8_name = OsString::from_vec(vec![b'b', b'a', b'd', 0xff_u8, b'.', b't', b'x', b't']);
-    fs::write(dir.path().join(non_utf8_name), b"bytes").expect("write non-utf8 file");
+    // APFS rejects invalid UTF-8 before the walker can observe a directory entry.
+    #[cfg(not(target_os = "macos"))]
+    fs::write(dir.path().join(&non_utf8_name), b"bytes").expect("write non-utf8 file");
 
     // Named FIFO must be rejected immediately by `read` without blocking (M13).
     let fifo_path = dir.path().join("pipe.fifo");
@@ -411,9 +413,13 @@ fn check_unix_non_utf8_and_fifo() {
         SkippedDirectories::default(),
         NoopInstruments,
     );
+    assert_eq!(
+        adapter.observe_entry(Path::new(&non_utf8_name)),
+        ObservedEntryState::Unknown
+    );
     let walked = adapter
         .inventory(CorpusListing::Walked)
-        .expect("walk with unreadable dir and non-utf8 file succeeds");
+        .expect("walk with unreadable entries succeeds");
     let CorpusInventory::Walked(inputs) = walked else {
         panic!("expected Walked inventory");
     };
@@ -431,6 +437,7 @@ fn check_unix_non_utf8_and_fifo() {
         )),
         "unreadable subdirectory must surface as per-entry CorpusInput::Unreadable: {inputs:?}"
     );
+    #[cfg(not(target_os = "macos"))]
     assert!(
         inputs.iter().any(|input| matches!(
             input,

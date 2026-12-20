@@ -65,6 +65,15 @@ impl QueryRunConnections {
             }
         };
         let absolute = cache_types::resolve_absolute(base, path)?;
+        // Win32 resolves `..` lexically before opening the path. Each directory
+        // traversed on the way back up must exist, including intermediate ones.
+        for prefix in absolute.ancestors() {
+            if prefix.components().next_back() == Some(Component::ParentDir)
+                && !prefix.parent()?.is_dir()
+            {
+                return None;
+            }
+        }
         let Ok(canonical) = std::fs::canonicalize(&absolute) else {
             return None;
         };

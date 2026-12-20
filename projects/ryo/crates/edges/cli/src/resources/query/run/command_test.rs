@@ -620,6 +620,19 @@ fn the_executor_answers_as_the_old_engine_does() {
             expected,
             "the frozen answer {at:02} is as it was recorded"
         );
+        // The frozen Linux suffix comes from metadata(). Check the full native
+        // diagnostic for that same missing root on Windows, after verifying the digest.
+        #[cfg(windows)]
+        let frozen = if line.contains(&"tests/fixtures/missing") {
+            let missing = std::fs::metadata("tests/fixtures/missing").expect_err("missing fixture");
+            assert_eq!(missing.kind(), ErrorKind::NotFound);
+            frozen.replace(
+                "No such file or directory (os error 2)",
+                &missing.to_string(),
+            )
+        } else {
+            frozen
+        };
         let actual = steady(printed(line));
         if recorded(&actual) != frozen {
             differing.push(format!(

@@ -1,5 +1,5 @@
 //! Exercises fill behavior through the table ports.
-use crate::support::tables::factory::*;
+use crate::support::tables::factory;
 use crate::support::tables::fake::CountingStore;
 use dhat::Profiler;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
@@ -10,23 +10,16 @@ use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 use ryo_table::table_fill::interface::TableFillServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 
-#[test]
-fn a_fill_reuses_its_spare() {
-    if !crate::isolated(concat!(
-        module_path!(),
-        "::",
-        stringify!(a_fill_reuses_its_spare)
-    )) {
-        return;
-    }
+/// A warmed fill must reuse all payload buffers across both sizes.
+fn check_a_fill_reuses_its_spare() {
     let _profile = Profiler::builder().testing().build();
     let mut store = CountingStore::default();
-    let schema = shape(&[CellKind::Number, CellKind::Span, CellKind::Flag]);
+    let schema = factory::shape(&[CellKind::Number, CellKind::Span, CellKind::Flag]);
     let mut metadata = None;
     for count in [1000, 4000] {
         let col = vec![7.into(); count];
-        let first =
-            fill(&mut store, &schema, &[col.clone(), col.clone(), col]).expect("valid warm fill");
+        let first = factory::fill(&mut store, &schema, &[col.clone(), col.clone(), col])
+            .expect("valid warm fill");
         let buffers = [first.payload(0), first.payload(1), first.payload(2)];
         store.release(first);
         let mut writer = store.write_filled(&schema);
@@ -57,21 +50,16 @@ fn a_fill_reuses_its_spare() {
         assert!(delta <= 5, "per-table metadata bounded by width");
         store.release(table);
     }
+    drop((store, schema));
+    assert_eq!(crate::live_bytes(), 0, "all table storage released");
 }
 
-#[test]
-fn a_filled_node_or_symbol_column_is_translated_once() {
-    if !crate::isolated(concat!(
-        module_path!(),
-        "::",
-        stringify!(a_filled_node_or_symbol_column_is_translated_once)
-    )) {
-        return;
-    }
+/// Translation installs a single buffer at each access threshold.
+fn check_a_filled_node_or_symbol_column_is_translated_once() {
     let _profile = Profiler::builder().testing().build();
     let mut store = CountingStore::default();
-    let schema = shape(&[CellKind::Node, CellKind::Symbol, CellKind::Symbol]);
-    let fact = fill(
+    let schema = factory::shape(&[CellKind::Node, CellKind::Symbol, CellKind::Symbol]);
+    let fact = factory::fill(
         &mut store,
         &schema,
         &[
@@ -81,7 +69,7 @@ fn a_filled_node_or_symbol_column_is_translated_once() {
         ],
     )
     .expect("valid fill");
-    store.bind_words(&fact, dictionary());
+    store.bind_words(&fact, factory::dictionary());
     let row = store.read(&fact);
     for (column, expected) in [(0, 7), (1, 11)] {
         let before = crate::blocks();
@@ -133,4 +121,14 @@ fn a_filled_node_or_symbol_column_is_translated_once() {
 /// Convert a known fixture ordinal to a pointer index.
 fn slot_usize(count: u32) -> usize {
     usize::try_from(count).expect("fits fixture")
+}
+
+ryo_replay::allocation_cases! {
+    fn a_fill_reuses_its_spare() {
+        check_a_fill_reuses_its_spare();
+    }
+
+    fn a_filled_node_or_symbol_column_is_translated_once() {
+        check_a_filled_node_or_symbol_column_is_translated_once();
+    }
 }

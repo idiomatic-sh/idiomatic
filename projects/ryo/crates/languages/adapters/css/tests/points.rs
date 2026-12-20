@@ -104,6 +104,8 @@ fn same_member_in_another_provider_fails() {
         message.contains("expected first production entry"),
         "{message}"
     );
-    assert!(message.contains("html/src/domain/relations"), "{message}");
-    assert!(message.contains("css/src/domain/relations"), "{message}");
+    // The expected path uses Display and the observed Option<PathBuf> uses Debug.
+    let paths = message.replace("\\\\", "/").replace('\\', "/");
+    assert!(paths.contains("html/src/domain/relations"), "{message}");
+    assert!(paths.contains("css/src/domain/relations"), "{message}");
 }

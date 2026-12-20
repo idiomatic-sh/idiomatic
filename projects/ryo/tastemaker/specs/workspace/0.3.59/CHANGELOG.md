@@ -1,3 +1,7 @@
+# 0.3.59
+
+Bump Ryo product workspace version to 0.3.2.
+
 ## 0.3.58
 
 Bump Ryo workspace version parameter to `0.3.1`.
