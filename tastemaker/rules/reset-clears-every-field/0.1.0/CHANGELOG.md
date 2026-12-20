@@ -1,3 +1,6 @@
 # reset-clears-every-field 0.1.0
 
-Require an exhaustive Self binding in inherent mutable reset and clear methods on structs.
+Require inherent reset and clear methods on mutably borrowed nonempty structs to list every field.
+Follow local type aliases and recognize named or `Self` patterns, tuple fields, receiver reborrows,
+parentheses and complete literal assignments. Reject conditional witnesses, rest patterns, functional
+updates and `Self::default()` because the reset site must account for retained configuration as well as buffers.

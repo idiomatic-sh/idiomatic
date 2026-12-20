@@ -1,53 +1,109 @@
-description = "Do not discard Result errors through .ok(), Result::ok or a let Ok pattern that continues or returns on failure."
-why = "An unreadable file or failed decode must reach the caller. Converting failure to absence or skipping a record on failure hides the cause. This syntax check recognizes zero-argument ok methods, Result::ok paths and Ok patterns with a continue or return in the else block. Match Err explicitly when a specific error means absence."
+description = "Report error loss through .ok(), Result::ok and silent exits from let-else Ok patterns."
+why = "A failed read or decode should reach the caller. This syntax check reports every zero-argument .ok() method, even on unrelated types, and Result::ok paths. For let-else it checks nested Ok patterns for continue, break and fallback returns. Returning the original result path, mapping its error or returning Err explicitly preserves a failure. The check follows written paths and same-file imports. It does not infer return types, expand macros, resolve labels across nested loops or analyze match arms."
 
 query = '''
-let tree-nodes = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span" from "syntax-tree" as l where l."text" = "";
-let idents = select l."id" as "id", l."text" as "text" from "syntax-tree" as l where l."kind" = "ident";
-let name-edges = select * from "syntax-child" where field = "name-ref";
-let ref-tokens = select l."parent" as "owner", l."child" as "name-ref", r."child" as "token" from name-edges as l join "syntax-child" as r on l."child" = r."parent";
-let named = select l."owner" as "owner", l."name-ref" as "name-ref", r."text" as "name" from ref-tokens as l join idents as r on l."token" = r."id";
-let ok-names = select * from named where name = "ok";
-let method-calls = select * from tree-nodes where kind = "method-call-expr";
-let ok-calls = select l."owner" as "id", l."name-ref" as "name-ref" from ok-names as l join method-calls as r on l."owner" = r."id";
-let arg-list-edges = select * from "syntax-child" where field = "arg-list";
-let arg-edges = select * from "syntax-child" where field = "args";
-let given-args = select l."parent" as "id" from arg-list-edges as l join arg-edges as r on l."child" = r."parent";
-let bare-ok-calls = antijoin(left=ok-calls, right=given-args, left-on=["id"], right-on=["id"]);
-let call-sites = select r."id" as "id", r."file" as "file", r."span" as "span" from bare-ok-calls as l join tree-nodes as r on l."name-ref" = r."id";
-let segments = select * from tree-nodes where kind = "path-segment";
-let ok-segments = select l."owner" as "segment", l."name-ref" as "name-ref" from ok-names as l join segments as r on l."owner" = r."id";
-let segment-edges = select * from "syntax-child" where field = "segment";
-let ok-paths = select r."parent" as "path", l."name-ref" as "name-ref" from ok-segments as l join segment-edges as r on l."segment" = r."child";
-let qualifier-edges = select * from "syntax-child" where field = "qualifier";
-let qualified = select l."path" as "path", l."name-ref" as "name-ref", r."child" as "qualifier" from ok-paths as l join qualifier-edges as r on l."path" = r."parent";
-let qualifier-segments = select l."name-ref" as "name-ref", r."child" as "segment" from qualified as l join segment-edges as r on l."qualifier" = r."parent";
-let qualifier-names = select l."name-ref" as "name-ref", r."name" as "name" from qualifier-segments as l join named as r on l."segment" = r."owner";
-let result-oks = select * from qualifier-names where name = "Result";
-let path-sites = select r."id" as "id", r."file" as "file", r."span" as "span" from result-oks as l join tree-nodes as r on l."name-ref" = r."id";
-let conversions = union(left=call-sites, right=path-sites);
+let nodes = select id, kind from "syntax-tree" where text = "";
+let tokens = select e.parent as id, t.file as file, t.span as span from "syntax-child" as e join "syntax-tree" as t on e.child = t.id where t.kind = "ident" and glob_any(t.text, "{ok,r#ok}");
+let names = select e.parent as id, t.file as file, t.span as span from tokens as t join "syntax-child" as e on t.id = e.child where e.field = "name-ref";
+let methods = select n.id as id, n.file as file, n.span as span from names as n join nodes as t on n.id = t.id where t.kind = "method-call-expr";
+let lists = select parent as id, child as list from "syntax-child" where field = "arg-list";
+let args = select l.id as id from lists as l join "syntax-child" as e on l.list = e.parent where e.field = "args";
+let calls = antijoin(left=methods, right=args, left-on=["id"], right-on=["id"]);
 
-let patterns = select id from tree-nodes where kind = "tuple-struct-pat";
-let pattern-paths = select p.id as id, e.child as path from patterns as p join "syntax-child" as e on p.id = e.parent where e.field = "path";
-let constructors = select p.id as id, r.file as file, r.span as span, r.target as target from pattern-paths as p join "reference" as r on p.path = r.occurrence;
-let direct = select id, file, span from constructors where glob_any(target, "{Ok,Result::Ok,*::Result::Ok}");
-let aliases = select c.id as id, c.file as file, c.span as span from constructors as c join "static-import" as u on c.file = u.file and c.target = u.binding where glob_any(u.target, "{Result::Ok,*::Result::Ok}");
-let ok-patterns = union(left=direct, right=aliases);
-let parents = select id from tree-nodes where kind != "paren-pat" and kind != "ref-pat";
-let statements = axis(from=ok-patterns, relation="syntax-child", direction=nearest-ancestor, domain=parents);
-let alternatives = select e.child as id, s.file as file, s.span as span from statements as s join "syntax-child" as e on s.related = e.parent where e.field = "let-else";
-let boundaries = select id from tree-nodes where glob_any(kind, "{let-else,fn,closure-expr}");
-let exits = select id from tree-nodes where glob_any(kind, "{continue-expr,return-expr}");
-let owners = axis(from=exits, relation="syntax-child", direction=nearest-ancestor, domain=boundaries);
-let skips = select a.id as id, a.file as file, a.span as span from alternatives as a join owners as o on a.id = o.related;
+let imports = replace(from="static-import", text="target", pattern="r#", replacement="", output="path");
+let renamed = select file, binding from imports where glob_any(path, "{Result,*::Result}");
+let aliases = select e.child as id, d.name as binding from "defines" as d join "syntax-child" as e on d.id = e.parent where d.kind = "type-alias" and e.field = "ty";
+let alias-paths = select a.binding as binding, e.child as path from aliases as a join "syntax-child" as e on a.id = e.parent where e.field = "path";
+let local = select r.file as file, a.binding as binding from alias-paths as a join "reference" as r on a.path = r.occurrence where glob_any(r.target, "{Result,*::Result}");
+let results = union(left=renamed, right=local);
+let paths = replace(from="reference", text="target", pattern="r#", replacement="", output="path");
+let qualified = select occurrence as id, file, path from paths where glob_any(path, "*::{ok,Ok}");
+let qualifiers = replace(from=qualified, text="path", pattern="::[oO]k$", replacement="", output="type");
+let anchors = select e.parent as segment, t.id as id from nodes as t join "syntax-child" as e on t.id = e.child where t.kind = "type-anchor";
+let anchor-types = select a.segment as segment, e.child as ty from anchors as a join "syntax-child" as e on a.id = e.parent;
+let anchor-paths = select a.segment as segment, e.child as path from anchor-types as a join "syntax-child" as e on a.ty = e.parent where e.field = "path";
+let anchor-names = select a.segment as segment, p.path as type from anchor-paths as a join paths as p on a.path = p.occurrence;
+let segments = select e.parent as qualifier, a.type as type from anchor-names as a join "syntax-child" as e on a.segment = e.child where e.field = "segment";
+let anchored = select e.parent as id, e.file as file, s.type as type from segments as s join "syntax-child" as e on s.qualifier = e.child where e.field = "qualifier";
+let regular = select id, file, type from qualifiers;
+let types = union(left=anchored, right=regular);
+let direct = select id from types where glob_any(type, "{Result,*::Result}");
+let indirect = select t.id as id from types as t join results as r on t.file = r.file and t.type = r.binding;
+let members = union(left=direct, right=indirect);
+let endings = select e.parent as id, n.file as file, n.span as span from names as n join "syntax-child" as e on n.id = e.child where e.field = "segment";
+let functions = select e.id as id, e.file as file, e.span as span from endings as e join members as m on e.id = m.id;
+let conversions = union(left=calls, right=functions);
+
+let pattern-paths = select p.id as id, e.child as path from nodes as p join "syntax-child" as e on p.id = e.parent where p.kind = "tuple-struct-pat" and e.field = "path";
+let constructors = select p.id as id, r.file as file, r.path as name from pattern-paths as p join paths as r on p.path = r.occurrence;
+let result-patterns = select p.id as id from pattern-paths as p join members as m on p.path = m.id;
+let qualified-ok = select p.id as id from result-patterns as p join constructors as c on p.id = c.id where glob_any(c.name, "{Ok,*::Ok}");
+let bare = select * from constructors where name = "Ok";
+let scopes-with-imports = select id from nodes where glob_any(kind, "{source-file,module,stmt-list}");
+let bindings = select occurrence as id, binding, path from imports;
+let import-owners = axis(from=bindings, relation="syntax-child", direction=nearest-ancestor, domain=scopes-with-imports);
+let modules = select id from nodes where kind = "source-file" or kind = "module";
+let blocks = select id from nodes where kind = "stmt-list";
+let module = axis(from=constructors, relation="syntax-child", direction=nearest-ancestor, domain=modules);
+let enclosing = axis(from=constructors, relation="syntax-child", direction=ancestor, domain=blocks);
+let enclosing-blocks = union(left=module, right=enclosing);
+let visible = select c.id as id, u.path as path from enclosing-blocks as c join import-owners as u on c.related = u.related and c.name = u.binding;
+let ok-variants = select id from "defines" where kind = "enum-member" and name = "Ok";
+let enums = select id, file, name from "defines" where kind = "enum";
+let parents = axis(from=ok-variants, relation="syntax-child", direction=nearest-ancestor, domain=enums);
+let unrelated = select e.file as file, e.name as name from parents as p join enums as e on p.related = e.id where e.name != "Result";
+let globs = select c.id as id, c.file as file, u.path as path from enclosing-blocks as c join import-owners as u on c.related = u.related where u.binding = "*";
+let shadows = select g.id as id from globs as g join unrelated as e on g.file = e.file where g.path = concat(e.name,"::*") or ends_with(g.path,concat("::",e.name,"::*"));
+let implicit = antijoin(left=bare, right=visible, left-on=["id"], right-on=["id"]);
+let prelude = antijoin(left=implicit, right=shadows, left-on=["id"], right-on=["id"]);
+let imported = select id from visible where glob_any(path, "{Result::Ok,*::Result::Ok}");
+let builtin = select id from prelude;
+let unqualified = union(left=imported, right=builtin);
+let ok = union(left=qualified-ok, right=unqualified);
+let alternatives = select parent as stmt, child as id from "syntax-child" where field = "let-else";
+let roots = select e.child as id, a.id as block from alternatives as a join "syntax-child" as e on a.stmt = e.parent where e.field = "pat";
+let nested = axis(from=ok, relation="syntax-child", direction=nearest-ancestor, domain=roots);
+let top = select id as pat from ok;
+let inner = select related as pat from nested;
+let patterns = union(left=top, right=inner);
+let checked = select r.block as id, r.id as pat from roots as r join patterns as p on r.id = p.pat;
+
+let scopes = select id from nodes where glob_any(kind, "{let-else,fn,closure-expr}");
+let async = select e.parent as id from "syntax-child" as e join "syntax-tree" as t on e.child = t.id where t.kind = "async-kw";
+let boundaries = union(left=scopes, right=async);
+let loops = select id from nodes where glob_any(kind, "{for-expr,while-expr,loop-expr}");
+let jump-scopes = union(left=boundaries, right=loops);
+let jumps = select id from nodes where glob_any(kind, "{continue-expr,break-expr}");
+let jumping = axis(from=jumps, relation="syntax-child", direction=nearest-ancestor, domain=jump-scopes);
+let returns = select id from nodes where kind = "return-expr";
+let returning = axis(from=returns, relation="syntax-child", direction=nearest-ancestor, domain=boundaries);
+let non-parens = select id from nodes where kind != "paren-expr";
+let expressions = select id from nodes where glob_any(kind, "{path-expr,method-call-expr,call-expr}");
+let unwrapped = axis(from=expressions, relation="syntax-child", direction=nearest-ancestor, domain=non-parens);
+let values = select r.id as id, r.related as block, e.id as expr from returning as r join unwrapped as e on r.id = e.related;
+let callees = select e.parent as expr, c.target as target from "static-call" as c join "syntax-child" as e on c.occurrence = e.child where e.field = "expr" or e.field = "name-ref";
+let errors = select v.id as id from values as v join callees as c on v.expr = c.expr where glob_any(c.target, "{Err,*::Err}");
+let inputs = select a.id as block, e.id as expr from alternatives as a join unwrapped as e on a.stmt = e.related;
+let translations = select v.id as id, v.block as block, v.expr as expr from values as v join callees as c on v.expr = c.expr where c.target = "map_err";
+let maps = select v.id as id, v.block as block, e.child as expr from translations as v join "syntax-child" as e on v.expr = e.parent where e.field = "receiver";
+let outputs = union(left=values, right=maps);
+let path-values = select e.parent as expr, p.path as name from paths as p join "syntax-child" as e on p.occurrence = e.child where e.field = "path";
+let original = select i.block as block, p.name as name from inputs as i join path-values as p on i.expr = p.expr;
+let returned = select v.id as id, v.block as block, p.name as name from outputs as v join path-values as p on v.expr = p.expr;
+let same = select r.id as id from returned as r join original as o on r.block = o.block and r.name = o.name;
+let explicit = union(left=errors, right=same);
+let fallback = antijoin(left=returning, right=explicit, left-on=["id"], right-on=["id"]);
+let exits = union(left=jumping, right=fallback);
+let silent = select c.pat as pat from checked as c join exits as e on c.id = e.related;
+let skips = select t.id as id, t.file as file, t.span as span from silent as s join "syntax-tree" as t on s.pat = t.id;
 let found = union(left=conversions, right=skips);
-emit found subject "file" key("span");
+emit found subject file key(span);
 '''
 
 [diagnostic]
 primary = "span"
-message = "This operation discards the Result error"
-help = "Propagate the error with `?`, map it into this function's own error, or match the one kind that means absence (`Err(error) if error.kind() == ErrorKind::NotFound`). When dropping it is the meaning, say why above the line: `// ignore: idiomatic.arch/no-ok-on-result - <why the error is the answer>`."
+message = "This conversion or fallback can silently discard a Result error"
+help = "Propagate with `?`, return the original Result or an explicit Err, or match the specific error that means absence. Explain intentional probes with a reasoned ignore."
 
 [given]
 include = ['**']
@@ -176,3 +232,198 @@ pub fn value(text: &str) -> Option<usize> {
 }
 '''
 then.findings = [{ path = "src/code.rs", line = 4 }]
+
+[[scenarios]]
+id = "result-aliases"
+scenario = "The enum qualifier can be renamed or written as a type anchor. Raw method names still convert errors."
+given.files.'src/code.rs' = '''
+use std::result::Result as R;
+type Parsed = Result<u8, ()>;
+fn read(r: R<u8, ()>) -> Option<u8> {
+    let R::Ok(v) = r else { return None };
+    let _ = R::ok(r);
+    let _ = <Result<u8, ()>>::ok(r);
+    let _ = r.r#ok();
+    let _ = Result::<u8, ()>::ok(r);
+    let _ = Parsed::ok(r);
+    [r].into_iter().filter_map(R::ok).next().or(Some(v))
+}
+'''
+then.findings = [
+  { path = "src/code.rs", line = 4 },
+  { path = "src/code.rs", line = 5 },
+  { path = "src/code.rs", line = 6 },
+  { path = "src/code.rs", line = 7 },
+  { path = "src/code.rs", line = 8 },
+  { path = "src/code.rs", line = 9 },
+  { path = "src/code.rs", line = 10 },
+]
+
+[[scenarios]]
+id = "nested-patterns"
+scenario = "Each failing statement is reported once, even when two components require success."
+given.files.'src/code.rs' = '''
+fn run(rows: Vec<(Result<u8, ()>, Result<u8, ()>)>) -> u8 {
+    let mut it = rows.into_iter();
+    loop {
+        let Some((Ok(v), _)) = it.next() else { return 0 };
+        let (Ok(a), Ok(b)) = (Ok::<_, ()>(v), Ok::<_, ()>(v)) else { continue };
+        let Ok(_) = u8::try_from(a as u16 + b as u16) else { break };
+    }
+    1
+}
+fn first(mut it: impl Iterator<Item = Result<u8, ()>>) -> u8 {
+    let Some(Ok(v)) = it.next() else { return 0 };
+    v
+}
+'''
+then.findings = [
+  { path = "src/code.rs", line = 4 },
+  { path = "src/code.rs", line = 5 },
+  { path = "src/code.rs", line = 6 },
+  { path = "src/code.rs", line = 11 },
+]
+
+[[scenarios]]
+id = "success-fallback"
+scenario = "Returning a fabricated success hides the error."
+given.files.'src/code.rs' = '''
+fn run(r: Result<u8, ()>) -> Result<u8, ()> {
+    let Ok(v) = r else { return Ok(0); };
+    Ok(v)
+}
+'''
+then.findings = [{ path = "src/code.rs", line = 2 }]
+
+[[scenarios]]
+id = "explicit-errors"
+scenario = "Return the failed Result, translate it or explicitly construct the caller's error."
+given.files.'src/code.rs' = '''
+use std::result::Result as R;
+fn original(result: R<u8, String>) -> R<u8, String> {
+    let R::Ok(value) = result else { return result; };
+    Ok(value)
+}
+fn translate(result: R<u8, ()>) -> R<u8, String> {
+    let Ok(value) = result else { return Err("bad".into()); };
+    let Ok(next) = result else { return result.map_err(|_| String::new()); };
+    Ok(value + next)
+}
+'''
+
+[[scenarios]]
+id = "other-control-flow"
+scenario = "Nested loops, closures, async blocks and functions have independent exits."
+given.files.'src/code.rs' = '''
+fn parse(r: Result<u8, ()>) -> Result<u8, ()> {
+    let Ok(v) = r else {
+        for _ in 0..2 { continue; }
+        loop { break; }
+        let _future = async { return 0 };
+        let _closure = || { return None::<()> };
+        fn nested() { return; }
+        return Result::Err(());
+    };
+    Ok(v)
+}
+'''
+
+[[scenarios]]
+id = "unrelated-ok"
+scenario = "A local enum can import its own Ok. A method with an argument and a different type anchor are also outside scope."
+given.files.'src/code.rs' = '''
+use Status::Ok;
+enum Status { Ok(u8), Invalid }
+impl Status { fn ok(&self, n: u8) -> u8 { n } }
+fn f(s: Status) -> u8 {
+    let Ok(v) = s else { return 0 };
+    <Status>::ok(&s, s.r#ok(v))
+}
+'''
+
+[[scenarios]]
+id = "untyped-method"
+scenario = "A zero-argument method is checked by name even on a different receiver."
+given.files.'src/code.rs' = '''
+struct Probe;
+impl Probe { fn ok(&self) -> bool { true } }
+fn run() -> bool { Probe.ok() }
+'''
+then.findings = [{ path = "src/code.rs", line = 3 }]
+
+[[scenarios]]
+id = "local-import-scope"
+scenario = "An unrelated Ok in a sibling function cannot hide a real silent exit."
+given.files.'src/code.rs' = '''
+enum Status { Ok(u8), Invalid }
+fn custom(s: Status) -> u8 {
+    use Status::Ok;
+    let Ok(v) = s else { return 0 };
+    v
+}
+fn result(s: Result<u8, ()>) -> u8 {
+    let Ok(v) = s else { return 0 };
+    v
+}
+'''
+then.findings = [{ path = "src/code.rs", line = 8 }]
+
+[[scenarios]]
+id = "parenthesized-returns"
+scenario = "Parentheses preserve propagation. A different result is still a fallback."
+given.files.'src/code.rs' = '''
+fn run(r: Result<u8, ()>, other: Result<u8, ()>) -> Result<u8, ()> {
+    let Ok(v) = (r) else { return (r); };
+    let Ok(_) = r else { return (Err(())); };
+    let Ok(_) = r else { return other; };
+    Ok(v)
+}
+'''
+then.findings = [{ path = "src/code.rs", line = 4 }]
+
+[[scenarios]]
+id = "inner-module-prelude"
+scenario = "Imports in the outer module do not shadow the Result prelude inside a child module."
+given.files.'src/code.rs' = '''
+use Status::Ok;
+enum Status { Ok(u8), Invalid }
+mod parser {
+    pub fn read(r: Result<u8, ()>) -> u8 {
+        let Ok(v) = r else { return 0 };
+        v
+    }
+}
+'''
+then.findings = [{ path = "src/code.rs", line = 5 }]
+
+[[scenarios]]
+id = "other-patterns"
+scenario = "Matching Err, writing an ordinary match, and spelling a different type's associated ok are outside this check."
+given.files.'src/code.rs' = '''
+use std::result::Result as R;
+struct Status;
+impl Status { fn ok(_: u8) {} }
+fn read(r: R<u8, ()>) {
+    let R::Err(_) = r else { return };
+    match r { Ok(v) => Status::ok(v), Err(_) => return }
+}
+'''
+
+[[scenarios]]
+id = "local-glob"
+scenario = "The local glob only hides the prelude constructor if the enum declares Ok."
+given.files.'src/code.rs' = '''
+enum State { Ok(u8), Other }
+enum Mode { Ready, Stopped }
+fn local(s: State) -> u8 {
+    use State::*;
+    let Ok(v) = s else { return 0 };
+    v
+}
+fn parse(r: Result<u8, ()>) -> u8 {
+    use Mode::*;
+    let Ok(v) = r else { return 0 };
+    v
+}
+'''
+then.findings = [{ path = "src/code.rs", line = 10 }]

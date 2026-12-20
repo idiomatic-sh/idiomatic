@@ -1,26 +1,54 @@
-description = "Keep zero-argument .lock(), .read() and .write() calls out of Rust loop bodies."
-why = "Taking a mutex or reader/writer lock per iteration makes workers contend on the same state. Work on a local buffer or immutable snapshot and synchronize at the boundary. The check uses method names and arity, so unrelated zero-argument methods with these names also match. It follows the loop body into closures and leaves the iterable and condition alone."
+description = "Move lock acquisitions out of loop bodies and repeated while conditions."
+why = "Taking a lock on each iteration creates contention. Use a local buffer or snapshot and synchronize at the boundary. The check follows lexical loop bodies into closures, stops at nested functions and includes while and while let conditions. A for iterable runs once per loop entry. Iterator adapters such as for_each alone do not establish a loop here. Matching uses zero-argument method names and written Mutex or RwLock paths, including try variants. Unrelated methods such as a raw pointer's read() also match. The check skips test files and scopes with a mandatory test predicate. Macro token trees and associated calls through renamed lock types are outside this check."
 
 query = '''
 let bodies = select child as id from "syntax-child" where field = "loop-body";
-let names = select e.parent as id, t.file as file, t.span as span, t.text as method from "syntax-child" as e join "syntax-tree" as t on e.child = t.id where t.kind = "ident" and glob_any(t.text, "{lock,read,write}");
+let whiles = select id from "syntax-tree" where kind = "while-expr";
+let repeated = union(left=bodies, right=whiles);
+let functions = select id from "syntax-tree" where kind = "fn";
+let boundaries = union(left=repeated, right=functions);
+
+let tokens = select e.parent as id, t.file as file, t.span as span, t.text as spelling from "syntax-child" as e join "syntax-tree" as t on e.child = t.id where t.kind = "ident" and glob_any(t.text, "*{lock,read,write}");
+let normalized = replace(from=tokens, text="spelling", pattern="^r#", replacement="", output="method");
+let names = select * from normalized where glob_any(method, "{lock,read,write,try_lock,try_read,try_write}");
 let sites = select e.parent as id, n.file as file, n.span as span, n.method as method from names as n join "syntax-child" as e on n.id = e.child where e.field = "name-ref";
 let calls = select s.id as id, s.file as file, s.span as span, s.method as method from sites as s join "syntax-tree" as t on s.id = t.id where t.kind = "method-call-expr";
 let lists = select parent as id, child as list from "syntax-child" where field = "arg-list";
 let with-args = select l.id as id from lists as l join "syntax-child" as a on l.list = a.parent where a.field = "args";
-let production = select * from calls where not glob_any(file, "{**/*_test.rs,*_test.rs,**/test.rs,test.rs,**/*_test/**,*_test/**,**/tests/**,tests/**,**/benches/**,benches/**,**/fixtures/**,fixtures/**,**/fixtures.rs,fixtures.rs}");
-let acquisitions = antijoin(left=production, right=with-args, left-on=["id"], right-on=["id"]);
-let in-loop = axis(from=acquisitions, relation="syntax-child", direction=nearest-ancestor, domain=bodies);
+let methods = antijoin(left=calls, right=with-args, left-on=["id"], right-on=["id"]);
+let paths = replace(from="static-call", text="target", pattern="r#", replacement="", output="path");
+let locks = select * from paths where glob_any(path, "{Mutex,*::Mutex}::{lock,try_lock}") or glob_any(path, "{RwLock,*::RwLock}::{read,write,try_read,try_write}");
+let leaves = replace(from=locks, text="path", pattern="^.*::", replacement="", output="method");
+let associated = select occurrence as id, file, span, method from leaves;
+let acquisitions = union(left=methods, right=associated);
+let production = select * from acquisitions where not glob_any(file, "{**/*_test.rs,*_test.rs,**/test.rs,test.rs,**/tests.rs,tests.rs,**/*_test/**,*_test/**,**/tests/**,tests/**,**/benches/**,benches/**,**/fixtures/**,fixtures/**,**/fixtures.rs,fixtures.rs}");
+let enclosing = axis(from=production, relation="syntax-child", direction=nearest-ancestor, domain=boundaries);
+let in-loop = select c.id as id, c.file as file, c.span as span, c.method as method from enclosing as c join repeated as r on c.related = r.id;
 
-let test-words = select e.parent as id from "syntax-child" as e join "syntax-tree" as t on e.child = t.id where e.field = "keyword" and t.text = "test";
-let cfg = select id from "syntax-tree" where kind = "cfg-meta";
-let cfg-parents = select e.parent as id from test-words as t join "syntax-child" as e on t.id = e.child;
-let test-cfg = select c.id as id from cfg as c join cfg-parents as p on c.id = p.id;
+let tree = project(from="syntax-tree", columns=["id","kind","text"]);
+let cfg-metas = select id from tree where kind = "cfg-meta";
+let attributes = select l.id as id, r.parent as attribute from cfg-metas as l join "syntax-child" as r on l.id = r.child;
+let metas = select l.id as id, r.parent as owner from attributes as l join "syntax-child" as r on l.attribute = r.child;
+let cfg-parts = select id, kind from tree where kind = "cfg-composite" or kind = "cfg-atom";
+let cfg-edges = select l.id as id, l.kind as kind, r.child as child from cfg-parts as l join "syntax-child" as r on l.id = r.parent;
+let cfg-terms = select l.id as id, l.kind as kind, r.text as word from cfg-edges as l join tree as r on l.child = r.id;
+let cfg-tests = select id from cfg-terms where kind = "cfg-atom" and word = "test";
+let cfg-not = select id from cfg-terms where kind = "cfg-composite" and word = "not";
+let cfg-any = select id from cfg-terms where kind = "cfg-composite" and word = "any";
+let cfg-args = select l.id as id, r.id as arg from cfg-edges as l join cfg-parts as r on l.child = r.id;
+let cfg-many = select l.id as id from cfg-args as l join cfg-args as r on l.id = r.id where l.arg != r.arg;
+let cfg-choice = select l.id as id from cfg-any as l join cfg-many as r on l.id = r.id;
+let cfg-optional = union(left=cfg-not, right=cfg-choice);
+let optional-tests = axis(from=cfg-optional, relation="syntax-child", direction=descendant, domain=cfg-tests);
+let mandatory-tests = antijoin(left=cfg-tests, right=optional-tests, left-on=["id"], right-on=["related"]);
+let cfg-roots = select id from metas;
+let cfg-gated = axis(from=cfg-roots, relation="syntax-child", direction=descendant, domain=mandatory-tests);
+let test-only = select l.owner as id from metas as l join cfg-gated as r on l.id = r.id;
 let test-paths = select id from "attribute-path" where glob_any(name, "{test,bench,*::test}");
 let test-meta = select e.parent as id from test-paths as p join "syntax-child" as e on p.id = e.child;
-let markers = union(left=test-cfg, right=test-meta);
-let attrs = select e.parent as id from markers as m join "syntax-child" as e on m.id = e.child;
-let tests = select e.parent as id from attrs as a join "syntax-child" as e on a.id = e.child where e.field = "attrs";
+let attrs = select e.parent as id from test-meta as m join "syntax-child" as e on m.id = e.child;
+let marked = select e.parent as id from attrs as a join "syntax-child" as e on a.id = e.child where e.field = "attrs";
+let tests = union(left=test-only, right=marked);
 let in-test = axis(from=in-loop, relation="syntax-child", direction=nearest-ancestor, domain=tests);
 let found = antijoin(left=in-loop, right=in-test, left-on=["id"], right-on=["id"]);
 emit found subject file key(span);
@@ -28,7 +56,7 @@ emit found subject file key(span);
 
 [diagnostic]
 primary = "span"
-message = "Repeated lock acquisition with `.{method}()` inside a loop"
+message = "Repeated lock acquisition with `{method}` inside a loop"
 help = "Take a snapshot before the loop or accumulate changes locally and publish them after the loop."
 
 [given]
@@ -138,3 +166,144 @@ fn drain(queue: &Mutex<Vec<u8>>, total: &Mutex<usize>) {
 }
 '''
 then.findings = [{ path = "src/lib.rs", line = 6 }]
+
+[[scenarios]]
+id = "associated-and-raw"
+scenario = "Written lock paths and raw method names have the same cost as ordinary method calls."
+given.files.'src/lib.rs' = '''
+use std::sync::{Mutex, RwLock};
+fn update(m: &Mutex<u8>, r: &RwLock<u8>) {
+    for _ in 0..4 {
+        drop(Mutex::lock(m));
+        drop(std::sync::Mutex::lock(m));
+        drop(RwLock::read(r));
+        drop(RwLock::write(r));
+        drop(m.r#lock());
+        drop(m.try_lock());
+        drop(r.try_read());
+        drop(r.try_write());
+        drop(Mutex::try_lock(m));
+        drop(RwLock::try_read(r));
+        drop(RwLock::try_write(r));
+    }
+}
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 4 },
+  { path = "src/lib.rs", line = 5 },
+  { path = "src/lib.rs", line = 6 },
+  { path = "src/lib.rs", line = 7 },
+  { path = "src/lib.rs", line = 8 },
+  { path = "src/lib.rs", line = 9 },
+  { path = "src/lib.rs", line = 10 },
+  { path = "src/lib.rs", line = 11 },
+  { path = "src/lib.rs", line = 12 },
+  { path = "src/lib.rs", line = 13 },
+  { path = "src/lib.rs", line = 14 },
+]
+
+[[scenarios]]
+id = "repeated-conditions"
+scenario = "The condition runs again after each iteration, including a while let scrutinee."
+given.files.'src/lib.rs' = '''
+use std::sync::Mutex;
+fn run(m: &Mutex<bool>, q: &Mutex<Vec<u8>>) {
+    while *m.lock().unwrap() { std::thread::yield_now(); }
+    while let Some(x) = Mutex::lock(q).unwrap().pop() { drop(x); }
+    while let Some(_) = q.lock().unwrap().pop() {}
+}
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 3 },
+  { path = "src/lib.rs", line = 4 },
+  { path = "src/lib.rs", line = 5 },
+]
+
+[[scenarios]]
+id = "declarations-and-iterators"
+scenario = "Declaring a function inside a loop does not execute it. Standalone iterator adapters and unrelated associated functions stay outside the rule."
+given.files.'src/lib.rs' = '''
+use std::sync::Mutex;
+struct Store;
+impl Store { fn read(_: usize) {} }
+fn run(m: &Mutex<u8>) {
+    for i in 0..4 {
+        fn helper(m: &Mutex<u8>) { drop(Mutex::lock(m)); drop(m.r#lock()); }
+        Store::read(i);
+    }
+    (0..4).for_each(|_| drop(m.lock()));
+    for _ in 0..*Mutex::lock(m).unwrap() {}
+}
+'''
+
+[[scenarios]]
+id = "mandatory-test-only"
+scenario = "Only mandatory test atoms exclude a scope. A nested function's own loop still counts."
+given.files.'src/lib.rs' = '''
+use std::sync::Mutex;
+#[cfg(all(test, unix))]
+fn helper(m: &Mutex<u8>) { while m.lock().is_ok() {} }
+#[cfg(any(test, unix))]
+fn run(m: &Mutex<u8>) {
+    for _ in 0..4 {
+        fn nested(m: &Mutex<u8>) {
+            loop { drop(m.lock()); }
+        }
+    }
+}
+'''
+then.findings = [{ path = "src/lib.rs", line = 8 }]
+
+[[scenarios]]
+id = "test-modules"
+scenario = "Both conventional test module file locations are outside production."
+given.files.'src/tests.rs' = '''
+fn sample(m: &std::sync::Mutex<u8>) { loop { drop(m.lock()); } }
+'''
+given.files.'src/worker/tests.rs' = 'fn sample(m: &std::sync::Mutex<u8>) { loop { drop(m.lock()); } }'
+
+[[scenarios]]
+id = "pointer-read"
+scenario = "A raw pointer read demonstrates the name-only boundary."
+given.files.'src/lib.rs' = '''
+fn copy(p: *const u8) -> u8 {
+    loop {
+        return unsafe { p.read() };
+    }
+}
+'''
+then.findings = [{ path = "src/lib.rs", line = 3 }]
+
+[[scenarios]]
+id = "unrelated-signatures"
+scenario = "Raw methods and try methods with arguments are outside the zero-argument method check. Macro arguments are token trees."
+given.files.'src/lib.rs' = '''
+struct Reader;
+impl Reader {
+    fn read(&self, _: u8) {}
+    fn try_write(&self, _: u8) {}
+}
+fn work(r: Reader, m: &std::sync::Mutex<u8>) {
+    for n in 0..3 {
+        r.r#read(n);
+        r.try_write(n);
+        let _ = stringify!(m.lock());
+    }
+}
+'''
+
+[[scenarios]]
+id = "compound-guards"
+scenario = "Nested mandatory test atoms exclude helpers, while a negated test still allows production."
+given.files.'src/lib.rs' = '''
+use std::sync::Mutex;
+#[cfg(all(any(unix, windows), all(test)))]
+mod helpers {
+    pub fn read(m: &std::sync::Mutex<u8>) { loop { drop(m.try_lock()); } }
+}
+#[cfg(all(not(test), unix))]
+fn work(m: &Mutex<u8>) {
+    loop { drop(Mutex::r#lock(m)); }
+}
+'''
+then.findings = [{ path = "src/lib.rs", line = 8 }]
