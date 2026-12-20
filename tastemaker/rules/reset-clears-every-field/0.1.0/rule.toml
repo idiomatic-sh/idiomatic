@@ -1,82 +1,103 @@
 description = "List all fields when an inherent reset or clear method mutably borrows a struct."
-why = "A new field should force an explicit decision about what to clear or retain. Rust checks an exhaustive receiver pattern or full replacement literal when the struct changes. Empty structs have no fields to list. Self::default() hides field choices and can reset configuration, even with a derived Default. The check requires a top-level pattern or assignment in reset and clear. It cannot prove subsequent effects or runtime reachability. It follows local type aliases. Qualified and imported targets use the struct name in selected files, so duplicate names can be ambiguous."
+why = "A new field should force an explicit decision about what to clear or retain. Rust checks an exhaustive receiver pattern or full replacement literal when the struct changes. Empty structs have no fields to list. Self::default() hides field choices and can reset configuration, even with a derived Default. The check requires a top-level pattern or assignment in reset and clear. It cannot prove subsequent effects or runtime reachability. It follows local type aliases and mutable references inside explicit receivers, including Pin. Tuple calls must use Self or the implementation name. Qualified and imported targets use the struct name in selected files, so duplicate names can be ambiguous."
 
 query = '''
 let structs = select id, name from "defines" where kind = "struct";
-let field-lists = select s.id as id, e.child as list from structs as s join "syntax-child" as e on s.id = e.parent where glob_any(e.field, "{tuple-field-list,record-field-list}");
-let populated = select l.id as id from field-lists as l join "syntax-child" as e on l.list = e.parent where e.field = "fields";
-let nonempty = select s.id as id, s.name as name from structs as s join populated as p on s.id = p.id;
-let impls = select id, file, name from "defines" where kind = "implementation";
+let field-lists = select s.id as id, e.field as shape, e.child as list from structs as s join "syntax-child" as e on s.id = e.parent where glob_any(e.field, "{tuple-field-list,record-field-list}");
+let populated = select l.id as id, l.shape as shape from field-lists as l join "syntax-child" as e on l.list = e.parent where e.field = "fields";
+
+let candidates = select id, name as method, file, span from "defines" where kind = "method" and glob_any(name, "{reset,clear}") and glob_any(file, "*.rs");
+let lists = select e.parent as list, c.id as method from candidates as c join "syntax-child" as e on c.id = e.child where e.field = "items";
+let items = select e.parent as impl, l.method as method from lists as l join "syntax-child" as e on l.list = e.child where e.field = "assoc-item-list";
+let impls = select d.id as id, d.name as name from items as i join "defines" as d on i.impl = d.id where d.kind = "implementation";
 let traits = select e.parent as id from "syntax-child" as e join "syntax-tree" as t on e.child = t.id where t.kind = "for-kw";
 let inherent = antijoin(left=impls, right=traits, left-on=["id"], right-on=["id"]);
-let aliases = select id from "defines" where kind = "type-alias";
+let aliases = select id, name from "defines" where kind = "type-alias";
 let links = select a.id as src, e.child as ty from aliases as a join "syntax-child" as e on a.id = e.parent where e.field = "ty";
 let impl-types = select i.id as src, e.child as ty from inherent as i join "syntax-child" as e on i.id = e.parent where e.field = "self-ty";
 let types = union(left=links, right=impl-types);
 let resolved = select t.src as src, r.definition as dst from types as t join "resolves" as r on t.ty = r.occurrence;
-let imports = select occurrence as src, target from "static-import";
+let imports = select r.dst as src, u.target as target from resolved as r join "static-import" as u on r.dst = u.occurrence;
 let type-paths = select t.src as src, e.child as path from types as t join "syntax-child" as e on t.ty = e.parent where e.field = "path";
 let qualified = select p.src as src, r.target as target from type-paths as p join "reference" as r on p.path = r.occurrence where glob_any(r.target, "*::*");
 let written = union(left=qualified, right=imports);
 let leaves = replace(from=written, text="target", pattern="^.*::", replacement="", output="leaf");
-let imported = select l.src as src, s.id as dst from leaves as l join structs as s on l.leaf = s.name;
+let declarations = union(left=structs, right=aliases);
+let imported = select l.src as src, s.id as dst from leaves as l join declarations as s on l.leaf = s.name;
 let graph = union(left=resolved, right=imported);
 let reach = closure(edges=graph, source="src", destination="dst");
 let targets = select i.id as id, r.dst as decl from inherent as i join reach as r on i.id = r.src;
-let owners = select t.id as id, s.name as name from targets as t join nonempty as s on t.decl = s.id;
-let lists = select e.child as id, o.name as name, o.id as impl from owners as o join "syntax-child" as e on o.id = e.parent where e.field = "assoc-item-list";
-let items = select e.child as id, l.name as name, l.impl as impl from lists as l join "syntax-child" as e on l.id = e.parent where e.field = "items";
-let methods = select d.id as id, d.name as method, d.file as file, d.span as span, i.name as name, i.impl as impl from items as i join "defines" as d on i.id = d.id where d.kind = "method" and glob_any(d.name, "{reset,clear}");
+let owners = select t.id as id, p.shape as shape from targets as t join populated as p on t.decl = p.id;
+let owned = select i.method as id, o.shape as shape from items as i join owners as o on i.impl = o.id;
+let methods = select c.id as id, c.method as method, c.file as file, c.span as span, o.shape as shape from candidates as c join owned as o on c.id = o.id;
 
-let receivers = select p.id as id, p.owner as method from "parameter" as p join methods as m on p.owner = m.id where p.kind = "receiver";
-let explicit = select e.child as id, r.method as method from receivers as r join "syntax-child" as e on r.id = e.parent where e.field = "ty";
+let files = project(from=candidates, columns=["file"]);
+let tree = select t.id as id, t.kind as kind, t.text as text from files as f join "syntax-tree" as t on f.file = t.file;
+let edges = select e.parent as parent, e.child as child, e.field as field from files as f join "syntax-child" as e on f.file = e.file;
+let uses = select r.occurrence as occurrence, r.target as target from files as f join "reference" as r on f.file = r.file;
+let receivers = select p.id as id, p.owner as method from "parameter" as p join candidates as m on p.owner = m.id where p.kind = "receiver";
+let refs = select id from tree where kind = "ref-type";
+let nested = axis(from=receivers, relation="syntax-child", direction=descendant, domain=refs);
+let explicit = select related as id, method from nested;
 let forms = union(left=receivers, right=explicit);
-let modifiers = select e.parent as id, t.kind as kind from "syntax-child" as e join "syntax-tree" as t on e.child = t.id where t.kind = "amp" or t.kind = "mut-kw";
+let modifiers = select e.parent as id, t.kind as kind from edges as e join tree as t on e.child = t.id where t.kind = "amp" or t.kind = "mut-kw";
 let borrowed = select f.id as id, f.method as method from forms as f join modifiers as m on f.id = m.id where m.kind = "amp";
 let required = select b.method as id from borrowed as b join modifiers as m on b.id = m.id where m.kind = "mut-kw";
 
-let bodies = select e.child as id, m.id as method from required as m join "syntax-child" as e on m.id = e.parent where e.field = "body";
-let blocks = select e.child as id, b.method as method from bodies as b join "syntax-child" as e on b.id = e.parent where e.field = "stmt-list";
-let top = select e.child as id, b.method as method from blocks as b join "syntax-child" as e on b.id = e.parent where e.field = "statements" or e.field = "tail-expr";
-let attrs = select e.parent as attr from "syntax-child" as e join "syntax-tree" as t on e.child = t.id where glob_any(t.kind, "{cfg-meta,cfg-attr-meta}");
-let gated = select e.parent as id from attrs as a join "syntax-child" as e on a.attr = e.child where e.field = "attrs";
+let bodies = select e.child as id, m.id as method from required as m join edges as e on m.id = e.parent where e.field = "body";
+let blocks = select e.child as id, b.method as method from bodies as b join edges as e on b.id = e.parent where e.field = "stmt-list";
+let top = select e.child as id, b.method as method from blocks as b join edges as e on b.id = e.parent where e.field = "statements" or e.field = "tail-expr";
+let attrs = select e.parent as attr from edges as e join tree as t on e.child = t.id where glob_any(t.kind, "{cfg-meta,cfg-attr-meta}");
+let gated = select e.parent as id from attrs as a join edges as e on a.attr = e.child where e.field = "attrs";
 let statements = antijoin(left=top, right=gated, left-on=["id"], right-on=["id"]);
 
-let paths = select e.parent as id, r.target as target from "reference" as r join "syntax-child" as e on r.occurrence = e.child where e.field = "path";
+let paths = select e.parent as id, r.target as target from uses as r join edges as e on r.occurrence = e.child where e.field = "path";
 let receiver = select id from paths where target = "self";
-let stars = select e.parent as id from "syntax-child" as e join "syntax-tree" as t on e.child = t.id where e.field = "op" and t.kind = "star";
-let operands = select e.parent as id from receiver as r join "syntax-child" as e on r.id = e.child where e.field = "expr";
+let stars = select e.parent as id from edges as e join tree as t on e.child = t.id where e.field = "op" and t.kind = "star";
+let non-parens = select id from tree where text = "" and kind != "paren-expr";
+let wrapped = axis(from=receiver, relation="syntax-child", direction=nearest-ancestor, domain=non-parens);
+let operands = select related as id from wrapped;
 let derefs = intersection(left=operands, right=stars);
-let borrows = select e.parent as id from derefs as d join "syntax-child" as e on d.id = e.child where e.field = "expr";
-let reborrows = select b.id as id from borrows as b join "syntax-tree" as t on b.id = t.id where t.kind = "ref-expr";
+let deref-parents = axis(from=derefs, relation="syntax-child", direction=nearest-ancestor, domain=non-parens);
+let borrows = select related as id from deref-parents;
+let reborrows = select b.id as id from borrows as b join tree as t on b.id = t.id where t.kind = "ref-expr";
 let inputs = union(left=receiver, right=reborrows);
-let containers = select id from "syntax-tree" where text = "" and kind != "paren-expr";
-let enclosing = axis(from=inputs, relation="syntax-child", direction=nearest-ancestor, domain=containers);
+let enclosing = axis(from=inputs, relation="syntax-child", direction=nearest-ancestor, domain=non-parens);
 let bindings = select s.id as id, s.method as method from statements as s join enclosing as e on s.id = e.related;
-let patterns = select e.child as id, b.method as method from bindings as b join "syntax-child" as e on b.id = e.parent where e.field = "pat";
+let patterns = select e.child as id, b.method as method from bindings as b join edges as e on b.id = e.parent where e.field = "pat";
 
-let exprs = select e.child as id, s.method as method from statements as s join "syntax-child" as e on s.id = e.parent where e.field = "expr";
+let exprs = select e.child as id, s.method as method from statements as s join edges as e on s.id = e.parent where e.field = "expr";
 let possible = union(left=statements, right=exprs);
-let lhs = select e.parent as id from derefs as d join "syntax-child" as e on d.id = e.child where e.field = "lhs";
-let equals = select e.parent as id from "syntax-child" as e join "syntax-tree" as t on e.child = t.id where e.field = "op" and t.kind = "eq";
+let lhs = select e.parent as id from derefs as d join edges as e on d.id = e.child where e.field = "lhs";
+let equals = select e.parent as id from edges as e join tree as t on e.child = t.id where e.field = "op" and t.kind = "eq";
 let writes = intersection(left=equals, right=lhs);
 let assignments = select p.id as id, p.method as method from possible as p join writes as w on p.id = w.id;
-let rhs = select e.child as id, a.method as method from assignments as a join "syntax-child" as e on a.id = e.parent where e.field = "rhs";
-let records = select r.id as id, r.method as method from rhs as r join "syntax-tree" as t on r.id = t.id where t.kind = "record-expr";
-let calls = select r.id as id, r.method as method from rhs as r join "syntax-tree" as t on r.id = t.id where t.kind = "call-expr";
-let tuples = select e.child as id, c.method as method from calls as c join "syntax-child" as e on c.id = e.parent where e.field = "expr";
-let literals = union(left=records, right=tuples);
-let witnesses = union(left=patterns, right=literals);
-let named = select w.id as id, w.method as method, p.target as target from witnesses as w join paths as p on w.id = p.id;
-let names = replace(from=named, text="target", pattern="^.*::", replacement="", output="leaf");
-let checked = select n.id as id, n.method as method, n.leaf as leaf, m.name as name, m.impl as impl from names as n join methods as m on n.method = m.id;
-let matching = select c.id as id, c.method as method from checked as c join inherent as i on c.impl = i.id where c.leaf = "Self" or c.leaf = c.name or c.leaf = i.name;
-let omitted = select e.parent as id from "syntax-child" as e join "syntax-tree" as t on e.child = t.id where t.kind = "rest-pat" or t.kind = "dot2";
-let partial = select e.parent as id from omitted as o join "syntax-child" as e on o.id = e.child where glob_any(e.field, "{record-pat-field-list,record-expr-field-list}");
+let rhs = select e.child as id, a.method as method from assignments as a join edges as e on a.id = e.parent where e.field = "rhs";
+let records = select r.id as id, r.method as method from rhs as r join tree as t on r.id = t.id where t.kind = "record-expr";
+let calls = select r.id as id, r.method as method from rhs as r join tree as t on r.id = t.id where t.kind = "call-expr";
+let callees = select e.child as id, c.method as method from calls as c join edges as e on c.id = e.parent where e.field = "expr";
+let call-paths = select c.method as method, p.target as name from callees as c join paths as p on c.id = p.id;
+let local-functions = select id, name from "defines" where kind = "function";
+let local-owners = axis(from=local-functions, relation="syntax-child", direction=nearest-ancestor, domain=candidates);
+let bare = select method, name from call-paths where not glob_any(name, "*::*");
+let unshadowed = antijoin(left=bare, right=local-owners, left-on=["method","name"], right-on=["related","name"]);
+let explicit-paths = select i.method as method, q.target as name from items as i join qualified as q on i.impl = q.src;
+let exact = intersection(left=call-paths, right=explicit-paths);
+let qualified-tuples = select method from exact;
+let impl-names = select i.method as method, d.name as name from items as i join impls as d on i.impl = d.id;
+let local-tuples = select c.method as method from unshadowed as c join impl-names as w on c.method = w.method where c.name = "Self" or c.name = w.name;
+let tuples = union(left=qualified-tuples, right=local-tuples);
+let witnesses = union(left=patterns, right=records);
+let matching = select w.id as id, w.method as method from witnesses as w join paths as p on w.id = p.id;
+let omitted = select e.parent as id from edges as e join tree as t on e.child = t.id where t.kind = "rest-pat" or t.kind = "dot2";
+let partial = select e.parent as id from omitted as o join edges as e on o.id = e.child where glob_any(e.field, "{record-pat-field-list,record-expr-field-list}");
 let incomplete = union(left=omitted, right=partial);
 let exhaustive = antijoin(left=matching, right=incomplete, left-on=["id"], right-on=["id"]);
 let missing = antijoin(left=required, right=exhaustive, left-on=["id"], right-on=["method"]);
-let found = select m.file as file, m.span as span, m.method as method from missing as x join methods as m on x.id = m.id;
+let no-constructor = antijoin(left=missing, right=tuples, left-on=["id"], right-on=["method"]);
+let record-misses = select m.file as file, m.span as span, m.method as method from missing as x join methods as m on x.id = m.id where m.shape = "record-field-list";
+let tuple-misses = select m.file as file, m.span as span, m.method as method from no-constructor as x join methods as m on x.id = m.id where m.shape = "tuple-field-list";
+let found = union(left=record-misses, right=tuple-misses);
 emit found subject file key(span);
 '''
 
@@ -93,6 +114,7 @@ exclude = ["**/tests/**", "**/benches/**", "**/benchmarks/provider/**", "**/*_te
 id = "exhaustive"
 scenario = "Reset and clear bind all fields, including an explicitly retained setting."
 given.files.'src/lib.rs' = '''
+#![allow(dead_code)]
 struct Frame { a: Vec<u8>, b: usize }
 
 impl Frame {
@@ -113,6 +135,7 @@ impl Frame {
 id = "partial-or-absent"
 scenario = "A rest pattern and direct field access both silently accept new buffers."
 given.files.'src/lib.rs' = '''
+#![allow(dead_code)]
 struct Frame { a: Vec<u8>, b: Vec<u8> }
 
 impl Frame {
@@ -127,8 +150,8 @@ impl Frame {
 }
 '''
 then.findings = [
-  { path = "src/lib.rs", line = 4 },
-  { path = "src/lib.rs", line = 9 },
+  { path = "src/lib.rs", line = 5 },
+  { path = "src/lib.rs", line = 10 },
 ]
 
 [[scenarios]]
@@ -136,6 +159,7 @@ id = "generic-in-another-module"
 scenario = "An imported generic struct still needs the binding. Destructuring a different value or doing it in a closure cannot satisfy the method."
 given.files.'src/buffers.rs' = 'pub struct Scratch<T> { pub items: Vec<T> }'
 given.files.'src/lib.rs' = '''
+#![allow(dead_code)]
 use crate::buffers::Scratch as Work;
 mod buffers;
 
@@ -155,14 +179,15 @@ impl<T> Work<T> {
 }
 '''
 then.findings = [
-  { path = "src/lib.rs", line = 5 },
-  { path = "src/lib.rs", line = 11 },
+  { path = "src/lib.rs", line = 6 },
+  { path = "src/lib.rs", line = 12 },
 ]
 
 [[scenarios]]
 id = "other-contracts"
 scenario = "Trait implementations, enum transitions and other receivers have separate contracts."
 given.files.'src/lib.rs' = '''
+#![allow(dead_code)]
 mod unrelated;
 trait Reuse { fn reset(&mut self); }
 struct Cache(Vec<u8>);
@@ -185,6 +210,7 @@ given.files.'src/unrelated.rs' = 'pub struct State { pub bytes: Vec<u8> }'
 id = "receiver-only"
 scenario = "An exhaustive pattern on a second frame does not cover self. Spelling the receiver type explicitly does not change its contract."
 given.files.'src/lib.rs' = '''
+#![allow(dead_code)]
 struct Frame { bytes: Vec<u8> }
 impl Frame {
     fn reset(self: &mut Self) {
@@ -195,12 +221,13 @@ impl Frame {
     }
 }
 '''
-then.findings = [{ path = "src/lib.rs", line = 3 }]
+then.findings = [{ path = "src/lib.rs", line = 4 }]
 
 [[scenarios]]
 id = "disabled-witnesses"
 scenario = "A conditionally compiled pattern cannot enforce coverage on every build."
 given.files.'src/lib.rs' = '''
+#![allow(dead_code, unused_parens, unused_variables)]
 struct Frame { a: u8, b: u8 }
 impl Frame {
     fn reset(&mut self) {
@@ -215,14 +242,15 @@ impl Frame {
 }
 '''
 then.findings = [
-  { path = "src/lib.rs", line = 3 },
-  { path = "src/lib.rs", line = 8 },
+  { path = "src/lib.rs", line = 4 },
+  { path = "src/lib.rs", line = 9 },
 ]
 
 [[scenarios]]
 id = "type-alias"
 scenario = "Local aliases lead back to the nonempty struct. The real name also works through an alias."
 given.files.'src/lib.rs' = '''
+#![allow(dead_code, unused_variables)]
 struct Frame { a: u8, b: u8 }
 type Work = Frame;
 impl Work {
@@ -230,12 +258,13 @@ impl Work {
     fn clear(&mut self) { let Frame { a, b } = self; }
 }
 '''
-then.findings = [{ path = "src/lib.rs", line = 4 }]
+then.findings = [{ path = "src/lib.rs", line = 5 }]
 
 [[scenarios]]
 id = "equivalent-inputs"
 scenario = "The receiver may be parenthesized or reborrowed and the pattern can name the struct."
 given.files.'src/lib.rs' = '''
+#![allow(dead_code, unused_parens, unused_mut, unused_variables)]
 struct Frame { a: u8, b: u8 }
 impl Frame {
     fn reset(&mut self) { let Self { a, b } = &mut *self; }
@@ -252,6 +281,7 @@ impl Other {
 id = "tuple-and-empty"
 scenario = "Tuple fields count by position, and zero fields impose no obligation."
 given.files.'src/lib.rs' = '''
+#![allow(dead_code, unused_variables)]
 struct Frame(u8, u8);
 impl Frame {
     fn reset(&mut self) { let Self(a, b) = self; }
@@ -269,6 +299,7 @@ impl Pair { fn reset(&mut self) { *self = Self(0, 0); } }
 id = "tuple-rest"
 scenario = "Skipping tuple fields or only clearing the first element leaves future fields unchecked."
 given.files.'src/lib.rs' = '''
+#![allow(dead_code, unused_variables)]
 struct Frame(u8, u8);
 impl Frame {
     fn reset(&mut self) { let Frame(a, ..) = self; }
@@ -276,14 +307,15 @@ impl Frame {
 }
 '''
 then.findings = [
-  { path = "src/lib.rs", line = 3 },
   { path = "src/lib.rs", line = 4 },
+  { path = "src/lib.rs", line = 5 },
 ]
 
 [[scenarios]]
 id = "full-replacement"
 scenario = "A complete literal also forces a decision on field additions, including a tail assignment."
 given.files.'src/lib.rs' = '''
+#![allow(dead_code)]
 struct Frame { a: u8, b: u8 }
 impl Frame {
     fn reset(&mut self) { *self = Self { a: 0, b: 0 }; }
@@ -295,6 +327,7 @@ impl Frame {
 id = "implicit-fields"
 scenario = "A functional update or a call to Default leaves the field decision outside the reset site."
 given.files.'src/lib.rs' = '''
+#![allow(dead_code)]
 #[derive(Default)]
 struct Frame { a: u8, b: u8 }
 impl Frame {
@@ -303,14 +336,15 @@ impl Frame {
 }
 '''
 then.findings = [
-  { path = "src/lib.rs", line = 4 },
   { path = "src/lib.rs", line = 5 },
+  { path = "src/lib.rs", line = 6 },
 ]
 
 [[scenarios]]
 id = "conditional-replacement"
 scenario = "The assignment must also be unconditional and target the receiver."
 given.files.'src/lib.rs' = '''
+#![allow(dead_code)]
 struct Frame { a: u8 }
 impl Frame {
     fn reset(&mut self) {
@@ -321,14 +355,15 @@ impl Frame {
 }
 '''
 then.findings = [
-  { path = "src/lib.rs", line = 3 },
-  { path = "src/lib.rs", line = 7 },
+  { path = "src/lib.rs", line = 4 },
+  { path = "src/lib.rs", line = 8 },
 ]
 
 [[scenarios]]
 id = "qualified-impl"
 scenario = "Qualified impl targets and chains of local aliases carry the same obligation."
 given.files.'src/lib.rs' = '''
+#![allow(dead_code)]
 mod model { pub struct Frame { pub a: u8 } }
 type Work = model::Frame;
 type Buffer = Work;
@@ -340,14 +375,15 @@ impl Buffer {
 }
 '''
 then.findings = [
-  { path = "src/lib.rs", line = 5 },
-  { path = "src/lib.rs", line = 8 },
+  { path = "src/lib.rs", line = 6 },
+  { path = "src/lib.rs", line = 9 },
 ]
 
 [[scenarios]]
 id = "other-initializers"
 scenario = "Parenthesizing another value or reborrowing a different frame cannot cover the receiver."
 given.files.'src/lib.rs' = '''
+#![allow(dead_code, unused_parens, unused_variables)]
 struct Frame { a: u8 }
 impl Frame {
     fn clear(&mut self, other: &mut Self) { let Frame { a } = (other); }
@@ -355,6 +391,87 @@ impl Frame {
 }
 '''
 then.findings = [
-  { path = "src/lib.rs", line = 3 },
   { path = "src/lib.rs", line = 4 },
+  { path = "src/lib.rs", line = 5 },
 ]
+
+[[scenarios]]
+id = "qualified-alias"
+scenario = "The qualified target names an alias in a separate module."
+given.files.'src/lib.rs' = '''
+#![allow(dead_code)]
+mod reset;
+impl crate::reset::Work {
+    fn reset(&mut self) { self.a = 0; }
+}
+'''
+given.files.'src/reset.rs' = '''
+pub struct Frame { pub a: u8 }
+pub type Work = Frame;
+'''
+then.findings = [{ path = "src/lib.rs", line = 4 }]
+
+[[scenarios]]
+id = "wrapped-borrows"
+scenario = "A mutable reference under parentheses or Pin still borrows the receiver."
+given.files.'src/lib.rs' = '''
+#![allow(dead_code)]
+use std::pin::Pin;
+struct Frame { a: u8 }
+impl Frame {
+    #[allow(unused_parens)]
+    fn reset(self: (&mut Self)) { self.a = 0; }
+    fn clear(mut self: Pin<&mut Self>) { self.a = 0; }
+}
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 6 },
+  { path = "src/lib.rs", line = 7 },
+]
+
+[[scenarios]]
+id = "constructor-identity"
+scenario = "An ordinary function named after the struct does not construct a tuple literal."
+given.files.'src/lib.rs' = '''
+#![allow(dead_code, unused_variables)]
+struct Frame { a: u8 }
+#[allow(non_snake_case)]
+fn Frame() -> Frame { Frame { a: 0 } }
+impl Frame {
+    fn reset(&mut self) { *self = Frame(); }
+    fn clear(&mut self) { let Self { a } = &mut *(self); }
+}
+struct Pair(u8);
+mod factory {
+    #[allow(non_snake_case)]
+    pub fn Pair() -> super::Pair { super::Pair(0) }
+}
+impl Pair {
+    fn reset(&mut self) { *self = factory::Pair(); }
+    fn clear(&mut self) { *self = Pair(0); }
+}
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 6 },
+  { path = "src/lib.rs", line = 15 },
+]
+
+[[scenarios]]
+id = "tuple-paths"
+scenario = "A qualified tuple constructor agrees with the impl path. A nested function with the same name is a separate call."
+given.files.'src/lib.rs' = '''
+#![allow(dead_code)]
+mod model { pub struct Pair(pub u8); }
+impl crate::model::Pair {
+    fn clear(&mut self) { *self = crate::model::Pair(0); }
+}
+struct Slot(u8);
+impl Slot {
+    fn reset(&mut self) {
+        #[allow(non_snake_case)]
+        fn Slot() -> crate::Slot { crate::Slot(0) }
+        *self = Slot();
+    }
+}
+'''
+then.findings = [{ path = "src/lib.rs", line = 8 }]

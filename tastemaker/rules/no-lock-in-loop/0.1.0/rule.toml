@@ -1,5 +1,5 @@
 description = "Move lock acquisitions out of loop bodies and repeated while conditions."
-why = "Taking a lock on each iteration creates contention. Use a local buffer or snapshot and synchronize at the boundary. The check follows lexical loop bodies into closures, stops at nested functions and includes while and while let conditions. A for iterable runs once per loop entry. Iterator adapters such as for_each alone do not establish a loop here. Matching uses zero-argument method names and written Mutex or RwLock paths, including try variants. Unrelated methods such as a raw pointer's read() also match. The check skips test files and scopes with a mandatory test predicate. Macro token trees and associated calls through renamed lock types are outside this check."
+why = "Taking a lock on each iteration creates contention. Use a local buffer or snapshot and synchronize at the boundary. The check follows lexical loop bodies into closures, stops at nested functions and includes while and while let conditions. A for iterable runs once per loop entry. Iterator adapters such as for_each alone do not establish a loop here. Matching uses zero-argument method names and written Mutex or RwLock paths, including try variants. Unrelated methods such as a raw pointer's read() also match. The check skips conventional test paths and scopes with a mandatory test predicate. A separately named helper file is checked independently of cfg on its module declaration. Macro token trees and associated calls through renamed lock types are outside this check."
 
 query = '''
 let bodies = select child as id from "syntax-child" where field = "loop-body";
@@ -16,10 +16,24 @@ let calls = select s.id as id, s.file as file, s.span as span, s.method as metho
 let lists = select parent as id, child as list from "syntax-child" where field = "arg-list";
 let with-args = select l.id as id from lists as l join "syntax-child" as a on l.list = a.parent where a.field = "args";
 let methods = antijoin(left=calls, right=with-args, left-on=["id"], right-on=["id"]);
-let paths = replace(from="static-call", text="target", pattern="r#", replacement="", output="path");
-let locks = select * from paths where glob_any(path, "{Mutex,*::Mutex}::{lock,try_lock}") or glob_any(path, "{RwLock,*::RwLock}::{read,write,try_read,try_write}");
-let leaves = replace(from=locks, text="path", pattern="^.*::", replacement="", output="method");
-let associated = select occurrence as id, file, span, method from leaves;
+let refs = replace(from="reference", text="target", pattern="r#", replacement="", output="path");
+let segments = select s.id as segment, s.file as file, s.span as span, s.method as method from sites as s join "syntax-tree" as t on s.id = t.id where t.kind = "path-segment";
+let endings = select e.parent as id, s.file as file, s.span as span, s.method as method from segments as s join "syntax-child" as e on s.segment = e.child where e.field = "segment";
+let written = select p.id as id, r.path as path from endings as p join refs as r on p.id = r.occurrence;
+let direct = replace(from=written, text="path", pattern="::[^:]+$", replacement="", output="type");
+let regular = select id, type from direct;
+let anchors = select e.parent as segment, t.id as id from "syntax-tree" as t join "syntax-child" as e on t.id = e.child where t.kind = "type-anchor";
+let types = select a.segment as segment, e.child as ty from anchors as a join "syntax-child" as e on a.id = e.parent;
+let type-paths = select a.segment as segment, e.child as path from types as a join "syntax-child" as e on a.ty = e.parent where e.field = "path";
+let anchored = select a.segment as segment, r.path as type from type-paths as a join refs as r on a.path = r.occurrence;
+let qualifiers = select e.parent as qualifier, a.type as type from anchored as a join "syntax-child" as e on a.segment = e.child where e.field = "segment";
+let qualified = select e.parent as id, q.type as type from qualifiers as q join "syntax-child" as e on q.qualifier = e.child where e.field = "qualifier";
+let owners = union(left=regular, right=qualified);
+let locks = select p.id as id, p.file as file, p.span as span, p.method as method from endings as p join owners as o on p.id = o.id where (glob_any(o.type, "{Mutex,*::Mutex}") and glob_any(p.method, "{lock,try_lock}")) or (glob_any(o.type, "{RwLock,*::RwLock}") and glob_any(p.method, "{read,write,try_read,try_write}"));
+let values = select e.parent as id, l.file as file, l.span as span, l.method as method from locks as l join "syntax-child" as e on l.id = e.child where e.field = "path";
+let containers = select id from "syntax-tree" where text = "" and kind != "paren-expr";
+let uses = axis(from=values, relation="syntax-child", direction=nearest-ancestor, domain=containers);
+let associated = select u.related as id, u.file as file, u.span as span, u.method as method from uses as u join "syntax-tree" as t on u.related = t.id where t.kind = "call-expr";
 let acquisitions = union(left=methods, right=associated);
 let production = select * from acquisitions where not glob_any(file, "{**/*_test.rs,*_test.rs,**/test.rs,test.rs,**/tests.rs,tests.rs,**/*_test/**,*_test/**,**/tests/**,tests/**,**/benches/**,benches/**,**/fixtures/**,fixtures/**,**/fixtures.rs,fixtures.rs}");
 let enclosing = axis(from=production, relation="syntax-child", direction=nearest-ancestor, domain=boundaries);
@@ -39,8 +53,17 @@ let cfg-args = select l.id as id, r.id as arg from cfg-edges as l join cfg-parts
 let cfg-many = select l.id as id from cfg-args as l join cfg-args as r on l.id = r.id where l.arg != r.arg;
 let cfg-choice = select l.id as id from cfg-any as l join cfg-many as r on l.id = r.id;
 let cfg-optional = union(left=cfg-not, right=cfg-choice);
-let optional-tests = axis(from=cfg-optional, relation="syntax-child", direction=descendant, domain=cfg-tests);
-let mandatory-tests = antijoin(left=cfg-tests, right=optional-tests, left-on=["id"], right-on=["related"]);
+let cfg-all = select id from cfg-terms where kind = "cfg-composite" and word = "all";
+let conjunctions = select a.arg as src, a.id as dst from cfg-args as a join cfg-all as c on a.id = c.id;
+let ancestors = closure(edges=conjunctions, source="src", destination="dst");
+let required-all = select a.dst as id from ancestors as a join cfg-tests as t on a.src = t.id;
+let required = union(left=cfg-tests, right=required-all);
+let branches = select a.id as id, a.arg as arg from cfg-args as a join cfg-choice as c on a.id = c.id;
+let optional-branches = antijoin(left=branches, right=required, left-on=["arg"], right-on=["id"]);
+let guaranteed = antijoin(left=cfg-choice, right=optional-branches, left-on=["id"], right-on=["id"]);
+let proofs = union(left=cfg-tests, right=guaranteed);
+let optional-tests = axis(from=cfg-optional, relation="syntax-child", direction=descendant, domain=proofs);
+let mandatory-tests = antijoin(left=proofs, right=optional-tests, left-on=["id"], right-on=["related"]);
 let cfg-roots = select id from metas;
 let cfg-gated = axis(from=cfg-roots, relation="syntax-child", direction=descendant, domain=mandatory-tests);
 let test-only = select l.owner as id from metas as l join cfg-gated as r on l.id = r.id;
@@ -66,6 +89,7 @@ include = ["**/*.rs"]
 id = "mutex-in-each-loop-form"
 scenario = "Each loop acquires a mutex on every iteration."
 given.files.'src/count.rs' = '''
+#![allow(dead_code)]
 use std::sync::Mutex;
 
 fn count(total: &Mutex<usize>, mut pending: usize) {
@@ -82,15 +106,16 @@ fn count(total: &Mutex<usize>, mut pending: usize) {
 }
 '''
 then.findings = [
-  { path = "src/count.rs", line = 5 },
-  { path = "src/count.rs", line = 8 },
-  { path = "src/count.rs", line = 12 },
+  { path = "src/count.rs", line = 6 },
+  { path = "src/count.rs", line = 9 },
+  { path = "src/count.rs", line = 13 },
 ]
 
 [[scenarios]]
 id = "nested-work"
 scenario = "A closure and a nested loop still execute under the outer loop. Each call is reported once."
 given.files.'src/queue.rs' = '''
+#![allow(dead_code)]
 use std::sync::{Mutex, RwLock};
 
 fn flush(batches: &[Vec<u8>], output: &Mutex<Vec<u8>>, last: &RwLock<u8>) {
@@ -105,15 +130,16 @@ fn flush(batches: &[Vec<u8>], output: &Mutex<Vec<u8>>, last: &RwLock<u8>) {
 }
 '''
 then.findings = [
-  { path = "src/queue.rs", line = 5 },
-  { path = "src/queue.rs", line = 7 },
+  { path = "src/queue.rs", line = 6 },
   { path = "src/queue.rs", line = 8 },
+  { path = "src/queue.rs", line = 9 },
 ]
 
 [[scenarios]]
 id = "snapshot-and-local-io"
 scenario = "One guard before the loop, local buffer operations and I/O with arguments are valid."
 given.files.'src/copy.rs' = '''
+#![allow(dead_code)]
 use std::io::{Read, Write};
 use std::sync::Mutex;
 
@@ -136,6 +162,7 @@ fn copy(input: &Mutex<Vec<u8>>, mut out: impl Write) -> std::io::Result<()> {
 id = "test-scopes"
 scenario = "Test helpers, benchmarks and fixture code are outside production."
 given.files.'src/lib.rs' = '''
+#![allow(dead_code)]
 #[cfg(test)]
 mod support {
     pub fn drain(q: &std::sync::Mutex<Vec<u8>>) {
@@ -148,15 +175,16 @@ fn sample() {
     for _ in 0..5 { *m.lock().unwrap() += 1; }
 }
 '''
-given.files.'benches/locks.rs' = 'fn bench(m: &std::sync::Mutex<u8>) { loop { drop(m.lock()); } }'
-given.files.'tests/locks.rs' = 'fn test(m: &std::sync::Mutex<u8>) { loop { drop(m.lock()); } }'
-given.files.'src/fixtures/init.rs' = 'fn fill(m: &std::sync::Mutex<u8>) { loop { drop(m.lock()); } }'
+given.files.'benches/locks.rs' = 'pub fn bench(m: &std::sync::Mutex<u8>) { loop { drop(m.lock()); } }'
+given.files.'tests/locks.rs' = 'pub fn test(m: &std::sync::Mutex<u8>) { loop { drop(m.lock()); } }'
+given.files.'src/fixtures/init.rs' = 'pub fn fill(m: &std::sync::Mutex<u8>) { loop { drop(m.lock()); } }'
 
 [[scenarios]]
 id = "loop-header"
 scenario = "Taking a snapshot for the iterable is outside the body. A production-only loop inside the same function still counts."
 given.files.'src/lib.rs' = '''
-use std::sync::Mutex;
+#![allow(dead_code)]
+#[cfg(not(test))] use std::sync::Mutex;
 
 #[cfg(not(test))]
 fn drain(queue: &Mutex<Vec<u8>>, total: &Mutex<usize>) {
@@ -165,12 +193,13 @@ fn drain(queue: &Mutex<Vec<u8>>, total: &Mutex<usize>) {
     }
 }
 '''
-then.findings = [{ path = "src/lib.rs", line = 6 }]
+then.findings = [{ path = "src/lib.rs", line = 7 }]
 
 [[scenarios]]
 id = "associated-and-raw"
 scenario = "Written lock paths and raw method names have the same cost as ordinary method calls."
 given.files.'src/lib.rs' = '''
+#![allow(dead_code)]
 use std::sync::{Mutex, RwLock};
 fn update(m: &Mutex<u8>, r: &RwLock<u8>) {
     for _ in 0..4 {
@@ -189,7 +218,6 @@ fn update(m: &Mutex<u8>, r: &RwLock<u8>) {
 }
 '''
 then.findings = [
-  { path = "src/lib.rs", line = 4 },
   { path = "src/lib.rs", line = 5 },
   { path = "src/lib.rs", line = 6 },
   { path = "src/lib.rs", line = 7 },
@@ -200,29 +228,32 @@ then.findings = [
   { path = "src/lib.rs", line = 12 },
   { path = "src/lib.rs", line = 13 },
   { path = "src/lib.rs", line = 14 },
+  { path = "src/lib.rs", line = 15 },
 ]
 
 [[scenarios]]
 id = "repeated-conditions"
 scenario = "The condition runs again after each iteration, including a while let scrutinee."
 given.files.'src/lib.rs' = '''
+#![allow(dead_code)]
 use std::sync::Mutex;
 fn run(m: &Mutex<bool>, q: &Mutex<Vec<u8>>) {
     while *m.lock().unwrap() { std::thread::yield_now(); }
-    while let Some(x) = Mutex::lock(q).unwrap().pop() { drop(x); }
+    while let Some(x) = Mutex::lock(q).unwrap().pop() { let _ = x; }
     while let Some(_) = q.lock().unwrap().pop() {}
 }
 '''
 then.findings = [
-  { path = "src/lib.rs", line = 3 },
   { path = "src/lib.rs", line = 4 },
   { path = "src/lib.rs", line = 5 },
+  { path = "src/lib.rs", line = 6 },
 ]
 
 [[scenarios]]
 id = "declarations-and-iterators"
 scenario = "Declaring a function inside a loop does not execute it. Standalone iterator adapters and unrelated associated functions stay outside the rule."
 given.files.'src/lib.rs' = '''
+#![allow(dead_code)]
 use std::sync::Mutex;
 struct Store;
 impl Store { fn read(_: usize) {} }
@@ -240,11 +271,12 @@ fn run(m: &Mutex<u8>) {
 id = "mandatory-test-only"
 scenario = "Only mandatory test atoms exclude a scope. A nested function's own loop still counts."
 given.files.'src/lib.rs' = '''
+#![allow(dead_code)]
 use std::sync::Mutex;
 #[cfg(all(test, unix))]
 fn helper(m: &Mutex<u8>) { while m.lock().is_ok() {} }
 #[cfg(any(test, unix))]
-fn run(m: &Mutex<u8>) {
+fn run(_m: &Mutex<u8>) {
     for _ in 0..4 {
         fn nested(m: &Mutex<u8>) {
             loop { drop(m.lock()); }
@@ -252,42 +284,45 @@ fn run(m: &Mutex<u8>) {
     }
 }
 '''
-then.findings = [{ path = "src/lib.rs", line = 8 }]
+then.findings = [{ path = "src/lib.rs", line = 9 }]
 
 [[scenarios]]
 id = "test-modules"
 scenario = "Both conventional test module file locations are outside production."
 given.files.'src/tests.rs' = '''
+#![allow(dead_code)]
 fn sample(m: &std::sync::Mutex<u8>) { loop { drop(m.lock()); } }
 '''
-given.files.'src/worker/tests.rs' = 'fn sample(m: &std::sync::Mutex<u8>) { loop { drop(m.lock()); } }'
+given.files.'src/worker/tests.rs' = 'pub fn sample(m: &std::sync::Mutex<u8>) { loop { drop(m.lock()); } }'
 
 [[scenarios]]
 id = "pointer-read"
 scenario = "A raw pointer read demonstrates the name-only boundary."
 given.files.'src/lib.rs' = '''
+#![allow(dead_code)]
 fn copy(p: *const u8) -> u8 {
     loop {
         return unsafe { p.read() };
     }
 }
 '''
-then.findings = [{ path = "src/lib.rs", line = 3 }]
+then.findings = [{ path = "src/lib.rs", line = 4 }]
 
 [[scenarios]]
 id = "unrelated-signatures"
 scenario = "Raw methods and try methods with arguments are outside the zero-argument method check. Macro arguments are token trees."
 given.files.'src/lib.rs' = '''
+#![allow(dead_code)]
 struct Reader;
 impl Reader {
     fn read(&self, _: u8) {}
     fn try_write(&self, _: u8) {}
 }
-fn work(r: Reader, m: &std::sync::Mutex<u8>) {
+fn work(r: Reader, _m: &std::sync::Mutex<u8>) {
     for n in 0..3 {
         r.r#read(n);
         r.try_write(n);
-        let _ = stringify!(m.lock());
+        let _ = stringify!(_m.lock());
     }
 }
 '''
@@ -296,7 +331,8 @@ fn work(r: Reader, m: &std::sync::Mutex<u8>) {
 id = "compound-guards"
 scenario = "Nested mandatory test atoms exclude helpers, while a negated test still allows production."
 given.files.'src/lib.rs' = '''
-use std::sync::Mutex;
+#![allow(dead_code)]
+#[cfg(not(test))] use std::sync::Mutex;
 #[cfg(all(any(unix, windows), all(test)))]
 mod helpers {
     pub fn read(m: &std::sync::Mutex<u8>) { loop { drop(m.try_lock()); } }
@@ -304,6 +340,45 @@ mod helpers {
 #[cfg(all(not(test), unix))]
 fn work(m: &Mutex<u8>) {
     loop { drop(Mutex::r#lock(m)); }
+}
+'''
+then.findings = [{ path = "src/lib.rs", line = 9 }]
+
+[[scenarios]]
+id = "associated-syntax"
+scenario = "Generic arguments, a type anchor and parentheses preserve the associated lock acquisition."
+given.files.'src/lib.rs' = '''
+#![allow(dead_code)]
+use std::sync::{Mutex, RwLock};
+fn collect<T>(m: &Mutex<T>, byte: &Mutex<u8>, r: &RwLock<T>) {
+    loop {
+        drop(<Mutex<u8>>::lock(byte));
+        drop(Mutex::<T>::lock(m));
+        drop((Mutex::lock)(m));
+        drop((<std::sync::RwLock<T>>::try_write)(r));
+        let _function = Mutex::<T>::lock;
+    }
+}
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 5 },
+  { path = "src/lib.rs", line = 6 },
+  { path = "src/lib.rs", line = 7 },
+  { path = "src/lib.rs", line = 8 },
+]
+
+[[scenarios]]
+id = "mandatory-in-each-branch"
+scenario = "A disjunction requires test only if each alternative requires test."
+given.files.'src/lib.rs' = '''
+#![allow(dead_code)]
+#[cfg(any(all(test, unix), all(test, windows)))]
+fn test_only(m: &std::sync::Mutex<u8>) {
+    loop { drop(m.lock()); }
+}
+#[cfg(any(all(test, unix), all(not(test), windows)))]
+fn production(m: &std::sync::Mutex<u8>) {
+    loop { drop(m.lock()); }
 }
 '''
 then.findings = [{ path = "src/lib.rs", line = 8 }]

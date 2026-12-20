@@ -1,15 +1,23 @@
 description = "Require explicit variant decisions in tuple matches that inspect a project enum."
-why = "An unguarded catch-all silently accepts future variants. This syntax check requires a written tuple scrutinee and a variant pattern tied to an enum declaration in the selected sources. It follows direct imports, module aliases, glob variants and Self, independently of operand bindings or reference depth. It does not infer tuple variables, expand macros or resolve arbitrary re-exports, nested module chains or shadowing imports. Bare uppercase names are treated as possible constants. Separate module files use conventional src paths within a package. Field wildcards and matches testing only other values remain valid."
+why = "An unguarded catch-all silently accepts future variants. This syntax check requires a written tuple scrutinee and a variant pattern tied to an enum declaration in the selected sources. It follows direct imports, super, module aliases, glob variants and Self. It checks unguarded alternatives independently and recognizes complementary boolean cases in pairs. It does not infer tuple variables, expand macros or resolve arbitrary re-exports, nested module chains or shadowing imports. Bare uppercase names are treated as possible constants. Separate modules use conventional src paths. Cross-package checks require a local Cargo dependency and its binding or library name. Field wildcards and matches testing only other values remain valid."
 
 query = '''
 let nodes = select id, kind from "syntax-tree" where text = "";
 let tuple-exprs = select id from nodes where kind = "tuple-expr";
-let containers = select id from nodes where kind != "paren-expr";
+let containers = select id from nodes where not glob_any(kind, "{paren-expr,ref-expr}");
 let outer = axis(from=tuple-exprs, relation="syntax-child", direction=nearest-ancestor, domain=containers);
 let lists = select t.related as id, e.child as list from outer as t join "syntax-child" as e on t.related = e.parent where e.field = "match-arm-list";
 let arms = select l.id as id, e.child as arm from lists as l join "syntax-child" as e on l.list = e.parent where e.field = "arms";
 let patterns = select a.id as id, a.arm as arm, e.child as pat from arms as a join "syntax-child" as e on a.arm = e.parent where e.field = "pat";
-let roots = select id as site, arm, pat as id from patterns;
+let disjunctions = select id from nodes where kind = "or-pat";
+let non-parens = select id from nodes where kind != "paren-pat";
+let outer-patterns = axis(from=disjunctions, relation="syntax-child", direction=nearest-ancestor, domain=non-parens);
+let choices = select p.id as site, p.arm as arm, n.id as id from patterns as p join outer-patterns as n on p.arm = n.related;
+let branches = select c.site as site, c.arm as arm, e.child as id from choices as c join "syntax-child" as e on c.id = e.parent;
+let alternatives = select b.site as site, b.arm as arm, b.id as id from branches as b join nodes as n on b.id = n.id where matches(n.kind, "-pat$");
+let whole = select id as site, arm, pat as id from patterns;
+let options = union(left=whole, right=alternatives);
+let roots = select site, id as arm, id from options;
 let pattern-nodes = select id from nodes where matches(kind, "-pat$");
 let nested = axis(from=roots, relation="syntax-child", direction=descendant, domain=pattern-nodes);
 let children = select site, arm, related as id from nested;
@@ -24,8 +32,23 @@ let imported-names = select b.arm as arm from bare as b join "static-import" as 
 let named = union(left=constants, right=imported-names);
 let constrained = union(left=tests, right=named);
 let guards = select parent as arm from "syntax-child" where field = "guard";
-let specific = union(left=constrained, right=guards);
-let fallbacks = antijoin(left=patterns, right=specific, left-on=["arm"], right-on=["arm"]);
+let open = antijoin(left=options, right=constrained, left-on=["id"], right-on=["arm"]);
+let fields = select a.id as tuple, a.arm as arm, e.child as id, e.ordinal as pos from alternatives as a join "syntax-child" as e on a.id = e.parent where e.field = "fields";
+let lengths = group-count(from=fields, keys=["tuple"], count="size");
+let pairs = select f.tuple as tuple, f.arm as arm, f.id as id, f.pos as pos from fields as f join lengths as l on f.tuple = l.tuple where l.size = 2;
+let wild = select f.tuple as tuple, f.pos as pos from pairs as f join nodes as n on f.id = n.id where n.kind = "wildcard-pat";
+let literals = select f.tuple as tuple, f.arm as arm, f.pos as pos, e.child as id from pairs as f join "syntax-child" as e on f.id = e.parent;
+let tokens-bool = select e.parent as id, t.kind as value from "syntax-child" as e join "syntax-tree" as t on e.child = t.id where t.kind = "true-kw" or t.kind = "false-kw";
+let booleans = select l.tuple as tuple, l.arm as arm, l.pos as pos, b.value as value from literals as l join tokens-bool as b on l.id = b.id;
+let left-bools = select b.arm as arm, b.value as value from booleans as b join wild as w on b.tuple = w.tuple where b.pos < w.pos;
+let right-bools = select b.arm as arm, b.value as value from booleans as b join wild as w on b.tuple = w.tuple where b.pos > w.pos;
+let left-complete = select l.arm as arm from left-bools as l join left-bools as r on l.arm = r.arm where l.value != r.value;
+let right-complete = select l.arm as arm from right-bools as l join right-bools as r on l.arm = r.arm where l.value != r.value;
+let complete = union(left=left-complete, right=right-complete);
+let unconditional = select arm from open;
+let defaults = union(left=unconditional, right=complete);
+let unguarded = antijoin(left=defaults, right=guards, left-on=["arm"], right-on=["arm"]);
+let fallbacks = select p.id as id, p.pat as pat from patterns as p join unguarded as u on p.arm = u.arm;
 let catchalls = select p.id as id, t.file as file, t.span as span from fallbacks as p join "syntax-tree" as t on p.pat = t.id;
 
 let paths = select p.site as id, e.child as path from parts as p join "syntax-child" as e on p.id = e.parent where e.field = "path";
@@ -84,17 +107,51 @@ let relative = replace(from=origins, text="prefix", pattern="^(crate|self)(::|$)
 let possible = select r.id as id, r.file as file, r.module as module, v.decl as decl, v.source as source from relative as r join variants as v on r.name = v.name and r.variant = v.variant;
 let inline = select d.id as decl, m.name as module from declarations as d join "defines" as m on d.related = m.id where m.kind = "namespace";
 let in-file = select p.id as id, p.decl as decl from possible as p join inline as i on p.decl = i.decl and p.module = i.module where p.file = p.source;
-let file-level = antijoin(left=possible, right=inline, left-on=["decl"], right-on=["decl"]);
-let base = replace(from=file-level, text="file", pattern="(^|/)src/.*$", replacement="", output="base");
+let parents-of-sites = axis(from=namespaces, relation="syntax-child", direction=nearest-ancestor, domain=namespaces);
+let parent-scopes = select s.id as id, p.related as scope from sites as s join parents-of-sites as p on s.related = p.id;
+let parent-enums = select p.id as id, d.id as decl from parent-scopes as p join declarations as d on p.scope = d.related;
+let from-parent = select p.id as id, p.decl as decl from possible as p join parent-enums as e on p.id = e.id and p.decl = e.decl where p.module = "super";
+let lexical = union(left=in-file, right=from-parent);
+
+let sources = select id from nodes where kind = "source-file";
+let top = select d.id as decl from declarations as d join sources as s on d.related = s.id;
+let file-level = select p.id as id, p.decl as decl, p.file as file, p.source as source, p.module as module from possible as p join top as t on p.decl = t.decl;
+let files = replace(from=file-level, text="source", pattern="^(.*/)?src/", replacement="", output="relative");
+let relative-files = replace(from=files, text="relative", pattern="^(lib|main)[.]rs$|/mod[.]rs$|[.]rs$", replacement="", output="path");
+let paths-by-file = replace(from=relative-files, text="path", pattern="/", replacement="::", output="expected");
+let expected-files = select id, decl, file, source, module, expected from paths-by-file;
+let inline-roots = select p.id as id, p.decl as decl, p.file as file, p.source as source, p.module as module, i.module as expected from possible as p join inline as i on p.decl = i.decl where glob_any(p.source, "{src/lib.rs,**/src/lib.rs}");
+let module-paths = union(left=expected-files, right=inline-roots);
+let base = replace(from=module-paths, text="file", pattern="(^|/)src/.*$", replacement="", output="base");
 let source = replace(from=base, text="source", pattern="(^|/)src/.*$", replacement="", output="package");
 let siblings = select * from source where base = package;
-let files = replace(from=siblings, text="source", pattern="^(.*/)?src/", replacement="", output="relative");
-let relative-files = replace(from=files, text="relative", pattern="^(lib|main)[.]rs$|/mod[.]rs$|[.]rs$", replacement="", output="path");
-let module-paths = replace(from=relative-files, text="path", pattern="/", replacement="::", output="expected");
-let by-file = select id, decl from module-paths where module = expected;
-let qualified-local = union(left=in-file, right=by-file);
+let by-file = select id, decl from siblings where module = expected;
+let child-sites = select s.id as id from sites as s join sources as f on s.related = f.id;
+let children-files = select s.id as id, s.decl as decl, s.file as file, s.module as module, s.expected as expected from siblings as s join child-sites as c on s.id = c.id where glob_any(s.module, "{super,super::*}");
+let child-paths = replace(from=children-files, text="file", pattern="^(.*/)?src/|/mod[.]rs$|[.]rs$", replacement="", output="child");
+let parent-paths = replace(from=child-paths, text="child", pattern="[^/]+$", replacement="", output="parent");
+let parent-modules = replace(from=parent-paths, text="parent", pattern="/", replacement="::", output="prefix");
+let tails = replace(from=parent-modules, text="module", pattern="^super(::|$)", replacement="", output="tail");
+let via-parent = select id, decl from tails where expected = concat(prefix,tail) or (tail = "" and concat(expected,"::") = prefix);
+let local-files = union(left=by-file, right=via-parent);
+
+let consumers = select m.id as id, m.decl as decl, m.module as module, m.expected as expected, m.source as source, f.package as consumer from module-paths as m join "file-package" as f on m.file = f.path;
+let packages = select c.id as id, c.decl as decl, c.module as module, c.expected as expected, c.consumer as consumer, f.package as provider from consumers as c join "file-package" as f on c.source = f.path;
+let manifests = select id from nodes where kind = "toml";
+let lib-keys = select occurrence, owner, file from "entry" where key = "lib";
+let lib-roots = select k.occurrence as entry, k.file as manifest from lib-keys as k join manifests as m on k.owner = m.id;
+let lib-tables = select l.manifest as manifest, m.id as table from lib-roots as l join "mapping" as m on l.entry = m.owner;
+let libs = select l.manifest as manifest, n.decoded as crate from lib-tables as l join "entry" as n on l.table = n.owner where n.key = "name";
+let canonical = select d.source as source, d.target as target, l.crate as crate from "package-dependency" as d join libs as l on d.target = l.manifest where d.binding = d.package;
+let bindings = replace(from="package-dependency", text="binding", pattern="-", replacement="_", output="crate");
+let crates = select source, target, crate from bindings;
+let dependencies = union(left=canonical, right=crates);
+let external = select p.id as id, p.decl as decl from packages as p join dependencies as d on p.consumer = d.source and p.provider = d.target where p.module = concat(d.crate,"::",p.expected) or (p.expected = "" and p.module = d.crate);
+let by-path = union(left=local-files, right=external);
+let qualified-local = union(left=lexical, right=by-path);
 let evidence = union(left=nearby, right=qualified-local);
-let found = select c.file as file, c.span as span from catchalls as c join evidence as l on c.id = l.id;
+let hits = select c.file as file, c.span as span from catchalls as c join evidence as l on c.id = l.id;
+let found = project(from=hits, columns=["file","span"]);
 emit found subject file key(span);
 '''
 
@@ -104,13 +161,14 @@ message = "A tuple catch-all hides new variants of a project enum"
 help = "Spell out remaining variant combinations. Keep wildcards on individual fields that cannot affect the decision."
 
 [given]
-include = ["**/*.rs"]
+include = ["**/*.rs", "**/Cargo.toml"]
 exclude = ["**/tests/**", "**/benches/**", "**/benchmarks/provider/**", "**/*_test.rs", "**/test.rs", "**/*_test/**", "**/acceptance.rs", "**/fixtures/**", "**/fixtures.rs"]
 
 [[scenarios]]
 id = "transition"
 scenario = "The catch-all accepts every future state without a decision."
 given.files.'src/lib.rs' = '''
+#![allow(dead_code)]
 enum State { Idle, Running, Failed }
 fn resumes(from: State, to: State) -> bool {
     match (from, to) {
@@ -119,13 +177,14 @@ fn resumes(from: State, to: State) -> bool {
     }
 }
 '''
-then.findings = [{ path = "src/lib.rs", line = 5 }]
+then.findings = [{ path = "src/lib.rs", line = 6 }]
 
 [[scenarios]]
 id = "qualified-and-imported-constructors"
 scenario = "A tuple of field expressions has no parameter annotations. The variant paths identify the enum in a sibling file."
 given.files.'src/model.rs' = 'pub enum Event { Read(u8), Stop { code: u8 } }'
 given.files.'src/lib.rs' = '''
+#![allow(dead_code)]
 use crate::model::Event as Action;
 mod model;
 
@@ -145,14 +204,15 @@ fn exit(req: Request) -> u8 {
 }
 '''
 then.findings = [
-  { path = "src/lib.rs", line = 9 },
-  { path = "src/lib.rs", line = 15 },
+  { path = "src/lib.rs", line = 10 },
+  { path = "src/lib.rs", line = 16 },
 ]
 
 [[scenarios]]
 id = "imported-variants"
 scenario = "The imported variant identifies the local enum."
 given.files.'src/lib.rs' = '''
+#![allow(dead_code)]
 use Flag::On;
 enum Flag { On, Off }
 
@@ -163,12 +223,13 @@ fn visible(flag: Flag, count: u32) -> bool {
     }
 }
 '''
-then.findings = [{ path = "src/lib.rs", line = 7 }]
+then.findings = [{ path = "src/lib.rs", line = 8 }]
 
 [[scenarios]]
 id = "self-variants"
 scenario = "Self denotes the enclosing enum."
 given.files.'src/lib.rs' = '''
+#![allow(dead_code)]
 enum Mode { Hot, Cold }
 impl Mode {
     fn active(&self, enabled: bool) -> bool {
@@ -179,12 +240,13 @@ impl Mode {
     }
 }
 '''
-then.findings = [{ path = "src/lib.rs", line = 6 }]
+then.findings = [{ path = "src/lib.rs", line = 7 }]
 
 [[scenarios]]
 id = "explicit-combinations"
 scenario = "A guarded wildcard is not a catch-all. Wildcards in individual fields and separate single-value matches are outside this rule."
 given.files.'src/lib.rs' = '''
+#![allow(dead_code)]
 enum State { Idle, Running }
 fn ready(state: State, enabled: bool) -> bool {
     match (state, enabled) {
@@ -202,6 +264,7 @@ fn idle(state: State) -> bool {
 id = "open-values"
 scenario = "A local enum in an arm expression does not close primitive, string or external non-exhaustive inputs."
 given.files.'src/lib.rs' = '''
+#![allow(dead_code)]
 use std::io::ErrorKind;
 enum Action { Retry, Stop }
 fn classify(code: u16, tag: &str) -> Action {
@@ -222,6 +285,7 @@ fn recover(error: ErrorKind, attempt: u8) -> Action {
 id = "same-name-external"
 scenario = "An unrelated local ErrorKind with the same variant does not turn std::io::ErrorKind into a closed enum."
 given.files.'src/lib.rs' = '''
+#![allow(dead_code)]
 use std::io::ErrorKind;
 
 mod local {
@@ -240,6 +304,7 @@ fn retry(error: ErrorKind, attempt: u8) -> bool {
 id = "borrowed-alias"
 scenario = "A borrowed alias still uses an imported variant."
 given.files.'src/lib.rs' = '''
+#![allow(dead_code)]
 use crate::Signal as Input;
 use Signal::Pulse;
 enum Signal { Pulse, End }
@@ -251,12 +316,13 @@ fn high(input: &Input, count: u32) -> bool {
     }
 }
 '''
-then.findings = [{ path = "src/lib.rs", line = 8 }]
+then.findings = [{ path = "src/lib.rs", line = 9 }]
 
 [[scenarios]]
 id = "equivalent-catchalls"
 scenario = "Tuple fields, bindings, rest and parentheses can all accept every future input."
 given.files.'src/lib.rs' = '''
+#![allow(dead_code, unused_parens, unused_variables)]
 #[derive(Clone, Copy)] enum State { Idle, Busy }
 fn run(s: State, b: bool) {
     match ((s, b)) { (State::Idle, true) => (), (_, _) => () }
@@ -267,17 +333,18 @@ fn run(s: State, b: bool) {
 }
 '''
 then.findings = [
-  { path = "src/lib.rs", line = 3 },
   { path = "src/lib.rs", line = 4 },
   { path = "src/lib.rs", line = 5 },
   { path = "src/lib.rs", line = 6 },
   { path = "src/lib.rs", line = 7 },
+  { path = "src/lib.rs", line = 8 },
 ]
 
 [[scenarios]]
 id = "imported-field-variants"
 scenario = "An imported variant can inspect a field without a local binding or annotation."
 given.files.'src/lib.rs' = '''
+#![allow(dead_code)]
 use State::{Idle, Busy as Working};
 enum State { Idle, Busy }
 struct Request { state: State, enabled: bool }
@@ -289,12 +356,13 @@ fn run(req: Request) -> bool {
     }
 }
 '''
-then.findings = [{ path = "src/lib.rs", line = 8 }]
+then.findings = [{ path = "src/lib.rs", line = 9 }]
 
 [[scenarios]]
 id = "references-and-globs"
 scenario = "Variant identity survives multiple shared and mutable references."
 given.files.'src/lib.rs' = '''
+#![allow(dead_code)]
 use State::*;
 enum State { Idle, Busy }
 fn run(s: &&State, t: &mut &mut State) {
@@ -303,14 +371,15 @@ fn run(s: &&State, t: &mut &mut State) {
 }
 '''
 then.findings = [
-  { path = "src/lib.rs", line = 4 },
   { path = "src/lib.rs", line = 5 },
+  { path = "src/lib.rs", line = 6 },
 ]
 
 [[scenarios]]
 id = "no-variant-decision"
 scenario = "No arm inspects the enum. A primitive shadow cannot inherit a parameter's type."
 given.files.'src/lib.rs' = '''
+#![allow(dead_code)]
 enum State { Idle, Busy }
 fn run(state: State, count: u8) {
     match (state, count) { (_, 0) => (), _ => () }
@@ -323,18 +392,20 @@ fn run(state: State, count: u8) {
 id = "aliased-modules"
 scenario = "A local module alias retains the declaration identity."
 given.files.'src/lib.rs' = '''
+#![allow(dead_code)]
 use crate::model as m;
 mod model { pub enum State { Idle, Busy } }
 fn run(s: m::State) {
     match (s, 0) { (m::State::Idle, _) => (), _ => () }
 }
 '''
-then.findings = [{ path = "src/lib.rs", line = 4 }]
+then.findings = [{ path = "src/lib.rs", line = 5 }]
 
 [[scenarios]]
 id = "foreign-module-collisions"
 scenario = "Qualified foreign types cannot borrow evidence from unrelated declarations, even through module aliases."
 given.files.'src/lib.rs' = '''
+#![allow(dead_code)]
 use std::io;
 use std::io as vendor;
 use std::sync::mpsc as third_party;
@@ -355,6 +426,7 @@ fn poll(e: third_party::TryRecvError) {
 id = "guarded-and-partial"
 scenario = "Guarded catch-alls and tuple arms with a literal, range or variant remain specific."
 given.files.'src/lib.rs' = '''
+#![allow(dead_code)]
 enum State { Idle, Busy }
 fn run(s: State, n: u8) {
     match (s, n) {
@@ -370,6 +442,7 @@ fn run(s: State, n: u8) {
 id = "unrecognized-crate-root"
 scenario = "A foreign crate spelled through an arbitrary root has no matching project module, even with a local namesake."
 given.files.'src/lib.rs' = '''
+#![allow(dead_code)]
 extern crate std as dependency;
 use dependency::io::ErrorKind;
 mod local { pub enum ErrorKind { Interrupted, Other } }
@@ -383,6 +456,7 @@ fn retry(e: ErrorKind) {
 id = "scope-and-constructor"
 scenario = "An imported constructor with a payload identifies the enum on a field expression."
 given.files.'src/lib.rs' = '''
+#![allow(dead_code)]
 use crate::model::Event::Read;
 mod model { pub enum Event { Read(u8), Stop } }
 struct Request { event: model::Event, enabled: bool }
@@ -390,15 +464,145 @@ fn run(req: Request) {
     match (req.event, req.enabled) { (Read(_), true) => (), _other => () }
 }
 '''
-then.findings = [{ path = "src/lib.rs", line = 5 }]
+then.findings = [{ path = "src/lib.rs", line = 6 }]
 
 [[scenarios]]
 id = "tuple-variable"
 scenario = "A separately bound tuple is outside the written scrutinee check."
 given.files.'src/lib.rs' = '''
+#![allow(dead_code)]
 enum State { Idle, Busy }
 fn run(s: State) {
     let pair = (s, 0);
     match pair { (State::Idle, _) => (), _ => () }
 }
 '''
+
+[[scenarios]]
+id = "parent-module"
+scenario = "A file module can import the parent enum, its glob or a named variant."
+given.files.'src/lib.rs' = '''
+#![allow(dead_code)]
+mod a;
+'''
+given.files.'src/a.rs' = '''
+mod b;
+pub enum State { Idle, Busy }
+'''
+given.files.'src/a/b.rs' = '''
+use super::State;
+fn qualified(s: State) {
+    match (s, 0) { (State::Idle, _) => (), _ => () }
+}
+fn glob(s: State) {
+    use super::State::*;
+    match (s, 0) { (Busy, _) => (), _ => () }
+}
+fn named(s: State) {
+    use super::State::{Idle};
+    match (s, 0) { (Idle, _) => (), _ => () }
+}
+'''
+then.findings = [
+  { path = "src/a/b.rs", line = 3 },
+  { path = "src/a/b.rs", line = 7 },
+  { path = "src/a/b.rs", line = 11 },
+]
+
+[[scenarios]]
+id = "inline-parent"
+scenario = "The parent of an inline module can itself be inline."
+given.files.'src/lib.rs' = '''
+#![allow(dead_code)]
+mod machine {
+    pub enum State { Idle, Busy }
+    mod worker {
+        use super::State::*;
+        fn check(s: super::State) {
+            match (s, true) { (Idle, _) => (), _ => () }
+        }
+    }
+}
+'''
+then.findings = [{ path = "src/lib.rs", line = 7 }]
+
+[[scenarios]]
+id = "dependency-library"
+scenario = "The Cargo library name and the path inside that library identify the declaration across packages."
+given.files.'Cargo.toml' = '''
+[workspace]
+members = ["consumer", "model"]
+'''
+given.files.'model/Cargo.toml' = '''
+[package]
+name = "domain-model"
+version = "0.1.0"
+[lib]
+name = "domain"
+'''
+given.files.'consumer/Cargo.toml' = '''
+[package]
+name = "consumer"
+version = "0.1.0"
+[dependencies]
+domain-model = { path = "../model" }
+'''
+given.files.'model/src/lib.rs' = '''
+pub mod states;
+pub mod inline { pub enum Phase { First, Last } }
+'''
+given.files.'model/src/states.rs' = '''
+pub enum State { Idle, Busy }
+pub enum ErrorKind { Interrupted, Lost }
+'''
+given.files.'consumer/src/lib.rs' = '''
+use domain::states::State;
+use std::io::ErrorKind;
+pub fn run(s: State, e: ErrorKind, p: domain::inline::Phase) {
+    match (s, true) { (State::Idle, _) => (), _ => () }
+    match (e, true) { (ErrorKind::Interrupted, _) => (), _ => () }
+    match (p, false) { (domain::inline::Phase::First, _) => (), _ => () }
+}
+'''
+then.findings = [
+  { path = "consumer/src/lib.rs", line = 4 },
+  { path = "consumer/src/lib.rs", line = 6 },
+]
+
+[[scenarios]]
+id = "alternatives"
+scenario = "Any unconditional alternative suffices, including in a borrowed match. Guards still cover the entire arm."
+given.files.'src/lib.rs' = '''
+#![allow(dead_code)]
+#[derive(Clone, Copy)] enum State { Idle, Busy }
+#[allow(unreachable_patterns)]
+fn run(s: State, n: u8) {
+    match (s, n) { (State::Idle, _) => (), (_, 1) | (_, _) => () }
+    match (s, n) { (State::Idle, _) => (), _ | _ => () }
+    match &(s, n) { (State::Idle, _) => (), _ => () }
+    match (s, n) {
+        (_, 1) | (_, _) if n == 1 => (),
+        (State::Idle, _) | (State::Busy, _) => (),
+    }
+}
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 5 },
+  { path = "src/lib.rs", line = 6 },
+  { path = "src/lib.rs", line = 7 },
+]
+
+[[scenarios]]
+id = "boolean-alternatives"
+scenario = "Complementary values of one flag and a wildcard on the other field accept all future states."
+given.files.'src/lib.rs' = '''
+pub enum State { Idle, Busy }
+pub fn run(s: &State, b: bool) {
+    match (s, b) { (State::Idle, true) => (), (_, true) | (_, false) => () }
+    match (b, s) { (true, State::Idle) => (), (false, _) | (true, _) => () }
+}
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 3 },
+  { path = "src/lib.rs", line = 4 },
+]

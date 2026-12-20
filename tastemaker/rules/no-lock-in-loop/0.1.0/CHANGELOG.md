@@ -6,3 +6,6 @@ function declarations, one-time `for` iterables and test scopes, including `test
 
 Matching is syntactic. A raw pointer's `read()` also matches. Iterator adapters such as `for_each` alone,
 macro arguments and associated calls through renamed lock types are outside the check.
+
+Recognize type anchors, generic arguments and parenthesized associated functions. Classify a disjunction as test-only
+when every branch requires a test build. A mixed production and test disjunction remains checked.

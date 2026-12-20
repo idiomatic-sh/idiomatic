@@ -1,5 +1,5 @@
-description = "Report error loss through .ok(), Result::ok and silent exits from let-else Ok patterns."
-why = "A failed read or decode should reach the caller. This syntax check reports every zero-argument .ok() method, even on unrelated types, and Result::ok paths. For let-else it checks nested Ok patterns for continue, break and fallback returns. Returning the original result path, mapping its error or returning Err explicitly preserves a failure. The check follows written paths and same-file imports. It does not infer return types, expand macros, resolve labels across nested loops or analyze match arms."
+description = "Report error loss through .ok(), Result::ok and silent exits from let-else and if-let Ok patterns."
+why = "A failed read or decode should reach the caller. This syntax check reports every zero-argument .ok() method, even on unrelated types, and Result::ok paths. For let-else and if-let with an else block it checks nested Ok patterns for continue, break and fallback returns. Returning the original result path, applying map_err, map, and_then or context to it, or returning Err explicitly preserves a failure. The check follows written paths and same-file imports. It does not infer return types, expand macros, resolve labels across nested loops or analyze match arms."
 
 query = '''
 let nodes = select id, kind from "syntax-tree" where text = "";
@@ -11,11 +11,13 @@ let args = select l.id as id from lists as l join "syntax-child" as e on l.list 
 let calls = antijoin(left=methods, right=args, left-on=["id"], right-on=["id"]);
 
 let imports = replace(from="static-import", text="target", pattern="r#", replacement="", output="path");
-let renamed = select file, binding from imports where glob_any(path, "{Result,*::Result}");
+let renamed = select file, binding, path as target from imports;
 let aliases = select e.child as id, d.name as binding from "defines" as d join "syntax-child" as e on d.id = e.parent where d.kind = "type-alias" and e.field = "ty";
 let alias-paths = select a.binding as binding, e.child as path from aliases as a join "syntax-child" as e on a.id = e.parent where e.field = "path";
-let local = select r.file as file, a.binding as binding from alias-paths as a join "reference" as r on a.path = r.occurrence where glob_any(r.target, "{Result,*::Result}");
-let results = union(left=renamed, right=local);
+let local = select r.file as file, a.binding as binding, r.target as target from alias-paths as a join "reference" as r on a.path = r.occurrence;
+let links = union(left=renamed, right=local);
+let chains = closure(edges=links, source="binding", destination="target", keys=["file"]);
+let results = select file, binding from chains where glob_any(target, "{Result,*::Result}");
 let paths = replace(from="reference", text="target", pattern="r#", replacement="", output="path");
 let qualified = select occurrence as id, file, path from paths where glob_any(path, "*::{ok,Ok}");
 let qualifiers = replace(from=qualified, text="path", pattern="::[oO]k$", replacement="", output="type");
@@ -34,7 +36,7 @@ let endings = select e.parent as id, n.file as file, n.span as span from names a
 let functions = select e.id as id, e.file as file, e.span as span from endings as e join members as m on e.id = m.id;
 let conversions = union(left=calls, right=functions);
 
-let pattern-paths = select p.id as id, e.child as path from nodes as p join "syntax-child" as e on p.id = e.parent where p.kind = "tuple-struct-pat" and e.field = "path";
+let pattern-paths = select p.id as id, e.child as path from nodes as p join "syntax-child" as e on p.id = e.parent where glob_any(p.kind, "{tuple-struct-pat,record-pat}") and e.field = "path";
 let constructors = select p.id as id, r.file as file, r.path as name from pattern-paths as p join paths as r on p.path = r.occurrence;
 let result-patterns = select p.id as id from pattern-paths as p join members as m on p.path = m.id;
 let qualified-ok = select p.id as id from result-patterns as p join constructors as c on p.id = c.id where glob_any(c.name, "{Ok,*::Ok}");
@@ -60,15 +62,21 @@ let imported = select id from visible where glob_any(path, "{Result::Ok,*::Resul
 let builtin = select id from prelude;
 let unqualified = union(left=imported, right=builtin);
 let ok = union(left=qualified-ok, right=unqualified);
-let alternatives = select parent as stmt, child as id from "syntax-child" where field = "let-else";
-let roots = select e.child as id, a.id as block from alternatives as a join "syntax-child" as e on a.stmt = e.parent where e.field = "pat";
+let otherwise = select parent as stmt, child as id from "syntax-child" where field = "let-else";
+let conditions = select e.parent as branch, e.child as stmt from "syntax-child" as e join nodes as n on e.child = n.id where e.field = "condition" and n.kind = "let-expr";
+let branches = select c.stmt as stmt, e.child as id from conditions as c join "syntax-child" as e on c.branch = e.parent where e.field = "else-branch";
+let alternatives = union(left=otherwise, right=branches);
+let children = select e.child as id, a.id as block from alternatives as a join "syntax-child" as e on a.stmt = e.parent;
+let roots = select c.id as id, c.block as block from children as c join nodes as n on c.id = n.id where matches(n.kind, "-pat$");
 let nested = axis(from=ok, relation="syntax-child", direction=nearest-ancestor, domain=roots);
 let top = select id as pat from ok;
 let inner = select related as pat from nested;
 let patterns = union(left=top, right=inner);
 let checked = select r.block as id, r.id as pat from roots as r join patterns as p on r.id = p.pat;
 
-let scopes = select id from nodes where glob_any(kind, "{let-else,fn,closure-expr}");
+let handlers = select id from checked;
+let functions-and-closures = select id from nodes where glob_any(kind, "{fn,closure-expr}");
+let scopes = union(left=handlers, right=functions-and-closures);
 let async = select e.parent as id from "syntax-child" as e join "syntax-tree" as t on e.child = t.id where t.kind = "async-kw";
 let boundaries = union(left=scopes, right=async);
 let loops = select id from nodes where glob_any(kind, "{for-expr,while-expr,loop-expr}");
@@ -82,15 +90,37 @@ let expressions = select id from nodes where glob_any(kind, "{path-expr,method-c
 let unwrapped = axis(from=expressions, relation="syntax-child", direction=nearest-ancestor, domain=non-parens);
 let values = select r.id as id, r.related as block, e.id as expr from returning as r join unwrapped as e on r.id = e.related;
 let callees = select e.parent as expr, c.target as target from "static-call" as c join "syntax-child" as e on c.occurrence = e.child where e.field = "expr" or e.field = "name-ref";
-let errors = select v.id as id from values as v join callees as c on v.expr = c.expr where glob_any(c.target, "{Err,*::Err}");
+let returned-calls = select v.id as id, c.target as target from values as v join callees as c on v.expr = c.expr;
+let direct-errors = select id from returned-calls where glob_any(target, "{Err,*::Err}");
+let error-imports = select related as scope, binding from import-owners where glob_any(path, "{Result::Err,*::Result::Err}");
+let call-blocks = axis(from=returned-calls, relation="syntax-child", direction=ancestor, domain=blocks);
+let call-modules = axis(from=returned-calls, relation="syntax-child", direction=nearest-ancestor, domain=modules);
+let call-scopes = union(left=call-blocks, right=call-modules);
+let renamed-errors = select c.id as id from call-scopes as c join error-imports as i on c.related = i.scope and c.target = i.binding;
+let errors = union(left=direct-errors, right=renamed-errors);
 let inputs = select a.id as block, e.id as expr from alternatives as a join unwrapped as e on a.stmt = e.related;
-let translations = select v.id as id, v.block as block, v.expr as expr from values as v join callees as c on v.expr = c.expr where c.target = "map_err";
-let maps = select v.id as id, v.block as block, e.child as expr from translations as v join "syntax-child" as e on v.expr = e.parent where e.field = "receiver";
+let translations = select expr from callees where glob_any(target, "{map_err,context,map,and_then}");
+let receivers = select t.expr as src, e.child as dst from translations as t join "syntax-child" as e on t.expr = e.parent where e.field = "receiver";
+let parentheses = select t.id as src, e.child as dst from nodes as t join "syntax-child" as e on t.id = e.parent where t.kind = "paren-expr" and e.field = "expr";
+let forwarding = union(left=receivers, right=parentheses);
+let sources = closure(edges=forwarding, source="src", destination="dst");
+let maps = select v.id as id, v.block as block, s.dst as expr from values as v join sources as s on v.expr = s.src;
 let outputs = union(left=values, right=maps);
 let path-values = select e.parent as expr, p.path as name from paths as p join "syntax-child" as e on p.occurrence = e.child where e.field = "path";
 let original = select i.block as block, p.name as name from inputs as i join path-values as p on i.expr = p.expr;
 let returned = select v.id as id, v.block as block, p.name as name from outputs as v join path-values as p on v.expr = p.expr;
-let same = select r.id as id from returned as r join original as o on r.block = o.block and r.name = o.name;
+let identical = select r.id as id, r.block as block, r.name as name from returned as r join original as o on r.block = o.block and r.name = o.name;
+let variables = select id, name, span from "defines" where kind = "variable";
+let locals = axis(from=variables, relation="syntax-child", direction=nearest-ancestor, domain=blocks);
+let handler-locals = axis(from=variables, relation="syntax-child", direction=nearest-ancestor, domain=handlers);
+let local-scopes = select l.related as scope, l.name as name, l.span as span, h.related as block from locals as l join handler-locals as h on l.id = h.id;
+let declarations = span-bounds(from=local-scopes, span="span", start-output="start", end-output="end");
+let locations = select i.id as id, i.name as name, i.block as block, t.span as span from identical as i join "syntax-tree" as t on i.id = t.id;
+let positions = span-bounds(from=locations, span="span", start-output="start", end-output="end");
+let enclosing-returns = axis(from=positions, relation="syntax-child", direction=ancestor, domain=blocks);
+let replacements = select r.id as id from enclosing-returns as r join declarations as d on r.related = d.scope and r.block = d.block and r.name = d.name where d.end < r.start;
+let unchanged = antijoin(left=identical, right=replacements, left-on=["id"], right-on=["id"]);
+let same = select id from unchanged;
 let explicit = union(left=errors, right=same);
 let fallback = antijoin(left=returning, right=explicit, left-on=["id"], right-on=["id"]);
 let exits = union(left=jumping, right=fallback);
@@ -114,6 +144,7 @@ version = "0.1.0"
 edition = "2024"
 '''
 files.'src/lib.rs' = '''
+#![allow(dead_code)]
 mod code;
 '''
 
@@ -224,6 +255,7 @@ pub fn read(input: Option<&str>) -> Option<u32> {
 id = "alias-and-parentheses"
 scenario = "Renaming Ok or parenthesizing the pattern still drops the parse error."
 given.files.'src/code.rs' = '''
+#![allow(unused_parens)]
 use std::result::Result::Ok as Parsed;
 
 pub fn value(text: &str) -> Option<usize> {
@@ -231,7 +263,7 @@ pub fn value(text: &str) -> Option<usize> {
     Some(number)
 }
 '''
-then.findings = [{ path = "src/code.rs", line = 4 }]
+then.findings = [{ path = "src/code.rs", line = 5 }]
 
 [[scenarios]]
 id = "result-aliases"
@@ -372,6 +404,7 @@ then.findings = [{ path = "src/code.rs", line = 8 }]
 id = "parenthesized-returns"
 scenario = "Parentheses preserve propagation. A different result is still a fallback."
 given.files.'src/code.rs' = '''
+#![allow(unused_parens)]
 fn run(r: Result<u8, ()>, other: Result<u8, ()>) -> Result<u8, ()> {
     let Ok(v) = (r) else { return (r); };
     let Ok(_) = r else { return (Err(())); };
@@ -379,12 +412,13 @@ fn run(r: Result<u8, ()>, other: Result<u8, ()>) -> Result<u8, ()> {
     Ok(v)
 }
 '''
-then.findings = [{ path = "src/code.rs", line = 4 }]
+then.findings = [{ path = "src/code.rs", line = 5 }]
 
 [[scenarios]]
 id = "inner-module-prelude"
 scenario = "Imports in the outer module do not shadow the Result prelude inside a child module."
 given.files.'src/code.rs' = '''
+#![allow(unused_imports)]
 use Status::Ok;
 enum Status { Ok(u8), Invalid }
 mod parser {
@@ -394,7 +428,7 @@ mod parser {
     }
 }
 '''
-then.findings = [{ path = "src/code.rs", line = 5 }]
+then.findings = [{ path = "src/code.rs", line = 6 }]
 
 [[scenarios]]
 id = "other-patterns"
@@ -413,6 +447,7 @@ fn read(r: R<u8, ()>) {
 id = "local-glob"
 scenario = "The local glob only hides the prelude constructor if the enum declares Ok."
 given.files.'src/code.rs' = '''
+#![allow(unused_imports)]
 enum State { Ok(u8), Other }
 enum Mode { Ready, Stopped }
 fn local(s: State) -> u8 {
@@ -426,4 +461,98 @@ fn parse(r: Result<u8, ()>) -> u8 {
     v
 }
 '''
-then.findings = [{ path = "src/code.rs", line = 10 }]
+then.findings = [{ path = "src/code.rs", line = 11 }]
+
+[[scenarios]]
+id = "chained-aliases"
+scenario = "Both the conversion and the constructor refer to Result through a renamed import and local type aliases."
+given.files.'src/code.rs' = '''
+use std::result::Result as R;
+type Parsed = R<u8, ()>;
+type Byte = Parsed;
+fn read(r: Parsed) -> Option<u8> {
+    let Parsed::Ok(v) = r else { return None };
+    let _ = Parsed::ok(r);
+    Byte::ok(r).or(Some(v))
+}
+'''
+then.findings = [
+  { path = "src/code.rs", line = 5 },
+  { path = "src/code.rs", line = 6 },
+  { path = "src/code.rs", line = 7 },
+]
+
+[[scenarios]]
+id = "record-and-conditional"
+scenario = "Record syntax and if let also allow silently skipping a bad input."
+given.files.'src/code.rs' = '''
+fn read(rows: Vec<Result<u8, ()>>) {
+    for r in rows {
+        let Ok { 0: v } = r else { continue };
+        if let Ok(n) = r { assert_eq!(n, v) } else { continue }
+        if let Ok(_) = r { continue } else { panic!() }
+    }
+}
+'''
+then.findings = [
+  { path = "src/code.rs", line = 3 },
+  { path = "src/code.rs", line = 4 },
+]
+
+[[scenarios]]
+id = "shadowed-result"
+scenario = "A local success with the original spelling replaces the error. A binding in a sibling block cannot shadow the return."
+given.files.'src/code.rs' = '''
+fn fallback(r: Result<u8, ()>) -> Result<u8, ()> {
+    let Ok(v) = r else { let r = Ok(0); return r };
+    Ok(v)
+}
+fn preserved(r: Result<u8, ()>) -> Result<u8, ()> {
+    let Ok(v) = r else {
+        { let r = Ok::<u8, ()>(0); assert!(r.is_ok()); }
+        return r;
+    };
+    Ok(v)
+}
+'''
+then.findings = [{ path = "src/code.rs", line = 2 }]
+
+[[scenarios]]
+id = "translated-failures"
+scenario = "Success transformations and added context preserve failures. A renamed Err also returns a failure."
+given.files.'src/code.rs' = '''
+use std::result::Result::Err as Failure;
+trait Context { fn context(self, message: &str) -> Self; }
+impl Context for Result<u8, ()> {
+    fn context(self, _: &str) -> Self { self }
+}
+fn read(r: Result<u8, ()>) -> Result<u8, ()> {
+    let Ok(_) = r else { return Failure(()) };
+    let Ok(_) = r else { return r.context("read") };
+    let Ok(_) = r else { return r.map(|x| x + 1) };
+    let Ok(_) = r else { return r.and_then(Ok) };
+    let Ok(_) = r else { return (r.map(|x| x + 1)).and_then(Ok) };
+    if let Ok(v) = r { Ok(v) } else { return r }
+}
+'''
+
+[[scenarios]]
+id = "nested-handlers"
+scenario = "An intervening let-else does not hide a silent exit. An inner Result failure has its own handler."
+given.files.'src/code.rs' = '''
+fn read(r: Result<u8, ()>, opt: Option<u8>) -> Result<u8, ()> {
+    let Ok(v) = r else {
+        let Some(_) = opt else { return Ok(0) };
+        return Err(());
+    };
+    let Ok(_) = r else {
+        let Ok(_) = r else { return Ok(1) };
+        return Err(());
+    };
+    Ok(v)
+}
+'''
+then.findings = [
+  { path = "src/code.rs", line = 2 },
+  { path = "src/code.rs", line = 7 },
+]

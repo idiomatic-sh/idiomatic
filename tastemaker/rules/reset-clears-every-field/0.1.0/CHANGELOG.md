@@ -4,3 +4,7 @@ Require inherent reset and clear methods on mutably borrowed nonempty structs to
 Follow local type aliases and recognize named or `Self` patterns, tuple fields, receiver reborrows,
 parentheses and complete literal assignments. Reject conditional witnesses, rest patterns, functional
 updates and `Self::default()` because the reset site must account for retained configuration as well as buffers.
+
+Inspect explicit mutable borrows under parentheses and `Pin`. Resolve qualified aliases through the
+imports used by implementation and alias types. Check the method body locally before applying the
+struct's field shape. Only tuple structs can use a constructor call as a complete replacement.
