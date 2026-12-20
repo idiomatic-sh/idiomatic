@@ -1,0 +1,162 @@
+description = "Inherent reset and clear methods on structs must destructure the mutable receiver with let Self { ... } = self and no rest pattern."
+why = "Adding a buffer must force a decision about its lifetime. List even the configuration and instruments that survive a reset. Rust then checks the field list whenever the struct changes. The rule checks the binding in the method body, not the subsequent effects on each field. Struct names come from the selected source files, including separate declaration modules."
+
+query = '''
+let structs = select name from "defines" where kind = "struct";
+let impls = select id, file, name from "defines" where kind = "implementation";
+let traits = select e.parent as id from "syntax-child" as e join "syntax-tree" as t on e.child = t.id where t.kind = "for-kw";
+let inherent = antijoin(left=impls, right=traits, left-on=["id"], right-on=["id"]);
+let imported = select i.id as id, u.target as target from inherent as i join "static-import" as u on i.file = u.file and i.name = u.binding;
+let unaliased = antijoin(left=inherent, right=imported, left-on=["id"], right-on=["id"]);
+let direct = select id, name as target from unaliased;
+let targets = union(left=direct, right=imported);
+let leaves = replace(from=targets, text="target", pattern="^.*::", replacement="", output="leaf");
+let candidates = select l.id as id from leaves as l join structs as s on l.leaf = s.name;
+let enum-refs = select r.occurrence as ty from "resolves" as r join "defines" as d on r.definition = d.id where d.kind = "enum";
+let enum-impls = select e.parent as id from enum-refs as r join "syntax-child" as e on r.ty = e.child where e.field = "self-ty";
+let owners = antijoin(left=candidates, right=enum-impls, left-on=["id"], right-on=["id"]);
+let lists = select e.child as id from owners as o join "syntax-child" as e on o.id = e.parent where e.field = "assoc-item-list";
+let items = select e.child as id from lists as l join "syntax-child" as e on l.id = e.parent where e.field = "items";
+let methods = select d.id as id, d.name as method, d.file as file, d.span as span from items as i join "defines" as d on i.id = d.id where d.kind = "method" and glob_any(d.name, "{reset,clear}");
+
+let receivers = select p.id as id, p.owner as method from "parameter" as p join methods as m on p.owner = m.id where p.kind = "receiver";
+let modifiers = select id, kind from "syntax-tree" where kind = "amp" or kind = "mut-kw";
+let parts = axis(from=receivers, relation="syntax-child", direction=descendant, domain=modifiers);
+let tokens = select p.method as id, t.kind as kind from parts as p join modifiers as t on p.related = t.id;
+let borrowed = select id from tokens where kind = "amp";
+let mutable = select id from tokens where kind = "mut-kw";
+let required = select b.id as id from borrowed as b join mutable as m on b.id = m.id;
+
+let bodies = select e.child as id, m.id as method from required as m join "syntax-child" as e on m.id = e.parent where e.field = "body";
+let blocks = select e.child as id, b.method as method from bodies as b join "syntax-child" as e on b.id = e.parent where e.field = "stmt-list";
+let statements = select e.child as id, b.method as method from blocks as b join "syntax-child" as e on b.id = e.parent where e.field = "statements";
+let bindings = select s.id as id, s.method as method from statements as s join "syntax-tree" as t on s.id = t.id where t.kind = "let-stmt";
+let sides = select b.id as binding, b.method as method, e.child as id, e.field as side from bindings as b join "syntax-child" as e on b.id = e.parent where e.field = "pat" or e.field = "initializer";
+let paths = select s.binding as binding, s.method as method, s.id as id, s.side as side, e.child as path from sides as s join "syntax-child" as e on s.id = e.parent where e.field = "path";
+let names = select p.binding as binding, p.method as method, p.id as id, p.side as side, r.target as target from paths as p join "reference" as r on p.path = r.occurrence;
+let inputs = select binding from names where side = "initializer" and target = "self";
+let patterns = select n.id as id, n.method as method from names as n join inputs as i on n.binding = i.binding where n.side = "pat" and n.target = "Self";
+let fields = select p.method as method, e.child as id from patterns as p join "syntax-child" as e on p.id = e.parent where e.field = "record-pat-field-list";
+let rests = select e.parent as id from "syntax-child" as e join "syntax-tree" as t on e.child = t.id where t.kind = "rest-pat";
+let exhaustive = antijoin(left=fields, right=rests, left-on=["id"], right-on=["id"]);
+let missing = antijoin(left=required, right=exhaustive, left-on=["id"], right-on=["method"]);
+let found = select m.file as file, m.span as span, m.method as method from missing as x join methods as m on x.id = m.id;
+emit found subject file key(span);
+'''
+
+[diagnostic]
+primary = "span"
+message = "`{method}` does not exhaustively destructure the receiver"
+help = "Bind every field at method scope with `let Self { a, b } = self;`. Name retained fields explicitly, for example `config: _`, and omit `..`."
+
+[given]
+include = ["**/*.rs"]
+exclude = ["**/tests/**", "**/benches/**", "**/benchmarks/provider/**", "**/*_test.rs", "**/test.rs", "**/*_test/**", "**/acceptance.rs", "**/fixtures/**", "**/fixtures.rs"]
+
+[[scenarios]]
+id = "exhaustive"
+scenario = "Reset and clear bind all fields, including an explicitly retained setting."
+given.files.'src/lib.rs' = '''
+struct Frame { a: Vec<u8>, b: usize }
+
+impl Frame {
+    fn reset(&mut self) {
+        let Self { a, b } = self;
+        a.clear();
+        *b = 0;
+    }
+
+    fn clear(&mut self) {
+        let Self { a: bytes, b: _ } = self;
+        bytes.clear();
+    }
+}
+'''
+
+[[scenarios]]
+id = "partial-or-absent"
+scenario = "A rest pattern and direct field access both silently accept new buffers."
+given.files.'src/lib.rs' = '''
+struct Frame { a: Vec<u8>, b: Vec<u8> }
+
+impl Frame {
+    fn reset(&mut self) {
+        let Self { a, .. } = self;
+        a.clear();
+    }
+
+    fn clear(&mut self) {
+        self.a.clear();
+    }
+}
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 4 },
+  { path = "src/lib.rs", line = 9 },
+]
+
+[[scenarios]]
+id = "generic-in-another-module"
+scenario = "An imported generic struct still needs the binding. Destructuring a different value or doing it in a closure cannot satisfy the method."
+given.files.'src/buffers.rs' = 'pub struct Scratch<T> { pub items: Vec<T> }'
+given.files.'src/lib.rs' = '''
+use crate::buffers::Scratch as Work;
+mod buffers;
+
+impl<T> Work<T> {
+    fn clear(&mut self) {
+        let mut spare = Self { items: Vec::new() };
+        let Self { items } = &mut spare;
+        items.append(&mut self.items);
+    }
+
+    fn reset(&mut self) {
+        let _unused = || {
+            let Self { items } = self;
+            items.clear();
+        };
+    }
+}
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 5 },
+  { path = "src/lib.rs", line = 11 },
+]
+
+[[scenarios]]
+id = "other-contracts"
+scenario = "Trait implementations, enum transitions and other receivers have separate contracts."
+given.files.'src/lib.rs' = '''
+mod unrelated;
+trait Reuse { fn reset(&mut self); }
+struct Cache(Vec<u8>);
+impl Reuse for Cache {
+    fn reset(&mut self) { self.0.clear(); }
+}
+impl Cache {
+    fn clear(mut self) { self.0.clear(); }
+    fn reset(&self) {}
+    fn trim(&mut self) { self.0.clear(); }
+}
+enum State { Idle, Running }
+impl State {
+    fn reset(&mut self) { *self = Self::Idle; }
+}
+'''
+given.files.'src/unrelated.rs' = 'pub struct State { pub bytes: Vec<u8> }'
+
+[[scenarios]]
+id = "receiver-only"
+scenario = "An exhaustive pattern on a second frame does not cover self. Spelling the receiver type explicitly does not change its contract."
+given.files.'src/lib.rs' = '''
+struct Frame { bytes: Vec<u8> }
+impl Frame {
+    fn reset(self: &mut Self) {
+        let mut other = Self { bytes: Vec::new() };
+        let spare = &mut other;
+        let Self { bytes } = spare;
+        bytes.append(&mut self.bytes);
+    }
+}
+'''
+then.findings = [{ path = "src/lib.rs", line = 3 }]

@@ -1,0 +1,210 @@
+description = "Do not hide new project enum variants behind an unguarded _ arm in a tuple match."
+why = "A new variant should force a decision at each dispatch point. Look for an enum declared in the selected Rust files, named by a tuple pattern or by the annotated type of a tuple operand. A wildcard inside a tuple field is distinct from an entire catch-all arm. Primitive, string and external matches do not need to enumerate an open set of values. This is a syntax check. It does not infer expression types or expand macros."
+
+query = '''
+let tuples = select e.parent as id, e.child as tuple from "syntax-child" as e join "syntax-tree" as t on e.child = t.id where e.field = "expr" and t.kind = "tuple-expr";
+let lists = select t.id as id, t.tuple as tuple, e.child as list from tuples as t join "syntax-child" as e on t.id = e.parent where e.field = "match-arm-list";
+let arms = select l.id as id, e.child as arm from lists as l join "syntax-child" as e on l.list = e.parent where e.field = "arms";
+let patterns = select a.id as id, a.arm as arm, e.child as pat from arms as a join "syntax-child" as e on a.arm = e.parent where e.field = "pat";
+let wildcards = select p.id as id, p.arm as arm, t.file as file, t.span as span from patterns as p join "syntax-tree" as t on p.pat = t.id where t.kind = "wildcard-pat";
+let guards = select parent as arm from "syntax-child" where field = "guard";
+let catchalls = antijoin(left=wildcards, right=guards, left-on=["arm"], right-on=["arm"]);
+
+let enums = select id, name from "defines" where kind = "enum";
+let variant-lists = select d.name as type, e.child as list from enums as d join "syntax-child" as e on d.id = e.parent where e.field = "variant-list";
+let members = select l.type as type, e.child as id from variant-lists as l join "syntax-child" as e on l.list = e.parent where e.field = "variants";
+let variants = select m.type as type, d.name as variant from members as m join "defines" as d on m.id = d.id;
+let roots = select p.id as site, p.pat as id from patterns as p join catchalls as c on p.id = c.id;
+let constructors = select id from "syntax-tree" where glob_any(kind, "{path-pat,record-pat,tuple-struct-pat}");
+let nested = axis(from=roots, relation="syntax-child", direction=descendant, domain=constructors);
+let paths = select n.site as id, e.child as path from nested as n join "syntax-child" as e on n.related = e.parent where e.field = "path";
+let refs = select p.id as id, r.file as file, r.target as target from paths as p join "reference" as r on p.path = r.occurrence where glob_any(r.target, "*::*");
+let qualifiers = replace(from=refs, text="target", pattern="::[^:]+$", replacement="", output="qualifier");
+let names = replace(from=qualifiers, text="target", pattern="^.*::", replacement="", output="variant");
+let impls = select id, name from "defines" where kind = "implementation";
+let self-refs = select id, file, variant from names where qualifier = "Self";
+let enclosing = axis(from=self-refs, relation="syntax-child", direction=nearest-ancestor, domain=impls);
+let self-types = select e.id as id, e.file as file, e.variant as variant, i.name as target from enclosing as e join impls as i on e.related = i.id;
+let explicit = select id, file, variant, qualifier as target from names where qualifier != "Self";
+let written = union(left=explicit, right=self-types);
+
+let fields = select l.id as id, e.child as expr from lists as l join "syntax-child" as e on l.tuple = e.parent where e.field = "fields";
+let field-paths = select f.id as id, e.child as path from fields as f join "syntax-child" as e on f.expr = e.parent where e.field = "path";
+let values = select f.id as id, r.owner as owner, r.target as name from field-paths as f join "reference" as r on f.path = r.occurrence;
+let parameters = select id, owner, name from "parameter";
+let variables = select id, owner, name from "defines" where kind = "variable";
+let bindings = union(left=parameters, right=variables);
+let used = select v.id as id, b.id as binding from values as v join bindings as b on v.owner = b.owner and v.name = b.name;
+let annotations = select b.id as id, a.annotation as annotation, a.file as file from used as b join "annotates" as a on b.binding = a.owner;
+let unwrapped = replace(from=annotations, text="annotation", pattern="^&('[^ ]+ )?(mut )?|<.*$", replacement="", output="target");
+let annotated = project(from=unwrapped, columns=["id", "file", "target"]);
+let declared = extend(from=annotated, values={"variant": ""});
+
+let candidates = union(left=written, right=declared);
+let imported = select w.id as id, w.file as file, w.variant as variant, w.target as binding, u.target as target from candidates as w join "static-import" as u on w.file = u.file and w.target = u.binding;
+let direct = antijoin(left=candidates, right=imported, left-on=["file", "target"], right-on=["file", "binding"]);
+let aliases = project(from=imported, columns=["id", "file", "variant", "target"]);
+let resolved = union(left=direct, right=aliases);
+let possible = select * from resolved where not glob_any(target, "{std,core,alloc}::*");
+let types = replace(from=possible, text="target", pattern="^.*::", replacement="", output="leaf");
+let by-pattern = select t.id as id from types as t join variants as v on t.leaf = v.type and t.variant = v.variant;
+let by-type = select t.id as id from types as t join enums as e on t.leaf = e.name where t.variant = "";
+let local = union(left=by-pattern, right=by-type);
+let found = select c.file as file, c.span as span from catchalls as c join local as l on c.id = l.id;
+emit found subject file key(span);
+'''
+
+[diagnostic]
+primary = "span"
+message = "A tuple wildcard hides new variants of a project enum"
+help = "Spell out the remaining variant combinations. Use a wildcard only for an individual tuple field that cannot affect the decision."
+
+[given]
+include = ["**/*.rs"]
+exclude = ["**/tests/**", "**/benches/**", "**/benchmarks/provider/**", "**/*_test.rs", "**/test.rs", "**/*_test/**", "**/acceptance.rs", "**/fixtures/**", "**/fixtures.rs"]
+
+[[scenarios]]
+id = "transition"
+scenario = "The catch-all accepts every future state without a decision."
+given.files.'src/lib.rs' = '''
+enum State { Idle, Running, Failed }
+fn resumes(from: State, to: State) -> bool {
+    match (from, to) {
+        (State::Failed, State::Running) => true,
+        _ => false,
+    }
+}
+'''
+then.findings = [{ path = "src/lib.rs", line = 5 }]
+
+[[scenarios]]
+id = "qualified-and-imported-constructors"
+scenario = "A tuple of field expressions has no parameter annotations. The variant paths identify the enum in a sibling file."
+given.files.'src/model.rs' = 'pub enum Event { Read(u8), Stop { code: u8 } }'
+given.files.'src/lib.rs' = '''
+use crate::model::Event as Action;
+mod model;
+
+struct Request { event: Action, ready: bool }
+
+fn dispatch(req: Request) -> u8 {
+    match (req.event, req.ready) {
+        (Action::Read(n), true) => n,
+        _ => 0,
+    }
+}
+fn exit(req: Request) -> u8 {
+    match (req.ready, req.event) {
+        (true, crate::model::Event::Stop { code }) => code,
+        _ => 0,
+    }
+}
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 9 },
+  { path = "src/lib.rs", line = 15 },
+]
+
+[[scenarios]]
+id = "imported-variants"
+scenario = "The parameter identifies the local enum even when the variant is unqualified."
+given.files.'src/lib.rs' = '''
+use Flag::On;
+enum Flag { On, Off }
+
+fn visible(flag: Flag, count: u32) -> bool {
+    match (flag, count) {
+        (On, 1) => true,
+        _ => false,
+    }
+}
+'''
+then.findings = [{ path = "src/lib.rs", line = 7 }]
+
+[[scenarios]]
+id = "self-variants"
+scenario = "Self denotes the enclosing enum."
+given.files.'src/lib.rs' = '''
+enum Mode { Hot, Cold }
+impl Mode {
+    fn active(&self, enabled: bool) -> bool {
+        match (self, enabled) {
+            (Self::Hot, true) => true,
+            _ => false,
+        }
+    }
+}
+'''
+then.findings = [{ path = "src/lib.rs", line = 6 }]
+
+[[scenarios]]
+id = "explicit-combinations"
+scenario = "A guarded wildcard is not a catch-all. Wildcards in individual fields and separate single-value matches are outside this rule."
+given.files.'src/lib.rs' = '''
+enum State { Idle, Running }
+fn ready(state: State, enabled: bool) -> bool {
+    match (state, enabled) {
+        _ if !enabled => false,
+        (State::Idle, _) => true,
+        (State::Running, _) => false,
+    }
+}
+fn idle(state: State) -> bool {
+    match state { State::Idle => true, _ => false }
+}
+'''
+
+[[scenarios]]
+id = "open-values"
+scenario = "A local enum in an arm expression does not close primitive, string or external non-exhaustive inputs."
+given.files.'src/lib.rs' = '''
+use std::io::ErrorKind;
+enum Action { Retry, Stop }
+fn classify(code: u16, tag: &str) -> Action {
+    match (code, tag) {
+        (409, "busy") => Action::Retry,
+        _ => Action::Stop,
+    }
+}
+fn recover(error: ErrorKind, attempt: u8) -> Action {
+    match (error, attempt) {
+        (ErrorKind::Interrupted, 0) => Action::Retry,
+        _ => Action::Stop,
+    }
+}
+'''
+
+[[scenarios]]
+id = "same-name-external"
+scenario = "An unrelated local ErrorKind with the same variant does not turn std::io::ErrorKind into a closed enum."
+given.files.'src/lib.rs' = '''
+use std::io::ErrorKind;
+
+mod local {
+    pub enum ErrorKind { Interrupted, Lost }
+}
+
+fn retry(error: ErrorKind, attempt: u8) -> bool {
+    match (error, attempt) {
+        (ErrorKind::Interrupted, 0) => true,
+        _ => false,
+    }
+}
+'''
+
+[[scenarios]]
+id = "borrowed-alias"
+scenario = "Borrowed parameters can identify the enum without qualified patterns."
+given.files.'src/lib.rs' = '''
+use crate::Signal as Input;
+use Signal::Pulse;
+enum Signal { Pulse, End }
+
+fn high(input: &Input, count: u32) -> bool {
+    match (input, count) {
+        (Pulse, 1) => true,
+        _ => false,
+    }
+}
+'''
+then.findings = [{ path = "src/lib.rs", line = 8 }]

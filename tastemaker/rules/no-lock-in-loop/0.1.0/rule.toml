@@ -1,0 +1,140 @@
+description = "Keep zero-argument .lock(), .read() and .write() calls out of Rust loop bodies."
+why = "Taking a mutex or reader/writer lock per iteration makes workers contend on the same state. Work on a local buffer or immutable snapshot and synchronize at the boundary. The check uses method names and arity, so unrelated zero-argument methods with these names also match. It follows the loop body into closures and leaves the iterable and condition alone."
+
+query = '''
+let bodies = select child as id from "syntax-child" where field = "loop-body";
+let names = select e.parent as id, t.file as file, t.span as span, t.text as method from "syntax-child" as e join "syntax-tree" as t on e.child = t.id where t.kind = "ident" and glob_any(t.text, "{lock,read,write}");
+let sites = select e.parent as id, n.file as file, n.span as span, n.method as method from names as n join "syntax-child" as e on n.id = e.child where e.field = "name-ref";
+let calls = select s.id as id, s.file as file, s.span as span, s.method as method from sites as s join "syntax-tree" as t on s.id = t.id where t.kind = "method-call-expr";
+let lists = select parent as id, child as list from "syntax-child" where field = "arg-list";
+let with-args = select l.id as id from lists as l join "syntax-child" as a on l.list = a.parent where a.field = "args";
+let production = select * from calls where not glob_any(file, "{**/*_test.rs,*_test.rs,**/test.rs,test.rs,**/*_test/**,*_test/**,**/tests/**,tests/**,**/benches/**,benches/**,**/fixtures/**,fixtures/**,**/fixtures.rs,fixtures.rs}");
+let acquisitions = antijoin(left=production, right=with-args, left-on=["id"], right-on=["id"]);
+let in-loop = axis(from=acquisitions, relation="syntax-child", direction=nearest-ancestor, domain=bodies);
+
+let test-words = select e.parent as id from "syntax-child" as e join "syntax-tree" as t on e.child = t.id where e.field = "keyword" and t.text = "test";
+let cfg = select id from "syntax-tree" where kind = "cfg-meta";
+let cfg-parents = select e.parent as id from test-words as t join "syntax-child" as e on t.id = e.child;
+let test-cfg = select c.id as id from cfg as c join cfg-parents as p on c.id = p.id;
+let test-paths = select id from "attribute-path" where glob_any(name, "{test,bench,*::test}");
+let test-meta = select e.parent as id from test-paths as p join "syntax-child" as e on p.id = e.child;
+let markers = union(left=test-cfg, right=test-meta);
+let attrs = select e.parent as id from markers as m join "syntax-child" as e on m.id = e.child;
+let tests = select e.parent as id from attrs as a join "syntax-child" as e on a.id = e.child where e.field = "attrs";
+let in-test = axis(from=in-loop, relation="syntax-child", direction=nearest-ancestor, domain=tests);
+let found = antijoin(left=in-loop, right=in-test, left-on=["id"], right-on=["id"]);
+emit found subject file key(span);
+'''
+
+[diagnostic]
+primary = "span"
+message = "Repeated lock acquisition with `.{method}()` inside a loop"
+help = "Take a snapshot before the loop or accumulate changes locally and publish them after the loop."
+
+[given]
+include = ["**/*.rs"]
+
+[[scenarios]]
+id = "mutex-in-each-loop-form"
+scenario = "Each loop acquires a mutex on every iteration."
+given.files.'src/count.rs' = '''
+use std::sync::Mutex;
+
+fn count(total: &Mutex<usize>, mut pending: usize) {
+    for _ in 0..pending {
+        *total.lock().unwrap() += 1;
+    }
+    while pending > 0 {
+        *total.lock().unwrap() -= 1;
+        pending -= 1;
+    }
+    loop {
+        if *total.lock().unwrap() == 0 { break; }
+    }
+}
+'''
+then.findings = [
+  { path = "src/count.rs", line = 5 },
+  { path = "src/count.rs", line = 8 },
+  { path = "src/count.rs", line = 12 },
+]
+
+[[scenarios]]
+id = "nested-work"
+scenario = "A closure and a nested loop still execute under the outer loop. Each call is reported once."
+given.files.'src/queue.rs' = '''
+use std::sync::{Mutex, RwLock};
+
+fn flush(batches: &[Vec<u8>], output: &Mutex<Vec<u8>>, last: &RwLock<u8>) {
+    for batch in batches {
+        batch.iter().for_each(|byte| output.lock().unwrap().push(*byte));
+        for byte in batch {
+            if *last.read().unwrap() != *byte {
+                *last.write().unwrap() = *byte;
+            }
+        }
+    }
+}
+'''
+then.findings = [
+  { path = "src/queue.rs", line = 5 },
+  { path = "src/queue.rs", line = 7 },
+  { path = "src/queue.rs", line = 8 },
+]
+
+[[scenarios]]
+id = "snapshot-and-local-io"
+scenario = "One guard before the loop, local buffer operations and I/O with arguments are valid."
+given.files.'src/copy.rs' = '''
+use std::io::{Read, Write};
+use std::sync::Mutex;
+
+fn copy(input: &Mutex<Vec<u8>>, mut out: impl Write) -> std::io::Result<()> {
+    let bytes = input.lock().unwrap();
+    let mut local = Vec::new();
+    for byte in bytes.iter() { local.push(*byte); }
+    let mut source = local.as_slice();
+    let mut buf = [0; 32];
+    loop {
+        let n = source.read(&mut buf)?;
+        if n == 0 { break; }
+        let _ = out.write(&buf[..n])?;
+    }
+    Ok(())
+}
+'''
+
+[[scenarios]]
+id = "test-scopes"
+scenario = "Test helpers, benchmarks and fixture code are outside production."
+given.files.'src/lib.rs' = '''
+#[cfg(test)]
+mod support {
+    pub fn drain(q: &std::sync::Mutex<Vec<u8>>) {
+        loop { if q.lock().unwrap().pop().is_none() { break; } }
+    }
+}
+#[test]
+fn sample() {
+    let m = std::sync::Mutex::new(0);
+    for _ in 0..5 { *m.lock().unwrap() += 1; }
+}
+'''
+given.files.'benches/locks.rs' = 'fn bench(m: &std::sync::Mutex<u8>) { loop { drop(m.lock()); } }'
+given.files.'tests/locks.rs' = 'fn test(m: &std::sync::Mutex<u8>) { loop { drop(m.lock()); } }'
+given.files.'src/fixtures/init.rs' = 'fn fill(m: &std::sync::Mutex<u8>) { loop { drop(m.lock()); } }'
+
+[[scenarios]]
+id = "loop-header"
+scenario = "Taking a snapshot for the iterable is outside the body. A production-only loop inside the same function still counts."
+given.files.'src/lib.rs' = '''
+use std::sync::Mutex;
+
+#[cfg(not(test))]
+fn drain(queue: &Mutex<Vec<u8>>, total: &Mutex<usize>) {
+    for byte in queue.lock().unwrap().drain(..) {
+        *total.lock().unwrap() += usize::from(byte);
+    }
+}
+'''
+then.findings = [{ path = "src/lib.rs", line = 6 }]
