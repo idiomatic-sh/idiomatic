@@ -208,30 +208,69 @@ def test_sccache_gha_setup() -> None:
                 assert not setup, (path, name)
 
 
-def test_sccache_action_exports_only_masked_cache_settings(tmp_path) -> None:
-    script = ROOT / ".github/scripts/sccache-gha.js"
+CACHE_V1 = {"ACTIONS_CACHE_URL": "https://cache.example/"}
+CACHE_V2 = {"ACTIONS_RESULTS_URL": "https://results.example/", "ACTIONS_CACHE_SERVICE_V2": "True"}
+
+
+def run_cache_action(env):
     node = shutil.which("node")
     assert node
-    settings = {
-        "ACTIONS_CACHE_URL": "https://cache.example/",
-        "ACTIONS_RESULTS_URL": "https://results.example/",
-        "ACTIONS_CACHE_SERVICE_V2": "True",
-        "ACTIONS_RUNTIME_TOKEN": "test%token",
-    }
+    script = DIRECTORY.parent / "scripts/sccache-gha.js"
+    return subprocess.run([node, script], env=env, capture_output=True, text=True)
+
+
+@pytest.mark.parametrize(("settings", "expected"), [
+    (CACHE_V2, CACHE_V2),
+    (CACHE_V2 | {"ACTIONS_CACHE_SERVICE_V2": "1"}, CACHE_V2 | {"ACTIONS_CACHE_SERVICE_V2": "1"}),
+    (CACHE_V2 | {"ACTIONS_CACHE_URL": ""}, CACHE_V2),
+    (CACHE_V2 | CACHE_V1, CACHE_V2 | CACHE_V1),
+    (CACHE_V1, CACHE_V1),
+    (CACHE_V1 | CACHE_V2 | {"ACTIONS_CACHE_SERVICE_V2": "false"}, CACHE_V1),
+    (CACHE_V1 | CACHE_V2 | {"ACTIONS_RESULTS_URL": ""}, CACHE_V1),
+])
+def test_sccache_action_exports_only_masked_cache_settings(tmp_path, settings, expected) -> None:
     output = tmp_path / "env"
-    env = {**settings, "GITHUB_ENV": str(output), "UNRELATED": "private"}
-    result = subprocess.run([node, script], env=env, capture_output=True, text=True, check=True)
+    output.write_text("EXISTING=value\n")
+    env = {**settings, "ACTIONS_RUNTIME_TOKEN": "test%token", "GITHUB_ENV": str(output), "UNRELATED": "private"}
+    result = run_cache_action(env)
+    assert result.returncode == 0 and result.stderr == ""
     assert result.stdout == "::add-mask::test%25token\n"
-    assert result.stderr == ""
-    assert sorted(read(output).splitlines()) == sorted(
-        f"{key}={value}" for key, value in {**settings, "SCCACHE_GHA_ENABLED": "true"}.items()
-    )
-    for token in ("", "invalid\nOTHER=value", "invalid\rOTHER=value"):
-        output.unlink(missing_ok=True)
-        result = subprocess.run(
-            [node, script], env={**env, "ACTIONS_RUNTIME_TOKEN": token}, capture_output=True
-        )
-        assert result.returncode and not result.stdout and not output.exists()
+    exports = {**expected, "ACTIONS_RUNTIME_TOKEN": "test%token", "SCCACHE_GHA_ENABLED": "true"}
+    first, *lines = read(output).splitlines()
+    assert first == "EXISTING=value"
+    assert sorted(lines) == sorted(f"{key}={value}" for key, value in exports.items())
+
+
+@pytest.mark.parametrize("settings", [
+    {},
+    {"ACTIONS_CACHE_URL": "", "ACTIONS_RESULTS_URL": "", "ACTIONS_CACHE_SERVICE_V2": "true"},
+    {"ACTIONS_RESULTS_URL": "https://results.example/"},
+    CACHE_V2 | {"ACTIONS_CACHE_SERVICE_V2": "false"},
+    CACHE_V2 | {"ACTIONS_RUNTIME_TOKEN": None},
+    CACHE_V1 | {"ACTIONS_RUNTIME_TOKEN": ""},
+    CACHE_V1 | {"GITHUB_ENV": None},
+    CACHE_V2 | {"GITHUB_ENV": ""},
+])
+def test_sccache_action_skips_incomplete_settings(tmp_path, settings) -> None:
+    output = tmp_path / "env"
+    env = {"ACTIONS_RUNTIME_TOKEN": "secret", "GITHUB_ENV": str(output), **settings}
+    result = run_cache_action({key: value for key, value in env.items() if value is not None})
+    assert result.returncode == 0 and result.stdout == result.stderr == ""
+    assert not output.exists()
+
+
+@pytest.mark.parametrize("name", [*CACHE_V1, *CACHE_V2, "ACTIONS_RUNTIME_TOKEN", "GITHUB_ENV"])
+@pytest.mark.parametrize("newline", ["\r", "\n"])
+def test_sccache_action_rejects_newlines_without_leaking_credentials(tmp_path, name, newline) -> None:
+    output = tmp_path / "env"
+    env = {**CACHE_V1, **CACHE_V2, "ACTIONS_RUNTIME_TOKEN": "secret", "GITHUB_ENV": str(output)}
+    env["ACTIONS_CACHE_SERVICE_V2"] = "false"
+    env[name] += newline + "INJECTED=value"
+    result = run_cache_action(env)
+    assert result.returncode != 0 and result.stdout == ""
+    assert f"Error: Invalid {name}" in result.stderr.splitlines()
+    assert "secret" not in result.stderr and "INJECTED" not in result.stderr
+    assert not output.exists()
 
 
 def test_every_cargo_step_has_sccache_or_disables_the_wrapper() -> None:
@@ -454,7 +493,7 @@ def gate_problems(workflow: dict) -> list[str]:
         found.append("check-dylint must run each changed product")
     if jobs["check-release-gates"]["strategy"] != {
         "fail-fast": False,
-        "matrix": {"workspace": WORKSPACES_MATRIX, "suite": ["release-clippy", "release-hack", "release-resolution"]},
+        "matrix": {"workspace": WORKSPACES_MATRIX, "suite": ["clippy", "release-clippy", "release-hack", "release-resolution"]},
     }:
         found.append("check-release-gates must run each release gate independently")
     if jobs["check-msrv"]["strategy"]["matrix"] != {"include": WORKSPACES_MATRIX}:
@@ -555,7 +594,7 @@ def test_check_yml_is_a_parallel_product_scoped_gate() -> None:
             "env": {
                 "PRODUCT": "${{ matrix.product }}",
                 "CI_PACKAGES": "${{ matrix.package }}",
-                "CHECK_GROUPS": "${{ matrix.groups }},test-benches",
+                "CHECK_GROUPS": "${{ matrix.groups }},test-benches,test-bdd,test-default",
             },
             "run": 'asymptote check --format github --timings=tree --root "projects/$PRODUCT" --groups "$CHECK_GROUPS"',
         }
@@ -806,10 +845,11 @@ def test_check_runs_one_job_per_crate_on_every_runner() -> None:
     assert jobs["check-coverage"]["strategy"] == jobs["crate"]["strategy"]
     for name in ("crate", "check-coverage"):
         assert jobs[name]["steps"][-1]["env"]["CI_PACKAGES"] == "${{ matrix.package }}"
-    assert jobs["crate"]["steps"][-1]["env"]["CHECK_GROUPS"] == "${{ matrix.groups }},test-benches"
+    assert jobs["crate"]["runs-on"] == "ubuntu-26.04"
+    assert jobs["crate"]["steps"][-1]["env"]["CHECK_GROUPS"] == "${{ matrix.groups }},test-benches,test-bdd,test-default"
     assert jobs["check-release-tests"]["strategy"]["matrix"]["suite"] == ["linux-check", "smoke"]
     assert jobs["check-release-gates"]["strategy"]["matrix"]["suite"] == [
-        "release-clippy", "release-hack", "release-resolution"
+        "clippy", "release-clippy", "release-hack", "release-resolution"
     ]
     cross = jobs["check-cross-os"]
     assert cross["strategy"] == {
@@ -1395,7 +1435,9 @@ def test_upfront_groups_prove_each_platform_and_partition_linux_without_duplicat
 
     assert members("default-tests") == members("release-tests") - {"smoke"} == {"test-default"}
     assert members("smoke") == {"smoke"}
-    assert members("test-benches") == {"test-benches"}
+    for group in ("test-benches", "test-bdd", "test-default"):
+        assert members(group) == {group}
+    assert members("clippy") == {"cargo-clippy"}
     assert members("cross-os") == {"check-all-targets", "test-default", "test-bdd"}
     by_id = {tool["id"]: tool for tool in tools}
     for check in members("cross-os"):
@@ -1418,8 +1460,8 @@ def test_upfront_groups_prove_each_platform_and_partition_linux_without_duplicat
     assert row["msrv"] == tomllib.loads(read(ROOT / "projects" / product / "Cargo.toml"))["workspace"]["package"]["rust-version"]
     for perf in ("pr-perf", "pr-perf-main"):
         buckets = [members("lint"), members("release-dylint"), members("release-coverage"), members("release-msrv"),
-                   members("release-clippy", "release-hack", "release-resolution"), members(*row["tests"].split(",")),
-                   members("cross-os"), members("test-benches"), members("smoke")]
+                   members("clippy", "release-clippy", "release-hack", "release-resolution"), members(*row["tests"].split(",")),
+                   members("test-benches", "test-bdd", "test-default"), members("smoke")]
         buckets.extend(members(*shard["groups"].split(",")) for shard in plan.shards())
         if plan.perf_products:
             buckets.append(members(perf))
@@ -1427,10 +1469,11 @@ def test_upfront_groups_prove_each_platform_and_partition_linux_without_duplicat
         for bucket in buckets:
             assert bucket and seen.isdisjoint(bucket), (product, seen & bucket)
             seen |= bucket
-        expected = members("lint", "check", "memory", "python-release")
+        expected = members("lint", "check", "clippy", "memory", "python-release")
         expected |= {tool["id"] for tool in tools if any(group.startswith("release-") for group in tool["groups"])}
-        assert len(expected) == (101 if product == "ryo" else 20)
-        assert seen == expected | members(perf, "crate-clippy"), product
+        assert len(expected) == (102 if product == "ryo" else 21)
+        assert seen & members("cross-os") == {"test-bdd", "test-default"}
+        assert seen | members("cross-os") == expected | members(perf, "crate-clippy"), product
 
 
 def test_linux_runs_memory_even_when_the_owning_crate_is_unaffected() -> None:

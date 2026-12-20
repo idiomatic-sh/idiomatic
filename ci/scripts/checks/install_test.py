@@ -639,11 +639,11 @@ def check_selections(planner, name, product, profile, groups):
     if name == "check-perf":
         return [(profile, "pr-perf"), (profile, "pr-perf-main")]
     if name == "check-release-gates":
-        return [(profile, suite) for suite in ("release-clippy", "release-hack", "release-resolution")]
+        return [(profile, suite) for suite in ("clippy", "release-clippy", "release-hack", "release-resolution")]
     if name in {"check-release-tests", "crate"}:
         plan = planner.run(Request("workflow_dispatch", product))
         if name == "crate":
-            return [(profile, row["groups"] + ",test-benches") for row in plan.shards()]
+            return [(profile, row["groups"] + ",test-benches,test-bdd,test-default") for row in plan.shards()]
         return [(profile, planner.workspace_rows(plan)[0]["tests"]), (profile, "smoke")]
     return [(profile, groups)]
 

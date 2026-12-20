@@ -20,7 +20,7 @@ timeout-seconds = 1800
 [[tools]]
 id = "cargo-clippy"
 groups = ["clippy"]
-# Local workspace diagnostics. The merge gate runs strict Clippy on each affected crate.
+# The merge gate ratchets workspace SARIF alongside strict Clippy on each affected crate.
 run = ["bash", "-c", "set -o pipefail; clippy-sarif --version </dev/null >&2 && CARGO_BUILD_JOBS=6 cargo clippy --workspace --all-targets --all-features --locked --message-format=json -- --cap-lints warn | python3 ../../ci/scripts/checks/cargo_diagnostics.py | clippy-sarif"]
 output = "sarif"
 timeout-seconds = 3600
@@ -641,7 +641,7 @@ run = ["python3", "../../ci/scripts/checks/test_benches.py"]
 timeout-seconds = 3600
 [[tools]]
 id = "test-bdd"
-groups = ["check", "cross-os"]
+groups = ["check", "cross-os", "test-bdd"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
 run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-bdd"]
 timeout-seconds = 3600
@@ -665,7 +665,7 @@ output = "sarif"
 timeout-seconds = 3600
 [[tools]]
 id = "test-default"
-groups = ["release-tests", "default-tests", "cross-os"]
+groups = ["release-tests", "default-tests", "cross-os", "test-default"]
 # Nextest runs libtest targets. BDD and doctests run in `test-bdd` and `<crate>/doc`.
 run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-default"]
 timeout-seconds = 3600

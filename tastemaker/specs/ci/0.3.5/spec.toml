@@ -46,7 +46,7 @@ templates = [
 rules = [
   { rule = "step-adapter-present", include = ["**"], description = "Every step's port has at least one adapter, which the adapter count cannot say for a step with none." },
   { rule = "command-entry", include = ["*/command.py"], description = "The job's command defines `run` and `main`, the two functions its intent test and every CI host call." },
-  { rule = "workflow-test", include = ["workflows_test.py"], description = "The workflow test enforces allowed triggers, one Asymptote call per checking job, shared Tastemaker routing and sccache setup, one job per crate on every runner and manual releases of verified products." },
+  { rule = "workflow-test", include = ["workflows_test.py"], description = "The workflow test enforces allowed triggers, one Asymptote call per checking job, shared Tastemaker routing, sccache setup and credential handling, parallel Clippy gates, one job per crate on every runner and manual releases of verified products." },
   { rule = "no-crate-auditing-scripts", include = ["scripts/**/*.py"], exclude = ["scripts/checks/sdk_api.py"], description = "CI glue scripts and their tests must not import tree-sitter, parse tastemaker.toml/lock, invoke rustdoc JSON, or scrape cargo-test contract receipts." },
 ]
 
@@ -262,6 +262,8 @@ given.files.'ci/workflows_test.py' = '''
 from __future__ import annotations
 
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -427,6 +429,50 @@ def test_shared_tastemaker_definitions_lint_every_product_and_build_only_tastema
     assert "memory" in row["tests"].split(",")
 
 
+CACHE_V1 = {"ACTIONS_CACHE_URL": "https://cache.example/"}
+CACHE_V2 = {"ACTIONS_RESULTS_URL": "https://results.example/", "ACTIONS_CACHE_SERVICE_V2": "True"}
+
+
+def run_cache_action(env):
+    node = shutil.which("node")
+    assert node
+    script = DIRECTORY.parent / "scripts/sccache-gha.js"
+    return subprocess.run([node, script], env=env, capture_output=True, text=True)
+
+
+@pytest.mark.parametrize(("settings", "expected"), [
+    (CACHE_V2, CACHE_V2),
+    (CACHE_V2 | {"ACTIONS_CACHE_SERVICE_V2": "1"}, CACHE_V2 | {"ACTIONS_CACHE_SERVICE_V2": "1"}),
+    (CACHE_V2 | {"ACTIONS_CACHE_URL": ""}, CACHE_V2),
+    (CACHE_V2 | CACHE_V1, CACHE_V2 | CACHE_V1),
+    (CACHE_V1, CACHE_V1),
+    (CACHE_V1 | CACHE_V2 | {"ACTIONS_CACHE_SERVICE_V2": "false"}, CACHE_V1),
+    (CACHE_V1 | CACHE_V2 | {"ACTIONS_RESULTS_URL": ""}, CACHE_V1),
+])
+def test_sccache_action_exports_only_masked_cache_settings(tmp_path, settings, expected) -> None:
+    """Export the selected settings after masking the token."""
+
+
+@pytest.mark.parametrize("settings", [
+    {},
+    {"ACTIONS_CACHE_URL": "", "ACTIONS_RESULTS_URL": "", "ACTIONS_CACHE_SERVICE_V2": "true"},
+    {"ACTIONS_RESULTS_URL": "https://results.example/"},
+    CACHE_V2 | {"ACTIONS_CACHE_SERVICE_V2": "false"},
+    CACHE_V2 | {"ACTIONS_RUNTIME_TOKEN": None},
+    CACHE_V1 | {"ACTIONS_RUNTIME_TOKEN": ""},
+    CACHE_V1 | {"GITHUB_ENV": None},
+    CACHE_V2 | {"GITHUB_ENV": ""},
+])
+def test_sccache_action_skips_incomplete_settings(tmp_path, settings) -> None:
+    """Leave the environment untouched without a usable cache."""
+
+
+@pytest.mark.parametrize("name", [*CACHE_V1, *CACHE_V2, "ACTIONS_RUNTIME_TOKEN", "GITHUB_ENV"])
+@pytest.mark.parametrize("newline", ["\r", "\n"])
+def test_sccache_action_rejects_newlines_without_leaking_credentials(tmp_path, name, newline) -> None:
+    """Reject multiline settings without logging credentials."""
+
+
 def test_sccache_gha_setup() -> None:
     """Compiling jobs enable the hosted compiler cache."""
 
@@ -441,6 +487,11 @@ def test_check_runs_one_job_per_crate_on_every_runner() -> None:
     jobs = check["jobs"]
     crates = "${{ fromJSON(needs.changes.outputs.crates) }}"
     assert jobs["crate"]["strategy"] == {"fail-fast": False, "matrix": {"include": crates}}
+    assert jobs["crate"]["runs-on"] == "ubuntu-26.04"
+    assert jobs["crate"]["steps"][-1]["env"]["CHECK_GROUPS"] == "${{ matrix.groups }},test-benches,test-bdd,test-default"
+    assert jobs["check-release-gates"]["strategy"]["matrix"]["suite"] == [
+        "clippy", "release-clippy", "release-hack", "release-resolution"
+    ]
     cross = jobs["check-cross-os"]
     assert cross["strategy"] == {
         "fail-fast": False,
@@ -652,6 +703,8 @@ given.files.'ci/workflows_test.py' = '''
 from __future__ import annotations
 
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -817,6 +870,50 @@ def test_shared_tastemaker_definitions_lint_every_product_and_build_only_tastema
     assert "memory" in row["tests"].split(",")
 
 
+CACHE_V1 = {"ACTIONS_CACHE_URL": "https://cache.example/"}
+CACHE_V2 = {"ACTIONS_RESULTS_URL": "https://results.example/", "ACTIONS_CACHE_SERVICE_V2": "True"}
+
+
+def run_cache_action(env):
+    node = shutil.which("node")
+    assert node
+    script = DIRECTORY.parent / "scripts/sccache-gha.js"
+    return subprocess.run([node, script], env=env, capture_output=True, text=True)
+
+
+@pytest.mark.parametrize(("settings", "expected"), [
+    (CACHE_V2, CACHE_V2),
+    (CACHE_V2 | {"ACTIONS_CACHE_SERVICE_V2": "1"}, CACHE_V2 | {"ACTIONS_CACHE_SERVICE_V2": "1"}),
+    (CACHE_V2 | {"ACTIONS_CACHE_URL": ""}, CACHE_V2),
+    (CACHE_V2 | CACHE_V1, CACHE_V2 | CACHE_V1),
+    (CACHE_V1, CACHE_V1),
+    (CACHE_V1 | CACHE_V2 | {"ACTIONS_CACHE_SERVICE_V2": "false"}, CACHE_V1),
+    (CACHE_V1 | CACHE_V2 | {"ACTIONS_RESULTS_URL": ""}, CACHE_V1),
+])
+def test_sccache_action_exports_only_masked_cache_settings(tmp_path, settings, expected) -> None:
+    """Export the selected settings after masking the token."""
+
+
+@pytest.mark.parametrize("settings", [
+    {},
+    {"ACTIONS_CACHE_URL": "", "ACTIONS_RESULTS_URL": "", "ACTIONS_CACHE_SERVICE_V2": "true"},
+    {"ACTIONS_RESULTS_URL": "https://results.example/"},
+    CACHE_V2 | {"ACTIONS_CACHE_SERVICE_V2": "false"},
+    CACHE_V2 | {"ACTIONS_RUNTIME_TOKEN": None},
+    CACHE_V1 | {"ACTIONS_RUNTIME_TOKEN": ""},
+    CACHE_V1 | {"GITHUB_ENV": None},
+    CACHE_V2 | {"GITHUB_ENV": ""},
+])
+def test_sccache_action_skips_incomplete_settings(tmp_path, settings) -> None:
+    """Leave the environment untouched without a usable cache."""
+
+
+@pytest.mark.parametrize("name", [*CACHE_V1, *CACHE_V2, "ACTIONS_RUNTIME_TOKEN", "GITHUB_ENV"])
+@pytest.mark.parametrize("newline", ["\r", "\n"])
+def test_sccache_action_rejects_newlines_without_leaking_credentials(tmp_path, name, newline) -> None:
+    """Reject multiline settings without logging credentials."""
+
+
 def test_sccache_gha_setup() -> None:
     """Compiling jobs enable the hosted compiler cache."""
 
@@ -831,6 +928,11 @@ def test_check_runs_one_job_per_crate_on_every_runner() -> None:
     jobs = check["jobs"]
     crates = "${{ fromJSON(needs.changes.outputs.crates) }}"
     assert jobs["crate"]["strategy"] == {"fail-fast": False, "matrix": {"include": crates}}
+    assert jobs["crate"]["runs-on"] == "ubuntu-26.04"
+    assert jobs["crate"]["steps"][-1]["env"]["CHECK_GROUPS"] == "${{ matrix.groups }},test-benches,test-bdd,test-default"
+    assert jobs["check-release-gates"]["strategy"]["matrix"]["suite"] == [
+        "clippy", "release-clippy", "release-hack", "release-resolution"
+    ]
     cross = jobs["check-cross-os"]
     assert cross["strategy"] == {
         "fail-fast": False,
@@ -1099,6 +1201,8 @@ given.files.'ci/workflows_test.py' = '''
 from __future__ import annotations
 
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -1264,6 +1368,50 @@ def test_shared_tastemaker_definitions_lint_every_product_and_build_only_tastema
     assert "memory" in row["tests"].split(",")
 
 
+CACHE_V1 = {"ACTIONS_CACHE_URL": "https://cache.example/"}
+CACHE_V2 = {"ACTIONS_RESULTS_URL": "https://results.example/", "ACTIONS_CACHE_SERVICE_V2": "True"}
+
+
+def run_cache_action(env):
+    node = shutil.which("node")
+    assert node
+    script = DIRECTORY.parent / "scripts/sccache-gha.js"
+    return subprocess.run([node, script], env=env, capture_output=True, text=True)
+
+
+@pytest.mark.parametrize(("settings", "expected"), [
+    (CACHE_V2, CACHE_V2),
+    (CACHE_V2 | {"ACTIONS_CACHE_SERVICE_V2": "1"}, CACHE_V2 | {"ACTIONS_CACHE_SERVICE_V2": "1"}),
+    (CACHE_V2 | {"ACTIONS_CACHE_URL": ""}, CACHE_V2),
+    (CACHE_V2 | CACHE_V1, CACHE_V2 | CACHE_V1),
+    (CACHE_V1, CACHE_V1),
+    (CACHE_V1 | CACHE_V2 | {"ACTIONS_CACHE_SERVICE_V2": "false"}, CACHE_V1),
+    (CACHE_V1 | CACHE_V2 | {"ACTIONS_RESULTS_URL": ""}, CACHE_V1),
+])
+def test_sccache_action_exports_only_masked_cache_settings(tmp_path, settings, expected) -> None:
+    """Export the selected settings after masking the token."""
+
+
+@pytest.mark.parametrize("settings", [
+    {},
+    {"ACTIONS_CACHE_URL": "", "ACTIONS_RESULTS_URL": "", "ACTIONS_CACHE_SERVICE_V2": "true"},
+    {"ACTIONS_RESULTS_URL": "https://results.example/"},
+    CACHE_V2 | {"ACTIONS_CACHE_SERVICE_V2": "false"},
+    CACHE_V2 | {"ACTIONS_RUNTIME_TOKEN": None},
+    CACHE_V1 | {"ACTIONS_RUNTIME_TOKEN": ""},
+    CACHE_V1 | {"GITHUB_ENV": None},
+    CACHE_V2 | {"GITHUB_ENV": ""},
+])
+def test_sccache_action_skips_incomplete_settings(tmp_path, settings) -> None:
+    """Leave the environment untouched without a usable cache."""
+
+
+@pytest.mark.parametrize("name", [*CACHE_V1, *CACHE_V2, "ACTIONS_RUNTIME_TOKEN", "GITHUB_ENV"])
+@pytest.mark.parametrize("newline", ["\r", "\n"])
+def test_sccache_action_rejects_newlines_without_leaking_credentials(tmp_path, name, newline) -> None:
+    """Reject multiline settings without logging credentials."""
+
+
 def test_sccache_gha_setup() -> None:
     """Compiling jobs enable the hosted compiler cache."""
 
@@ -1278,6 +1426,11 @@ def test_check_runs_one_job_per_crate_on_every_runner() -> None:
     jobs = check["jobs"]
     crates = "${{ fromJSON(needs.changes.outputs.crates) }}"
     assert jobs["crate"]["strategy"] == {"fail-fast": False, "matrix": {"include": crates}}
+    assert jobs["crate"]["runs-on"] == "ubuntu-26.04"
+    assert jobs["crate"]["steps"][-1]["env"]["CHECK_GROUPS"] == "${{ matrix.groups }},test-benches,test-bdd,test-default"
+    assert jobs["check-release-gates"]["strategy"]["matrix"]["suite"] == [
+        "clippy", "release-clippy", "release-hack", "release-resolution"
+    ]
     cross = jobs["check-cross-os"]
     assert cross["strategy"] == {
         "fail-fast": False,
@@ -1517,6 +1670,8 @@ given.files.'ci/workflows_test.py' = '''
 from __future__ import annotations
 
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -1682,6 +1837,50 @@ def test_shared_tastemaker_definitions_lint_every_product_and_build_only_tastema
     assert "memory" in row["tests"].split(",")
 
 
+CACHE_V1 = {"ACTIONS_CACHE_URL": "https://cache.example/"}
+CACHE_V2 = {"ACTIONS_RESULTS_URL": "https://results.example/", "ACTIONS_CACHE_SERVICE_V2": "True"}
+
+
+def run_cache_action(env):
+    node = shutil.which("node")
+    assert node
+    script = DIRECTORY.parent / "scripts/sccache-gha.js"
+    return subprocess.run([node, script], env=env, capture_output=True, text=True)
+
+
+@pytest.mark.parametrize(("settings", "expected"), [
+    (CACHE_V2, CACHE_V2),
+    (CACHE_V2 | {"ACTIONS_CACHE_SERVICE_V2": "1"}, CACHE_V2 | {"ACTIONS_CACHE_SERVICE_V2": "1"}),
+    (CACHE_V2 | {"ACTIONS_CACHE_URL": ""}, CACHE_V2),
+    (CACHE_V2 | CACHE_V1, CACHE_V2 | CACHE_V1),
+    (CACHE_V1, CACHE_V1),
+    (CACHE_V1 | CACHE_V2 | {"ACTIONS_CACHE_SERVICE_V2": "false"}, CACHE_V1),
+    (CACHE_V1 | CACHE_V2 | {"ACTIONS_RESULTS_URL": ""}, CACHE_V1),
+])
+def test_sccache_action_exports_only_masked_cache_settings(tmp_path, settings, expected) -> None:
+    """Export the selected settings after masking the token."""
+
+
+@pytest.mark.parametrize("settings", [
+    {},
+    {"ACTIONS_CACHE_URL": "", "ACTIONS_RESULTS_URL": "", "ACTIONS_CACHE_SERVICE_V2": "true"},
+    {"ACTIONS_RESULTS_URL": "https://results.example/"},
+    CACHE_V2 | {"ACTIONS_CACHE_SERVICE_V2": "false"},
+    CACHE_V2 | {"ACTIONS_RUNTIME_TOKEN": None},
+    CACHE_V1 | {"ACTIONS_RUNTIME_TOKEN": ""},
+    CACHE_V1 | {"GITHUB_ENV": None},
+    CACHE_V2 | {"GITHUB_ENV": ""},
+])
+def test_sccache_action_skips_incomplete_settings(tmp_path, settings) -> None:
+    """Leave the environment untouched without a usable cache."""
+
+
+@pytest.mark.parametrize("name", [*CACHE_V1, *CACHE_V2, "ACTIONS_RUNTIME_TOKEN", "GITHUB_ENV"])
+@pytest.mark.parametrize("newline", ["\r", "\n"])
+def test_sccache_action_rejects_newlines_without_leaking_credentials(tmp_path, name, newline) -> None:
+    """Reject multiline settings without logging credentials."""
+
+
 def test_sccache_gha_setup() -> None:
     """Compiling jobs enable the hosted compiler cache."""
 
@@ -1696,6 +1895,11 @@ def test_check_runs_one_job_per_crate_on_every_runner() -> None:
     jobs = check["jobs"]
     crates = "${{ fromJSON(needs.changes.outputs.crates) }}"
     assert jobs["crate"]["strategy"] == {"fail-fast": False, "matrix": {"include": crates}}
+    assert jobs["crate"]["runs-on"] == "ubuntu-26.04"
+    assert jobs["crate"]["steps"][-1]["env"]["CHECK_GROUPS"] == "${{ matrix.groups }},test-benches,test-bdd,test-default"
+    assert jobs["check-release-gates"]["strategy"]["matrix"]["suite"] == [
+        "clippy", "release-clippy", "release-hack", "release-resolution"
+    ]
     cross = jobs["check-cross-os"]
     assert cross["strategy"] == {
         "fail-fast": False,
@@ -1970,6 +2174,8 @@ given.files.'ci/workflows_test.py' = '''
 from __future__ import annotations
 
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -2135,6 +2341,50 @@ def test_shared_tastemaker_definitions_lint_every_product_and_build_only_tastema
     assert "memory" in row["tests"].split(",")
 
 
+CACHE_V1 = {"ACTIONS_CACHE_URL": "https://cache.example/"}
+CACHE_V2 = {"ACTIONS_RESULTS_URL": "https://results.example/", "ACTIONS_CACHE_SERVICE_V2": "True"}
+
+
+def run_cache_action(env):
+    node = shutil.which("node")
+    assert node
+    script = DIRECTORY.parent / "scripts/sccache-gha.js"
+    return subprocess.run([node, script], env=env, capture_output=True, text=True)
+
+
+@pytest.mark.parametrize(("settings", "expected"), [
+    (CACHE_V2, CACHE_V2),
+    (CACHE_V2 | {"ACTIONS_CACHE_SERVICE_V2": "1"}, CACHE_V2 | {"ACTIONS_CACHE_SERVICE_V2": "1"}),
+    (CACHE_V2 | {"ACTIONS_CACHE_URL": ""}, CACHE_V2),
+    (CACHE_V2 | CACHE_V1, CACHE_V2 | CACHE_V1),
+    (CACHE_V1, CACHE_V1),
+    (CACHE_V1 | CACHE_V2 | {"ACTIONS_CACHE_SERVICE_V2": "false"}, CACHE_V1),
+    (CACHE_V1 | CACHE_V2 | {"ACTIONS_RESULTS_URL": ""}, CACHE_V1),
+])
+def test_sccache_action_exports_only_masked_cache_settings(tmp_path, settings, expected) -> None:
+    """Export the selected settings after masking the token."""
+
+
+@pytest.mark.parametrize("settings", [
+    {},
+    {"ACTIONS_CACHE_URL": "", "ACTIONS_RESULTS_URL": "", "ACTIONS_CACHE_SERVICE_V2": "true"},
+    {"ACTIONS_RESULTS_URL": "https://results.example/"},
+    CACHE_V2 | {"ACTIONS_CACHE_SERVICE_V2": "false"},
+    CACHE_V2 | {"ACTIONS_RUNTIME_TOKEN": None},
+    CACHE_V1 | {"ACTIONS_RUNTIME_TOKEN": ""},
+    CACHE_V1 | {"GITHUB_ENV": None},
+    CACHE_V2 | {"GITHUB_ENV": ""},
+])
+def test_sccache_action_skips_incomplete_settings(tmp_path, settings) -> None:
+    """Leave the environment untouched without a usable cache."""
+
+
+@pytest.mark.parametrize("name", [*CACHE_V1, *CACHE_V2, "ACTIONS_RUNTIME_TOKEN", "GITHUB_ENV"])
+@pytest.mark.parametrize("newline", ["\r", "\n"])
+def test_sccache_action_rejects_newlines_without_leaking_credentials(tmp_path, name, newline) -> None:
+    """Reject multiline settings without logging credentials."""
+
+
 def test_sccache_gha_setup() -> None:
     """Compiling jobs enable the hosted compiler cache."""
 
@@ -2149,6 +2399,11 @@ def test_check_runs_one_job_per_crate_on_every_runner() -> None:
     jobs = check["jobs"]
     crates = "${{ fromJSON(needs.changes.outputs.crates) }}"
     assert jobs["crate"]["strategy"] == {"fail-fast": False, "matrix": {"include": crates}}
+    assert jobs["crate"]["runs-on"] == "ubuntu-26.04"
+    assert jobs["crate"]["steps"][-1]["env"]["CHECK_GROUPS"] == "${{ matrix.groups }},test-benches,test-bdd,test-default"
+    assert jobs["check-release-gates"]["strategy"]["matrix"]["suite"] == [
+        "clippy", "release-clippy", "release-hack", "release-resolution"
+    ]
     cross = jobs["check-cross-os"]
     assert cross["strategy"] == {
         "fail-fast": False,
@@ -2414,6 +2669,8 @@ given.files.'ci/workflows_test.py' = '''
 from __future__ import annotations
 
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -2579,6 +2836,50 @@ def test_shared_tastemaker_definitions_lint_every_product_and_build_only_tastema
     assert "memory" in row["tests"].split(",")
 
 
+CACHE_V1 = {"ACTIONS_CACHE_URL": "https://cache.example/"}
+CACHE_V2 = {"ACTIONS_RESULTS_URL": "https://results.example/", "ACTIONS_CACHE_SERVICE_V2": "True"}
+
+
+def run_cache_action(env):
+    node = shutil.which("node")
+    assert node
+    script = DIRECTORY.parent / "scripts/sccache-gha.js"
+    return subprocess.run([node, script], env=env, capture_output=True, text=True)
+
+
+@pytest.mark.parametrize(("settings", "expected"), [
+    (CACHE_V2, CACHE_V2),
+    (CACHE_V2 | {"ACTIONS_CACHE_SERVICE_V2": "1"}, CACHE_V2 | {"ACTIONS_CACHE_SERVICE_V2": "1"}),
+    (CACHE_V2 | {"ACTIONS_CACHE_URL": ""}, CACHE_V2),
+    (CACHE_V2 | CACHE_V1, CACHE_V2 | CACHE_V1),
+    (CACHE_V1, CACHE_V1),
+    (CACHE_V1 | CACHE_V2 | {"ACTIONS_CACHE_SERVICE_V2": "false"}, CACHE_V1),
+    (CACHE_V1 | CACHE_V2 | {"ACTIONS_RESULTS_URL": ""}, CACHE_V1),
+])
+def test_sccache_action_exports_only_masked_cache_settings(tmp_path, settings, expected) -> None:
+    """Export the selected settings after masking the token."""
+
+
+@pytest.mark.parametrize("settings", [
+    {},
+    {"ACTIONS_CACHE_URL": "", "ACTIONS_RESULTS_URL": "", "ACTIONS_CACHE_SERVICE_V2": "true"},
+    {"ACTIONS_RESULTS_URL": "https://results.example/"},
+    CACHE_V2 | {"ACTIONS_CACHE_SERVICE_V2": "false"},
+    CACHE_V2 | {"ACTIONS_RUNTIME_TOKEN": None},
+    CACHE_V1 | {"ACTIONS_RUNTIME_TOKEN": ""},
+    CACHE_V1 | {"GITHUB_ENV": None},
+    CACHE_V2 | {"GITHUB_ENV": ""},
+])
+def test_sccache_action_skips_incomplete_settings(tmp_path, settings) -> None:
+    """Leave the environment untouched without a usable cache."""
+
+
+@pytest.mark.parametrize("name", [*CACHE_V1, *CACHE_V2, "ACTIONS_RUNTIME_TOKEN", "GITHUB_ENV"])
+@pytest.mark.parametrize("newline", ["\r", "\n"])
+def test_sccache_action_rejects_newlines_without_leaking_credentials(tmp_path, name, newline) -> None:
+    """Reject multiline settings without logging credentials."""
+
+
 def test_sccache_gha_setup() -> None:
     """Compiling jobs enable the hosted compiler cache."""
 
@@ -2593,6 +2894,11 @@ def test_check_runs_one_job_per_crate_on_every_runner() -> None:
     jobs = check["jobs"]
     crates = "${{ fromJSON(needs.changes.outputs.crates) }}"
     assert jobs["crate"]["strategy"] == {"fail-fast": False, "matrix": {"include": crates}}
+    assert jobs["crate"]["runs-on"] == "ubuntu-26.04"
+    assert jobs["crate"]["steps"][-1]["env"]["CHECK_GROUPS"] == "${{ matrix.groups }},test-benches,test-bdd,test-default"
+    assert jobs["check-release-gates"]["strategy"]["matrix"]["suite"] == [
+        "clippy", "release-clippy", "release-hack", "release-resolution"
+    ]
     cross = jobs["check-cross-os"]
     assert cross["strategy"] == {
         "fail-fast": False,

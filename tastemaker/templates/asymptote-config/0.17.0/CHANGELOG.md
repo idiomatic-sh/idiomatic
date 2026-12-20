@@ -1,6 +1,6 @@
 ## 0.17.0
 
-Scope coverage and feature checks to CI_PACKAGES. Run all-target checks and BDD in cross-os.
+Scope coverage and feature checks to CI_PACKAGES. Keep cross-os checks and select benches, BDD and default-feature tests independently on Linux.
 
 ## 0.16.0
 

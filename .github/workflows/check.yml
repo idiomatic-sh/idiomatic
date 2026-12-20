@@ -384,7 +384,7 @@ jobs:
       fail-fast: false
       matrix:
         workspace: ${{ fromJSON(needs.changes.outputs.workspaces) }}
-        suite: [release-clippy, release-hack, release-resolution]
+        suite: [clippy, release-clippy, release-hack, release-resolution]
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -631,7 +631,7 @@ jobs:
       - env:
           PRODUCT: ${{ matrix.product }}
           CI_PACKAGES: ${{ matrix.package }}
-          CHECK_GROUPS: ${{ matrix.groups }},test-benches
+          CHECK_GROUPS: ${{ matrix.groups }},test-benches,test-bdd,test-default
         run: asymptote check --format github --timings=tree --root "projects/$PRODUCT" --groups "$CHECK_GROUPS"
   check-perf:
     name: check-perf (${{ matrix.product }})

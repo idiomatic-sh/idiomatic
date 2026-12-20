@@ -1,6 +1,6 @@
 ## 0.3.5
 
-Require the sccache setup proof and check crate coverage, bench selection and parallel release gates.
+Require sccache setup and credential handling tests. Check per-crate Linux benches, BDD and default features alongside parallel Clippy and release gates.
 
 ## 0.3.4
 
