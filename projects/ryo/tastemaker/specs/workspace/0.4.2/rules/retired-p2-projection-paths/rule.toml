@@ -8,7 +8,36 @@ let imports = select file, target from "static-import";
 let references = select file, target from "reference";
 let paths = union(left=imports, right=references);
 let direct = extend(from=paths, values={"prefix":""});
-let modules = select file, binding, target from "static-import" where matches(target, "^(::)?(ra_ap_syntax|std(::thread|::sync)?)$");
+let all-imports = select occurrence as id, file, binding, target from "static-import";
+let bare-edges = select l.id as src, r.id as dst from all-imports as l join all-imports as r on l.file = r.file and r.target = l.binding;
+let alias-reach = closure(edges=bare-edges, source="src", destination="dst");
+let ra-direct = select id, file, binding from all-imports where matches(target, "^(::)?ra_ap_syntax$");
+let ra-dst = select r.dst as id from alias-reach as r join ra-direct as d on r.src = d.id;
+let ra-chained = select i.id as id, i.file as file, i.binding as binding from all-imports as i join ra-dst as d on i.id = d.id;
+let ra-bindings = union(left=ra-direct, right=ra-chained);
+let ra-mods = extend(from=ra-bindings, values={"target":"ra_ap_syntax"});
+let std-direct = select id, file, binding from all-imports where matches(target, "^(::)?std$");
+let std-dst = select r.dst as id from alias-reach as r join std-direct as d on r.src = d.id;
+let std-chained = select i.id as id, i.file as file, i.binding as binding from all-imports as i join std-dst as d on i.id = d.id;
+let std-bindings = union(left=std-direct, right=std-chained);
+let std-mods = extend(from=std-bindings, values={"target":"std"});
+let thread-direct = select id, file, binding from all-imports where matches(target, "^(::)?std::thread$");
+let thread-via-std = select i.id as id, i.file as file, i.binding as binding from all-imports as i join std-bindings as s on i.file = s.file where i.target = concat(s.binding, "::thread");
+let thread-base = union(left=thread-direct, right=thread-via-std);
+let thread-dst = select r.dst as id from alias-reach as r join thread-base as d on r.src = d.id;
+let thread-chained = select i.id as id, i.file as file, i.binding as binding from all-imports as i join thread-dst as d on i.id = d.id;
+let thread-bindings = union(left=thread-base, right=thread-chained);
+let thread-mods = extend(from=thread-bindings, values={"target":"std::thread"});
+let sync-direct = select id, file, binding from all-imports where matches(target, "^(::)?std::sync$");
+let sync-via-std = select i.id as id, i.file as file, i.binding as binding from all-imports as i join std-bindings as s on i.file = s.file where i.target = concat(s.binding, "::sync");
+let sync-base = union(left=sync-direct, right=sync-via-std);
+let sync-dst = select r.dst as id from alias-reach as r join sync-base as d on r.src = d.id;
+let sync-chained = select i.id as id, i.file as file, i.binding as binding from all-imports as i join sync-dst as d on i.id = d.id;
+let sync-bindings = union(left=sync-base, right=sync-chained);
+let sync-mods = extend(from=sync-bindings, values={"target":"std::sync"});
+let mods-a = union(left=ra-mods, right=std-mods);
+let mods-b = union(left=thread-mods, right=sync-mods);
+let modules = union(left=mods-a, right=mods-b);
 let qualified = select p.file as file, p.target as target, m.target as prefix from paths as p join modules as m on p.file = m.file where starts_with(p.target, concat(m.binding, "::"));
 let members = replace(from=qualified, text="target", pattern="^[^:]+", replacement="", output="suffix");
 let written = select file, target, prefix, target as suffix from direct;
@@ -87,12 +116,14 @@ then.findings = []
 
 [[scenarios]]
 id = "aliased-path"
-scenario = "Using the imported parent also fails."
+scenario = "Using the imported parent or chained module aliases also fails."
 given.files.'crates/languages/adapters/rust/src/root.rs' = "use ra_ap_syntax as syntax; struct State(syntax::Parse<Tree>);"
 given.files.'crates/languages/adapters/typescript/src/root.rs' = "use std::thread; fn walk() { thread::scope(run); }"
 given.files.'crates/languages/adapters/typescript/src/other.rs' = "use std::sync as s; fn start() { s::mpsc::channel(); }"
+given.files.'crates/languages/adapters/typescript/src/chained.rs' = "use std as s; use s::thread; fn walk() { thread::scope(run); }"
 then.findings = [
   { path = "crates/languages/adapters/rust/src/root.rs" },
   { path = "crates/languages/adapters/typescript/src/root.rs" },
   { path = "crates/languages/adapters/typescript/src/other.rs" },
+  { path = "crates/languages/adapters/typescript/src/chained.rs" },
 ]
