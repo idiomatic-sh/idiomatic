@@ -45,6 +45,7 @@ def test_crates_and_lock_crates_are_read_from_asymptote_manifest(tmp_path) -> No
         'run = ["cargo", "nextest", "run", "--locked", "-p", "idiomatic-sh-ryo-table"]\n\n'
         '[[tools]]\nid = "engine/test"\ngroups = ["crate/engine", "crate-test", "pr"]\n'
         'run = ["cargo", "nextest", "run", "--locked", "-p", "idiomatic-sh-ryo-engine"]\n\n'
+        '[[tools]]\nid = "coverage/table"\ngroups = ["coverage", "coverage/table"]\noutput = "bmf"\n\n'
         '[[tools]]\nid = "memory-allocation"\ngroups = ["crate/engine", "memory", "pr"]\noutput = "bmf"\n'
         'run = ["bash", "-c", "true"]\n'
     )

@@ -1,6 +1,8 @@
 description = "A product's asymptote configuration: the tools whose findings its lock ratchets, each in the group it runs with. The clippy tools cap denied lints to warnings and forward only the denied codes, so the lock judges the denied set."
 why = "The pre-commit hook runs lint. The merge gate runs workspace and cross-platform checks before tagging. The cross-os group runs default-feature tests and BDD for CI_PACKAGES or the whole workspace. Linux runs all-feature crate proofs, stable doctests, benches and BDD with separate workspace Clippy gates."
-params = { cli = { type = "string", description = "The command line crate directory relative to the product root (e.g. `cli` or `crates/edges/cli`)." } }
+params.product = { type = "string", description = "The product name in Cargo package names." }
+params.external = { type = "string", description = "Space-separated paths of workspace packages outside the product directory." }
+params.cli = { type = "string", description = "The command line crate directory relative to the product root (e.g. `cli` or `crates/edges/cli`)." }
 content = '''
 [[tools]]
 id = "cargo-fmt"
@@ -99,12 +101,28 @@ groups = ["dylint"]
 run = ["bash", "-c", "set -o pipefail; cargo metadata --no-deps --locked --format-version 1 | jq -r '.packages[] | select(.publish != []) | \"--package=\" + .name' | xargs cargo dylint --path ../../tools/lints -- --all-targets --all-features --locked"]
 timeout-seconds = 3600
 
+{% set command = {"name": "cli", "path": cli} -%}
+{% set members = instances.crate | default(instances["coverage-member"] | default([command])) -%}
+{% set prefix = "idiomatic-sh-" ~ product -%}
+{% for member in members + (external | split(" ") | list) if member -%}
+{% if member is string -%}
+{% set path = member -%}
+{% set short = path | split("/") | list | last -%}
+{% else -%}
+{% set path = member.path -%}
+{% set short = member.short | default(member.name) | kebab -%}
+{% endif -%}
+{% set package = prefix if path == cli else prefix ~ "-" ~ short -%}
 [[tools]]
-id = "coverage"
-groups = ["coverage"]
-# Line coverage, a report with no threshold: the run fails only when a test does.
-run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "coverage"]
+id = "coverage/{{ short }}"
+groups = ["coverage", "coverage/{{ short }}"]
+target = "{{ path }}/**"
+run = ["python3", "../../ci/scripts/checks/coverage_bmf.py", "--package", "{{ package }}", "--benchmark", "{{ short }}"]
+output = "bmf"
+higher-is-better = ["line-percent", "region-percent"]
+tolerance-percent = { line-percent = 2, region-percent = 2 }
 timeout-seconds = 3600
+{% endfor %}
 
 [[tools]]
 id = "cargo-msrv"
@@ -131,7 +149,7 @@ timeout-seconds = 7200
 '''
 
 [given]
-params = { cli = "cli" }
+params = { cli = "cli", product = "demo", external = "" }
 file = 'asymptote.toml'
 
 [[scenarios]]
@@ -236,10 +254,13 @@ run = ["bash", "-c", "set -o pipefail; cargo metadata --no-deps --locked --forma
 timeout-seconds = 3600
 
 [[tools]]
-id = "coverage"
-groups = ["coverage"]
-# Line coverage, a report with no threshold: the run fails only when a test does.
-run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "coverage"]
+id = "coverage/cli"
+groups = ["coverage", "coverage/cli"]
+target = "cli/**"
+run = ["python3", "../../ci/scripts/checks/coverage_bmf.py", "--package", "idiomatic-sh-demo", "--benchmark", "cli"]
+output = "bmf"
+higher-is-better = ["line-percent", "region-percent"]
+tolerance-percent = { line-percent = 2, region-percent = 2 }
 timeout-seconds = 3600
 
 [[tools]]
@@ -368,10 +389,13 @@ run = ["bash", "-c", "set -o pipefail; cargo metadata --no-deps --locked --forma
 timeout-seconds = 3600
 
 [[tools]]
-id = "coverage"
-groups = ["coverage"]
-# Line coverage, a report with no threshold: the run fails only when a test does.
-run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "coverage"]
+id = "coverage/cli"
+groups = ["coverage", "coverage/cli"]
+target = "cli/**"
+run = ["python3", "../../ci/scripts/checks/coverage_bmf.py", "--package", "idiomatic-sh-demo", "--benchmark", "cli"]
+output = "bmf"
+higher-is-better = ["line-percent", "region-percent"]
+tolerance-percent = { line-percent = 2, region-percent = 2 }
 timeout-seconds = 3600
 
 [[tools]]
@@ -500,10 +524,13 @@ run = ["bash", "-c", "set -o pipefail; cargo metadata --no-deps --locked --forma
 timeout-seconds = 3600
 
 [[tools]]
-id = "coverage"
-groups = ["coverage"]
-# Line coverage, a report with no threshold: the run fails only when a test does.
-run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "coverage"]
+id = "coverage/cli"
+groups = ["coverage", "coverage/cli"]
+target = "cli/**"
+run = ["python3", "../../ci/scripts/checks/coverage_bmf.py", "--package", "idiomatic-sh-demo", "--benchmark", "cli"]
+output = "bmf"
+higher-is-better = ["line-percent", "region-percent"]
+tolerance-percent = { line-percent = 2, region-percent = 2 }
 timeout-seconds = 3600
 
 [[tools]]
@@ -637,10 +664,13 @@ run = ["bash", "-c", "set -o pipefail; cargo metadata --no-deps --locked --forma
 timeout-seconds = 3600
 
 [[tools]]
-id = "coverage"
-groups = ["coverage"]
-# Line coverage, a report with no threshold: the run fails only when a test does.
-run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "coverage"]
+id = "coverage/cli"
+groups = ["coverage", "coverage/cli"]
+target = "cli/**"
+run = ["python3", "../../ci/scripts/checks/coverage_bmf.py", "--package", "idiomatic-sh-demo", "--benchmark", "cli"]
+output = "bmf"
+higher-is-better = ["line-percent", "region-percent"]
+tolerance-percent = { line-percent = 2, region-percent = 2 }
 timeout-seconds = 3600
 
 [[tools]]
@@ -769,10 +799,13 @@ run = ["bash", "-c", "set -o pipefail; cargo metadata --no-deps --locked --forma
 timeout-seconds = 3600
 
 [[tools]]
-id = "coverage"
-groups = ["coverage"]
-# Line coverage, a report with no threshold: the run fails only when a test does.
-run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "coverage"]
+id = "coverage/cli"
+groups = ["coverage", "coverage/cli"]
+target = "cli/**"
+run = ["python3", "../../ci/scripts/checks/coverage_bmf.py", "--package", "idiomatic-sh-demo", "--benchmark", "cli"]
+output = "bmf"
+higher-is-better = ["line-percent", "region-percent"]
+tolerance-percent = { line-percent = 2, region-percent = 2 }
 timeout-seconds = 3600
 
 [[tools]]
@@ -899,10 +932,13 @@ run = ["bash", "-c", "set -o pipefail; cargo metadata --no-deps --locked --forma
 timeout-seconds = 3600
 
 [[tools]]
-id = "coverage"
-groups = ["coverage"]
-# Line coverage, a report with no threshold: the run fails only when a test does.
-run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "coverage"]
+id = "coverage/cli"
+groups = ["coverage", "coverage/cli"]
+target = "cli/**"
+run = ["python3", "../../ci/scripts/checks/coverage_bmf.py", "--package", "idiomatic-sh-demo", "--benchmark", "cli"]
+output = "bmf"
+higher-is-better = ["line-percent", "region-percent"]
+tolerance-percent = { line-percent = 2, region-percent = 2 }
 timeout-seconds = 3600
 
 [[tools]]
@@ -1029,10 +1065,13 @@ run = ["bash", "-c", "set -o pipefail; cargo metadata --no-deps --locked --forma
 timeout-seconds = 3600
 
 [[tools]]
-id = "coverage"
-groups = ["coverage"]
-# Line coverage, a report with no threshold: the run fails only when a test does.
-run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "coverage"]
+id = "coverage/cli"
+groups = ["coverage", "coverage/cli"]
+target = "cli/**"
+run = ["python3", "../../ci/scripts/checks/coverage_bmf.py", "--package", "idiomatic-sh-demo", "--benchmark", "cli"]
+output = "bmf"
+higher-is-better = ["line-percent", "region-percent"]
+tolerance-percent = { line-percent = 2, region-percent = 2 }
 timeout-seconds = 3600
 
 [[tools]]
@@ -1161,10 +1200,13 @@ run = ["bash", "-c", "set -o pipefail; cargo metadata --no-deps --locked --forma
 timeout-seconds = 3600
 
 [[tools]]
-id = "coverage"
-groups = ["coverage"]
-# Line coverage, a report with no threshold: the run fails only when a test does.
-run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "coverage"]
+id = "coverage/cli"
+groups = ["coverage", "coverage/cli"]
+target = "cli/**"
+run = ["python3", "../../ci/scripts/checks/coverage_bmf.py", "--package", "idiomatic-sh-demo", "--benchmark", "cli"]
+output = "bmf"
+higher-is-better = ["line-percent", "region-percent"]
+tolerance-percent = { line-percent = 2, region-percent = 2 }
 timeout-seconds = 3600
 
 [[tools]]
@@ -1292,10 +1334,13 @@ run = ["bash", "-c", "set -o pipefail; cargo metadata --no-deps --locked --forma
 timeout-seconds = 3600
 
 [[tools]]
-id = "coverage"
-groups = ["coverage"]
-# Line coverage, a report with no threshold: the run fails only when a test does.
-run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "coverage"]
+id = "coverage/cli"
+groups = ["coverage", "coverage/cli"]
+target = "cli/**"
+run = ["python3", "../../ci/scripts/checks/coverage_bmf.py", "--package", "idiomatic-sh-demo", "--benchmark", "cli"]
+output = "bmf"
+higher-is-better = ["line-percent", "region-percent"]
+tolerance-percent = { line-percent = 2, region-percent = 2 }
 timeout-seconds = 3600
 
 [[tools]]
@@ -1423,10 +1468,13 @@ run = ["bash", "-c", "set -o pipefail; cargo metadata --no-deps --locked --forma
 timeout-seconds = 3600
 
 [[tools]]
-id = "coverage"
-groups = ["coverage"]
-# Line coverage, a report with no threshold: the run fails only when a test does.
-run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "coverage"]
+id = "coverage/cli"
+groups = ["coverage", "coverage/cli"]
+target = "cli/**"
+run = ["python3", "../../ci/scripts/checks/coverage_bmf.py", "--package", "idiomatic-sh-demo", "--benchmark", "cli"]
+output = "bmf"
+higher-is-better = ["line-percent", "region-percent"]
+tolerance-percent = { line-percent = 2, region-percent = 2 }
 timeout-seconds = 3600
 
 [[tools]]
@@ -1552,10 +1600,13 @@ run = ["bash", "-c", "set -o pipefail; cargo metadata --no-deps --locked --forma
 timeout-seconds = 3600
 
 [[tools]]
-id = "coverage"
-groups = ["coverage"]
-# Line coverage, a report with no threshold: the run fails only when a test does.
-run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "coverage"]
+id = "coverage/cli"
+groups = ["coverage", "coverage/cli"]
+target = "cli/**"
+run = ["python3", "../../ci/scripts/checks/coverage_bmf.py", "--package", "idiomatic-sh-demo", "--benchmark", "cli"]
+output = "bmf"
+higher-is-better = ["line-percent", "region-percent"]
+tolerance-percent = { line-percent = 2, region-percent = 2 }
 timeout-seconds = 3600
 
 [[tools]]
@@ -1684,10 +1735,13 @@ run = ["bash", "-c", "set -o pipefail; cargo metadata --no-deps --locked --forma
 timeout-seconds = 3600
 
 [[tools]]
-id = "coverage"
-groups = ["coverage"]
-# Line coverage, a report with no threshold: the run fails only when a test does.
-run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "coverage"]
+id = "coverage/cli"
+groups = ["coverage", "coverage/cli"]
+target = "cli/**"
+run = ["python3", "../../ci/scripts/checks/coverage_bmf.py", "--package", "idiomatic-sh-demo", "--benchmark", "cli"]
+output = "bmf"
+higher-is-better = ["line-percent", "region-percent"]
+tolerance-percent = { line-percent = 2, region-percent = 2 }
 timeout-seconds = 3600
 
 [[tools]]
@@ -1815,10 +1869,13 @@ run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "hack"]
 timeout-seconds = 3600
 
 [[tools]]
-id = "coverage"
-groups = ["coverage"]
-# Line coverage, a report with no threshold: the run fails only when a test does.
-run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "coverage"]
+id = "coverage/cli"
+groups = ["coverage", "coverage/cli"]
+target = "cli/**"
+run = ["python3", "../../ci/scripts/checks/coverage_bmf.py", "--package", "idiomatic-sh-demo", "--benchmark", "cli"]
+output = "bmf"
+higher-is-better = ["line-percent", "region-percent"]
+tolerance-percent = { line-percent = 2, region-percent = 2 }
 timeout-seconds = 3600
 
 [[tools]]
@@ -1852,7 +1909,7 @@ then.findings = [
 
 [[scenarios]]
 id = 'no-coverage'
-scenario = 'Asymptote does not run coverage.'
+scenario = 'A workspace without a per-crate coverage ratchet fails.'
 given.files.'asymptote.toml' = '''
 [[tools]]
 id = "cargo-fmt"
@@ -1975,6 +2032,19 @@ timeout-seconds = 7200
 
 '''
 then.findings = [
+  { rule = 'asymptote-config#template', path = 'asymptote.toml' },
+  { rule = 'asymptote-config#template', path = 'asymptote.toml' },
+  { rule = 'asymptote-config#template', path = 'asymptote.toml' },
+  { rule = 'asymptote-config#template', path = 'asymptote.toml' },
+  { rule = 'asymptote-config#template', path = 'asymptote.toml' },
+  { rule = 'asymptote-config#template', path = 'asymptote.toml' },
+  { rule = 'asymptote-config#template', path = 'asymptote.toml' },
+  { rule = 'asymptote-config#template', path = 'asymptote.toml' },
+  { rule = 'asymptote-config#template', path = 'asymptote.toml' },
+  { rule = 'asymptote-config#template', path = 'asymptote.toml' },
+  { rule = 'asymptote-config#template', path = 'asymptote.toml' },
+  { rule = 'asymptote-config#template', path = 'asymptote.toml' },
+  { rule = 'asymptote-config#template', path = 'asymptote.toml' },
   { rule = 'asymptote-config#template', path = 'asymptote.toml' },
   { rule = 'asymptote-config#template', path = 'asymptote.toml' },
   { rule = 'asymptote-config#template', path = 'asymptote.toml' },
@@ -2082,10 +2152,13 @@ run = ["bash", "-c", "set -o pipefail; cargo metadata --no-deps --locked --forma
 timeout-seconds = 3600
 
 [[tools]]
-id = "coverage"
-groups = ["coverage"]
-# Line coverage, a report with no threshold: the run fails only when a test does.
-run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "coverage"]
+id = "coverage/cli"
+groups = ["coverage", "coverage/cli"]
+target = "cli/**"
+run = ["python3", "../../ci/scripts/checks/coverage_bmf.py", "--package", "idiomatic-sh-demo", "--benchmark", "cli"]
+output = "bmf"
+higher-is-better = ["line-percent", "region-percent"]
+tolerance-percent = { line-percent = 2, region-percent = 2 }
 timeout-seconds = 3600
 
 [[tools]]
@@ -2224,10 +2297,13 @@ run = ["bash", "-c", "set -o pipefail; cargo metadata --no-deps --locked --forma
 timeout-seconds = 3600
 
 [[tools]]
-id = "coverage"
-groups = ["coverage"]
-# Line coverage, a report with no threshold: the run fails only when a test does.
-run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "coverage"]
+id = "coverage/cli"
+groups = ["coverage", "coverage/cli"]
+target = "cli/**"
+run = ["python3", "../../ci/scripts/checks/coverage_bmf.py", "--package", "idiomatic-sh-demo", "--benchmark", "cli"]
+output = "bmf"
+higher-is-better = ["line-percent", "region-percent"]
+tolerance-percent = { line-percent = 2, region-percent = 2 }
 timeout-seconds = 3600
 
 [[tools]]
@@ -2360,10 +2436,13 @@ run = ["bash", "-c", "set -o pipefail; cargo metadata --no-deps --locked --forma
 timeout-seconds = 3600
 
 [[tools]]
-id = "coverage"
-groups = ["coverage"]
-# Line coverage, a report with no threshold: the run fails only when a test does.
-run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "coverage"]
+id = "coverage/cli"
+groups = ["coverage", "coverage/cli"]
+target = "cli/**"
+run = ["python3", "../../ci/scripts/checks/coverage_bmf.py", "--package", "idiomatic-sh-demo", "--benchmark", "cli"]
+output = "bmf"
+higher-is-better = ["line-percent", "region-percent"]
+tolerance-percent = { line-percent = 2, region-percent = 2 }
 timeout-seconds = 3600
 
 [[tools]]

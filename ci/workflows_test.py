@@ -941,8 +941,13 @@ def test_check_runs_one_job_per_crate_on_every_runner() -> None:
     crates = "${{ fromJSON(needs.changes.outputs.crates) }}"
     assert jobs["crate"]["strategy"] == {"fail-fast": False, "matrix": {"include": crates}}
     assert jobs["check-coverage"]["strategy"] == jobs["crate"]["strategy"]
-    for name in ("crate", "check-coverage"):
-        assert jobs[name]["steps"][-1]["env"]["CI_PACKAGES"] == "${{ matrix.package }}"
+    assert jobs["crate"]["steps"][-1]["env"]["CI_PACKAGES"] == "${{ matrix.package }}"
+    coverage = jobs["check-coverage"]["steps"][-1]
+    assert coverage["env"] == {
+        "PRODUCT": "${{ matrix.product }}",
+        "CHECK_GROUPS": "${{ matrix.coverage_group }}",
+    }
+    assert coverage["run"].endswith(' --groups "$CHECK_GROUPS"')
     assert jobs["crate"]["runs-on"] == "ubuntu-26.04"
     assert jobs["crate"]["steps"][-1]["env"]["CHECK_GROUPS"] == "${{ matrix.groups }},test-benches,test-bdd"
     assert jobs["check-gates"]["strategy"]["matrix"]["suite"] == [
@@ -962,9 +967,28 @@ def test_check_runs_one_job_per_crate_on_every_runner() -> None:
     for product in ("ryo", "tastemaker", "asymptote"):
         plan = selection.run(ChangesRequest("workflow_dispatch", product))
         rows = selection.crate_rows(plan)
-        assert [(row["groups"], row["package"]) for row in rows] == [
-            (f"crate/{short}", package) for short, package in selection.manifest.crates(product)
+        crates = selection.manifest.crates(product)
+        assert [(row["groups"], row["coverage_group"], row["package"]) for row in rows] == [
+            (f"crate/{short}", f"coverage/{short}", package) for short, package in crates
         ]
+        tools = tomllib.loads(read(ROOT / f"projects/{product}/asymptote.toml"))["tools"]
+        by_id = {tool["id"]: tool for tool in tools}
+        assert {tool["id"] for tool in tools if "coverage" in tool["groups"]} == {
+            f"coverage/{short}" for short, _ in crates
+        }
+        for short, package in crates:
+            group = f"coverage/{short}"
+            tool, = [item for item in tools if group in item["groups"]]
+            assert tool == {
+                "id": group,
+                "groups": ["coverage", group],
+                "target": by_id[f"{short}/test"]["target"],
+                "run": ["python3", "../../ci/scripts/checks/coverage_bmf.py", "--package", package, "--benchmark", short],
+                "output": "bmf",
+                "higher-is-better": ["line-percent", "region-percent"],
+                "tolerance-percent": {"line-percent": 2, "region-percent": 2},
+                "timeout-seconds": 3600,
+            }
         for row in rows:
             api = row["package"] == selection.groups.api_package(product)
             assert row["macos_groups"] == ("cross-os,api" if api else "cross-os")
@@ -1025,7 +1049,7 @@ def test_cached_merge_checks_select_their_profiles_and_groups() -> None:
         ("check-cross-os", "pr-cross", '"$CHECK_GROUPS"', ""),
         ("check-gates", "pr-gates", '"$CHECK_GROUPS"', "gates-${{ matrix.suite }}-"),
         ("check-tests", "pr-tests", '"$CHECK_GROUPS"', "tests-${{ matrix.suite }}-"),
-        ("check-coverage", "pr-coverage", "coverage", "llvm-cov-"),
+        ("check-coverage", "pr-coverage", '"$CHECK_GROUPS"', "llvm-cov-"),
         ("check-msrv", "pr-msrv", "msrv", "msrv-${{ matrix.msrv }}-"),
         ("crate", "pr-crate", '"$CHECK_GROUPS"', ""),
         ("check-perf", "pr-perf", None, "perf-"),
@@ -1042,7 +1066,6 @@ def test_cached_merge_checks_select_their_profiles_and_groups() -> None:
         scopes = {
             "check-cross-os": "${{ matrix.crate.package }}",
             "check-gates": "${{ matrix.workspace.packages }}",
-            "check-coverage": "${{ matrix.package }}",
             "crate": "${{ matrix.package }}",
         }
         assert scoped == ([steps[-1]] if name in scopes else [])
@@ -1491,7 +1514,6 @@ def test_upfront_groups_prove_each_platform_and_partition_linux_without_duplicat
         assert by_id[check]["run"] == ["python3", "../../ci/scripts/checks/cargo_scope.py", check]
     assert by_id["test-benches"]["run"] == ["python3", "../../ci/scripts/checks/test_benches.py"]
     assert members("msrv") == {"cargo-msrv"}
-    assert members("coverage") == {"coverage"}
     assert members("hack") == {"cargo-hack"}
     assert members("resolution") == {"fresh-resolution"}
     assert members("clippy-all") == {"cargo-clippy-default"}
@@ -1499,8 +1521,7 @@ def test_upfront_groups_prove_each_platform_and_partition_linux_without_duplicat
     if product == "ryo":
         assert by_id["test-doc"]["groups"] == ["test-doc"]  # PRs run each <crate>/doc on its shard.
     assert members("linux-check") == {"cargo-doc", "test-operators-doc" if product == "ryo" else "test-doc"}
-    for tool, command in [("coverage", "coverage"), ("cargo-hack", "hack")]:
-        assert by_id[tool]["run"] == ["python3", "../../ci/scripts/checks/cargo_scope.py", command]
+    assert by_id["cargo-hack"]["run"] == ["python3", "../../ci/scripts/checks/cargo_scope.py", "hack"]
     assert members("dylint") == {"cargo-dylint"}
     assert bool(members("pr-perf")) == bool(members("pr-perf-main")) == (product in PERF_PRODUCTS)
     gate = changes_composition.build()
@@ -1510,10 +1531,11 @@ def test_upfront_groups_prove_each_platform_and_partition_linux_without_duplicat
     assert row["packages"] == ""
     assert row["msrv"] == tomllib.loads(read(ROOT / "projects" / product / "Cargo.toml"))["workspace"]["package"]["rust-version"]
     for perf in ("pr-perf", "pr-perf-main"):
-        buckets = [members("lint"), members("dylint"), members("coverage"), members("msrv"),
+        buckets = [members("lint"), members("dylint"), members("msrv"),
                    members("clippy", "clippy-all", "hack", "resolution"),
                    members("test-benches", "test-bdd")]
         buckets.extend(members(test["suite"]) for test in gate.release_test_rows(plan))
+        buckets.extend(members(shard["coverage_group"]) for shard in gate.crate_rows(plan))
         buckets.extend(members(*shard["groups"].split(",")) for shard in plan.shards())
         if plan.perf_products:
             buckets.append(members(perf))
@@ -1523,7 +1545,7 @@ def test_upfront_groups_prove_each_platform_and_partition_linux_without_duplicat
             seen |= bucket
         expected = members("lint", "check", "clippy", "memory", "python-release")
         expected |= members("dylint", "coverage", "msrv", "clippy-all", "hack", "resolution", "workspace-tests")
-        assert len(expected) == (102 if product == "ryo" else 21)
+        assert len(expected) == (101 if product == "ryo" else 20) + len(plan.crates)
         assert seen & members("cross-os") == {"test-bdd"}
         # Default-feature Nextest compiles all targets on each platform in one pass.
         assert seen | members("cross-os") == (expected - {"check-all-targets"}) | members(perf, "crate-clippy"), product

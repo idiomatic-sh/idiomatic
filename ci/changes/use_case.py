@@ -264,6 +264,7 @@ class UseCase:
             rows.append({
                 **shard,
                 "package": package,
+                "coverage_group": f"coverage/{item.crate}",
                 "macos_groups": macos,
                 "first": item.product not in seen_products,
                 "macos_writer": profile not in seen_profiles,

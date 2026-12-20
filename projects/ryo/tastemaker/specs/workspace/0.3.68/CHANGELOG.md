@@ -1,3 +1,7 @@
+## 0.3.68
+
+Use rust-product 0.2.10 for per-crate coverage baselines and idiomatic-project 0.4.4 for the inline tool array.
+
 ## 0.3.67
 
 Use rust-product 0.2.9 and idiomatic-project 0.4.3 for the renamed checks and manual releases.

@@ -147,10 +147,33 @@ run = ["bash", "-c", "set -o pipefail; cargo metadata --no-deps --locked --forma
 timeout-seconds = 3600
 
 [[tools]]
-id = "coverage"
-groups = ["coverage"]
-# Line coverage, a report with no threshold: the run fails only when a test does.
-run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "coverage"]
+id = "coverage/values"
+groups = ["coverage", "coverage/values"]
+target = "crates/values/**"
+run = ["python3", "../../ci/scripts/checks/coverage_bmf.py", "--package", "idiomatic-sh-tastemaker-values", "--benchmark", "values"]
+output = "bmf"
+higher-is-better = ["line-percent", "region-percent"]
+tolerance-percent = { line-percent = 2, region-percent = 2 }
+timeout-seconds = 3600
+
+[[tools]]
+id = "coverage/core"
+groups = ["coverage", "coverage/core"]
+target = "crates/core/**"
+run = ["python3", "../../ci/scripts/checks/coverage_bmf.py", "--package", "idiomatic-sh-tastemaker-core", "--benchmark", "core"]
+output = "bmf"
+higher-is-better = ["line-percent", "region-percent"]
+tolerance-percent = { line-percent = 2, region-percent = 2 }
+timeout-seconds = 3600
+
+[[tools]]
+id = "coverage/cli"
+groups = ["coverage", "coverage/cli"]
+target = "cli/**"
+run = ["python3", "../../ci/scripts/checks/coverage_bmf.py", "--package", "idiomatic-sh-tastemaker", "--benchmark", "cli"]
+output = "bmf"
+higher-is-better = ["line-percent", "region-percent"]
+tolerance-percent = { line-percent = 2, region-percent = 2 }
 timeout-seconds = 3600
 
 [[tools]]

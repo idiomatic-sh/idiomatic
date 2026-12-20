@@ -1,3 +1,7 @@
+## 0.20.0
+
+Ratchet line and region coverage per crate with a 2% tolerance. Keep coverage groups separate from crate proofs.
+
 ## 0.19.0
 
 Name workspace checks by purpose. Use coverage, dylint, msrv, hack, resolution, clippy-all and workspace-tests without changing their commands.

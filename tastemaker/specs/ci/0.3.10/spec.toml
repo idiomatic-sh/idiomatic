@@ -21,6 +21,8 @@ templates = [
   { alias = "model-check-test", template = "script", file = "scripts/checks/model_check_test.py", description = "Test model checking package selection and failure handling." },
   { alias = "fuzz-check", template = "script", file = "scripts/checks/fuzz_check.py", description = "Run time-boxed cargo-fuzz targets on a rolling corpus." },
   { alias = "fuzz-check-test", template = "script", file = "scripts/checks/fuzz_check_test.py", description = "Test fuzz target discovery, time budgets, corpus reuse and crash detection." },
+  { alias = "coverage-bmf-script", template = "script", file = "scripts/checks/coverage_bmf.py", description = "Convert one package’s LLVM coverage summary to Asymptote BMF." },
+  { alias = "coverage-bmf-test", template = "script", file = "scripts/checks/coverage_bmf_test.py", description = "Verify the coverage command, measurements and error handling." },
   { alias = "test-benches-script", template = "script", file = "scripts/checks/test_benches.py", description = "Run Cargo bench executables in parallel in test mode." },
   { alias = "test-benches-test", template = "script", file = "scripts/checks/test_benches_test.py", description = "Tests for bench selection, concurrency and failures." },
   { alias = "affected-nextest-script", template = "script", file = "scripts/checks/affected_nextest.py", count = { min = 0, max = 1 }, description = "Cargo-metadata reverse-dependency nextest runner for PR tests." },
@@ -72,6 +74,8 @@ files.'ci/scripts/checks/model_check.py' = ''
 files.'ci/scripts/checks/model_check_test.py' = ''
 files.'ci/scripts/checks/fuzz_check.py' = ''
 files.'ci/scripts/checks/fuzz_check_test.py' = ''
+files.'ci/scripts/checks/coverage_bmf.py' = ''
+files.'ci/scripts/checks/coverage_bmf_test.py' = ''
 files.'ci/scripts/checks/test_benches.py' = ''
 files.'ci/scripts/checks/test_benches_test.py' = ''
 files.'.github/workflows/check.yml' = '''

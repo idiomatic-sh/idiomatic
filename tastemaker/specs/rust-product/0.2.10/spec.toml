@@ -10,13 +10,14 @@ templates = [
   { template = "idiomatic.arch/nextest-config@0.2.0", file = ".config/nextest.toml", description = "The product's cargo-nextest configuration." },
   { template = "idiomatic.arch/tastemaker-lock@0.1.0", file = "tastemaker.lock", description = "The product manifest's resolved lockfile." },
   { template = "idiomatic.arch/product-readme@0.1.0", file = "README.md", params = { product = { param = "product" } }, description = "The product's README: what it is for, how to install it and one checked command line example." },
-  { template = "idiomatic.arch/asymptote-config@0.19.0", file = "asymptote.toml", params = { cli = { param = "cli" } }, description = "The tools whose findings the product's asymptote lock ratchets." },
+  { template = "idiomatic.arch/asymptote-config@0.20.0", file = "asymptote.toml", params = { cli = { param = "cli" }, product = { param = "product" }, external = { param = "external" } }, description = "The tools whose findings the product's asymptote lock ratchets." },
   { template = "idiomatic.arch/asymptote-lock@0.1.0", file = ".asymptote/operations/{operation}.lock", count = { min = 0 }, description = "One of the lock files asymptote writes: the findings accepted for one operation." },
 ]
 
 [params]
 product = { type = "string", description = "The product name used in the README heading." }
 version = { type = "string", description = "The workspace package version in Cargo.toml." }
+external = { type = "string", description = "Space-separated package paths outside the product directory." }
 cli = { type = "string", description = "Workspace-relative path to the CLI crate for asymptote.toml." }
 
 [given]
@@ -24,7 +25,7 @@ files.'tastemaker.toml' = '''
 workspace = { name = "demo", dependencies = [{ package = "idiomatic.arch", path = "../../.." }] }
 closed = false
 specs = [
-  { spec = "idiomatic.arch/rust-product", include = ["."], params = { product = "demo", version = "0.1.0", cli = "crates/cli" } },
+  { spec = "idiomatic.arch/rust-product", include = ["."], params = { product = "demo", version = "0.1.0", cli = "crates/cli", external = "" } },
 ]
 '''
 files.'Cargo.lock' = '''

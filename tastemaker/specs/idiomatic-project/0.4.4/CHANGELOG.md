@@ -1,3 +1,7 @@
+## 0.4.4
+
+Use distribution-tools 0.3.2 to check compact Asymptote manifests.
+
 ## 0.4.3
 
 Use distribution-tools 0.3.1 to require smoke in workspace-tests.

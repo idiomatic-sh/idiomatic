@@ -1,3 +1,7 @@
+## 0.2.10
+
+Use asymptote-config 0.20.0 for per-crate coverage baselines.
+
 ## 0.2.9
 
 Use asymptote-config 0.19.0 and drop the release-plz configuration.

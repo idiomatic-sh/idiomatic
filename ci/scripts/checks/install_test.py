@@ -642,7 +642,8 @@ def required_binaries(tool: dict) -> set[str]:
     command, *args = tool["run"]
     required = {command}
     if command in {"bash", "python3", "uv"}:
-        required.update(WRAPPERS[tool["id"]])
+        wrapper = "coverage" if tool["id"].startswith("coverage/") else tool["id"]
+        required.update(WRAPPERS[wrapper])
     if command == "cargo":
         if args[0].startswith("+"):
             args = args[1:]
@@ -663,8 +664,10 @@ def check_selections(planner, name, product, profile, groups):
         return [(profile, "pr-perf"), (profile, "pr-perf-main")]
     if name == "check-gates":
         return [(profile, suite) for suite in ("clippy", "clippy-all", "hack", "resolution")]
-    if name in {"check-tests", "crate"}:
+    if name in {"check-tests", "check-coverage", "crate"}:
         plan = planner.run(Request("workflow_dispatch", product))
+        if name == "check-coverage":
+            return [(profile, row["coverage_group"]) for row in planner.crate_rows(plan)]
         if name == "crate":
             return [(profile, row["groups"] + ",test-benches,test-bdd") for row in plan.shards()]
         return [(profile, row["suite"]) for row in planner.release_test_rows(plan)]

@@ -30,7 +30,6 @@ def workspace(monkeypatch):
 
 @pytest.mark.parametrize("scope", [None, "", "  "])
 @pytest.mark.parametrize(("tool", "expected"), [
-    ("coverage", ["cargo", "llvm-cov", "nextest", "--workspace", "--all-features", "--locked"]),
     ("hack", ["cargo", "hack", "check", "--workspace", "--each-feature", "--locked"]),
     ("check-all-targets", ["cargo", "check", "--workspace", "--all-targets", "--locked"]),
     ("test-default", ["cargo", "nextest", "run", "--workspace", "--locked"]),
@@ -52,7 +51,6 @@ def test_workspace_needs_no_metadata_and_preserves_failure(tmp_path, monkeypatch
 
 
 @pytest.mark.parametrize(("tool", "expected"), [
-    ("coverage", ["cargo", "llvm-cov", "nextest", "-p", "demo-css", "-p", "demo", "--all-features", "--locked"]),
     ("hack", ["cargo", "hack", "check", "-p", "demo-css", "-p", "demo", "--each-feature", "--locked"]),
     ("check-all-targets", ["cargo", "check", "-p", "demo-css", "-p", "demo", "--all-targets", "--locked"]),
     ("test-default", ["cargo", "nextest", "run", "-p", "demo-css", "-p", "demo", "--locked"]),

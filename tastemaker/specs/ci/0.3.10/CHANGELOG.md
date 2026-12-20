@@ -1,3 +1,7 @@
+## 0.3.10
+
+Require the coverage BMF emitter and its tests. Verify that each coverage job selects only its crate’s measurements.
+
 ## 0.3.9
 
 Require the `model-check` and `fuzz` runners and their tests. Check that each suite runs only for products that declare it.

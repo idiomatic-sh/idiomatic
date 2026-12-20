@@ -73,10 +73,8 @@ def run_bdd(args: list[str]) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("check", choices=("check-all-targets", "coverage", "hack", "test-default", "test-bdd"))
+    parser.add_argument("check", choices=("check-all-targets", "hack", "test-default", "test-bdd"))
     check = parser.parse_args(argv).check
-    if check == "coverage":
-        return subprocess.run(["cargo", "llvm-cov", "nextest", *package_args(), "--all-features", "--locked"]).returncode
     if check == "hack":
         return subprocess.run(["cargo", "hack", "check", *package_args(), "--each-feature", "--locked"]).returncode
     if check == "test-bdd":

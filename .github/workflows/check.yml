@@ -375,8 +375,8 @@ jobs:
           script: require('./.github/scripts/sccache-gha.js')
       - env:
           PRODUCT: ${{ matrix.product }}
-          CI_PACKAGES: ${{ matrix.package }}
-        run: asymptote check --format github --timings=tree --root "projects/$PRODUCT" --groups coverage
+          CHECK_GROUPS: ${{ matrix.coverage_group }}
+        run: asymptote check --format github --timings=tree --root "projects/$PRODUCT" --groups "$CHECK_GROUPS"
   check-gates:
     name: check-gates (${{ matrix.workspace.product }}, ${{ matrix.suite }})
     needs: changes

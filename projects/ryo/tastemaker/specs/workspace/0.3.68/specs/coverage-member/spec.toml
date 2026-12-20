@@ -1,0 +1,10 @@
+description = "A package measured by the workspace coverage tools."
+why = "Expose the member path to the workspace manifest."
+closed = false
+params.short = { type = "string", from = "directory-name", description = "The short name in Asymptote." }
+
+[[scenarios]]
+id = "member"
+scenario = "A package is present."
+given.at = "demo"
+given.files."demo/Cargo.toml" = ""

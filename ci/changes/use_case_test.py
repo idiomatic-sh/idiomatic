@@ -461,6 +461,7 @@ def test_macos_api_follows_the_reverse_dependency_closure(api, macos):
     assert row["packages"] == "idiomatic-sh-ryo-engine,idiomatic-sh-ryo"
     rows = selection.crate_rows(selection.run(Request("pull_request", "")))
     assert [item["package"] for item in rows] == row["packages"].split(",")
+    assert [item["coverage_group"] for item in rows] == ["coverage/engine", "coverage/cli"]
     assert [item["first"] for item in rows] == [True, False]
     assert [item["macos_writer"] for item in rows] == [True, macos == "cross-os,api"]
     assert [item["package"] for item in rows if item["macos_groups"] == "cross-os,api"] == (
