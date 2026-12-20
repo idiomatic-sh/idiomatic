@@ -36,13 +36,15 @@ This document scopes the full canonical Ryo engine redesign (`P0 -> P1 -> P2 -> 
 | **Wall A — Materializing relational engine** (`ryo_operators` + `ryo_store` + `ryo_table` + `memcpy`/alloc/sort/regex) | `~66%` (`~56s`) | `~67%` (`~9.4s`) | `~52%` (`~3.2s`) | `~54%` (`~3.4s`) | `~66%` (`~14.9s`) |
 | *Inside Wall A: recursive `ScalarEvaluationService` fallback* | `0.2%` | `4.4%` | `1.5%` | `1.9%` | `6.2%` |
 
-### Runtime Tallies & Shared Pack Demand
+### Phase 0 Measured Findings (Hard Ground Truth)
 
-- **Wasted per-rule step runs:** `vscode` executes `7,983,302` steps across `274,707` evaluations (`99.1%` empty); `django` executes `2,604,082` steps (`97.2%` empty); `polars` executes `784,868` steps (`99.98%` empty — only `9` productive rule-file pairs); `certified = 0` on TS/Py/Rs and `bulk_screen_files` is disconnected (`0` everywhere).
-- **Massive cross-rule sharing opportunity:**
-  - TypeScript (`oxlint` 96 rules): `96/96` import `eslint-directives`, `34/96` import `parenthesized`, while only `22/96` touch `oxc_semantic` relations (`77%` need no semantic pass).
-  - Python (`ruff` 418 rules): `396/418` import `suppress-matches`, `229/418` import `candidate-locations`, `164/418` import `calls`.
-  - Rust (`clippy` 70 rules): `70/70` import `lint-attributes`, `0/70` require heavy semantic graphs, and only `1/70` reads `numeric-literal`.
+- **Unsorted `1w == 10w` parity (`P0.1`):** All 5 corpora (`polars`, `ruff`, `django`, `vscode`, `tastemaker-on-ryo`) emit byte-identical raw unsorted `(rule, file, start, end)` streams at `1w` and `10w` (raw SDK answers differ only in the upper 32-bit file-ID bits of `NodeId`).
+- **Residual attribution (`P0.5`):** `96.21%` (`11.06s` / `11.5s`) of `vscode`'s residual (`memcpy`, `jemalloc`, `sort`, `hash`, `core/alloc`) belongs to Walls A+B+C (`72.86%` Wall A alone — `selection_paths`, `native_keyed`, `distinct`), leaving only **`0.44s`** non-A/B/C fixed overhead (`0.29s` native Oxc + `0.11s` I/O/harness + `0.04s` setup).
+- **Oxc semantic & suppression reality checks (`P0.2`):**
+  - Presence-only admission achieves **0 misses across 17,015 findings**, admitting `1.5x–2.4x` more pairs than `witness_run` (confirming admission must cut over atomically with the P3 shared engine).
+  - **`oxc_semantic` skip rate on `vscode` is `0 / 12,661` (`0%`)** (`eslint.no-global-assign` reads `binding-read` without a syntax atom; `flow` admits `88.98%`). `oxc_semantic` (~`0.60s`) must be budgeted honestly on `vscode`, not assumed away.
+  - Suppression fragments (`eslint-directives` `3.06%`, `suppress-matches` `1.84%`, `lint-attributes` `5.68%`) are only `1.8%–5.7%` of executed steps — **`94%–98%` of Wall A is in the rule bodies themselves**, so Wall A pack-wide sharing targets common rule-body scans, hops, and predicate pipelines.
+- **Direct-Oxc Wall C feasibility (`P0.3`):** Projecting all `26.87M` AST nodes **and** all `47.98M` tokens (`64%` of all elements!) with `LTO=off` measured **`+0.990s` median** (`11.3x` faster than today's `11.2s`). Keeping tokens **lazy / on-demand from the live parse** (projecting AST nodes up front and materializing tokens only when a token-reading rule has a candidate or needs a raw-byte whitespace scan) is the mandatory unlock to bring Wall C to **`<=0.40s`** and beat `oxlint`'s `2.87s 1w`.
 
 ---
 
@@ -52,8 +54,8 @@ This document scopes the full canonical Ryo engine redesign (`P0 -> P1 -> P2 -> 
 
 ### Wall C — Single Canonical Indexed Fact Store (All 9 Languages)
 
-1. **Live parser-visit single-pass projection:** Keep `Oxc`, `Ruff`, and `ra_ap_syntax` trees alive for the scoped file visit and write directly into canonical columnar segments (`[nodes | tokens]` append slabs per segment, finalized in one bounded pass).
-2. **Preserve exact identity & token invariants:** Keep node-before-token numbering (`kernel/tree/src/numbering/service.rs:211-285`) and embedded-segment host attachment intact. Preserve logical token identity and ordering (required by `eslint.no-irregular-whitespace` and `parenthesized`), while eliding unused payloads, decoded spellings, postings, and secondary indexes unless demanded by the pack.
+1. **Live parser-visit single-pass projection (AST nodes eager, tokens lazy on demand):** Keep `Oxc`, `Ruff`, and `ra_ap_syntax` trees alive for the scoped file visit. Project the `26.87M` AST nodes directly into canonical columnar segments (`[nodes | tokens]` slabs), and materialize the `47.98M` tokens **lazily on demand from the live parse** only when a token-reading rule actually produces candidates (or handle `eslint.no-irregular-whitespace` via direct raw-byte scan).
+2. **Preserve exact identity & token invariants:** Because segments number all nodes before tokens (`kernel/tree/src/numbering/service.rs:211-285`), deferring or eliding token columns never shifts a single node ID, while preserving embedded-segment host attachment and exact token identity whenever tokens are demanded.
 3. **Single-point UTF-8 validation & lazy interning:** Validate raw source once at ingestion (`TokenText::{AsWritten, Decoded}`, preserving Python byte-preserving recovery, TS invalid suffix handling, and Rust BOM). Match pack constant literals directly by bytes/perfect hash (`VocabId`). Assign file-local `WordId`s lazily only for columns used as join, group, or crossing keys, and global IDs only for cross-file crossings in canonical file order (`1w == 10w` deterministic by construction).
 4. **Lazy span validation:** Compute the four validity bits (`{text, places} x {Own, Whole}`) during construction at one check per element, raising `InvalidSpan` lazily only when an operator reads coordinates (keeping fault semantics byte-identical while deleting per-extent rescan caches).
 5. **Worker-owned arena reuse:** Reuse column capacities across files with zero per-file reallocations.
@@ -74,7 +76,7 @@ This document scopes the full canonical Ryo engine redesign (`P0 -> P1 -> P2 -> 
 
 ### Wall A — Whole-Pack Compiled Ordered Indexed Dataflow (1,024-Lane Register Batches)
 
-1. **Pack-wide physical sharing from day one:** Lower all rules in a pack into one shared physical graph so shared fragments (`eslint-directives`, `suppress-matches`, `lint-attributes`, `parenthesized`, `calls`) execute once per file rather than per rule.
+1. **Pack-wide physical sharing from day one:** Lower all rules in a pack into one shared physical graph targeting the `94%–98%` of work inside common rule-body scans, parent/child/field hops, and predicate pipelines (as well as shared fragments).
 2. **One canonical binding primitive (`Bind` / `Extend`):**
    - Executes over bounded **1,024-lane columnar register batches** with a selection vector (sparse results run immediately without waiting for a full batch).
    - Uniform sorted-position index abstraction: `KindPostings`, `parent`, `ChildRange`, segment bounds, span-key postings, and typed sorted composite key runs built once at barriers.
@@ -104,15 +106,17 @@ Every production phase is built in an isolated worktree and merged atomically wi
 
 ---
 
-## 4. Honest Performance Budgets (`1w` / `10w`, Quiet Fat-LTO `--full`)
+## 4. Honest Performance Budgets (`1w` Gold-Standard Primary Target, Quiet Fat-LTO `--full`)
 
-| Corpus | Current `1w` / `10w` | Committed Target | Stretch Target | Reference |
+**Single-threaded (`1w`) wall time is the primary gold-standard metric** because hardware core counts vary across machines and `1w` measures pure algorithmic efficiency without hiding overhead behind parallel workers (`10w` verifies lock-free scaling).
+
+| Corpus | Current `1w` / `10w` | Primary `1w` Target | Secondary `10w` Target | Native Reference (`1w` / `10w`) |
 |---|---|---|---|---|
-| `vscode` (TS 96) | `85.00s` / `15.75s` | `<=3.50s` / `<=0.90s` | `<=2.80s` / `<=0.65s` | `oxlint`: `2.87s` / `0.75s` |
-| `django` (Py 418) | `14.04s` / `3.27s` | `<=1.00s` / `<=0.22s` | `<=0.90s` / `<=0.18s` | `ruff`: `~0.90s` / `0.18s` |
-| `polars` (Rs 70) | `6.19s` / `1.15s` | `0.75–1.00s` / `0.15–0.22s` | `~0.70s` / `0.14s` | `ra_ap_parser` floor `0.41s` (max `15.1x`; no Rust parser rewrite in scope) |
-| `tastemaker-on-ryo` (9-lang 366) | `22.54s` / `7.72s` | Set exact floor in P0 (est. `2–4s` / `0.6–1.2s`) | — | 44.8% productive + cross-file |
+| `vscode` (TS 96) | `85.00s` / `15.75s` | **`<2.87s` (`~2.55–2.80s`)** | `<=0.60s` | `oxlint`: `2.87s` / `0.75s` |
+| `django` (Py 418) | `14.04s` / `3.27s` | **`<0.90s` (`~0.80–0.90s`)** | `<=0.18s` | `ruff`: `~0.90s` / `0.18s` |
+| `polars` (Rs 70) | `6.19s` / `1.15s` | **`0.70–0.90s`** | `<=0.18s` | `ra_ap_parser` floor `0.41s` (max `15.1x`; no Rust parser rewrite in scope) |
+| `tastemaker-on-ryo` (9-lang 366) | `22.54s` / `7.72s` | **`2.0–3.5s`** | `<=0.90s` | 44.8% productive + cross-file |
 
-**Stretch `1w` Wall Decomposition (Engineering Ceilings):**
-- `vscode` (`2.80s`): `0.76s` OXC parse + `<=0.60s` Wall C + `<=0.02s` Wall B + `<=1.00s` Wall A + `<=0.42s` residual.
-- `django` (`0.90s`): `0.18s` Ruff parse + `<=0.16s` Wall C + `<=0.008s` Wall B + `<=0.40s` Wall A + `<=0.152s` residual.
+**Measured-Grounded `1w` Wall Budget (Fat-LTO):**
+- `vscode` (`~2.65s 1w`, beating `oxlint` `2.87s 1w`): `~0.76s` OXC parse + `~0.55s` `oxc_semantic` + `<=0.35s` Wall C (nodes-only + lazy tokens from live parse) + `<=0.02s` Wall B + `<=0.77s` Wall A (1,024-lane `Bind`) + `~0.20s` fixed I/O/setup/pub.
+- `django` (`~0.85s 1w`, beating `ruff` `~0.90s 1w`): `0.18s` Ruff parse + `<=0.14s` Wall C + `<=0.01s` Wall B + `<=0.40s` Wall A + `~0.12s` fixed I/O/setup/pub.
