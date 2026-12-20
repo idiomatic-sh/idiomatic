@@ -111,12 +111,7 @@ impl From<SelectorSchema> for Selector {
 
 /// Reads an optional list of selector tables as the core's selectors, none when absent.
 fn selectors(list: Option<Vec<SelectorSchema>>) -> Selectors {
-    Selectors(
-        list.unwrap_or_default()
-            .into_iter()
-            .map(Selector::from)
-            .collect(),
-    )
+    Selectors(list.into_iter().flatten().map(Selector::from).collect())
 }
 
 /// A value as TOML gives it, read into the core's.
@@ -234,7 +229,9 @@ fn kebab_key(key: &str, what: &str) -> Result<(), ManifestError> {
 
 /// Reads an entry's `params` table, refusing a param whose name is not kebab-case.
 fn params(map: Option<BTreeMap<String, ParamValueSchema>>) -> Result<ParamValues, ManifestError> {
-    let map = map.unwrap_or_default();
+    let Some(map) = map else {
+        return Ok(ParamValues(BTreeMap::new()));
+    };
     for name in map.keys() {
         kebab_key(name, "param")?;
     }
@@ -302,17 +299,17 @@ pub(super) struct ConditionReferenceSchema {
 impl From<CountSchema> for Count {
     fn from(schema: CountSchema) -> Self {
         match schema {
-            CountSchema::Exactly(count) => Self::Exactly(Amount(i64::from(count))),
+            CountSchema::Exactly(count) => Self::Exactly(Amount(count)),
             CountSchema::Range(range) => Self::Range {
-                min: Amount(i64::from(range.min.unwrap_or(0))),
-                max: range.max.map_or(Bound::Unbounded, |max| {
-                    Bound::AtMost(Amount(i64::from(max)))
-                }),
+                min: Amount(range.min.unwrap_or(0)),
+                max: range
+                    .max
+                    .map_or(Bound::Unbounded, |max| Bound::AtMost(Amount(max))),
             },
             CountSchema::When(when) => Self::When {
                 condition: ConditionName(when.when.condition.into()),
-                then: Amount(i64::from(when.then)),
-                otherwise: Amount(i64::from(when.otherwise)),
+                then: Amount(when.then),
+                otherwise: Amount(when.otherwise),
             },
         }
     }
@@ -679,7 +676,7 @@ impl TryFrom<CompositionSchema> for Composition {
             ));
         }
         let count = |value: usize| {
-            i64::try_from(value)
+            u32::try_from(value)
                 .map(Amount)
                 .map_err(|error| shape(format!("too many ordering entries: {error}")))
         };
@@ -1959,12 +1956,12 @@ fn kind_key(kind: DefinitionKind) -> &'static str {
 /// Writes a count as a TOML value: a number, or an inline table.
 fn count_value(count: &Count) -> toml_edit::Value {
     match count {
-        Count::Exactly(amount) => toml_edit::Value::from(amount.0),
+        Count::Exactly(amount) => toml_edit::Value::from(i64::from(amount.0)),
         Count::Range { min, max } => {
             let mut table = toml_edit::InlineTable::new();
-            drop(table.insert("min", toml_edit::Value::from(min.0)));
+            drop(table.insert("min", toml_edit::Value::from(i64::from(min.0))));
             if let Bound::AtMost(max) = max {
-                drop(table.insert("max", toml_edit::Value::from(max.0)));
+                drop(table.insert("max", toml_edit::Value::from(i64::from(max.0))));
             }
             toml_edit::Value::InlineTable(table)
         }
@@ -1977,8 +1974,8 @@ fn count_value(count: &Count) -> toml_edit::Value {
             drop(when.insert("condition", toml_edit::Value::from(&*condition.0)));
             let mut table = toml_edit::InlineTable::new();
             drop(table.insert("when", toml_edit::Value::InlineTable(when)));
-            drop(table.insert("then", toml_edit::Value::from(then.0)));
-            drop(table.insert("else", toml_edit::Value::from(otherwise.0)));
+            drop(table.insert("then", toml_edit::Value::from(i64::from(then.0))));
+            drop(table.insert("else", toml_edit::Value::from(i64::from(otherwise.0))));
             toml_edit::Value::InlineTable(table)
         }
     }
@@ -2228,7 +2225,7 @@ pub(super) fn add_entry(text: &FileText, entry: &EntryDraft) -> Result<FileText,
             toml_edit::Value::Array(items) => Some(
                 items
                     .iter()
-                    .map(|each| each.as_str().unwrap_or_default().to_owned())
+                    .map(|each| each.as_str().unwrap_or("").to_owned())
                     .collect(),
             ),
             toml_edit::Value::Integer(_)

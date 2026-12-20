@@ -26,16 +26,26 @@ fn main() -> std::process::ExitCode {
     stop_on_signals();
     // The edge reads where it runs and what binary it is: the start of the search for a product, and the stamp the
     // cache is kept under, so one build never reuses another's runs.
-    let start = match std::env::current_dir() {
-        Ok(directory) => directory.display().to_string(),
+    let directory = match std::env::current_dir() {
+        Ok(directory) => directory,
         Err(error) => {
+            // Help and version do not need a workspace.
+            if let Err(usage) = asymptote_cli::resources::command().try_get_matches()
+                && !usage.use_stderr()
+                && usage.print().is_ok()
+            {
+                return std::process::ExitCode::SUCCESS;
+            }
             drop(writeln!(
                 std::io::stderr(),
                 "cannot determine the working directory: {error}"
             ));
-            return std::process::ExitCode::FAILURE;
+            return std::process::ExitCode::from(2);
         }
     };
+    // A non-UTF-8 directory is still accessible as ".". This refers to the
+    // exact directory without replacing bytes in its absolute path.
+    let start = directory.to_str().unwrap_or(".");
     let build = std::env::current_exe()
         .and_then(std::fs::metadata)
         .map_or_else(
@@ -51,7 +61,7 @@ fn main() -> std::process::ExitCode {
                 format!("{}:{}:{modified}", env!("CARGO_PKG_VERSION"), meta.len())
             },
         );
-    let outcome = asymptote_cli::resources::run(&start, &build, on_signal);
+    let outcome = asymptote_cli::resources::run(start, &build, on_signal);
     // Normal return and the signal thread both own process teardown. Wait if the signal has already
     // stopped a running child, and retire the last cleanup handles before otherwise returning.
     ON_SIGNAL

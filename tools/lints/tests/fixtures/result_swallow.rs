@@ -32,3 +32,16 @@ pub fn indirect(value: Read<u32>) {
     let discard = Read::ok;
     let _ = discard(value);
 }
+
+pub fn higher_order(values: Vec<Read<u32>>) {
+    let _f: fn(Read<u32>) -> Option<u32> = Result::ok;
+    let _ = values.iter().copied().filter_map(Result::ok).count();
+    let _ = values.into_iter().map(Result::unwrap_or_default).sum::<u32>();
+    let _fallback: fn(Read<u32>, u32) -> u32 = Read::unwrap_or;
+    let _recover: fn(Read<u32>, fn(()) -> u32) -> u32 = Result::unwrap_or_else;
+}
+
+#[cfg(not(test))]
+pub fn production(value: Read<u32>) -> Option<u32> {
+    value.ok()
+}

@@ -99,7 +99,7 @@ fn entry_row(
 ) -> EntryRow {
     let any = Bounds {
         min: Amount(0),
-        max: Amount(i64::MAX),
+        max: Amount(u32::MAX),
     };
     let exactly = |amount: Amount| Bounds {
         min: amount,
@@ -123,7 +123,7 @@ fn entry_row(
                 min: *min,
                 max: match max {
                     Bound::AtMost(most) => *most,
-                    Bound::Unbounded => Amount(i64::MAX),
+                    Bound::Unbounded => Amount(u32::MAX),
                 },
             };
         }

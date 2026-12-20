@@ -525,17 +525,14 @@ where
             let table = entry.writer.finish();
             let (Ok(width), Some(key_col_idx)) = (
                 u32::try_from(entry.kinds.len()),
-                entry
-                    .kinds
-                    .iter()
-                    .position(|&kind| kind == CellKind::File)
-                    .and_then(|index| Count::from(index).checked_fit::<u32>()),
+                entry.kinds.iter().position(|&kind| kind == CellKind::File),
             ) else {
                 self.store.release(table);
                 self.release(kept);
                 return Err(SliceFailure::Unpackable);
             };
-            let key_col = ColumnNumber::from(key_col_idx);
+            // The width check above bounds every column position.
+            let key_col = ColumnNumber::from(Count::from(key_col_idx).ordinal());
             let mut by_file: BTreeMap<FilePath, Vec<RowNumber>> = BTreeMap::new();
             let bad_path = {
                 let reader = self.store.read(&table);

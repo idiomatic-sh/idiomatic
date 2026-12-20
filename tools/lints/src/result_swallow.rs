@@ -1,8 +1,8 @@
 //! Require production code to handle the error branch of a resolved Result.
 
 use clippy_utils::{diagnostics::span_lint, is_in_test};
-use rustc_hir::attrs::CfgEntry;
-use rustc_hir::{Expr, ExprKind, find_attr};
+use rustc_hir::attrs::{CfgEntry, CrateType};
+use rustc_hir::{Expr, ExprKind, Node, find_attr};
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::{self, TyCtxt};
 use rustc_span::{FileName, sym};
@@ -45,7 +45,10 @@ impl ResultSwallow {
         let Some(package) = std::env::var_os("CARGO_MANIFEST_DIR") else {
             return Self { production: true };
         };
-        let harness = if let FileName::Real(file) = root
+        // Cargo passes --cfg test even for harness-free benchmarks.
+        let harness = if tcx.crate_types() == [CrateType::Executable]
+            && (tcx.sess.opts.test || tcx.sess.config.contains(&(sym::test, None)))
+            && let FileName::Real(file) = root
             && let Some(path) = file.into_local_path()
             && let Ok(path) = std::path::absolute(path)
             && let Ok(relative) = path.strip_prefix(package)
@@ -60,18 +63,25 @@ impl ResultSwallow {
     }
 }
 
-fn test_only(cfg: &CfgEntry) -> bool {
+// A negation swaps any/all and reverses the polarity of each leaf.
+fn test_only(cfg: &CfgEntry, negated: bool) -> bool {
     match cfg {
         CfgEntry::NameValue {
             name: sym::test, ..
-        } => true,
+        } => !negated,
         CfgEntry::NameValue {
             name: sym::feature,
             value: Some(feature),
             ..
-        } => feature.as_str() == "fixtures",
-        CfgEntry::Any(items, _) => items.iter().all(test_only),
-        CfgEntry::All(items, _) => items.iter().any(test_only),
+        } => !negated && feature.as_str() == "fixtures",
+        CfgEntry::Not(inner, _) => test_only(inner, !negated),
+        CfgEntry::Any(items, _) | CfgEntry::All(items, _) => {
+            if matches!(cfg, CfgEntry::Any(..)) != negated {
+                items.iter().all(|item| test_only(item, negated))
+            } else {
+                items.iter().any(|item| test_only(item, negated))
+            }
+        }
         _ => false,
     }
 }
@@ -116,29 +126,38 @@ impl<'tcx> LateLintPass<'tcx> for ResultSwallow {
                 let Some(method) = typeck.type_dependent_def_id(expr.hir_id) else {
                     return;
                 };
-                (method, receiver, arguments, segment.ident.span)
+                (method, Some(receiver), arguments, segment.ident.span)
             }
             ExprKind::Call(callee, [receiver, arguments @ ..]) => {
                 let ty::FnDef(method, _) = *typeck.expr_ty(callee).kind() else {
                     return;
                 };
-                (method, receiver, arguments, callee.span)
+                (method, Some(receiver), arguments, callee.span)
+            }
+            ExprKind::Path(ref path) => {
+                // Direct calls need their arguments for the exemptions below.
+                if let Some((_, Node::Expr(parent))) = cx.tcx.hir_parent_iter(expr.hir_id).next()
+                    && let ExprKind::Call(callee, _) = parent.kind
+                    && callee.hir_id == expr.hir_id
+                {
+                    return;
+                }
+                let Some(method) = cx.qpath_res(path, expr.hir_id).opt_def_id() else {
+                    return;
+                };
+                (method, None, &[][..], expr.span)
             }
             _ => return,
         };
-        // Check the adjusted receiver so aliases, references and autoderef all
-        // use the same identity. A trait can also supply a method on Result.
-        let ty::Adt(def, args) = typeck.expr_ty_adjusted(receiver).kind() else {
+        // Match the inherent impl, including aliases and function items before
+        // coercion to a function pointer. Trait methods have a different owner.
+        let Some(result) = cx.tcx.get_diagnostic_item(sym::Result) else {
             return;
         };
-        if !cx.tcx.is_diagnostic_item(sym::Result, def.did()) {
-            return;
-        }
-        // An unrelated associated function may take a Result as its first argument.
         let Some(owner) = cx.tcx.inherent_impl_of_assoc(method) else {
             return;
         };
-        if !cx.tcx.inherent_impls(def.did()).contains(&owner) {
+        if !cx.tcx.inherent_impls(result).contains(&owner) {
             return;
         }
         let name = cx.tcx.item_name(method);
@@ -149,12 +168,12 @@ impl<'tcx> LateLintPass<'tcx> for ResultSwallow {
             }
             _ => return,
         };
-        if name.as_str() == "unwrap_or" && lossless_size(cx, receiver) {
+        if name.as_str() == "unwrap_or" && receiver.is_some_and(|value| lossless_size(cx, value)) {
             return;
         }
         if (cx.tcx.sess.opts.test && is_in_test(cx.tcx, expr.hir_id))
             || cx.tcx.hir_parent_id_iter(expr.hir_id).any(|id| {
-                find_attr!(cx.tcx, id, CfgTrace(cfgs) if cfgs.iter().any(|(cfg, _)| test_only(cfg)))
+                find_attr!(cx.tcx, id, CfgTrace(cfgs) if cfgs.iter().any(|(cfg, _)| test_only(cfg, false)))
             })
         {
             return;
@@ -163,10 +182,14 @@ impl<'tcx> LateLintPass<'tcx> for ResultSwallow {
         if name.as_str() == "unwrap_or_else"
             && let [handler] = arguments
             && let ty::FnDef(function, _) = *typeck.expr_ty(handler).kind()
+            && !function.is_local()
             && cx.tcx.crate_name(function.krate) == sym::std
             && cx.tcx.item_name(function).as_str() == "into_inner"
-            && cx.tcx.inherent_impl_of_assoc(function).is_some()
+            && let Some(owner) = cx.tcx.inherent_impl_of_assoc(function)
+            && let Some(receiver) = receiver
+            && let ty::Adt(_, args) = typeck.expr_ty_adjusted(receiver).kind()
             && let ty::Adt(error, _) = args.type_at(1).kind()
+            && cx.tcx.inherent_impls(error.did()).contains(&owner)
             && cx.tcx.item_name(error.did()).as_str() == "PoisonError"
         {
             return;

@@ -400,9 +400,8 @@ struct MatcherExtent {
 /// Resolve the visibility limit for a pending matcher.
 fn pending_extent(tree: &FileColumns, status: MatcherEvalStatus) -> Option<MatcherExtent> {
     let own_end = FileSummary::from(tree).own_end;
-    let elem_limit = Position::from(
-        Count::from(usize::from(FileSummary::from(tree).elements)).checked_fit::<u32>()?,
-    );
+    let elem_limit =
+        Position::from(Count::from(usize::from(FileSummary::from(tree).elements)).ordinal());
     let has_embedded = if usize::try_from(u32::from(own_end)).unwrap_or(usize::MAX)
         < usize::from(FileSummary::from(tree).elements)
     {

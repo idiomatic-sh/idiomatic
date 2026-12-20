@@ -1,6 +1,8 @@
 //! The path adapter of the packages port: the contract over a temporary package, then its lock pins.
 
 use super::adapter::PackagesPathAdapter;
+use super::constants::HELD_PACKAGES;
+use super::types::HeldPackages;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::outbound::packages::errors::PackagesError;
 use crate::outbound::packages::fixtures::contract::check;
@@ -194,8 +196,6 @@ fn io_error(error: &std::io::Error) -> PackagesError {
 }
 
 fn held_within_bound() -> String {
-    use super::constants::HELD_PACKAGES;
-    use super::types::HeldPackages;
     let adapter = PackagesPathAdapter::default();
     // Past the numbers whose text sorts before the older ones' (`100000` before `65536`): the one let go is the oldest held.
     let first = adapter.hold(HeldFiles::default());
@@ -204,13 +204,10 @@ fn held_within_bound() -> String {
         last = adapter.hold(HeldFiles::default());
     }
     let HeldPackages(held) = &adapter.held;
-    let kept = held.lock().map_or(0, |held| held.entries.len());
-    let first_evicted = held
-        .lock()
-        .is_ok_and(|held| !held.entries.contains_key(&first));
-    let last_held = held
-        .lock()
-        .is_ok_and(|held| held.entries.contains_key(&last));
+    let held = held.lock().unwrap();
+    let kept = held.entries.len();
+    let first_evicted = !held.entries.contains_key(&first);
+    let last_held = held.entries.contains_key(&last);
     if kept == HELD_PACKAGES && first_evicted && last_held {
         String::new()
     } else {
@@ -221,8 +218,6 @@ fn held_within_bound() -> String {
 }
 
 fn held_at_once() -> String {
-    use super::constants::HELD_PACKAGES;
-    use super::types::HeldPackages;
     let adapter = PackagesPathAdapter::default();
     std::thread::scope(|threads| {
         for _ in 0_u8..8_u8 {
@@ -234,7 +229,7 @@ fn held_at_once() -> String {
         }
     });
     let HeldPackages(held) = &adapter.held;
-    let kept = held.lock().map_or(0, |held| held.entries.len());
+    let kept = held.lock().unwrap().entries.len();
     if kept == HELD_PACKAGES {
         String::new()
     } else {

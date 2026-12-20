@@ -827,7 +827,7 @@ fn waiting_of(
         Answer, ConditionAt, CountCheck, CountMessage, CountUnit, FileSpelling, Identity,
         PairCheck, ScopeIndex,
     };
-    let when = |then: i64, otherwise: i64| Count::When {
+    let when = |then: u32, otherwise: u32| Count::When {
         condition: ConditionName("c".into()),
         then: Amount(then),
         otherwise: Amount(otherwise),
@@ -841,7 +841,7 @@ fn waiting_of(
         unit: CountUnit::Files,
         directory: RepoPath(directory.into()),
     };
-    let count = |count: Count, found: i64, message: CountMessage| CountCheck {
+    let count = |count: Count, found: u32, message: CountMessage| CountCheck {
         rule: check_id("p/t", "count"),
         path: RepoPath("tastemaker.toml".into()),
         scope: ScopeIndex(0),

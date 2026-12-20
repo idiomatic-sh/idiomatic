@@ -160,9 +160,7 @@ where
             let mut places = Vec::with_capacity(row_count);
             for row_idx in 0_usize..row_count {
                 let rn = RowNumber::from(
-                    Count::from(row_idx)
-                        .checked_fit::<u32>()
-                        .ok_or(FileRefusal::OverBudget)?,
+                    u32::try_from(row_idx).map_err(|_overflow| FileRefusal::OverBudget)?,
                 );
                 for &col in &span_cols {
                     locate::validate_span_cell(reader.cell(rn, col), absent_span)?;

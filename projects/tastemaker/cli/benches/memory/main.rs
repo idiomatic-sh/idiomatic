@@ -56,9 +56,9 @@ fn round(
     )?;
     taken.check_peak.push(kibibytes(check_peak));
     let proving = tempfile::tempdir()?;
-    let (_, proof_project) = project::checkout(command, target, snapshot, proving.path())?;
-    let (_, _, cold_peak) = measure::validate(command, &proof_project, proving.path())?;
-    let (_, _, warm_peak) = measure::validate(command, &proof_project, proving.path())?;
+    let (_, project) = project::checkout(command, target, snapshot, proving.path())?;
+    let (_, _, cold_peak) = measure::validate(command, &project, proving.path())?;
+    let (_, _, warm_peak) = measure::validate(command, &project, proving.path())?;
     taken
         .validate_peak
         .push(kibibytes(cold_peak.max(warm_peak)));
@@ -129,8 +129,7 @@ fn bench() -> std::io::Result<serde_json::Value> {
 fn main() -> ExitCode {
     let measured = proof::check().and_then(|()| {
         if std::env::args().any(|each| each == "--bench") {
-            let document = bench()?;
-            writeln!(std::io::stdout().lock(), "{document}")
+            bench().and_then(|document| writeln!(std::io::stdout().lock(), "{document}"))
         } else {
             Ok(())
         }

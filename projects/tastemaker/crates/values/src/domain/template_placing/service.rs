@@ -12,7 +12,7 @@ use super::errors::TemplatePlacingError;
 use super::types::{Beside, Known, MatchedFile, PartNaming, TemplateMatch, TemplatesPlaced};
 use crate::domain::captures::types::{Captures, Interpolations};
 use crate::domain::definitions::types::LoadedWorkspace;
-use crate::domain::entries::service::{identity, reference};
+use crate::domain::entries::service::{amount, identity, reference};
 use crate::domain::entries::types::{Amount, EntryIdentity, TemplateEntry};
 use crate::domain::findings::constants::{COUNT, COVERAGE, MISSING, TEMPLATE};
 use crate::domain::findings::service::{check_id, error};
@@ -187,15 +187,13 @@ fn specificity(scope: &Scope, entry: &TemplateEntry) -> Amount {
             PatternPiece::Star | PatternPiece::Question => false,
         })
     });
-    let count = scope
+    let parts = scope
         .dir
         .0
         .split('/')
         .filter(|part| !part.is_empty())
-        .chain(written)
-        .map(|_| 1_i64)
-        .sum();
-    Amount(count)
+        .chain(written);
+    amount(parts)
 }
 
 /// The files a template entry of `scope` matches beneath it, not in a nested instance, not excluded, and beside the
@@ -322,9 +320,9 @@ fn template_record(
         .map(|matched| matched.captures.clone())
         .collect::<BTreeSet<_>>();
     let counted = if file_names.is_empty() {
-        files.iter().map(|_| 1_i64).sum()
+        amount(files.iter())
     } else {
-        tuples.iter().map(|_| 1_i64).sum()
+        amount(tuples.iter())
     };
     for MatchedFile { file, captures } in files {
         if let Some(previous) = placed.get(&file) {
@@ -353,7 +351,7 @@ fn template_record(
             entry: position,
             names: file_names,
             tuples,
-            counted: Amount(counted),
+            counted,
             leading: leading_names,
         },
         matcher,

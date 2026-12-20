@@ -123,7 +123,7 @@ fn identify_crossing(
         bound: canonicalize_bound(bound, binding, &crossing.bound)?,
         keys: canonicalize_keys(&crossing.keys),
     };
-    let next_id = Count::from(registry.outputs.len()).checked_fit::<u32>()?;
+    let next_id = registry.outputs.len();
     Some(
         *registry
             .outputs

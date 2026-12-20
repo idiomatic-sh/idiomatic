@@ -98,9 +98,8 @@ fn describe_declared_or_bound(
             binding == name.0
         })
     {
-        let obs_id = ObservationBindingId::from(
-            ryo_table::table::types::Count::from(idx).checked_fit::<u32>()?,
-        );
+        let obs_id =
+            ObservationBindingId::from(ryo_table::table::types::Count::from(idx).ordinal());
         let columns: Vec<ShapeColumn> = obs
             .columns
             .iter()

@@ -738,16 +738,12 @@ where
                 let mut row_cells = Vec::with_capacity(width);
                 for row_idx in 0_usize..row_count {
                     let rn = RowNumber::from(
-                        Count::from(row_idx)
-                            .checked_fit::<u32>()
-                            .ok_or(FileRefusal::OverBudget)?,
+                        u32::try_from(row_idx).map_err(|_overflow| FileRefusal::OverBudget)?,
                     );
                     row_cells.clear();
                     for (col_idx, &kind) in kinds.iter().enumerate() {
                         let cn = ColumnNumber::from(
-                            Count::from(col_idx)
-                                .checked_fit::<u32>()
-                                .ok_or(FileRefusal::OverBudget)?,
+                            u32::try_from(col_idx).map_err(|_overflow| FileRefusal::OverBudget)?,
                         );
                         let raw = packed.cell(rn, cn);
                         let mapped = if kind == CellKind::Symbol && u64::from(raw) == NULL_WORD {

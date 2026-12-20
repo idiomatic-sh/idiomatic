@@ -764,7 +764,7 @@ impl Iterator for NodeSetIter<'_> {
         let tz = usize::try_from(self.bits.0.trailing_zeros()).unwrap_or(0_usize);
         self.bits.0 &= self.bits.0.wrapping_sub(1_u64);
         Some(Position::from(
-            Count::from(usize::from(self.base).saturating_add(tz)).checked_fit::<u32>()?,
+            Count::from(usize::from(self.base).saturating_add(tz)).ordinal(),
         ))
     }
 }

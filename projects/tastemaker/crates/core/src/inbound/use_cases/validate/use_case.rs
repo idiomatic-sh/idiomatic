@@ -596,17 +596,14 @@ impl ValidateUseCaseImpl {
                         .insert(scope.directory.clone(), held_versions(&files)),
                 );
             }
-            let offered = digesting
-                .offered
-                .get(&scope.directory)
-                .and_then(|held| {
-                    held.get(&tastemaker_values::domain::packages::types::DefinitionKey {
-                        kind: used.kind,
-                        name: used.name.clone(),
-                    })
+            let Some(offered) = digesting.offered.get(&scope.directory).and_then(|held| {
+                held.get(&tastemaker_values::domain::packages::types::DefinitionKey {
+                    kind: used.kind,
+                    name: used.name.clone(),
                 })
-                .map(Vec::as_slice)
-                .unwrap_or_default();
+            }) else {
+                return Ok(Grounds::Moved);
+            };
             if !offered.contains(&used.version)
                 || latest(&used.version, offered.iter()) != used.version
             {
@@ -972,8 +969,8 @@ impl ValidateUseCaseImpl {
         for (path, Materialized { text, origin }) in files {
             let text = if path.0.rsplit('/').next() == Some(WORKSPACE) {
                 own = OwnWorkspace::Written;
-                let parent =
-                    tastemaker_values::domain::paths::service::parent(path).unwrap_or_default();
+                let parent = tastemaker_values::domain::paths::service::parent(path)
+                    .ok_or_else(|| problem(format_args!("missing workspace path")))?;
                 let here = std::path::Path::new(&*package.0)
                     .join(&*origin.0)
                     .join(&*parent.0)
@@ -1367,14 +1364,14 @@ impl ValidateUseCaseImpl {
         // Every checked scenario's findings and expectations are hosted for one verdict call over them all.
         let mut rows = tastemaker_values::domain::scenario_judging::types::VerdictRows::default();
         let mut judged = Vec::with_capacity(scenarios.len());
-        let scenario_number = |number: usize| {
+        let scenario_number = |number| {
             u32::try_from(number)
                 .map(tastemaker_values::domain::scenario_judging::types::ScenarioNumber)
-                .map_err(
-                    |error| crate::outbound::analysis::errors::AnalysisError::Engine {
+                .map_err(|error: std::num::TryFromIntError| {
+                    crate::outbound::analysis::errors::AnalysisError::Engine {
                         reason: error.to_string(),
-                    },
-                )
+                    }
+                })
         };
         for (number, (scenario, each)) in scenarios.iter().zip(completed).enumerate() {
             match each? {

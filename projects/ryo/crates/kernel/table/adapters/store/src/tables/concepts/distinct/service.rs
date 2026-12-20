@@ -347,10 +347,10 @@ impl Iterator for ColumnWords<'_> {
             return None;
         }
         self.position = RowCount::from(index + 1);
-        Some(self.view.cell(
-            self.column,
-            RowNumber::from(Count::from(index).checked_fit::<u32>()?),
-        ))
+        Some(
+            self.view
+                .cell(self.column, RowNumber::from(Count::from(index).ordinal())),
+        )
     }
 }
 

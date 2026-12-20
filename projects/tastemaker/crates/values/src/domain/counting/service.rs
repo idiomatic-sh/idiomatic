@@ -145,18 +145,18 @@ fn grouped(
     let mut checks = Vec::new();
     for (identity_text, scope, count, leading, tuples, matcher, exclude) in entries {
         let owner = &scopes[scope.0];
-        let mut groups: BTreeMap<Captures, i64> = BTreeMap::new();
+        let mut groups: BTreeMap<Captures, u32> = BTreeMap::new();
         if leading.is_empty() {
-            let _: Option<i64> = groups.insert(Captures::default(), 0);
+            let _: Option<u32> = groups.insert(Captures::default(), 0);
         }
         for tuple in tuples {
             let total = groups.entry(project(tuple, leading)).or_default();
-            *total += 1;
+            *total = total.saturating_add(1);
         }
         for other in applied {
             if other.applied.scope == scope && other.applied.names == *leading {
                 for tuple in &other.applied.tuples {
-                    let _: &mut i64 = groups.entry(tuple.clone()).or_default();
+                    let _: &mut u32 = groups.entry(tuple.clone()).or_default();
                 }
             }
         }
@@ -292,7 +292,7 @@ fn spec_pairs(
             }
             let template_identity =
                 identity(&entry.header, DefinitionKind::Template, &entry.template);
-            if minimum(&entry.count).unwrap_or_default() > Amount(0)
+            if minimum(&entry.count).is_some_and(|min| min > Amount(0))
                 && template.matched.names.is_subset(&instances.applied.names)
             {
                 for tuple in &instances.applied.tuples {

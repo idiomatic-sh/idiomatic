@@ -101,7 +101,7 @@ impl<ColumnsOps: ColumnsServicePort, I: Instruments> SubtreeService<I, ColumnsOp
                         && is_class_column(select, resolved, classes) == ClassReference::Found
                     {
                         carried.push(ColumnNumber::from(
-                            ryo_table::table::types::Count::from(idx).checked_fit::<u32>()?,
+                            ryo_table::table::types::Count::from(idx).ordinal(),
                         ));
                         continue;
                     }

@@ -418,6 +418,17 @@ impl<
         );
     }
     fn set_coloring(&mut self, coloring: FrameColoring) {
+        // Coloring is optional. If the protected area cannot address every
+        // node, use identity indexing for the whole frame before allocating it.
+        let coloring = if let FrameColoring::Colored(table) = &coloring
+            && usize::from(table.slot_count)
+                .checked_add(table.node_to_slot.len())
+                .is_none_or(|end| u32::try_from(end).is_err())
+        {
+            FrameColoring::Identity
+        } else {
+            coloring
+        };
         let frame = &mut self.storage.borrow_mut().0;
         let unchanged = match (&frame.scratch.coloring, &coloring) {
             (FrameColoring::Identity, FrameColoring::Identity) => true,

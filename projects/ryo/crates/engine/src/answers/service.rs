@@ -627,9 +627,8 @@ where
                         let mut typed_rows = Vec::with_capacity(row_count);
                         for row_idx in 0_usize..row_count {
                             let row_num = RowNumber::from(
-                                ryo_table::table::types::Count::from(row_idx)
-                                    .checked_fit::<u32>()
-                                    .ok_or(FileRefusal::OverBudget)?,
+                                u32::try_from(row_idx)
+                                    .map_err(|_overflow| FileRefusal::OverBudget)?,
                             );
                             let subj_cell = subj_cursor.at(row_num);
                             if subject_admitted(emit.admitted, subj_kind, subj_cell, emit.origin)
@@ -640,9 +639,8 @@ where
                             let mut values = Vec::with_capacity(width);
                             for (col_idx, col) in columns.iter().enumerate() {
                                 let col_num = ColumnNumber::from(
-                                    ryo_table::table::types::Count::from(col_idx)
-                                        .checked_fit::<u32>()
-                                        .ok_or(FileRefusal::OverBudget)?,
+                                    u32::try_from(col_idx)
+                                        .map_err(|_overflow| FileRefusal::OverBudget)?,
                                 );
                                 let cell = reader.column(col_num).at(row_num);
                                 let typed = self.type_cell(
@@ -757,9 +755,8 @@ impl<I: Instruments, S: Tables, R: RunServicePort<S>, L: FnMut(ByteSpan) -> Answ
                         values.push(TypedWord::from(raw));
                     }
                     let row_num = RowNumber::from(
-                        ryo_table::table::types::Count::from(row_spans.len())
-                            .checked_fit::<u32>()
-                            .ok_or(FileRefusal::OverBudget)?,
+                        u32::try_from(row_spans.len())
+                            .map_err(|_overflow| FileRefusal::OverBudget)?,
                     );
                     row_spans.push(span);
                     typed_rows.push(TypedCandidate {

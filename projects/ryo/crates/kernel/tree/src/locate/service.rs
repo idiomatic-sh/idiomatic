@@ -49,14 +49,14 @@ impl<I: Instruments> LocateServicePort for LocateService<I> {
                 .instruments
                 .enter(PointName::from(TreePoint::LineStarts));
             self.starts.offsets.push(Offset::from(0));
+            // No Offset can reach a line beginning after u32::MAX. A newline
+            // at that byte is already outside the addressable prefix.
+            let limit = usize::try_from(u32::MAX).unwrap_or(usize::MAX);
+            let prefix = source.get(..limit).unwrap_or(source);
             self.starts
                 .offsets
-                .extend(memchr::memchr_iter(b'\n', source).map(|index| {
-                    Offset::from(
-                        ryo_table::table::types::Count::from(index)
-                            .ordinal()
-                            .saturating_add(1),
-                    )
+                .extend(memchr::memchr_iter(b'\n', prefix).map(|index| {
+                    Offset::from(ryo_table::table::types::Count::from(index + 1).ordinal())
                 }));
             self.instruments.leave(span, &[]);
         }

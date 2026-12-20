@@ -225,7 +225,7 @@ fn file_key_column(shape: &Shape) -> Option<FileKeyColumn> {
         .enumerate()
         .find(|(_, col)| matches!(col.kind, CellKind::File | CellKind::Node))?;
     Some(FileKeyColumn {
-        col: ColumnNumber::from(Count::from(idx).checked_fit::<u32>()?),
+        col: ColumnNumber::from(Count::from(idx).ordinal()),
         kind: col.kind,
     })
 }

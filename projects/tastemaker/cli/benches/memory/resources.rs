@@ -127,13 +127,11 @@ impl Observer {
     /// The start time (in clock ticks since boot), parent and resident bytes of `pid`, from
     /// `/proc/<pid>/stat` and the `VmRSS` of `/proc/<pid>/status`.
     fn process(pid: Pid) -> Option<(u64, Option<Pid>, u64)> {
-        let Ok(process_info) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
-            return None;
-        };
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
         // The fields after the command's closing parenthesis: the state is the third field, the
         // parent the fourth and the start time the twenty-second.
-        let mut fields = process_info
-            .get(process_info.rfind(')')?.checked_add(1)?..)?
+        let mut fields = stat
+            .get(stat.rfind(')')?.checked_add(1)?..)?
             .split_whitespace();
         let parent = fields.nth(1)?.parse::<u32>().ok()?;
         let start = fields.nth(17)?.parse::<u64>().ok()?;

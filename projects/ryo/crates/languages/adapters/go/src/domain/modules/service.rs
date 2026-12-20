@@ -115,9 +115,7 @@ fn file_of(files: &[FilePath], manifest: &ManifestPath) -> Option<FileId> {
     let place = files
         .iter()
         .position(|file| file.as_ref() == &*manifest.0)?;
-    ryo_language::Count::from(place)
-        .checked_fit::<u32>()
-        .map(FileId::from)
+    Some(FileId::from(ryo_language::Count::from(place).ordinal()))
 }
 
 impl From<(&[FilePath], &GoModules)> for ManifestDiagnoses {

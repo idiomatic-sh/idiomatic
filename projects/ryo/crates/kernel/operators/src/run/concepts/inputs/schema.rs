@@ -29,23 +29,25 @@ impl From<(&FrameColoring, &FxHashSet<PlanNodeId>, PlanNodeId)> for FrameSlot {
     fn from(
         (coloring, protected, node): (&FrameColoring, &FxHashSet<PlanNodeId>, PlanNodeId),
     ) -> Self {
-        let ordinal = NodeAddress::from(node).0;
-        let slot_usize = match coloring {
-            FrameColoring::Identity => ordinal,
-            FrameColoring::Colored(table) => {
-                if !protected.is_empty() && protected.contains(&node) {
-                    usize::from(table.slot_count).saturating_add(ordinal)
-                } else {
-                    match table.node_to_slot.get(ordinal).copied() {
-                        Some(FrameSlot(slot)) if slot != u32::MAX => {
-                            usize::try_from(slot).unwrap_or(ordinal)
-                        }
-                        _ => usize::from(table.slot_count).saturating_add(ordinal),
-                    }
-                }
-            }
+        let FrameColoring::Colored(table) = coloring else {
+            return Self(u32::from(node));
         };
-        FrameSlot(ryo_table::table::types::Count::from(slot_usize).ordinal())
+        let ordinal = NodeAddress::from(node).0;
+        if let Some(&slot) = table.node_to_slot.get(ordinal)
+            && slot.0 != u32::MAX
+            && !protected.contains(&node)
+        {
+            return slot;
+        }
+        // The worker checks the entire layout before enabling coloring. A
+        // stand-alone lookup outside that layout can only use identity indexing.
+        let Some(address) = usize::from(table.slot_count).checked_add(ordinal) else {
+            return Self(u32::from(node));
+        };
+        match u32::try_from(address) {
+            Ok(slot) => Self(slot),
+            Err(_) => Self(u32::from(node)),
+        }
     }
 }
 

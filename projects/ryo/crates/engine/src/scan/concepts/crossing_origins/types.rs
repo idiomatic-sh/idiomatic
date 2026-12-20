@@ -33,7 +33,7 @@ impl From<CrossingNodePositions> for Vec<Position> {
 
 /// Deduplicated crossing projection number assigned within one worker and target.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct CrossingOutput(pub u32);
+pub struct CrossingOutput(pub usize);
 
 /// Result of looking up a registered shared crossing output.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

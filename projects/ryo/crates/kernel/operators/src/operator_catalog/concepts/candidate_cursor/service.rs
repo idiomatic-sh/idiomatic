@@ -30,24 +30,22 @@ impl<C: ColumnReadServicePort> KeyRows<C> {
                 let matched = slice.get(idx).copied() == Some(key);
                 idx += 1;
                 if matched {
-                    *row = RowNumber::from(Count::from(idx).checked_fit::<u32>()?);
-                    return Some(RowNumber::from(
-                        Count::from(found_idx).checked_fit::<u32>()?,
-                    ));
+                    *row = RowNumber::from(Count::from(idx).ordinal());
+                    return Some(RowNumber::from(Count::from(found_idx).ordinal()));
                 }
             }
-            *row = RowNumber::from(Count::from(idx).checked_fit::<u32>()?);
+            *row = RowNumber::from(Count::from(idx).ordinal());
             return None;
         }
         while idx < limit {
-            let at = RowNumber::from(Count::from(idx).checked_fit::<u32>()?);
+            let at = RowNumber::from(Count::from(idx).ordinal());
             idx += 1;
             if column.at(at) == key {
-                *row = RowNumber::from(Count::from(idx).checked_fit::<u32>()?);
+                *row = RowNumber::from(Count::from(idx).ordinal());
                 return Some(at);
             }
         }
-        *row = RowNumber::from(Count::from(idx).checked_fit::<u32>()?);
+        *row = RowNumber::from(Count::from(idx).ordinal());
         None
     }
 
@@ -66,23 +64,23 @@ impl<C: ColumnReadServicePort> KeyRows<C> {
                 let key = slice.get(idx).copied().unwrap_or_else(|| u64::MAX.into());
                 idx += 1;
                 if u64::from(key) != u64::MAX {
-                    *driver_row = RowNumber::from(Count::from(idx).checked_fit::<u32>()?);
+                    *driver_row = RowNumber::from(Count::from(idx).ordinal());
                     return Some(key);
                 }
             }
-            *driver_row = RowNumber::from(Count::from(idx).checked_fit::<u32>()?);
+            *driver_row = RowNumber::from(Count::from(idx).ordinal());
             return None;
         }
         while idx < limit {
-            let at = RowNumber::from(Count::from(idx).checked_fit::<u32>()?);
+            let at = RowNumber::from(Count::from(idx).ordinal());
             idx += 1;
             let key = driving_key.at(at);
             if u64::from(key) != u64::MAX {
-                *driver_row = RowNumber::from(Count::from(idx).checked_fit::<u32>()?);
+                *driver_row = RowNumber::from(Count::from(idx).ordinal());
                 return Some(key);
             }
         }
-        *driver_row = RowNumber::from(Count::from(idx).checked_fit::<u32>()?);
+        *driver_row = RowNumber::from(Count::from(idx).ordinal());
         None
     }
 }

@@ -18,18 +18,6 @@ use zerocopy::IntoBytes as _;
 use std::sync::Arc;
 
 impl Count {
-    /// A lookup outside the table's ordinal range has no matching row.
-    #[must_use]
-    pub fn checked_fit<T>(self) -> Option<T>
-    where
-        T: TryFrom<usize>,
-    {
-        let Ok(value) = T::try_from(self.0) else {
-            return None;
-        };
-        Some(value)
-    }
-
     /// Read a position in a table whose ordinals are already bounded by its format.
     ///
     /// # Panics

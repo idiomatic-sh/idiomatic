@@ -20,7 +20,8 @@ fn rejects_each_resolved_swallow_and_defaulted_conversion() {
     assert_eq!(
         lines,
         [
-            7, 8, 9, 10, 11, 12, 13, 17, 18, 19, 20, 24, 25, 26, 27, 28, 33
+            7, 8, 9, 10, 11, 12, 13, 17, 18, 19, 20, 24, 25, 26, 27, 28, 32, 33, 37, 38, 39, 40,
+            41, 46
         ],
         "{stdout}{stderr}"
     );
@@ -40,4 +41,41 @@ fn accepts_options_explicit_handling_telemetry_and_test_code() {
         );
     }
     assert_success(consumer.check_tests(include_str!("fixtures/result_handling.rs")));
+}
+
+#[test]
+fn rejects_local_std_and_production_libraries_under_harness_paths() {
+    for (name, path) in [
+        ("std", "src/lib.rs"),
+        ("ordinary", "tests/support/lib.rs"),
+        ("ordinary", "benches/support/lib.rs"),
+    ] {
+        let consumer = NativeConsumer::new("result-library");
+        write(
+            consumer.root.path(),
+            "consumer/Cargo.toml",
+            &format!(
+                "[package]\nname='consumer'\nversion='0.1.0'\nedition='2024'\n[lib]\nname='{name}'\npath='{path}'\n[dependencies]\nforeign={{path='../foreign'}}\ncontract={{path='../contract'}}\n"
+            ),
+        );
+        write(
+            consumer.root.path(),
+            &format!("consumer/{path}"),
+            r"
+pub struct PoisonError;
+impl PoisonError {
+    pub fn into_inner(self) -> u32 { 42 }
+}
+pub fn fake(value: Result<u32, PoisonError>) -> u32 {
+    value.unwrap_or_else(PoisonError::into_inner)
+}",
+        );
+        let output = consumer.run();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            !output.status.success() && stdout.contains("Result::unwrap_or_else replaces an error"),
+            "{name} {path}: {stdout}{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
 }

@@ -74,3 +74,12 @@ pub fn fixture(value: std::result::Result<u32, ()>) -> u32 {
 pub fn address(word: u64) -> usize {
     usize::try_from(word).unwrap_or(usize::MAX)
 }
+
+#[cfg(not(not(test)))]
+pub fn nested(value: std::result::Result<u32, ()>) -> Option<u32> {
+    value.ok()
+}
+
+pub fn recover_direct(lock: &std::sync::Mutex<u32>) -> u32 {
+    *std::result::Result::unwrap_or_else(lock.lock(), std::sync::PoisonError::into_inner)
+}

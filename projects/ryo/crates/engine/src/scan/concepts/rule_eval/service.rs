@@ -606,9 +606,8 @@ where
                             let mut places = Vec::with_capacity(row_count);
                             for row_idx in 0_usize..row_count {
                                 let row = RowNumber::from(
-                                    Count::from(row_idx)
-                                        .checked_fit::<u32>()
-                                        .ok_or(FileRefusal::OverBudget)?,
+                                    u32::try_from(row_idx)
+                                        .map_err(|_overflow| FileRefusal::OverBudget)?,
                                 );
                                 let found = loc_cols
                                     .iter()

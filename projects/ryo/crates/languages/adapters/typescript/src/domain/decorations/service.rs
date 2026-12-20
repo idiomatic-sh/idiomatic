@@ -131,9 +131,7 @@ fn open_parenthesis(bytes: ByteSlice<'_>) -> Option<Offset> {
         } else if let Some(inside) = rest.strip_prefix(LINE_COMMENT.as_bytes()) {
             at += LINE_COMMENT.len() + inside.iter().position(|each| *each == b'\n')? + 1;
         } else if rest.starts_with(OPEN_PARAMETERS.as_bytes()) {
-            return Some(Offset::from(
-                ryo_language::Count::from(at).checked_fit::<u32>()?,
-            ));
+            return Some(Offset::from(ryo_language::Count::from(at).ordinal()));
         } else {
             at += 1;
         }

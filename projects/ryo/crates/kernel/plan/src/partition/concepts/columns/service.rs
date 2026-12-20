@@ -415,7 +415,7 @@ fn select_output_column(
                 if let Some(col_item) = src_cols.get(offset) {
                     return Some(ResolvedColumn {
                         source: Count::from(src_idx),
-                        column: ColumnNumber::from(Count::from(offset).checked_fit::<u32>()?),
+                        column: ColumnNumber::from(Count::from(offset).ordinal()),
                         kind: col_item.kind,
                     });
                 }
@@ -497,9 +497,7 @@ fn find_column_index(step_shape: &Shape, name: NameText<'_>) -> Option<ColumnNum
     let idx = shape_columns(step_shape)
         .iter()
         .position(|col| NameText::from(col.name.as_ref()) == name)?;
-    Count::from(idx)
-        .checked_fit::<u32>()
-        .map(ColumnNumber::from)
+    Some(ColumnNumber::from(Count::from(idx).ordinal()))
 }
 
 /// Find the cell kind of `name` in `step_shape`.

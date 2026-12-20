@@ -494,9 +494,7 @@ impl<
         for (idx, (&kind, &col_name)) in info.kinds.iter().zip(info.column_names.iter()).enumerate()
         {
             let col_num = ColumnNumber::from(
-                Count::from(idx)
-                    .checked_fit::<u32>()
-                    .ok_or(FileRefusal::OverBudget)?,
+                u32::try_from(idx).map_err(|_overflow| FileRefusal::OverBudget)?,
             );
             let (is_nonempty, fault) = {
                 let raw_reader = buffers.raw(slot);

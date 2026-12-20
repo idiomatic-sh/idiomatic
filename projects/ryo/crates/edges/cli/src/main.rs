@@ -43,24 +43,34 @@ static GLOBAL: MiMalloc = MiMalloc;
 static GLOBAL: Jemalloc = Jemalloc;
 
 fn main() -> ExitCode {
-    let Ok(directory) = std::env::current_dir() else {
-        drop(writeln!(
-            std::io::stderr(),
-            "cannot determine the working directory"
-        ));
-        return ExitCode::FAILURE;
+    let directory = match std::env::current_dir() {
+        Ok(directory) => directory,
+        Err(error) => {
+            // Help and version do not need a workspace.
+            if let Err(usage) = ryo_cli::resources::command().try_get_matches()
+                && !usage.use_stderr()
+                && usage.print().is_ok()
+            {
+                return ExitCode::SUCCESS;
+            }
+            drop(writeln!(
+                std::io::stderr(),
+                "cannot determine the working directory: {error}"
+            ));
+            return ExitCode::from(2);
+        }
     };
-    let Ok(start) = directory.into_os_string().into_string() else {
-        drop(writeln!(
-            std::io::stderr(),
-            "the working directory is not valid UTF-8"
-        ));
-        return ExitCode::FAILURE;
-    };
+    // A non-UTF-8 directory is still accessible as ".". This refers to the
+    // exact directory without replacing bytes in its absolute path.
+    let start = directory.to_str().unwrap_or(".");
     let machine = match std::thread::available_parallelism() {
         Ok(workers) => ryo_table::table::types::Count::from(workers.get()).ordinal(),
         Err(_) => 1_u32,
     };
-    let runner = ryo_cli::factory::new(RootPath::from(start), QueryWorkers::from(machine), Off);
+    let runner = ryo_cli::factory::new(
+        RootPath::from(start.to_owned()),
+        QueryWorkers::from(machine),
+        Off,
+    );
     runner.run(CommandLine(std::env::args_os().collect()))
 }
