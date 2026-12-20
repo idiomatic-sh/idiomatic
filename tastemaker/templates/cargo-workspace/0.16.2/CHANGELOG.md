@@ -1,3 +1,7 @@
+# cargo-workspace 0.16.2
+
+- Deny `clippy::iter_over_hash_type` to catch iteration in arbitrary hash order.
+
 # cargo-workspace 0.16.1
 
 - Replace yanked `serde = "=1.0.229"` pin with `serde = "=1.0.230"`.

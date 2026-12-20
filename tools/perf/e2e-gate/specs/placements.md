@@ -70,7 +70,7 @@ The lock resolves **560 zero-minimum placements and 63 conditional placements**.
 | [port@0.4.19](../../../../tastemaker/specs/port/0.4.19/spec.toml) | 5 | 0 | Discover features and require their complete child roles |
 | [provider-package@0.2.1](../../../../tastemaker/specs/provider-package/0.2.1/spec.toml) | 11 | 1 | Composition of the owning crate and its shared checks |
 | [rust-crate@0.2.9](../../../../tastemaker/specs/rust-crate/0.2.9/spec.toml) | 20 | 3 | Composition of the owning crate and its shared checks |
-| [rust-product@0.2.3](../../../../tastemaker/specs/rust-product/0.2.3/spec.toml) | 1 | 0 | Composition of the owning crate and its shared checks |
+| [rust-product@0.2.4](../../../../tastemaker/specs/rust-product/0.2.4/spec.toml) | 1 | 0 | Composition of the owning crate and its shared checks |
 | [sdk@0.3.20](../../../../tastemaker/specs/sdk/0.3.20/spec.toml) | 8 | 0 | Discover features and require their complete child roles |
 | [subconcept@0.1.14](../../../../tastemaker/specs/subconcept/0.1.14/spec.toml) | 17 | 2 | Construction, private implementation and proof for every discovered role |
 | [use-case@0.3.10](../../../../tastemaker/specs/use-case/0.3.10/spec.toml) | 3 | 3 | Construction, private implementation and proof for every discovered role |
@@ -102,7 +102,7 @@ The lock resolves **560 zero-minimum placements and 63 conditional placements**.
 | [relation-member@0.1.10](../../../../projects/ryo/tastemaker/specs/relation-member/0.1.10/spec.toml) | 1 | 0 | Discover each relation item and require its evidence. |
 | [sdk-crate@0.4.44](../../../../projects/ryo/tastemaker/specs/sdk-crate/0.4.44/spec.toml) | 1 | 0 | Composition of the owning crate and its shared checks |
 | [workflow-crate@0.4.52](../../../../projects/ryo/tastemaker/specs/workflow-crate/0.4.52/spec.toml) | 5 | 0 | Composition of the owning crate and its shared checks |
-| [workspace@0.3.51](../../../../projects/ryo/tastemaker/specs/workspace/0.3.51/spec.toml) | 1 | 0 | Composition of the owning crate and its shared checks |
+| [workspace@0.3.59](../../../../projects/ryo/tastemaker/specs/workspace/0.3.59/spec.toml) | 1 | 0 | Composition of the owning crate and its shared checks |
 
 ## Outstanding verification
 

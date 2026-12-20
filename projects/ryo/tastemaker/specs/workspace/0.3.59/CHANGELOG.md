@@ -1,3 +1,7 @@
+## 0.3.59
+
+Bump `rust-product` to `0.2.4` to deny `clippy::iter_over_hash_type` across Ryo.
+
 ## 0.3.58
 
 Bump Ryo workspace version parameter to `0.3.1`.
