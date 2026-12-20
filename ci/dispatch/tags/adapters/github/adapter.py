@@ -5,14 +5,20 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import typing
 
 from ci.dispatch.tags.interface import Tags
+from ci.tag.use_case import tag
+
+if typing.TYPE_CHECKING:
+    from ci.tag.manifest.interface import Manifest
 
 
 class GithubTags(Tags):
     """`tags` through `gh`: resolves the release tag matching a commit via GitHub's matching-refs endpoint."""
 
-    def __init__(self, repository: str | None = None) -> None:
+    def __init__(self, manifest: Manifest, repository: str | None = None) -> None:
+        self.manifest = manifest
         self.repository = repository
 
     def _repo(self) -> str:
@@ -23,7 +29,11 @@ class GithubTags(Tags):
 
     def tag_for_commit(self, product: str, commit: str) -> str | None:
         repo = self._repo()
-        endpoint = f"repos/{repo}/git/matching-refs/tags/idiomatic-sh-{product}-v"
+        version = self.manifest.version(product, commit)
+        if version is None:
+            return None
+        expected = tag(product, version)
+        endpoint = f"repos/{repo}/git/matching-refs/tags/{expected}"
         said = subprocess.run(
             ["gh", "api", endpoint],
             check=True,
@@ -33,8 +43,6 @@ class GithubTags(Tags):
         ).stdout
         refs = json.loads(said) if said.strip() else []
         for entry in refs:
-            if entry.get("object", {}).get("sha") == commit:
-                ref = entry.get("ref", "")
-                if ref.startswith("refs/tags/"):
-                    return ref.removeprefix("refs/tags/")
+            if entry["ref"] == f"refs/tags/{expected}" and entry["object"]["sha"] == commit:
+                return expected
         return None

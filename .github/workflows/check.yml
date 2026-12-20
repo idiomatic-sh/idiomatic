@@ -26,6 +26,7 @@ jobs:
     runs-on: ubuntu-26.04
     outputs:
       products: ${{ steps.changes.outputs.products }}
+      lint_products: ${{ steps.changes.outputs.lint_products }}
       workspaces: ${{ steps.changes.outputs.workspaces }}
       crates: ${{ steps.changes.outputs.crates }}
       perf_products: ${{ steps.changes.outputs.perf_products }}
@@ -38,7 +39,7 @@ jobs:
       - id: changes
         env:
           INPUT_PRODUCT: ${{ inputs.product }}
-          BASE_REF: ${{ github.event.before || github.base_ref }}
+          BASE_REF: ${{ github.event_name == 'push' && github.event.before || github.base_ref }}
         run: python3 ci/changes/command.py --event=${{ github.event_name }} --product="$INPUT_PRODUCT" --base="$BASE_REF"
   pull-request:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
@@ -54,6 +55,7 @@ jobs:
       - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
         with:
           version: "0.13.8"
+          enable-cache: false
       - id: cargo_bin_cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -82,6 +84,7 @@ jobs:
       - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
         with:
           version: "0.13.8"
+          enable-cache: false
       - id: cargo_bin_cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -103,7 +106,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        product: ${{ fromJSON(needs.changes.outputs.products) }}
+        product: ${{ fromJSON(needs.changes.outputs.lint_products) }}
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -115,6 +118,7 @@ jobs:
       - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
         with:
           version: "0.13.8"
+          enable-cache: false
       - run: rustup toolchain install
       - id: cargo_bin_cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -127,7 +131,7 @@ jobs:
       - run: uv run --script tools/install.py --profile pr-lint --no-build
         env:
           GH_TOKEN: ${{ github.token }}
-      - if: github.ref == 'refs/heads/main' && steps.cargo_bin_cache.outputs.cache-hit != 'true'
+      - if: github.ref == 'refs/heads/main' && matrix.product == fromJSON(needs.changes.outputs.lint_products)[0] && steps.cargo_bin_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -135,17 +139,19 @@ jobs:
             ~/.cargo/.crates.toml
             ~/.cargo/.crates2.json
           key: cargo-bin-pr-lint-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml', 'tastemaker.toml') }}
-      # Tastemaker validates source digests on restore. Refresh the seed when its rules change.
+      # Tastemaker validates source digests on restore. Seed each main commit from the latest compatible check.
       - if: github.ref == 'refs/heads/main'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: projects/${{ matrix.product }}/.tastemaker_cache
-          key: tm-${{ runner.os }}-${{ runner.arch }}-${{ matrix.product }}-${{ hashFiles('tastemaker.toml', format('projects/{0}/tastemaker.lock', matrix.product)) }}
+          key: tm-${{ runner.os }}-${{ runner.arch }}-${{ matrix.product }}-${{ hashFiles('tastemaker.toml', format('projects/{0}/tastemaker.lock', matrix.product)) }}-${{ github.sha }}
+          restore-keys: tm-${{ runner.os }}-${{ runner.arch }}-${{ matrix.product }}-${{ hashFiles('tastemaker.toml', format('projects/{0}/tastemaker.lock', matrix.product)) }}-
       - if: github.ref != 'refs/heads/main'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: projects/${{ matrix.product }}/.tastemaker_cache
-          key: tm-${{ runner.os }}-${{ runner.arch }}-${{ matrix.product }}-${{ hashFiles('tastemaker.toml', format('projects/{0}/tastemaker.lock', matrix.product)) }}
+          key: tm-${{ runner.os }}-${{ runner.arch }}-${{ matrix.product }}-${{ hashFiles('tastemaker.toml', format('projects/{0}/tastemaker.lock', matrix.product)) }}-${{ github.sha }}
+          restore-keys: tm-${{ runner.os }}-${{ runner.arch }}-${{ matrix.product }}-${{ hashFiles('tastemaker.toml', format('projects/{0}/tastemaker.lock', matrix.product)) }}-
       - env:
           PRODUCT: ${{ matrix.product }}
         run: asymptote check --format github --timings=tree --root "projects/$PRODUCT" --groups lint
@@ -169,6 +175,7 @@ jobs:
       - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
         with:
           version: "0.13.8"
+          enable-cache: false
       - run: rustup toolchain install
       - id: cargo_bin_cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -273,6 +280,7 @@ jobs:
       - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
         with:
           version: "0.13.8"
+          enable-cache: false
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -289,7 +297,7 @@ jobs:
             ~/.cargo/bin
             ~/.cargo/.crates.toml
             ~/.cargo/.crates2.json
-          key: cargo-bin-pr-cross-${{ matrix.workspace.product }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml', 'tastemaker.toml') }}
+          key: cargo-bin-pr-cross-${{ matrix.workspace.product }}-${{ matrix.runner == 'macos-26' && contains(matrix.workspace.macos, ',api') }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml', 'tastemaker.toml') }}
       - run: uv run --script tools/install.py --profile pr-cross --no-build
         env:
           API: ${{ matrix.runner == 'macos-26' && contains(matrix.workspace.macos, ',api') }}
@@ -301,7 +309,7 @@ jobs:
             ~/.cargo/bin
             ~/.cargo/.crates.toml
             ~/.cargo/.crates2.json
-          key: cargo-bin-pr-cross-${{ matrix.workspace.product }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml', 'tastemaker.toml') }}
+          key: cargo-bin-pr-cross-${{ matrix.workspace.product }}-${{ matrix.runner == 'macos-26' && contains(matrix.workspace.macos, ',api') }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml', 'tastemaker.toml') }}
       - env:
           PRODUCT: ${{ matrix.workspace.product }}
           CHECK_GROUPS: ${{ matrix.runner == 'macos-26' && matrix.workspace.macos || 'check,default-tests' }}
@@ -336,6 +344,7 @@ jobs:
       - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
         with:
           version: "0.13.8"
+          enable-cache: false
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -356,7 +365,7 @@ jobs:
       - run: uv run --script tools/install.py --profile pr-coverage --no-build
         env:
           GH_TOKEN: ${{ github.token }}
-      - if: github.ref == 'refs/heads/main' && steps.cargo_bin_cache.outputs.cache-hit != 'true'
+      - if: github.ref == 'refs/heads/main' && matrix.product == fromJSON(needs.changes.outputs.products)[0] && steps.cargo_bin_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -387,6 +396,7 @@ jobs:
       - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
         with:
           version: "0.13.8"
+          enable-cache: false
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -407,7 +417,7 @@ jobs:
       - run: uv run --script tools/install.py --profile pr-release-gates --no-build
         env:
           GH_TOKEN: ${{ github.token }}
-      - if: github.ref == 'refs/heads/main' && steps.cargo_bin_cache.outputs.cache-hit != 'true'
+      - if: github.ref == 'refs/heads/main' && matrix.product == fromJSON(needs.changes.outputs.products)[0] && steps.cargo_bin_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -448,6 +458,7 @@ jobs:
       - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
         with:
           version: "0.13.8"
+          enable-cache: false
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -468,7 +479,7 @@ jobs:
       - run: uv run --script tools/install.py --profile pr-release-tests --no-build
         env:
           GH_TOKEN: ${{ github.token }}
-      - if: github.ref == 'refs/heads/main' && steps.cargo_bin_cache.outputs.cache-hit != 'true'
+      - if: github.ref == 'refs/heads/main' && matrix.product == fromJSON(needs.changes.outputs.workspaces)[0].product && steps.cargo_bin_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -500,6 +511,7 @@ jobs:
       - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
         with:
           version: "0.13.8"
+          enable-cache: false
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -520,7 +532,7 @@ jobs:
       - run: uv run --script tools/install.py --profile pr-msrv --no-build
         env:
           GH_TOKEN: ${{ github.token }}
-      - if: github.ref == 'refs/heads/main' && steps.cargo_bin_cache.outputs.cache-hit != 'true'
+      - if: github.ref == 'refs/heads/main' && matrix.product == fromJSON(needs.changes.outputs.workspaces)[0].product && steps.cargo_bin_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -562,6 +574,7 @@ jobs:
       - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
         with:
           version: "0.13.8"
+          enable-cache: false
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -584,7 +597,7 @@ jobs:
         env:
           PRODUCT: ${{ matrix.product }}
           GH_TOKEN: ${{ github.token }}
-      - if: github.ref == 'refs/heads/main' && contains(format(',{0},', matrix.groups), ',crate/cli,') && steps.cargo_bin_cache.outputs.cache-hit != 'true'
+      - if: github.ref == 'refs/heads/main' && contains(format(',{0},', matrix.groups), ',crate/cli,') && matrix.product == fromJSON(needs.changes.outputs.crates)[0].product && steps.cargo_bin_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -617,6 +630,7 @@ jobs:
       - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
         with:
           version: "0.13.8"
+          enable-cache: false
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -638,7 +652,7 @@ jobs:
       - run: uv run --script tools/install.py --profile pr-perf --no-build
         env:
           GH_TOKEN: ${{ github.token }}
-      - if: github.ref == 'refs/heads/main' && steps.cargo_bin_cache.outputs.cache-hit != 'true'
+      - if: github.ref == 'refs/heads/main' && matrix.product == fromJSON(needs.changes.outputs.perf_products)[0] && steps.cargo_bin_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -660,7 +674,9 @@ jobs:
         run: |
           echo "::error title=Draft pull request::A draft pull request runs no check, so it has no verdict: mark it ready for review, which runs the checks."
           exit 1
-      - uses: re-actors/alls-green@b5b5b37504aa4183270bd3d855c52a67f212be35 # v1.3.0
+      # Release reads this successful step through the workflow jobs API. Exclude lint-only products.
+      - name: Verified products ${{ needs.changes.outputs.products }}
+        uses: re-actors/alls-green@b5b5b37504aa4183270bd3d855c52a67f212be35 # v1.3.0
         with:
           jobs: ${{ toJSON(needs) }}
           allowed-skips: ${{ needs.changes.outputs.skips }}

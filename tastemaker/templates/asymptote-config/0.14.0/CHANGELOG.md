@@ -10,15 +10,13 @@ Drop the legacy bucketed `test-core`, `test-cli`, and workspace `test-doc` entri
 
 Run the pinned nightly doctests on pull requests as well as local checks. Nextest cannot run documentation examples.
 
-# asymptote-config 0.12.0
+## 0.12.0
 
 - Migrate to Asymptote 0.2.0 schema (`groups = [...]`, no `inputs`).
 
-# asymptote-config 0.11.0
+## 0.11.0
 
 - Parameterize `cargo-msrv`'s `--path` with `cli` so products whose CLI lives at `crates/edges/cli` pass cleanly.
-
-# asymptote-config
 
 ## 0.10.0
 

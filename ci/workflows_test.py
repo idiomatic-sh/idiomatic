@@ -38,7 +38,7 @@ COMMAND = re.compile(r'(?:uv run|python3) ci/[a-z_]+/command\.py( (?:\'?[\w./=-]
 # Seeding a product's ratchet lock on the runner that judges it (benchmarks.yml).
 SEED = re.compile(r'asymptote (up --root projects/[\w-]+ --reason "seed on [\w.-]+"|down --root projects/[\w-]+)')
 SEED_CHECK = "asymptote check --root projects/ryo --groups bench"
-HANDED = {"BASE_REF", "CARGO_REGISTRY_TOKEN", "COMMIT", "GH_TOKEN", "INPUT_PRODUCT", "PRODUCT", "PRODUCTS"}
+HANDED = {"BASE_REF", "CHECK_RUN", "CARGO_REGISTRY_TOKEN", "COMMIT", "GH_TOKEN", "INPUT_PRODUCT", "PRODUCT", "PRODUCTS"}
 # Allowed triggers per workflow.
 ALLOWED = {"workflow_dispatch", "pull_request"}
 REQUESTED = {"check.yml"}
@@ -55,8 +55,8 @@ SETUP = re.compile(r"^(rustup toolchain install|uv run --script tools/install\.p
 # Check workflow constants.
 CHANGES = "changes"
 CHANGES_RUN = 'python3 ci/changes/command.py --event=${{ github.event_name }} --product="$INPUT_PRODUCT" --base="$BASE_REF"'
-CHANGES_ENV = {"INPUT_PRODUCT": "${{ inputs.product }}", "BASE_REF": "${{ github.event.before || github.base_ref }}"}
-CHANGES_OUTPUTS = {name: "${{ steps.changes.outputs." + name + " }}" for name in ("products", "workspaces", "crates", "perf_products", "skips")}
+CHANGES_ENV = {"INPUT_PRODUCT": "${{ inputs.product }}", "BASE_REF": "${{ github.event_name == 'push' && github.event.before || github.base_ref }}"}
+CHANGES_OUTPUTS = {name: "${{ steps.changes.outputs." + name + " }}" for name in ("products", "lint_products", "workspaces", "crates", "perf_products", "skips")}
 PRODUCTS_MATRIX = "${{ fromJSON(needs.changes.outputs.products) }}"
 WORKSPACES_MATRIX = "${{ fromJSON(needs.changes.outputs.workspaces) }}"
 CRATES_MATRIX = "${{ fromJSON(needs.changes.outputs.crates) }}"
@@ -386,7 +386,9 @@ def gate_problems(workflow: dict) -> list[str]:
         f"{name} waits for {needs(each)}" for name, each in jobs.items() if name != VERDICT and needs(each) != ([CHANGES] if name in DECIDED else [])
     ]
     found += [f"{name} is skipped when {each.get('if')}" for name, each in jobs.items() if name != VERDICT and each.get("if") != CONDITIONS.get(name)]
-    for name in ("check-lint", "check-dylint", "check-coverage", "check-release-gates"):
+    if jobs["check-lint"]["strategy"]["matrix"] != {"product": "${{ fromJSON(needs.changes.outputs.lint_products) }}"}:
+        found.append("check-lint must include product prose")
+    for name in ("check-dylint", "check-coverage", "check-release-gates"):
         if jobs[name]["strategy"]["matrix"] != {"product": PRODUCTS_MATRIX}:
             found.append(f"{name} must run each changed product")
     for name in ("check-msrv", "check-release-tests"):
@@ -436,6 +438,7 @@ def test_check_yml_is_a_parallel_product_scoped_gate() -> None:
     assert seed["uses"].startswith("actions/cache@") and seed["if"] == MAIN
     assert restore["uses"].startswith("actions/cache/restore@") and restore["if"] == "github.ref != 'refs/heads/main'"
     assert seed["with"] == restore["with"] and "tastemaker.lock" in seed["with"]["key"]
+    assert seed["with"]["key"] == seed["with"]["restore-keys"] + "${{ github.sha }}"
     lint_install = next(step for step in lint_steps if step.get("run") == "uv run --script tools/install.py --profile pr-lint --no-build")
     assert "PRODUCT" not in lint_install.get("env", {})
     lint_checks = [step for step in lint_steps if "asymptote check" in step.get("run", "")]
@@ -575,6 +578,9 @@ def test_nightly_yml_covers_slow_cross_os_and_release_checks() -> None:
 class Changed:
     def __init__(self, paths: tuple[str, ...]) -> None:
         self.changed = paths
+
+    def pending_versions(self) -> frozenset[str]:
+        return frozenset()
 
     def paths(self, base: str = "", *, push: bool = False) -> tuple[str, ...]:
         return self.changed
@@ -725,9 +731,29 @@ def test_release_yml_uses_hexagonal_dispatch_and_publish_with_zero_bash_loops() 
     assert PRODUCTS.index("ryo") < PRODUCTS.index("tastemaker")
 
 
+def test_synchronize_uses_the_base_branch_even_with_a_before_sha() -> None:
+    workflow = yaml.safe_load(read(DIRECTORY / "check.yml"))
+    changes = next(step for step in workflow["jobs"]["changes"]["steps"] if step.get("id") == "changes")
+    expression = changes["env"]["BASE_REF"]
+    assert expression == "${{ github.event_name == 'push' && github.event.before || github.base_ref }}"
+    # Resolve the actual operands for a stacked PR synchronize payload and a push.
+    condition, choices = expression[4:-3].split(" && ")
+    previous, fallback = choices.split(" || ")
+    fields = {"github.event.before": "a" * 40, "github.base_ref": "stack/base"}
+    for event, expected in [("pull_request", "stack/base"), ("push", "a" * 40)]:
+        selected = fields[previous] if condition == f"github.event_name == '{event}'" else fields[fallback]
+        assert selected == expected
+
+
 def test_release_only_builds_and_publishes_after_a_green_push() -> None:
+    check = yaml.safe_load(read(DIRECTORY / "check.yml"))
+    verdict = check["jobs"]["gate"]["steps"][-1]
+    assert verdict["uses"].startswith("re-actors/alls-green@")
+    assert verdict["name"] == "Verified products ${{ needs.changes.outputs.products }}"
+    assert check["jobs"]["changes"]["outputs"]["products"] == "${{ steps.changes.outputs.products }}"
     workflow = yaml.safe_load(read(DIRECTORY / "release.yml"))
     assert triggers(workflow) == {"workflow_run", "workflow_dispatch"}
+    assert workflow.get("on", workflow.get(True))["workflow_run"] == WORKFLOW_RUN
     jobs = workflow["jobs"]
     assert set(jobs) == {"tag", "dispatch", "build", "publish"}
     assert not any(checks(job) for job in jobs.values())
@@ -735,17 +761,34 @@ def test_release_only_builds_and_publishes_after_a_green_push() -> None:
         "github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' "
         "&& github.event.workflow_run.conclusion == 'success'"
     )
-    assert [step["run"] for step in jobs["tag"]["steps"] if "run" in step] == ["uv run ci/tag/command.py --push"]
+    tagging = jobs["tag"]["steps"][-1]
+    assert tagging["run"] == 'uv run ci/tag/command.py --push --check-run="$CHECK_RUN"'
+    assert tagging["env"]["CHECK_RUN"] == "${{ github.event.workflow_run.id }}"
+    assert jobs["tag"]["outputs"]["products"] == "${{ steps.tag.outputs.products }}"
     assert needs(jobs["dispatch"]) == ["tag"]
+    assert jobs["dispatch"]["steps"][-1]["env"]["PRODUCTS"] == "${{ needs.tag.outputs.products }}"
     for name in ("tag", "dispatch"):
         checkout = jobs[name]["steps"][0]["with"]
         assert checkout["ref"] == "${{ github.event.workflow_run.head_sha }}"
         assert checkout["persist-credentials"] is False
     assert jobs["build"]["if"] == "${{ github.event_name == 'workflow_dispatch' }}"
     assert not needs(jobs["build"]) and not any("run" in step for step in jobs["build"]["steps"])
-    assert needs(jobs["publish"]) == ["build"]
-    assert jobs["publish"]["if"] == "${{ !cancelled() && needs.build.result == 'success' }}"
+    publish = jobs["publish"]
+    assert needs(publish) == ["build"]
+    assert publish["if"] == "${{ !cancelled() && needs.build.result == 'success' }}"
+    assert "github.ref_type == 'tag'" in publish["env"]["PUBLISH"]
+    assert publish["steps"][0]["with"]["ref"] == "${{ github.sha }}"
+    for name in ("tag", "publish"):
+        assert jobs[name]["permissions"]["actions"] == "read"
+        assert jobs[name]["steps"][-1]["env"]["GH_TOKEN"] == "${{ github.token }}"
+    uploading = publish["steps"][-1]
+    assert uploading["env"]["PRODUCT"] == "${{ matrix.product }}"
+    assert uploading["run"] == (
+        'uv run ci/release/command.py --dist dist --product="$PRODUCT" '
+        "${{ env.PUBLISH == 'true' && '--publish' || '--dry-run' }}"
+    )
     assert "tools/install.py" not in read(DIRECTORY / "release.yml")
+
 
 
 def test_cached_merge_checks_select_their_profiles_and_groups() -> None:
@@ -1282,7 +1325,8 @@ def test_ryo_no_compile_group_covers_lint_and_keeps_the_pr_gate_intact() -> None
 
 
 @pytest.mark.parametrize("product", PRODUCTS)
-def test_upfront_groups_prove_each_platform_and_partition_linux_without_duplicates(product: str) -> None:
+@pytest.mark.parametrize("event", ["workflow_dispatch", "push"])
+def test_upfront_groups_prove_each_platform_and_partition_linux_without_duplicates(product: str, event: str) -> None:
     tools = tomllib.loads(read(ROOT / f"projects/{product}/asymptote.toml"))["tools"]
 
     def members(*groups: str) -> set[str]:
@@ -1296,7 +1340,15 @@ def test_upfront_groups_prove_each_platform_and_partition_linux_without_duplicat
     assert members("release-dylint") == {"cargo-dylint"}
     assert bool(members("pr-perf")) == bool(members("pr-perf-main")) == (product in PERF_PRODUCTS)
     gate = changes_composition.build()
-    plan = gate.run(ChangesRequest("workflow_dispatch", product))
+    if event == "push":
+        # A CLI-only push with an already-tagged version used to omit 83 Linux proofs.
+        cli = "crates/edges/cli" if product == "ryo" else "cli"
+        gate.diff = Changed((f"projects/{product}/{cli}/src/main.rs",))
+        plan = gate.run(ChangesRequest("push", "", "a" * 40))
+        assert plan == gate.run(ChangesRequest("workflow_dispatch", product))
+        assert len(plan.shards()) == (4 if product == "ryo" else 3)
+    else:
+        plan = gate.run(ChangesRequest(event, product))
     row, = gate.workspace_rows(plan)
     assert row["product"] == product
     assert row["msrv"] == tomllib.loads(read(ROOT / "projects" / product / "Cargo.toml"))["workspace"]["package"]["rust-version"]
@@ -1311,9 +1363,10 @@ def test_upfront_groups_prove_each_platform_and_partition_linux_without_duplicat
         for bucket in buckets:
             assert bucket and seen.isdisjoint(bucket), (product, seen & bucket)
             seen |= bucket
-        expected = members("lint", "clippy", "check", "memory", "python-release", perf, "crate-clippy")
+        expected = members("lint", "clippy", "check", "memory", "python-release")
         expected |= {tool["id"] for tool in tools if any(group.startswith("release-") for group in tool["groups"])}
-        assert seen == expected, product
+        assert len(expected) == (101 if product == "ryo" else 19)
+        assert seen == expected | members(perf, "crate-clippy"), product
 
 
 def test_linux_runs_memory_even_when_the_owning_crate_is_unaffected() -> None:
@@ -1370,3 +1423,28 @@ def test_file_builds_crate_graph_matches_cargo_metadata(product: str) -> None:
                     seen.add(nxt)
                     stack.append(nxt)
         assert seen - {name} == expected[name], (product, name)
+
+
+def test_check_caches_have_one_writer_per_key_and_no_automatic_uv_saves():
+    jobs = yaml.safe_load(read(DIRECTORY / "check.yml"))["jobs"]
+    for name, job in jobs.items():
+        for step in job["steps"]:
+            if step.get("uses", "").startswith("astral-sh/setup-uv@"):
+                assert step["with"]["enable-cache"] is False, name
+            if not step.get("uses", "").startswith("actions/cache/save@"):
+                continue
+            key = step["with"]["key"]
+            assert step["if"].startswith(MAIN) and "cache-hit" in step["if"]
+            if name == "check-cross-os":
+                install = next(s for s in job["steps"] if "tools/install.py" in s.get("run", ""))
+                assert install["env"]["API"] in key
+                assert all(field in key for field in ("matrix.workspace.product", "runner.os", "runner.arch"))
+            elif "strategy" in job:
+                matrix = job["strategy"]["matrix"]
+                rows = matrix.get("product", matrix.get("include"))
+                first = rows.removeprefix("${{ ").removesuffix(" }}") + "[0]"
+                if "include" in matrix:
+                    first += ".product"
+                if name == "crate":
+                    assert "contains(format(',{0},', matrix.groups), ',crate/cli,')" in step["if"]
+                assert f"matrix.product == {first}" in step["if"], name

@@ -3,12 +3,18 @@
 from __future__ import annotations
 
 import importlib.util
+import shlex
 import subprocess
 import sys
 import tomllib
 from pathlib import Path
 
 import pytest
+import yaml
+
+from ci.changes import composition
+from ci.changes.use_case import PERF_PRODUCTS, Request
+from ci.tag.use_case import PRODUCTS
 
 ROOT = Path(__file__).resolve().parents[3]
 SPEC = importlib.util.spec_from_file_location("install", ROOT / "tools/install.py")
@@ -479,7 +485,7 @@ def test_isolated_instrumentation_check_refuses_cargo_install_without_nightly_fl
     ("pr-crate", {"cargo-nextest"}, False),
     ("pr-cross", {"cargo-nextest"}, True),
     ("pr-cross-api", {"cargo-nextest", "cargo-semver-checks", "cargo-public-api"}, True),
-    ("pr-release-tests", {"cargo-nextest"}, True),
+    ("pr-release-tests", {"cargo-nextest", "hyperfine"}, True),
     ("pr-coverage", {"cargo-nextest", "cargo-llvm-cov"}, False),
     ("pr-release-gates", {"cargo-hack", "clippy-sarif"}, False),
     ("pr-msrv", {"cargo-msrv"}, False),
@@ -514,3 +520,99 @@ def test_cross_installer_adds_api_tools_only_when_requested(api, expected, tmp_p
     monkeypatch.setattr(install, "run", run)
     assert install.main(["--profile", "pr-cross", "--no-build"]) == 0
     assert selected == [install.PROFILES[expected]]
+
+
+# Indirect executables used by wrappers, Cargo plugins and benches. Require an
+# explicit dependency review for every new shell or Python wrapper.
+WRAPPERS = {
+    "merge-conflict": {"git"},
+    "snapshot-machine-paths": {"git"},
+    "shellcheck": {"git", "shellcheck"},
+    "commitizen": {"uv", "git", "cz"},
+    "gitleaks-history": {"git", "gitleaks"},
+    "ci-tests": {"pytest", "cz", "git", "cargo"},
+    "cargo-clippy": {"cargo", "python3", "clippy-sarif"},
+    "cargo-clippy-default": {"cargo", "python3", "clippy-sarif"},
+    "sdk-api": {"cargo", "git", "cargo-public-api", "cargo-semver-checks"},
+    "memory-allocation": {"cargo", "python3"},
+    "check-e2e-gate": {"cargo"},
+    "component-timings": {"git", "cargo"},
+    "test-bdd": {"cargo"},
+    "test-doc": {"cargo", "python3"},
+    "test-operators-doc": {"cargo", "python3"},
+    "cargo-dylint": {"cargo", "jq", "cargo-dylint", "dylint-link"},
+    "smoke": {"cargo", "uv"},
+    "fresh-resolution": {"cargo", "jq"},
+}
+
+
+def required_binaries(tool: dict) -> set[str]:
+    command, *args = tool["run"]
+    required = {command}
+    if command in {"bash", "python3", "uv"}:
+        required.update(WRAPPERS[tool["id"]])
+    if command == "cargo":
+        if args[0].startswith("+"):
+            args = args[1:]
+        if args[0] not in {"test", "bench", "clippy", "fmt", "run", "doc", "check"}:
+            required.add(f"cargo-{args[0]}")
+        if args[:2] == ["llvm-cov", "nextest"]:
+            required.add("cargo-nextest")
+        if args[0] == "bench" and "--bench" in args and args[args.index("--bench") + 1] == "memory":
+            required.update({"hyperfine", "taskset", "python3", "git", "sh"})
+    return required
+
+
+def check_selections(planner, name, product, profile, groups):
+    if name == "check-cross-os":
+        # Exercise the API-enabled macOS row even before a workspace opts in.
+        return [(profile, "check,default-tests"), (profile + "-api", "check,default-tests,api")]
+    if name == "check-perf":
+        return [(profile, "pr-perf"), (profile, "pr-perf-main")]
+    if name in {"check-release-tests", "crate"}:
+        plan = planner.run(Request("workflow_dispatch", product))
+        if name == "crate":
+            return [(profile, row["groups"]) for row in plan.shards()]
+        return [(profile, planner.workspace_rows(plan)[0]["tests"])]
+    return [(profile, groups)]
+
+
+def provided_binaries(profile: str) -> set[str]:
+    config = install.PROFILES[profile]
+    targets = {
+        "pr-cross": {"aarch64-unknown-linux-gnu", "aarch64-apple-darwin", "x86_64-pc-windows-msvc"},
+        "pr-cross-api": {"aarch64-apple-darwin"},
+    }.get(profile, {"x86_64-unknown-linux-gnu"})
+    return SYSTEM | config.archives | config.python_tools | {
+        binary
+        for crate in install.selected_crates(config)
+        if targets.isdisjoint(crate.unavailable)
+        for binary in (crate.bins or (crate.name,))
+    }
+
+
+def test_check_profiles_provide_every_binary_in_their_asymptote_groups() -> None:
+    jobs = yaml.safe_load((ROOT / ".github/workflows/check.yml").read_text())["jobs"]
+    planner = composition.build()
+    for name, job in jobs.items():
+        checks = [step["run"] for step in job["steps"] if step.get("run", "").startswith("asymptote check ")]
+        if not checks:
+            continue
+        check, = checks
+        script, = [step["run"] for step in job["steps"] if "tools/install.py" in step.get("run", "")]
+        args = shlex.split(script)
+        profile = args[args.index("--profile") + 1]
+        groups = check.split("--groups ")[1]
+        owners = ("",) if "--root . " in check else PERF_PRODUCTS if name == "check-perf" else PRODUCTS
+        for product in owners:
+            directory = ROOT / "projects" / product if product else ROOT
+            tools = tomllib.loads((directory / "asymptote.toml").read_text())["tools"]
+            for selected, group_list in check_selections(planner, name, product, profile, groups):
+                provided = provided_binaries(selected)
+                assert "asymptote" in provided
+                for group in group_list.split(","):
+                    members = [tool for tool in tools if group in tool["groups"]]
+                    assert members, (name, product, group)
+                    for tool in members:
+                        missing = required_binaries(tool) - provided
+                        assert not missing, (name, selected, product, group, tool["id"], missing)

@@ -20,10 +20,19 @@ def test_a_pull_request_s_products_and_skips_are_printed(capsys, monkeypatch) ->
     assert said == ""
     assert printed.splitlines() == [
         "products=[]",
+        "lint_products=[]",
         "workspaces=[]",
         "crates=[]",
         "perf_products=[]",
         'skips=["check-lint","check-dylint","check-cross-os","check-coverage","check-release-gates","check-release-tests","check-msrv","crate","check-perf"]',
+    ]
+
+
+def test_product_prose_reaches_only_the_lint_matrix(capsys, monkeypatch) -> None:
+    monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
+    assert command.run(["--event=pull_request"], job("projects/ryo/docs/guide.md")) == 0
+    assert capsys.readouterr().out.splitlines()[:5] == [
+        "products=[]", 'lint_products=["ryo"]', "workspaces=[]", "crates=[]", "perf_products=[]",
     ]
 
 
@@ -34,6 +43,7 @@ def test_a_ryo_only_pull_request_selects_only_affected_ryo_crates(capsys, monkey
     assert said == ""
     assert printed.splitlines() == [
         'products=["ryo"]',
+        'lint_products=["ryo"]',
         'workspaces=[{"product":"ryo","msrv":"1.97","tests":"linux-check,release-tests","macos":"check,default-tests"}]',
         'crates=[{"product":"ryo","groups":"crate/engine"},{"product":"ryo","groups":"crate/cli"}]',
         'perf_products=["ryo"]',
@@ -49,6 +59,7 @@ def test_on_github_actions_they_are_the_step_s_outputs(tmp_path, monkeypatch) ->
     assert output.read_text().splitlines() == [
         "before=1",
         'products=["tastemaker"]',
+        'lint_products=["tastemaker"]',
         'workspaces=[{"product":"tastemaker","msrv":"1.97","tests":"linux-check,release-tests","macos":"check,default-tests"}]',
         'crates=[{"product":"tastemaker","groups":"crate/core"},{"product":"tastemaker","groups":"crate/cli"}]',
         "perf_products=[]",
@@ -59,10 +70,10 @@ def test_on_github_actions_they_are_the_step_s_outputs(tmp_path, monkeypatch) ->
 def test_a_refused_request_exits_2_and_writes_no_output(tmp_path, capsys, monkeypatch) -> None:
     output = tmp_path / "output"
     monkeypatch.setenv("GITHUB_OUTPUT", str(output))
-    assert command.run(["--event=pull_request"], job("docs/guide.md")) == 2
+    assert command.run(["--event=pull_request"], job("unknown/guide.md")) == 2
     assert capsys.readouterr() == (
         "",
-        "changes: docs/guide.md is neither shared nor the root's alone: name it in SHARED or ROOT_ONLY of ci/changes/use_case.py\n",
+        "changes: unknown/guide.md is neither shared nor the root's alone: name it in SHARED or ROOT_ONLY of ci/changes/use_case.py\n",
     )
     assert not output.exists()
 

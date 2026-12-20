@@ -42,7 +42,7 @@ templates = [
 rules = [
   { rule = "step-adapter-present", include = ["**"], description = "Every step's port has at least one adapter, which the adapter count cannot say for a step with none." },
   { rule = "command-entry", include = ["*/command.py"], description = "The job's command defines `run` and `main`, the two functions its intent test and every CI host call." },
-  { rule = "workflow-test", include = ["workflows_test.py"], description = "The workflow test enforces allowed triggers, one Asymptote call per checking job and a release workflow without checks." },
+  { rule = "workflow-test", include = ["workflows_test.py"], description = "The workflow test enforces allowed triggers, one Asymptote call per checking job and release eligibility bound to the exact green push and verified products." },
   { rule = "no-crate-auditing-scripts", include = ["scripts/**/*.py"], exclude = ["scripts/checks/sdk_api.py"], description = "CI glue scripts and their tests must not import tree-sitter, parse tastemaker.toml/lock, invoke rustdoc JSON, or scrape cargo-test contract receipts." },
 ]
 
@@ -272,7 +272,7 @@ CHECK = re.compile(
 COMMAND = re.compile(r'(?:uv run|python3) ci/[a-z_]+/command\.py( (?:\'?[\w./=-]+\'?|--[a-z-]+="\$[A-Z_]+"))*')
 # Seeding a product's ratchet lock on the runner that judges it (benchmarks.yml).
 SEED = re.compile(r'asymptote (up --root projects/[\w-]+ --reason "seed on [\w.-]+"|down --root projects/[\w-]+)')
-HANDED = {"BASE_REF", "CARGO_REGISTRY_TOKEN", "COMMIT", "GH_TOKEN", "INPUT_PRODUCT", "PRODUCT", "PRODUCTS"}
+HANDED = {"BASE_REF", "CHECK_RUN", "CARGO_REGISTRY_TOKEN", "COMMIT", "GH_TOKEN", "INPUT_PRODUCT", "PRODUCT", "PRODUCTS"}
 # Allowed triggers per workflow.
 ALLOWED = {"workflow_dispatch", "pull_request"}
 REQUESTED = {"check.yml"}
@@ -412,19 +412,63 @@ def test_every_workflow_checks_through_one_asymptote_call(path: Path) -> None:
     assert problems(yaml.safe_load(read(path)), release=path.name == "release.yml") == []
 
 
+def test_synchronize_uses_the_base_branch_even_with_a_before_sha() -> None:
+    workflow = yaml.safe_load(read(DIRECTORY / "check.yml"))
+    changes = next(step for step in workflow["jobs"]["changes"]["steps"] if step.get("id") == "changes")
+    expression = changes["env"]["BASE_REF"]
+    assert expression == "${{ github.event_name == 'push' && github.event.before || github.base_ref }}"
+    # Resolve the actual operands for a stacked PR synchronize payload and a push.
+    condition, choices = expression[4:-3].split(" && ")
+    previous, fallback = choices.split(" || ")
+    fields = {"github.event.before": "a" * 40, "github.base_ref": "stack/base"}
+    for event, expected in [("pull_request", "stack/base"), ("push", "a" * 40)]:
+        selected = fields[previous] if condition == f"github.event_name == '{event}'" else fields[fallback]
+        assert selected == expected
+
+
 def test_release_only_builds_and_publishes_after_a_green_push() -> None:
-    workflow = yaml.safe_load((DIRECTORY / "release.yml").read_text())
+    check = yaml.safe_load(read(DIRECTORY / "check.yml"))
+    verdict = check["jobs"]["gate"]["steps"][-1]
+    assert verdict["uses"].startswith("re-actors/alls-green@")
+    assert verdict["name"] == "Verified products ${{ needs.changes.outputs.products }}"
+    assert check["jobs"]["changes"]["outputs"]["products"] == "${{ steps.changes.outputs.products }}"
+    workflow = yaml.safe_load(read(DIRECTORY / "release.yml"))
+    assert triggers(workflow) == {"workflow_run", "workflow_dispatch"}
+    assert workflow.get("on", workflow.get(True))["workflow_run"] == WORKFLOW_RUN
     jobs = workflow["jobs"]
     assert set(jobs) == {"tag", "dispatch", "build", "publish"}
     assert not any(checks(job) for job in jobs.values())
-    assert needs(jobs["publish"]) == ["build"]
-    assert triggers(workflow) == {"workflow_dispatch", "workflow_run"}
-    on = workflow["on" if "on" in workflow else True]
-    assert on["workflow_run"] == {"workflows": ["check"], "types": ["completed"], "branches": ["main"]}
     assert jobs["tag"]["if"] == (
         "github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' "
         "&& github.event.workflow_run.conclusion == 'success'"
     )
+    tagging = jobs["tag"]["steps"][-1]
+    assert tagging["run"] == 'uv run ci/tag/command.py --push --check-run="$CHECK_RUN"'
+    assert tagging["env"]["CHECK_RUN"] == "${{ github.event.workflow_run.id }}"
+    assert jobs["tag"]["outputs"]["products"] == "${{ steps.tag.outputs.products }}"
+    assert needs(jobs["dispatch"]) == ["tag"]
+    assert jobs["dispatch"]["steps"][-1]["env"]["PRODUCTS"] == "${{ needs.tag.outputs.products }}"
+    for name in ("tag", "dispatch"):
+        checkout = jobs[name]["steps"][0]["with"]
+        assert checkout["ref"] == "${{ github.event.workflow_run.head_sha }}"
+        assert checkout["persist-credentials"] is False
+    assert jobs["build"]["if"] == "${{ github.event_name == 'workflow_dispatch' }}"
+    assert not needs(jobs["build"]) and not any("run" in step for step in jobs["build"]["steps"])
+    publish = jobs["publish"]
+    assert needs(publish) == ["build"]
+    assert publish["if"] == "${{ !cancelled() && needs.build.result == 'success' }}"
+    assert "github.ref_type == 'tag'" in publish["env"]["PUBLISH"]
+    assert publish["steps"][0]["with"]["ref"] == "${{ github.sha }}"
+    for name in ("tag", "publish"):
+        assert jobs[name]["permissions"]["actions"] == "read"
+        assert jobs[name]["steps"][-1]["env"]["GH_TOKEN"] == "${{ github.token }}"
+    uploading = publish["steps"][-1]
+    assert uploading["env"]["PRODUCT"] == "${{ matrix.product }}"
+    assert uploading["run"] == (
+        'uv run ci/release/command.py --dist dist --product="$PRODUCT" '
+        "${{ env.PUBLISH == 'true' && '--publish' || '--dry-run' }}"
+    )
+    assert "tools/install.py" not in read(DIRECTORY / "release.yml")
 
 
 def test_there_are_workflows_to_hold() -> None:
@@ -591,7 +635,7 @@ CHECK = re.compile(
 COMMAND = re.compile(r'(?:uv run|python3) ci/[a-z_]+/command\.py( (?:\'?[\w./=-]+\'?|--[a-z-]+="\$[A-Z_]+"))*')
 # Seeding a product's ratchet lock on the runner that judges it (benchmarks.yml).
 SEED = re.compile(r'asymptote (up --root projects/[\w-]+ --reason "seed on [\w.-]+"|down --root projects/[\w-]+)')
-HANDED = {"BASE_REF", "CARGO_REGISTRY_TOKEN", "COMMIT", "GH_TOKEN", "INPUT_PRODUCT", "PRODUCT", "PRODUCTS"}
+HANDED = {"BASE_REF", "CHECK_RUN", "CARGO_REGISTRY_TOKEN", "COMMIT", "GH_TOKEN", "INPUT_PRODUCT", "PRODUCT", "PRODUCTS"}
 # Allowed triggers per workflow.
 ALLOWED = {"workflow_dispatch", "pull_request"}
 REQUESTED = {"check.yml"}
@@ -731,19 +775,63 @@ def test_every_workflow_checks_through_one_asymptote_call(path: Path) -> None:
     assert problems(yaml.safe_load(read(path)), release=path.name == "release.yml") == []
 
 
+def test_synchronize_uses_the_base_branch_even_with_a_before_sha() -> None:
+    workflow = yaml.safe_load(read(DIRECTORY / "check.yml"))
+    changes = next(step for step in workflow["jobs"]["changes"]["steps"] if step.get("id") == "changes")
+    expression = changes["env"]["BASE_REF"]
+    assert expression == "${{ github.event_name == 'push' && github.event.before || github.base_ref }}"
+    # Resolve the actual operands for a stacked PR synchronize payload and a push.
+    condition, choices = expression[4:-3].split(" && ")
+    previous, fallback = choices.split(" || ")
+    fields = {"github.event.before": "a" * 40, "github.base_ref": "stack/base"}
+    for event, expected in [("pull_request", "stack/base"), ("push", "a" * 40)]:
+        selected = fields[previous] if condition == f"github.event_name == '{event}'" else fields[fallback]
+        assert selected == expected
+
+
 def test_release_only_builds_and_publishes_after_a_green_push() -> None:
-    workflow = yaml.safe_load((DIRECTORY / "release.yml").read_text())
+    check = yaml.safe_load(read(DIRECTORY / "check.yml"))
+    verdict = check["jobs"]["gate"]["steps"][-1]
+    assert verdict["uses"].startswith("re-actors/alls-green@")
+    assert verdict["name"] == "Verified products ${{ needs.changes.outputs.products }}"
+    assert check["jobs"]["changes"]["outputs"]["products"] == "${{ steps.changes.outputs.products }}"
+    workflow = yaml.safe_load(read(DIRECTORY / "release.yml"))
+    assert triggers(workflow) == {"workflow_run", "workflow_dispatch"}
+    assert workflow.get("on", workflow.get(True))["workflow_run"] == WORKFLOW_RUN
     jobs = workflow["jobs"]
     assert set(jobs) == {"tag", "dispatch", "build", "publish"}
     assert not any(checks(job) for job in jobs.values())
-    assert needs(jobs["publish"]) == ["build"]
-    assert triggers(workflow) == {"workflow_dispatch", "workflow_run"}
-    on = workflow["on" if "on" in workflow else True]
-    assert on["workflow_run"] == {"workflows": ["check"], "types": ["completed"], "branches": ["main"]}
     assert jobs["tag"]["if"] == (
         "github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' "
         "&& github.event.workflow_run.conclusion == 'success'"
     )
+    tagging = jobs["tag"]["steps"][-1]
+    assert tagging["run"] == 'uv run ci/tag/command.py --push --check-run="$CHECK_RUN"'
+    assert tagging["env"]["CHECK_RUN"] == "${{ github.event.workflow_run.id }}"
+    assert jobs["tag"]["outputs"]["products"] == "${{ steps.tag.outputs.products }}"
+    assert needs(jobs["dispatch"]) == ["tag"]
+    assert jobs["dispatch"]["steps"][-1]["env"]["PRODUCTS"] == "${{ needs.tag.outputs.products }}"
+    for name in ("tag", "dispatch"):
+        checkout = jobs[name]["steps"][0]["with"]
+        assert checkout["ref"] == "${{ github.event.workflow_run.head_sha }}"
+        assert checkout["persist-credentials"] is False
+    assert jobs["build"]["if"] == "${{ github.event_name == 'workflow_dispatch' }}"
+    assert not needs(jobs["build"]) and not any("run" in step for step in jobs["build"]["steps"])
+    publish = jobs["publish"]
+    assert needs(publish) == ["build"]
+    assert publish["if"] == "${{ !cancelled() && needs.build.result == 'success' }}"
+    assert "github.ref_type == 'tag'" in publish["env"]["PUBLISH"]
+    assert publish["steps"][0]["with"]["ref"] == "${{ github.sha }}"
+    for name in ("tag", "publish"):
+        assert jobs[name]["permissions"]["actions"] == "read"
+        assert jobs[name]["steps"][-1]["env"]["GH_TOKEN"] == "${{ github.token }}"
+    uploading = publish["steps"][-1]
+    assert uploading["env"]["PRODUCT"] == "${{ matrix.product }}"
+    assert uploading["run"] == (
+        'uv run ci/release/command.py --dist dist --product="$PRODUCT" '
+        "${{ env.PUBLISH == 'true' && '--publish' || '--dry-run' }}"
+    )
+    assert "tools/install.py" not in read(DIRECTORY / "release.yml")
 
 
 def test_there_are_workflows_to_hold() -> None:
@@ -967,7 +1055,7 @@ CHECK = re.compile(
 COMMAND = re.compile(r'(?:uv run|python3) ci/[a-z_]+/command\.py( (?:\'?[\w./=-]+\'?|--[a-z-]+="\$[A-Z_]+"))*')
 # Seeding a product's ratchet lock on the runner that judges it (benchmarks.yml).
 SEED = re.compile(r'asymptote (up --root projects/[\w-]+ --reason "seed on [\w.-]+"|down --root projects/[\w-]+)')
-HANDED = {"BASE_REF", "CARGO_REGISTRY_TOKEN", "COMMIT", "GH_TOKEN", "INPUT_PRODUCT", "PRODUCT", "PRODUCTS"}
+HANDED = {"BASE_REF", "CHECK_RUN", "CARGO_REGISTRY_TOKEN", "COMMIT", "GH_TOKEN", "INPUT_PRODUCT", "PRODUCT", "PRODUCTS"}
 # Allowed triggers per workflow.
 ALLOWED = {"workflow_dispatch", "pull_request"}
 REQUESTED = {"check.yml"}
@@ -1107,19 +1195,63 @@ def test_every_workflow_checks_through_one_asymptote_call(path: Path) -> None:
     assert problems(yaml.safe_load(read(path)), release=path.name == "release.yml") == []
 
 
+def test_synchronize_uses_the_base_branch_even_with_a_before_sha() -> None:
+    workflow = yaml.safe_load(read(DIRECTORY / "check.yml"))
+    changes = next(step for step in workflow["jobs"]["changes"]["steps"] if step.get("id") == "changes")
+    expression = changes["env"]["BASE_REF"]
+    assert expression == "${{ github.event_name == 'push' && github.event.before || github.base_ref }}"
+    # Resolve the actual operands for a stacked PR synchronize payload and a push.
+    condition, choices = expression[4:-3].split(" && ")
+    previous, fallback = choices.split(" || ")
+    fields = {"github.event.before": "a" * 40, "github.base_ref": "stack/base"}
+    for event, expected in [("pull_request", "stack/base"), ("push", "a" * 40)]:
+        selected = fields[previous] if condition == f"github.event_name == '{event}'" else fields[fallback]
+        assert selected == expected
+
+
 def test_release_only_builds_and_publishes_after_a_green_push() -> None:
-    workflow = yaml.safe_load((DIRECTORY / "release.yml").read_text())
+    check = yaml.safe_load(read(DIRECTORY / "check.yml"))
+    verdict = check["jobs"]["gate"]["steps"][-1]
+    assert verdict["uses"].startswith("re-actors/alls-green@")
+    assert verdict["name"] == "Verified products ${{ needs.changes.outputs.products }}"
+    assert check["jobs"]["changes"]["outputs"]["products"] == "${{ steps.changes.outputs.products }}"
+    workflow = yaml.safe_load(read(DIRECTORY / "release.yml"))
+    assert triggers(workflow) == {"workflow_run", "workflow_dispatch"}
+    assert workflow.get("on", workflow.get(True))["workflow_run"] == WORKFLOW_RUN
     jobs = workflow["jobs"]
     assert set(jobs) == {"tag", "dispatch", "build", "publish"}
     assert not any(checks(job) for job in jobs.values())
-    assert needs(jobs["publish"]) == ["build"]
-    assert triggers(workflow) == {"workflow_dispatch", "workflow_run"}
-    on = workflow["on" if "on" in workflow else True]
-    assert on["workflow_run"] == {"workflows": ["check"], "types": ["completed"], "branches": ["main"]}
     assert jobs["tag"]["if"] == (
         "github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' "
         "&& github.event.workflow_run.conclusion == 'success'"
     )
+    tagging = jobs["tag"]["steps"][-1]
+    assert tagging["run"] == 'uv run ci/tag/command.py --push --check-run="$CHECK_RUN"'
+    assert tagging["env"]["CHECK_RUN"] == "${{ github.event.workflow_run.id }}"
+    assert jobs["tag"]["outputs"]["products"] == "${{ steps.tag.outputs.products }}"
+    assert needs(jobs["dispatch"]) == ["tag"]
+    assert jobs["dispatch"]["steps"][-1]["env"]["PRODUCTS"] == "${{ needs.tag.outputs.products }}"
+    for name in ("tag", "dispatch"):
+        checkout = jobs[name]["steps"][0]["with"]
+        assert checkout["ref"] == "${{ github.event.workflow_run.head_sha }}"
+        assert checkout["persist-credentials"] is False
+    assert jobs["build"]["if"] == "${{ github.event_name == 'workflow_dispatch' }}"
+    assert not needs(jobs["build"]) and not any("run" in step for step in jobs["build"]["steps"])
+    publish = jobs["publish"]
+    assert needs(publish) == ["build"]
+    assert publish["if"] == "${{ !cancelled() && needs.build.result == 'success' }}"
+    assert "github.ref_type == 'tag'" in publish["env"]["PUBLISH"]
+    assert publish["steps"][0]["with"]["ref"] == "${{ github.sha }}"
+    for name in ("tag", "publish"):
+        assert jobs[name]["permissions"]["actions"] == "read"
+        assert jobs[name]["steps"][-1]["env"]["GH_TOKEN"] == "${{ github.token }}"
+    uploading = publish["steps"][-1]
+    assert uploading["env"]["PRODUCT"] == "${{ matrix.product }}"
+    assert uploading["run"] == (
+        'uv run ci/release/command.py --dist dist --product="$PRODUCT" '
+        "${{ env.PUBLISH == 'true' && '--publish' || '--dry-run' }}"
+    )
+    assert "tools/install.py" not in read(DIRECTORY / "release.yml")
 
 
 def test_there_are_workflows_to_hold() -> None:
@@ -1314,7 +1446,7 @@ CHECK = re.compile(
 COMMAND = re.compile(r'(?:uv run|python3) ci/[a-z_]+/command\.py( (?:\'?[\w./=-]+\'?|--[a-z-]+="\$[A-Z_]+"))*')
 # Seeding a product's ratchet lock on the runner that judges it (benchmarks.yml).
 SEED = re.compile(r'asymptote (up --root projects/[\w-]+ --reason "seed on [\w.-]+"|down --root projects/[\w-]+)')
-HANDED = {"BASE_REF", "CARGO_REGISTRY_TOKEN", "COMMIT", "GH_TOKEN", "INPUT_PRODUCT", "PRODUCT", "PRODUCTS"}
+HANDED = {"BASE_REF", "CHECK_RUN", "CARGO_REGISTRY_TOKEN", "COMMIT", "GH_TOKEN", "INPUT_PRODUCT", "PRODUCT", "PRODUCTS"}
 # Allowed triggers per workflow.
 ALLOWED = {"workflow_dispatch", "pull_request"}
 REQUESTED = {"check.yml"}
@@ -1454,19 +1586,63 @@ def test_every_workflow_checks_through_one_asymptote_call(path: Path) -> None:
     assert problems(yaml.safe_load(read(path)), release=path.name == "release.yml") == []
 
 
+def test_synchronize_uses_the_base_branch_even_with_a_before_sha() -> None:
+    workflow = yaml.safe_load(read(DIRECTORY / "check.yml"))
+    changes = next(step for step in workflow["jobs"]["changes"]["steps"] if step.get("id") == "changes")
+    expression = changes["env"]["BASE_REF"]
+    assert expression == "${{ github.event_name == 'push' && github.event.before || github.base_ref }}"
+    # Resolve the actual operands for a stacked PR synchronize payload and a push.
+    condition, choices = expression[4:-3].split(" && ")
+    previous, fallback = choices.split(" || ")
+    fields = {"github.event.before": "a" * 40, "github.base_ref": "stack/base"}
+    for event, expected in [("pull_request", "stack/base"), ("push", "a" * 40)]:
+        selected = fields[previous] if condition == f"github.event_name == '{event}'" else fields[fallback]
+        assert selected == expected
+
+
 def test_release_only_builds_and_publishes_after_a_green_push() -> None:
-    workflow = yaml.safe_load((DIRECTORY / "release.yml").read_text())
+    check = yaml.safe_load(read(DIRECTORY / "check.yml"))
+    verdict = check["jobs"]["gate"]["steps"][-1]
+    assert verdict["uses"].startswith("re-actors/alls-green@")
+    assert verdict["name"] == "Verified products ${{ needs.changes.outputs.products }}"
+    assert check["jobs"]["changes"]["outputs"]["products"] == "${{ steps.changes.outputs.products }}"
+    workflow = yaml.safe_load(read(DIRECTORY / "release.yml"))
+    assert triggers(workflow) == {"workflow_run", "workflow_dispatch"}
+    assert workflow.get("on", workflow.get(True))["workflow_run"] == WORKFLOW_RUN
     jobs = workflow["jobs"]
     assert set(jobs) == {"tag", "dispatch", "build", "publish"}
     assert not any(checks(job) for job in jobs.values())
-    assert needs(jobs["publish"]) == ["build"]
-    assert triggers(workflow) == {"workflow_dispatch", "workflow_run"}
-    on = workflow["on" if "on" in workflow else True]
-    assert on["workflow_run"] == {"workflows": ["check"], "types": ["completed"], "branches": ["main"]}
     assert jobs["tag"]["if"] == (
         "github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' "
         "&& github.event.workflow_run.conclusion == 'success'"
     )
+    tagging = jobs["tag"]["steps"][-1]
+    assert tagging["run"] == 'uv run ci/tag/command.py --push --check-run="$CHECK_RUN"'
+    assert tagging["env"]["CHECK_RUN"] == "${{ github.event.workflow_run.id }}"
+    assert jobs["tag"]["outputs"]["products"] == "${{ steps.tag.outputs.products }}"
+    assert needs(jobs["dispatch"]) == ["tag"]
+    assert jobs["dispatch"]["steps"][-1]["env"]["PRODUCTS"] == "${{ needs.tag.outputs.products }}"
+    for name in ("tag", "dispatch"):
+        checkout = jobs[name]["steps"][0]["with"]
+        assert checkout["ref"] == "${{ github.event.workflow_run.head_sha }}"
+        assert checkout["persist-credentials"] is False
+    assert jobs["build"]["if"] == "${{ github.event_name == 'workflow_dispatch' }}"
+    assert not needs(jobs["build"]) and not any("run" in step for step in jobs["build"]["steps"])
+    publish = jobs["publish"]
+    assert needs(publish) == ["build"]
+    assert publish["if"] == "${{ !cancelled() && needs.build.result == 'success' }}"
+    assert "github.ref_type == 'tag'" in publish["env"]["PUBLISH"]
+    assert publish["steps"][0]["with"]["ref"] == "${{ github.sha }}"
+    for name in ("tag", "publish"):
+        assert jobs[name]["permissions"]["actions"] == "read"
+        assert jobs[name]["steps"][-1]["env"]["GH_TOKEN"] == "${{ github.token }}"
+    uploading = publish["steps"][-1]
+    assert uploading["env"]["PRODUCT"] == "${{ matrix.product }}"
+    assert uploading["run"] == (
+        'uv run ci/release/command.py --dist dist --product="$PRODUCT" '
+        "${{ env.PUBLISH == 'true' && '--publish' || '--dry-run' }}"
+    )
+    assert "tools/install.py" not in read(DIRECTORY / "release.yml")
 
 
 def test_there_are_workflows_to_hold() -> None:
@@ -1696,7 +1872,7 @@ CHECK = re.compile(
 COMMAND = re.compile(r'(?:uv run|python3) ci/[a-z_]+/command\.py( (?:\'?[\w./=-]+\'?|--[a-z-]+="\$[A-Z_]+"))*')
 # Seeding a product's ratchet lock on the runner that judges it (benchmarks.yml).
 SEED = re.compile(r'asymptote (up --root projects/[\w-]+ --reason "seed on [\w.-]+"|down --root projects/[\w-]+)')
-HANDED = {"BASE_REF", "CARGO_REGISTRY_TOKEN", "COMMIT", "GH_TOKEN", "INPUT_PRODUCT", "PRODUCT", "PRODUCTS"}
+HANDED = {"BASE_REF", "CHECK_RUN", "CARGO_REGISTRY_TOKEN", "COMMIT", "GH_TOKEN", "INPUT_PRODUCT", "PRODUCT", "PRODUCTS"}
 # Allowed triggers per workflow.
 ALLOWED = {"workflow_dispatch", "pull_request"}
 REQUESTED = {"check.yml"}
@@ -1836,19 +2012,63 @@ def test_every_workflow_checks_through_one_asymptote_call(path: Path) -> None:
     assert problems(yaml.safe_load(read(path)), release=path.name == "release.yml") == []
 
 
+def test_synchronize_uses_the_base_branch_even_with_a_before_sha() -> None:
+    workflow = yaml.safe_load(read(DIRECTORY / "check.yml"))
+    changes = next(step for step in workflow["jobs"]["changes"]["steps"] if step.get("id") == "changes")
+    expression = changes["env"]["BASE_REF"]
+    assert expression == "${{ github.event_name == 'push' && github.event.before || github.base_ref }}"
+    # Resolve the actual operands for a stacked PR synchronize payload and a push.
+    condition, choices = expression[4:-3].split(" && ")
+    previous, fallback = choices.split(" || ")
+    fields = {"github.event.before": "a" * 40, "github.base_ref": "stack/base"}
+    for event, expected in [("pull_request", "stack/base"), ("push", "a" * 40)]:
+        selected = fields[previous] if condition == f"github.event_name == '{event}'" else fields[fallback]
+        assert selected == expected
+
+
 def test_release_only_builds_and_publishes_after_a_green_push() -> None:
-    workflow = yaml.safe_load((DIRECTORY / "release.yml").read_text())
+    check = yaml.safe_load(read(DIRECTORY / "check.yml"))
+    verdict = check["jobs"]["gate"]["steps"][-1]
+    assert verdict["uses"].startswith("re-actors/alls-green@")
+    assert verdict["name"] == "Verified products ${{ needs.changes.outputs.products }}"
+    assert check["jobs"]["changes"]["outputs"]["products"] == "${{ steps.changes.outputs.products }}"
+    workflow = yaml.safe_load(read(DIRECTORY / "release.yml"))
+    assert triggers(workflow) == {"workflow_run", "workflow_dispatch"}
+    assert workflow.get("on", workflow.get(True))["workflow_run"] == WORKFLOW_RUN
     jobs = workflow["jobs"]
     assert set(jobs) == {"tag", "dispatch", "build", "publish"}
     assert not any(checks(job) for job in jobs.values())
-    assert needs(jobs["publish"]) == ["build"]
-    assert triggers(workflow) == {"workflow_dispatch", "workflow_run"}
-    on = workflow["on" if "on" in workflow else True]
-    assert on["workflow_run"] == {"workflows": ["check"], "types": ["completed"], "branches": ["main"]}
     assert jobs["tag"]["if"] == (
         "github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' "
         "&& github.event.workflow_run.conclusion == 'success'"
     )
+    tagging = jobs["tag"]["steps"][-1]
+    assert tagging["run"] == 'uv run ci/tag/command.py --push --check-run="$CHECK_RUN"'
+    assert tagging["env"]["CHECK_RUN"] == "${{ github.event.workflow_run.id }}"
+    assert jobs["tag"]["outputs"]["products"] == "${{ steps.tag.outputs.products }}"
+    assert needs(jobs["dispatch"]) == ["tag"]
+    assert jobs["dispatch"]["steps"][-1]["env"]["PRODUCTS"] == "${{ needs.tag.outputs.products }}"
+    for name in ("tag", "dispatch"):
+        checkout = jobs[name]["steps"][0]["with"]
+        assert checkout["ref"] == "${{ github.event.workflow_run.head_sha }}"
+        assert checkout["persist-credentials"] is False
+    assert jobs["build"]["if"] == "${{ github.event_name == 'workflow_dispatch' }}"
+    assert not needs(jobs["build"]) and not any("run" in step for step in jobs["build"]["steps"])
+    publish = jobs["publish"]
+    assert needs(publish) == ["build"]
+    assert publish["if"] == "${{ !cancelled() && needs.build.result == 'success' }}"
+    assert "github.ref_type == 'tag'" in publish["env"]["PUBLISH"]
+    assert publish["steps"][0]["with"]["ref"] == "${{ github.sha }}"
+    for name in ("tag", "publish"):
+        assert jobs[name]["permissions"]["actions"] == "read"
+        assert jobs[name]["steps"][-1]["env"]["GH_TOKEN"] == "${{ github.token }}"
+    uploading = publish["steps"][-1]
+    assert uploading["env"]["PRODUCT"] == "${{ matrix.product }}"
+    assert uploading["run"] == (
+        'uv run ci/release/command.py --dist dist --product="$PRODUCT" '
+        "${{ env.PUBLISH == 'true' && '--publish' || '--dry-run' }}"
+    )
+    assert "tools/install.py" not in read(DIRECTORY / "release.yml")
 
 
 def test_there_are_workflows_to_hold() -> None:
@@ -2069,7 +2289,7 @@ CHECK = re.compile(
 COMMAND = re.compile(r'(?:uv run|python3) ci/[a-z_]+/command\.py( (?:\'?[\w./=-]+\'?|--[a-z-]+="\$[A-Z_]+"))*')
 # Seeding a product's ratchet lock on the runner that judges it (benchmarks.yml).
 SEED = re.compile(r'asymptote (up --root projects/[\w-]+ --reason "seed on [\w.-]+"|down --root projects/[\w-]+)')
-HANDED = {"BASE_REF", "CARGO_REGISTRY_TOKEN", "COMMIT", "GH_TOKEN", "INPUT_PRODUCT", "PRODUCT", "PRODUCTS"}
+HANDED = {"BASE_REF", "CHECK_RUN", "CARGO_REGISTRY_TOKEN", "COMMIT", "GH_TOKEN", "INPUT_PRODUCT", "PRODUCT", "PRODUCTS"}
 # Allowed triggers per workflow.
 ALLOWED = {"workflow_dispatch", "pull_request"}
 REQUESTED = {"check.yml"}
@@ -2209,19 +2429,63 @@ def test_every_workflow_checks_through_one_asymptote_call(path: Path) -> None:
     assert problems(yaml.safe_load(read(path)), release=path.name == "release.yml") == []
 
 
+def test_synchronize_uses_the_base_branch_even_with_a_before_sha() -> None:
+    workflow = yaml.safe_load(read(DIRECTORY / "check.yml"))
+    changes = next(step for step in workflow["jobs"]["changes"]["steps"] if step.get("id") == "changes")
+    expression = changes["env"]["BASE_REF"]
+    assert expression == "${{ github.event_name == 'push' && github.event.before || github.base_ref }}"
+    # Resolve the actual operands for a stacked PR synchronize payload and a push.
+    condition, choices = expression[4:-3].split(" && ")
+    previous, fallback = choices.split(" || ")
+    fields = {"github.event.before": "a" * 40, "github.base_ref": "stack/base"}
+    for event, expected in [("pull_request", "stack/base"), ("push", "a" * 40)]:
+        selected = fields[previous] if condition == f"github.event_name == '{event}'" else fields[fallback]
+        assert selected == expected
+
+
 def test_release_only_builds_and_publishes_after_a_green_push() -> None:
-    workflow = yaml.safe_load((DIRECTORY / "release.yml").read_text())
+    check = yaml.safe_load(read(DIRECTORY / "check.yml"))
+    verdict = check["jobs"]["gate"]["steps"][-1]
+    assert verdict["uses"].startswith("re-actors/alls-green@")
+    assert verdict["name"] == "Verified products ${{ needs.changes.outputs.products }}"
+    assert check["jobs"]["changes"]["outputs"]["products"] == "${{ steps.changes.outputs.products }}"
+    workflow = yaml.safe_load(read(DIRECTORY / "release.yml"))
+    assert triggers(workflow) == {"workflow_run", "workflow_dispatch"}
+    assert workflow.get("on", workflow.get(True))["workflow_run"] == WORKFLOW_RUN
     jobs = workflow["jobs"]
     assert set(jobs) == {"tag", "dispatch", "build", "publish"}
     assert not any(checks(job) for job in jobs.values())
-    assert needs(jobs["publish"]) == ["build"]
-    assert triggers(workflow) == {"workflow_dispatch", "workflow_run"}
-    on = workflow["on" if "on" in workflow else True]
-    assert on["workflow_run"] == {"workflows": ["check"], "types": ["completed"], "branches": ["main"]}
     assert jobs["tag"]["if"] == (
         "github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' "
         "&& github.event.workflow_run.conclusion == 'success'"
     )
+    tagging = jobs["tag"]["steps"][-1]
+    assert tagging["run"] == 'uv run ci/tag/command.py --push --check-run="$CHECK_RUN"'
+    assert tagging["env"]["CHECK_RUN"] == "${{ github.event.workflow_run.id }}"
+    assert jobs["tag"]["outputs"]["products"] == "${{ steps.tag.outputs.products }}"
+    assert needs(jobs["dispatch"]) == ["tag"]
+    assert jobs["dispatch"]["steps"][-1]["env"]["PRODUCTS"] == "${{ needs.tag.outputs.products }}"
+    for name in ("tag", "dispatch"):
+        checkout = jobs[name]["steps"][0]["with"]
+        assert checkout["ref"] == "${{ github.event.workflow_run.head_sha }}"
+        assert checkout["persist-credentials"] is False
+    assert jobs["build"]["if"] == "${{ github.event_name == 'workflow_dispatch' }}"
+    assert not needs(jobs["build"]) and not any("run" in step for step in jobs["build"]["steps"])
+    publish = jobs["publish"]
+    assert needs(publish) == ["build"]
+    assert publish["if"] == "${{ !cancelled() && needs.build.result == 'success' }}"
+    assert "github.ref_type == 'tag'" in publish["env"]["PUBLISH"]
+    assert publish["steps"][0]["with"]["ref"] == "${{ github.sha }}"
+    for name in ("tag", "publish"):
+        assert jobs[name]["permissions"]["actions"] == "read"
+        assert jobs[name]["steps"][-1]["env"]["GH_TOKEN"] == "${{ github.token }}"
+    uploading = publish["steps"][-1]
+    assert uploading["env"]["PRODUCT"] == "${{ matrix.product }}"
+    assert uploading["run"] == (
+        'uv run ci/release/command.py --dist dist --product="$PRODUCT" '
+        "${{ env.PUBLISH == 'true' && '--publish' || '--dry-run' }}"
+    )
+    assert "tools/install.py" not in read(DIRECTORY / "release.yml")
 
 
 def test_there_are_workflows_to_hold() -> None:

@@ -32,6 +32,7 @@ jobs:
     if: github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-26.04
     permissions:
+      actions: read
       contents: write
     outputs:
       products: ${{ steps.tag.outputs.products }}
@@ -48,8 +49,9 @@ jobs:
         with:
           enable-cache: false
       - id: tag
-        run: uv run ci/tag/command.py --push
+        run: uv run ci/tag/command.py --push --check-run="$CHECK_RUN"
         env:
+          CHECK_RUN: ${{ github.event.workflow_run.id }}
           GH_TOKEN: ${{ github.token }}
   dispatch:
     needs: tag
@@ -139,6 +141,7 @@ jobs:
     runs-on: ubuntu-26.04
     environment: release
     permissions:
+      actions: read
       contents: write
       id-token: write
     env:
@@ -146,6 +149,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
       - uses: rui314/setup-mold@10ca16bf91dc22e05ebdc935cad9c75ea248f621 # v1
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0

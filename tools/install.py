@@ -26,8 +26,8 @@ Where a version is declared:
   declared in one place: one `ROOT_CRATES` holds, or another product's manifest declares, is an error.
 - `cargo-dylint` and `dylint-link`, in `tools/lints/Cargo.toml` (`dylint_linting`): a library loads only into the dylint of its own version.
 - the nightly toolchain, in `projects/ryo/Cargo.toml` (`[workspace.metadata.api] nightly`).
-- everything that is not Rust, in `TOOLS` below: it has no manifest here; the package managers ryo's tests compare against, which npm
-  installs, in `NODE_TOOLS`.
+- everything that is not Rust, in `TOOLS` below: it has no manifest here; the full profile's npm-installed
+  tools in `NODE_TOOLS`.
 - the `gh` extensions, in `GH_EXTENSIONS` below: `gh extension install <repository> --pin <tag>`.
 - `cargo-binstall`, which installs the prebuilt Rust tools, in `BINSTALL` below: its official release archive for this machine, checked
   against the SHA-256 recorded there, never compiled.
@@ -173,7 +173,7 @@ TOOLS = {
     "maturin": {"package": "maturin", "version": "1.15.0"},
 }
 
-# The package managers ryo's replay tests ask what a JavaScript workspace resolves to, installed by npm: command -> version.
+# Additional package managers installed by npm in the full profile: command -> version.
 NODE_TOOLS = {"pnpm": "11.25.0", "bun": "1.4.4"}
 # The gh extensions, by repository, each at the release tag it is pinned to: gh-stack opens the stacked pull requests.
 GH_EXTENSIONS = {"github/gh-stack": "v0.2.1"}
@@ -212,7 +212,7 @@ PROFILES: dict[str, Profile] = {
     "pr-crate": check_profile("cargo-nextest"),
     "pr-cross": check_profile("cargo-nextest", nightly=True),
     "pr-cross-api": check_profile("cargo-nextest", "cargo-public-api", "cargo-semver-checks", nightly=True),
-    "pr-release-tests": check_profile("cargo-nextest", nightly=True),
+    "pr-release-tests": check_profile("cargo-nextest", "hyperfine", nightly=True),
     "pr-coverage": check_profile("cargo-llvm-cov", "cargo-nextest"),
     "pr-release-gates": check_profile("clippy-sarif", "cargo-hack"),
     "pr-msrv": check_profile("cargo-msrv"),

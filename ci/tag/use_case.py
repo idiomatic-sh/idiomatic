@@ -11,6 +11,7 @@ import dataclasses
 import typing
 
 if typing.TYPE_CHECKING:
+    from ci.release.verification.interface import Verification
     from ci.tag.manifest.interface import Manifest
     from ci.tag.tags.interface import Tags
 
@@ -33,19 +34,26 @@ class Request:
 
     revision: str
     push: bool
+    check_run: int | None = None
 
 
 class UseCase:
     """The job, over the ports its composition supplies."""
 
-    def __init__(self, manifest: Manifest, tags: Tags) -> None:
+    def __init__(self, verification: Verification, manifest: Manifest, tags: Tags) -> None:
+        self.verification = verification
         self.manifest = manifest
         self.tags = tags
 
     def run(self, request: Request) -> tuple[str, ...]:
         """The products `request.revision` releases, in `PRODUCTS`' order, each one's tag created when `request.push` asks."""
+        if request.push and request.check_run is None:
+            raise Refused("creating tags requires the triggering check run")
+        verified = self.verification.products(request.revision, request.check_run) if request.push else PRODUCTS
         released = []
         for product in PRODUCTS:
+            if product not in verified:
+                continue
             version = self.manifest.version(product, request.revision)
             if version is None:
                 raise Refused(f"projects/{product}/Cargo.toml declares no workspace version at {request.revision}")

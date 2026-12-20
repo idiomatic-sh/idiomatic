@@ -8,8 +8,8 @@ It runs the same on a laptop and in CI: `uv run ci/tag/command.py --help`.
     uv run ci/tag/command.py --dry-run
 
 It names, as a JSON list, the products the checkout's commit releases: each whose workspace version in `projects/<product>/Cargo.toml`
-has no tag yet, `idiomatic-sh-<product>-v<version>`. `--push` then creates
-each of those tags at the commit. On GitHub Actions the list is also the job's `products` output, which the release's build and
+has no tag yet, `idiomatic-sh-<product>-v<version>`. `--push --check-run=<id>` only creates tags for products
+verified by that successful main push at the checked-out commit. On GitHub Actions the list is also the job's `products` output, which the release's build and
 publish run over.
 """
 
@@ -40,6 +40,7 @@ def parse(argv: list[str]) -> argparse.Namespace:
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--dry-run", action="store_true", help="name the products the commit releases; create no tag")
     mode.add_argument("--push", action="store_true", help="name them and create each one's tag at the commit")
+    parser.add_argument("--check-run", type=int, help="the successful main push run that verified the products")
     return parser.parse_args(argv)
 
 
@@ -48,7 +49,7 @@ def run(argv: list[str], compose: Callable[[], UseCase]) -> int:
     releases nothing included, 2 when the request is refused."""
     arguments = parse(argv)
     try:
-        products = json.dumps(list(compose().run(Request("HEAD", arguments.push))))
+        products = json.dumps(list(compose().run(Request("HEAD", arguments.push, arguments.check_run))))
     except Refused as refused:
         print(f"tag: {refused}", file=sys.stderr)
         return 2

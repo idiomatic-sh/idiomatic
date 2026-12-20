@@ -5,10 +5,12 @@ from __future__ import annotations
 import dataclasses
 import time
 import typing
+from pathlib import Path
 
 from ci.dispatch.tags.adapters.github.adapter import GithubTags
 from ci.dispatch.use_case import UseCase
 from ci.dispatch.workflows.adapters.github.adapter import GithubWorkflows
+from ci.tag.manifest.adapters.git.adapter import GitManifest
 
 if typing.TYPE_CHECKING:
     from collections.abc import Callable
@@ -28,7 +30,8 @@ class Parts:
 
 def build() -> UseCase:
     """The job with its real adapters."""
-    return compose(Parts(tags=GithubTags(), workflows=GithubWorkflows()))
+    manifest = GitManifest(Path(__file__).resolve().parents[2])
+    return compose(Parts(tags=GithubTags(manifest), workflows=GithubWorkflows()))
 
 
 def compose(parts: Parts) -> UseCase:

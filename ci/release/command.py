@@ -18,6 +18,7 @@ uploads, after the dry run passes for everything, to crates.io, then npm, then P
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 import tempfile
 from pathlib import Path
@@ -52,7 +53,8 @@ def run(argv: list[str], compose: Callable[[Path], UseCase]) -> int:
     arguments = parse(argv)
     with tempfile.TemporaryDirectory(prefix="release-") as scratch:
         try:
-            return compose(arguments.dist.resolve()).run(Request(tuple(arguments.product), arguments.dry_run, Path(scratch)))
+            request = Request(tuple(arguments.product), arguments.dry_run, Path(scratch), os.environ.get("GITHUB_REF", ""))
+            return compose(arguments.dist.resolve()).run(request)
         except Refused as refused:
             print(f"release: {refused}", file=sys.stderr)
             return 2

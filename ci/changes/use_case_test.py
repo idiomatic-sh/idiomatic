@@ -262,7 +262,6 @@ def test_the_readers_are_closed_over_local_builds_and_manifest_targets() -> None
         "tools/perf/runners/replay/src/lib.rs",
         "rust-toolchain.toml",
         ".cargo/config.toml",
-        "tastemaker/rules.toml",
         "tastemaker.toml",
         "asymptote.toml",
     ],
@@ -286,7 +285,7 @@ def test_a_shared_path_checks_every_product_and_crate(path: str) -> None:
 @pytest.mark.parametrize(
     ("path", "refusal"),
     [
-        ("docs/guide.md", "docs/guide.md is neither shared nor the root's alone: name it in SHARED or ROOT_ONLY of ci/changes/use_case.py"),
+        ("unknown/guide.md", "unknown/guide.md is neither shared nor the root's alone: name it in SHARED or ROOT_ONLY of ci/changes/use_case.py"),
         ("projects/nope/docs/file.md", "projects/nope/docs/file.md is in no product's directory: ryo, tastemaker, asymptote"),
         ("projects/nope/src/lib.rs", "projects/nope/src/lib.rs is in no product's directory: ryo, tastemaker, asymptote"),
         ("projects/ryo", "projects/ryo is in no product's directory: ryo, tastemaker, asymptote"),
@@ -353,12 +352,31 @@ def test_push_checks_changed_products_and_any_pending_release(monkeypatch):
     monkeypatch.setattr(selection.diff, "pending_versions", lambda: frozenset({"ryo"}))
     plan = selection.run(request)
     assert plan.products == ("ryo", "tastemaker")
-    assert [item.crate for item in plan.crates] == ["table", "engine", "cli", "cli"]
+    assert [item.crate for item in plan.crates] == ["table", "engine", "cli", "core", "cli"]
     assert selection.run(Request("push", "", "0" * 40)).products == ("ryo", "tastemaker", "asymptote")
 
 
-def test_prose_skips_the_product_matrices_but_fixtures_do_not():
-    assert pull_request("projects/ryo/CHANGELOG.md", "projects/asymptote/docs/topics.md", "tools/perf/e2e-gate/PLAN.md").skips == DECIDED
+@pytest.mark.parametrize("path", ["docs/topics.md", "docs/reference/guide.md", "CHANGELOG.md", "LICENSE"])
+@pytest.mark.parametrize("event", ["pull_request", "push"])
+def test_product_prose_only_lints_its_owner(path, event):
+    selection = job(f"projects/ryo/{path}", built={"tastemaker": {"ryo"}})
+    plan = selection.run(Request(event, "", "a" * 40))
+    assert plan.lint_products == ("ryo",)
+    assert plan.products == plan.crates == plan.perf_products == ()
+    assert selection.workspace_rows(plan) == plan.shards() == []
+    assert plan.skips == tuple(name for name in DECIDED if name != "check-lint")
+
+
+def test_lint_only_products_never_enter_the_verified_set():
+    plan = pull_request("projects/ryo/CHANGELOG.md", "projects/asymptote/cli/src/main.rs", "projects/asymptote/docs/topics.md")
+    assert plan.products == ("asymptote",)
+    assert plan.lint_products == ("asymptote", "ryo")
+    assert plan.crates == (CrateTarget("asymptote", "cli"),)
+    assert plan.skips == ("check-perf",)
+
+
+def test_root_documents_and_definitions_skip_product_jobs_but_fixtures_do_not():
+    assert pull_request("docs/guide.md", "README.md", "tastemaker/rules.toml", "tools/perf/e2e-gate/PLAN.md").skips == DECIDED
     assert pull_request("tastemaker/specs/ci/0.3.1/CHANGELOG.md").skips == DECIDED
     assert pull_request("projects/ryo/crates/engine/tests/fixtures/input.md").products == ("ryo",)
 

@@ -30,19 +30,19 @@ SHARED = (
     ".vale.ini",
     "clippy.toml",
     "rustfmt.toml",
-    "tastemaker",
     "tastemaker.toml",
     "tastemaker.lock",
     "asymptote.toml",
     ".gitattributes",
     ".gitignore",
 )
-# What no product's PR check reads: the root's skill directory, documents, and repository-only linter configs.
+# Root checks own repository documents, shared Tastemaker definitions and repository-only linter configs.
 # Every pull request runs `root` and `pull-request`, which check these without triggering product Rust builds.
 ROOT_ONLY = (
     "AGENTS.md",
     "CLAUDE.md",
     ".agents",
+    "tastemaker",
     "README.md",
     "LICENSE",
     "_typos.toml",
@@ -56,12 +56,12 @@ ROOT_ONLY = (
 )
 
 # Root-only directories: any file nested beneath one of these routes cleanly to root-only checks without product fan-out.
-ROOT_ONLY_DIRS = (".agents",)
+ROOT_ONLY_DIRS = (".agents", "docs", "tastemaker")
 # Product-owned prefixes outside `projects/<product>/`: these route strictly to their owning product instead of `SHARED`.
 # General `tools/` paths (`tools/install.py`, `tools/lints/`, `tools/perf/instrumentation/`, `tools/perf/runners/`) remain `SHARED`.
 PRODUCT_SCOPED_PREFIXES = (("tools/perf/e2e-gate/", "ryo"),)
-PRODUCT_JOBS = ("check-lint", "check-dylint", "check-cross-os", "check-coverage", "check-release-gates", "check-release-tests", "check-msrv")
-DECIDED = (*PRODUCT_JOBS, "crate", "check-perf")
+BUILD_JOBS = ("check-dylint", "check-cross-os", "check-coverage", "check-release-gates", "check-release-tests", "check-msrv")
+DECIDED = ("check-lint", *BUILD_JOBS, "crate", "check-perf")
 # Products that declare a dedicated project-level `pr-perf` / `pr-perf-main` suite for `check-perf`.
 PERF_PRODUCTS = ("ryo",)
 # Workspace-root non-code filenames that never affect Rust crate builds or tests.
@@ -97,6 +97,12 @@ class Plan:
     crates: tuple[CrateTarget, ...]
     perf_products: tuple[str, ...]
     skips: tuple[str, ...]
+    lint_only: tuple[str, ...] = ()
+
+    @property
+    def lint_products(self) -> tuple[str, ...]:
+        """Include product prose without propagating it to readers or build jobs."""
+        return self.products + self.lint_only
 
     def shards(self) -> list[dict[str, str]]:
         """Keep small changes independent and stripe broad changes across four warm targets."""
@@ -114,8 +120,6 @@ def documentation(path: str) -> bool:
     parts = path.split("/")
     if parts[0] == "projects" and len(parts) >= 3 and parts[1] in PRODUCTS:
         return "/".join(parts[2:]) in NON_CODE_FILENAMES or (parts[2] == "docs" and path.endswith(".md"))
-    if parts[0] == "tastemaker" and parts[-1] == "CHANGELOG.md":
-        return True
     return path.startswith("tools/perf/e2e-gate/") and path.endswith(".md")
 
 
@@ -179,19 +183,27 @@ class UseCase:
     def run(self, request: Request) -> Plan:
         """What the run `request` describes checks."""
         paths: tuple[str, ...] = ()
+        prose: set[str] = set()
         is_shared = False
         directly_touched: set[str] = set()
         reads = {product: self.builds.built_on(product) | self.manifest.named(product) for product in PRODUCTS}
         pushed = request.event == "push" and request.base not in ("", "0" * 40)
         if request.event == "pull_request" or pushed:
-            changed = self.diff.paths(request.base, push=pushed)
-            paths = tuple(path for path in changed if not documentation(path))
-            places = [place(path) for path in paths]
-            is_shared = any(shared(path) for path in paths)
-            directly_touched = {each for each in places if each is not None}
+            code = []
+            for path in self.diff.paths(request.base, push=pushed):
+                owner = place(path)
+                if documentation(path):
+                    if owner and path.startswith("projects/"):
+                        prose.add(owner)
+                    continue
+                code.append(path)
+                if owner:
+                    directly_touched.add(owner)
+                elif shared(path):
+                    is_shared = True
+            paths = tuple(code)
             pending = self.diff.pending_versions() if pushed else frozenset()
             touched = set(PRODUCTS) if is_shared else self.readers(directly_touched | pending, reads)
-            directly_touched -= pending
             products = tuple(product for product in PRODUCTS if product in touched)
         elif request.event == "push":
             products = PRODUCTS
@@ -208,18 +220,21 @@ class UseCase:
         selected_products = set(products)
         for product in products:
             pulled_by_reader = bool(reads[product] & selected_products)
-            if is_shared or product not in directly_touched or pulled_by_reader:
+            if pushed or is_shared or product not in directly_touched or pulled_by_reader:
                 crates.extend(CrateTarget(product, short) for short, _ in self.manifest.crates(product))
             else:
                 crates.extend(self.affected_crates(product, paths))
 
         perf_products = tuple(product for product in products if product in PERF_PRODUCTS)
-        skips = [*PRODUCT_JOBS] if not products else []
+        lint_only = tuple(product for product in PRODUCTS if product in prose and product not in selected_products)
+        skips = [] if products or lint_only else ["check-lint"]
+        if not products:
+            skips.extend(BUILD_JOBS)
         if not crates:
             skips.append("crate")
         if not perf_products:
             skips.append("check-perf")
-        return Plan(products, tuple(crates), perf_products, tuple(skips))
+        return Plan(products, tuple(crates), perf_products, tuple(skips), lint_only)
 
     def workspace_rows(self, plan: Plan) -> list[dict[str, str]]:
         """Select optional groups by declaration and avoid measuring DHAT twice on Linux."""

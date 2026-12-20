@@ -54,6 +54,7 @@ def run(argv: list[str], job: UseCase) -> int:
         return 2
     entries = (
         ("products", list(plan.products)),
+        ("lint_products", list(plan.lint_products)),
         ("workspaces", job.workspace_rows(plan)),
         ("crates", plan.shards()),
         ("perf_products", list(plan.perf_products)),
