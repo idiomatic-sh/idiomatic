@@ -45,22 +45,27 @@ class GithubVerification(Verification):
     def _runs(self, sha: str, *, branch: str | None = None, number: int | None = None) -> set[str]:
         event = "workflow_dispatch" if number is None else "pull_request"
         endpoint = f"actions/workflows/check.yml/runs?event={event}&head_sha={sha}&status=success"
-        verified = set()
+        matching = []
         for page in self._api(endpoint, paginate=True):
             for run in page["workflow_runs"]:
                 if (run["event"], run["head_sha"], run["conclusion"]) != (event, sha, "success"):
                     continue
-                if number is None:
-                    if run["head_branch"] != branch:
-                        continue
-                elif not any(
-                    pr["number"] == number and pr["base"]["ref"] == "main" and pr["head"]["sha"] == sha
-                    for pr in run["pull_requests"]
-                ):
+                if run.get("head_branch") != branch:
                     continue
-                jobs = f"actions/runs/{run['id']}/attempts/{run['run_attempt']}/jobs?per_page=100"
-                for batch in self._api(jobs, paginate=True):
-                    verified.update(_verified_products(batch["jobs"]))
+                if number is not None:
+                    # GitHub clears workflow_run.pull_requests to [] after a PR merges; enforce PR identity whenever populated.
+                    linked = run.get("pull_requests") or []
+                    if linked and not any(
+                        pr["number"] == number and pr["base"]["ref"] == "main" and pr["head"]["sha"] == sha
+                        for pr in linked
+                    ):
+                        continue
+                matching.append(run)
+        verified = set()
+        for run in matching:
+            jobs = f"actions/runs/{run['id']}/attempts/{run['run_attempt']}/jobs?per_page=100"
+            for batch in self._api(jobs, paginate=True):
+                verified.update(_verified_products(batch["jobs"]))
         return verified
 
     def products(self, revision: str, *, require_tip: bool = False) -> frozenset[str]:
@@ -77,7 +82,7 @@ class GithubVerification(Verification):
             for pr in page:
                 if pr["merged_at"] and pr["merge_commit_sha"] == sha and pr["base"]["ref"] == "main":
                     head = pr["head"]
-                    verified.update(self._runs(head["sha"], number=pr["number"]))
+                    verified.update(self._runs(head["sha"], branch=head["ref"], number=pr["number"]))
                     # release-pr.yml opens PRs with the workflow token and dispatches check.yml on that branch.
                     if head["repo"] and head["repo"]["id"] == pr["base"]["repo"]["id"]:
                         verified.update(self._runs(head["sha"], branch=head["ref"]))

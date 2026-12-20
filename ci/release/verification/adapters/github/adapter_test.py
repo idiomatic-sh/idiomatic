@@ -22,7 +22,7 @@ SHA = "a" * 40
 HEAD = "b" * 40
 LINK = {"number": 17, "base": {"ref": "main", "repo": {"id": 1}}, "head": {"sha": HEAD, "ref": "release-ryo", "repo": {"id": 1}}}
 PR = LINK | {"merged_at": "2026-12-01T00:00:00Z", "merge_commit_sha": SHA}
-RUN = {"id": 42, "event": "pull_request", "head_sha": HEAD, "pull_requests": [LINK], "conclusion": "success", "run_attempt": 2}
+RUN = {"id": 42, "event": "pull_request", "head_sha": HEAD, "head_branch": "release-ryo", "pull_requests": [LINK], "conclusion": "success", "run_attempt": 2}
 MANUAL = RUN | {"event": "workflow_dispatch", "head_sha": SHA, "head_branch": "main", "pull_requests": []}
 STEP = {"name": 'Verified products ["ryo","asymptote"]', "conclusion": "success"}
 GATE = {"name": "gate", "conclusion": "success", "steps": [STEP]}
@@ -85,9 +85,16 @@ def test_the_pr_must_have_merged_as_this_commit_on_main(monkeypatch, change):
     assert not github(monkeypatch, pulls=[PR | change]).products("HEAD")
 
 
+def test_merged_pr_run_with_cleared_pull_requests_still_authorizes_release(monkeypatch):
+    # GitHub clears workflow_run.pull_requests to [] after a PR merges.
+    checks = github(monkeypatch, runs=[RUN | {"pull_requests": []}])
+    assert checks.products("HEAD", require_tip=True) == {"ryo", "asymptote"}
+
+
 @pytest.mark.parametrize("change", [
-    {"event": "push"}, {"event": "workflow_dispatch"}, {"head_sha": SHA}, {"conclusion": "failure"}, {"conclusion": None},
-    {"pull_requests": []}, {"pull_requests": [LINK | {"number": 18}]}, {"pull_requests": [LINK | {"base": {"ref": "stack"}}]},
+    {"event": "push"}, {"event": "workflow_dispatch"}, {"head_sha": SHA}, {"head_branch": "other"},
+    {"conclusion": "failure"}, {"conclusion": None},
+    {"pull_requests": [LINK | {"number": 18}]}, {"pull_requests": [LINK | {"base": {"ref": "stack"}}]},
     {"pull_requests": [LINK | {"head": {"sha": SHA}}]},
 ])
 def test_other_runs_cannot_authorize_a_release(monkeypatch, change):

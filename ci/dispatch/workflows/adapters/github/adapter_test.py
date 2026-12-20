@@ -34,7 +34,7 @@ def test_dispatch_and_watch_use_the_exact_returned_run(monkeypatch) -> None:
         "-H", "X-GitHub-Api-Version: 2026-03-10", "--input", "-",
     ]
     assert kwargs["check"] and json.loads(kwargs["input"]) == {
-        "ref": "idiomatic-sh-ryo-v0.2.0", "inputs": {"product": "ryo"},
+        "ref": "idiomatic-sh-ryo-v0.2.0", "inputs": {"product": "ryo"}, "return_run_details": True,
     }
     adapter.watch(run_id, 60)
     assert calls[1] == (["gh", "run", "watch", "200", "--repo", "idiomatic-sh/idiomatic", "--interval", "60", "--exit-status"], {"check": True})

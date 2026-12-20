@@ -32,7 +32,7 @@ class GithubWorkflows(Workflows):
                 "gh", "api", "--method", "POST", f"repos/{repo}/actions/workflows/{workflow}/dispatches",
                 "-H", "X-GitHub-Api-Version: 2026-03-10", "--input", "-",
             ],
-            input=json.dumps({"ref": ref, "inputs": dict(inputs)}),
+            input=json.dumps({"ref": ref, "inputs": dict(inputs), "return_run_details": True}),
             check=True, capture_output=True, text=True, encoding="utf-8",
         )
         run_id = json.loads(result.stdout).get("workflow_run_id")
