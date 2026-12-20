@@ -1,15 +1,14 @@
 //! A declined pair leaves the same writer and projection state ready for a general scan.
 use super::interface::SelectionPathsServicePort;
-use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
 use crate::compare::types::Scalar;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::band::schema::{BandHandled, PairPhase};
-use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
+
 use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use crate::kernels::concepts::selection_paths_binding::interface::SelectionPathsBindingServicePort;
 use crate::kernels::concepts::selection_scan::types::{ScanReadiness, SelectSpec};
-use crate::kernels::concepts::selection_worker::interface::SelectionWorkerServicePort as _;
+use crate::kernels::concepts::selection_worker::interface::SelectionWorkerServicePort;
 use crate::kernels::types::SelectScratch;
 use crate::operator_catalog::collections::operators::select::types::{
     Candidates, Multiplicity, Selection,
@@ -267,7 +266,7 @@ pub(crate) fn open<'a, O, B, S, W, R, T>(
 ) -> T::Session<'a, O, B, S, W, R>
 where
     T: SelectionPathsBindingServicePort,
-    O: EvaluationBindingServicePort + GroupWorkerServicePort + 'a,
+    O: SelectionWorkerServicePort + 'a,
     B: SelectionBindingServicePort + 'a,
     S: TableRead + 'a,
     W: ProjectionWriterServicePort + 'a,

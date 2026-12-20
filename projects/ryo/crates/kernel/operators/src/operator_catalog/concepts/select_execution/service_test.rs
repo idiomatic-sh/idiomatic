@@ -25,6 +25,7 @@ use crate::operator_catalog::interface::OperatorCatalogServicePort as _;
 use crate::operator_catalog::types::{OperatorCall, OperatorName, SelectArguments};
 use crate::prepare::types::PlanInput;
 use crate::run::interface::RunServicePort as _;
+use crate::run::service_test::Calls;
 use crate::steps::types::PlanNodeId;
 use crate::test_tables::TestTable;
 use crate::test_worker;
@@ -176,6 +177,7 @@ fn visited_rows(scan: &mut impl CandidateRowsServicePort) -> Vec<Vec<RowNumber>>
 }
 
 fn check(service: &impl SelectExecutionServicePort) {
+    let functions = crate::scalar_selection::factory::new(Off);
     let file_eq = Scalar::Compare(
         Comparator::Equal,
         Box::new(Scalar::Column(0.into(), 0.into(), CellKind::File)),
@@ -201,7 +203,7 @@ fn check(service: &impl SelectExecutionServicePort) {
     );
     let symbols = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
     assert_eq!(
-        service.plan_candidates(&condition, 2.into(), &symbols),
+        service.plan_candidates((&condition, &functions).into(), 2.into(), &symbols),
         Candidates::Pair {
             left: 1.into(),
             right: 2.into()
@@ -225,7 +227,7 @@ fn check(service: &impl SelectExecutionServicePort) {
         Box::new(single_member),
     );
     assert_eq!(
-        service.plan_candidates(&single_cond, 1.into(), &symbols),
+        service.plan_candidates((&single_cond, &functions).into(), 1.into(), &symbols),
         Candidates::Member {
             column: 1.into(),
             keys: [LiteralWord(5), LiteralWord(9)].into()
@@ -233,7 +235,7 @@ fn check(service: &impl SelectExecutionServicePort) {
     );
 
     assert_eq!(
-        service.plan_candidates(&single_cond, 3.into(), &symbols),
+        service.plan_candidates((&single_cond, &functions).into(), 3.into(), &symbols),
         Candidates::All
     );
     let literal = Scalar::Compare(
@@ -242,7 +244,7 @@ fn check(service: &impl SelectExecutionServicePort) {
         Box::new(Scalar::Value(CellKind::Number, 9.into())),
     );
     assert_eq!(
-        service.plan_candidates(&literal, 1.into(), &symbols),
+        service.plan_candidates((&literal, &functions).into(), 1.into(), &symbols),
         Candidates::Literal {
             column: 0.into(),
             key: 9.into()
@@ -351,6 +353,7 @@ fn membership_intersection_only_restricts_the_named_column() {
 
 #[test]
 fn symbol_equality_cannot_restrict_candidates_by_raw_ids_at_bind_time() {
+    let functions = crate::scalar_selection::factory::new(Off);
     let symbols = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
     let condition = Scalar::Compare(
         Comparator::Equal,
@@ -358,13 +361,19 @@ fn symbol_equality_cannot_restrict_candidates_by_raw_ids_at_bind_time() {
         Box::new(Scalar::Column(1.into(), 0.into(), CellKind::Symbol)),
     );
     assert_eq!(
-        super::factory::new(Off).plan_candidates(&condition, 2.into(), &symbols),
+        super::factory::new(Off).plan_candidates(
+            (&condition, &functions).into(),
+            2.into(),
+            &symbols
+        ),
         Candidates::All
     );
 }
 
 #[test]
 fn pure_calls_keep_later_index_constraints_eligible() {
+    let selections = Recorder::default();
+    let functions = crate::scalar_selection::factory::new(selections.clone());
     let service = super::factory::new(Off);
     let symbols = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
     let text = || Scalar::Column(0.into(), 0.into(), CellKind::Symbol);
@@ -390,13 +399,17 @@ fn pure_calls_keep_later_index_constraints_eligible() {
         let condition = Scalar::And(Box::new(predicate), Box::new(key));
         assert_eq!(Fallibility::from(&condition), Fallibility::Pure);
         assert_eq!(
-            service.plan_candidates(&condition, 1.into(), &symbols),
+            service.plan_candidates((&condition, &functions).into(), 1.into(), &symbols),
             Candidates::Literal {
                 column: 2.into(),
                 key: 9.into()
             }
         );
     }
+    assert_eq!(
+        selections,
+        Calls("ryo_operators::scalar_selection::service::select", 0)
+    );
     let pattern = Scalar::Call(Function::Matches, vec![text(), text()]);
     let nested = Scalar::Call(Function::Concat, vec![lower(), pattern]);
     assert_eq!(Fallibility::from(&nested), Fallibility::Fallible);
@@ -404,6 +417,7 @@ fn pure_calls_keep_later_index_constraints_eligible() {
 
 #[test]
 fn only_constraints_before_a_fallible_call_can_limit_the_scan() {
+    let functions = crate::scalar_selection::factory::new(Off);
     let service = super::factory::new(Off);
     let symbols = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
     let dynamic = || {
@@ -423,11 +437,19 @@ fn only_constraints_before_a_fallible_call_can_limit_the_scan() {
         ))
     };
     assert_eq!(
-        service.plan_candidates(&Scalar::And(dynamic(), key()), 1.into(), &symbols),
+        service.plan_candidates(
+            (&Scalar::And(dynamic(), key()), &functions).into(),
+            1.into(),
+            &symbols
+        ),
         Candidates::All
     );
     assert_eq!(
-        service.plan_candidates(&Scalar::And(key(), dynamic()), 1.into(), &symbols),
+        service.plan_candidates(
+            (&Scalar::And(key(), dynamic()), &functions).into(),
+            1.into(),
+            &symbols
+        ),
         Candidates::Literal {
             column: 2.into(),
             key: 9.into()

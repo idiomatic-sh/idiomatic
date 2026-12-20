@@ -1,6 +1,8 @@
 ## 0.4.1
 
-Reject the retired scalar evaluator and projection callback variant across Ryo crates.
+Reject the retired scalar evaluator and projection callback variant across Ryo crates. The operator rule also rejects scalar callbacks declared with `FnOnce` or a function pointer.
+
+Preserve authored fault order when pruning selections. An invalid dynamic `Matches` pattern now raises `InvalidPattern` if the row reaches it before an absent-kind, empty-fact, or index-key check. Those checks previously could silently prune the row. Earlier rejecting conjuncts still short-circuit later fallible calls.
 
 ## 0.4.0
 

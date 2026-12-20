@@ -398,19 +398,27 @@ impl<T: SetsBindingServicePort> SetsBindingServicePort for Admission<T> {
     fn probe_policy(&self) -> &Self {
         self
     }
-    type Probe<'a, S, P>
-        = Admission<T::Probe<'a, S, P>>
+    type Probe<'a, S, P, F>
+        = Admission<T::Probe<'a, S, P, F>>
     where
         Self: 'a,
+        F: ScalarSelectionServicePort + 'a,
         S: Tables + 'a,
         P: PlanInputsServicePort<S> + 'a;
 }
-impl<'a, T: SetsBindingServicePort, S: Tables + 'a, P: PlanInputsServicePort<S> + 'a>
-    From<(&'a Admission<T>, &'a FileBuffers<S>, &'a P)> for Admission<T::Probe<'a, S, P>>
+impl<
+    'a,
+    F: ScalarSelectionServicePort + 'a,
+    T: SetsBindingServicePort,
+    S: Tables + 'a,
+    P: PlanInputsServicePort<S> + 'a,
+> From<(&'a Admission<T>, &'a F, &'a FileBuffers<S>, &'a P)> for Admission<T::Probe<'a, S, P, F>>
 {
-    fn from((worker, buffers, inputs): (&'a Admission<T>, &'a FileBuffers<S>, &'a P)) -> Self {
+    fn from(
+        (worker, functions, buffers, inputs): (&'a Admission<T>, &'a F, &'a FileBuffers<S>, &'a P),
+    ) -> Self {
         Self(
-            (worker.0.probe_policy(), buffers, inputs).into(),
+            (worker.0.probe_policy(), functions, buffers, inputs).into(),
             worker.1.clone(),
         )
     }

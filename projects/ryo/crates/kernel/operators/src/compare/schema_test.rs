@@ -1,7 +1,8 @@
 //! The evaluator must see a row-dependent expression and preserve all bound literal identities.
 use super::types::{AnswerScope, BoundComparison, BoundPredicate, Scalar};
-use crate::compare::schema::WorkerFork;
-use crate::compare::types::BuiltScalar;
+use crate::compare::schema::{SelectedFunction, WorkerFork};
+use crate::compare::types::{BuiltScalar, Function};
+use crate::operator_catalog::errors::OperatorFault;
 use regex::bytes::Regex;
 use ryo_table::table::types::CellKind;
 
@@ -26,5 +27,19 @@ fn finds_a_nested_literal_without_claiming_a_plain_column() {
         };
         assert!(pattern.is_match("αα".as_bytes()));
         assert!(!pattern.is_match("z".as_bytes()));
+    }
+}
+
+#[test]
+fn selected_functions_preserve_the_authored_calling_convention() {
+    assert_eq!(
+        SelectedFunction::try_from((Function::StartsWith, Function::Matches)),
+        Ok(SelectedFunction(Function::Matches))
+    );
+    for function in [Function::Lower, Function::GlobAny] {
+        assert_eq!(
+            SelectedFunction::try_from((function, Function::Matches)),
+            Err(OperatorFault::WrongBinding)
+        );
     }
 }

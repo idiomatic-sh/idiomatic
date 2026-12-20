@@ -1,10 +1,11 @@
 //! Plan candidate access and recognize closure-seeded selections.
 use super::interface::SelectExecutionServicePort;
 use super::schema::{
-    ColumnPredicate, ColumnWordsMatch, Conjuncts, EmptyFilter, Fallibility, KeyPriority,
-    ProjectionKey, ScoredCandidate, SeedJoin, SeedProjection, SourceMask, SourcePredicate,
+    CandidateTerms, ColumnPredicate, ColumnWordsMatch, Conjuncts, EmptyFilter, Fallibility,
+    KeyPriority, ProjectionKey, ScoredCandidate, SeedJoin, SeedProjection, SourceMask,
+    SourcePredicate,
 };
-use crate::compare::schema::WorkerFork;
+use crate::compare::schema::{SelectedFunction, WorkerFork};
 use crate::compare::types::BuiltScalar;
 use crate::compare::types::{
     BoundComparison, Comparator, Function, LiteralWord, Membership, Scalar,
@@ -15,6 +16,7 @@ use crate::operands::types::{CountMark, ProbeMark};
 use crate::operator_catalog::collections::operators::select::types::{
     Candidates, ProjectedColumn, Selection,
 };
+use crate::scalar_selection::interface::ScalarSelectionServicePort;
 use crate::steps::types::SourceOrdinal;
 use instrumentation::Instruments;
 use ryo_symbols::intern::types::Dictionary;
@@ -275,14 +277,14 @@ impl<I: Instruments> SelectExecutionService<I> {
 impl<I: Instruments> SelectExecutionServicePort for SelectExecutionService<I> {
     fn plan_candidates(
         &self,
-        condition: &Scalar,
+        terms: CandidateTerms<'_>,
         sources: Count,
         symbols: &Dictionary,
     ) -> Candidates {
         let kit = &self.kit;
         let point = concat!(module_path!(), stringify!(::plan_candidates)).into();
         let start = kit.enter(point);
-        let answer = candidates(condition, sources, symbols);
+        let answer = candidates(terms, sources, symbols);
         let outcome = match &answer {
             Candidates::All => stringify!(All),
             Candidates::Literal { .. } => stringify!(Literal),
@@ -326,14 +328,25 @@ fn pair_candidate(conjuncts: &[&Scalar]) -> Candidates {
 }
 
 /// Only earlier, non-faulting conjuncts can safely exclude a row before execution.
-fn candidates(condition: &Scalar, sources: Count, symbols: &Dictionary) -> Candidates {
-    let Conjuncts(mut conjuncts) = Conjuncts::from(condition);
-    if let Some(first_fault) = conjuncts
-        .iter()
-        .position(|term| Fallibility::from(*term) == Fallibility::Fallible)
-    {
-        conjuncts.truncate(first_fault);
+impl<'a, F: ScalarSelectionServicePort> From<(&'a Scalar, &F)> for CandidateTerms<'a> {
+    fn from((condition, functions): (&'a Scalar, &F)) -> Self {
+        let Conjuncts(mut terms) = Conjuncts::from(condition);
+        if let Some(first_fault) = terms
+            .iter()
+            .position(|term| Fallibility::from((*term, functions)) == Fallibility::Fallible)
+        {
+            terms.truncate(first_fault);
+        }
+        Self(terms)
     }
+}
+
+/// Rank the indexable terms remaining before the first possible fault.
+fn candidates(
+    CandidateTerms(conjuncts): CandidateTerms<'_>,
+    sources: Count,
+    symbols: &Dictionary,
+) -> Candidates {
     match usize::from(sources) {
         1 => {
             let mut best: Option<((u8, u8, u8, usize), Candidates)> = None;
@@ -518,13 +531,26 @@ impl From<Function> for Fallibility {
 
 impl From<&Scalar> for Fallibility {
     fn from(term: &Scalar) -> Self {
-        Self::from((term, <Self as From<Function>>::from))
+        Self::from((<Self as From<Function>>::from, term))
     }
 }
 
-impl<F: Fn(Function) -> Fallibility + Copy> From<(&Scalar, F)> for Fallibility {
-    fn from((term, classify): (&Scalar, F)) -> Self {
-        let fails = |item: &Scalar| Self::from((item, classify)) == Self::Fallible;
+impl<F: ScalarSelectionServicePort> From<(&Scalar, &F)> for Fallibility {
+    fn from((term, functions): (&Scalar, &F)) -> Self {
+        if F::IDENTITY {
+            return Self::from(term);
+        }
+        let classify = |function| {
+            SelectedFunction::try_from((function, functions.select(function)))
+                .map_or(Self::Fallible, |selected| Self::from(selected.0))
+        };
+        Self::from((classify, term))
+    }
+}
+
+impl<F: Fn(Function) -> Fallibility + Copy> From<(F, &Scalar)> for Fallibility {
+    fn from((classify, term): (F, &Scalar)) -> Self {
+        let fails = |item: &Scalar| Self::from((classify, item)) == Self::Fallible;
         let fallible = match term {
             Scalar::RejectedPattern(..) => true,
             Scalar::Call(function, items) => {

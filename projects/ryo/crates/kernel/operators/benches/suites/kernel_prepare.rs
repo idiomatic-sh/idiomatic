@@ -726,6 +726,7 @@ pub(super) fn observed_compiler(
 
 /// Measure the choice of a two-source equality probe independently of worker setup.
 pub(crate) fn plan_candidates(bencher: Bencher<'_, '_>, size: u32) {
+    let functions = ops::scalar_selection::factory::new(Off);
     let planner = ops::operator_catalog::concepts::select_execution::factory::new(Off);
     let (_, words) = fixtures::bind_words(RecordingKit::default());
     let symbols = words.layer(&FrozenDictionary::default());
@@ -735,7 +736,7 @@ pub(crate) fn plan_candidates(bencher: Bencher<'_, '_>, size: u32) {
         Box::new(Scalar::Column(0.into(), 1.into(), CellKind::Node)),
     );
     assert_eq!(
-        planner.plan_candidates(&condition, 2.into(), &symbols),
+        planner.plan_candidates((&condition, &functions).into(), 2.into(), &symbols),
         CandidatePlan::Pair {
             left: 1.into(),
             right: 2.into()
@@ -744,7 +745,11 @@ pub(crate) fn plan_candidates(bencher: Bencher<'_, '_>, size: u32) {
     );
     bencher.bench_local(|| {
         fixtures::repeat(size, || {
-            planner.plan_candidates(hint::black_box(&condition), 2.into(), &symbols)
+            planner.plan_candidates(
+                (hint::black_box(&condition), &functions).into(),
+                2.into(),
+                &symbols,
+            )
         });
     });
 }

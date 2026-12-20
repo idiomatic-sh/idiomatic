@@ -1,6 +1,6 @@
 # idiomatic-sh-ryo-operators
 
-Ryo uses this catalog of relational operators to resolve query names, check output schemas and prepare calls that workers can execute.
+Ryo uses this catalog of relational operators to resolve query names, check output schemas and prepare calls for workers. Workers preserve the order of fallible conjuncts. A dynamic `Matches` call with an invalid pattern now reports `InvalidPattern` even if a later check for an absent syntax kind, an empty fact set, or an index key would have silently pruned the row. An earlier rejecting check still short-circuits the call.
 
 ## Usage example
 

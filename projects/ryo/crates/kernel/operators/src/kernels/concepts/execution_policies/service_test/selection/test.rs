@@ -37,6 +37,7 @@ use crate::operator_catalog::types::{OperatorName, SelectArguments};
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
 use crate::run::concepts::row_groups::service_test::{self as grouping, Projection};
 use crate::run::interface::RunServicePort as _;
+use crate::scalar_bindings::interface::ScalarBindingsServicePort;
 use crate::test_tables::{TestTable, TestWriter};
 use crate::{run_factory, test_dispatch, test_operations};
 use candidate_cursor::{interface::CandidateRowsServicePort, schema::CandidateStep};
@@ -213,6 +214,12 @@ impl<W: GroupWorkerServicePort> GroupWorkerServicePort for CountSelections<W> {
     type Groups = W::Groups;
     fn row_groups(&self) -> &Self::Groups {
         self.0.row_groups()
+    }
+}
+impl<W: ScalarBindingsServicePort> ScalarBindingsServicePort for CountSelections<W> {
+    type Selection = W::Selection;
+    fn selected_functions(&self) -> &Self::Selection {
+        self.0.selected_functions()
     }
 }
 impl<W: EvaluationBindingServicePort> EvaluationBindingServicePort for CountSelections<W> {

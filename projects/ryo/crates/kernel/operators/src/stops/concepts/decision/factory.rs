@@ -3,6 +3,7 @@ use super::service::DecisionService;
 use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
 use crate::observation::interface::ObservationServicePort;
 use crate::scalar_bindings::interface::ScalarBindingsServicePort;
+use crate::scalar_selection::interface::ScalarSelectionServicePort;
 use crate::stops::concepts::decision::interface::DecisionServicePort;
 use crate::stops::concepts::sets_binding::interface::SetsBindingServicePort;
 use instrumentation::Instruments;
@@ -15,7 +16,11 @@ pub fn new<E, I>(
 ) -> impl DecisionServicePort<Selection = E::Selection> + ObservationServicePort<Kit = I> + Clone
 where
     I: Instruments,
-    E: EvaluationBindingServicePort + ScalarBindingsServicePort + Clone + Send + Sync,
+    E: EvaluationBindingServicePort
+        + ScalarBindingsServicePort<Selection: ScalarSelectionServicePort>
+        + Clone
+        + Send
+        + Sync,
 {
     DecisionService::new(evaluation, sets, instruments)
 }

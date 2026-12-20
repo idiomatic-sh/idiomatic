@@ -98,6 +98,7 @@ fn binds_columns_literals_and_patterns() {
 
 #[test]
 fn folds_28_leaf_or_into_one_member_set_and_candidate() {
+    let functions = crate::scalar_selection::factory::new(Off);
     let shape = Shape::from(vec![
         ShapeColumn {
             name: String::from("id").into(),
@@ -150,7 +151,7 @@ fn folds_28_leaf_or_into_one_member_set_and_candidate() {
     ));
     assert_eq!(set.words.len(), 28);
     let cand = crate::operator_catalog::concepts::select_execution::factory::new(Off)
-        .plan_candidates(&bound, 1.into(), &symbols);
+        .plan_candidates((&bound, &functions).into(), 1.into(), &symbols);
     let Candidates::Member { column, keys } = cand else {
         panic!("expected Candidates::Member, got {cand:?}");
     };
