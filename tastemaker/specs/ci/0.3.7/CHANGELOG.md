@@ -1,3 +1,7 @@
+## 0.3.7
+
+Require the Betterleaks tests for staged files and committed history.
+
 ## 0.3.6
 
 Require independent release test suites and run default-feature tests in the cross-platform matrix.

@@ -13,6 +13,7 @@ templates = [
   # An adapter: one tool or registry behind a step's port.
   { template = "step-adapter", file = "{job}/{step}/adapters/{adapter}/adapter.py", description = "One adapter of a step: the step done through one tool or registry, implementing the step's port." },
   { template = "step-adapter-test", file = "{job}/{step}/adapters/{adapter}/adapter_test.py", description = "What one adapter promises beside the port's contract, proven without running the tool it wraps." },
+  { template = "pytest-config", file = "pytest.ini", description = "Use the same test discovery and imports for local and CI runs." },
   # The scripts: explicitly closed CI glue scripts (no wildcard escape hatch!), their tests, and test fixtures.
   { alias = "cargo-scope-script", template = "script", file = "scripts/checks/cargo_scope.py", description = "Select workspace packages and matching Cargo targets for checks and tests." },
   { alias = "cargo-scope-test", template = "script", file = "scripts/checks/cargo_scope_test.py", description = "Tests for Cargo package resolution and target selection." },
@@ -31,7 +32,7 @@ templates = [
   { alias = "commitizen-test", template = "script", file = "scripts/checks/commitizen_test.py", count = { min = 0, max = 1 }, description = "Unit tests for commitizen.py." },
   { alias = "component-timings-test", template = "script", file = "scripts/checks/component_timings_test.py", count = { min = 0, max = 1 }, description = "Unit tests for component_timings.py." },
   { alias = "dhat-bmf-test", template = "script", file = "scripts/checks/dhat_bmf_test.py", count = { min = 0, max = 1 }, description = "Unit tests for dhat_bmf.py." },
-  { alias = "gitleaks-test", template = "script", file = "scripts/checks/gitleaks_test.py", count = { min = 0, max = 1 }, description = "Unit tests for gitleaks settings." },
+  { alias = "betterleaks-test", template = "script", file = "scripts/checks/betterleaks_test.py", description = "Prove that Betterleaks blocks staged and committed secrets." },
   { alias = "inputs-test", template = "script", file = "scripts/checks/inputs_test.py", count = { min = 0, max = 1 }, description = "Unit tests for workflow inputs." },
   { alias = "install-test", template = "script", file = "scripts/checks/install_test.py", count = { min = 0, max = 1 }, description = "Unit tests for tools/install.py." },
   { alias = "junit-run-test", template = "script", file = "scripts/checks/junit_run_test.py", count = { min = 0, max = 1 }, description = "Unit tests for junit_run.py." },
@@ -52,6 +53,15 @@ rules = [
 
 [given]
 at = 'ci'
+files.'ci/pytest.ini' = '''
+[pytest]
+addopts = --import-mode=importlib -p no:cacheprovider
+pythonpath = ..
+python_files = *_test.py
+python_classes =
+norecursedirs = .* __pycache__
+'''
+files.'ci/scripts/checks/betterleaks_test.py' = ''
 files.'ci/scripts/checks/cargo_scope.py' = ''
 files.'ci/scripts/checks/cargo_scope_test.py' = ''
 files.'ci/scripts/checks/test_benches.py' = ''

@@ -10,7 +10,7 @@ path = "tastemaker"
 global-tool-dependencies = "0.1.1"
 
 [packages."idiomatic.arch".specs]
-ci = "0.3.6"
+ci = "0.3.7"
 global-instrumentation = "0.1.1"
 profiler-tool = "0.1.0"
 replay-runner = "0.2.6"
@@ -18,7 +18,7 @@ workflows = "0.2.1"
 
 [packages."idiomatic.arch".templates]
 agent-instructions = "0.1.0"
-asymptote-workspace = "0.5.0"
+asymptote-workspace = "0.6.0"
 cargo-config = "0.3.0"
 cargo-lock = "0.1.0"
 contributor-skill = "0.1.0"

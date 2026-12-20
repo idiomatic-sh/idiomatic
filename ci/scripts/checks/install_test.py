@@ -102,6 +102,7 @@ def test_the_own_tools_are_their_published_releases_pinned_apart_from_their_work
     assert (crates["idiomatic-sh-tastemaker"].version, crates["idiomatic-sh-tastemaker"].bins) == (install.pinned("tastemaker"), ("tm",))
     assert (crates["idiomatic-sh-ryo"].version, crates["idiomatic-sh-ryo"].bins) == ("0.2.4", ("ryo",))
     assert install.ARCHIVES["taplo"]["version"] == "0.10.0"
+    assert install.ARCHIVES["betterleaks"]["version"] == "2.0.3"
 
 
 def test_the_dylint_pin_is_read_from_the_file_that_holds_it() -> None:
@@ -178,6 +179,22 @@ def test_every_unavailable_machine_gives_its_reason() -> None:
         assert all(reason.strip() for reason in crate.unavailable.values()), crate.name
 
 
+@pytest.mark.parametrize(("host", "asset"), [
+    ("x86_64-unknown-linux-gnu", "linux_x64.tar.gz"),
+    ("aarch64-unknown-linux-gnu", "linux_arm64.tar.gz"),
+    ("x86_64-apple-darwin", "darwin_x64.tar.gz"),
+    ("aarch64-apple-darwin", "darwin_arm64.tar.gz"),
+    ("x86_64-pc-windows-msvc", "windows_x64.zip"),
+    ("aarch64-pc-windows-msvc", "windows_arm64.zip"),
+])
+def test_betterleaks_release_archives(host, asset) -> None:
+    tool = install.ARCHIVES["betterleaks"]
+    suffix, digest = tool["assets"][host]
+    url = tool["url"].format(version=tool["version"], asset=suffix)
+    assert url == f"https://github.com/betterleaks/betterleaks/releases/download/v2.0.3/betterleaks_2.0.3_{asset}"
+    assert len(bytes.fromhex(digest)) == 32
+
+
 def test_every_machine_the_checks_run_on_has_a_recorded_archive() -> None:
     for host in ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "aarch64-apple-darwin", "x86_64-pc-windows-msvc"]:
         assert len(install.BINSTALL["sha256"][install.binstall_asset(host)]) == 64
@@ -249,16 +266,16 @@ def test_an_archive_s_executable_is_its_member_of_that_name_or_the_whole_of_a_gz
 
     packed = io.BytesIO()
     with tarfile.open(fileobj=packed, mode="w:gz") as archive:
-        for member, body in (("LICENSE", b"license"), ("gitleaks", b"scanner")):
+        for member, body in (("LICENSE", b"license"), ("betterleaks", b"scanner")):
             info = tarfile.TarInfo(member)
             info.size = len(body)
             archive.addfile(info, io.BytesIO(body))
-    assert install.unpacked(packed.getvalue(), "linux_x64.tar.gz", "gitleaks") == b"scanner"
+    assert install.unpacked(packed.getvalue(), "linux_x64.tar.gz", "betterleaks") == b"scanner"
     zipped = io.BytesIO()
     with zipfile.ZipFile(zipped, "w") as archive:
         archive.writestr("README.md", b"readme")
-        archive.writestr("gitleaks.exe", b"scanner")
-    assert install.unpacked(zipped.getvalue(), "windows_x64.zip", "gitleaks.exe") == b"scanner"
+        archive.writestr("betterleaks.exe", b"scanner")
+    assert install.unpacked(zipped.getvalue(), "windows_x64.zip", "betterleaks.exe") == b"scanner"
     assert install.unpacked(gzip.compress(b"taplo"), "linux-x86_64", "taplo") == b"taplo"
     with pytest.raises(KeyError):
         install.unpacked(packed.getvalue(), "linux_x64.tar.gz", "other")
@@ -406,7 +423,7 @@ def test_profiles_install_only_their_declared_subsets() -> None:
 
     root_prof = install.PROFILES["root"]
     assert root_prof.crates == frozenset({"idiomatic-sh-asymptote", "idiomatic-sh-tastemaker"})
-    assert root_prof.archives == frozenset({"taplo", "gitleaks"})
+    assert root_prof.archives == frozenset({"taplo", "betterleaks"})
     assert root_prof.python_tools == frozenset({"yamllint", "ec", "typos", "actionlint", "zizmor", "shellcheck", "pytest", "cz"})
     assert not root_prof.node_tools and not root_prof.gh_extensions and not root_prof.nightly
 
@@ -430,6 +447,7 @@ def test_profiles_install_only_their_declared_subsets() -> None:
     assert not install.PROFILES["release-pr"].archives
     assert install.PROFILES["full"].archives is None
     assert install.PROFILES["full"].nightly
+    assert install.PROFILES["dev"] == install.PROFILES["full"]
 
 
 @pytest.mark.parametrize("profile, installed", [
@@ -600,8 +618,8 @@ WRAPPERS = {
     "snapshot-machine-paths": {"git"},
     "shellcheck": {"git", "shellcheck"},
     "commitizen": {"uv", "git", "cz"},
-    "gitleaks-history": {"git", "gitleaks"},
-    "ci-tests": {"pytest", "cz", "git", "cargo"},
+    "betterleaks-commits": {"git", "betterleaks"},
+    "ci-tests": {"pytest", "cz", "git", "cargo", "betterleaks", "asymptote"},
     "cargo-clippy": {"cargo", "python3", "clippy-sarif"},
     "cargo-clippy-default": {"cargo", "python3", "clippy-sarif"},
     "sdk-api": {"cargo", "git", "cargo-public-api", "cargo-semver-checks"},

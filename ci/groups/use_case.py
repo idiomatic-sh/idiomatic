@@ -5,7 +5,7 @@ A job that runs the same groups for every product asks each product for the ones
 group never leaves a check unseen; so are a product with no `asymptote.toml` and a product left with no group to run.
 On pull requests and manual dispatch, `check.yml` runs the full Linux suites and cross-OS
 `test-default` and `test-bdd`, plus `api` on macOS when applicable.
-`nightly.yml` runs only `repository-nightly`, `nightly-32bit`, `cpu-instructions`, `bench` and `nightly-mutants`.
+`nightly.yml` runs only `nightly-32bit`, `cpu-instructions`, `bench` and `nightly-mutants`.
 """
 
 from __future__ import annotations
@@ -64,22 +64,13 @@ class UseCase:
         return kept
 
     def nightly_rows(self, product: str = "") -> tuple[dict[str, str], ...]:
-        """The strictly nightly-only matrix for `nightly.yml`: root `repository-nightly` plus only the slow nightly suites
-        not already run in `check.yml`, for all products (or the single named `product` when supplied)."""
+        """Select the nightly suites for all products or for the requested product."""
         if product == "all":
             product = ""
         if product and product not in PRODUCTS:
             raise Refused(f"{product} is not a product: {', '.join(PRODUCTS)}")
         targets = (product,) if product else PRODUCTS
-        result: list[dict[str, str]] = [
-            {
-                "label": "root",
-                "product": "root",
-                "runner": "ubuntu-26.04",
-                "group": "repository-nightly",
-                "root": ".",
-            }
-        ]
+        result: list[dict[str, str]] = []
         all_asked = tuple(dict.fromkeys(group for _, groups_csv, _ in NIGHTLY_ROWS for group in groups_csv.split(",")))
         for each in targets:
             # Validate every group referenced by NIGHTLY_ROWS through `self.run()`,

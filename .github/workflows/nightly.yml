@@ -1,6 +1,6 @@
 # On pull requests and manual dispatch, `check.yml` runs the full Linux suites and cross-OS
 # `test-default` and `test-bdd`, plus `api` on macOS when applicable.
-# `nightly.yml` runs only `repository-nightly`, `nightly-32bit`, `cpu-instructions`, `bench` and `nightly-mutants`.
+# `nightly.yml` runs only `nightly-32bit`, `cpu-instructions`, `bench` and `nightly-mutants`.
 name: nightly
 on:
   schedule:
@@ -69,7 +69,6 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         env:
           RUSTC_WRAPPER: ""  # Cargo metadata runs before the tool installer.
-        if: matrix.product != 'root'
         with:
           cache-bin: false
           cache-workspace-crates: true
