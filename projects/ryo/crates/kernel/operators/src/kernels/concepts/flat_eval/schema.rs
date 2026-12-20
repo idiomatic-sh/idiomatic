@@ -11,7 +11,7 @@ use ryo_table::table::types::{CellWord, Count};
 use ryo_tree::tree_read::types::Presence;
 
 /// Inline capacity for stack-resident compiled checks and projections before spilling to `Vec`.
-pub const INLINE_FLAT: usize = 8;
+pub const INLINE_FLAT: usize = 16;
 
 /// Stack-inline cursor capacity covering common input table widths with zero heap allocation.
 pub const INLINE_TABLE_CURSORS: usize = 8;
@@ -187,10 +187,10 @@ pub(super) enum Check<'a, C> {
         /// Present unsigned constant.
         val: CellWord,
     },
-    /// Constant boolean verdict that always fails (constant true conjuncts are elided).
+    /// Constant boolean verdict that always fails.
     AlwaysFails,
-    /// Arbitrary scalar conjunct evaluated by the caller's general evaluator.
-    Fallback(&'a Scalar),
+    /// Text/dictionary/function scalar leaf (`Test`, `Call`, `RejectedPattern`, `File` literal, `Symbol` order).
+    ScalarText(&'a Scalar),
 }
 
 impl<C> Clone for Check<'_, C> {
@@ -200,6 +200,17 @@ impl<C> Clone for Check<'_, C> {
 }
 
 impl<C> Copy for Check<'_, C> {}
+
+/// Control-flow transition taken after evaluating one flat bytecode check instruction.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum BranchTarget {
+    /// Continue execution at instruction index `pc`.
+    Jump(u16),
+    /// Terminate immediately: the predicate held.
+    Hold,
+    /// Terminate immediately: the predicate failed.
+    Fail,
+}
 
 /// Pre-bound output column projection avoiding recursive `Scalar` dispatch for direct columns.
 #[derive(Debug)]
@@ -225,9 +236,16 @@ impl<C> Clone for FlatProjection<'_, C> {
 
 impl<C> Copy for FlatProjection<'_, C> {}
 
-/// Compiled predicate retaining native instructions or an authored scalar.
+/// One instruction in a linear short-circuiting predicate program.
 #[derive(Debug)]
-pub struct FlatCheck<'a, C>(pub(super) Check<'a, C>);
+pub struct FlatCheck<'a, C> {
+    /// Leaf operation evaluated on the current row tuple.
+    pub(super) op: Check<'a, C>,
+    /// Control-flow target when `op` evaluates to true.
+    pub(super) on_true: BranchTarget,
+    /// Control-flow target when `op` evaluates to false.
+    pub(super) on_false: BranchTarget,
+}
 
 impl<C> Clone for FlatCheck<'_, C> {
     fn clone(&self) -> Self {
@@ -237,14 +255,25 @@ impl<C> Clone for FlatCheck<'_, C> {
 
 impl<C> Copy for FlatCheck<'_, C> {}
 
+impl<'a, C> FlatCheck<'a, C> {
+    /// Wrap a single leaf operation as a standalone check (`Hold` on true, `Fail` on false).
+    pub(super) const fn leaf(op: Check<'a, C>) -> Self {
+        Self {
+            op,
+            on_true: BranchTarget::Hold,
+            on_false: BranchTarget::Fail,
+        }
+    }
+}
+
 impl<'a, C> From<&'a Scalar> for FlatCheck<'a, C> {
     fn from(term: &'a Scalar) -> Self {
-        Self(Check::Fallback(term))
+        Self::leaf(Check::ScalarText(term))
     }
 }
 impl<'a, C> From<&FlatCheck<'a, C>> for Option<&'a Scalar> {
     fn from(program: &FlatCheck<'a, C>) -> Self {
-        if let Check::Fallback(term) = &program.0 {
+        if let Check::ScalarText(term) = &program.op {
             Some(*term)
         } else {
             None
@@ -294,7 +323,7 @@ impl<C> Default for FlatChecks<'_, C> {
     #[inline]
     fn default() -> Self {
         Self {
-            slots: [const { FlatCheck(Check::AlwaysFails) }; INLINE_FLAT],
+            slots: [const { FlatCheck::leaf(Check::AlwaysFails) }; INLINE_FLAT],
             len: Count(0_usize),
             wide: Vec::new(),
         }

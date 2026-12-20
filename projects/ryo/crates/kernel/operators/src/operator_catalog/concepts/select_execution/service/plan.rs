@@ -229,7 +229,13 @@ fn compile_col_val_spec(
         let (Scalar::Column(src, col, ck), Scalar::Value(vk, val)) = (col_side, val_side) else {
             continue;
         };
-        if ck != vk || u64::from(*val) == u64::MAX {
+        if ck != vk {
+            continue;
+        }
+        if u64::from(*val) == u64::MAX {
+            if *ck != CellKind::File {
+                return Some(CompiledCheckSpec::AlwaysFails);
+            }
             continue;
         }
         let target = ColRef {
@@ -293,10 +299,15 @@ fn compile_check_spec(expr: &Scalar) -> Option<CompiledCheckSpec> {
                 Some(CompiledCheckSpec::AlwaysFails)
             }
         }
+        Scalar::Column(src, col, CellKind::Flag) => Some(CompiledCheckSpec::FlagCol(ColRef {
+            src: *src,
+            col: *col,
+        })),
+        Scalar::Column(..) => Some(CompiledCheckSpec::ScalarText),
         Scalar::Compare(op, left, right) => Some(
             compile_col_col_spec(*op, left, right)
                 .or_else(|| compile_col_val_spec(*op, left, right))
-                .unwrap_or(CompiledCheckSpec::Fallback),
+                .unwrap_or(CompiledCheckSpec::ScalarText),
         ),
         Scalar::MemberSet(left, vk, _, membership) => {
             if let Scalar::Column(src, col, ck) = left.as_ref()
@@ -312,17 +323,15 @@ fn compile_check_spec(expr: &Scalar) -> Option<CompiledCheckSpec> {
                     Membership::OutsidePresent => CompiledCheckSpec::NotEqSet(target),
                 })
             } else {
-                Some(CompiledCheckSpec::Fallback)
+                Some(CompiledCheckSpec::ScalarText)
             }
         }
-        Scalar::Column(..)
-        | Scalar::And(..)
-        | Scalar::Or(..)
-        | Scalar::Not(_)
-        | Scalar::Member(..)
-        | Scalar::Test(..)
-        | Scalar::RejectedPattern(..)
-        | Scalar::Call(..) => Some(CompiledCheckSpec::Fallback),
+        Scalar::And(..) | Scalar::Or(..) | Scalar::Not(_) | Scalar::Member(..) => {
+            Some(CompiledCheckSpec::ExprTree)
+        }
+        Scalar::Test(..) | Scalar::RejectedPattern(..) | Scalar::Call(..) => {
+            Some(CompiledCheckSpec::ScalarText)
+        }
     }
 }
 

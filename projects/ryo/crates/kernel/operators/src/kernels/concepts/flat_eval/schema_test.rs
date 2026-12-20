@@ -44,7 +44,7 @@ fn only_authored_programs_return_the_original_expression() {
         Option::<&Scalar>::from(&projection).unwrap(),
         &raw const scalar
     ));
-    let rejected = FlatCheck::<()>(Check::AlwaysFails);
+    let rejected = FlatCheck::<()>::leaf(Check::AlwaysFails);
     let literal = FlatProj::<()>(FlatProjection::Value(0.into()));
     assert!(Option::<&Scalar>::from(&rejected).is_none());
     assert!(Option::<&Scalar>::from(&literal).is_none());

@@ -3,6 +3,7 @@ use super::super::schema::{
     Check, CompiledChecksRequest, FlatBinder, FlatCheck, FlatChecks, FlatCol, FlatProj,
     FlatProjection, FlatProjs, INLINE_FLAT, SkipColumn, SkipPredicate,
 };
+use super::program;
 use crate::compare::types::{Comparator, Membership, Scalar, WholeNumber};
 use crate::operator_catalog::collections::operators::select::types::{
     CheckEntry, ColRef, CompiledCheckSpec, CompiledProjSpec, ConjunctPath, CrossCheckKind,
@@ -97,8 +98,8 @@ where
         })
     }
 
-    /// Compile a same-kind column-to-column comparison into a `FlatCheck`, if eligible.
-    fn compile_col_col<'expr>(
+    /// Compile a same-kind column-to-column comparison into a `Check`, if eligible.
+    pub(super) fn compile_col_col<'expr>(
         &self,
         op: Comparator,
         left: &'expr Scalar,
@@ -150,8 +151,8 @@ where
         }
     }
 
-    /// Compile a same-kind column-to-constant comparison into a `FlatCheck`, if eligible.
-    fn compile_col_val<'expr>(
+    /// Compile a same-kind column-to-constant comparison into a `Check`, if eligible.
+    pub(super) fn compile_col_val<'expr>(
         &self,
         op: Comparator,
         left: &'expr Scalar,
@@ -165,7 +166,13 @@ where
             else {
                 continue;
             };
-            if ck != vk || u64::from(*val) == u64::MAX {
+            if ck != vk {
+                continue;
+            }
+            if u64::from(*val) == u64::MAX {
+                if *ck != CellKind::File {
+                    return Some(Check::AlwaysFails);
+                }
                 continue;
             }
             let Some(bound_col) = self.cursor(*src, *col) else {
@@ -232,7 +239,7 @@ where
         None
     }
 
-    /// Compile one comparison `Scalar::Compare(op, left, right)` into a `FlatCheck`.
+    /// Compile one comparison `Scalar::Compare(op, left, right)` into a `Check`.
     pub(super) fn compile_compare<'expr>(
         &self,
         op: Comparator,
@@ -245,7 +252,7 @@ where
     {
         self.compile_col_col(op, left, right)
             .or_else(|| self.compile_col_val(op, left, right))
-            .unwrap_or(Check::Fallback(original))
+            .unwrap_or(Check::ScalarText(original))
     }
 
     /// Bind a precompiled `MemberSet` check spec by borrowing its `SymbolSet` via `path`.
@@ -255,18 +262,18 @@ where
         path: ConjunctPath,
         target: ColRef,
         root: &'expr Scalar,
-    ) -> Option<FlatCheck<'expr, C>>
+    ) -> Option<Check<'expr, C>>
     where
         'a: 'expr,
     {
         let expr = resolve_conjunct(root, path)?;
         let Some(bound) = self.cursor(target.src, target.col) else {
-            return Some(FlatCheck::from(expr));
+            return Some(Check::ScalarText(expr));
         };
         let Scalar::MemberSet(_, _, set, _) = expr else {
-            return Some(FlatCheck::from(expr));
+            return Some(Check::ScalarText(expr));
         };
-        Some(FlatCheck(match membership {
+        Some(match membership {
             Membership::Inside => Check::InSet {
                 src: target.src,
                 col: bound,
@@ -282,7 +289,7 @@ where
                 col: bound,
                 set,
             },
-        }))
+        })
     }
 
     /// Bind a two-column comparison spec to opened cursors, returning `None` if a column is missing.
@@ -339,49 +346,55 @@ where
             | CompiledCheckSpec::NotEqSet(..)
             | CompiledCheckSpec::SignedCK(..)
             | CompiledCheckSpec::UnsignedCK(..)
+            | CompiledCheckSpec::FlagCol(..)
             | CompiledCheckSpec::AlwaysFails
-            | CompiledCheckSpec::Fallback => None,
+            | CompiledCheckSpec::ExprTree
+            | CompiledCheckSpec::ScalarText => None,
         }
     }
 
-    /// Bind one precompiled `CheckEntry` to `self.columns` with zero AST inspection.
-    fn bind_one_check<'expr>(
+    /// Append one precompiled `CheckEntry` to `out`, compiling `ExprTree` directly into branch-target bytecode.
+    fn append_one_check<'expr>(
         &self,
         entry: CheckEntry,
         root: &'expr Scalar,
-    ) -> Option<FlatCheck<'expr, C>>
-    where
+        out: &mut FlatChecks<'expr, C>,
+        prev_start: &mut usize,
+    ) where
         'a: 'expr,
     {
-        let fallback = || resolve_conjunct(root, entry.path).map(FlatCheck::from);
-        match entry.spec {
+        let scalar_leaf = || resolve_conjunct(root, entry.path).map(Check::ScalarText);
+        let leaf = match entry.spec {
             CompiledCheckSpec::EqCC(..)
             | CompiledCheckSpec::NeCC(..)
             | CompiledCheckSpec::SignedCC(..)
-            | CompiledCheckSpec::UnsignedCC(..) => self
-                .bind_col_col_spec(entry.spec)
-                .map(FlatCheck)
-                .or_else(fallback),
+            | CompiledCheckSpec::UnsignedCC(..) => {
+                self.bind_col_col_spec(entry.spec).or_else(scalar_leaf)
+            }
             CompiledCheckSpec::EqCK(target, val) => self
                 .cursor(target.src, target.col)
-                .map(|col| {
-                    FlatCheck(Check::EqCK {
-                        src: target.src,
-                        col,
-                        val,
-                    })
+                .map(|col| Check::EqCK {
+                    src: target.src,
+                    col,
+                    val,
                 })
-                .or_else(fallback),
+                .or_else(scalar_leaf),
             CompiledCheckSpec::NeCK(target, val) => self
                 .cursor(target.src, target.col)
-                .map(|col| {
-                    FlatCheck(Check::NeCK {
-                        src: target.src,
-                        col,
-                        val,
-                    })
+                .map(|col| Check::NeCK {
+                    src: target.src,
+                    col,
+                    val,
                 })
-                .or_else(fallback),
+                .or_else(scalar_leaf),
+            CompiledCheckSpec::FlagCol(target) => self
+                .cursor(target.src, target.col)
+                .map(|col| Check::EqCK {
+                    src: target.src,
+                    col,
+                    val: CellWord::from(1_u64),
+                })
+                .or_else(scalar_leaf),
             CompiledCheckSpec::InSet(target) => {
                 self.bind_member_set(Membership::Inside, entry.path, target, root)
             }
@@ -393,28 +406,33 @@ where
             }
             CompiledCheckSpec::SignedCK(op, target, val) => self
                 .cursor(target.src, target.col)
-                .map(|col| {
-                    FlatCheck(Check::SignedCK {
-                        op,
-                        src: target.src,
-                        col,
-                        val,
-                    })
+                .map(|col| Check::SignedCK {
+                    op,
+                    src: target.src,
+                    col,
+                    val,
                 })
-                .or_else(fallback),
+                .or_else(scalar_leaf),
             CompiledCheckSpec::UnsignedCK(op, target, val) => self
                 .cursor(target.src, target.col)
-                .map(|col| {
-                    FlatCheck(Check::UnsignedCK {
-                        op,
-                        src: target.src,
-                        col,
-                        val,
-                    })
+                .map(|col| Check::UnsignedCK {
+                    op,
+                    src: target.src,
+                    col,
+                    val,
                 })
-                .or_else(fallback),
-            CompiledCheckSpec::AlwaysFails => Some(FlatCheck(Check::AlwaysFails)),
-            CompiledCheckSpec::Fallback => fallback(),
+                .or_else(scalar_leaf),
+            CompiledCheckSpec::AlwaysFails => Some(Check::AlwaysFails),
+            CompiledCheckSpec::ExprTree => {
+                if let Some(expr) = resolve_conjunct(root, entry.path) {
+                    program::append_expr(self, expr, out, prev_start);
+                }
+                return;
+            }
+            CompiledCheckSpec::ScalarText => scalar_leaf(),
+        };
+        if let Some(check) = leaf {
+            program::append_leaf(out, prev_start, check);
         }
     }
 
@@ -427,12 +445,11 @@ where
         'a: 'expr,
     {
         let mut out = FlatChecks::default();
+        let mut prev_start = 0_usize;
         match request {
             CompiledChecksRequest::Entries { entries, root } => {
                 for &entry in entries {
-                    if let Some(check) = self.bind_one_check(entry, root) {
-                        push_check(&mut out, check);
-                    }
+                    self.append_one_check(entry, root, &mut out, &mut prev_start);
                 }
             }
             CompiledChecksRequest::Tagged {
@@ -452,9 +469,7 @@ where
                     {
                         continue;
                     }
-                    if let Some(check) = self.bind_one_check(tagged.entry, root) {
-                        push_check(&mut out, check);
-                    }
+                    self.append_one_check(tagged.entry, root, &mut out, &mut prev_start);
                 }
             }
             CompiledChecksRequest::Cross {
@@ -472,8 +487,8 @@ where
                             elide_primary == Presence::Present || elide_file == Presence::Present
                         }
                     };
-                    if !skip && let Some(check) = self.bind_one_check(spec.entry, root) {
-                        push_check(&mut out, check);
+                    if !skip {
+                        self.append_one_check(spec.entry, root, &mut out, &mut prev_start);
                     }
                 }
             }

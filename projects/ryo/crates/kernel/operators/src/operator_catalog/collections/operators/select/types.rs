@@ -128,10 +128,14 @@ pub enum CompiledCheckSpec {
     UnsignedCC(Comparator, ColRef, ColRef),
     /// Unsigned ordering (`CellKind::Node | CellKind::Span`) between a column and a present constant.
     UnsignedCK(Comparator, ColRef, CellWord),
+    /// Bare `CellKind::Flag` column predicate (`word == 1`).
+    FlagCol(ColRef),
     /// Constant boolean verdict that always fails (constant true conjuncts are elided).
     AlwaysFails,
-    /// General scalar conjunct resolved from `select.condition` by `path`.
-    Fallback,
+    /// Compound boolean tree (`Or`, `Not`, `Member`) lowered into branch-target flat bytecode.
+    ExprTree,
+    /// Text/dictionary/function predicate (`Test`, `Call`, `RejectedPattern`, `File` literal, `Symbol` order).
+    ScalarText,
 }
 
 /// One compiled check paired with its `ConjunctPath` back into `select.condition`.

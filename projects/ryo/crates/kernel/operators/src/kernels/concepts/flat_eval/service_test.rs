@@ -6,7 +6,7 @@ use super::schema::{
     TableCursors,
 };
 use crate::compare::schema::ScalarCell;
-use crate::compare::types::{Comparator, LiteralWord, Membership, Scalar, SymbolSet};
+use crate::compare::types::{Comparator, Function, LiteralWord, Membership, Scalar, SymbolSet};
 use crate::kernels::concepts::flat_eval::schema::SelectionFilter;
 use crate::kernels::concepts::flat_rows::interface::FlatRowsServicePort as _;
 use crate::operator_catalog::collections::operators::select::types::{
@@ -217,7 +217,13 @@ fn compiled_checks_cover_orderings_and_constants() {
     let always_false = Scalar::Value(CellKind::Flag, 0.into());
     assert!(compiler.compile_checks(&[&always_true]).is_empty());
     let false_checks = compiler.compile_checks(&[&always_false]);
-    assert!(matches!(&*false_checks, [FlatCheck(Check::AlwaysFails)]));
+    assert!(matches!(
+        &*false_checks,
+        [FlatCheck {
+            op: Check::AlwaysFails,
+            ..
+        }]
+    ));
     assert_eq!(
         compiler.predicate()(&false_checks, &mut never_fallback)
             .evaluate(&[0.into()])
@@ -345,7 +351,7 @@ enum ExpectedCheck<'a> {
 
 impl PartialEq<ExpectedCheck<'_>> for FlatCheck<'_, DirectCol<'_>> {
     fn eq(&self, other: &ExpectedCheck<'_>) -> bool {
-        match (&self.0, other) {
+        match (&self.op, other) {
             (
                 Check::EqCK {
                     src,
@@ -354,7 +360,7 @@ impl PartialEq<ExpectedCheck<'_>> for FlatCheck<'_, DirectCol<'_>> {
                 },
                 ExpectedCheck::Equals(expected, key),
             ) => usize::from(*src) == 0 && words == expected && val == key,
-            (Check::Fallback(term), ExpectedCheck::Fallback(expected)) => {
+            (Check::ScalarText(term), ExpectedCheck::Fallback(expected)) => {
                 std::ptr::eq(*term, *expected)
             }
             (Check::AlwaysFails, ExpectedCheck::Reject) => true,
@@ -498,10 +504,14 @@ fn the_plan_checks_and_projections_borrow_the_original_column() {
     let projections = service.compile_projections(ProjectionSource::Dynamic(&selection.values));
     for compiled in [&*plan.checks, &*checks] {
         let [
-            FlatCheck(Check::EqCK {
-                col: FlatCol::Slice(words),
+            FlatCheck {
+                op:
+                    Check::EqCK {
+                        col: FlatCol::Slice(words),
+                        ..
+                    },
                 ..
-            }),
+            },
         ] = compiled
         else {
             panic!("expected a direct equality check")
@@ -550,7 +560,13 @@ fn check_compiler<'a>(service: &impl FlatCompilerServicePort<'a, DirectCol<'a>>)
     let symbols = [10_u64, 20, 10].map(CellWord::from);
     let direct = service.plan_select_scan(full);
     let bucket = service.plan_select_scan(bucketed);
-    let residual = Scalar::Column(0.into(), 0.into(), CellKind::Flag);
+    let residual = Scalar::Call(
+        Function::StartsWith,
+        vec![
+            Scalar::Column(0.into(), 0.into(), CellKind::Symbol),
+            Scalar::Value(CellKind::Symbol, 10.into()),
+        ],
+    );
     let expected = [
         ExpectedCheck::Equals(&symbols, 10.into()),
         ExpectedCheck::Fallback(&residual),
@@ -562,7 +578,7 @@ fn check_compiler<'a>(service: &impl FlatCompilerServicePort<'a, DirectCol<'a>>)
         calls.push(u32::from(rows[0]));
         if matches!(term, Scalar::Column(_, _, CellKind::Number)) {
             Ok(ScalarCell(CellKind::Number, 92.into()))
-        } else if matches!(term, Scalar::Column(_, _, CellKind::Flag)) {
+        } else if matches!(term, Scalar::Call(Function::StartsWith, _)) {
             Ok(ScalarCell(CellKind::Flag, 1.into()))
         } else {
             Err(OperatorFault::WrongBinding)
@@ -693,9 +709,10 @@ fn table_cursors_and_flat_buffers_handle_inline_and_wide_arity_fallbacks() {
     assert_eq!(narrow_cursors.as_ref().len(), INLINE_TABLE_CURSORS);
     assert_eq!(narrow_cursors.as_ref()[7].at(0.into()), 17_u64.into());
 
-    let wide_width = INLINE_TABLE_CURSORS + 2_usize;
+    let wide_width = INLINE_FLAT + 2_usize;
     let wide_shape = test_dispatch::numeric_shape(wide_width);
-    let wide_row: Vec<u64> = (100_u64..110_u64).collect();
+    let wide_row: Vec<u64> =
+        (100_u64..(100_u64 + u64::try_from(wide_width).expect("fits u64"))).collect();
     let wide_table = TestTable::from_rows(&wide_shape, &[wide_row.as_slice()]);
     let wide_reader = wide_table.reader();
     let wide_cursors = wide_reader.table_cursors().expect("wide cursors");
@@ -765,4 +782,72 @@ fn table_cursors_and_flat_buffers_handle_inline_and_wide_arity_fallbacks() {
         compiler.projection()(&bound_projs[9], &mut fallback).evaluate(&[0.into()]),
         Ok(109_u64.into())
     );
+}
+
+#[test]
+fn compiled_branch_bytecode_handles_or_not_flag_null_and_member_without_fallback() {
+    let worker = super::factory::new(Off);
+    let syms = [10_u64, 20, 30, u64::MAX];
+    let flags = [0_u64, 1, 1, 1];
+    let columns = [SliceCol(&syms), SliceCol(&flags)];
+    let slices = [columns.as_slice()];
+    let compiler = open_compiler(&worker, &slices);
+
+    // (col0 == 10 OR col0 == 20) AND NOT (col1 == 0)
+    let expr = Scalar::And(
+        Box::new(Scalar::Or(
+            Box::new(Scalar::Compare(
+                Comparator::Equal,
+                Box::new(Scalar::Column(0.into(), 0.into(), CellKind::Symbol)),
+                Box::new(Scalar::Value(CellKind::Symbol, 10.into())),
+            )),
+            Box::new(Scalar::Compare(
+                Comparator::Equal,
+                Box::new(Scalar::Column(0.into(), 0.into(), CellKind::Symbol)),
+                Box::new(Scalar::Value(CellKind::Symbol, 20.into())),
+            )),
+        )),
+        Box::new(Scalar::Not(Box::new(Scalar::Compare(
+            Comparator::Equal,
+            Box::new(Scalar::Column(0.into(), 1.into(), CellKind::Flag)),
+            Box::new(Scalar::Value(CellKind::Flag, 0.into())),
+        )))),
+    );
+    let checks = compiler.compile_checks(&[&expr]);
+    let mut fb1 = never_fallback;
+    let mut gate = compiler.predicate()(&checks, &mut fb1);
+    assert_eq!(gate.evaluate(&[0.into()]), Ok(FlatVerdict::Fails)); // 10, flag=0 -> fails NOT
+    assert_eq!(gate.evaluate(&[1.into()]), Ok(FlatVerdict::Holds)); // 20, flag=1 -> holds
+    assert_eq!(gate.evaluate(&[2.into()]), Ok(FlatVerdict::Fails)); // 30, flag=1 -> fails OR
+    assert_eq!(gate.evaluate(&[3.into()]), Ok(FlatVerdict::Fails)); // null, flag=1 -> fails OR
+
+    // Bare Flag column + Member Outside (admits null!)
+    let flag_pred = Scalar::Column(0.into(), 1.into(), CellKind::Flag);
+    let member_outside = Scalar::Member(
+        Box::new(Scalar::Column(0.into(), 0.into(), CellKind::Symbol)),
+        vec![
+            Scalar::Value(CellKind::Symbol, 10.into()),
+            Scalar::Value(CellKind::Symbol, 20.into()),
+        ],
+        Membership::Outside,
+    );
+    let checks2 = compiler.compile_checks(&[&flag_pred, &member_outside]);
+    let mut fb2 = never_fallback;
+    let mut gate2 = compiler.predicate()(&checks2, &mut fb2);
+    assert_eq!(gate2.evaluate(&[0.into()]), Ok(FlatVerdict::Fails)); // flag=0
+    assert_eq!(gate2.evaluate(&[1.into()]), Ok(FlatVerdict::Fails)); // 20 in excluded set
+    assert_eq!(gate2.evaluate(&[2.into()]), Ok(FlatVerdict::Holds)); // flag=1, 30 outside
+    assert_eq!(gate2.evaluate(&[3.into()]), Ok(FlatVerdict::Holds)); // flag=1, null outside
+
+    // Null literal compare always fails without fallback
+    let cmp_null = Scalar::Compare(
+        Comparator::NotEqual,
+        Box::new(Scalar::Column(0.into(), 0.into(), CellKind::Symbol)),
+        Box::new(Scalar::Value(CellKind::Symbol, u64::MAX.into())),
+    );
+    let checks3 = compiler.compile_checks(&[&cmp_null]);
+    let mut fb3 = never_fallback;
+    let mut gate3 = compiler.predicate()(&checks3, &mut fb3);
+    assert_eq!(gate3.evaluate(&[0.into()]), Ok(FlatVerdict::Fails));
+    assert_eq!(gate3.evaluate(&[3.into()]), Ok(FlatVerdict::Fails));
 }
