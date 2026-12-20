@@ -15,7 +15,6 @@ use crate::outbound::corpus::constants::{MAX_READ_FILE_BYTES, ROOT_NOT_DIRECTORY
 use crate::outbound::corpus::errors::CorpusError;
 use crate::outbound::corpus::interface::CorpusOutboundPort;
 #[cfg(unix)]
-#[cfg(unix)]
 use crate::outbound::corpus::types::PermissionBits;
 use crate::outbound::corpus::types::{
     ConsultedAncestor, CorpusCount, CorpusEntry, CorpusFile, CorpusInput, CorpusInventory,
