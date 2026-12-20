@@ -273,6 +273,7 @@ impl ReplayCase<RecordingKit> for TranslateReplay {
             ryo_table::row_lookup::factory::new(Off, IndexSpare::default()),
         )
         .translate(&state.1, &state.2)
+        .0
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where

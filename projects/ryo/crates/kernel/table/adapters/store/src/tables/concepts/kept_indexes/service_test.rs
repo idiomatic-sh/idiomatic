@@ -85,7 +85,7 @@ fn an_index_is_built_once_per_column_and_kept() {
     // Second rows_of borrows the exact same backing slice; matching reuses the same index.
     let second_hit = reader.rows_of(ColumnNumber::from(0), CellWord::from(10_u64));
     assert_eq!(first_hit.0.as_ptr(), second_hit.0.as_ptr());
-    let mut matched = Vec::new();
+    let mut matched = ryo_table::table::types::RowBuffer::default();
     reader.matching(ColumnNumber::from(0), CellWord::from(10_u64), &mut matched);
     assert_eq!(matched, vec![RowNumber::from(0), RowNumber::from(2)]);
     assert_eq!(kit.enters(StorePoint::ReaderIndex), 1);
@@ -285,7 +285,7 @@ fn each_storage_owner_returns_its_postings_once_on_final_release() {
 
     for slot_last in [false, true] {
         let mut filler = worker.write_filled(&shape);
-        filler.column(keys.to_vec());
+        filler.column(keys.to_vec().into());
         let slot = filler.filled().expect("valid fill");
         // Publication through a different store still belongs to the filling worker.
         let before = *builds.lock().expect("build count");

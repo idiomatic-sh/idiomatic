@@ -298,7 +298,7 @@ macro_rules! projection {
                 vocabulary(capture, kit, $index)
             }
             fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-                state.0.words_of(state.1)
+                state.0.words_of(state.1).0
             }
             fn verify<'a>(
                 expected: &Self::Expected,

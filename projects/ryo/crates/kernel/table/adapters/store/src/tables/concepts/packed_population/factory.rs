@@ -3,6 +3,7 @@ use super::interface::PackedPopulationServicePort;
 use super::service::PackedPopulationService;
 use crate::tables::concepts::kept_indexes::interface::KeptIndexesServicePort;
 use crate::tables::concepts::worker_room::interface::WorkerRoomServicePort;
+use crate::tables::concepts::worker_room::types::RoomSpan;
 use instrumentation::Instruments;
 
 use std::rc::Rc;
@@ -14,7 +15,7 @@ pub fn new<I, R, X>(
 ) -> impl PackedPopulationServicePort
 where
     I: Instruments,
-    R: WorkerRoomServicePort<Start = I::Start>,
+    R: WorkerRoomServicePort<Start = RoomSpan<I>>,
     X: KeptIndexesServicePort,
 {
     PackedPopulationService::new(rooms, indexes, instruments)

@@ -28,7 +28,7 @@ fn table_rows_and_shape_report_owned_metadata() {
     let table = tables.wrap_owned(
         shape.clone(),
         RowCount::from(2),
-        vec![vec![CellWord::from(1_u64), CellWord::from(2_u64)]],
+        PoolColumns(vec![vec![CellWord::from(1_u64), CellWord::from(2_u64)]]),
     );
     assert_eq!(RowCount::from(&*table), RowCount::from(2));
     assert_eq!(table.shape(), Some(&shape));
@@ -75,7 +75,7 @@ fn check<P>(
     let shape = types_test::test_shape(&[("n", CellKind::Number)]);
     assert_eq!(
         service.take_fill_columns(2.into()),
-        vec![Vec::<CellWord>::new(), Vec::new()]
+        PoolColumns(vec![Vec::<CellWord>::new(), Vec::new()])
     );
     let vacant_columns = PoolColumns(Vec::new());
     assert_eq!(service.pool().list(1.into()), vacant_columns);
@@ -88,7 +88,7 @@ fn check<P>(
         u64::try_from(expected).expect("small column capacity"),
     ));
     assert_ne!(probe.last(), returned);
-    service.return_fill_columns(vec![cells]);
+    service.return_fill_columns(PoolColumns(vec![cells]));
     assert_eq!(probe.last(), returned);
     verify_recycled(selected, allocation);
     let taken_point = timing::point_literal(b"store.pool.take");
@@ -96,8 +96,8 @@ fn check<P>(
     assert_ne!(probe.last(), taken);
     let acquired = service.take_fill_columns(1.into());
     assert_eq!(probe.last(), taken);
-    assert_eq!(acquired[0].capacity(), expected);
-    assert_eq!(acquired[0].as_ptr(), allocation);
+    assert_eq!(acquired.0[0].capacity(), expected);
+    assert_eq!(acquired.0[0].as_ptr(), allocation);
     let point = timing::point_literal(b"store.table.owned");
     let measured = Some((point, Vec::new()));
     assert_ne!(probe.last(), measured);
@@ -134,7 +134,11 @@ fn check<P>(
     verify_shared_fill(&validated, &filled);
     assert_eq!(
         service
-            .wrap_owned(shape.clone(), 1.into(), vec![vec![1_u64.into()]])
+            .wrap_owned(
+                shape.clone(),
+                1.into(),
+                PoolColumns(vec![vec![1_u64.into()]])
+            )
             .shape(),
         Some(&shape)
     );
@@ -142,17 +146,21 @@ fn check<P>(
         RowCount::from(&*service.wrap_owned_with_retained(
             shape.clone(),
             1.into(),
-            vec![vec![6_u64.into()]],
+            PoolColumns(vec![vec![6_u64.into()]]),
             1.into()
         )),
         RowCount::from(1)
     );
-    let retained_cells = vec![vec![6_u64.into()]];
+    let retained_cells = PoolColumns(vec![vec![6_u64.into()]]);
     let retained =
         service.wrap_owned_with_retained(shape.clone(), 1.into(), retained_cells, 1.into());
     verify_retained(&retained);
     assert_eq!(
-        RowCount::from(&*service.wrap_owned(shape.clone(), 1.into(), vec![vec![2_u64.into()]])),
+        RowCount::from(&*service.wrap_owned(
+            shape.clone(),
+            1.into(),
+            PoolColumns(vec![vec![2_u64.into()]])
+        )),
         RowCount::from(1)
     );
     let vacant = service

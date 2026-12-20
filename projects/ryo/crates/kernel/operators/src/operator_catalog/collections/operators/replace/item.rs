@@ -110,7 +110,7 @@ where
                     };
                     rewritten.push(u64::from(u32::from(value)).into());
                 }
-                writer.column(rewritten);
+                writer.column(rewritten.into());
                 Ok(())
             },
         )

@@ -82,7 +82,7 @@ where
             })?;
             spans.push(span.into());
         }
-        writer.column(spans);
+        writer.column(spans.into());
         Ok(())
     }
 }

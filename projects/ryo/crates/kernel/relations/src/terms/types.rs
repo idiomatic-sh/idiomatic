@@ -166,6 +166,79 @@ impl From<Symbol> for u32 {
         value.0
     }
 }
+/// Ordered spellings of one closed word block.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WordTexts(pub Vec<NameText<'static>>);
+
+impl core::ops::Deref for WordTexts {
+    type Target = Vec<NameText<'static>>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl core::ops::DerefMut for WordTexts {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl From<Vec<NameText<'static>>> for WordTexts {
+    fn from(value: Vec<NameText<'static>>) -> Self {
+        Self(value)
+    }
+}
+
+impl From<WordTexts> for Vec<NameText<'static>> {
+    fn from(value: WordTexts) -> Self {
+        value.0
+    }
+}
+
+impl AsRef<[NameText<'static>]> for WordTexts {
+    fn as_ref(&self) -> &[NameText<'static>] {
+        &self.0
+    }
+}
+
+impl PartialEq<Vec<NameText<'static>>> for WordTexts {
+    fn eq(&self, other: &Vec<NameText<'static>>) -> bool {
+        self.0 == *other
+    }
+}
+
+impl PartialEq<[NameText<'static>]> for WordTexts {
+    fn eq(&self, other: &[NameText<'static>]) -> bool {
+        self.0.as_slice() == other
+    }
+}
+
+impl<const N: usize> PartialEq<[NameText<'static>; N]> for WordTexts {
+    fn eq(&self, other: &[NameText<'static>; N]) -> bool {
+        self.0.as_slice() == other.as_slice()
+    }
+}
+
+impl IntoIterator for WordTexts {
+    type Item = NameText<'static>;
+    type IntoIter = std::vec::IntoIter<NameText<'static>>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a WordTexts {
+    type Item = &'a NameText<'static>;
+    type IntoIter = std::slice::Iter<'a, NameText<'static>>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
 /// Attach the checked symbol representation.
 pub(super) const fn wrap_symbol(value: SymbolBits) -> Symbol {
     Symbol(value)

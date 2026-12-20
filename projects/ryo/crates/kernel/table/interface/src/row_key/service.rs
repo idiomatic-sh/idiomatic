@@ -3,7 +3,7 @@
 use super::constants::INLINE;
 use super::interface::RowKeyServicePort;
 use super::types::{GroupingPoint, InlineKey, InlineLength, Storage};
-use crate::table::types::{CellWord, Half, RowCount, RowNumber};
+use crate::table::types::{CellWord, Half, RowBuffer, RowCount, RowNumber};
 use core::borrow::Borrow;
 use core::cmp::Ordering;
 use core::fmt::{Debug, Formatter, Result as FmtResult};
@@ -79,8 +79,8 @@ impl<I: Instruments> RowKeyServicePort for RowKeyService<I> {
         &self,
         columns: impl ExactSizeIterator<Item = impl Iterator<Item = CellWord> + Clone> + Clone,
         rows: RowCount,
-        order: &mut Vec<RowNumber>,
-        kept: &mut Vec<RowNumber>,
+        order: &mut RowBuffer,
+        kept: &mut RowBuffer,
     ) -> RowCount {
         kept.clear();
         let row_len = usize::from(rows);

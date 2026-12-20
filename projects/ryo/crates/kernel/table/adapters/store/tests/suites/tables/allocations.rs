@@ -70,8 +70,8 @@ where
     let bytes_before = crate::bytes();
     let mut wide_w = store.write_prefix(&prep_three, reader.width(), reader.rows());
     wide_w.append(columns(&reader), reader.rows());
-    TableWriteServicePort::column(&mut wide_w, first_tail);
-    TableWriteServicePort::column(&mut wide_w, second_tail);
+    TableWriteServicePort::column(&mut wide_w, first_tail.into());
+    TableWriteServicePort::column(&mut wide_w, second_tail.into());
     let wide = wide_w.finish();
     let allocated_bytes = crate::bytes() - bytes_before;
 
@@ -449,7 +449,7 @@ fn assert_separate_tables(first: usize, second: usize) {
     let prep_b = worker_b.prepare(&shape);
 
     let mut fill_a = worker_a.write_filled(&prep_a);
-    fill_a.column(vec![CellWord::from(101_u64), CellWord::from(102_u64)]);
+    fill_a.column(vec![CellWord::from(101_u64), CellWord::from(102_u64)].into());
     let slot_a = match fill_a.filled() {
         Ok(valid) => valid,
         Err(error) => panic!("fill_a failed: {error:?}"),
@@ -457,7 +457,7 @@ fn assert_separate_tables(first: usize, second: usize) {
     let table_a = worker_a.bound(&slot_a);
 
     let mut fill_b = worker_b.write_filled(&prep_b);
-    fill_b.column(vec![CellWord::from(201_u64), CellWord::from(202_u64)]);
+    fill_b.column(vec![CellWord::from(201_u64), CellWord::from(202_u64)].into());
     let slot_b = match fill_b.filled() {
         Ok(valid) => valid,
         Err(error) => panic!("fill_b failed: {error:?}"),

@@ -1,8 +1,8 @@
 //! Operations on worker room state and `PieceBlock` postings via `WorkerRoomService`.
 use super::interface::WorkerRoomServicePort;
 use super::types::{
-    BoundEdge, DistinctScratch, EmptyPackEntry, PieceBlock, PiecePostingBounds, Posting, RoomId,
-    RoomStamp,
+    BoundEdge, DistinctScratch, EmptyPackEntry, KeyScratchPool, PieceBlock, PiecePostingBounds,
+    Posting, RoomId, RoomSpan, RoomStamp,
 };
 use crate::tables::concepts::packed_table::types::{
     HomeFile, PackedId, PackedTable, SchemaHash, SchemaInterner,
@@ -84,9 +84,10 @@ where
         });
         let slot = slots.get(col)?;
         Some(slot.get_or_init(|| {
-            let start = self
-                .instruments
-                .enter(StorePoint::PopulationPostings.into());
+            let start = RoomSpan(
+                self.instruments
+                    .enter(StorePoint::PopulationPostings.into()),
+            );
             let built = build_posting(words, block.rows);
             self.leave_rows(start, block.rows, block.rows);
             built
@@ -97,10 +98,10 @@ impl<I> WorkerRoomServicePort for WorkerRoomService<I>
 where
     I: Instruments,
 {
-    type Start = I::Start;
+    type Start = RoomSpan<I>;
     /// Clones a handle to this worker room's reusable key scratch pool for `SharedKeyVec`.
-    fn share_key_scratch(&self) -> Rc<RefCell<Vec<Vec<CellWord>>>> {
-        Rc::clone(&self.key_scratch)
+    fn share_key_scratch(&self) -> KeyScratchPool {
+        KeyScratchPool(Rc::clone(&self.key_scratch))
     }
 
     /// Mints the next monotonic `RoomStamp` scoped to this worker room.
@@ -211,23 +212,23 @@ where
     }
 
     /// Borrows a cleared key scratch vector from this worker's room for `DistinctKeys`.
-    fn take_key_scratch(&self) -> Vec<CellWord> {
+    fn take_key_scratch(&self) -> ryo_table::table::types::CellColumn {
         let mut vector = self.key_scratch.borrow_mut().pop().unwrap_or_default();
         vector.clear();
-        vector
+        ryo_table::table::types::CellColumn(vector)
     }
     /// Enters a store instrumentation point on this worker's measuring adapter.
     #[inline]
     #[track_caller]
     fn enter(&self, point: StorePoint) -> Self::Start {
-        self.instruments.enter(point.into())
+        RoomSpan(self.instruments.enter(point.into()))
     }
 
     /// Report matched row count without charging a full input scan for an indexed lookup.
     #[inline]
     fn leave_matches(&self, start: Self::Start, matches: RowCount) {
         self.instruments.leave(
-            start,
+            start.0,
             &[MeasurementCount {
                 name: StoreCount::RowsOut.into(),
                 value: u64::try_from(usize::from(matches))
@@ -243,7 +244,7 @@ where
         let count_in = u64::try_from(usize::from(rows_in)).unwrap_or(u64::MAX);
         let count_out = u64::try_from(usize::from(rows_out)).unwrap_or(u64::MAX);
         self.instruments.leave(
-            start,
+            start.0,
             &[
                 MeasurementCount {
                     name: StoreCount::RowsIn.into(),

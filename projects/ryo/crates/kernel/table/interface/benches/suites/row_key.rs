@@ -110,8 +110,8 @@ impl ReplayCase<RecordingKit> for FirstRowsReplay {
         ComponentKit,
         usize,
         Vec<Vec<CellWord>>,
-        Vec<RowNumber>,
-        Vec<RowNumber>,
+        ryo_table::table::types::RowBuffer,
+        ryo_table::table::types::RowBuffer,
     );
     type Expected = Vec<u32>;
     type Output<'a> = (&'a [RowNumber], bool);
@@ -145,8 +145,8 @@ impl ReplayCase<RecordingKit> for FirstRowsReplay {
                 kit.at_point("table.row_key.first_rows"),
                 width,
                 data,
-                Vec::new(),
-                Vec::new(),
+                ryo_table::table::types::RowBuffer::default(),
+                ryo_table::table::types::RowBuffer::default(),
             ),
             expected,
         })

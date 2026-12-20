@@ -52,6 +52,7 @@ use crate::outbound::manifest_reading::interface::RequirementPorts;
 use crate::outbound::module_context::interface::ModuleContextOutboundPort;
 use ryo_language::CatalogMembership;
 use ryo_language::CatalogServicePort as Catalog;
+use ryo_language::CellColumn;
 use ryo_language::CellWord;
 use ryo_language::CellsServicePort as Cells;
 use ryo_language::ColumnNumber;
@@ -230,12 +231,15 @@ impl ColumnSink {
 }
 
 impl TableFill for ColumnSink {
-    fn take(&mut self) -> Vec<CellWord> {
-        self.takes = self.takes.saturating_add(1_usize);
-        self.spare.pop().unwrap_or_default()
+    fn take(&mut self) -> CellColumn {
+        CellColumn({
+            self.takes = self.takes.saturating_add(1_usize);
+            self.spare.pop().unwrap_or_default()
+        })
     }
 
-    fn column(&mut self, cells: Vec<CellWord>) {
+    fn column(&mut self, cells: CellColumn) {
+        let cells = cells.0;
         self.puts = self.puts.saturating_add(1_usize);
         self.columns.push(cells);
     }

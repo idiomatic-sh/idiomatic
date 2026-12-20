@@ -43,8 +43,8 @@ fn borrowed_key_survives_source_reuse() {
 }
 
 fn check_grouping(service: &impl RowKeyServicePort) {
-    let mut order = Vec::new();
-    let mut kept = Vec::new();
+    let mut order = ryo_table::table::types::RowBuffer::default();
+    let mut kept = ryo_table::table::types::RowBuffer::default();
     let columns = [[3, 2, 3, 3], [4, 4, 4, 9]]
         .into_iter()
         .map(|col| col.into_iter().map(CellWord::from));

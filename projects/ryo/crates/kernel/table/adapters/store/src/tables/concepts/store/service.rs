@@ -179,7 +179,7 @@ where
                                 .storage
                                 .translator
                                 .translate(map, col.get(..row_len).unwrap_or(col));
-                            self.store_words(Words::from(translated))
+                            self.store_words(Words::from(translated.0))
                         }
                         None => self.store_words(
                             self.storage
@@ -326,7 +326,7 @@ where
         origin: CellWord,
         columns: impl IntoIterator<Item = PackedColumn, IntoIter: ExactSizeIterator>,
     ) -> Result<PackedTable, TableError> {
-        let start = self.instruments.enter(StorePoint::TablesPack.into());
+        let start = self.context.rooms().enter(StorePoint::TablesPack);
         let rows = RowCount::from(&**table);
         let TableView::Attached(inner) = TableView::from(&**table) else {
             self.instruments
@@ -410,23 +410,21 @@ where
         width: Count,
         rows: RowCount,
     ) -> Self::Writer {
-        let start = self.instruments.enter(StorePoint::TablesWrite.into());
+        let start = self.context.rooms().enter(StorePoint::TablesWrite);
         let writer = self.writers.open_prefix(shape, width, rows);
         self.context.rooms().leave_rows(start, rows, rows);
         writer
     }
 
     fn write_retained(&mut self, shape: &PreparedShape, room: RowCount) -> Self::Writer {
-        let start = self
-            .instruments
-            .enter(StorePoint::TablesWriteRetained.into());
+        let start = self.context.rooms().enter(StorePoint::TablesWriteRetained);
         let writer = self.writers.open_retained(shape, room);
         self.context.rooms().leave_rows(start, room, room);
         writer
     }
 
     fn write_filled(&mut self, shape: &PreparedShape) -> Self::Filler {
-        let start = self.instruments.enter(StorePoint::TablesWriteFilled.into());
+        let start = self.context.rooms().enter(StorePoint::TablesWriteFilled);
         let filler = self.writers.open_filler(shape);
         self.context
             .rooms()
@@ -540,7 +538,7 @@ where
 
     fn release(&mut self, table: Self::Table) {
         let rows = RowCount::from(&*table);
-        let start = self.instruments.enter(StorePoint::TablesRelease.into());
+        let start = self.context.rooms().enter(StorePoint::TablesRelease);
         drop(table);
         self.context
             .rooms()
@@ -561,7 +559,7 @@ where
         shape: &PreparedShape,
         pieces: &[&PackedTable],
     ) -> Result<C::Table, TableError> {
-        let start = self.instruments.enter(StorePoint::TablesPopulation.into());
+        let start = self.context.rooms().enter(StorePoint::TablesPopulation);
         let result = self.context.population().assemble(&shape.shape, pieces);
         match result {
             Ok(pop) => {

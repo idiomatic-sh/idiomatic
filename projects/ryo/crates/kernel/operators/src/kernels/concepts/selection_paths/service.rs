@@ -376,7 +376,7 @@ where
                                 groups.reset_distinct(seen);
                                 ActiveDedupCols::collect(&select.values, spec.phase)
                             });
-                            let row_index = fields.first().map_or(0_usize, Vec::len);
+                            let row_index = fields.first().map_or(0_usize, |col| col.len());
                             append(rows, eval_fn, &mut fields)?;
                             let next = RowNumber::from(
                                 u32::try_from(row_index)
@@ -479,7 +479,7 @@ where
                         std::iter::repeat_with(|| TableFillServicePort::take(out)).take(width),
                     );
                 }
-                let row_index = fields.first().map_or(0_usize, Vec::len);
+                let row_index = fields.first().map_or(0_usize, |col| col.len());
                 for (field, proj) in fields.iter_mut().zip(projs.iter()) {
                     field.push(compiler.projection()(proj, &mut eval).evaluate(current)?);
                 }

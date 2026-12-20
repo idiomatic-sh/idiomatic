@@ -111,9 +111,9 @@ where
                     let rows = reader.rows();
                     let mut replies = Vec::with_capacity(probes.len());
                     for &probe in probes {
-                        let mut matched = Vec::new();
+                        let mut matched = ryo_table::table::types::RowBuffer::default();
                         reader.matching(ColumnNumber::from(1), probe, &mut matched);
-                        replies.push(matched);
+                        replies.push(matched.0);
                     }
                     let distinct_keys = store.each_key(&pop, ColumnNumber::from(1)).len();
                     store.release(pop);
@@ -662,10 +662,12 @@ where
         )
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        let mut out = ryo_table::table::types::RowBuffer(core::mem::take(&mut state.3));
         state
             .0
             .read(&state.1)
-            .matching(ColumnNumber::from(1), state.2, &mut state.3);
+            .matching(ColumnNumber::from(1), state.2, &mut out);
+        state.3 = out.0;
         &state.3
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)

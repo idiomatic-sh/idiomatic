@@ -1,8 +1,8 @@
 //! Read a finished syntax tree and lazily build its indexes.
 
 use super::types::{
-    AttachedRoot, ChildOrdinal, ElementForm, FieldCode, FileColumns, Implied, KindBits, KindSet,
-    KindsPresent, Presence,
+    AttachedRoot, ChildOrdinal, ElementForm, FieldCode, FieldColumn, FileColumns, Implied,
+    KindBits, KindSet, KindsPresent, Presence,
 };
 use crate::tree_events::interface::TreeEventsServicePort;
 use crate::tree_lookup::interface::TreeLookupServicePort;
@@ -42,12 +42,12 @@ pub trait TreeReadServicePort:
     /// # Panics
     /// The field column cannot be taken twice without publishing.
     #[must_use = "return the classified fields with publish_fields"]
-    fn take_fields(&mut self) -> Vec<FieldCode>;
+    fn take_fields(&mut self) -> FieldColumn;
     /// Restore the classified field column and rebuild its posting lists.
     ///
     /// # Panics
     /// The writer must have a pending classification and the field count must match.
-    fn publish_fields(&mut self, fields: Vec<FieldCode>);
+    fn publish_fields(&mut self, fields: FieldColumn);
 
     /// Read the compact kind-code column in position order.
     #[must_use = "the borrowed kind codes describe the tree's elements"]

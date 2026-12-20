@@ -38,7 +38,7 @@ pub(super) enum Partner<'a, S: TableRead> {
         /// Key column of the partner.
         column: ColumnNumber,
         /// Reusable storage for the current key.
-        rows: Vec<RowNumber>,
+        rows: ryo_table::table::types::RowBuffer,
         /// First unread position in the buffer.
         index: Count,
     },

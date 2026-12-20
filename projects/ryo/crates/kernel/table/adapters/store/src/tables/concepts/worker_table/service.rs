@@ -24,7 +24,7 @@ pub(super) struct WorkerTableService<P, I, R, X, L, A>
 where
     P: ColumnPoolServicePort,
     I: Instruments,
-    R: WorkerRoomServicePort<Start = I::Start>,
+    R: WorkerRoomServicePort<Start = crate::tables::concepts::worker_room::types::RoomSpan<I>>,
     X: KeptIndexesServicePort,
     L: WorkerColumnServicePort,
     A: PackedPopulationServicePort,
@@ -38,7 +38,7 @@ impl<P, I, R, X, L, A> WorkerTableService<P, I, R, X, L, A>
 where
     P: ColumnPoolServicePort,
     I: Instruments,
-    R: WorkerRoomServicePort<Start = I::Start>,
+    R: WorkerRoomServicePort<Start = crate::tables::concepts::worker_room::types::RoomSpan<I>>,
     X: KeptIndexesServicePort,
     L: WorkerColumnServicePort,
     A: PackedPopulationServicePort,
@@ -68,7 +68,7 @@ impl<P, I, R, X, L, A> WorkerTableServicePort for WorkerTableService<P, I, R, X,
 where
     P: ColumnPoolServicePort,
     I: Instruments,
-    R: WorkerRoomServicePort<Start = I::Start>,
+    R: WorkerRoomServicePort<Start = crate::tables::concepts::worker_room::types::RoomSpan<I>>,
     X: KeptIndexesServicePort,
     L: WorkerColumnServicePort,
     A: PackedPopulationServicePort,
@@ -82,25 +82,25 @@ where
     type Population = A;
 
     /// Acquires up to `width` reusable columns from this worker's bounded `ColumnPoolServicePort` for a fill.
-    fn take_fill_columns(&self, width: Count) -> Vec<Vec<CellWord>> {
+    fn take_fill_columns(&self, width: Count) -> PoolColumns {
         let mut columns = self.context.pool.list(width);
         if usize::from(width) > 0 {
             self.context
                 .pool
                 .take(RowCount::from(0), width, &mut columns);
         }
-        columns.0
+        columns
     }
 
     /// Returns released fill columns through this worker's bounded `ColumnPoolServicePort`, dropping
     /// zero-capacity and giant outlier columns (`capacity > MAX_SPARE_COLUMN_CAP`) directly.
-    fn return_fill_columns(&self, columns: Vec<Vec<CellWord>>) {
-        if let Some(reusable) = filter_fill_columns(columns) {
+    fn return_fill_columns(&self, columns: PoolColumns) {
+        if let Some(reusable) = filter_fill_columns(columns.0) {
             self.context.pool.give(reusable);
         }
     }
     /// Wraps computed columns in a `WorkerTable`.
-    fn wrap_owned(&self, shape: Shape, rows: RowCount, columns: Vec<Vec<CellWord>>) -> Self::Table {
+    fn wrap_owned(&self, shape: Shape, rows: RowCount, columns: PoolColumns) -> Self::Table {
         self.wrap_owned_with_retained(shape, rows, columns, Count::from(0))
     }
 
@@ -109,7 +109,7 @@ where
         &self,
         shape: Shape,
         rows: RowCount,
-        columns: Vec<Vec<CellWord>>,
+        columns: PoolColumns,
         retained_cells: Count,
     ) -> Self::Table {
         self.instruments.measure(StorePoint::TableOwned.into(), || {
@@ -121,7 +121,7 @@ where
                 storage: TableStorage::Owned(OwnedInner {
                     shape,
                     rows,
-                    columns,
+                    columns: columns.0,
                     indexes,
                     retained_cells,
                 }),

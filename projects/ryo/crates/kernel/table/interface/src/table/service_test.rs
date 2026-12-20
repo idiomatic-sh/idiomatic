@@ -261,8 +261,8 @@ fn check(service: impl TableServicePort, second: impl TableServicePort) {
         service.row_key().first_rows(
             [[1, 1].map(CellWord::from).into_iter()].into_iter(),
             2.into(),
-            &mut Vec::new(),
-            &mut Vec::new()
+            &mut super::types::RowBuffer::default(),
+            &mut super::types::RowBuffer::default()
         ),
         1.into()
     );
@@ -297,12 +297,12 @@ fn configured_children_keep_independent_recorders() {
         crate::row_lookup::factory::new(indexes.clone(), IndexSpare::default()),
     );
     let input = [2, 7, 2];
-    let mut kept = Vec::new();
+    let mut kept = super::types::RowBuffer::default();
     assert_eq!(
         service.clone().row_key().first_rows(
             [input.map(CellWord::from).into_iter()].into_iter(),
             3.into(),
-            &mut Vec::new(),
+            &mut super::types::RowBuffer::default(),
             &mut kept
         ),
         2.into()

@@ -33,12 +33,12 @@ where
     let table = tables.wrap_owned(
         shape,
         RowCount::from(4),
-        vec![vec![
+        ryo_table::column_pool::types::PoolColumns(vec![vec![
             CellWord::from(9_u64),
             CellWord::from(2_u64),
             CellWord::from(9_u64),
             CellWord::from(5_u64),
-        ]],
+        ]]),
     );
     let storage = &table.inner_rc().expect("table inner").storage;
     assert_eq!(
@@ -66,8 +66,8 @@ fn distinct_filled_table_compares_in_place_without_copying_when_already_distinct
 
     // Already distinct filled table returns the exact same backing Rc.
     let mut fill1 = store.write_filled(&prepared);
-    fill1.column(vec![test_node(1, 10), test_node(1, 20)]);
-    fill1.column(vec![CellWord::from(100_u64), CellWord::from(200_u64)]);
+    fill1.column(vec![test_node(1, 10), test_node(1, 20)].into());
+    fill1.column(vec![CellWord::from(100_u64), CellWord::from(200_u64)].into());
     let slot1 = match fill1.filled() {
         Ok(slot) => slot,
         Err(error) => panic!("fill1 failed: {error:?}"),
@@ -82,12 +82,15 @@ fn distinct_filled_table_compares_in_place_without_copying_when_already_distinct
 
     // Filled table with duplicates after Node low-mask translation deduplicates in order.
     let mut fill2 = store.write_filled(&prepared);
-    fill2.column(vec![test_node(1, 10), test_node(2, 10), test_node(1, 30)]);
-    fill2.column(vec![
-        CellWord::from(5_u64),
-        CellWord::from(5_u64),
-        CellWord::from(6_u64),
-    ]);
+    fill2.column(vec![test_node(1, 10), test_node(2, 10), test_node(1, 30)].into());
+    fill2.column(
+        vec![
+            CellWord::from(5_u64),
+            CellWord::from(5_u64),
+            CellWord::from(6_u64),
+        ]
+        .into(),
+    );
     let slot2 = match fill2.filled() {
         Ok(slot) => slot,
         Err(error) => panic!("fill2 failed: {error:?}"),

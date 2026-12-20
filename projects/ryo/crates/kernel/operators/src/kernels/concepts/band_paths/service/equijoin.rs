@@ -465,7 +465,7 @@ where
     fn visit_equijoin_driver(
         self,
         step: DriverStep,
-        match_buf: &mut Vec<RowNumber>,
+        match_buf: &mut ryo_table::table::types::RowBuffer,
         state: &mut DriverRunState,
     ) -> Result<(), OperatorFault> {
         let (inputs, plan, driving_key) = self.read;
@@ -680,7 +680,7 @@ where
         };
         let driver = BandAttempt::from((inputs, &mut *self.write)).source(plan.driver_side)?;
         let driving_key = driver.column(plan.driving_col);
-        let mut match_buf: Vec<RowNumber> = Vec::new();
+        let mut match_buf = ryo_table::table::types::RowBuffer::default();
         let mut state = DriverRunState {
             matched_pairs: Vec::new(),
             cur: [RowNumber::from(0); 2],

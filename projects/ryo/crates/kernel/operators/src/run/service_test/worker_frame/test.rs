@@ -98,7 +98,7 @@ fn check<W>(
     let prepared = service.writes().prepare(&shape);
     let fill_slot = |worker: &mut W| {
         let mut fill = worker.writes().write_filled(&prepared);
-        TableFillServicePort::column(&mut fill, vec![1.into(), 0.into()]);
+        TableFillServicePort::column(&mut fill, vec![1.into(), 0.into()].into());
         FillWriterServicePort::filled(fill).unwrap()
     };
     let slot = fill_slot(service);

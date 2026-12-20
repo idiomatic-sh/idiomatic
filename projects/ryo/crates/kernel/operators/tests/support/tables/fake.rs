@@ -311,7 +311,7 @@ impl TableWrite for TestWriter {
         }
         self.rows += 1;
     }
-    fn column(&mut self, cells: Vec<CellWord>) {
+    fn column(&mut self, cells: ryo_table::table::types::CellColumn) {
         TableFill::column(self, cells);
     }
     fn gather(
@@ -356,10 +356,10 @@ impl TableWrite for TestWriter {
     }
 }
 impl TableFill for TestWriter {
-    fn take(&mut self) -> Vec<CellWord> {
-        Vec::new()
+    fn take(&mut self) -> ryo_table::table::types::CellColumn {
+        ryo_table::table::types::CellColumn::default()
     }
-    fn column(&mut self, cells: Vec<CellWord>) {
+    fn column(&mut self, cells: ryo_table::table::types::CellColumn) {
         if self.next == 0 {
             self.rows = cells.len();
         }
@@ -367,13 +367,18 @@ impl TableFill for TestWriter {
         *required(
             self.columns.get_mut(self.next),
             "next column has a declared slot",
-        ) = cells;
+        ) = cells.0;
         self.next += 1;
     }
 }
 
 impl<const COUNTED: bool, const DIRECT: bool> TableRead for TestReader<'_, COUNTED, DIRECT> {
-    fn matching(&self, column: ColumnNumber, key: CellWord, into: &mut Vec<RowNumber>) {
+    fn matching(
+        &self,
+        column: ColumnNumber,
+        key: CellWord,
+        into: &mut ryo_table::table::types::RowBuffer,
+    ) {
         into.clear();
         into.extend_from_slice(self.rows_of(column, key).0);
     }

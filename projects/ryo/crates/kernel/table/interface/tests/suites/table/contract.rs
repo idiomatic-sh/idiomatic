@@ -127,7 +127,7 @@ fn matching_lists_the_rows_of_one_key() {
     let mut store = CountingStore::default();
     let schema = shape(&[CellKind::Number]);
     let table = rows(&mut store, &schema, &[&[9], &[3], &[9]]);
-    let mut hits = vec![9.into()];
+    let mut hits = ryo_table::table::types::RowBuffer(vec![9.into()]);
     store.read(&table).matching(0.into(), 9.into(), &mut hits);
     assert_eq!(hits, [0, 2].map(RowNumber::from), "ordinals replaced");
 }

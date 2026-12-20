@@ -113,7 +113,8 @@ where
             let push = |row: R::Row| {
                 let words = owner.cells.encode_row::<R>(row);
                 if taken.is_none() {
-                    let mut spares = [const { Vec::new() }; WIDTH];
+                    let mut spares =
+                        [const { ryo_table::table::types::CellColumn(Vec::new()) }; WIDTH];
                     for column in &mut spares {
                         *column = out.take();
                         column.clear();

@@ -557,10 +557,13 @@ fn check(service: &mut impl TreeReadServicePort) {
     service.enter_node(1.into(), FieldCode::NO_FIELD, 0.into());
     service.token(2.into(), 3.into(), 0.into(), 1.into());
     service.leave_node(1.into());
-    assert_eq!(service.take_fields(), [0, 3].map(FieldCode::from));
+    assert_eq!(
+        service.take_fields().as_slice(),
+        [0, 3].map(FieldCode::from)
+    );
     let token = 1.into();
     let assigned = FieldCode::from(1);
-    let classified = vec![FieldCode::NO_FIELD, assigned];
+    let classified = FieldColumn(vec![FieldCode::NO_FIELD, assigned]);
     assert_ne!(service.field_of(token), assigned);
     service.publish_fields(classified);
     assert_eq!(service.field_of(token), assigned);

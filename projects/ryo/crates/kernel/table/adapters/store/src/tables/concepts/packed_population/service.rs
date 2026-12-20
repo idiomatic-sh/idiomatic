@@ -9,7 +9,7 @@ use crate::tables::concepts::packed_words::types::PackedCell;
 use crate::tables::concepts::packed_words::types::PackedPrefix;
 use crate::tables::concepts::packed_words::types::Words;
 use crate::tables::concepts::worker_room::interface::WorkerRoomServicePort;
-use crate::tables::concepts::worker_room::types::PieceBlock;
+use crate::tables::concepts::worker_room::types::{PieceBlock, RoomSpan};
 use crate::tables::constants::{NODE_FILE_SHIFT, NULL, NULL_WORD};
 use crate::tables::types::StorePoint;
 use instrumentation::Instruments;
@@ -34,7 +34,7 @@ use super::interface::PackedPopulationServicePort;
 pub(super) struct PackedPopulationService<I, R, X>
 where
     I: Instruments,
-    R: WorkerRoomServicePort<Start = I::Start>,
+    R: WorkerRoomServicePort<Start = RoomSpan<I>>,
     X: KeptIndexesServicePort,
 {
     /// Injected rooms.
@@ -47,7 +47,7 @@ where
 impl<I, R, X> PackedPopulationService<I, R, X>
 where
     I: Instruments,
-    R: WorkerRoomServicePort<Start = I::Start>,
+    R: WorkerRoomServicePort<Start = RoomSpan<I>>,
     X: KeptIndexesServicePort,
 {
     /// Retain this worker's configured inputs.
@@ -62,7 +62,7 @@ where
 impl<I, R, X> PackedPopulationServicePort for PackedPopulationService<I, R, X>
 where
     I: Instruments,
-    R: WorkerRoomServicePort<Start = I::Start>,
+    R: WorkerRoomServicePort<Start = RoomSpan<I>>,
     X: KeptIndexesServicePort,
 {
     /// Assembles a `Population` from ordered `PackedTable` pieces against `prepared_shape`.
@@ -154,14 +154,14 @@ where
         pop: &Population,
         column: ColumnNumber,
         key: CellWord,
-        into: &mut Vec<RowNumber>,
+        into: &mut ryo_table::table::types::RowBuffer,
     ) {
         into.clear();
         into.extend(self.find_in_population(pop, column, key));
     }
     fn materialize<'a>(&self, pop: &'a Population) -> &'a MaterializedTable {
         pop.materialized.get_or_init(|| {
-            let start = self.instruments.enter(StorePoint::PopulationFull.into());
+            let start = RoomSpan(self.instruments.enter(StorePoint::PopulationFull.into()));
             let width = pop.shape.as_ref().len();
             let row_len = usize::from(pop.rows);
             let mut out_cols: Vec<Vec<CellWord>> =

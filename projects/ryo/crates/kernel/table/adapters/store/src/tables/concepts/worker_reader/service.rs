@@ -243,7 +243,12 @@ impl<C: WorkerTableServicePort> TableColumnsServicePort for WorkerReader<'_, C> 
 }
 
 impl<C: WorkerTableServicePort> TableReadServicePort for WorkerReader<'_, C> {
-    fn matching(&self, column: ColumnNumber, key: CellWord, into: &mut Vec<RowNumber>) {
+    fn matching(
+        &self,
+        column: ColumnNumber,
+        key: CellWord,
+        into: &mut ryo_table::table::types::RowBuffer,
+    ) {
         match self.source() {
             ReaderSource::Empty => into.clear(),
             ReaderSource::Piece { block, rooms, .. } => {

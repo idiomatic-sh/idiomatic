@@ -1,7 +1,7 @@
 //! Local test support for the CSS language crate: typed fixture expectations, in-memory columnar
 //! sink, and quiet measuring kit.
 
-use ryo_language::CellWord;
+use ryo_language::CellColumn;
 use ryo_language::Instruments;
 use ryo_language::Integer;
 use ryo_language::KindBits;
@@ -403,11 +403,12 @@ pub(crate) struct ColumnSink {
 }
 
 impl TableFill for ColumnSink {
-    fn take(&mut self) -> Vec<CellWord> {
-        Vec::new()
+    fn take(&mut self) -> CellColumn {
+        CellColumn(Vec::new())
     }
 
-    fn column(&mut self, cells: Vec<CellWord>) {
+    fn column(&mut self, cells: CellColumn) {
+        let cells = cells.0;
         self.columns
             .push(cells.into_iter().map(u64::from).collect());
     }

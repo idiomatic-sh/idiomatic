@@ -994,7 +994,7 @@ impl<D: Dictionaries<Instruments = RegistrationProbe>> Dictionaries
         &self,
         words: &mut Dictionary,
         input: impl IntoIterator<Item = Result<B, E>>,
-        ids: &mut Vec<TextId>,
+        ids: &mut ryo_symbols::intern::types::TextIds,
     ) -> Result<(), E>
     where
         B: AsRef<[u8]>,

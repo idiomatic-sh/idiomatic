@@ -258,8 +258,8 @@ where
                 }
 
                 RowWriteServicePort::append(writer, source.batches(), source.rows());
-                writer.column(ranks);
-                writer.column(steps);
+                writer.column(ranks.into());
+                writer.column(steps.into());
                 Ok(())
             },
         )

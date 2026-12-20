@@ -10,7 +10,11 @@ fn worker_table_clone_shares_inner_rc() {
     let shape = types_test::test_shape(&[("x", CellKind::Number)]);
     let pool = types_test::pool::new(Off);
     let tables = types_test::context(pool);
-    let table = tables.wrap_owned(shape, RowCount::from(1), vec![vec![CellWord::from(7_u64)]]);
+    let table = tables.wrap_owned(
+        shape,
+        RowCount::from(1),
+        ryo_table::column_pool::types::PoolColumns(vec![vec![CellWord::from(7_u64)]]),
+    );
     let cloned = table.clone();
     assert!(
         table

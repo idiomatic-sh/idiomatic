@@ -83,7 +83,7 @@ fn owned_and_borrowed_keys_match_the_raw_fx_hash() {
 fn grouping_keeps_the_first_equal_key_and_resets_both_buffers() {
     let recorder = Recorder::default();
     let grouping = super::factory::new(recorder.clone());
-    let mut order = vec![RowNumber::from(99)];
+    let mut order = crate::table::types::RowBuffer(vec![RowNumber::from(99)]);
     let mut kept = order.clone();
     let cell = |column: ColumnNumber, row: RowNumber| {
         let value = match (u32::from(column), u32::from(row)) {
@@ -124,8 +124,8 @@ fn keys_beyond_the_inline_length_range_retain_the_entire_tail() {
 }
 
 fn check(service: &impl RowKeyServicePort) {
-    let mut order = Vec::new();
-    let mut kept = Vec::new();
+    let mut order = crate::table::types::RowBuffer::default();
+    let mut kept = crate::table::types::RowBuffer::default();
     let columns = [[5, 2, 5], [1, 1, 1]]
         .into_iter()
         .map(|values| values.into_iter().map(CellWord::from));

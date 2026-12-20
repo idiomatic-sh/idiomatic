@@ -80,7 +80,7 @@ pub use ryo_symbols::lookup::interface::LookupServicePort;
 pub use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextCount, TextId, TextLookup};
 pub use ryo_table::table::schema::ColumnNumber;
 pub use ryo_table::table::types::{
-    ByteSpan, CellKind, CellWord, Count, NameText, Offset, Position,
+    ByteSpan, CellColumn, CellKind, CellWord, Count, NameText, Offset, Position,
 };
 pub use ryo_table::table_fill::interface::TableFillServicePort;
 pub use ryo_tree::tree_events::interface::TreeEventsServicePort;

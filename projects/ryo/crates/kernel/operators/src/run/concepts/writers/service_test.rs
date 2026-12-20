@@ -697,8 +697,12 @@ where
         Ok(Some(TestTable::from_rows(&shape, &[&[3, 5], &[7, 11]])))
     );
     let mut columns = W::Writer::from((service, &mut store, &shape, room));
-    columns.projection().column(vec![19.into(), 23.into()]);
-    columns.projection().column(vec![29.into(), 31.into()]);
+    columns
+        .projection()
+        .column(vec![19.into(), 23.into()].into());
+    columns
+        .projection()
+        .column(vec![29.into(), 31.into()].into());
     assert_eq!(
         columns.finish_lazy_table(Ok(())),
         Ok(TestTable::from_rows(&shape, &[&[19, 29], &[23, 31]]))
@@ -782,7 +786,7 @@ where
     );
 
     let mut columns = W::Writer::from((worker, &mut store, &shape, room));
-    columns.projection().column(vec![31.into()]);
+    columns.projection().column(vec![31.into()].into());
     assert_eq!(
         columns.finish_lazy_table(Err(OperatorFault::WrongBinding)),
         Err(OperatorFault::WrongBinding)

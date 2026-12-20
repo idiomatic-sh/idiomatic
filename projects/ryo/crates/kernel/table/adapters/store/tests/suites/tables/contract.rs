@@ -104,8 +104,8 @@ fn store_reads_filled_cells_in_place() {
         let col1: Vec<CellWord> = (0..count)
             .map(|row| CellWord::from(u64::from(row) * 3))
             .collect();
-        fill.column(col0);
-        fill.column(col1);
+        fill.column(col0.into());
+        fill.column(col1.into());
         let slot = match fill.filled() {
             Ok(valid) => valid,
             Err(error) => panic!("filled failed: {error:?}"),
@@ -222,7 +222,7 @@ fn exercise_pack_population_and_answers<S>(
         .next()
         .expect("piece");
     let _hit = piece.find(1.into(), CellWord::from(10_u64)).next();
-    let mut found = vec![RowNumber::from(99)];
+    let mut found = ryo_table::table::types::RowBuffer(vec![RowNumber::from(99)]);
     piece.matching(1.into(), CellWord::from(10_u64), &mut found);
     assert_eq!(found, [RowNumber::from(1)]);
     let _full_col = store.read(&pop_ok).column(0.into());
@@ -265,7 +265,7 @@ fn store_enters_every_point() {
     let mut taken_col = TableFillServicePort::take(&mut writer_b);
     taken_col.push(CellWord::from(20_u64));
     TableFillServicePort::column(&mut writer_b, taken_col);
-    TableWriteServicePort::column(&mut writer_b, vec![CellWord::from(2_u64)]);
+    TableWriteServicePort::column(&mut writer_b, vec![CellWord::from(2_u64)].into());
     let table_b = writer_b.finish();
 
     let mut writer_c = store.write_retained(&prepared, RowCount::from(4));
@@ -302,7 +302,7 @@ fn store_enters_every_point() {
     let _translated_col = store.read(&bound).column(0.into());
 
     let mut fill_bad = store.write_filled(&prepared);
-    fill_bad.column(vec![CellWord::from(1_u64)]);
+    fill_bad.column(vec![CellWord::from(1_u64)].into());
     assert_eq!(
         fill_bad.filled().err(),
         Some(TableError::WrongColumnCount {
@@ -384,11 +384,11 @@ fn stores_take_and_give_columns_through_the_injected_pool() {
         // Adopt two computed tail buffers without taking from pool.
         TableWriteServicePort::column(
             &mut prefix_writer,
-            vec![CellWord::from(100_u64), CellWord::from(200_u64)],
+            vec![CellWord::from(100_u64), CellWord::from(200_u64)].into(),
         );
         TableWriteServicePort::column(
             &mut prefix_writer,
-            vec![CellWord::from(300_u64), CellWord::from(400_u64)],
+            vec![CellWord::from(300_u64), CellWord::from(400_u64)].into(),
         );
         assert_eq!(pool.calls().takes, takes_before_prefix + 1);
         let extended = prefix_writer.finish();
@@ -410,7 +410,7 @@ fn stores_take_and_give_columns_through_the_injected_pool() {
         TableFillServicePort::column(&mut tail_writer, tail_col);
         TableWriteServicePort::column(
             &mut tail_writer,
-            vec![CellWord::from(7_u64), CellWord::from(8_u64)],
+            vec![CellWord::from(7_u64), CellWord::from(8_u64)].into(),
         );
         let tail_table = tail_writer.finish();
 

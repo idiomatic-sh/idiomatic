@@ -88,7 +88,7 @@ use std::sync::atomic::Ordering;
 /// Custom [`Terms`] mock returning explicit declared terms.
 struct SampleTerms;
 impl Terms for SampleTerms {
-    fn words_of(&self, block: WordBlock) -> Vec<NameText<'static>> {
+    fn words_of(&self, block: WordBlock) -> ryo_relations::terms::types::WordTexts {
         crate::graph::terms(Off).words_of(block)
     }
     fn owner_of(&self, block: WordBlock) -> NameText<'static> {

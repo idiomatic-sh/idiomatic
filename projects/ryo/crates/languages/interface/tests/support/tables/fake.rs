@@ -157,7 +157,12 @@ impl TableColumns for TestReader<'_> {
 }
 
 impl TableRead for TestReader<'_> {
-    fn matching(&self, column: ColumnNumber, key: CellWord, into: &mut Vec<RowNumber>) {
+    fn matching(
+        &self,
+        column: ColumnNumber,
+        key: CellWord,
+        into: &mut ryo_table::table::types::RowBuffer,
+    ) {
         into.clear();
         into.extend_from_slice(self.rows_of(column, key).0);
     }
@@ -337,7 +342,7 @@ impl<I: Instruments> TestWriter<I> {
 }
 
 impl<I: Instruments> TableFill for TestWriter<I> {
-    fn take(&mut self) -> Vec<CellWord> {
+    fn take(&mut self) -> ryo_table::table::types::CellColumn {
         let start = self.instruments.enter(POINT_FILL_TAKE);
         let mut buf = lock_mutex(&self.buffers, "TableFill::take buffers mutex poisoned")
             .columns
@@ -348,15 +353,15 @@ impl<I: Instruments> TableFill for TestWriter<I> {
             buf.reserve(self.room);
         }
         self.instruments.leave(start, &[]);
-        buf
+        ryo_table::table::types::CellColumn(buf)
     }
 
-    fn column(&mut self, cells: Vec<CellWord>) {
+    fn column(&mut self, cells: ryo_table::table::types::CellColumn) {
         let start = self.instruments.enter(POINT_FILL_COLUMN);
         if self.columns.is_empty() {
             self.rows = cells.len();
         }
-        self.columns.push(cells);
+        self.columns.push(cells.0);
         self.instruments.leave(start, &[]);
     }
 }
@@ -375,7 +380,7 @@ impl<I: Instruments> TableWrite for TestWriter<I> {
         if self.columns.is_empty() {
             for _ in 0..self.width {
                 let buf = self.take();
-                self.columns.push(buf);
+                self.columns.push(buf.0);
             }
         }
         for (col, &word) in self.columns.iter_mut().zip(cells.iter()) {
@@ -384,7 +389,7 @@ impl<I: Instruments> TableWrite for TestWriter<I> {
         self.rows = self.rows.saturating_add(1_usize);
     }
 
-    fn column(&mut self, cells: Vec<CellWord>) {
+    fn column(&mut self, cells: ryo_table::table::types::CellColumn) {
         TableFill::column(self, cells);
     }
 
@@ -404,7 +409,7 @@ impl<I: Instruments> TableWrite for TestWriter<I> {
         if self.columns.is_empty() {
             for _ in 0..self.width {
                 let buf = self.take();
-                self.columns.push(buf);
+                self.columns.push(buf.0);
             }
         }
         for (dst, source) in self.columns.iter_mut().zip(columns) {

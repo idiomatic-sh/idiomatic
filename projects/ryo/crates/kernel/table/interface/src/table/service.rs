@@ -4,8 +4,8 @@ use super::errors::TableError;
 use super::interface::TableServicePort;
 use super::schema::{ColumnNumber, Shape};
 use super::types::{
-    ByteSpan, CellWord, ColumnName, Half, NameText, Offset, ReservedWords, TranslationPoint,
-    WordMap, WordRenumbering,
+    ByteSpan, CellColumn, CellWord, ColumnName, Half, NameText, Offset, ReservedWords,
+    TranslationPoint, WordMap, WordRenumbering,
 };
 use crate::row_key::interface::RowKeyServicePort;
 use crate::row_lookup::interface::RowLookupServicePort;
@@ -178,18 +178,20 @@ impl<I: Instruments, K: RowKeyServicePort, L: RowLookupServicePort> TableService
         })
     }
     /// Return the corresponding run word for every input cell in order.
-    fn translate(&self, map: &WordMap, words: &[CellWord]) -> Vec<CellWord> {
+    fn translate(&self, map: &WordMap, words: &[CellWord]) -> CellColumn {
         if words.is_empty() {
-            return Vec::new();
+            return CellColumn::default();
         }
-        self.instruments
-            .measure(TranslationPoint::Column.into(), || {
-                words
-                    .iter()
-                    .copied()
-                    .map(|word| self.run_word(map, word))
-                    .collect()
-            })
+        CellColumn(
+            self.instruments
+                .measure(TranslationPoint::Column.into(), || {
+                    words
+                        .iter()
+                        .copied()
+                        .map(|word| self.run_word(map, word))
+                        .collect()
+                }),
+        )
     }
 }
 

@@ -205,7 +205,7 @@ fn check_dictionary(service: &mut impl FrameOwnerServicePort<Store = Store, Kit 
     let prepared = service.writes().prepare(&symbols);
     assert_eq!(prepared, symbols);
     let mut fill = service.writes().write_filled(&prepared);
-    fill.column(vec![1.into(), 0.into(), 1.into()]);
+    fill.column(vec![1.into(), 0.into(), 1.into()].into());
     let slot = FillWriterServicePort::filled(fill).expect("one symbol column");
     assert!(matches!(
         service.word_slot(&slot),

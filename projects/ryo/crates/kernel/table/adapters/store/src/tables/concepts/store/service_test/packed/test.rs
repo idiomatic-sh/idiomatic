@@ -35,7 +35,11 @@ fn checks_the_source_and_encoded_column_against_the_same_fixture() {
     let table = context.wrap_owned(
         declaration,
         3.into(),
-        vec![vec![3_u64.into(), 2_u64.into(), 3_u64.into()]],
+        ryo_table::column_pool::types::PoolColumns(vec![vec![
+            3_u64.into(),
+            2_u64.into(),
+            3_u64.into(),
+        ]]),
     );
     check(
         &mut super::super::super::factory::new(context, probe.clone(), operations, storage),

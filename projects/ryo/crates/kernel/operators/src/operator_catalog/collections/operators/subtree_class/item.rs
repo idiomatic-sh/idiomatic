@@ -292,7 +292,7 @@ where
                             Member::Leaf(at)
                         } else if let Some(at) = nodes.find(node_id, u64::from(root).into()).next()
                         {
-                            let mut children = Vec::new();
+                            let mut children = ryo_table::table::types::RowBuffer::default();
                             edges.matching(parent, u64::from(root).into(), &mut children);
                             children.sort_unstable_by(|left, right| {
                                 steps
@@ -304,7 +304,7 @@ where
                             for &row in &children {
                                 next.push(NodeId::from(u64::from(child.at(row))));
                             }
-                            Member::Inner(at, children)
+                            Member::Inner(at, children.0)
                         } else {
                             Member::Unknown
                         };

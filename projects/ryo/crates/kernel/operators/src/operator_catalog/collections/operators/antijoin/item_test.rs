@@ -298,7 +298,12 @@ impl<R: TableColumnsServicePort> TableColumnsServicePort for ProbeCountingReader
 }
 
 impl<R: TableReadServicePort> TableReadServicePort for ProbeCountingReader<'_, R> {
-    fn matching(&self, column: ColumnNumber, key: CellWord, into: &mut Vec<RowNumber>) {
+    fn matching(
+        &self,
+        column: ColumnNumber,
+        key: CellWord,
+        into: &mut ryo_table::table::types::RowBuffer,
+    ) {
         self.inner.matching(column, key, into);
     }
     fn rows_of(&self, column: ColumnNumber, key: CellWord) -> MatchedRows<'_> {
@@ -458,7 +463,12 @@ impl TableColumnsServicePort for ZeroPostingsContigTable<'_> {
 }
 
 impl TableReadServicePort for ZeroPostingsContigTable<'_> {
-    fn matching(&self, _column: ColumnNumber, _key: CellWord, _into: &mut Vec<RowNumber>) {
+    fn matching(
+        &self,
+        _column: ColumnNumber,
+        _key: CellWord,
+        _into: &mut ryo_table::table::types::RowBuffer,
+    ) {
         panic!("tiny contiguous table must bypass matching postings build");
     }
     fn rows_of(&self, _column: ColumnNumber, _value: CellWord) -> MatchedRows<'_> {
@@ -599,7 +609,12 @@ impl TableColumnsServicePort for ZeroPostingsRawTable<'_> {
 }
 
 impl TableReadServicePort for ZeroPostingsRawTable<'_> {
-    fn matching(&self, _column: ColumnNumber, _key: CellWord, _into: &mut Vec<RowNumber>) {
+    fn matching(
+        &self,
+        _column: ColumnNumber,
+        _key: CellWord,
+        _into: &mut ryo_table::table::types::RowBuffer,
+    ) {
         panic!("asymmetric EveryPiece antijoin must bypass matching postings build");
     }
     fn rows_of(&self, _column: ColumnNumber, _value: CellWord) -> MatchedRows<'_> {

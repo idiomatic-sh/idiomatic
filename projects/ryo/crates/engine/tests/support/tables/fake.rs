@@ -7,8 +7,8 @@ use ryo_table::table::errors::TableError;
 use ryo_table::table::interface::TableServicePort;
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::{
-    AnswerLocation, CellKind, CellWord, Count, DirectSlice, FileRenumbering, Half, MatchedRows,
-    PackedColumn, RowCount, RowNumber, WordMap, WordRenumbering,
+    AnswerLocation, CellColumn, CellKind, CellWord, Count, DirectSlice, FileRenumbering, Half,
+    MatchedRows, PackedColumn, RowBuffer, RowCount, RowNumber, WordMap, WordRenumbering,
 };
 use ryo_table::table_columns::interface::TableColumnsServicePort as TableColumns;
 use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
@@ -925,7 +925,7 @@ impl<C> TableRead for TestReader<'_, C>
 where
     C: CrossingCounter,
 {
-    fn matching(&self, column: ColumnNumber, key: CellWord, into: &mut Vec<RowNumber>) {
+    fn matching(&self, column: ColumnNumber, key: CellWord, into: &mut RowBuffer) {
         into.clear();
         into.extend_from_slice(self.rows_of(column, key).0);
     }
@@ -1219,9 +1219,9 @@ impl<C> TableFill for TestWriter<C>
 where
     C: CrossingCounter,
 {
-    fn take(&mut self) -> Vec<CellWord> {
+    fn take(&mut self) -> CellColumn {
         if let Some(buf) = self.spare.pop() {
-            return buf;
+            return CellColumn(buf);
         }
         let idx = self.next_take.max(self.filled_columns);
         let buf = if idx < self.pre_acquired
@@ -1238,11 +1238,11 @@ where
                 .unwrap_or_default()
         };
         self.next_take = idx.saturating_add(1_usize);
-        buf
+        CellColumn(buf)
     }
 
-    fn column(&mut self, cells: Vec<CellWord>) {
-        self.install_column(cells);
+    fn column(&mut self, cells: CellColumn) {
+        self.install_column(cells.0);
     }
 }
 
@@ -1264,8 +1264,8 @@ where
         self.rows = self.rows.saturating_add(1_usize);
     }
 
-    fn column(&mut self, cells: Vec<CellWord>) {
-        self.install_column(cells);
+    fn column(&mut self, cells: CellColumn) {
+        self.install_column(cells.0);
     }
 
     fn gather(

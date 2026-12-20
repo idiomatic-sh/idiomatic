@@ -354,9 +354,9 @@ impl<'a, 'q, W: CandidateCursorServicePort, S: TableRead> From<(&'a W, BoundScan
                     }
                 } else {
                     let rows = if reach == KeyReach::FilePieces {
-                        let mut values = Vec::new();
+                        let mut values = ryo_table::table::types::RowBuffer::default();
                         TableRead::matching(source, column, key, &mut values);
-                        Cow::Owned(values)
+                        Cow::Owned(values.0)
                     } else {
                         Cow::Borrowed(TableRead::rows_of(source, column, key).0)
                     };

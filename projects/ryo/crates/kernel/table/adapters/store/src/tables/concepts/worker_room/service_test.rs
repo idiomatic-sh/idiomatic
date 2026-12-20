@@ -8,7 +8,7 @@ use crate::tables::constants::NULL_WORD;
 use crate::tables::types::StorePoint;
 use crate::tables::types_test;
 use crate::tables::types_test::SpanProbe;
-use instrumentation::{MeasurementCount, Off, PointName, count_literal};
+use instrumentation::{MeasurementCount, Off, count_literal};
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::{
     CellKind, CellWord, Count, MatchedRows, PackedColumn, RowCount, RowNumber,
@@ -48,7 +48,7 @@ fn empty_packed_and_piece_block_share_canonical_allocations() {
     scratch.push(CellWord::from(1_u64));
     let ptr = scratch.as_ptr();
     drop(SharedKeyVec {
-        scratch: rooms.share_key_scratch(),
+        scratch: rooms.share_key_scratch().0,
         len: Count::from(scratch.len()),
         words: scratch,
     });
@@ -227,12 +227,15 @@ fn room_scopes_stamps_and_per_piece_offsets() {
     let probe = SpanProbe::default();
     check(&super::factory::new(Clone::clone(&probe)), &probe);
 }
-fn check(service: &impl WorkerRoomServicePort<Start = PointName>, probe: &SpanProbe) {
+fn check(
+    service: &impl WorkerRoomServicePort<Start = super::types::RoomSpan<SpanProbe>>,
+    probe: &SpanProbe,
+) {
     assert_eq!(
-        service.enter(StorePoint::ReaderMatching),
+        service.enter(StorePoint::ReaderMatching).0,
         instrumentation::point_literal(b"store.reader.matching")
     );
-    let matches = instrumentation::point_literal(b"store.reader.matching");
+    let matches = super::types::RoomSpan(instrumentation::point_literal(b"store.reader.matching"));
     let expected_matches = Some((
         instrumentation::point_literal(b"store.reader.matching"),
         vec![MeasurementCount {

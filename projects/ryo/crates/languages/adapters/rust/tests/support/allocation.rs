@@ -13,6 +13,7 @@ use super::{contract, growth};
 use dhat::{HeapStats, Profiler};
 use ra_ap_syntax::{Edition, NodeOrToken, SourceFile, SyntaxNode};
 use ryo_language::CatalogServicePort as _;
+use ryo_language::CellColumn;
 use ryo_language::CellWord;
 use ryo_language::Demand;
 use ryo_language::FileId;
@@ -84,11 +85,12 @@ struct NonReusingSink {
 }
 
 impl TableFill for NonReusingSink {
-    fn take(&mut self) -> Vec<CellWord> {
-        Vec::new()
+    fn take(&mut self) -> CellColumn {
+        CellColumn(Vec::new())
     }
 
-    fn column(&mut self, cells: Vec<CellWord>) {
+    fn column(&mut self, cells: CellColumn) {
+        let cells = cells.0;
         self.columns.push(cells);
     }
 }

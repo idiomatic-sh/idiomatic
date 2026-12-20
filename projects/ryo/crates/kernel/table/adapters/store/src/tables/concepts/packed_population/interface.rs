@@ -6,7 +6,7 @@ use ryo_table::table::errors::TableError;
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::CellWord;
-use ryo_table::table::types::{KeyReach, PopulationEquality, RowNumber};
+use ryo_table::table::types::{KeyReach, PopulationEquality, RowBuffer, RowNumber};
 
 /// Route lookups over a collection of packed files.
 pub trait PackedPopulationServicePort {
@@ -32,7 +32,7 @@ pub trait PackedPopulationServicePort {
         pop: &Population,
         column: ColumnNumber,
         key: CellWord,
-        into: &mut Vec<RowNumber>,
+        into: &mut RowBuffer,
     );
     /// Build the complete column arrays once and lend them to the caller.
     fn materialize<'a>(&self, pop: &'a Population) -> &'a MaterializedTable;

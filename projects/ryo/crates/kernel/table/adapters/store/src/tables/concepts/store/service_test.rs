@@ -55,8 +55,8 @@ fn appended_rows_are_read_back() {
     let mut store = open_store();
     let prepared = store.prepare(&pair_shape());
     let mut filler = store.write_filled(&prepared);
-    filler.column(vec![CellWord::from(10_u64), CellWord::from(20_u64)]);
-    filler.column(vec![CellWord::from(100_u64), CellWord::from(200_u64)]);
+    filler.column(vec![CellWord::from(10_u64), CellWord::from(20_u64)].into());
+    filler.column(vec![CellWord::from(100_u64), CellWord::from(200_u64)].into());
     let validated = match filler.filled() {
         Ok(slot) => slot,
         Err(error) => panic!("unexpected fill error: {error:?}"),
@@ -297,7 +297,7 @@ fn packing_a_bound_symbol_column_translates_it_once_in_source_order() {
     let mut store = factory.worker(WorkerShare(Count::from(1)));
     let step = store.prepare(&types_test::test_shape(&[("word", CellKind::Symbol)]));
     let mut fill = store.write_filled(&step);
-    fill.column([1_u64, 0, 1, 99].map(CellWord::from).to_vec());
+    fill.column([1_u64, 0, 1, 99].map(CellWord::from).to_vec().into());
     let slot = fill.filled().expect("valid symbol column");
     store.bind_words(&slot, {
         types_test::table().word_map(
@@ -373,7 +373,7 @@ fn check<P, R, X, L, A, T>(
     let prepared = service.prepare(&shape);
     check_empty_writers(service, &prepared, width, rows);
     let mut writer = service.write(&prepared, rows);
-    TableWriteServicePort::column(&mut writer, vec![symbol, other, symbol]);
+    TableWriteServicePort::column(&mut writer, vec![symbol, other, symbol].into());
     let table = writer.finish();
     packed::test::check(service, &table);
     assert_eq!(service.read(&table).cell(0.into(), column), symbol);
@@ -426,7 +426,7 @@ fn check<P, R, X, L, A, T>(
     // Identical fills on one worker must still have independent dictionaries.
     let [submitted, control] = &[symbol; 2].map(|word| {
         let mut filler = service.write_filled(&prepared);
-        filler.column(vec![word]);
+        filler.column(vec![word].into());
         filler.filled().expect("validated fill")
     });
     assert_eq!(service.raw(submitted).cell(0.into(), column), symbol);
@@ -517,7 +517,7 @@ fn distinct_preserves_first_occurrence_order() {
     let symbol = CellWord::from(2_u64);
     let column = ColumnNumber::from(0);
     let mut writer = service.write(&prepared, 3.into());
-    TableWriteServicePort::column(&mut writer, vec![symbol, origin, symbol]);
+    TableWriteServicePort::column(&mut writer, vec![symbol, origin, symbol].into());
     let table = writer.finish();
     assert_eq!(
         service.each_key(&table, column).collect::<Vec<_>>(),

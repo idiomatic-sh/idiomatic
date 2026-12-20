@@ -176,7 +176,7 @@ impl<'a, 'q, S: TableRead> TryFrom<(&'a [S], CandidatePlan<'q>)> for BoundScan<'
                     Partner::Pieces {
                         reader: other,
                         column,
-                        rows: Vec::new(),
+                        rows: ryo_table::table::types::RowBuffer::default(),
                         index: 0_usize.into(),
                     }
                 } else {

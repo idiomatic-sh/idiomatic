@@ -13,6 +13,7 @@ use crate::tables::types::StorePoint;
 use instrumentation::Instruments;
 use rustc_hash::FxHashSet;
 use ryo_table::column_pool::interface::ColumnPoolServicePort as _;
+use ryo_table::column_pool::types::PoolColumns;
 use ryo_table::row_key::interface::RowKeyServicePort;
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::{CellKind, CellWord, Count, RowCount, RowNumber};
@@ -131,10 +132,10 @@ where
         if kept.capacity() <= MAX_DISTINCT_SCRATCH_CAP {
             let mut returned = kept;
             returned.clear();
-            scratch.kept = returned;
+            scratch.kept = ryo_table::table::types::RowBuffer(returned);
         }
         if scratch.order.capacity() > MAX_DISTINCT_SCRATCH_CAP {
-            scratch.order = Vec::new();
+            scratch.order = ryo_table::table::types::RowBuffer::default();
         }
         if scratch.seen.capacity() > MAX_DISTINCT_SCRATCH_CAP {
             scratch.seen = FxHashSet::default();
@@ -213,7 +214,8 @@ where
             let col_num = ColumnNumber::from(u32::try_from(col_idx).unwrap_or(u32::MAX));
             dst.extend(kept.iter().map(|&row| view.cell(col_num, row)));
         }
-        self.context.wrap_owned(shape.clone(), out_rows, dst_cols)
+        self.context
+            .wrap_owned(shape.clone(), out_rows, PoolColumns(dst_cols))
     }
 
     /// Fast path for `DistinctKeys` over a single packed column (`Constant` / `Sequence` avoid sorting).
@@ -232,7 +234,7 @@ where
                 len: Count::from(row_len),
             }),
             Words::Byte(_, _) | Words::Short(_, _) | Words::Int(_, _) | Words::Full(_) => {
-                let mut buf = self.context.rooms().take_key_scratch();
+                let mut buf = self.context.rooms().take_key_scratch().0;
                 buf.reserve(row_len);
                 buf.extend([PackedPrefix(words, rows)]);
                 self.finalize_sorted_keys(buf)
@@ -248,7 +250,7 @@ where
         DistinctKeys::from_storage(DistinctKeysStorage::Shared(Rc::new(SharedKeyVec {
             words: buf,
             len,
-            scratch: self.context.rooms().share_key_scratch(),
+            scratch: self.context.rooms().share_key_scratch().0,
         })))
     }
 }
@@ -261,7 +263,9 @@ where
     type Table = C::Table;
     fn distinct(&self, table: Self::Table) -> Self::Table {
         let rows_in = RowCount::from(&*table);
-        let start = self.instruments.enter(StorePoint::TablesDistinct.into());
+        let start = crate::tables::concepts::worker_room::types::RoomSpan(
+            self.instruments.enter(StorePoint::TablesDistinct.into()),
+        );
         let result = match TableView::from(&*table) {
             TableView::Attached(inner) => self.deduplicate_storage(&inner.storage).unwrap_or(table),
             TableView::Released => table,
@@ -286,7 +290,7 @@ where
                     self.keys_from_packed_words(words, rows)
                 }),
             TableStorage::Owned(owned) => {
-                let mut buf = self.context.rooms().take_key_scratch();
+                let mut buf = self.context.rooms().take_key_scratch().0;
                 let row_len = usize::from(owned.rows);
                 if let Some(col) = owned.columns.get(col_idx) {
                     buf.extend_from_slice(col.get(..row_len).unwrap_or(col));
@@ -294,7 +298,7 @@ where
                 self.finalize_sorted_keys(buf)
             }
             TableStorage::Filled(filled) => {
-                let mut buf = self.context.rooms().take_key_scratch();
+                let mut buf = self.context.rooms().take_key_scratch().0;
                 let row_len = usize::from(filled.rows);
                 buf.reserve(row_len);
                 for row in 0..row_len {
@@ -307,7 +311,7 @@ where
                 self.finalize_sorted_keys(buf)
             }
             TableStorage::Population(pop) => {
-                let mut buf = self.context.rooms().take_key_scratch();
+                let mut buf = self.context.rooms().take_key_scratch().0;
                 buf.reserve(usize::from(pop.rows));
                 for piece in &pop.pieces {
                     if let Some(stored) = piece.columns.get(col_idx) {

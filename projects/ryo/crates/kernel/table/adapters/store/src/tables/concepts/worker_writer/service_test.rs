@@ -37,8 +37,8 @@ fn reset_reclaims_a_local_population_even_if_the_visit_failed_before_index() {
     c1.push(CellWord::from(2_u64));
     let saved_ptr_0 = c0.as_ptr();
     let saved_ptr_1 = c1.as_ptr();
-    first_fill.column(c0);
-    first_fill.column(c1);
+    first_fill.column(c0.into());
+    first_fill.column(c1.into());
     let first_slot = match first_fill.filled() {
         Ok(slot) => slot,
         Err(error) => panic!("first fill failed: {error:?}"),
@@ -51,7 +51,7 @@ fn reset_reclaims_a_local_population_even_if_the_visit_failed_before_index() {
     //    returns its unused available spares back to the bounded column pool.
     let writers = super::factory::new(types_test::context(pool.clone()), Off);
     let mut bad_fill = writers.open_filler(&prepared);
-    bad_fill.column(vec![CellWord::from(99_u64)]);
+    bad_fill.column(vec![CellWord::from(99_u64)].into());
     let refused = bad_fill.filled();
     assert_eq!(
         refused.err(),
@@ -130,7 +130,7 @@ fn write_take_column_reuses_pre_acquired_buffer_and_returns_displaced() {
 
     // Displacing a pre-acquired slot with a fresh Vec returns the displaced buffer to the pool.
     let mut third = store.write(&prepared, RowCount::from(64));
-    TableWriteServicePort::column(&mut third, vec![CellWord::from(1_u64)]);
+    TableWriteServicePort::column(&mut third, vec![CellWord::from(1_u64)].into());
     drop(third);
 }
 
@@ -201,7 +201,7 @@ where
     let empty_prefix = before_prefix.finish();
     assert_eq!(RowCount::from(&*empty_prefix), empty);
     let mut prefix = service.open_prefix(&prepared, width, one);
-    TableWriteServicePort::column(&mut prefix, copied_cells);
+    TableWriteServicePort::column(&mut prefix, copied_cells.into());
     let prefix_table = prefix.finish();
     assert_eq!(RowCount::from(&*prefix_table), one);
     assert_single_column(&prefix_table, CellWord::from(5_u64), Count::from(0));
@@ -224,7 +224,7 @@ where
     let blank = service.open_filler(&prepared);
     assert_eq!(blank.filled().map(|table| table.as_ref().rows), Ok(empty));
     let mut single_fill = service.open_filler(&prepared);
-    single_fill.column(submitted);
+    single_fill.column(submitted.into());
     assert_eq!(
         single_fill.filled().map(|table| table.as_ref().rows),
         Ok(one)
@@ -232,19 +232,19 @@ where
     let pair = types_test::test_shape(&[("left", CellKind::Number), ("right", CellKind::Number)]);
     let two_columns = shapes.open(&pair);
     let mut balanced = service.open_filler(&two_columns);
-    balanced.column(vec![single_word]);
-    balanced.column(vec![gathered_words[0]]);
+    balanced.column(vec![single_word].into());
+    balanced.column(vec![gathered_words[0]].into());
     assert_eq!(balanced.filled().map(|table| table.as_ref().rows), Ok(one));
     let mut uneven = service.open_filler(&two_columns);
-    uneven.column(vec![single_word]);
-    uneven.column(gathered_words.to_vec());
+    uneven.column(vec![single_word].into());
+    uneven.column(gathered_words.to_vec().into());
     assert_eq!(
         uneven.filled().map(|table| table.as_ref().rows),
         Err(TableError::UnequalColumnLengths)
     );
     let mut excess = service.open_filler(&prepared);
-    excess.column(vec![1_u64.into()]);
-    excess.column(vec![2_u64.into()]);
+    excess.column(vec![1_u64.into()].into());
+    excess.column(vec![2_u64.into()].into());
     assert_eq!(
         excess.filled().map(|table| table.as_ref().rows),
         Err(TableError::WrongColumnCount {

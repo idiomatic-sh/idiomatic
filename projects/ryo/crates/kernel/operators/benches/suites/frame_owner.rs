@@ -232,7 +232,7 @@ impl<
         let columns =
             Vec::try_from(output).map_err(|_shared| fixtures::err("union still shared"))?;
         for column in columns {
-            TableFill::column(&mut fill, column);
+            TableFill::column(&mut fill, column.into());
         }
         let validated = fill.filled().map_err(fixtures::err)?;
         let source = worker.as_ref().bound(&validated);
@@ -471,7 +471,7 @@ impl<
                             Vec::try_from(table).map_err(|_shared| OperatorFault::WrongBinding)?;
                         let projection = batch.projection();
                         for column in columns {
-                            projection.column(column);
+                            projection.column(column.into());
                         }
                     }
                 }

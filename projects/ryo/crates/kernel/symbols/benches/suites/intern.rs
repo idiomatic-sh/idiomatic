@@ -167,7 +167,7 @@ pub(crate) fn intern_all(bench: Bencher<'_, '_>, count: u32) {
         .with_inputs(|| {
             (
                 symbols.layer(&FrozenDictionary::default()),
-                Vec::with_capacity(words.len()),
+                ryo_symbols::intern::types::TextIds::from(Vec::with_capacity(words.len())),
             )
         })
         .bench_local_refs(|(dict, ids)| {

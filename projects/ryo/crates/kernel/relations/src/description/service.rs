@@ -1,6 +1,6 @@
 //! Relation descriptions and promises.
 use super::interface::DescriptionServicePort;
-use super::types::{ColumnDescription, DescriptionPoint};
+use super::types::{ColumnDescription, ColumnDescriptions, DescriptionPoint};
 use crate::catalog::types::{
     CatalogField, Class, Column, Folder, OptionalCapability, Provenance, Relation, RelationNotes,
     RelationPromise,
@@ -162,19 +162,18 @@ impl<I: Instruments> DescriptionService<I> {
 impl<I: Instruments> DescriptionServicePort for DescriptionService<I> {
     each_relation!(@declared description);
 
-    fn describe(
-        &self,
-        fields: impl ExactSizeIterator<Item = CatalogField>,
-    ) -> Vec<ColumnDescription> {
-        self.instruments
-            .measure(DescriptionPoint::Columns.into(), || {
-                fields
-                    .map(|field| ColumnDescription {
-                        name: ColumnName::from(<&str>::from(field.name).to_owned()),
-                        kind: field.kind,
-                        words: self.vocabulary_of(field.column),
-                    })
-                    .collect()
-            })
+    fn describe(&self, fields: impl ExactSizeIterator<Item = CatalogField>) -> ColumnDescriptions {
+        ColumnDescriptions(
+            self.instruments
+                .measure(DescriptionPoint::Columns.into(), || {
+                    fields
+                        .map(|field| ColumnDescription {
+                            name: ColumnName::from(<&str>::from(field.name).to_owned()),
+                            kind: field.kind,
+                            words: self.vocabulary_of(field.column),
+                        })
+                        .collect()
+                }),
+        )
     }
 }

@@ -189,7 +189,7 @@ where
             if let Vocabulary::Closed(block) = field.words {
                 let _entry = closed_words.entry(block).or_insert_with(|| ClosedWordSet {
                     owner: self.terms.owner_of(block),
-                    words: self.terms.words_of(block),
+                    words: self.terms.words_of(block).0,
                 });
             }
         }
@@ -206,7 +206,7 @@ where
             key,
             TypedStep {
                 name: StepLabel::Input,
-                fields,
+                fields: fields.0,
                 scope,
                 native_edges,
             },

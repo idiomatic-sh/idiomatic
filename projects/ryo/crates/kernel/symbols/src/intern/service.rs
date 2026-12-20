@@ -2,7 +2,7 @@
 use super::interface::InternServicePort;
 use super::types::{
     Dictionary, DictionaryBytes, DictionaryPoint, DictionaryRestoreFault, DictionarySnapshot,
-    PublishedView, ReadPrefix, SlotEndOffset, SlotOperation,
+    PublishedView, ReadPrefix, SlotEndOffset, SlotOperation, TextIds,
 };
 use crate::history::types::{HistoryPart, WriterLine};
 use crate::lookup::interface::LookupServicePort;
@@ -261,7 +261,7 @@ impl<I: Instruments, L: LookupServicePort + ProbeServicePort> InternServicePort
         &self,
         words: &mut Dictionary,
         input: impl IntoIterator<Item = Result<B, E>>,
-        ids: &mut Vec<TextId>,
+        ids: &mut TextIds,
     ) -> Result<(), E>
     where
         B: AsRef<[u8]>,

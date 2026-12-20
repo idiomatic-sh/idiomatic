@@ -262,7 +262,7 @@ where
                         Candidates::All | Candidates::Pair { .. } => false,
                     });
             if !skip_index {
-                let mut initial = Vec::new();
+                let mut initial = ryo_table::table::types::RowBuffer::default();
                 match candidate {
                     Candidates::Literal { column, key } => {
                         TableRead::matching(source, column, key, &mut initial);
@@ -283,7 +283,7 @@ where
                     .collect::<Vec<_>>();
                 let checks = self.read.compiler.compile_checks(&residual);
                 if checks.is_empty() {
-                    return Ok(initial);
+                    return Ok(initial.0);
                 }
                 let mut kept = Vec::with_capacity(initial.len());
                 let mut predicate = self.read.compiler.predicate()(&checks, &mut self.write.eval);

@@ -51,7 +51,7 @@ fn check(mut service: impl WorkerWriteServicePort<Store = Store>) -> TestTable {
         11.into()
     );
     let mut fill = service.write_filled(&shape);
-    FillColumns::column(&mut fill, vec![37.into()]);
+    FillColumns::column(&mut fill, vec![37.into()].into());
     let (filled, _) = Fill::filled(fill).expect("complete column");
     assert_eq!(filled, TestTable::from_rows(&shape, &[&[37]]));
     assert_eq!(

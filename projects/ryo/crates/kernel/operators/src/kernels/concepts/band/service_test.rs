@@ -517,7 +517,12 @@ impl TableColumnsServicePort for NoRowsOfTable<'_> {
 }
 
 impl TableReadServicePort for NoRowsOfTable<'_> {
-    fn matching(&self, column: ColumnNumber, key: CellWord, into: &mut Vec<RowNumber>) {
+    fn matching(
+        &self,
+        column: ColumnNumber,
+        key: CellWord,
+        into: &mut ryo_table::table::types::RowBuffer,
+    ) {
         assert!(
             matches!(self.lookup, PieceLookup::All),
             "only exhaustive piece lookups may fill a match buffer"

@@ -181,9 +181,9 @@ fn exercise(service: &impl InternServicePort) {
         assert_eq!(service.text(&words, id), value);
     }
     let input = [Ok(b"fresh"), Ok(b"fresh"), Err("stop"), Ok(b"later")];
-    let mut ids = Vec::new();
+    let mut ids = ryo_symbols::intern::types::TextIds::default();
     assert_eq!(service.intern_all(&mut words, input, &mut ids), Err("stop"));
-    assert_eq!(ids, [TextId::from(3), TextId::from(3)]);
+    assert_eq!(ids.as_slice(), [TextId::from(3), TextId::from(3)]);
     assert_eq!(
         service.find(&words, b"later".as_slice().into()),
         TextLookup::Missing

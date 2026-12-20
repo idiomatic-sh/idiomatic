@@ -32,7 +32,7 @@ where
     let shape = crate::run::service_test::worker_shape(&[("name", CellKind::Symbol)]);
     let layout = writer.prepare(&shape);
     let mut fill = writer.write_filled(&layout);
-    fill.column(vec![1.into(), 0.into(), 1.into()]);
+    fill.column(vec![1.into(), 0.into(), 1.into()].into());
     let slot = FillWriterServicePort::filled(fill).expect("one column");
     assert_eq!(writer.raw(&slot).rows(), 3.into());
     assert!(matches!(

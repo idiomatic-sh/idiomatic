@@ -199,6 +199,73 @@ pub struct ColumnDescription {
     pub words: Vocabulary,
 }
 
+/// Ordered column declarations resolved with their vocabularies.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ColumnDescriptions(pub Vec<ColumnDescription>);
+
+impl core::ops::Deref for ColumnDescriptions {
+    type Target = Vec<ColumnDescription>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl core::ops::DerefMut for ColumnDescriptions {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl From<Vec<ColumnDescription>> for ColumnDescriptions {
+    fn from(value: Vec<ColumnDescription>) -> Self {
+        Self(value)
+    }
+}
+
+impl From<ColumnDescriptions> for Vec<ColumnDescription> {
+    fn from(value: ColumnDescriptions) -> Self {
+        value.0
+    }
+}
+
+impl AsRef<[ColumnDescription]> for ColumnDescriptions {
+    fn as_ref(&self) -> &[ColumnDescription] {
+        &self.0
+    }
+}
+
+impl PartialEq<Vec<ColumnDescription>> for ColumnDescriptions {
+    fn eq(&self, other: &Vec<ColumnDescription>) -> bool {
+        self.0 == *other
+    }
+}
+
+impl<const N: usize> PartialEq<[ColumnDescription; N]> for ColumnDescriptions {
+    fn eq(&self, other: &[ColumnDescription; N]) -> bool {
+        self.0.as_slice() == other.as_slice()
+    }
+}
+
+impl IntoIterator for ColumnDescriptions {
+    type Item = ColumnDescription;
+    type IntoIter = std::vec::IntoIter<ColumnDescription>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a ColumnDescriptions {
+    type Item = &'a ColumnDescription;
+    type IntoIter = std::slice::Iter<'a, ColumnDescription>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
 /// Ordered projection of a schema's complete field descriptions.
 #[derive(strum::IntoStaticStr)]
 pub(super) enum DescriptionPoint {

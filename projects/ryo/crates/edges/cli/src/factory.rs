@@ -246,7 +246,7 @@ impl<I: Instruments> TermsServicePort for CliTermsService<I> {
         raw_terms(Off).reason_name(cause)
     }
 
-    fn words_of(&self, block: WordBlock) -> Vec<NameText<'static>> {
+    fn words_of(&self, block: WordBlock) -> ryo_relations::terms::types::WordTexts {
         raw_terms(self.kit.clone()).words_of(block)
     }
 
@@ -325,7 +325,7 @@ impl<I: Instruments> InternServicePort for CliInternService<I> {
         &self,
         words: &mut Dictionary,
         input: impl IntoIterator<Item = Result<B, E>>,
-        ids: &mut Vec<TextId>,
+        ids: &mut ryo_symbols::intern::types::TextIds,
     ) -> Result<(), E>
     where
         B: AsRef<[u8]>,

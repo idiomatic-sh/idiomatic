@@ -193,13 +193,16 @@ impl<C: CatalogServicePort + 'static, W: DescriptionServicePort + 'static>
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        state.0.describe(
-            state
-                .1
-                .declared_fields(state.2)
-                .iter()
-                .map(|&column| state.1.field(column)),
-        )
+        state
+            .0
+            .describe(
+                state
+                    .1
+                    .declared_fields(state.2)
+                    .iter()
+                    .map(|&column| state.1.field(column)),
+            )
+            .0
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where

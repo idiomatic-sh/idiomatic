@@ -334,7 +334,7 @@ impl<const COUNTED: bool, const DIRECT: bool> PackTables for Store<COUNTED, DIRE
             if cells.len() != table.0.rows {
                 return Err(TableError::UnequalColumnLengths);
             }
-            TableFill::column(&mut out, cells);
+            TableFill::column(&mut out, cells.into());
         }
         Ok(TableWrite::finish(out))
     }

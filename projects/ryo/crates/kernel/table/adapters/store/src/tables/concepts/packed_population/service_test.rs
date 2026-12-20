@@ -88,7 +88,7 @@ fn check(service: &impl PackedPopulationServicePort) {
             .collect::<Vec<_>>(),
         vec![RowNumber::from(0), RowNumber::from(1)]
     );
-    let mut rows = Vec::new();
+    let mut rows = ryo_table::table::types::RowBuffer::default();
     let expected = vec![RowNumber::from(2_u32)];
     assert_ne!(rows, expected);
     service.matching_rows(
@@ -463,7 +463,7 @@ fn population_multi_piece_column_cell_and_file_pieces_do_not_materialize() {
         ryo_table::table::types::DirectSlice::Translated
     ));
 
-    let mut matched = Vec::new();
+    let mut matched = ryo_table::table::types::RowBuffer::default();
     reader.matching(
         ColumnNumber::from(1),
         CellWord::from((2_u64 << 32_u32) + 9),

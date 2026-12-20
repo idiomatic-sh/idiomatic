@@ -201,7 +201,12 @@ impl TableColumnsServicePort for CountingReader<'_> {
     }
 }
 impl TableReadServicePort for CountingReader<'_> {
-    fn matching(&self, column: ColumnNumber, key: CellWord, into: &mut Vec<RowNumber>) {
+    fn matching(
+        &self,
+        column: ColumnNumber,
+        key: CellWord,
+        into: &mut ryo_table::table::types::RowBuffer,
+    ) {
         into.clear();
         into.extend_from_slice(self.rows_of(column, key).0);
     }

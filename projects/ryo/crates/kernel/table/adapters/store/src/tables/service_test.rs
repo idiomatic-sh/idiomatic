@@ -358,7 +358,7 @@ fn a_population_hands_its_pieces_in_hand() {
         Ok(table) => table,
         Err(error) => panic!("second population failed: {error:?}"),
     };
-    let mut rows_out = vec![RowNumber::from(999)];
+    let mut rows_out = ryo_table::table::types::RowBuffer(vec![RowNumber::from(999)]);
     store
         .read(&pop_again)
         .matching(ColumnNumber::from(0), CellWord::from(2_u64), &mut rows_out);

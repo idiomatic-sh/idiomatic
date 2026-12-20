@@ -77,7 +77,7 @@ impl TableColumnsServicePort for NullReader {
 }
 
 impl TableReadServicePort for NullReader {
-    fn matching(&self, _: ColumnNumber, _: CellWord, into: &mut Vec<RowNumber>) {
+    fn matching(&self, _: ColumnNumber, _: CellWord, into: &mut super::types::RowBuffer) {
         into.clear();
     }
     fn rows_of(&self, _: ColumnNumber, _: CellWord) -> MatchedRows<'_> {
@@ -91,16 +91,16 @@ impl TableReadServicePort for NullReader {
 struct NullWriter;
 
 impl TableFillServicePort for NullWriter {
-    fn take(&mut self) -> Vec<CellWord> {
-        Vec::new()
+    fn take(&mut self) -> super::types::CellColumn {
+        super::types::CellColumn::default()
     }
-    fn column(&mut self, _: Vec<CellWord>) {}
+    fn column(&mut self, _: super::types::CellColumn) {}
 }
 
 impl TableWriteServicePort for NullWriter {
     type Table = NullHandle;
     fn row(&mut self, _: &[CellWord]) {}
-    fn column(&mut self, _: Vec<CellWord>) {}
+    fn column(&mut self, _: super::types::CellColumn) {}
     fn gather(
         &mut self,
         _: impl ExactSizeIterator<Item = impl Iterator<Item = CellWord>>,
@@ -287,7 +287,7 @@ fn table_ports_compose_on_one_worker() {
     assert_eq!(reader.cell(0.into(), 0.into()), CellWord::from(0));
     assert_eq!(reader.column(0.into()).at(0.into()), CellWord::from(0));
     assert_eq!(reader.rows_of(0.into(), 0.into()).0, []);
-    let mut rows = Vec::new();
+    let mut rows = super::types::RowBuffer::default();
     reader.matching(0.into(), 0.into(), &mut rows);
     assert!(matches!(
         Cursor(&[1.into()]).direct_slice(),
@@ -343,7 +343,7 @@ fn table_ports_compose_on_one_worker() {
     let mut prefix = store.write_prefix(&prepared, renumbered.width(), renumbered.rows());
     prefix.gather(std::iter::empty::<IterEmpty<CellWord>>(), 0.into());
     prefix.append(std::iter::empty::<IterEmpty<CellWord>>(), 0.into());
-    TableWriteServicePort::column(&mut prefix, Vec::new());
+    TableWriteServicePort::column(&mut prefix, super::types::CellColumn::default());
     let retained = store.write_retained(&prepared, 0.into()).finish();
     store.release(prefix.finish());
     store.release(retained);

@@ -84,11 +84,11 @@ impl FillWriterServicePort for CountingWriter {
     }
 }
 impl TableFillServicePort for CountingWriter {
-    fn column(&mut self, cells: Vec<CellWord>) {
-        self.cols.push(cells);
+    fn column(&mut self, cells: ryo_table::table::types::CellColumn) {
+        self.cols.push(cells.0);
     }
-    fn take(&mut self) -> Vec<CellWord> {
-        self.spare.pop().unwrap_or_default()
+    fn take(&mut self) -> ryo_table::table::types::CellColumn {
+        ryo_table::table::types::CellColumn(self.spare.pop().unwrap_or_default())
     }
 }
 impl TableWriteServicePort for CountingWriter {
@@ -104,9 +104,9 @@ impl TableWriteServicePort for CountingWriter {
         }
         self.rows += 1;
     }
-    fn column(&mut self, cells: Vec<CellWord>) {
+    fn column(&mut self, cells: ryo_table::table::types::CellColumn) {
         assert_eq!(self.rows, cells.len(), "adopted column dimensions");
-        self.cols.push(cells);
+        self.cols.push(cells.0);
     }
     fn gather(
         &mut self,

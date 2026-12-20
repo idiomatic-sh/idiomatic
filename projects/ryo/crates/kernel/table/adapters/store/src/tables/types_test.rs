@@ -92,7 +92,7 @@ pub(crate) fn context_with_instruments<I, R>(
 ) -> Rc<impl WorkerTableServicePort<Kit = I>>
 where
     I: Instruments,
-    R: WorkerRoomServicePort<Start = I::Start>,
+    R: WorkerRoomServicePort<Start = worker_room::types::RoomSpan<I>>,
 {
     let indexes = Rc::new(indexes());
     let populations =

@@ -20,6 +20,7 @@ use ryo_language::connection::types::FillExtent;
 use ryo_language::project::concepts::linked::interface::LinkedServicePort;
 
 use ryo_language::CatalogServicePort as _;
+use ryo_language::CellColumn;
 use ryo_language::CellWord;
 use ryo_language::FileId;
 use ryo_language::Relation;
@@ -73,11 +74,12 @@ struct NonReusingSink {
 }
 
 impl TableFill for NonReusingSink {
-    fn take(&mut self) -> Vec<CellWord> {
-        Vec::new()
+    fn take(&mut self) -> CellColumn {
+        CellColumn(Vec::new())
     }
 
-    fn column(&mut self, cells: Vec<CellWord>) {
+    fn column(&mut self, cells: CellColumn) {
+        let cells = cells.0;
         self.columns.push(cells);
     }
 }
