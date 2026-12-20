@@ -1,3 +1,7 @@
+## 0.3.5
+
+Require the sccache setup proof and check crate coverage, bench selection and parallel release gates.
+
 ## 0.3.4
 
 Require one job per crate on every runner, cancellable PR checks and manual releases from verified commits.

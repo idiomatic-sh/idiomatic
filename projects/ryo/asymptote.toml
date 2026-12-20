@@ -20,7 +20,7 @@ timeout-seconds = 1800
 [[tools]]
 id = "cargo-clippy"
 groups = ["clippy"]
-# The merge gate and nightly ratchet workspace diagnostics. Affected crates also run their strict no-deps checks.
+# Local workspace diagnostics. The merge gate runs strict Clippy on each affected crate.
 run = ["bash", "-c", "set -o pipefail; clippy-sarif --version </dev/null >&2 && CARGO_BUILD_JOBS=6 cargo clippy --workspace --all-targets --all-features --locked --message-format=json -- --cap-lints warn | python3 ../../ci/scripts/checks/cargo_diagnostics.py | clippy-sarif"]
 output = "sarif"
 timeout-seconds = 3600
@@ -631,7 +631,7 @@ run = ["python3", "../../ci/scripts/checks/component_timings.py"]
 timeout-seconds = 7200
 [[tools]]
 id = "check-all-targets"
-groups = ["check", "linux-check", "cross-os"]
+groups = ["check", "cross-os"]
 run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "check-all-targets"]
 timeout-seconds = 3600
 [[tools]]
@@ -641,7 +641,7 @@ run = ["python3", "../../ci/scripts/checks/test_benches.py"]
 timeout-seconds = 3600
 [[tools]]
 id = "test-bdd"
-groups = ["check", "linux-check", "cross-os"]
+groups = ["check", "cross-os"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
 run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-bdd"]
 timeout-seconds = 3600
@@ -673,7 +673,7 @@ timeout-seconds = 3600
 id = "cargo-hack"
 groups = ["release-hack"]
 # Each package with no features, each feature alone and the default: one of the slowest checks, so CI's.
-run = ["cargo", "hack", "check", "--workspace", "--each-feature", "--locked"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "hack"]
 timeout-seconds = 3600
 [[tools]]
 id = "cargo-dylint"
@@ -684,7 +684,7 @@ timeout-seconds = 3600
 id = "coverage"
 groups = ["release-coverage"]
 # Line coverage, a report with no threshold: the run fails only when a test does.
-run = ["cargo", "llvm-cov", "nextest", "--workspace", "--all-features", "--locked"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "coverage"]
 timeout-seconds = 3600
 [[tools]]
 id = "cargo-msrv"

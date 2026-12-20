@@ -211,7 +211,7 @@ def test_a_change_under_ryo_e2e_gate_runs_only_ryo_and_closes_over_readers() -> 
     assert plan.products == ("ryo",)
     assert plan.crates == ()
     assert plan.perf_products == ("ryo",)
-    assert plan.skips == ("check-cross-os", "crate")
+    assert plan.skips == ("check-cross-os", "check-coverage", "crate")
     closed = pull_request("tools/perf/e2e-gate/runner/src/gate.rs", built={"tastemaker": {"ryo"}})
     assert closed.products == ("ryo", "tastemaker")
     assert closed.crates == (CrateTarget("tastemaker", "core"), CrateTarget("tastemaker", "cli"))

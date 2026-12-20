@@ -212,7 +212,7 @@ PROFILES: dict[str, Profile] = {
     "pr-crate": check_profile("cargo-nextest"),
     "pr-cross": check_profile("cargo-nextest", nightly=True),
     "pr-cross-api": check_profile("cargo-nextest", "cargo-public-api", "cargo-semver-checks", nightly=True),
-    "pr-release-tests": check_profile("cargo-nextest", "hyperfine", nightly=True),
+    "pr-release-tests": check_profile("hyperfine", nightly=True),
     "pr-coverage": check_profile("cargo-llvm-cov", "cargo-nextest"),
     "pr-release-gates": check_profile("clippy-sarif", "cargo-hack"),
     "pr-msrv": check_profile("cargo-msrv"),

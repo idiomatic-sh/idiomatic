@@ -46,7 +46,7 @@ templates = [
 rules = [
   { rule = "step-adapter-present", include = ["**"], description = "Every step's port has at least one adapter, which the adapter count cannot say for a step with none." },
   { rule = "command-entry", include = ["*/command.py"], description = "The job's command defines `run` and `main`, the two functions its intent test and every CI host call." },
-  { rule = "workflow-test", include = ["workflows_test.py"], description = "The workflow test enforces allowed triggers, one Asymptote call per checking job, shared Tastemaker routing and one job per crate on every runner and manual releases of verified products." },
+  { rule = "workflow-test", include = ["workflows_test.py"], description = "The workflow test enforces allowed triggers, one Asymptote call per checking job, shared Tastemaker routing and sccache setup, one job per crate on every runner and manual releases of verified products." },
   { rule = "no-crate-auditing-scripts", include = ["scripts/**/*.py"], exclude = ["scripts/checks/sdk_api.py"], description = "CI glue scripts and their tests must not import tree-sitter, parse tastemaker.toml/lock, invoke rustdoc JSON, or scrape cargo-test contract receipts." },
 ]
 
@@ -425,6 +425,10 @@ def test_shared_tastemaker_definitions_lint_every_product_and_build_only_tastema
     assert plan.crates == selection.run(ChangesRequest("workflow_dispatch", "tastemaker")).crates
     row, = selection.workspace_rows(plan)
     assert "memory" in row["tests"].split(",")
+
+
+def test_sccache_gha_setup() -> None:
+    """Compiling jobs enable the hosted compiler cache."""
 
 
 def test_check_runs_one_job_per_crate_on_every_runner() -> None:
@@ -811,6 +815,10 @@ def test_shared_tastemaker_definitions_lint_every_product_and_build_only_tastema
     assert plan.crates == selection.run(ChangesRequest("workflow_dispatch", "tastemaker")).crates
     row, = selection.workspace_rows(plan)
     assert "memory" in row["tests"].split(",")
+
+
+def test_sccache_gha_setup() -> None:
+    """Compiling jobs enable the hosted compiler cache."""
 
 
 def test_check_runs_one_job_per_crate_on_every_runner() -> None:
@@ -1256,6 +1264,10 @@ def test_shared_tastemaker_definitions_lint_every_product_and_build_only_tastema
     assert "memory" in row["tests"].split(",")
 
 
+def test_sccache_gha_setup() -> None:
+    """Compiling jobs enable the hosted compiler cache."""
+
+
 def test_check_runs_one_job_per_crate_on_every_runner() -> None:
     check = yaml.safe_load(read(DIRECTORY / "check.yml"))
     assert triggers(check) == {"pull_request", "workflow_dispatch"}
@@ -1668,6 +1680,10 @@ def test_shared_tastemaker_definitions_lint_every_product_and_build_only_tastema
     assert plan.crates == selection.run(ChangesRequest("workflow_dispatch", "tastemaker")).crates
     row, = selection.workspace_rows(plan)
     assert "memory" in row["tests"].split(",")
+
+
+def test_sccache_gha_setup() -> None:
+    """Compiling jobs enable the hosted compiler cache."""
 
 
 def test_check_runs_one_job_per_crate_on_every_runner() -> None:
@@ -2119,6 +2135,10 @@ def test_shared_tastemaker_definitions_lint_every_product_and_build_only_tastema
     assert "memory" in row["tests"].split(",")
 
 
+def test_sccache_gha_setup() -> None:
+    """Compiling jobs enable the hosted compiler cache."""
+
+
 def test_check_runs_one_job_per_crate_on_every_runner() -> None:
     check = yaml.safe_load(read(DIRECTORY / "check.yml"))
     assert triggers(check) == {"pull_request", "workflow_dispatch"}
@@ -2557,6 +2577,10 @@ def test_shared_tastemaker_definitions_lint_every_product_and_build_only_tastema
     assert plan.crates == selection.run(ChangesRequest("workflow_dispatch", "tastemaker")).crates
     row, = selection.workspace_rows(plan)
     assert "memory" in row["tests"].split(",")
+
+
+def test_sccache_gha_setup() -> None:
+    """Compiling jobs enable the hosted compiler cache."""
 
 
 def test_check_runs_one_job_per_crate_on_every_runner() -> None:

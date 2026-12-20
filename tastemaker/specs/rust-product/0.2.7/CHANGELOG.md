@@ -1,3 +1,7 @@
+## 0.2.7
+
+Use asymptote-config 0.17.0 for crate coverage and scoped feature checks.
+
 ## 0.2.6
 
 Use asymptote-config 0.16.0 and cargo-workspace 0.16.2 for scoped checks and optimized test dependencies.

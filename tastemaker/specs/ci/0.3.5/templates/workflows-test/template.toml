@@ -171,6 +171,25 @@ def test_shared_tastemaker_definitions_lint_every_product_and_build_only_tastema
     assert "memory" in row["tests"].split(",")
 
 
+def test_sccache_gha_setup() -> None:
+    action = "actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3"
+    for path in WORKFLOWS:
+        for name, job in yaml.safe_load(read(path))["jobs"].items():
+            steps = job["steps"]
+            setup = [i for i, step in enumerate(steps) if step.get("uses", "").startswith("actions/github-script@")]
+            compiling = any("rustup toolchain install" == step.get("run") for step in steps)
+            if path.name in {"check.yml", "nightly.yml", "benchmarks.yml"} and compiling:
+                index, = setup
+                assert steps[index] == {
+                    "uses": action,
+                    "with": {"script": "require('./.github/scripts/sccache-gha.js')"},
+                }
+                assert any("tools/install.py" in step.get("run", "") for step in steps[:index])
+                assert index < checks(job)[0]
+            else:
+                assert not setup, (path, name)
+
+
 def test_check_runs_one_job_per_crate_on_every_runner() -> None:
     check = yaml.safe_load(read(DIRECTORY / "check.yml"))
     assert triggers(check) == {"pull_request", "workflow_dispatch"}
@@ -181,6 +200,14 @@ def test_check_runs_one_job_per_crate_on_every_runner() -> None:
     jobs = check["jobs"]
     crates = "${{ fromJSON(needs.changes.outputs.crates) }}"
     assert jobs["crate"]["strategy"] == {"fail-fast": False, "matrix": {"include": crates}}
+    assert jobs["check-coverage"]["strategy"] == jobs["crate"]["strategy"]
+    for name in ("crate", "check-coverage"):
+        assert jobs[name]["steps"][-1]["env"]["CI_PACKAGES"] == "${{ matrix.package }}"
+    assert jobs["crate"]["steps"][-1]["env"]["CHECK_GROUPS"] == "${{ matrix.groups }},test-benches"
+    assert jobs["check-release-tests"]["strategy"]["matrix"]["suite"] == ["linux-check", "smoke"]
+    assert jobs["check-release-gates"]["strategy"]["matrix"]["suite"] == [
+        "release-clippy", "release-hack", "release-resolution"
+    ]
     cross = jobs["check-cross-os"]
     assert cross["strategy"] == {
         "fail-fast": False,
@@ -535,6 +562,25 @@ def test_shared_tastemaker_definitions_lint_every_product_and_build_only_tastema
     assert "memory" in row["tests"].split(",")
 
 
+def test_sccache_gha_setup() -> None:
+    action = "actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3"
+    for path in WORKFLOWS:
+        for name, job in yaml.safe_load(read(path))["jobs"].items():
+            steps = job["steps"]
+            setup = [i for i, step in enumerate(steps) if step.get("uses", "").startswith("actions/github-script@")]
+            compiling = any("rustup toolchain install" == step.get("run") for step in steps)
+            if path.name in {"check.yml", "nightly.yml", "benchmarks.yml"} and compiling:
+                index, = setup
+                assert steps[index] == {
+                    "uses": action,
+                    "with": {"script": "require('./.github/scripts/sccache-gha.js')"},
+                }
+                assert any("tools/install.py" in step.get("run", "") for step in steps[:index])
+                assert index < checks(job)[0]
+            else:
+                assert not setup, (path, name)
+
+
 def test_check_runs_one_job_per_crate_on_every_runner() -> None:
     check = yaml.safe_load(read(DIRECTORY / "check.yml"))
     assert triggers(check) == {"pull_request", "workflow_dispatch"}
@@ -545,6 +591,14 @@ def test_check_runs_one_job_per_crate_on_every_runner() -> None:
     jobs = check["jobs"]
     crates = "${{ fromJSON(needs.changes.outputs.crates) }}"
     assert jobs["crate"]["strategy"] == {"fail-fast": False, "matrix": {"include": crates}}
+    assert jobs["check-coverage"]["strategy"] == jobs["crate"]["strategy"]
+    for name in ("crate", "check-coverage"):
+        assert jobs[name]["steps"][-1]["env"]["CI_PACKAGES"] == "${{ matrix.package }}"
+    assert jobs["crate"]["steps"][-1]["env"]["CHECK_GROUPS"] == "${{ matrix.groups }},test-benches"
+    assert jobs["check-release-tests"]["strategy"]["matrix"]["suite"] == ["linux-check", "smoke"]
+    assert jobs["check-release-gates"]["strategy"]["matrix"]["suite"] == [
+        "release-clippy", "release-hack", "release-resolution"
+    ]
     cross = jobs["check-cross-os"]
     assert cross["strategy"] == {
         "fail-fast": False,

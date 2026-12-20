@@ -547,7 +547,7 @@ def test_isolated_instrumentation_check_refuses_cargo_install_without_nightly_fl
     ("pr-crate", {"cargo-nextest"}, False),
     ("pr-cross", {"cargo-nextest"}, True),
     ("pr-cross-api", {"cargo-nextest", "cargo-semver-checks", "cargo-public-api"}, True),
-    ("pr-release-tests", {"cargo-nextest", "hyperfine"}, True),
+    ("pr-release-tests", {"hyperfine"}, True),
     ("pr-coverage", {"cargo-nextest", "cargo-llvm-cov"}, False),
     ("pr-release-gates", {"cargo-hack", "clippy-sarif"}, False),
     ("pr-msrv", {"cargo-msrv"}, False),
@@ -603,6 +603,8 @@ WRAPPERS = {
     "component-timings": {"git", "cargo"},
     "check-all-targets": {"cargo"},
     "test-default": {"cargo", "cargo-nextest"},
+    "coverage": {"cargo", "cargo-llvm-cov", "cargo-nextest"},
+    "cargo-hack": {"cargo", "cargo-hack"},
     "test-bdd": {"cargo"},
     "test-benches": {"cargo"},
     "test-doc": {"cargo", "python3"},
@@ -636,11 +638,13 @@ def check_selections(planner, name, product, profile, groups):
         return [(profile, "cross-os"), (profile + "-api", "cross-os,api")]
     if name == "check-perf":
         return [(profile, "pr-perf"), (profile, "pr-perf-main")]
+    if name == "check-release-gates":
+        return [(profile, suite) for suite in ("release-clippy", "release-hack", "release-resolution")]
     if name in {"check-release-tests", "crate"}:
         plan = planner.run(Request("workflow_dispatch", product))
         if name == "crate":
-            return [(profile, row["groups"]) for row in plan.shards()]
-        return [(profile, planner.workspace_rows(plan)[0]["tests"]), (profile, "default-tests"), (profile, "test-benches"), (profile, "smoke")]
+            return [(profile, row["groups"] + ",test-benches") for row in plan.shards()]
+        return [(profile, planner.workspace_rows(plan)[0]["tests"]), (profile, "smoke")]
     return [(profile, groups)]
 
 

@@ -4,7 +4,7 @@
 |---|---:|---:|
 | [TM tool bugs](#tm-tool-bugs) | 8 | 0 |
 | [TM tool updates](#tm-tool-updates) | 1 | 14 |
-| [Asset bugs](#asset-bugs) | 137 | 28 |
+| [Asset bugs](#asset-bugs) | 138 | 28 |
 | [Asset updates](#asset-updates) | 4 | 11 |
 
 Counts come from all checked and unchecked entries in each section, including previously uncounted rows. Entries 13 and 19 track two aspects of the same cross-crate collision. A check means the stated behavior was verified. **Verified locally** means a local run passed while release verification is pending. **Released** means a published binary passed. **Open PR** means the fix was demonstrated on the branch and is still awaiting merge. A workaround, partial result or unshipped prototype stays unchecked.
@@ -44,6 +44,7 @@ Use the tool sections for behavior shared across projects. Use the asset section
 
 ## Asset bugs
 
+- [x] **The checkout path affected format version scenarios.** Running `tm validate rule/no-format-versions@` in a checkout ending in `-v2` reported the generated `tastemaker.toml` in all five scenarios. The fixture now selects `**/*.rs` like the production rule. All five scenarios pass in the same checkout.
 - [ ] **The temporary-directory check confuses storage with a method name.** An in-memory parser worker called `scratch()` triggered `no-temp-in-use-cases`. The worker now names its result `parser_scratch()`. Prove the rule distinguishes file-system capability from an unrelated receiver with the same method name before closing this.
 - [x] **The provider template and host contract drifted.** Open PRs [#1147](https://github.com/idiomatic-sh/idiomatic/pull/1147) through [#1153](https://github.com/idiomatic-sh/idiomatic/pull/1153). Go, CSS and JSON compile with the language host as their only direct Ryo runtime dependency. In disposable CSS copies, deleting or replacing the SDK reader macro, importing a fixture helper under an alias and importing a kernel type triggered the reader, fixture and provider import checks respectively.
 - [ ] **A measured reset can leave the previous file in memory.** CSS and JSON now check the retained contents after reset. With only the cleanup body disabled, both controls fail. The Go unit test also failed when its selected reset was skipped. Apply a populated input and an independent postcondition to each provider with reusable state. Keep the checks in executable Rust.

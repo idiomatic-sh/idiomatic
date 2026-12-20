@@ -5,6 +5,7 @@ from __future__ import annotations
 import functools
 import json
 import re
+import shutil
 import subprocess
 import tomllib
 from pathlib import Path
@@ -188,6 +189,51 @@ def test_there_are_workflows_to_hold() -> None:
     assert {path.name for path in WORKFLOWS} == {"benchmarks.yml", "check.yml", "nightly.yml", "release-pr.yml", "release.yml"}
 
 
+def test_sccache_gha_setup() -> None:
+    action = "actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3"
+    for path in WORKFLOWS:
+        for name, job in yaml.safe_load(read(path))["jobs"].items():
+            steps = job["steps"]
+            setup = [i for i, step in enumerate(steps) if step.get("uses", "").startswith("actions/github-script@")]
+            compiling = any("rustup toolchain install" == step.get("run") for step in steps)
+            if path.name in {"check.yml", "nightly.yml", "benchmarks.yml"} and compiling:
+                index, = setup
+                assert steps[index] == {
+                    "uses": action,
+                    "with": {"script": "require('./.github/scripts/sccache-gha.js')"},
+                }
+                assert any("tools/install.py" in step.get("run", "") for step in steps[:index])
+                assert index < checks(job)[0]
+            else:
+                assert not setup, (path, name)
+
+
+def test_sccache_action_exports_only_masked_cache_settings(tmp_path) -> None:
+    script = ROOT / ".github/scripts/sccache-gha.js"
+    node = shutil.which("node")
+    assert node
+    settings = {
+        "ACTIONS_CACHE_URL": "https://cache.example/",
+        "ACTIONS_RESULTS_URL": "https://results.example/",
+        "ACTIONS_CACHE_SERVICE_V2": "True",
+        "ACTIONS_RUNTIME_TOKEN": "test%token",
+    }
+    output = tmp_path / "env"
+    env = {**settings, "GITHUB_ENV": str(output), "UNRELATED": "private"}
+    result = subprocess.run([node, script], env=env, capture_output=True, text=True, check=True)
+    assert result.stdout == "::add-mask::test%25token\n"
+    assert result.stderr == ""
+    assert sorted(read(output).splitlines()) == sorted(
+        f"{key}={value}" for key, value in {**settings, "SCCACHE_GHA_ENABLED": "true"}.items()
+    )
+    for token in ("", "invalid\nOTHER=value", "invalid\rOTHER=value"):
+        output.unlink(missing_ok=True)
+        result = subprocess.run(
+            [node, script], env={**env, "ACTIONS_RUNTIME_TOKEN": token}, capture_output=True
+        )
+        assert result.returncode and not result.stdout and not output.exists()
+
+
 def test_every_cargo_step_has_sccache_or_disables_the_wrapper() -> None:
     assert tomllib.loads(read(ROOT / ".cargo/config.toml"))["build"]["rustc-wrapper"] == "sccache"
     for path in WORKFLOWS:
@@ -213,6 +259,10 @@ def test_every_cargo_step_has_sccache_or_disables_the_wrapper() -> None:
                 wrapper = env.get("RUSTC_WRAPPER", "sccache")
                 context = (path.name, name, command or action)
                 assert wrapper == ("sccache" if installed else ""), context
+                if action.startswith("Swatinem/rust-cache@"):
+                    assert not installed and step["env"]["RUSTC_WRAPPER"] == "", context
+                if name == "root" or path.name == "release.yml":
+                    assert env["CARGO_BUILD_RUSTC_WRAPPER"] == "", context
 
 
 def test_no_workflow_or_pr_asymptote_tool_invokes_cargo_install_or_cargo_run_manifest_path() -> None:
@@ -400,14 +450,18 @@ def gate_problems(workflow: dict) -> list[str]:
     found += [f"{name} is skipped when {each.get('if')}" for name, each in jobs.items() if name != VERDICT and each.get("if") != CONDITIONS.get(name)]
     if jobs["check-lint"]["strategy"]["matrix"] != {"product": "${{ fromJSON(needs.changes.outputs.lint_products) }}"}:
         found.append("check-lint must run for every selected lint product")
-    for name in ("check-dylint", "check-coverage", "check-release-gates"):
-        if jobs[name]["strategy"]["matrix"] != {"product": PRODUCTS_MATRIX}:
-            found.append(f"{name} must run each changed product")
+    if jobs["check-dylint"]["strategy"]["matrix"] != {"product": PRODUCTS_MATRIX}:
+        found.append("check-dylint must run each changed product")
+    if jobs["check-release-gates"]["strategy"] != {
+        "fail-fast": False,
+        "matrix": {"workspace": WORKSPACES_MATRIX, "suite": ["release-clippy", "release-hack", "release-resolution"]},
+    }:
+        found.append("check-release-gates must run each release gate independently")
     if jobs["check-msrv"]["strategy"]["matrix"] != {"include": WORKSPACES_MATRIX}:
         found.append("check-msrv must run each changed workspace")
     if jobs["check-release-tests"]["strategy"] != {
         "fail-fast": False,
-        "matrix": {"workspace": WORKSPACES_MATRIX, "suite": ["linux-check", "default-tests", "test-benches", "smoke"]},
+        "matrix": {"workspace": WORKSPACES_MATRIX, "suite": ["linux-check", "smoke"]},
     }:
         found.append("check-release-tests must run every Linux suite independently for each changed workspace")
     if jobs.get("check-perf", {}).get("strategy", {}).get("matrix") != {"product": PERF_PRODUCTS_MATRIX}:
@@ -498,7 +552,11 @@ def test_check_yml_is_a_parallel_product_scoped_gate() -> None:
     assert crate_install["env"]["PRODUCT"] == "${{ matrix.product }}"
     assert [step for step in crate_steps if "asymptote check" in step.get("run", "")] == [
         {
-            "env": {"PRODUCT": "${{ matrix.product }}", "CHECK_GROUPS": "${{ matrix.groups }}"},
+            "env": {
+                "PRODUCT": "${{ matrix.product }}",
+                "CI_PACKAGES": "${{ matrix.package }}",
+                "CHECK_GROUPS": "${{ matrix.groups }},test-benches",
+            },
             "run": 'asymptote check --format github --timings=tree --root "projects/$PRODUCT" --groups "$CHECK_GROUPS"',
         }
     ]
@@ -612,10 +670,10 @@ def test_product_scoped_pr_selection() -> None:
     assert gate.workspace_rows(changed("projects/ryo/Cargo.lock"))[0]["packages"] == ""
     # E2E-gate-only PR runs Ryo workspace checks without crate shards.
     assert changed("tools/perf/e2e-gate/runner/src/gate.rs") == ChangesPlan(
-        products=("ryo",), crates=(), perf_products=("ryo",), skips=("check-cross-os", "crate")
+        products=("ryo",), crates=(), perf_products=("ryo",), skips=("check-cross-os", "check-coverage", "crate")
     )
     assert changed("tools/perf/e2e-gate/runner/src/main.rs") == ChangesPlan(
-        products=("ryo",), crates=(), perf_products=("ryo",), skips=("check-cross-os", "crate")
+        products=("ryo",), crates=(), perf_products=("ryo",), skips=("check-cross-os", "check-coverage", "crate")
     )
     # README-only or skill-only PR runs ZERO products and skips every decided job.
     assert changed("README.md", "LICENSE") == ChangesPlan(
@@ -745,6 +803,14 @@ def test_check_runs_one_job_per_crate_on_every_runner() -> None:
     jobs = check["jobs"]
     crates = "${{ fromJSON(needs.changes.outputs.crates) }}"
     assert jobs["crate"]["strategy"] == {"fail-fast": False, "matrix": {"include": crates}}
+    assert jobs["check-coverage"]["strategy"] == jobs["crate"]["strategy"]
+    for name in ("crate", "check-coverage"):
+        assert jobs[name]["steps"][-1]["env"]["CI_PACKAGES"] == "${{ matrix.package }}"
+    assert jobs["crate"]["steps"][-1]["env"]["CHECK_GROUPS"] == "${{ matrix.groups }},test-benches"
+    assert jobs["check-release-tests"]["strategy"]["matrix"]["suite"] == ["linux-check", "smoke"]
+    assert jobs["check-release-gates"]["strategy"]["matrix"]["suite"] == [
+        "release-clippy", "release-hack", "release-resolution"
+    ]
     cross = jobs["check-cross-os"]
     assert cross["strategy"] == {
         "fail-fast": False,
@@ -817,12 +883,13 @@ def test_cached_merge_checks_select_their_profiles_and_groups() -> None:
     assert cross["runs-on"] == "${{ matrix.runner }}"
     assert cross["defaults"]["run"]["shell"] == "bash"
     assert cross["steps"][-1]["env"]["CHECK_GROUPS"] == "${{ matrix.runner == 'macos-26' && matrix.crate.macos_groups || 'cross-os' }}"
+    assert jobs["check-release-gates"]["steps"][-1]["env"]["CHECK_GROUPS"] == "${{ matrix.suite }}"
     assert jobs["check-release-tests"]["steps"][-1]["env"]["CHECK_GROUPS"] == (
         "${{ matrix.suite == 'linux-check' && matrix.workspace.tests || matrix.suite }}"
     )
     for name, profile, groups, key in [
         ("check-cross-os", "pr-cross", '"$CHECK_GROUPS"', ""),
-        ("check-release-gates", "pr-release-gates", "clippy,release-clippy,release-hack,release-resolution", "release-gates-"),
+        ("check-release-gates", "pr-release-gates", '"$CHECK_GROUPS"', "release-gates-${{ matrix.suite }}-"),
         ("check-release-tests", "pr-release-tests", '"$CHECK_GROUPS"', "release-tests-${{ matrix.suite }}-"),
         ("check-coverage", "pr-coverage", "release-coverage", "llvm-cov-"),
         ("check-msrv", "pr-msrv", "release-msrv", "msrv-${{ matrix.msrv }}-"),
@@ -838,13 +905,14 @@ def test_cached_merge_checks_select_their_profiles_and_groups() -> None:
             product = "${{ matrix.crate.product }}"
         assert steps[-1]["env"]["PRODUCT"] == product
         scoped = [step for step in steps if "CI_PACKAGES" in step.get("env", {})]
-        if name in {"check-cross-os", "check-release-tests"}:
-            assert scoped == [steps[-1]]
-            assert scoped[0]["env"]["CI_PACKAGES"] == (
-                "${{ matrix.crate.package }}" if job is cross else "${{ matrix.workspace.packages }}"
-            )
-        else:
-            assert not scoped
+        scopes = {
+            "check-cross-os": "${{ matrix.crate.package }}",
+            "check-release-gates": "${{ matrix.workspace.packages }}",
+            "check-coverage": "${{ matrix.package }}",
+            "crate": "${{ matrix.package }}",
+        }
+        assert scoped == ([steps[-1]] if name in scopes else [])
+        assert steps[-1]["env"].get("CI_PACKAGES") == scopes.get(name)
         if groups:
             assert steps[-1]["run"] == f'asymptote check --format github --timings=tree --root "projects/$PRODUCT" --groups {groups}'
         assert any(step.get("run") == f"uv run --script tools/install.py --profile {profile} --no-build" for step in steps)
@@ -853,7 +921,7 @@ def test_cached_merge_checks_select_their_profiles_and_groups() -> None:
         assert cache["cache-workspace-crates"] is True
         assert cache["shared-key"] == "${{ runner.os }}-${{ runner.arch }}-" + key + product
         assert cache["workspaces"] == "projects/" + product + " -> ../../target" + ("/llvm-cov-target" if name == "check-coverage" else "")
-        writers = {"check-cross-os": "${{ matrix.crate.first }}", "crate": "${{ matrix.first }}"}
+        writers = {"check-cross-os": "${{ matrix.crate.first }}", "crate": "${{ matrix.first }}", "check-coverage": "${{ matrix.first }}"}
         assert cache["save-if"] == writers.get(name, True)
         restore, save = [step for step in steps if step.get("uses", "").startswith("actions/cache/")]
         assert restore["with"] == save["with"]
@@ -1159,9 +1227,10 @@ def test_ryo_ownership_contracts_and_bench_tool() -> None:
             tool = small_tools[f"{short}/test"]
             assert tool["run"] == ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail", "-p", pkg]
             assert {f"crate/{short}", "crate-test", "check", "pr", "pr-test"} <= set(tool["groups"])
-    tm_tools = {t["id"]: t for t in tomllib.loads(read(ROOT / "projects/tastemaker/asymptote.toml"))["tools"]}
-    assert {"pr", "pr-clippy"} <= set(tm_tools["clippy-benches"]["groups"])
-    assert "--benches" in " ".join(tm_tools["clippy-benches"]["run"])
+            clippy = small_tools[f"{short}/clippy"]
+            assert clippy["run"] == ["cargo", "clippy", "--locked", "--all-features", "--no-deps", "--all-targets", "-p", pkg]
+            assert clippy["target"] == tool["target"]
+            assert {f"crate/{short}", "crate-clippy", "pr", "pr-clippy"} <= set(clippy["groups"])
     asy_tools = {t["id"]: t for t in tomllib.loads(read(ROOT / "projects/asymptote/asymptote.toml"))["tools"]}
     assert {"crate/core", "memory", "pr", "pr-test"} <= set(asy_tools["memory-allocation"]["groups"])
 
@@ -1170,7 +1239,7 @@ def test_pr_bench_clippy_selects_every_tracked_benchmark() -> None:
     """Check benchmark target selection for tastemaker with the same Git pathspec semantics as Asymptote."""
     root = ROOT / "projects/tastemaker"
     tools = tomllib.loads(read(root / "asymptote.toml"))["tools"]
-    target = next(tool["target"] for tool in tools if tool["id"] == "clippy-benches")
+    targets = [tool["target"] for tool in tools if "crate-clippy" in tool["groups"] and "--all-targets" in tool["run"]]
 
     def tracked(*globs: str) -> set[str]:
         command = ["git", "ls-files", "--", *(f":(glob){glob}" for glob in globs)]
@@ -1178,7 +1247,7 @@ def test_pr_bench_clippy_selects_every_tracked_benchmark() -> None:
 
     benches = tracked("**/benches/**")
     assert benches
-    assert tracked(target) == benches
+    assert benches <= tracked(*targets)
 
 
 def test_every_asymptote_target_glob_is_valid_git_pathspec_matching_tracked_files() -> None:
@@ -1332,9 +1401,13 @@ def test_upfront_groups_prove_each_platform_and_partition_linux_without_duplicat
     for check in members("cross-os"):
         assert by_id[check]["run"] == ["python3", "../../ci/scripts/checks/cargo_scope.py", check]
     assert by_id["test-benches"]["run"] == ["python3", "../../ci/scripts/checks/test_benches.py"]
-    assert next(t["run"] for t in tools if t["id"] == "coverage") == [
-        "cargo", "llvm-cov", "nextest", "--workspace", "--all-features", "--locked"
-    ]
+    assert members("release-coverage") == {"coverage"}
+    assert members("release-hack") == {"cargo-hack"}
+    assert members("release-resolution") == {"fresh-resolution"}
+    assert members("release-clippy") == {"cargo-clippy-default"}
+    assert members("linux-check") == {"cargo-doc", "test-operators-doc" if product == "ryo" else "test-doc"}
+    for tool, command in [("coverage", "coverage"), ("cargo-hack", "hack")]:
+        assert by_id[tool]["run"] == ["python3", "../../ci/scripts/checks/cargo_scope.py", command]
     assert members("release-dylint") == {"cargo-dylint"}
     assert bool(members("pr-perf")) == bool(members("pr-perf-main")) == (product in PERF_PRODUCTS)
     gate = changes_composition.build()
@@ -1345,8 +1418,8 @@ def test_upfront_groups_prove_each_platform_and_partition_linux_without_duplicat
     assert row["msrv"] == tomllib.loads(read(ROOT / "projects" / product / "Cargo.toml"))["workspace"]["package"]["rust-version"]
     for perf in ("pr-perf", "pr-perf-main"):
         buckets = [members("lint"), members("release-dylint"), members("release-coverage"), members("release-msrv"),
-                   members("clippy", "release-clippy", "release-hack", "release-resolution"), members(*row["tests"].split(",")),
-                   members("default-tests"), members("test-benches"), members("smoke")]
+                   members("release-clippy", "release-hack", "release-resolution"), members(*row["tests"].split(",")),
+                   members("cross-os"), members("test-benches"), members("smoke")]
         buckets.extend(members(*shard["groups"].split(",")) for shard in plan.shards())
         if plan.perf_products:
             buckets.append(members(perf))
@@ -1354,9 +1427,9 @@ def test_upfront_groups_prove_each_platform_and_partition_linux_without_duplicat
         for bucket in buckets:
             assert bucket and seen.isdisjoint(bucket), (product, seen & bucket)
             seen |= bucket
-        expected = members("lint", "clippy", "check", "memory", "python-release")
+        expected = members("lint", "check", "memory", "python-release")
         expected |= {tool["id"] for tool in tools if any(group.startswith("release-") for group in tool["groups"])}
-        assert len(expected) == (102 if product == "ryo" else 21)
+        assert len(expected) == (101 if product == "ryo" else 20)
         assert seen == expected | members(perf, "crate-clippy"), product
 
 
@@ -1437,7 +1510,7 @@ def test_check_caches_have_one_writer_per_key_and_no_automatic_uv_saves():
                     "((matrix.runner == 'macos-26' && matrix.crate.macos_writer) || "
                     "(matrix.runner != 'macos-26' && matrix.crate.first)) && steps.cargo_bin_cache.outputs.cache-hit != 'true'"
                 )
-            elif name == "crate":
+            elif name in {"crate", "check-coverage", "check-release-gates"}:
                 assert step["if"] == "strategy.job-index == 0 && steps.cargo_bin_cache.outputs.cache-hit != 'true'"
             elif name == "check-release-tests":
                 assert "matrix.suite == 'linux-check'" in step["if"]

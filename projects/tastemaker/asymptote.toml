@@ -31,23 +31,6 @@ output = "sarif"
 timeout-seconds = 3600
 
 [[tools]]
-id = "cargo-clippy-pr"
-groups = ["pr", "pr-clippy"]
-# Local pr-clippy checks benches when they change. The merge gate and nightly run cargo-clippy on all targets.
-run = ["bash", "-c", "set -o pipefail; clippy-sarif --version </dev/null >&2 && CARGO_BUILD_JOBS=6 cargo clippy --workspace --lib --bins --tests --examples --all-features --locked --message-format=json -- --cap-lints warn | python3 ../../ci/scripts/checks/cargo_diagnostics.py | clippy-sarif"]
-output = "sarif"
-timeout-seconds = 3600
-
-[[tools]]
-id = "clippy-benches"
-groups = ["pr", "pr-clippy"]
-target = "**/benches/**"
-# Clippy bench targets whenever a PR edits any benchmark file.
-run = ["bash", "-c", "set -o pipefail; clippy-sarif --version </dev/null >&2 && CARGO_BUILD_JOBS=6 cargo clippy --workspace --benches --all-features --locked --message-format=json -- --cap-lints warn | python3 ../../ci/scripts/checks/cargo_diagnostics.py | clippy-sarif"]
-output = "sarif"
-timeout-seconds = 3600
-
-[[tools]]
 id = "sdk-api"
 groups = ["api"]
 # The SDK's public API under [workspace.metadata.api]: what it leaks, what it records and what it breaks; a product that names none passes.
@@ -55,6 +38,13 @@ run = ["uv", "run", "../../ci/scripts/checks/sdk_api.py"]
 timeout-seconds = 3600
 
 # --- values (crates/values) ---
+
+[[tools]]
+id = "values/clippy"
+groups = ["crate/values", "crate-clippy", "pr", "pr-clippy"]
+target = "crates/values/**"
+run = ["cargo", "clippy", "--locked", "--all-features", "--no-deps", "--all-targets", "-p", "idiomatic-sh-tastemaker-values"]
+timeout-seconds = 3600
 
 [[tools]]
 id = "values/test"
@@ -66,6 +56,13 @@ timeout-seconds = 3600
 # --- core (crates/core) ---
 
 [[tools]]
+id = "core/clippy"
+groups = ["crate/core", "crate-clippy", "pr", "pr-clippy"]
+target = "crates/core/**"
+run = ["cargo", "clippy", "--locked", "--all-features", "--no-deps", "--all-targets", "-p", "idiomatic-sh-tastemaker-core"]
+timeout-seconds = 3600
+
+[[tools]]
 id = "core/test"
 groups = ["crate/core", "crate-test", "check", "pr", "pr-test"]
 target = "crates/core/**"
@@ -73,6 +70,13 @@ run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail
 timeout-seconds = 3600
 
 # --- cli (cli) ---
+
+[[tools]]
+id = "cli/clippy"
+groups = ["crate/cli", "crate-clippy", "pr", "pr-clippy"]
+target = "cli/**"
+run = ["cargo", "clippy", "--locked", "--all-features", "--no-deps", "--all-targets", "-p", "idiomatic-sh-tastemaker"]
+timeout-seconds = 3600
 
 [[tools]]
 id = "cli/test"
@@ -83,7 +87,7 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "check-all-targets"
-groups = ["check", "linux-check", "cross-os"]
+groups = ["check", "cross-os"]
 run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "check-all-targets"]
 timeout-seconds = 3600
 
@@ -95,7 +99,7 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "test-bdd"
-groups = ["check", "linux-check", "cross-os"]
+groups = ["check", "cross-os"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
 run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-bdd"]
 timeout-seconds = 3600
@@ -135,7 +139,7 @@ timeout-seconds = 3600
 id = "cargo-hack"
 groups = ["release-hack"]
 # Each package with no features, each feature alone and the default: one of the slowest checks, so CI's.
-run = ["cargo", "hack", "check", "--workspace", "--each-feature", "--locked"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "hack"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -148,7 +152,7 @@ timeout-seconds = 3600
 id = "coverage"
 groups = ["release-coverage"]
 # Line coverage, a report with no threshold: the run fails only when a test does.
-run = ["cargo", "llvm-cov", "nextest", "--workspace", "--all-features", "--locked"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "coverage"]
 timeout-seconds = 3600
 
 [[tools]]

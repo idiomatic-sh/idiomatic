@@ -19,7 +19,9 @@ let synchronized = select l."file" as "file" from released as l join bases as r 
 let routing = select * from module-functions where name = "test_shared_tastemaker_definitions_lint_every_product_and_build_only_tastemaker";
 let covered = select l."file" as "file" from synchronized as l join routing as r on l."file" = r."file";
 let matrices = select * from module-functions where name = "test_check_runs_one_job_per_crate_on_every_runner";
-let complete = select l."file" as "file" from covered as l join matrices as r on l."file" = r."file";
+let scoped = select l."file" as "file" from covered as l join matrices as r on l."file" = r."file";
+let cache-tests = select * from module-functions where name = "test_sccache_gha_setup";
+let complete = select l."file" as "file" from scoped as l join cache-tests as r on l."file" = r."file";
 let findings = antijoin(left=tests, right=complete, left-on=["file"], right-on=["file"]);
 emit findings subject "file" key("file");
 '''
@@ -27,16 +29,20 @@ emit findings subject "file" key("file");
 [diagnostic]
 primary = "file"
 message = "`ci/workflows_test.py` does not test the workflows"
-help = "Define `test_check_runs_one_job_per_crate_on_every_runner`, `test_shared_tastemaker_definitions_lint_every_product_and_build_only_tastemaker`, `test_synchronize_uses_the_base_branch_even_with_a_before_sha`, `test_every_workflow_runs_only_on_its_allowed_triggers`, `test_every_workflow_checks_through_one_asymptote_call` and `test_manual_release_tags_verified_main_and_publishes_only_from_tags` at module level in `ci/workflows_test.py`, as the `workflows-test` template writes them: they read every `.github/workflows/*.yml` and assert that it starts only on its allowed triggers and that each job that checks ends in one `asymptote check` call. An ignore is never the fix."
+help = "Define `test_sccache_gha_setup`, `test_check_runs_one_job_per_crate_on_every_runner`, `test_shared_tastemaker_definitions_lint_every_product_and_build_only_tastemaker`, `test_synchronize_uses_the_base_branch_even_with_a_before_sha`, `test_every_workflow_runs_only_on_its_allowed_triggers`, `test_every_workflow_checks_through_one_asymptote_call` and `test_manual_release_tags_verified_main_and_publishes_only_from_tags` at module level in `ci/workflows_test.py`, as the `workflows-test` template writes them: they read every `.github/workflows/*.yml` and assert that it starts only on its allowed triggers and that each job that checks ends in one `asymptote check` call. An ignore is never the fix."
 
 [given]
 include = ['ci/**']
 
 [[scenarios]]
 id = 'tests-read-workflows'
-scenario = 'The workflow test defines all six tests.'
+scenario = 'The workflow test defines all seven tests.'
 given.files.'ci/workflows_test.py' = '''
 """The repository's workflows."""
+
+
+def test_sccache_gha_setup() -> None:
+    """Compiling jobs enable the hosted compiler cache."""
 
 
 def test_every_workflow_runs_only_on_its_allowed_triggers() -> None:
@@ -104,6 +110,10 @@ given.files.'ci/workflows_test.py' = '''
 """The repository's workflows, whose check call is never tested."""
 
 
+def test_sccache_gha_setup() -> None:
+    """Compiling jobs enable the hosted compiler cache."""
+
+
 def test_every_workflow_runs_only_on_its_allowed_triggers() -> None:
     """Every workflow starts only on its allowed triggers."""
 '''
@@ -116,6 +126,10 @@ id = 'missing-release-proof'
 scenario = 'The workflow tests omit the manual release contract.'
 given.files.'ci/workflows_test.py' = '''
 """The repository's workflows."""
+
+
+def test_sccache_gha_setup() -> None:
+    """Compiling jobs enable the hosted compiler cache."""
 
 
 def test_every_workflow_runs_only_on_its_allowed_triggers() -> None:
@@ -148,6 +162,10 @@ given.files.'ci/workflows_test.py' = '''
 """The repository's workflows."""
 
 
+def test_sccache_gha_setup() -> None:
+    """Compiling jobs enable the hosted compiler cache."""
+
+
 def test_every_workflow_runs_only_on_its_allowed_triggers() -> None:
     """Every workflow starts only on its allowed triggers."""
 
@@ -172,6 +190,10 @@ id = 'missing-shared-routing-proof'
 scenario = 'The workflow tests omit shared Tastemaker routing.'
 given.files.'ci/workflows_test.py' = '''
 """The repository's workflows."""
+
+
+def test_sccache_gha_setup() -> None:
+    """Compiling jobs enable the hosted compiler cache."""
 
 
 def test_every_workflow_runs_only_on_its_allowed_triggers() -> None:
@@ -204,12 +226,48 @@ given.files.'ci/workflows_test.py' = '''
 """The repository's workflows."""
 
 
+def test_sccache_gha_setup() -> None:
+    """Compiling jobs enable the hosted compiler cache."""
+
+
 def test_every_workflow_runs_only_on_its_allowed_triggers() -> None:
     """Every workflow starts only on its allowed triggers."""
 
 
 def test_every_workflow_checks_through_one_asymptote_call() -> None:
     """Every workflow is a thin edge over `asymptote check`."""
+
+
+def test_synchronize_uses_the_base_branch_even_with_a_before_sha() -> None:
+    """PR updates use the base branch."""
+
+
+def test_manual_release_tags_verified_main_and_publishes_only_from_tags() -> None:
+    """Release consumes the upstream verdict."""
+
+
+def test_shared_tastemaker_definitions_lint_every_product_and_build_only_tastemaker(monkeypatch) -> None:
+    """Shared definitions select lint for every product and full checks for Tastemaker."""
+'''
+then.findings = [{ path = 'ci/workflows_test.py' }]
+
+[[scenarios]]
+id = 'missing-cache-proof'
+scenario = 'The workflow test omits the compiler cache setup proof.'
+given.files.'ci/workflows_test.py' = '''
+"""The repository's workflows."""
+
+
+def test_every_workflow_runs_only_on_its_allowed_triggers() -> None:
+    """Every workflow starts only on its allowed triggers."""
+
+
+def test_every_workflow_checks_through_one_asymptote_call() -> None:
+    """Every workflow is a thin edge over `asymptote check`."""
+
+
+def test_check_runs_one_job_per_crate_on_every_runner() -> None:
+    """One job per crate and platform."""
 
 
 def test_synchronize_uses_the_base_branch_even_with_a_before_sha() -> None:

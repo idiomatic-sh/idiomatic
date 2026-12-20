@@ -33,7 +33,7 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "check-all-targets"
-groups = ["check", "linux-check", "cross-os"]
+groups = ["check", "cross-os"]
 run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "check-all-targets"]
 timeout-seconds = 3600
 
@@ -52,7 +52,7 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "test-bdd"
-groups = ["check", "linux-check", "cross-os"]
+groups = ["check", "cross-os"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
 run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-bdd"]
 timeout-seconds = 3600
@@ -84,7 +84,7 @@ timeout-seconds = 3600
 id = "cargo-hack"
 groups = ["release-hack"]
 # Each package with no features, each feature alone and the default: one of the slowest checks, so CI's.
-run = ["cargo", "hack", "check", "--workspace", "--each-feature", "--locked"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "hack"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -97,7 +97,7 @@ timeout-seconds = 3600
 id = "coverage"
 groups = ["release-coverage"]
 # Line coverage, a report with no threshold: the run fails only when a test does.
-run = ["cargo", "llvm-cov", "nextest", "--workspace", "--all-features", "--locked"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "coverage"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -163,7 +163,7 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "check-all-targets"
-groups = ["check", "linux-check", "cross-os"]
+groups = ["check", "cross-os"]
 run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "check-all-targets"]
 timeout-seconds = 3600
 
@@ -182,7 +182,7 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "test-bdd"
-groups = ["check", "linux-check", "cross-os"]
+groups = ["check", "cross-os"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
 run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-bdd"]
 timeout-seconds = 3600
@@ -214,7 +214,7 @@ timeout-seconds = 3600
 id = "cargo-hack"
 groups = ["release-hack"]
 # Each package with no features, each feature alone and the default: one of the slowest checks, so CI's.
-run = ["cargo", "hack", "check", "--workspace", "--each-feature", "--locked"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "hack"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -227,7 +227,7 @@ timeout-seconds = 3600
 id = "coverage"
 groups = ["release-coverage"]
 # Line coverage, a report with no threshold: the run fails only when a test does.
-run = ["cargo", "llvm-cov", "nextest", "--workspace", "--all-features", "--locked"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "coverage"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -289,7 +289,7 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "check-all-targets"
-groups = ["check", "linux-check", "cross-os"]
+groups = ["check", "cross-os"]
 run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "check-all-targets"]
 timeout-seconds = 3600
 
@@ -308,7 +308,7 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "test-bdd"
-groups = ["check", "linux-check", "cross-os"]
+groups = ["check", "cross-os"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
 run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-bdd"]
 timeout-seconds = 3600
@@ -340,7 +340,7 @@ timeout-seconds = 3600
 id = "cargo-hack"
 groups = ["release-hack"]
 # Each package with no features, each feature alone and the default: one of the slowest checks, so CI's.
-run = ["cargo", "hack", "check", "--workspace", "--each-feature", "--locked"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "hack"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -353,7 +353,7 @@ timeout-seconds = 3600
 id = "coverage"
 groups = ["release-coverage"]
 # Line coverage, a report with no threshold: the run fails only when a test does.
-run = ["cargo", "llvm-cov", "nextest", "--workspace", "--all-features", "--locked"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "coverage"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -415,7 +415,7 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "check-all-targets"
-groups = ["check", "linux-check", "cross-os"]
+groups = ["check", "cross-os"]
 run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "check-all-targets"]
 timeout-seconds = 3600
 
@@ -434,7 +434,7 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "test-bdd"
-groups = ["check", "linux-check", "cross-os"]
+groups = ["check", "cross-os"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
 run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-bdd"]
 timeout-seconds = 3600
@@ -466,7 +466,7 @@ timeout-seconds = 3600
 id = "cargo-hack"
 groups = ["release-hack"]
 # Each package with no features, each feature alone and the default: one of the slowest checks, so CI's.
-run = ["cargo", "hack", "check", "--workspace", "--each-feature", "--locked"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "hack"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -479,7 +479,7 @@ timeout-seconds = 3600
 id = "coverage"
 groups = ["release-coverage"]
 # Line coverage, a report with no threshold: the run fails only when a test does.
-run = ["cargo", "llvm-cov", "nextest", "--workspace", "--all-features", "--locked"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "coverage"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -546,7 +546,7 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "check-all-targets"
-groups = ["check", "linux-check", "cross-os"]
+groups = ["check", "cross-os"]
 run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "check-all-targets"]
 timeout-seconds = 3600
 
@@ -565,7 +565,7 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "test-bdd"
-groups = ["check", "linux-check", "cross-os"]
+groups = ["check", "cross-os"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
 run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-bdd"]
 timeout-seconds = 3600
@@ -597,7 +597,7 @@ timeout-seconds = 3600
 id = "cargo-hack"
 groups = ["release-hack"]
 # Each package with no features, each feature alone and the default: one of the slowest checks, so CI's.
-run = ["cargo", "hack", "check", "--workspace", "--each-feature", "--locked"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "hack"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -610,7 +610,7 @@ timeout-seconds = 3600
 id = "coverage"
 groups = ["release-coverage"]
 # Line coverage, a report with no threshold: the run fails only when a test does.
-run = ["cargo", "llvm-cov", "nextest", "--workspace", "--all-features", "--locked"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "coverage"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -672,7 +672,7 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "check-all-targets"
-groups = ["check", "linux-check", "cross-os"]
+groups = ["check", "cross-os"]
 run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "check-all-targets"]
 timeout-seconds = 3600
 
@@ -691,7 +691,7 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "test-bdd"
-groups = ["check", "linux-check", "cross-os"]
+groups = ["check", "cross-os"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
 run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-bdd"]
 timeout-seconds = 3600
@@ -723,7 +723,7 @@ timeout-seconds = 3600
 id = "cargo-hack"
 groups = ["release-hack"]
 # Each package with no features, each feature alone and the default: one of the slowest checks, so CI's.
-run = ["cargo", "hack", "check", "--workspace", "--each-feature", "--locked"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "hack"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -736,7 +736,7 @@ timeout-seconds = 3600
 id = "coverage"
 groups = ["release-coverage"]
 # Line coverage, a report with no threshold: the run fails only when a test does.
-run = ["cargo", "llvm-cov", "nextest", "--workspace", "--all-features", "--locked"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "coverage"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -796,7 +796,7 @@ timeout-seconds = 1800
 
 [[tools]]
 id = "check-all-targets"
-groups = ["check", "linux-check", "cross-os"]
+groups = ["check", "cross-os"]
 run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "check-all-targets"]
 timeout-seconds = 3600
 
@@ -815,7 +815,7 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "test-bdd"
-groups = ["check", "linux-check", "cross-os"]
+groups = ["check", "cross-os"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
 run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-bdd"]
 timeout-seconds = 3600
@@ -847,7 +847,7 @@ timeout-seconds = 3600
 id = "cargo-hack"
 groups = ["release-hack"]
 # Each package with no features, each feature alone and the default: one of the slowest checks, so CI's.
-run = ["cargo", "hack", "check", "--workspace", "--each-feature", "--locked"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "hack"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -860,7 +860,7 @@ timeout-seconds = 3600
 id = "coverage"
 groups = ["release-coverage"]
 # Line coverage, a report with no threshold: the run fails only when a test does.
-run = ["cargo", "llvm-cov", "nextest", "--workspace", "--all-features", "--locked"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "coverage"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -927,7 +927,7 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "check-all-targets"
-groups = ["check", "linux-check", "cross-os"]
+groups = ["check", "cross-os"]
 run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "check-all-targets"]
 timeout-seconds = 3600
 
@@ -939,7 +939,7 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "test-bdd"
-groups = ["check", "linux-check", "cross-os"]
+groups = ["check", "cross-os"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
 run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-bdd"]
 timeout-seconds = 3600
@@ -971,7 +971,7 @@ timeout-seconds = 3600
 id = "cargo-hack"
 groups = ["release-hack"]
 # Each package with no features, each feature alone and the default: one of the slowest checks, so CI's.
-run = ["cargo", "hack", "check", "--workspace", "--each-feature", "--locked"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "hack"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -984,7 +984,7 @@ timeout-seconds = 3600
 id = "coverage"
 groups = ["release-coverage"]
 # Line coverage, a report with no threshold: the run fails only when a test does.
-run = ["cargo", "llvm-cov", "nextest", "--workspace", "--all-features", "--locked"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "coverage"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -1053,7 +1053,7 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "check-all-targets"
-groups = ["check", "linux-check", "cross-os"]
+groups = ["check", "cross-os"]
 run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "check-all-targets"]
 timeout-seconds = 3600
 
@@ -1097,7 +1097,7 @@ timeout-seconds = 3600
 id = "cargo-hack"
 groups = ["release-hack"]
 # Each package with no features, each feature alone and the default: one of the slowest checks, so CI's.
-run = ["cargo", "hack", "check", "--workspace", "--each-feature", "--locked"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "hack"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -1110,7 +1110,7 @@ timeout-seconds = 3600
 id = "coverage"
 groups = ["release-coverage"]
 # Line coverage, a report with no threshold: the run fails only when a test does.
-run = ["cargo", "llvm-cov", "nextest", "--workspace", "--all-features", "--locked"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "coverage"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -1176,7 +1176,7 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "check-all-targets"
-groups = ["check", "linux-check", "cross-os"]
+groups = ["check", "cross-os"]
 run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "check-all-targets"]
 timeout-seconds = 3600
 
@@ -1195,7 +1195,7 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "test-bdd"
-groups = ["check", "linux-check", "cross-os"]
+groups = ["check", "cross-os"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
 run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-bdd"]
 timeout-seconds = 3600
@@ -1220,7 +1220,7 @@ timeout-seconds = 3600
 id = "cargo-hack"
 groups = ["release-hack"]
 # Each package with no features, each feature alone and the default: one of the slowest checks, so CI's.
-run = ["cargo", "hack", "check", "--workspace", "--each-feature", "--locked"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "hack"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -1233,7 +1233,7 @@ timeout-seconds = 3600
 id = "coverage"
 groups = ["release-coverage"]
 # Line coverage, a report with no threshold: the run fails only when a test does.
-run = ["cargo", "llvm-cov", "nextest", "--workspace", "--all-features", "--locked"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "coverage"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -1260,6 +1260,9 @@ timeout-seconds = 7200
 
 '''
 then.findings = [
+  { rule = 'asymptote-config#template', path = 'asymptote.toml' },
+  { rule = 'asymptote-config#template', path = 'asymptote.toml' },
+  { rule = 'asymptote-config#template', path = 'asymptote.toml' },
   { rule = 'asymptote-config#template', path = 'asymptote.toml' },
   { rule = 'asymptote-config#template', path = 'asymptote.toml' },
   { rule = 'asymptote-config#template', path = 'asymptote.toml' },
@@ -1301,7 +1304,7 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "check-all-targets"
-groups = ["check", "linux-check", "cross-os"]
+groups = ["check", "cross-os"]
 run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "check-all-targets"]
 timeout-seconds = 3600
 
@@ -1320,7 +1323,7 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "test-bdd"
-groups = ["check", "linux-check", "cross-os"]
+groups = ["check", "cross-os"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
 run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-bdd"]
 timeout-seconds = 3600
@@ -1344,7 +1347,7 @@ timeout-seconds = 3600
 id = "cargo-hack"
 groups = ["release-hack"]
 # Each package with no features, each feature alone and the default: one of the slowest checks, so CI's.
-run = ["cargo", "hack", "check", "--workspace", "--each-feature", "--locked"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "hack"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -1357,7 +1360,7 @@ timeout-seconds = 3600
 id = "coverage"
 groups = ["release-coverage"]
 # Line coverage, a report with no threshold: the run fails only when a test does.
-run = ["cargo", "llvm-cov", "nextest", "--workspace", "--all-features", "--locked"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "coverage"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -1424,7 +1427,7 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "check-all-targets"
-groups = ["check", "linux-check", "cross-os"]
+groups = ["check", "cross-os"]
 run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "check-all-targets"]
 timeout-seconds = 3600
 
@@ -1443,7 +1446,7 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "test-bdd"
-groups = ["check", "linux-check", "cross-os"]
+groups = ["check", "cross-os"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
 run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-bdd"]
 timeout-seconds = 3600
@@ -1467,7 +1470,7 @@ timeout-seconds = 3600
 id = "cargo-hack"
 groups = ["release-hack"]
 # Each package with no features, each feature alone and the default: one of the slowest checks, so CI's.
-run = ["cargo", "hack", "check", "--workspace", "--each-feature", "--locked"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "hack"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -1480,7 +1483,7 @@ timeout-seconds = 3600
 id = "coverage"
 groups = ["release-coverage"]
 # Line coverage, a report with no threshold: the run fails only when a test does.
-run = ["cargo", "llvm-cov", "nextest", "--workspace", "--all-features", "--locked"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "coverage"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -1507,6 +1510,7 @@ timeout-seconds = 7200
 
 '''
 then.findings = [
+  { rule = 'asymptote-config#template', path = 'asymptote.toml' },
   { rule = 'asymptote-config#template', path = 'asymptote.toml' },
   { rule = 'asymptote-config#template', path = 'asymptote.toml' },
   { rule = 'asymptote-config#template', path = 'asymptote.toml' },
@@ -1547,7 +1551,7 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "check-all-targets"
-groups = ["check", "linux-check", "cross-os"]
+groups = ["check", "cross-os"]
 run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "check-all-targets"]
 timeout-seconds = 3600
 
@@ -1566,7 +1570,7 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "test-bdd"
-groups = ["check", "linux-check", "cross-os"]
+groups = ["check", "cross-os"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
 run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-bdd"]
 timeout-seconds = 3600
@@ -1604,7 +1608,7 @@ timeout-seconds = 3600
 id = "coverage"
 groups = ["release-coverage"]
 # Line coverage, a report with no threshold: the run fails only when a test does.
-run = ["cargo", "llvm-cov", "nextest", "--workspace", "--all-features", "--locked"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "coverage"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -1631,8 +1635,6 @@ timeout-seconds = 7200
 
 '''
 then.findings = [
-  { rule = 'asymptote-config#template', path = 'asymptote.toml' },
-  { rule = 'asymptote-config#template', path = 'asymptote.toml' },
   { rule = 'asymptote-config#template', path = 'asymptote.toml' },
   { rule = 'asymptote-config#template', path = 'asymptote.toml' },
   { rule = 'asymptote-config#template', path = 'asymptote.toml' },
@@ -1673,7 +1675,7 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "check-all-targets"
-groups = ["check", "linux-check", "cross-os"]
+groups = ["check", "cross-os"]
 run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "check-all-targets"]
 timeout-seconds = 3600
 
@@ -1692,7 +1694,7 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "test-bdd"
-groups = ["check", "linux-check", "cross-os"]
+groups = ["check", "cross-os"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
 run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-bdd"]
 timeout-seconds = 3600
@@ -1724,14 +1726,14 @@ timeout-seconds = 3600
 id = "cargo-hack"
 groups = ["release-hack"]
 # Each package with no features, each feature alone and the default: one of the slowest checks, so CI's.
-run = ["cargo", "hack", "check", "--workspace", "--each-feature", "--locked"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "hack"]
 timeout-seconds = 3600
 
 [[tools]]
 id = "coverage"
 groups = ["release-coverage"]
 # Line coverage, a report with no threshold: the run fails only when a test does.
-run = ["cargo", "llvm-cov", "nextest", "--workspace", "--all-features", "--locked"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "coverage"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -1798,7 +1800,7 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "check-all-targets"
-groups = ["check", "linux-check", "cross-os"]
+groups = ["check", "cross-os"]
 run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "check-all-targets"]
 timeout-seconds = 3600
 
@@ -1817,7 +1819,7 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "test-bdd"
-groups = ["check", "linux-check", "cross-os"]
+groups = ["check", "cross-os"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
 run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-bdd"]
 timeout-seconds = 3600
@@ -1849,7 +1851,7 @@ timeout-seconds = 3600
 id = "cargo-hack"
 groups = ["release-hack"]
 # Each package with no features, each feature alone and the default: one of the slowest checks, so CI's.
-run = ["cargo", "hack", "check", "--workspace", "--each-feature", "--locked"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "hack"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -1882,7 +1884,6 @@ timeout-seconds = 7200
 
 '''
 then.findings = [
-  { rule = 'asymptote-config#template', path = 'asymptote.toml' },
   { rule = 'asymptote-config#template', path = 'asymptote.toml' },
   { rule = 'asymptote-config#template', path = 'asymptote.toml' },
   { rule = 'asymptote-config#template', path = 'asymptote.toml' },
@@ -1923,7 +1924,7 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "check-all-targets"
-groups = ["check", "linux-check", "cross-os"]
+groups = ["check", "cross-os"]
 run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "check-all-targets"]
 timeout-seconds = 3600
 
@@ -1942,7 +1943,7 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "test-bdd"
-groups = ["check", "linux-check", "cross-os"]
+groups = ["check", "cross-os"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
 run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-bdd"]
 timeout-seconds = 3600
@@ -1974,7 +1975,7 @@ timeout-seconds = 3600
 id = "cargo-hack"
 groups = ["release-hack"]
 # Each package with no features, each feature alone and the default: one of the slowest checks, so CI's.
-run = ["cargo", "hack", "check", "--workspace", "--each-feature", "--locked"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "hack"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -1987,7 +1988,7 @@ timeout-seconds = 3600
 id = "coverage"
 groups = ["release-coverage"]
 # Line coverage, a report with no threshold: the run fails only when a test does.
-run = ["cargo", "llvm-cov", "nextest", "--workspace", "--all-features", "--locked"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "coverage"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -2059,7 +2060,7 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "check-all-targets"
-groups = ["check", "linux-check", "cross-os"]
+groups = ["check", "cross-os"]
 run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "check-all-targets"]
 timeout-seconds = 3600
 
@@ -2078,7 +2079,7 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "test-bdd"
-groups = ["check", "linux-check", "cross-os"]
+groups = ["check", "cross-os"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
 run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-bdd"]
 timeout-seconds = 3600
@@ -2110,7 +2111,7 @@ timeout-seconds = 3600
 id = "cargo-hack"
 groups = ["release-hack"]
 # Each package with no features, each feature alone and the default: one of the slowest checks, so CI's.
-run = ["cargo", "hack", "check", "--workspace", "--each-feature", "--locked"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "hack"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -2123,7 +2124,7 @@ timeout-seconds = 3600
 id = "coverage"
 groups = ["release-coverage"]
 # Line coverage, a report with no threshold: the run fails only when a test does.
-run = ["cargo", "llvm-cov", "nextest", "--workspace", "--all-features", "--locked"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "coverage"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -2189,7 +2190,7 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "check-all-targets"
-groups = ["check", "linux-check", "cross-os"]
+groups = ["check", "cross-os"]
 run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "check-all-targets"]
 timeout-seconds = 3600
 
@@ -2208,7 +2209,7 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "test-bdd"
-groups = ["check", "linux-check", "cross-os"]
+groups = ["check", "cross-os"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
 run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-bdd"]
 timeout-seconds = 3600
@@ -2240,7 +2241,7 @@ timeout-seconds = 3600
 id = "cargo-hack"
 groups = ["release-hack"]
 # Each package with no features, each feature alone and the default: one of the slowest checks, so CI's.
-run = ["cargo", "hack", "check", "--workspace", "--each-feature", "--locked"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "hack"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -2253,7 +2254,7 @@ timeout-seconds = 3600
 id = "coverage"
 groups = ["release-coverage"]
 # Line coverage, a report with no threshold: the run fails only when a test does.
-run = ["cargo", "llvm-cov", "nextest", "--workspace", "--all-features", "--locked"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "coverage"]
 timeout-seconds = 3600
 
 [[tools]]

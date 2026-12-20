@@ -228,7 +228,7 @@ class UseCase:
         if not products:
             skips.extend(BUILD_JOBS)
         elif not crates:
-            skips.append("check-cross-os")
+            skips.extend(("check-cross-os", "check-coverage"))
         if not crates:
             skips.append("crate")
         if not perf_products:
@@ -236,7 +236,7 @@ class UseCase:
         return Plan(products, tuple(crates), perf_products, tuple(skips), lint_only, frozenset(lock_products))
 
     def crate_rows(self, plan: Plan) -> list[dict[str, str | bool]]:
-        """Both matrices use the same crates. Choose one cache writer per product and macOS tool profile."""
+        """All crate matrices use the same rows. Choose one cache writer per product and macOS tool profile."""
         packages = {product: dict(self.manifest.crates(product)) for product in plan.products}
         api = {product: self.groups.api_package(product) for product in plan.products}
         seen_products = set()

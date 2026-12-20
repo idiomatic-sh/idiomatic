@@ -1,3 +1,7 @@
+## 0.17.0
+
+Scope coverage and feature checks to CI_PACKAGES. Run all-target checks and BDD in cross-os.
+
 ## 0.16.0
 
 Scope Cargo checks, Nextest, BDD and benches to CI_PACKAGES when supplied.

@@ -42,7 +42,7 @@ message = "`{text}` is a format version"
 help = "Delete it and the code that checks it: a store that does not decode is empty and rebuilt (never migrated), and a file a person writes is read as it is today. Name a store file for what it holds, without a version (`manifest.postcard`, not `manifest-v4.postcard`). A release version comes from `env!(\"CARGO_PKG_VERSION\")`."
 
 [given]
-include = ['**']
+include = ['**/*.rs']
 files.'Cargo.toml' = '''
 [package]
 name = "fixture"
