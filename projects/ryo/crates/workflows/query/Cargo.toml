@@ -40,16 +40,16 @@ object.workspace = true
 postcard.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
-ryo_engine = { package = "idiomatic-sh-ryo-engine", path = "../../engine", version = "0.2.0" }
-ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../languages/interface", version = "0.2.0" }
-ryo_operators = { package = "idiomatic-sh-ryo-operators", path = "../../kernel/operators", version = "0.2.0" }
-ryo_plan = { package = "idiomatic-sh-ryo-plan", path = "../../kernel/plan", version = "0.2.0" }
-ryo_programs = { package = "idiomatic-sh-ryo-programs", path = "../../kernel/programs", version = "0.2.0" }
-ryo_relations = { package = "idiomatic-sh-ryo-relations", path = "../../kernel/relations", version = "0.2.0" }
-ryo_ryoql = { package = "idiomatic-sh-ryo-ryoql", path = "../../kernel/ryoql", version = "0.2.0" }
-ryo_symbols = { package = "idiomatic-sh-ryo-symbols", path = "../../kernel/symbols", version = "0.2.0" }
-ryo_table = { package = "idiomatic-sh-ryo-table", path = "../../kernel/table/interface", version = "0.2.0" }
-ryo_tree = { package = "idiomatic-sh-ryo-tree", path = "../../kernel/tree", version = "0.2.0" }
+ryo_engine = { package = "idiomatic-sh-ryo-engine", path = "../../engine", version = "0.3.0" }
+ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../languages/interface", version = "0.3.0" }
+ryo_operators = { package = "idiomatic-sh-ryo-operators", path = "../../kernel/operators", version = "0.3.0" }
+ryo_plan = { package = "idiomatic-sh-ryo-plan", path = "../../kernel/plan", version = "0.3.0" }
+ryo_programs = { package = "idiomatic-sh-ryo-programs", path = "../../kernel/programs", version = "0.3.0" }
+ryo_relations = { package = "idiomatic-sh-ryo-relations", path = "../../kernel/relations", version = "0.3.0" }
+ryo_ryoql = { package = "idiomatic-sh-ryo-ryoql", path = "../../kernel/ryoql", version = "0.3.0" }
+ryo_symbols = { package = "idiomatic-sh-ryo-symbols", path = "../../kernel/symbols", version = "0.3.0" }
+ryo_table = { package = "idiomatic-sh-ryo-table", path = "../../kernel/table/interface", version = "0.3.0" }
+ryo_tree = { package = "idiomatic-sh-ryo-tree", path = "../../kernel/tree", version = "0.3.0" }
 serde.workspace = true
 sysinfo.workspace = true
 tempfile.workspace = true
@@ -57,7 +57,7 @@ thiserror.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
-ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../languages/interface", version = "0.2.0", features = ["testing"] }
+ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../languages/interface", version = "0.3.0", features = ["testing"] }
 cargo_metadata.workspace = true
 cucumber.workspace = true
 dhat.workspace = true

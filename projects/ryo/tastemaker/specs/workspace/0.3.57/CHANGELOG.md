@@ -1,3 +1,7 @@
+## 0.3.57
+
+Bump Ryo workspace version parameter to `0.3.0`.
+
 ## 0.3.56
 
 Bump `rust-product` to `0.2.3` (`asymptote-config@0.13.0`) for per-crate test and doctest tools.

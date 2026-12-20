@@ -16,12 +16,12 @@ autotests = false
 name = "ryo_json"
 
 [dependencies]
-ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", version = "0.2.0" }
+ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", version = "0.3.0" }
 strum.workspace = true
 jsonc-parser = "=0.34.0"
 
 [dev-dependencies]
-ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", version = "0.2.0", features = ["testing"] }
+ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", version = "0.3.0", features = ["testing"] }
 ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../../tools/perf/runners/replay" }
 ryo_provider_fixtures = { package = "idiomatic-sh-ryo-provider-fixtures", path = "../../../../tools/provider-fixtures" }
 dhat.workspace = true
