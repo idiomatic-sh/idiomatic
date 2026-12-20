@@ -7,7 +7,8 @@ import pytest
 from ci.changes.builds.interface import Builds, WorkspaceCrates
 from ci.changes.diff.interface import Diff
 from ci.changes.manifest.interface import Manifest
-from ci.changes.use_case import DECIDED, CrateTarget, Refused, Request, UseCase
+from ci.changes.use_case import DECIDED, CrateTarget, Plan, Refused, Request, UseCase
+from ci.groups.use_case_test import FakeManifest as FakeGroups
 
 DEFAULT_GRAPHS: dict[str, WorkspaceCrates] = {
     "ryo": WorkspaceCrates(
@@ -74,7 +75,10 @@ class FakeDiff(Diff):
         self.changed = paths
         self.seen_bases: list[str] = []
 
-    def paths(self, base: str = "") -> tuple[str, ...]:
+    def pending_versions(self) -> frozenset[str]:
+        return frozenset()
+
+    def paths(self, base: str = "", *, push: bool = False) -> tuple[str, ...]:
         self.seen_bases.append(base)
         return self.changed
 
@@ -89,6 +93,9 @@ class FakeBuilds(Builds):
     ) -> None:
         self.table = {} if built is None else built
         self.graphs = DEFAULT_GRAPHS if graphs is None else graphs
+
+    def msrv(self, product: str) -> str:
+        return "1.97"
 
     def built_on(self, product: str) -> frozenset[str]:
         return frozenset(self.table.get(product, set()))
@@ -125,7 +132,7 @@ def job(
     built: dict[str, set[str]] | None = None,
     named: dict[str, set[str]] | None = None,
 ) -> UseCase:
-    return UseCase(FakeDiff(paths), FakeBuilds(built), FakeManifest(named))
+    return UseCase(FakeDiff(paths), FakeBuilds(built), FakeManifest(named), FakeGroups({}))
 
 
 def pull_request(
@@ -139,8 +146,6 @@ def pull_request(
 def test_a_change_to_root_only_documents_runs_no_products() -> None:
     plan = pull_request("README.md", "LICENSE", "_typos.toml")
     assert plan.products == ()
-    assert plan.clippy_products == ()
-    assert plan.dylint_products == ()
     assert plan.crates == ()
     assert plan.perf_products == ()
     assert plan.skips == DECIDED
@@ -156,11 +161,9 @@ def test_agent_instructions_are_root_documents_and_preserve_product_changes() ->
 def test_a_change_inside_ryo_closes_over_affected_crates_only() -> None:
     cli_only = pull_request("projects/ryo/crates/edges/cli/src/main.rs", "projects/ryo/CHANGELOG.md")
     assert cli_only.products == ("ryo",)
-    assert cli_only.clippy_products == ()
-    assert cli_only.dylint_products == ("ryo",)
     assert cli_only.crates == (CrateTarget("ryo", "cli"),)
     assert cli_only.perf_products == ("ryo",)
-    assert cli_only.skips == ("check-clippy",)
+    assert cli_only.skips == ()
 
     table_change = pull_request("projects/ryo/crates/kernel/table/interface/src/lib.rs")
     assert table_change.crates == (
@@ -203,21 +206,17 @@ def test_a_lockfile_edit_triggers_only_lock_owning_crates() -> None:
     plan = pull_request("projects/ryo/.asymptote/operations/abc.lock")
     assert plan.products == ("ryo",)
     assert plan.crates == (CrateTarget("ryo", "engine"),)
-    assert plan.skips == ("check-clippy",)
+    assert plan.skips == ()
 
 
 def test_a_change_under_ryo_e2e_gate_runs_only_ryo_and_closes_over_readers() -> None:
     plan = pull_request("tools/perf/e2e-gate/runner/src/gate.rs", "tools/perf/e2e-gate/runner/src/main.rs")
     assert plan.products == ("ryo",)
-    assert plan.clippy_products == ()
-    assert plan.dylint_products == ("ryo",)
     assert plan.crates == ()
     assert plan.perf_products == ("ryo",)
-    assert plan.skips == ("check-clippy", "crate")
+    assert plan.skips == ("crate",)
     closed = pull_request("tools/perf/e2e-gate/runner/src/gate.rs", built={"tastemaker": {"ryo"}})
     assert closed.products == ("ryo", "tastemaker")
-    assert closed.clippy_products == ("tastemaker",)
-    assert closed.dylint_products == ("ryo", "tastemaker")
     assert closed.crates == (CrateTarget("tastemaker", "core"), CrateTarget("tastemaker", "cli"))
     assert closed.perf_products == ("ryo",)
     assert closed.skips == ()
@@ -226,8 +225,6 @@ def test_a_change_under_ryo_e2e_gate_runs_only_ryo_and_closes_over_readers() -> 
 def test_a_change_inside_asymptote_runs_only_asymptote() -> None:
     plan = pull_request("projects/asymptote/tastemaker.lock")
     assert plan.products == ("asymptote",)
-    assert plan.clippy_products == ("asymptote",)
-    assert plan.dylint_products == ("asymptote",)
     assert plan.crates == (CrateTarget("asymptote", "core"), CrateTarget("asymptote", "cli"))
     assert plan.perf_products == ()
     assert plan.skips == ("check-perf",)
@@ -273,8 +270,6 @@ def test_the_readers_are_closed_over_local_builds_and_manifest_targets() -> None
 def test_a_shared_path_checks_every_product_and_crate(path: str) -> None:
     plan = pull_request(path)
     assert plan.products == ("ryo", "tastemaker", "asymptote")
-    assert plan.clippy_products == ("tastemaker", "asymptote")
-    assert plan.dylint_products == ("ryo", "tastemaker", "asymptote")
     assert plan.crates == (
         CrateTarget("ryo", "table"),
         CrateTarget("ryo", "engine"),
@@ -292,6 +287,7 @@ def test_a_shared_path_checks_every_product_and_crate(path: str) -> None:
     ("path", "refusal"),
     [
         ("docs/guide.md", "docs/guide.md is neither shared nor the root's alone: name it in SHARED or ROOT_ONLY of ci/changes/use_case.py"),
+        ("projects/nope/docs/file.md", "projects/nope/docs/file.md is in no product's directory: ryo, tastemaker, asymptote"),
         ("projects/nope/src/lib.rs", "projects/nope/src/lib.rs is in no product's directory: ryo, tastemaker, asymptote"),
         ("projects/ryo", "projects/ryo is in no product's directory: ryo, tastemaker, asymptote"),
         ("README.md/x", "README.md/x is neither shared nor the root's alone: name it in SHARED or ROOT_ONLY of ci/changes/use_case.py"),
@@ -306,25 +302,19 @@ def test_a_path_no_list_names_is_refused_not_guessed(path: str, refusal: str) ->
 def test_a_push_checks_every_product_and_a_hand_run_the_one_it_names() -> None:
     pushed = job().run(Request("push", ""))
     assert pushed.products == ("ryo", "tastemaker", "asymptote")
-    assert pushed.clippy_products == ("tastemaker", "asymptote")
-    assert pushed.dylint_products == ("ryo", "tastemaker", "asymptote")
     assert len(pushed.crates) == 7
     assert pushed.perf_products == ("ryo",)
     assert pushed.skips == ()
     handed = job().run(Request("workflow_dispatch", "asymptote"))
     assert handed.products == ("asymptote",)
-    assert handed.clippy_products == ("asymptote",)
-    assert handed.dylint_products == ("asymptote",)
     assert handed.crates == (CrateTarget("asymptote", "core"), CrateTarget("asymptote", "cli"))
     assert handed.perf_products == ()
     assert handed.skips == ("check-perf",)
     handed_ryo = job().run(Request("workflow_dispatch", "ryo"))
     assert handed_ryo.products == ("ryo",)
-    assert handed_ryo.clippy_products == ()
-    assert handed_ryo.dylint_products == ("ryo",)
     assert handed_ryo.crates == (CrateTarget("ryo", "table"), CrateTarget("ryo", "engine"), CrateTarget("ryo", "cli"))
     assert handed_ryo.perf_products == ("ryo",)
-    assert handed_ryo.skips == ("check-clippy",)
+    assert handed_ryo.skips == ()
     with pytest.raises(Refused) as refused:
         job().run(Request("workflow_dispatch", ""))
     assert str(refused.value) == "'' is not a product: ryo, tastemaker, asymptote"
@@ -335,11 +325,48 @@ def test_a_push_checks_every_product_and_a_hand_run_the_one_it_names() -> None:
 
 def test_a_stacked_pull_request_forwards_its_base_ref_to_diff() -> None:
     diff = FakeDiff(("projects/ryo/crates/engine/src/lib.rs",))
-    plan = UseCase(diff, FakeBuilds(), FakeManifest()).run(Request("pull_request", "", "perf/wave-a-engine-cpu-rss"))
+    plan = UseCase(diff, FakeBuilds(), FakeManifest(), FakeGroups({})).run(Request("pull_request", "", "perf/wave-a-engine-cpu-rss"))
     assert plan.products == ("ryo",)
-    assert plan.clippy_products == ()
-    assert plan.dylint_products == ("ryo",)
     assert plan.crates == (CrateTarget("ryo", "engine"), CrateTarget("ryo", "cli"))
     assert plan.perf_products == ("ryo",)
-    assert plan.skips == ("check-clippy",)
+    assert plan.skips == ()
     assert diff.seen_bases == ["perf/wave-a-engine-cpu-rss"]
+
+
+@pytest.mark.parametrize(("size", "expected"), [(1, 1), (6, 6), (7, 4), (25, 4), (28, 4)])
+def test_shards_partition_each_product_independently(size, expected):
+    crates = tuple(CrateTarget("ryo", str(i)) for i in range(size))
+    plan = Plan(("ryo", "tastemaker"), (*crates, CrateTarget("tastemaker", "cli")), (), ())
+    *rows, last = plan.shards()
+    assert last == {"product": "tastemaker", "groups": "crate/cli"}
+    assert len(rows) == expected
+    assert {row["product"] for row in rows} == {"ryo"}
+    buckets = [row["groups"].split(",") for row in rows]
+    assert max(map(len, buckets)) - min(map(len, buckets)) <= 1
+    assert sorted(group for bucket in buckets for group in bucket) == sorted(f"crate/{i}" for i in range(size))
+
+
+def test_push_checks_changed_products_and_any_pending_release(monkeypatch):
+    selection = job("projects/tastemaker/cli/src/main.rs")
+    request = Request("push", "", "a" * 40)
+    assert selection.run(request).products == ("tastemaker",)
+    monkeypatch.setattr(selection.diff, "pending_versions", lambda: frozenset({"ryo"}))
+    plan = selection.run(request)
+    assert plan.products == ("ryo", "tastemaker")
+    assert [item.crate for item in plan.crates] == ["table", "engine", "cli", "cli"]
+    assert selection.run(Request("push", "", "0" * 40)).products == ("ryo", "tastemaker", "asymptote")
+
+
+def test_prose_skips_the_product_matrices_but_fixtures_do_not():
+    assert pull_request("projects/ryo/CHANGELOG.md", "projects/asymptote/docs/topics.md", "tools/perf/e2e-gate/PLAN.md").skips == DECIDED
+    assert pull_request("tastemaker/specs/ci/0.3.1/CHANGELOG.md").skips == DECIDED
+    assert pull_request("projects/ryo/crates/engine/tests/fixtures/input.md").products == ("ryo",)
+
+
+def test_only_an_api_package_adds_the_macos_group():
+    selection = job("projects/ryo/Cargo.toml")
+    selection.groups = FakeGroups({"ryo": {"python-release", "memory"}}, api_products={"ryo"})
+    assert selection.workspace_rows(selection.run(Request("pull_request", ""))) == [{
+        "product": "ryo", "msrv": "1.97", "tests": "linux-check,release-tests,memory,python-release",
+        "macos": "check,default-tests,api",
+    }]

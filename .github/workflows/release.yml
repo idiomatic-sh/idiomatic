@@ -1,7 +1,7 @@
 # The release workflow on GitHub Actions, its thin edge. A green check on main (check.yml's push run, `gate` passed) releases each
 # product whose version has no tag yet, in two runs. The run `workflow_run` starts only tags and dispatches: its `tag` job runs
 # `ci/tag/command.py --push`, and its `dispatch` job runs `ci/dispatch/command.py`, which dispatches this workflow from each new
-# tag with `publish=true`, ryo first and each run awaited. The dispatched run checks the product first (`ci/groups` -> `asymptote check`),
+# tag with `publish=true`, ryo first and each run awaited. The dispatched run
 # builds wheels across 8 targets via `PyO3/maturin-action`, and publishes to crates.io, npm, PyPI, and GitHub Releases through
 # `ci/release/command.py`.
 name: release
@@ -27,8 +27,6 @@ on:
         default: false
 permissions:
   contents: read
-env:
-  NEXTEST_PROFILE: ci
 jobs:
   tag:
     if: github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success'
@@ -40,7 +38,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          ref: ${{ github.event.workflow_run.head_sha }}
           fetch-depth: 2
           persist-credentials: false
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
@@ -63,7 +61,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          ref: ${{ github.event.workflow_run.head_sha }}
           persist-credentials: false
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
@@ -76,103 +74,6 @@ jobs:
           COMMIT: ${{ github.event.workflow_run.head_sha }}
           GH_TOKEN: ${{ github.token }}
           PRODUCTS: ${{ needs.tag.outputs.products }}
-  groups:
-    if: github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-26.04
-    outputs:
-      rows: ${{ steps.groups.outputs.rows }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
-        with:
-          python-version: "3.12"
-      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
-        with:
-          enable-cache: false
-      - id: groups
-        run: uv run ci/groups/command.py --product ${{ inputs.product }} --rows
-  check:
-    if: github.event_name == 'workflow_dispatch'
-    needs: groups
-    strategy:
-      fail-fast: false
-      matrix:
-        include: ${{ fromJSON(needs.groups.outputs.rows) }}
-    runs-on: ${{ matrix.runner }}
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: rui314/setup-mold@10ca16bf91dc22e05ebdc935cad9c75ea248f621 # v1
-        if: runner.os == 'Linux'
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: 24
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        with:
-          go-version: "1.26.5"
-          cache: false
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
-        with:
-          python-version: "3.12"
-      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
-      - name: Rust toolchain (rust-toolchain.toml)
-        run: rustup toolchain install
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        if: matrix.group != 'release-dylint'
-        with:
-          cache-bin: false
-          cache-workspace-crates: true
-          # Read the matching main or nightly build. Tag-scoped uploads cannot warm the next release.
-          shared-key: ${{ runner.os }}-${{ runner.arch }}-${{ inputs.product }}
-          add-job-id-key: false
-          save-if: false
-          workspaces: projects/${{ inputs.product }} -> ../../target
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/bin
-            ~/.cargo/.crates.toml
-            ~/.cargo/.crates2.json
-          key: cargo-bin-full-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml', 'tastemaker.toml', 'tools/lints/Cargo.toml') }}
-      - name: The tools the checks run, each at the version declared for it
-        run: uv run --script tools/install.py --profile full --no-build
-        env:
-          GH_TOKEN: ${{ github.token }}
-      - name: Restore dylint driver and lint library cache
-        if: matrix.group == 'release-dylint'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.dylint_drivers
-            ~/.cargo/git/db
-            ~/.cargo/git/checkouts
-            target/dylint/libraries
-          key: dylint-lib-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/lints/rust-toolchain.toml') }}-${{ hashFiles('tools/lints/Cargo.lock', 'tools/lints/Cargo.toml', 'tools/lints/src/**', 'tools/lints/.cargo/config.toml', '.cargo/config.toml') }}
-          restore-keys: |
-            dylint-lib-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/lints/rust-toolchain.toml') }}-
-      - name: Restore dylint target cache
-        if: matrix.group == 'release-dylint'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            target/dylint/target
-          key: dylint-target-${{ runner.os }}-${{ runner.arch }}-${{ inputs.product }}-${{ hashFiles('tools/lints/rust-toolchain.toml') }}-${{ hashFiles(format('projects/{0}/Cargo.lock', inputs.product), 'tools/lints/Cargo.lock', 'tools/lints/Cargo.toml', 'tools/lints/src/**', '.cargo/config.toml') }}
-          restore-keys: |
-            dylint-target-${{ runner.os }}-${{ runner.arch }}-${{ inputs.product }}-${{ hashFiles('tools/lints/rust-toolchain.toml') }}-
-      - run: asymptote check --format github --root "$ROOT" --groups "$GROUP" ${TOOL:+--tool "$TOOL"}
-        env:
-          ROOT: ${{ matrix.root || format('projects/{0}', inputs.product) }}
-          GROUP: ${{ matrix.group }}
-          TOOL: ${{ matrix.tool }}
   build:
     if: ${{ github.event_name == 'workflow_dispatch' }}
     name: build (${{ matrix.product }}, ${{ matrix.platform.target }})
@@ -226,8 +127,8 @@ jobs:
           name: ${{ matrix.product }}-${{ matrix.platform.target }}
           path: dist
   publish:
-    needs: [check, build]
-    if: ${{ !cancelled() && needs.check.result == 'success' && needs.build.result == 'success' }}
+    needs: [build]
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
     strategy:
       fail-fast: false
       matrix:

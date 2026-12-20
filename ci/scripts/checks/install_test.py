@@ -366,7 +366,7 @@ def test_profiles_install_only_their_declared_subsets() -> None:
 
 
 @pytest.mark.parametrize("product, installed", [("ryo", False), ("ryo", True), ("tastemaker", False), ("asymptote", False), ("", False)])
-def test_pr_rust_installs_the_pinned_nightly_only_for_ryo(product, installed, tmp_path, monkeypatch) -> None:
+def test_pr_crate_installs_the_pinned_nightly_only_for_ryo(product, installed, tmp_path, monkeypatch) -> None:
     pin = tomllib.loads((ROOT / "projects/ryo/Cargo.toml").read_text())["workspace"]["metadata"]["api"]["nightly"]
     monkeypatch.setenv("PRODUCT", product)
     monkeypatch.setenv("PATH", str(tmp_path))
@@ -382,7 +382,7 @@ def test_pr_rust_installs_the_pinned_nightly_only_for_ryo(product, installed, tm
         return subprocess.CompletedProcess(argv, 0, listing, "")
 
     monkeypatch.setattr(install, "run", run)
-    assert install.main(["--profile", "pr-rust", "--no-build"]) == 0
+    assert install.main(["--profile", "pr-crate", "--no-build"]) == 0
     expected = [["rustup", "toolchain", "list"]] if product == "ryo" else []
     if product == "ryo" and not installed:
         expected.append(["rustup", "toolchain", "install", pin, "--profile", "minimal"])
@@ -473,3 +473,44 @@ def test_isolated_instrumentation_check_refuses_cargo_install_without_nightly_fl
     source = (ROOT / "tools/perf/instrumentation/interface/checks/isolated.py").read_text(encoding="utf-8")
     assert "--allow-nightly-build" in source
     assert "if not args.allow_nightly_build:" in source
+
+
+@pytest.mark.parametrize(("profile", "tools", "nightly"), [
+    ("pr-crate", {"cargo-nextest"}, False),
+    ("pr-cross", {"cargo-nextest"}, True),
+    ("pr-cross-api", {"cargo-nextest", "cargo-semver-checks", "cargo-public-api"}, True),
+    ("pr-release-tests", {"cargo-nextest"}, True),
+    ("pr-coverage", {"cargo-nextest", "cargo-llvm-cov"}, False),
+    ("pr-release-gates", {"cargo-hack", "clippy-sarif"}, False),
+    ("pr-msrv", {"cargo-msrv"}, False),
+    ("pr-perf", set(), False),
+])
+def test_merge_gate_installs_only_the_selected_tools(profile, tools, nightly):
+    selected = install.PROFILES[profile]
+    assert {crate.name for crate in install.selected_crates(selected)} == {"idiomatic-sh-asymptote"} | tools
+    assert selected.nightly is nightly
+    assert selected.archives == selected.python_tools == frozenset()
+    assert not selected.node_tools and not selected.gh_extensions
+
+
+@pytest.mark.parametrize(("api", "expected"), [("false", "pr-cross"), ("true", "pr-cross-api")])
+def test_cross_installer_adds_api_tools_only_when_requested(api, expected, tmp_path, monkeypatch):
+    selected = []
+    monkeypatch.setenv("API", api)
+    monkeypatch.setenv("CARGO_HOME", str(tmp_path))
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.delenv("GITHUB_PATH", raising=False)
+    monkeypatch.setattr(install, "host_target", lambda: "aarch64-apple-darwin")
+
+    def crates(profile):
+        selected.append(profile)
+        return []
+
+    def run(argv, capture=False):
+        assert argv == ["rustup", "toolchain", "list"]
+        return subprocess.CompletedProcess(argv, 0, install.nightly(), "")
+
+    monkeypatch.setattr(install, "selected_crates", crates)
+    monkeypatch.setattr(install, "run", run)
+    assert install.main(["--profile", "pr-cross", "--no-build"]) == 0
+    assert selected == [install.PROFILES[expected]]

@@ -4,11 +4,13 @@
 from __future__ import annotations
 
 from ci.changes import command, composition
-from ci.changes.use_case_test import FakeBuilds, FakeDiff, FakeManifest
+from ci.changes.use_case_test import FakeBuilds, FakeDiff, FakeGroups, FakeManifest
 
 
 def job(*paths: str) -> composition.UseCase:
-    return composition.compose(composition.Parts(diff=FakeDiff(paths), builds=FakeBuilds(), manifest=FakeManifest()))
+    return composition.compose(composition.Parts(
+        diff=FakeDiff(paths), builds=FakeBuilds(), manifest=FakeManifest(), groups=FakeGroups({"ryo": set(), "tastemaker": set()}),
+    ))
 
 
 def test_a_pull_request_s_products_and_skips_are_printed(capsys, monkeypatch) -> None:
@@ -18,11 +20,10 @@ def test_a_pull_request_s_products_and_skips_are_printed(capsys, monkeypatch) ->
     assert said == ""
     assert printed.splitlines() == [
         "products=[]",
-        "clippy_products=[]",
-        "dylint_products=[]",
+        "workspaces=[]",
         "crates=[]",
         "perf_products=[]",
-        'skips=["check-lint","check-clippy","check-dylint","crate","check-perf"]',
+        'skips=["check-lint","check-dylint","check-cross-os","check-coverage","check-release-gates","check-release-tests","check-msrv","crate","check-perf"]',
     ]
 
 
@@ -33,11 +34,10 @@ def test_a_ryo_only_pull_request_selects_only_affected_ryo_crates(capsys, monkey
     assert said == ""
     assert printed.splitlines() == [
         'products=["ryo"]',
-        "clippy_products=[]",
-        'dylint_products=["ryo"]',
-        'crates=[{"product":"ryo","crate":"engine"},{"product":"ryo","crate":"cli"}]',
+        'workspaces=[{"product":"ryo","msrv":"1.97","tests":"linux-check,release-tests","macos":"check,default-tests"}]',
+        'crates=[{"product":"ryo","groups":"crate/engine"},{"product":"ryo","groups":"crate/cli"}]',
         'perf_products=["ryo"]',
-        'skips=["check-clippy"]',
+        'skips=[]',
     ]
 
 
@@ -49,9 +49,8 @@ def test_on_github_actions_they_are_the_step_s_outputs(tmp_path, monkeypatch) ->
     assert output.read_text().splitlines() == [
         "before=1",
         'products=["tastemaker"]',
-        'clippy_products=["tastemaker"]',
-        'dylint_products=["tastemaker"]',
-        'crates=[{"product":"tastemaker","crate":"core"},{"product":"tastemaker","crate":"cli"}]',
+        'workspaces=[{"product":"tastemaker","msrv":"1.97","tests":"linux-check,release-tests","macos":"check,default-tests"}]',
+        'crates=[{"product":"tastemaker","groups":"crate/core"},{"product":"tastemaker","groups":"crate/cli"}]',
         "perf_products=[]",
         'skips=["check-perf"]',
     ]

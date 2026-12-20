@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from ci.groups.manifest.interface import Manifest
-from ci.groups.use_case import NIGHTLY_LINUX_GROUPS, RELEASE_ROWS, Refused, Request, UseCase
+from ci.groups.use_case import NIGHTLY_EXTRA_ROWS, NIGHTLY_LINUX_GROUPS, Refused, Request, UseCase
 
 
 class FakeManifest(Manifest):
@@ -62,35 +62,11 @@ def test_a_name_that_is_no_product_is_refused() -> None:
         kept("nope", "lint")
 
 
-def test_a_product_s_release_rows_filter_undeclared_groups_and_api_without_package() -> None:
-    every = {group for product in DECLARED.values() for group in product} | {
-        row["group"] for row in RELEASE_ROWS if "root" not in row
-    }
-    manifest = FakeManifest(
-        {"ryo": every, "tastemaker": every - {"bench", "python-release"}, "asymptote": every - {"bench", "memory", "python-release"}},
-        api_products={"ryo"},
-    )
-    rows = UseCase(manifest).rows
-    expected = []
-    for row in RELEASE_ROWS:
-        if row["group"] == "release-tests":
-            expected.append(dict(row, tool="test-default"))
-            if row["runner"] == "ubuntu-26.04":
-                expected.append(dict(row, tool="smoke"))
-        else:
-            expected.append(row)
-    assert list(rows("ryo")) == expected
-    assert [row["group"] for row in expected if row not in rows("asymptote")] == ["api", "python-release", "memory"]
-    assert [row["group"] for row in expected if row not in rows("tastemaker")] == ["api", "python-release"]
-    assert rows("asymptote")[0] == {"runner": "ubuntu-26.04", "group": "repository", "root": "."}
+ALL_GROUPS = set(NIGHTLY_LINUX_GROUPS) | {group for _, csv, _ in NIGHTLY_EXTRA_ROWS for group in csv.split(",")}
 
 
 def test_nightly_rows_include_root_nightly_and_filter_api_to_sdk_products() -> None:
-    every = (
-        {row["group"] for row in RELEASE_ROWS if "root" not in row}
-        | set(NIGHTLY_LINUX_GROUPS)
-        | {"bench", "cpu-instructions", "nightly-mutants"}
-    )
+    every = ALL_GROUPS
     manifest = FakeManifest(
         {
             "ryo": every,
@@ -121,11 +97,6 @@ def test_nightly_rows_include_root_nightly_and_filter_api_to_sdk_products() -> N
     with_api = UseCase(FakeManifest({"ryo": every, "tastemaker": every, "asymptote": every}, api_products={"ryo"})).nightly_rows("ryo")
     assert any(row["product"] == "ryo" and row["group"] == "api" and row["runner"] == "macos-26" for row in with_api)
     assert all(row["product"] in ("root", "ryo") for row in with_api)
-
-
-def test_a_release_row_whose_group_no_product_declares_is_refused() -> None:
-    with pytest.raises(Refused, match="^no product declares "):
-        UseCase(FakeManifest(DECLARED)).rows("ryo")
 
 
 def test_a_nightly_extra_row_whose_group_no_product_declares_is_refused() -> None:

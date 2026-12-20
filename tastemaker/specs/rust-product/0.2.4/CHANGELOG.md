@@ -1,3 +1,7 @@
+## 0.2.4
+
+Require asymptote-config 0.14.0 for the merge gate.
+
 ## 0.2.3
 
 Bump `asymptote-config` to `0.13.0` for per-crate test and doctest tools.

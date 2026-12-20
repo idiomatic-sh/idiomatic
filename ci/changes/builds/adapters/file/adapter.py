@@ -116,3 +116,7 @@ class FileBuilds(Builds):
             if owners:
                 external_rdeps[dep_dir.relative_to(self.root).as_posix()] = owners
         return WorkspaceCrates(members=members, rdeps=rdeps, external_rdeps=external_rdeps)
+
+    def msrv(self, product: str) -> str:
+        cargo = self.root / "projects" / product / "Cargo.toml"
+        return tomllib.loads(cargo.read_text(encoding="utf-8"))["workspace"]["package"]["rust-version"]

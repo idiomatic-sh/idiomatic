@@ -1,5 +1,5 @@
 description = "A product's asymptote configuration: the tools whose findings its lock ratchets, each in the group it runs with. The clippy tools cap denied lints to warnings and forward only the denied codes, so the lock judges the denied set."
-why = "Names the tools asymptote runs for the product, each in one group (lint, check, clippy, api, or one of the release groups): the git hook runs the lint group, which compiles nothing; `asymptote check --groups lint,check,clippy,api` is the landing gate and CI; only the release workflow runs the release groups, one job each, and perf runs when asked; so a check that is not here runs nowhere, and no tool's findings can grow unseen."
+why = "The pre-commit hook runs lint. The merge gate runs workspace, platform and release groups before tagging. The default-tests group keeps distribution installs on Linux."
 params = { cli = { type = "string", description = "The command line crate directory relative to the product root (e.g. `cli` or `crates/edges/cli`)." } }
 content = '''
 [[tools]]
@@ -40,14 +40,14 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "test-bdd"
-groups = ["check"]
+groups = ["check", "linux-check"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
 run = ["bash", "-c", "mkdir -p target/checks/bdd; set +e; cargo test --workspace --locked --all-features --test bdd > target/checks/bdd/stdout.log 2> target/checks/bdd/stderr.log; tool_status=$?; cat target/checks/bdd/stdout.log; cat target/checks/bdd/stderr.log >&2; printf '%s\\n' \"$tool_status\" > target/checks/bdd/status; exit \"$tool_status\""]
 timeout-seconds = 3600
 
 [[tools]]
 id = "cargo-doc"
-groups = ["check"]
+groups = ["check", "linux-check"]
 # The rustdoc lints of `[workspace.lints.rustdoc]`: only a documentation build reports them.
 run = ["cargo", "doc", "--workspace", "--no-deps", "--all-features", "--locked"]
 timeout-seconds = 3600
@@ -62,7 +62,7 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "test-default"
-groups = ["release-tests"]
+groups = ["release-tests", "default-tests"]
 # Tests are strictly pass or fail: no lock holds a failing test. nextest runs every libtest target; the BDD runners and the
 # doctests, which it cannot list, run in `test-bdd` and per-crate doc tools.
 run = ["cargo", "nextest", "run", "--workspace", "--locked"]
@@ -85,7 +85,7 @@ timeout-seconds = 3600
 id = "coverage"
 groups = ["release-coverage"]
 # Line coverage, a report with no threshold: the run fails only when a test does.
-run = ["cargo", "llvm-cov", "--workspace", "--all-features", "--locked"]
+run = ["cargo", "llvm-cov", "nextest", "--workspace", "--all-features", "--locked"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -158,14 +158,14 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "test-bdd"
-groups = ["check"]
+groups = ["check", "linux-check"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
 run = ["bash", "-c", "mkdir -p target/checks/bdd; set +e; cargo test --workspace --locked --all-features --test bdd > target/checks/bdd/stdout.log 2> target/checks/bdd/stderr.log; tool_status=$?; cat target/checks/bdd/stdout.log; cat target/checks/bdd/stderr.log >&2; printf '%s\\n' \"$tool_status\" > target/checks/bdd/status; exit \"$tool_status\""]
 timeout-seconds = 3600
 
 [[tools]]
 id = "cargo-doc"
-groups = ["check"]
+groups = ["check", "linux-check"]
 # The rustdoc lints of `[workspace.lints.rustdoc]`: only a documentation build reports them.
 run = ["cargo", "doc", "--workspace", "--no-deps", "--all-features", "--locked"]
 timeout-seconds = 3600
@@ -180,7 +180,7 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "test-default"
-groups = ["release-tests"]
+groups = ["release-tests", "default-tests"]
 # Tests are strictly pass or fail: no lock holds a failing test. nextest runs every libtest target; the BDD runners and the
 # doctests, which it cannot list, run in `test-bdd` and per-crate doc tools.
 run = ["cargo", "nextest", "run", "--workspace", "--locked"]
@@ -203,7 +203,7 @@ timeout-seconds = 3600
 id = "coverage"
 groups = ["release-coverage"]
 # Line coverage, a report with no threshold: the run fails only when a test does.
-run = ["cargo", "llvm-cov", "--workspace", "--all-features", "--locked"]
+run = ["cargo", "llvm-cov", "nextest", "--workspace", "--all-features", "--locked"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -272,14 +272,14 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "test-bdd"
-groups = ["check"]
+groups = ["check", "linux-check"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
 run = ["bash", "-c", "mkdir -p target/checks/bdd; set +e; cargo test --workspace --locked --all-features --test bdd > target/checks/bdd/stdout.log 2> target/checks/bdd/stderr.log; tool_status=$?; cat target/checks/bdd/stdout.log; cat target/checks/bdd/stderr.log >&2; printf '%s\\n' \"$tool_status\" > target/checks/bdd/status; exit \"$tool_status\""]
 timeout-seconds = 3600
 
 [[tools]]
 id = "cargo-doc"
-groups = ["check"]
+groups = ["check", "linux-check"]
 # The rustdoc lints of `[workspace.lints.rustdoc]`: only a documentation build reports them.
 run = ["cargo", "doc", "--workspace", "--no-deps", "--all-features", "--locked"]
 timeout-seconds = 3600
@@ -294,7 +294,7 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "test-default"
-groups = ["release-tests"]
+groups = ["release-tests", "default-tests"]
 # Tests are strictly pass or fail: no lock holds a failing test. nextest runs every libtest target; the BDD runners and the
 # doctests, which it cannot list, run in `test-bdd` and per-crate doc tools.
 run = ["cargo", "nextest", "run", "--workspace", "--locked"]
@@ -317,7 +317,7 @@ timeout-seconds = 3600
 id = "coverage"
 groups = ["release-coverage"]
 # Line coverage, a report with no threshold: the run fails only when a test does.
-run = ["cargo", "llvm-cov", "--workspace", "--all-features", "--locked"]
+run = ["cargo", "llvm-cov", "nextest", "--workspace", "--all-features", "--locked"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -386,14 +386,14 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "test-bdd"
-groups = ["check"]
+groups = ["check", "linux-check"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
 run = ["bash", "-c", "mkdir -p target/checks/bdd; set +e; cargo test --workspace --locked --all-features --test bdd > target/checks/bdd/stdout.log 2> target/checks/bdd/stderr.log; tool_status=$?; cat target/checks/bdd/stdout.log; cat target/checks/bdd/stderr.log >&2; printf '%s\\n' \"$tool_status\" > target/checks/bdd/status; exit \"$tool_status\""]
 timeout-seconds = 3600
 
 [[tools]]
 id = "cargo-doc"
-groups = ["check"]
+groups = ["check", "linux-check"]
 # The rustdoc lints of `[workspace.lints.rustdoc]`: only a documentation build reports them.
 run = ["cargo", "doc", "--workspace", "--no-deps", "--all-features", "--locked"]
 timeout-seconds = 3600
@@ -408,7 +408,7 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "test-default"
-groups = ["release-tests"]
+groups = ["release-tests", "default-tests"]
 # Tests are strictly pass or fail: no lock holds a failing test. nextest runs every libtest target; the BDD runners and the
 # doctests, which it cannot list, run in `test-bdd` and per-crate doc tools.
 run = ["cargo", "nextest", "run", "--workspace", "--locked"]
@@ -431,7 +431,7 @@ timeout-seconds = 3600
 id = "coverage"
 groups = ["release-coverage"]
 # Line coverage, a report with no threshold: the run fails only when a test does.
-run = ["cargo", "llvm-cov", "--workspace", "--all-features", "--locked"]
+run = ["cargo", "llvm-cov", "nextest", "--workspace", "--all-features", "--locked"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -505,14 +505,14 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "test-bdd"
-groups = ["check"]
+groups = ["check", "linux-check"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
 run = ["bash", "-c", "mkdir -p target/checks/bdd; set +e; cargo test --workspace --locked --all-features --test bdd > target/checks/bdd/stdout.log 2> target/checks/bdd/stderr.log; tool_status=$?; cat target/checks/bdd/stdout.log; cat target/checks/bdd/stderr.log >&2; printf '%s\\n' \"$tool_status\" > target/checks/bdd/status; exit \"$tool_status\""]
 timeout-seconds = 3600
 
 [[tools]]
 id = "cargo-doc"
-groups = ["check"]
+groups = ["check", "linux-check"]
 # The rustdoc lints of `[workspace.lints.rustdoc]`: only a documentation build reports them.
 run = ["cargo", "doc", "--workspace", "--no-deps", "--all-features", "--locked"]
 timeout-seconds = 3600
@@ -527,7 +527,7 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "test-default"
-groups = ["release-tests"]
+groups = ["release-tests", "default-tests"]
 # Tests are strictly pass or fail: no lock holds a failing test. nextest runs every libtest target; the BDD runners and the
 # doctests, which it cannot list, run in `test-bdd` and per-crate doc tools.
 run = ["cargo", "nextest", "run", "--workspace", "--locked"]
@@ -550,7 +550,7 @@ timeout-seconds = 3600
 id = "coverage"
 groups = ["release-coverage"]
 # Line coverage, a report with no threshold: the run fails only when a test does.
-run = ["cargo", "llvm-cov", "--workspace", "--all-features", "--locked"]
+run = ["cargo", "llvm-cov", "nextest", "--workspace", "--all-features", "--locked"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -619,14 +619,14 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "test-bdd"
-groups = ["check"]
+groups = ["check", "linux-check"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
 run = ["bash", "-c", "mkdir -p target/checks/bdd; set +e; cargo test --workspace --locked --all-features --test bdd > target/checks/bdd/stdout.log 2> target/checks/bdd/stderr.log; tool_status=$?; cat target/checks/bdd/stdout.log; cat target/checks/bdd/stderr.log >&2; printf '%s\\n' \"$tool_status\" > target/checks/bdd/status; exit \"$tool_status\""]
 timeout-seconds = 3600
 
 [[tools]]
 id = "cargo-doc"
-groups = ["check"]
+groups = ["check", "linux-check"]
 # The rustdoc lints of `[workspace.lints.rustdoc]`: only a documentation build reports them.
 run = ["cargo", "doc", "--workspace", "--no-deps", "--all-features", "--locked"]
 timeout-seconds = 3600
@@ -641,7 +641,7 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "test-default"
-groups = ["release-tests"]
+groups = ["release-tests", "default-tests"]
 # Tests are strictly pass or fail: no lock holds a failing test. nextest runs every libtest target; the BDD runners and the
 # doctests, which it cannot list, run in `test-bdd` and per-crate doc tools.
 run = ["cargo", "nextest", "run", "--workspace", "--locked"]
@@ -664,7 +664,7 @@ timeout-seconds = 3600
 id = "coverage"
 groups = ["release-coverage"]
 # Line coverage, a report with no threshold: the run fails only when a test does.
-run = ["cargo", "llvm-cov", "--workspace", "--all-features", "--locked"]
+run = ["cargo", "llvm-cov", "nextest", "--workspace", "--all-features", "--locked"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -731,14 +731,14 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "test-bdd"
-groups = ["check"]
+groups = ["check", "linux-check"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
 run = ["bash", "-c", "mkdir -p target/checks/bdd; set +e; cargo test --workspace --locked --all-features --test bdd > target/checks/bdd/stdout.log 2> target/checks/bdd/stderr.log; tool_status=$?; cat target/checks/bdd/stdout.log; cat target/checks/bdd/stderr.log >&2; printf '%s\\n' \"$tool_status\" > target/checks/bdd/status; exit \"$tool_status\""]
 timeout-seconds = 3600
 
 [[tools]]
 id = "cargo-doc"
-groups = ["check"]
+groups = ["check", "linux-check"]
 # The rustdoc lints of `[workspace.lints.rustdoc]`: only a documentation build reports them.
 run = ["cargo", "doc", "--workspace", "--no-deps", "--all-features", "--locked"]
 timeout-seconds = 3600
@@ -753,7 +753,7 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "test-default"
-groups = ["release-tests"]
+groups = ["release-tests", "default-tests"]
 # Tests are strictly pass or fail: no lock holds a failing test. nextest runs every libtest target; the BDD runners and the
 # doctests, which it cannot list, run in `test-bdd` and per-crate doc tools.
 run = ["cargo", "nextest", "run", "--workspace", "--locked"]
@@ -776,7 +776,7 @@ timeout-seconds = 3600
 id = "coverage"
 groups = ["release-coverage"]
 # Line coverage, a report with no threshold: the run fails only when a test does.
-run = ["cargo", "llvm-cov", "--workspace", "--all-features", "--locked"]
+run = ["cargo", "llvm-cov", "nextest", "--workspace", "--all-features", "--locked"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -843,14 +843,14 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "test-bdd"
-groups = ["check"]
+groups = ["check", "linux-check"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
 run = ["bash", "-c", "mkdir -p target/checks/bdd; set +e; cargo test --workspace --locked --all-features --test bdd > target/checks/bdd/stdout.log 2> target/checks/bdd/stderr.log; tool_status=$?; cat target/checks/bdd/stdout.log; cat target/checks/bdd/stderr.log >&2; printf '%s\\n' \"$tool_status\" > target/checks/bdd/status; exit \"$tool_status\""]
 timeout-seconds = 3600
 
 [[tools]]
 id = "cargo-doc"
-groups = ["check"]
+groups = ["check", "linux-check"]
 # The rustdoc lints of `[workspace.lints.rustdoc]`: only a documentation build reports them.
 run = ["cargo", "doc", "--workspace", "--no-deps", "--all-features", "--locked"]
 timeout-seconds = 3600
@@ -865,7 +865,7 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "test-default"
-groups = ["release-tests"]
+groups = ["release-tests", "default-tests"]
 # Tests are strictly pass or fail: no lock holds a failing test. nextest runs every libtest target; the BDD runners and the
 # doctests, which it cannot list, run in `test-bdd` and per-crate doc tools.
 run = ["cargo", "nextest", "run", "--workspace", "--locked"]
@@ -888,7 +888,7 @@ timeout-seconds = 3600
 id = "coverage"
 groups = ["release-coverage"]
 # Line coverage, a report with no threshold: the run fails only when a test does.
-run = ["cargo", "llvm-cov", "--workspace", "--all-features", "--locked"]
+run = ["cargo", "llvm-cov", "nextest", "--workspace", "--all-features", "--locked"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -964,7 +964,7 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "cargo-doc"
-groups = ["check"]
+groups = ["check", "linux-check"]
 # The rustdoc lints of `[workspace.lints.rustdoc]`: only a documentation build reports them.
 run = ["cargo", "doc", "--workspace", "--no-deps", "--all-features", "--locked"]
 timeout-seconds = 3600
@@ -979,7 +979,7 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "test-default"
-groups = ["release-tests"]
+groups = ["release-tests", "default-tests"]
 # Tests are strictly pass or fail: no lock holds a failing test. nextest runs every libtest target; the BDD runners and the
 # doctests, which it cannot list, run in `test-bdd` and per-crate doc tools.
 run = ["cargo", "nextest", "run", "--workspace", "--locked"]
@@ -1002,7 +1002,7 @@ timeout-seconds = 3600
 id = "coverage"
 groups = ["release-coverage"]
 # Line coverage, a report with no threshold: the run fails only when a test does.
-run = ["cargo", "llvm-cov", "--workspace", "--all-features", "--locked"]
+run = ["cargo", "llvm-cov", "nextest", "--workspace", "--all-features", "--locked"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -1075,7 +1075,7 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "test-bdd"
-groups = ["check"]
+groups = ["check", "linux-check"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
 run = ["bash", "-c", "mkdir -p target/checks/bdd; set +e; cargo test --workspace --locked --all-features --test bdd > target/checks/bdd/stdout.log 2> target/checks/bdd/stderr.log; tool_status=$?; cat target/checks/bdd/stdout.log; cat target/checks/bdd/stderr.log >&2; printf '%s\\n' \"$tool_status\" > target/checks/bdd/status; exit \"$tool_status\""]
 timeout-seconds = 3600
@@ -1090,7 +1090,7 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "test-default"
-groups = ["release-tests"]
+groups = ["release-tests", "default-tests"]
 # Tests are strictly pass or fail: no lock holds a failing test. nextest runs every libtest target; the BDD runners and the
 # doctests, which it cannot list, run in `test-bdd` and per-crate doc tools.
 run = ["cargo", "nextest", "run", "--workspace", "--locked"]
@@ -1113,7 +1113,7 @@ timeout-seconds = 3600
 id = "coverage"
 groups = ["release-coverage"]
 # Line coverage, a report with no threshold: the run fails only when a test does.
-run = ["cargo", "llvm-cov", "--workspace", "--all-features", "--locked"]
+run = ["cargo", "llvm-cov", "nextest", "--workspace", "--all-features", "--locked"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -1188,21 +1188,21 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "test-bdd"
-groups = ["check"]
+groups = ["check", "linux-check"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
 run = ["bash", "-c", "mkdir -p target/checks/bdd; set +e; cargo test --workspace --locked --all-features --test bdd > target/checks/bdd/stdout.log 2> target/checks/bdd/stderr.log; tool_status=$?; cat target/checks/bdd/stdout.log; cat target/checks/bdd/stderr.log >&2; printf '%s\\n' \"$tool_status\" > target/checks/bdd/status; exit \"$tool_status\""]
 timeout-seconds = 3600
 
 [[tools]]
 id = "cargo-doc"
-groups = ["check"]
+groups = ["check", "linux-check"]
 # The rustdoc lints of `[workspace.lints.rustdoc]`: only a documentation build reports them.
 run = ["cargo", "doc", "--workspace", "--no-deps", "--all-features", "--locked"]
 timeout-seconds = 3600
 
 [[tools]]
 id = "test-default"
-groups = ["release-tests"]
+groups = ["release-tests", "default-tests"]
 # Tests are strictly pass or fail: no lock holds a failing test. nextest runs every libtest target; the BDD runners and the
 # doctests, which it cannot list, run in `test-bdd` and per-crate doc tools.
 run = ["cargo", "nextest", "run", "--workspace", "--locked"]
@@ -1225,7 +1225,7 @@ timeout-seconds = 3600
 id = "coverage"
 groups = ["release-coverage"]
 # Line coverage, a report with no threshold: the run fails only when a test does.
-run = ["cargo", "llvm-cov", "--workspace", "--all-features", "--locked"]
+run = ["cargo", "llvm-cov", "nextest", "--workspace", "--all-features", "--locked"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -1299,14 +1299,14 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "test-bdd"
-groups = ["check"]
+groups = ["check", "linux-check"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
 run = ["bash", "-c", "mkdir -p target/checks/bdd; set +e; cargo test --workspace --locked --all-features --test bdd > target/checks/bdd/stdout.log 2> target/checks/bdd/stderr.log; tool_status=$?; cat target/checks/bdd/stdout.log; cat target/checks/bdd/stderr.log >&2; printf '%s\\n' \"$tool_status\" > target/checks/bdd/status; exit \"$tool_status\""]
 timeout-seconds = 3600
 
 [[tools]]
 id = "cargo-doc"
-groups = ["check"]
+groups = ["check", "linux-check"]
 # The rustdoc lints of `[workspace.lints.rustdoc]`: only a documentation build reports them.
 run = ["cargo", "doc", "--workspace", "--no-deps", "--all-features", "--locked"]
 timeout-seconds = 3600
@@ -1336,7 +1336,7 @@ timeout-seconds = 3600
 id = "coverage"
 groups = ["release-coverage"]
 # Line coverage, a report with no threshold: the run fails only when a test does.
-run = ["cargo", "llvm-cov", "--workspace", "--all-features", "--locked"]
+run = ["cargo", "llvm-cov", "nextest", "--workspace", "--all-features", "--locked"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -1363,6 +1363,8 @@ timeout-seconds = 7200
 
 '''
 then.findings = [
+  { rule = 'asymptote-config#template', path = 'asymptote.toml' },
+  { rule = 'asymptote-config#template', path = 'asymptote.toml' },
   { rule = 'asymptote-config#template', path = 'asymptote.toml' },
   { rule = 'asymptote-config#template', path = 'asymptote.toml' },
   { rule = 'asymptote-config#template', path = 'asymptote.toml' },
@@ -1410,14 +1412,14 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "test-bdd"
-groups = ["check"]
+groups = ["check", "linux-check"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
 run = ["bash", "-c", "mkdir -p target/checks/bdd; set +e; cargo test --workspace --locked --all-features --test bdd > target/checks/bdd/stdout.log 2> target/checks/bdd/stderr.log; tool_status=$?; cat target/checks/bdd/stdout.log; cat target/checks/bdd/stderr.log >&2; printf '%s\\n' \"$tool_status\" > target/checks/bdd/status; exit \"$tool_status\""]
 timeout-seconds = 3600
 
 [[tools]]
 id = "cargo-doc"
-groups = ["check"]
+groups = ["check", "linux-check"]
 # The rustdoc lints of `[workspace.lints.rustdoc]`: only a documentation build reports them.
 run = ["cargo", "doc", "--workspace", "--no-deps", "--all-features", "--locked"]
 timeout-seconds = 3600
@@ -1432,7 +1434,7 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "test-default"
-groups = ["release-tests"]
+groups = ["release-tests", "default-tests"]
 # Tests are strictly pass or fail: no lock holds a failing test. nextest runs every libtest target; the BDD runners and the
 # doctests, which it cannot list, run in `test-bdd` and per-crate doc tools.
 run = ["cargo", "nextest", "run", "--workspace", "--locked"]
@@ -1448,7 +1450,7 @@ timeout-seconds = 3600
 id = "coverage"
 groups = ["release-coverage"]
 # Line coverage, a report with no threshold: the run fails only when a test does.
-run = ["cargo", "llvm-cov", "--workspace", "--all-features", "--locked"]
+run = ["cargo", "llvm-cov", "nextest", "--workspace", "--all-features", "--locked"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -1524,14 +1526,14 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "test-bdd"
-groups = ["check"]
+groups = ["check", "linux-check"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
 run = ["bash", "-c", "mkdir -p target/checks/bdd; set +e; cargo test --workspace --locked --all-features --test bdd > target/checks/bdd/stdout.log 2> target/checks/bdd/stderr.log; tool_status=$?; cat target/checks/bdd/stdout.log; cat target/checks/bdd/stderr.log >&2; printf '%s\\n' \"$tool_status\" > target/checks/bdd/status; exit \"$tool_status\""]
 timeout-seconds = 3600
 
 [[tools]]
 id = "cargo-doc"
-groups = ["check"]
+groups = ["check", "linux-check"]
 # The rustdoc lints of `[workspace.lints.rustdoc]`: only a documentation build reports them.
 run = ["cargo", "doc", "--workspace", "--no-deps", "--all-features", "--locked"]
 timeout-seconds = 3600
@@ -1546,7 +1548,7 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "test-default"
-groups = ["release-tests"]
+groups = ["release-tests", "default-tests"]
 # Tests are strictly pass or fail: no lock holds a failing test. nextest runs every libtest target; the BDD runners and the
 # doctests, which it cannot list, run in `test-bdd` and per-crate doc tools.
 run = ["cargo", "nextest", "run", "--workspace", "--locked"]
@@ -1563,7 +1565,7 @@ timeout-seconds = 3600
 id = "coverage"
 groups = ["release-coverage"]
 # Line coverage, a report with no threshold: the run fails only when a test does.
-run = ["cargo", "llvm-cov", "--workspace", "--all-features", "--locked"]
+run = ["cargo", "llvm-cov", "nextest", "--workspace", "--all-features", "--locked"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -1637,14 +1639,14 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "test-bdd"
-groups = ["check"]
+groups = ["check", "linux-check"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
 run = ["bash", "-c", "mkdir -p target/checks/bdd; set +e; cargo test --workspace --locked --all-features --test bdd > target/checks/bdd/stdout.log 2> target/checks/bdd/stderr.log; tool_status=$?; cat target/checks/bdd/stdout.log; cat target/checks/bdd/stderr.log >&2; printf '%s\\n' \"$tool_status\" > target/checks/bdd/status; exit \"$tool_status\""]
 timeout-seconds = 3600
 
 [[tools]]
 id = "cargo-doc"
-groups = ["check"]
+groups = ["check", "linux-check"]
 # The rustdoc lints of `[workspace.lints.rustdoc]`: only a documentation build reports them.
 run = ["cargo", "doc", "--workspace", "--no-deps", "--all-features", "--locked"]
 timeout-seconds = 3600
@@ -1659,7 +1661,7 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "test-default"
-groups = ["release-tests"]
+groups = ["release-tests", "default-tests"]
 # Tests are strictly pass or fail: no lock holds a failing test. nextest runs every libtest target; the BDD runners and the
 # doctests, which it cannot list, run in `test-bdd` and per-crate doc tools.
 run = ["cargo", "nextest", "run", "--workspace", "--locked"]
@@ -1750,14 +1752,14 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "test-bdd"
-groups = ["check"]
+groups = ["check", "linux-check"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
 run = ["bash", "-c", "mkdir -p target/checks/bdd; set +e; cargo test --workspace --locked --all-features --test bdd > target/checks/bdd/stdout.log 2> target/checks/bdd/stderr.log; tool_status=$?; cat target/checks/bdd/stdout.log; cat target/checks/bdd/stderr.log >&2; printf '%s\\n' \"$tool_status\" > target/checks/bdd/status; exit \"$tool_status\""]
 timeout-seconds = 3600
 
 [[tools]]
 id = "cargo-doc"
-groups = ["check"]
+groups = ["check", "linux-check"]
 # The rustdoc lints of `[workspace.lints.rustdoc]`: only a documentation build reports them.
 run = ["cargo", "doc", "--workspace", "--no-deps", "--all-features", "--locked"]
 timeout-seconds = 3600
@@ -1772,7 +1774,7 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "test-default"
-groups = ["release-tests"]
+groups = ["release-tests", "default-tests"]
 # Tests are strictly pass or fail: no lock holds a failing test. nextest runs every libtest target; the BDD runners and the
 # doctests, which it cannot list, run in `test-bdd` and per-crate doc tools.
 run = ["cargo", "nextest", "run", "--workspace", "--locked"]
@@ -1795,7 +1797,7 @@ timeout-seconds = 3600
 id = "coverage"
 groups = ["release-coverage"]
 # Line coverage, a report with no threshold: the run fails only when a test does.
-run = ["cargo", "llvm-cov", "--workspace", "--all-features", "--locked"]
+run = ["cargo", "llvm-cov", "nextest", "--workspace", "--all-features", "--locked"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -1874,14 +1876,14 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "test-bdd"
-groups = ["check"]
+groups = ["check", "linux-check"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
 run = ["bash", "-c", "mkdir -p target/checks/bdd; set +e; cargo test --workspace --locked --all-features --test bdd > target/checks/bdd/stdout.log 2> target/checks/bdd/stderr.log; tool_status=$?; cat target/checks/bdd/stdout.log; cat target/checks/bdd/stderr.log >&2; printf '%s\\n' \"$tool_status\" > target/checks/bdd/status; exit \"$tool_status\""]
 timeout-seconds = 3600
 
 [[tools]]
 id = "cargo-doc"
-groups = ["check"]
+groups = ["check", "linux-check"]
 # The rustdoc lints of `[workspace.lints.rustdoc]`: only a documentation build reports them.
 run = ["cargo", "doc", "--workspace", "--no-deps", "--all-features", "--locked"]
 timeout-seconds = 3600
@@ -1896,7 +1898,7 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "test-default"
-groups = ["release-tests"]
+groups = ["release-tests", "default-tests"]
 # Tests are strictly pass or fail: no lock holds a failing test. nextest runs every libtest target; the BDD runners and the
 # doctests, which it cannot list, run in `test-bdd` and per-crate doc tools.
 run = ["cargo", "nextest", "run", "--workspace", "--locked"]
@@ -1919,7 +1921,7 @@ timeout-seconds = 3600
 id = "coverage"
 groups = ["release-coverage"]
 # Line coverage, a report with no threshold: the run fails only when a test does.
-run = ["cargo", "llvm-cov", "--workspace", "--all-features", "--locked"]
+run = ["cargo", "llvm-cov", "nextest", "--workspace", "--all-features", "--locked"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -1992,14 +1994,14 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "test-bdd"
-groups = ["check"]
+groups = ["check", "linux-check"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
 run = ["bash", "-c", "mkdir -p target/checks/bdd; set +e; cargo test --workspace --locked --all-features --test bdd > target/checks/bdd/stdout.log 2> target/checks/bdd/stderr.log; tool_status=$?; cat target/checks/bdd/stdout.log; cat target/checks/bdd/stderr.log >&2; printf '%s\\n' \"$tool_status\" > target/checks/bdd/status; exit \"$tool_status\""]
 timeout-seconds = 3600
 
 [[tools]]
 id = "cargo-doc"
-groups = ["check"]
+groups = ["check", "linux-check"]
 # The rustdoc lints of `[workspace.lints.rustdoc]`: only a documentation build reports them.
 run = ["cargo", "doc", "--workspace", "--no-deps", "--all-features", "--locked"]
 timeout-seconds = 3600
@@ -2014,7 +2016,7 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "test-default"
-groups = ["release-tests"]
+groups = ["release-tests", "default-tests"]
 # Tests are strictly pass or fail: no lock holds a failing test. nextest runs every libtest target; the BDD runners and the
 # doctests, which it cannot list, run in `test-bdd` and per-crate doc tools.
 run = ["cargo", "nextest", "run", "--workspace", "--locked"]
@@ -2037,7 +2039,7 @@ timeout-seconds = 3600
 id = "coverage"
 groups = ["release-coverage"]
 # Line coverage, a report with no threshold: the run fails only when a test does.
-run = ["cargo", "llvm-cov", "--workspace", "--all-features", "--locked"]
+run = ["cargo", "llvm-cov", "nextest", "--workspace", "--all-features", "--locked"]
 timeout-seconds = 3600
 
 [[tools]]

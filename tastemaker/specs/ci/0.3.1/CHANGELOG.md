@@ -1,3 +1,7 @@
+## 0.3.1
+
+Require a separate proof for the release workflow, which consumes a successful check on main.
+
 # ci 0.3.0
 
 - Close the `scripts/{*path}` wildcard loophole: place only the explicit minimal CI-glue scripts (`affected_nextest.py`, `cargo_diagnostics.py`, `commitizen.py`, `component_timings.py`, `dhat_bmf.py`, `junit_run.py`, `sdk_api.py`), `scripts/checks/{check}_test.py`, and `scripts/checks/fixtures/{fixture}.jsonl`.

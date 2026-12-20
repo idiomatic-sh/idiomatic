@@ -42,7 +42,7 @@ templates = [
 rules = [
   { rule = "step-adapter-present", include = ["**"], description = "Every step's port has at least one adapter, which the adapter count cannot say for a step with none." },
   { rule = "command-entry", include = ["*/command.py"], description = "The job's command defines `run` and `main`, the two functions its intent test and every CI host call." },
-  { rule = "workflow-test", include = ["workflows_test.py"], description = "The workflow test holds every workflow to its allowed triggers and to one `asymptote check` call, which no YAML provider can check." },
+  { rule = "workflow-test", include = ["workflows_test.py"], description = "The workflow test enforces allowed triggers, one Asymptote call per checking job and a release workflow without checks." },
   { rule = "no-crate-auditing-scripts", include = ["scripts/**/*.py"], exclude = ["scripts/checks/sdk_api.py"], description = "CI glue scripts and their tests must not import tree-sitter, parse tastemaker.toml/lock, invoke rustdoc JSON, or scrape cargo-test contract receipts." },
 ]
 
@@ -262,19 +262,39 @@ import yaml
 DIRECTORY = Path(__file__).resolve().parents[1] / ".github/workflows"
 WORKFLOWS = sorted(DIRECTORY.glob("*.yml"))
 
-# The one command a job's checks are, with the product root and the groups it names: Asymptote decides what runs.
-CHECK = re.compile(r"asymptote check( --root [\w./-]+)?( --groups [a-z]+(,[a-z]+)*)?")
-# The release itself: a job that does not check runs one job command (`ci/<job>/command.py`) with plain arguments, which no shell
-# chains anything to. The one value it is handed is crates.io's token, from the `release` environment or its trusted publishing.
-COMMAND = re.compile(r"uv run ci/[a-z_]+/command\.py( [\w./=-]+)*")
-HANDED = {"CARGO_REGISTRY_TOKEN"}
-# What may start a workflow: a hand run, a pull request, a push to main. A schedule starts only the workflows `SCHEDULED` names, and a
-# workflow that publishes starts only by hand or on a push to main, which only a gated pull request makes; `pull_request_target`,
-# which runs a fork's code with the repository's secrets, never.
-ALLOWED = {"workflow_dispatch", "pull_request", "push"}
-SCHEDULED = {"benchmarks.yml"}
-# What may follow a job's check: uploading what its tools left (a bench's documents) as the run's artifact.
+NIGHTLY_CHECK = 'asymptote check --format github --root "$ROOT" --groups "$GROUP" ${TOOL:+--tool "$TOOL"}'
+
+# The one command a job's checks are, with optional format, timings, root, groups (plain or quoted), and --diff <rev>.
+CHECK = re.compile(
+    r'asymptote check( --format github)?( --timings=(?:tree|chrome|off))?( --root (?:[\w./-]+|"[\w./$-]+"))?( --groups (?:[a-z][a-z-]*(?:,[a-z][a-z-]*)*(?:value)?|"[\w./$-]+"))?( --diff [\w./-]+)?'
+)
+# A job that does not check runs one hexagonal job command (`ci/<job>/command.py`) with plain arguments (or only actions).
+COMMAND = re.compile(r'(?:uv run|python3) ci/[a-z_]+/command\.py( (?:\'?[\w./=-]+\'?|--[a-z-]+="\$[A-Z_]+"))*')
+# Seeding a product's ratchet lock on the runner that judges it (benchmarks.yml).
+SEED = re.compile(r'asymptote (up --root projects/[\w-]+ --reason "seed on [\w.-]+"|down --root projects/[\w-]+)')
+HANDED = {"BASE_REF", "CARGO_REGISTRY_TOKEN", "COMMIT", "GH_TOKEN", "INPUT_PRODUCT", "PRODUCT", "PRODUCTS"}
+# Allowed triggers per workflow.
+ALLOWED = {"workflow_dispatch", "pull_request"}
+REQUESTED = {"check.yml"}
+PULL_REQUEST = {"types": ["opened", "synchronize", "reopened", "edited", "ready_for_review"]}
+PUSHED = {"check.yml"}
+RELEASED = {"release.yml"}
+WORKFLOW_RUN = {"workflows": ["check"], "types": ["completed"], "branches": ["main"]}
+SCHEDULED = {"nightly.yml"}
 UPLOAD = "actions/upload-artifact@"
+SETUP = re.compile(r"^(rustup toolchain install|uv run --script tools/install\.py( --profile [a-z-]+)?( --no-build)?)$")
+
+
+DRAFT_REFUSAL = {
+    "name": "A draft pull request has no verdict",
+    "if": "github.event_name == 'pull_request' && github.event.pull_request.draft",
+    "run": 'echo "::error title=Draft pull request::A draft pull request runs no check, so it has no verdict: mark it ready for review,'
+    ' which runs the checks."\nexit 1\n',
+}
+
+
+def read(path: Path) -> str:
+    return path.read_text(encoding="utf-8")
 
 
 def triggers(workflow: dict) -> set[str]:
@@ -289,18 +309,28 @@ def environment(job: dict) -> str | None:
 
 
 def trigger_problems(name: str, workflow: dict) -> list[str]:
-    """What starts the workflow that may not: a trigger outside `ALLOWED` (a schedule outside `SCHEDULED`), a push to a branch other
-    than main, and anything but a hand run or a push to main for a workflow that publishes (a `publish` job, or a job in the
-    `release` environment)."""
+    """What starts the workflow that may not."""
     started = triggers(workflow)
+    pushed = name in PUSHED
     allowed = ALLOWED | ({"schedule"} if name in SCHEDULED else set())
-    found = [f"{name} starts on {each}" for each in sorted(started - allowed)]
+    extra = ({"push"} if pushed else set()) | ({"workflow_run"} if name in RELEASED else set())
+    found = [f"{name} starts on {each}" for each in sorted(started - allowed - extra)]
     on = workflow["on" if "on" in workflow else True]
-    if "push" in started and (on.get("push") if isinstance(on, dict) else None) != {"branches": ["main"]}:
+    if pushed and "push" in started and (on.get("push") if isinstance(on, dict) else None) != {"branches": ["main"]}:
         found.append(f"{name} starts on a push to more than main")
+    if name in RELEASED and "workflow_run" in started and (on.get("workflow_run") if isinstance(on, dict) else None) != WORKFLOW_RUN:
+        found.append(f"{name} must start on the completion of the check on main alone")
+    if "pull_request" in started and name not in REQUESTED:
+        found.append(f"{name} starts on pull_request")
+    elif "pull_request" in started:
+        given = (on.get("pull_request") if isinstance(on, dict) else None) or {}
+        if "branches" in given:
+            found.append(f"{name} filters pull requests by branch, which skips stacked pull requests")
+        elif given != PULL_REQUEST:
+            found.append(f"{name} must start on {PULL_REQUEST['types']} of a pull request, an edited title and a draft turning ready among them")
     jobs = workflow["jobs"]
-    if ("publish" in jobs or any(environment(job) == "release" for job in jobs.values())) and started - {"workflow_dispatch", "push"}:
-        found.append(f"{name} publishes, so it starts only by hand or on a push to main")
+    if ("publish" in jobs or any(environment(job) == "release" for job in jobs.values())) and started - {"workflow_dispatch", "workflow_run"}:
+        found.append(f"{name} publishes, so it starts only by hand or on a completed check on main")
     return found
 
 
@@ -309,17 +339,19 @@ def checks(job: dict) -> list[int]:
     return [index for index, step in enumerate(job["steps"]) if re.search(r"(^|\s)asymptote check\b", step.get("run", ""))]
 
 
+def seeds(job: dict) -> list[int]:
+    """The positions of the job's steps that seed a product's lock."""
+    return [index for index, step in enumerate(job["steps"]) if SEED.fullmatch(step.get("run", "").strip())]
+
+
 def needs(job: dict) -> list[str]:
     """The jobs this job waits for."""
     waits = job.get("needs", [])
     return [waits] if isinstance(waits, str) else list(waits)
 
 
-def problems(workflow: dict) -> list[str]:
-    """What keeps the workflow from being a thin edge over `asymptote check`: a job that calls it more than once, anywhere but
-    last, or with more than the one command line; a job that does not check and runs more than one job command; a job neither
-    checking, nor waiting for one that does, nor deciding what one runs (a job such a job waits for); a workflow no job of which
-    checks."""
+def problems(workflow: dict, *, release: bool = False) -> list[str]:
+    """What keeps the workflow from being a thin edge over `asymptote check` and hexagonal `ci/` commands."""
     jobs = workflow["jobs"]
     found = []
     for name, job in jobs.items():
@@ -327,46 +359,72 @@ def problems(workflow: dict) -> list[str]:
         if len(positions) > 1:
             found.append(f"{name} calls asymptote check {len(positions)} times")
         elif positions:
-            run = re.sub(r"\$\{\{[^}]*\}\}", "value", job["steps"][positions[0]]["run"].strip())
-            if any(not step.get("uses", "").startswith(UPLOAD) for step in job["steps"][positions[0] + 1 :]):
+            for pos in positions:
+                run = re.sub(r"\$\{\{.*?\}\}", "value", job["steps"][pos]["run"].strip())
+                if run != NIGHTLY_CHECK and not CHECK.fullmatch(run):
+                    found.append(f"{name} runs {run!r}, not one `asymptote check [--root <dir>] [--groups <groups>] [--diff <rev>]`")
+            following = enumerate(job["steps"][positions[-1] + 1 :], start=positions[-1] + 1)
+            seeding = set(seeds(job))
+            if any(not step.get("uses", "").startswith(UPLOAD) and index not in seeding for index, step in following):
                 found.append(f"{name} does not end in its asymptote check step")
-            if not CHECK.fullmatch(run):
-                found.append(f"{name} runs {run!r}, not one `asymptote check [--root <dir>] [--groups <groups>]`")
         else:
-            runs = [re.sub(r"\$\{\{[^}]*\}\}", "value", step["run"].strip()) for step in job["steps"] if "run" in step]
-            if len(runs) != 1 or not COMMAND.fullmatch(runs[0]):
+            steps = [step for step in job["steps"] if "run" in step and step != DRAFT_REFUSAL]
+            runs = [re.sub(r"\$\{\{.*?\}\}", "value", step["run"].strip()) for step in steps]
+            runs = [each for each in runs if not SETUP.fullmatch(each)]
+            if seeds(job) and all(SEED.fullmatch(each) for each in runs):
+                runs = []
+            if len(runs) > 1 or any(not COMMAND.fullmatch(each) for each in runs):
                 found.append(f"{name} does not check and does not run exactly one job command: {runs}")
             if any(set(step.get("env", {})) - HANDED for step in job["steps"]):
                 found.append(f"{name} hands a step more than {sorted(HANDED)}")
 
     def gated(name: str, seen: frozenset[str] = frozenset()) -> bool:
-        return bool(checks(jobs[name])) or any(gated(each, seen | {name}) for each in needs(jobs[name]) if each not in seen)
+        return bool(checks(jobs[name]) or seeds(jobs[name])) or any(
+            gated(each, seen | {name}) for each in needs(jobs[name]) if each not in seen
+        )
 
-    # The jobs a gated job waits for: the ones that decide what it runs (which products a change reaches, which a push releases).
     deciding = {each for name in jobs if gated(name) for each in needs(jobs[name])}
+    if release:
+        if any(checks(job) or seeds(job) for job in jobs.values()):
+            found.append("release must not repeat checks")
+        if set(jobs) != {"tag", "dispatch", "build", "publish"}:
+            found.append("release must only coordinate, build and publish")
+        return found
     found += [f"{name} neither checks nor waits for a job that does" for name in jobs if not gated(name) and name not in deciding]
-    if not any(checks(job) for job in jobs.values()):
+    if not any(checks(job) or seeds(job) for job in jobs.values()):
         found.append("no job calls asymptote check")
     return found
 
 
 def job(*run: str, needs: str | None = None) -> dict:
-    """A job whose steps run the given commands in order."""
     return {"steps": [{"run": each} for each in run]} | ({"needs": needs} if needs else {})
 
 
 @pytest.mark.parametrize("path", WORKFLOWS, ids=lambda path: path.name)
 def test_every_workflow_runs_only_on_its_allowed_triggers(path: Path) -> None:
-    """A workflow starts by hand, on a pull request or on a push to main; a schedule starts only the workflows `SCHEDULED` names, and
-    a workflow that publishes starts only by hand or on a push to main. The git hook `asymptote init` installs stays the per-change gate."""
-    assert trigger_problems(path.name, yaml.safe_load(path.read_text())) == []
+    """Required by idiomatic.arch/ci: every workflow runs only on its allowed triggers."""
+    assert trigger_problems(path.name, yaml.safe_load(read(path))) == []
 
 
 @pytest.mark.parametrize("path", WORKFLOWS, ids=lambda path: path.name)
 def test_every_workflow_checks_through_one_asymptote_call(path: Path) -> None:
-    """Beside the steps that set up its machine and install the tools, a job that checks ends in one `asymptote check` call, and
-    every other job of the workflow waits for one that does."""
-    assert problems(yaml.safe_load(path.read_text())) == []
+    """Required by idiomatic.arch/ci: every checking job ends in one `asymptote check` call and every non-checking job runs one hexagonal `ci/` command."""
+    assert problems(yaml.safe_load(read(path)), release=path.name == "release.yml") == []
+
+
+def test_release_only_builds_and_publishes_after_a_green_push() -> None:
+    workflow = yaml.safe_load((DIRECTORY / "release.yml").read_text())
+    jobs = workflow["jobs"]
+    assert set(jobs) == {"tag", "dispatch", "build", "publish"}
+    assert not any(checks(job) for job in jobs.values())
+    assert needs(jobs["publish"]) == ["build"]
+    assert triggers(workflow) == {"workflow_dispatch", "workflow_run"}
+    on = workflow["on" if "on" in workflow else True]
+    assert on["workflow_run"] == {"workflows": ["check"], "types": ["completed"], "branches": ["main"]}
+    assert jobs["tag"]["if"] == (
+        "github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' "
+        "&& github.event.workflow_run.conclusion == 'success'"
+    )
 
 
 def test_there_are_workflows_to_hold() -> None:
@@ -374,17 +432,16 @@ def test_there_are_workflows_to_hold() -> None:
 
 
 def test_a_job_that_installs_and_ends_in_one_check_is_a_thin_edge() -> None:
-    workflow = {"jobs": {"check": job("cargo install --path crates/asymptote/cli --locked", "asymptote check --groups lint,perf")}}
-    assert problems(workflow) == []
+    assert problems({"jobs": {"check": job("uv run --script tools/install.py --profile pr-rust --no-build", "asymptote check --groups pr --diff origin/main")}}) == []
 
 
 def test_a_job_that_installs_with_the_script_and_ends_in_one_check_is_a_thin_edge() -> None:
-    assert problems({"jobs": {"check": job("uv run --script tools/install.py", "asymptote check --groups test")}}) == []
+    assert problems({"jobs": {"check": job("uv run --script tools/install.py --profile full --no-build", "asymptote check --groups check")}}) == []
 
 
 def test_a_job_that_waits_for_the_checking_job_is_gated_by_it() -> None:
-    workflow = {"jobs": {"check": job("asymptote check"), "publish": job("uv run ci/release/command.py --publish", needs="check")}}
-    assert problems(workflow) == []
+    publish = job("rustup toolchain install", "uv run --script tools/install.py --profile full --no-build", "uv run ci/release/command.py --publish", needs="check")
+    assert problems({"jobs": {"check": job("asymptote check"), "publish": publish}}) == []
 
 
 def test_a_job_that_runs_more_than_its_job_command_is_refused() -> None:
@@ -395,10 +452,10 @@ def test_a_job_that_runs_more_than_its_job_command_is_refused() -> None:
 
 
 def test_a_step_handed_more_than_the_tokens_is_refused() -> None:
-    publish = job("uv run ci/release/command.py", needs="check")
-    publish["steps"][0]["env"] = {"CARGO_REGISTRY_TOKEN": "x", "OTHER": "y"}
-    assert problems({"jobs": {"check": job("asymptote check"), "publish": publish}}) == [
-        "publish hands a step more than ['CARGO_REGISTRY_TOKEN']"
+    extra_env = job("uv run ci/release/command.py", needs="check")
+    extra_env["steps"][0]["env"] = {"CARGO_REGISTRY_TOKEN": "x", "OTHER": "y"}
+    assert problems({"jobs": {"check": job("asymptote check"), "publish": extra_env}}) == [
+        f"publish hands a step more than {sorted(HANDED)}"
     ]
 
 
@@ -407,9 +464,8 @@ def test_a_job_that_does_not_end_in_its_check_is_refused() -> None:
 
 
 def test_a_check_may_take_its_group_from_the_matrix_and_upload_what_its_tools_left() -> None:
-    # The expression is written in pieces, since the template this file is rendered from reads two braces as its own.
     expression = "$" + "{" * 2 + " matrix.group " + "}" * 2
-    checking = job("uv run --script tools/install.py", f"asymptote check --groups {expression}")
+    checking = job("uv run --script tools/install.py --profile full --no-build", f"asymptote check --groups {expression}")
     checking["steps"].append({"uses": "actions/upload-artifact@0000000000000000000000000000000000000000", "with": {"path": "target"}})
     assert problems({"jobs": {"check": checking}}) == []
 
@@ -421,18 +477,23 @@ def test_a_job_that_checks_twice_is_refused() -> None:
 
 
 def test_a_check_that_chains_another_command_is_refused() -> None:
-    assert problems({"jobs": {"check": job("asymptote check && echo done")}}) == [
-        "check runs 'asymptote check && echo done', not one `asymptote check [--root <dir>] [--groups <groups>]`"
-    ]
+    assert "not one `asymptote check" in problems({"jobs": {"check": job("asymptote check && echo done")}})[0]
 
 
 def test_a_job_that_neither_checks_nor_waits_for_a_check_is_refused() -> None:
-    workflow = {"jobs": {"check": job("asymptote check"), "publish": job("uv run ci/release/command.py --publish")}}
-    assert problems(workflow) == ["publish neither checks nor waits for a job that does"]
+    assert problems({"jobs": {"check": job("asymptote check"), "publish": job("uv run ci/release/command.py --publish")}}) == [
+        "publish neither checks nor waits for a job that does"
+    ]
 
 
 def test_a_workflow_that_never_calls_asymptote_is_refused() -> None:
     assert "no job calls asymptote check" in problems({"jobs": {"build": job("uv run ci/release/command.py")}})
+
+
+def test_a_job_that_decides_what_a_gated_job_runs_is_gated_by_it() -> None:
+    tagging = {"jobs": {"tag": job("uv run ci/tag/command.py --push"), "check": job("asymptote check"), "build": job(needs="check")}}
+    tagging["jobs"]["build"]["needs"] = ["tag", "check"]
+    assert problems(tagging) == []
 
 
 def test_a_trigger_other_than_dispatch_is_told_apart() -> None:
@@ -443,46 +504,39 @@ def test_a_trigger_other_than_dispatch_is_told_apart() -> None:
 
 
 def test_a_schedule_starts_only_the_scheduled_workflows() -> None:
-    scheduled = yaml.safe_load("on:\n  schedule:\n    - cron: '0 3 * * 0'\njobs: {}\n")
+    scheduled = yaml.safe_load("on:\n  schedule:\n    - cron: '0 3 * * *'\n  workflow_dispatch:\njobs: {}\n")
     assert trigger_problems("check.yml", scheduled) == ["check.yml starts on schedule"]
-    assert trigger_problems("benchmarks.yml", scheduled) == []
+    assert trigger_problems("nightly.yml", scheduled) == []
+    assert trigger_problems("benchmarks.yml", scheduled) == ["benchmarks.yml starts on schedule"]
 
 
 def test_a_pull_request_target_is_refused() -> None:
-    """`pull_request_target` runs a fork's code with the repository's secrets."""
-    target = yaml.safe_load("on:\n  pull_request_target:\njobs: {}\n")
-    assert trigger_problems("check.yml", target) == ["check.yml starts on pull_request_target"]
+    assert trigger_problems("check.yml", yaml.safe_load("on:\n  pull_request_target:\njobs: {}\n")) == ["check.yml starts on pull_request_target"]
+
+
+def test_a_pull_request_trigger_allows_stacked_prs_and_refuses_branch_filters() -> None:
+    stacked_ok = {"on": {"pull_request": PULL_REQUEST}, "jobs": {}}
+    assert trigger_problems("check.yml", stacked_ok) == []
+    filtered = {"on": {"pull_request": PULL_REQUEST | {"branches": ["main"]}}, "jobs": {}}
+    assert trigger_problems("check.yml", filtered) == ["check.yml filters pull requests by branch, which skips stacked pull requests"]
 
 
 def test_a_push_starts_a_workflow_only_on_main() -> None:
     main = yaml.safe_load("on:\n  push:\n    branches: [main]\njobs: {}\n")
-    every = yaml.safe_load("on:\n  push:\njobs: {}\n")
-    other = yaml.safe_load("on:\n  push:\n    branches: [main, release]\njobs: {}\n")
     assert trigger_problems("check.yml", main) == []
-    assert trigger_problems("check.yml", every) == trigger_problems("check.yml", other) == ["check.yml starts on a push to more than main"]
+    assert trigger_problems("release.yml", main) == ["release.yml starts on push"]
+    assert trigger_problems("check.yml", yaml.safe_load("on:\n  push:\njobs: {}\n")) == ["check.yml starts on a push to more than main"]
 
 
-def test_a_workflow_that_publishes_starts_only_by_hand_or_on_a_push_to_main() -> None:
-    """A push to main is a merged pull request, which its gate checked; a pull request's own run never publishes."""
+def test_release_starts_only_by_hand_or_after_check() -> None:
     publish = {"environment": "release", "steps": [{"run": "uv run ci/release/command.py --publish"}]}
-    on_a_pull_request = {"on": {"workflow_dispatch": None, "pull_request": None}, "jobs": {"publish": publish}}
-    assert trigger_problems("release.yml", on_a_pull_request) == ["release.yml publishes, so it starts only by hand or on a push to main"]
+    assert trigger_problems("release.yml", {"on": {"workflow_dispatch": None, "pull_request": None}, "jobs": {"publish": publish}}) == [
+        "release.yml starts on pull_request",
+        "release.yml publishes, so it starts only by hand or on a completed check on main",
+    ]
     by_hand = {"on": {"workflow_dispatch": None}, "jobs": {"upload": {"environment": {"name": "release"}, "steps": []}}}
     assert trigger_problems("release.yml", by_hand) == []
-    on_a_push = by_hand | {"on": {"push": {"branches": ["main"]}, "workflow_dispatch": None}}
-    assert trigger_problems("release.yml", on_a_push) == []
-    on_any_push = by_hand | {"on": {"push": None}}
-    assert trigger_problems("release.yml", on_any_push) == ["release.yml starts on a push to more than main"]
-
-
-def test_a_job_that_decides_what_a_gated_job_runs_is_gated_by_it() -> None:
-    """The jobs a gated job waits for, such as the one naming the products a change reaches, need not check themselves."""
-    changes = {"steps": [{"uses": "dorny/paths-filter@0000000000000000000000000000000000000000"}]}
-    workflow = {"jobs": {"changes": changes, "check": job("asymptote check", needs="changes")}}
-    assert problems(workflow) == []
-    tagging = {"jobs": {"tag": job("uv run ci/tag/command.py --push"), "check": job("asymptote check"), "build": job(needs="check")}}
-    tagging["jobs"]["build"]["needs"] = ["tag", "check"]
-    assert problems(tagging) == []
+    assert trigger_problems("release.yml", by_hand | {"on": {"workflow_run": WORKFLOW_RUN, "workflow_dispatch": None}}) == []
 '''
 
 [[scenarios]]
@@ -527,19 +581,39 @@ import yaml
 DIRECTORY = Path(__file__).resolve().parents[1] / ".github/workflows"
 WORKFLOWS = sorted(DIRECTORY.glob("*.yml"))
 
-# The one command a job's checks are, with the product root and the groups it names: Asymptote decides what runs.
-CHECK = re.compile(r"asymptote check( --root [\w./-]+)?( --groups [a-z]+(,[a-z]+)*)?")
-# The release itself: a job that does not check runs one job command (`ci/<job>/command.py`) with plain arguments, which no shell
-# chains anything to. The one value it is handed is crates.io's token, from the `release` environment or its trusted publishing.
-COMMAND = re.compile(r"uv run ci/[a-z_]+/command\.py( [\w./=-]+)*")
-HANDED = {"CARGO_REGISTRY_TOKEN"}
-# What may start a workflow: a hand run, a pull request, a push to main. A schedule starts only the workflows `SCHEDULED` names, and a
-# workflow that publishes starts only by hand or on a push to main, which only a gated pull request makes; `pull_request_target`,
-# which runs a fork's code with the repository's secrets, never.
-ALLOWED = {"workflow_dispatch", "pull_request", "push"}
-SCHEDULED = {"benchmarks.yml"}
-# What may follow a job's check: uploading what its tools left (a bench's documents) as the run's artifact.
+NIGHTLY_CHECK = 'asymptote check --format github --root "$ROOT" --groups "$GROUP" ${TOOL:+--tool "$TOOL"}'
+
+# The one command a job's checks are, with optional format, timings, root, groups (plain or quoted), and --diff <rev>.
+CHECK = re.compile(
+    r'asymptote check( --format github)?( --timings=(?:tree|chrome|off))?( --root (?:[\w./-]+|"[\w./$-]+"))?( --groups (?:[a-z][a-z-]*(?:,[a-z][a-z-]*)*(?:value)?|"[\w./$-]+"))?( --diff [\w./-]+)?'
+)
+# A job that does not check runs one hexagonal job command (`ci/<job>/command.py`) with plain arguments (or only actions).
+COMMAND = re.compile(r'(?:uv run|python3) ci/[a-z_]+/command\.py( (?:\'?[\w./=-]+\'?|--[a-z-]+="\$[A-Z_]+"))*')
+# Seeding a product's ratchet lock on the runner that judges it (benchmarks.yml).
+SEED = re.compile(r'asymptote (up --root projects/[\w-]+ --reason "seed on [\w.-]+"|down --root projects/[\w-]+)')
+HANDED = {"BASE_REF", "CARGO_REGISTRY_TOKEN", "COMMIT", "GH_TOKEN", "INPUT_PRODUCT", "PRODUCT", "PRODUCTS"}
+# Allowed triggers per workflow.
+ALLOWED = {"workflow_dispatch", "pull_request"}
+REQUESTED = {"check.yml"}
+PULL_REQUEST = {"types": ["opened", "synchronize", "reopened", "edited", "ready_for_review"]}
+PUSHED = {"check.yml"}
+RELEASED = {"release.yml"}
+WORKFLOW_RUN = {"workflows": ["check"], "types": ["completed"], "branches": ["main"]}
+SCHEDULED = {"nightly.yml"}
 UPLOAD = "actions/upload-artifact@"
+SETUP = re.compile(r"^(rustup toolchain install|uv run --script tools/install\.py( --profile [a-z-]+)?( --no-build)?)$")
+
+
+DRAFT_REFUSAL = {
+    "name": "A draft pull request has no verdict",
+    "if": "github.event_name == 'pull_request' && github.event.pull_request.draft",
+    "run": 'echo "::error title=Draft pull request::A draft pull request runs no check, so it has no verdict: mark it ready for review,'
+    ' which runs the checks."\nexit 1\n',
+}
+
+
+def read(path: Path) -> str:
+    return path.read_text(encoding="utf-8")
 
 
 def triggers(workflow: dict) -> set[str]:
@@ -554,18 +628,28 @@ def environment(job: dict) -> str | None:
 
 
 def trigger_problems(name: str, workflow: dict) -> list[str]:
-    """What starts the workflow that may not: a trigger outside `ALLOWED` (a schedule outside `SCHEDULED`), a push to a branch other
-    than main, and anything but a hand run or a push to main for a workflow that publishes (a `publish` job, or a job in the
-    `release` environment)."""
+    """What starts the workflow that may not."""
     started = triggers(workflow)
+    pushed = name in PUSHED
     allowed = ALLOWED | ({"schedule"} if name in SCHEDULED else set())
-    found = [f"{name} starts on {each}" for each in sorted(started - allowed)]
+    extra = ({"push"} if pushed else set()) | ({"workflow_run"} if name in RELEASED else set())
+    found = [f"{name} starts on {each}" for each in sorted(started - allowed - extra)]
     on = workflow["on" if "on" in workflow else True]
-    if "push" in started and (on.get("push") if isinstance(on, dict) else None) != {"branches": ["main"]}:
+    if pushed and "push" in started and (on.get("push") if isinstance(on, dict) else None) != {"branches": ["main"]}:
         found.append(f"{name} starts on a push to more than main")
+    if name in RELEASED and "workflow_run" in started and (on.get("workflow_run") if isinstance(on, dict) else None) != WORKFLOW_RUN:
+        found.append(f"{name} must start on the completion of the check on main alone")
+    if "pull_request" in started and name not in REQUESTED:
+        found.append(f"{name} starts on pull_request")
+    elif "pull_request" in started:
+        given = (on.get("pull_request") if isinstance(on, dict) else None) or {}
+        if "branches" in given:
+            found.append(f"{name} filters pull requests by branch, which skips stacked pull requests")
+        elif given != PULL_REQUEST:
+            found.append(f"{name} must start on {PULL_REQUEST['types']} of a pull request, an edited title and a draft turning ready among them")
     jobs = workflow["jobs"]
-    if ("publish" in jobs or any(environment(job) == "release" for job in jobs.values())) and started - {"workflow_dispatch", "push"}:
-        found.append(f"{name} publishes, so it starts only by hand or on a push to main")
+    if ("publish" in jobs or any(environment(job) == "release" for job in jobs.values())) and started - {"workflow_dispatch", "workflow_run"}:
+        found.append(f"{name} publishes, so it starts only by hand or on a completed check on main")
     return found
 
 
@@ -574,17 +658,19 @@ def checks(job: dict) -> list[int]:
     return [index for index, step in enumerate(job["steps"]) if re.search(r"(^|\s)asymptote check\b", step.get("run", ""))]
 
 
+def seeds(job: dict) -> list[int]:
+    """The positions of the job's steps that seed a product's lock."""
+    return [index for index, step in enumerate(job["steps"]) if SEED.fullmatch(step.get("run", "").strip())]
+
+
 def needs(job: dict) -> list[str]:
     """The jobs this job waits for."""
     waits = job.get("needs", [])
     return [waits] if isinstance(waits, str) else list(waits)
 
 
-def problems(workflow: dict) -> list[str]:
-    """What keeps the workflow from being a thin edge over `asymptote check`: a job that calls it more than once, anywhere but
-    last, or with more than the one command line; a job that does not check and runs more than one job command; a job neither
-    checking, nor waiting for one that does, nor deciding what one runs (a job such a job waits for); a workflow no job of which
-    checks."""
+def problems(workflow: dict, *, release: bool = False) -> list[str]:
+    """What keeps the workflow from being a thin edge over `asymptote check` and hexagonal `ci/` commands."""
     jobs = workflow["jobs"]
     found = []
     for name, job in jobs.items():
@@ -592,46 +678,72 @@ def problems(workflow: dict) -> list[str]:
         if len(positions) > 1:
             found.append(f"{name} calls asymptote check {len(positions)} times")
         elif positions:
-            run = re.sub(r"\$\{\{[^}]*\}\}", "value", job["steps"][positions[0]]["run"].strip())
-            if any(not step.get("uses", "").startswith(UPLOAD) for step in job["steps"][positions[0] + 1 :]):
+            for pos in positions:
+                run = re.sub(r"\$\{\{.*?\}\}", "value", job["steps"][pos]["run"].strip())
+                if run != NIGHTLY_CHECK and not CHECK.fullmatch(run):
+                    found.append(f"{name} runs {run!r}, not one `asymptote check [--root <dir>] [--groups <groups>] [--diff <rev>]`")
+            following = enumerate(job["steps"][positions[-1] + 1 :], start=positions[-1] + 1)
+            seeding = set(seeds(job))
+            if any(not step.get("uses", "").startswith(UPLOAD) and index not in seeding for index, step in following):
                 found.append(f"{name} does not end in its asymptote check step")
-            if not CHECK.fullmatch(run):
-                found.append(f"{name} runs {run!r}, not one `asymptote check [--root <dir>] [--groups <groups>]`")
         else:
-            runs = [re.sub(r"\$\{\{[^}]*\}\}", "value", step["run"].strip()) for step in job["steps"] if "run" in step]
-            if len(runs) != 1 or not COMMAND.fullmatch(runs[0]):
+            steps = [step for step in job["steps"] if "run" in step and step != DRAFT_REFUSAL]
+            runs = [re.sub(r"\$\{\{.*?\}\}", "value", step["run"].strip()) for step in steps]
+            runs = [each for each in runs if not SETUP.fullmatch(each)]
+            if seeds(job) and all(SEED.fullmatch(each) for each in runs):
+                runs = []
+            if len(runs) > 1 or any(not COMMAND.fullmatch(each) for each in runs):
                 found.append(f"{name} does not check and does not run exactly one job command: {runs}")
             if any(set(step.get("env", {})) - HANDED for step in job["steps"]):
                 found.append(f"{name} hands a step more than {sorted(HANDED)}")
 
     def gated(name: str, seen: frozenset[str] = frozenset()) -> bool:
-        return bool(checks(jobs[name])) or any(gated(each, seen | {name}) for each in needs(jobs[name]) if each not in seen)
+        return bool(checks(jobs[name]) or seeds(jobs[name])) or any(
+            gated(each, seen | {name}) for each in needs(jobs[name]) if each not in seen
+        )
 
-    # The jobs a gated job waits for: the ones that decide what it runs (which products a change reaches, which a push releases).
     deciding = {each for name in jobs if gated(name) for each in needs(jobs[name])}
+    if release:
+        if any(checks(job) or seeds(job) for job in jobs.values()):
+            found.append("release must not repeat checks")
+        if set(jobs) != {"tag", "dispatch", "build", "publish"}:
+            found.append("release must only coordinate, build and publish")
+        return found
     found += [f"{name} neither checks nor waits for a job that does" for name in jobs if not gated(name) and name not in deciding]
-    if not any(checks(job) for job in jobs.values()):
+    if not any(checks(job) or seeds(job) for job in jobs.values()):
         found.append("no job calls asymptote check")
     return found
 
 
 def job(*run: str, needs: str | None = None) -> dict:
-    """A job whose steps run the given commands in order."""
     return {"steps": [{"run": each} for each in run]} | ({"needs": needs} if needs else {})
 
 
 @pytest.mark.parametrize("path", WORKFLOWS, ids=lambda path: path.name)
 def test_every_workflow_runs_only_on_its_allowed_triggers(path: Path) -> None:
-    """A workflow starts by hand, on a pull request or on a push to main; a schedule starts only the workflows `SCHEDULED` names, and
-    a workflow that publishes starts only by hand or on a push to main. The git hook `asymptote init` installs stays the per-change gate."""
-    assert trigger_problems(path.name, yaml.safe_load(path.read_text())) == []
+    """Required by idiomatic.arch/ci: every workflow runs only on its allowed triggers."""
+    assert trigger_problems(path.name, yaml.safe_load(read(path))) == []
 
 
 @pytest.mark.parametrize("path", WORKFLOWS, ids=lambda path: path.name)
 def test_every_workflow_checks_through_one_asymptote_call(path: Path) -> None:
-    """Beside the steps that set up its machine and install the tools, a job that checks ends in one `asymptote check` call, and
-    every other job of the workflow waits for one that does."""
-    assert problems(yaml.safe_load(path.read_text())) == []
+    """Required by idiomatic.arch/ci: every checking job ends in one `asymptote check` call and every non-checking job runs one hexagonal `ci/` command."""
+    assert problems(yaml.safe_load(read(path)), release=path.name == "release.yml") == []
+
+
+def test_release_only_builds_and_publishes_after_a_green_push() -> None:
+    workflow = yaml.safe_load((DIRECTORY / "release.yml").read_text())
+    jobs = workflow["jobs"]
+    assert set(jobs) == {"tag", "dispatch", "build", "publish"}
+    assert not any(checks(job) for job in jobs.values())
+    assert needs(jobs["publish"]) == ["build"]
+    assert triggers(workflow) == {"workflow_dispatch", "workflow_run"}
+    on = workflow["on" if "on" in workflow else True]
+    assert on["workflow_run"] == {"workflows": ["check"], "types": ["completed"], "branches": ["main"]}
+    assert jobs["tag"]["if"] == (
+        "github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' "
+        "&& github.event.workflow_run.conclusion == 'success'"
+    )
 
 
 def test_there_are_workflows_to_hold() -> None:
@@ -639,17 +751,16 @@ def test_there_are_workflows_to_hold() -> None:
 
 
 def test_a_job_that_installs_and_ends_in_one_check_is_a_thin_edge() -> None:
-    workflow = {"jobs": {"check": job("cargo install --path crates/asymptote/cli --locked", "asymptote check --groups lint,perf")}}
-    assert problems(workflow) == []
+    assert problems({"jobs": {"check": job("uv run --script tools/install.py --profile pr-rust --no-build", "asymptote check --groups pr --diff origin/main")}}) == []
 
 
 def test_a_job_that_installs_with_the_script_and_ends_in_one_check_is_a_thin_edge() -> None:
-    assert problems({"jobs": {"check": job("uv run --script tools/install.py", "asymptote check --groups test")}}) == []
+    assert problems({"jobs": {"check": job("uv run --script tools/install.py --profile full --no-build", "asymptote check --groups check")}}) == []
 
 
 def test_a_job_that_waits_for_the_checking_job_is_gated_by_it() -> None:
-    workflow = {"jobs": {"check": job("asymptote check"), "publish": job("uv run ci/release/command.py --publish", needs="check")}}
-    assert problems(workflow) == []
+    publish = job("rustup toolchain install", "uv run --script tools/install.py --profile full --no-build", "uv run ci/release/command.py --publish", needs="check")
+    assert problems({"jobs": {"check": job("asymptote check"), "publish": publish}}) == []
 
 
 def test_a_job_that_runs_more_than_its_job_command_is_refused() -> None:
@@ -660,10 +771,10 @@ def test_a_job_that_runs_more_than_its_job_command_is_refused() -> None:
 
 
 def test_a_step_handed_more_than_the_tokens_is_refused() -> None:
-    publish = job("uv run ci/release/command.py", needs="check")
-    publish["steps"][0]["env"] = {"CARGO_REGISTRY_TOKEN": "x", "OTHER": "y"}
-    assert problems({"jobs": {"check": job("asymptote check"), "publish": publish}}) == [
-        "publish hands a step more than ['CARGO_REGISTRY_TOKEN']"
+    extra_env = job("uv run ci/release/command.py", needs="check")
+    extra_env["steps"][0]["env"] = {"CARGO_REGISTRY_TOKEN": "x", "OTHER": "y"}
+    assert problems({"jobs": {"check": job("asymptote check"), "publish": extra_env}}) == [
+        f"publish hands a step more than {sorted(HANDED)}"
     ]
 
 
@@ -672,9 +783,8 @@ def test_a_job_that_does_not_end_in_its_check_is_refused() -> None:
 
 
 def test_a_check_may_take_its_group_from_the_matrix_and_upload_what_its_tools_left() -> None:
-    # The expression is written in pieces, since the template this file is rendered from reads two braces as its own.
     expression = "$" + "{" * 2 + " matrix.group " + "}" * 2
-    checking = job("uv run --script tools/install.py", f"asymptote check --groups {expression}")
+    checking = job("uv run --script tools/install.py --profile full --no-build", f"asymptote check --groups {expression}")
     checking["steps"].append({"uses": "actions/upload-artifact@0000000000000000000000000000000000000000", "with": {"path": "target"}})
     assert problems({"jobs": {"check": checking}}) == []
 
@@ -686,18 +796,23 @@ def test_a_job_that_checks_twice_is_refused() -> None:
 
 
 def test_a_check_that_chains_another_command_is_refused() -> None:
-    assert problems({"jobs": {"check": job("asymptote check && echo done")}}) == [
-        "check runs 'asymptote check && echo done', not one `asymptote check [--root <dir>] [--groups <groups>]`"
-    ]
+    assert "not one `asymptote check" in problems({"jobs": {"check": job("asymptote check && echo done")}})[0]
 
 
 def test_a_job_that_neither_checks_nor_waits_for_a_check_is_refused() -> None:
-    workflow = {"jobs": {"check": job("asymptote check"), "publish": job("uv run ci/release/command.py --publish")}}
-    assert problems(workflow) == ["publish neither checks nor waits for a job that does"]
+    assert problems({"jobs": {"check": job("asymptote check"), "publish": job("uv run ci/release/command.py --publish")}}) == [
+        "publish neither checks nor waits for a job that does"
+    ]
 
 
 def test_a_workflow_that_never_calls_asymptote_is_refused() -> None:
     assert "no job calls asymptote check" in problems({"jobs": {"build": job("uv run ci/release/command.py")}})
+
+
+def test_a_job_that_decides_what_a_gated_job_runs_is_gated_by_it() -> None:
+    tagging = {"jobs": {"tag": job("uv run ci/tag/command.py --push"), "check": job("asymptote check"), "build": job(needs="check")}}
+    tagging["jobs"]["build"]["needs"] = ["tag", "check"]
+    assert problems(tagging) == []
 
 
 def test_a_trigger_other_than_dispatch_is_told_apart() -> None:
@@ -708,46 +823,39 @@ def test_a_trigger_other_than_dispatch_is_told_apart() -> None:
 
 
 def test_a_schedule_starts_only_the_scheduled_workflows() -> None:
-    scheduled = yaml.safe_load("on:\n  schedule:\n    - cron: '0 3 * * 0'\njobs: {}\n")
+    scheduled = yaml.safe_load("on:\n  schedule:\n    - cron: '0 3 * * *'\n  workflow_dispatch:\njobs: {}\n")
     assert trigger_problems("check.yml", scheduled) == ["check.yml starts on schedule"]
-    assert trigger_problems("benchmarks.yml", scheduled) == []
+    assert trigger_problems("nightly.yml", scheduled) == []
+    assert trigger_problems("benchmarks.yml", scheduled) == ["benchmarks.yml starts on schedule"]
 
 
 def test_a_pull_request_target_is_refused() -> None:
-    """`pull_request_target` runs a fork's code with the repository's secrets."""
-    target = yaml.safe_load("on:\n  pull_request_target:\njobs: {}\n")
-    assert trigger_problems("check.yml", target) == ["check.yml starts on pull_request_target"]
+    assert trigger_problems("check.yml", yaml.safe_load("on:\n  pull_request_target:\njobs: {}\n")) == ["check.yml starts on pull_request_target"]
+
+
+def test_a_pull_request_trigger_allows_stacked_prs_and_refuses_branch_filters() -> None:
+    stacked_ok = {"on": {"pull_request": PULL_REQUEST}, "jobs": {}}
+    assert trigger_problems("check.yml", stacked_ok) == []
+    filtered = {"on": {"pull_request": PULL_REQUEST | {"branches": ["main"]}}, "jobs": {}}
+    assert trigger_problems("check.yml", filtered) == ["check.yml filters pull requests by branch, which skips stacked pull requests"]
 
 
 def test_a_push_starts_a_workflow_only_on_main() -> None:
     main = yaml.safe_load("on:\n  push:\n    branches: [main]\njobs: {}\n")
-    every = yaml.safe_load("on:\n  push:\njobs: {}\n")
-    other = yaml.safe_load("on:\n  push:\n    branches: [main, release]\njobs: {}\n")
     assert trigger_problems("check.yml", main) == []
-    assert trigger_problems("check.yml", every) == trigger_problems("check.yml", other) == ["check.yml starts on a push to more than main"]
+    assert trigger_problems("release.yml", main) == ["release.yml starts on push"]
+    assert trigger_problems("check.yml", yaml.safe_load("on:\n  push:\njobs: {}\n")) == ["check.yml starts on a push to more than main"]
 
 
-def test_a_workflow_that_publishes_starts_only_by_hand_or_on_a_push_to_main() -> None:
-    """A push to main is a merged pull request, which its gate checked; a pull request's own run never publishes."""
+def test_release_starts_only_by_hand_or_after_check() -> None:
     publish = {"environment": "release", "steps": [{"run": "uv run ci/release/command.py --publish"}]}
-    on_a_pull_request = {"on": {"workflow_dispatch": None, "pull_request": None}, "jobs": {"publish": publish}}
-    assert trigger_problems("release.yml", on_a_pull_request) == ["release.yml publishes, so it starts only by hand or on a push to main"]
+    assert trigger_problems("release.yml", {"on": {"workflow_dispatch": None, "pull_request": None}, "jobs": {"publish": publish}}) == [
+        "release.yml starts on pull_request",
+        "release.yml publishes, so it starts only by hand or on a completed check on main",
+    ]
     by_hand = {"on": {"workflow_dispatch": None}, "jobs": {"upload": {"environment": {"name": "release"}, "steps": []}}}
     assert trigger_problems("release.yml", by_hand) == []
-    on_a_push = by_hand | {"on": {"push": {"branches": ["main"]}, "workflow_dispatch": None}}
-    assert trigger_problems("release.yml", on_a_push) == []
-    on_any_push = by_hand | {"on": {"push": None}}
-    assert trigger_problems("release.yml", on_any_push) == ["release.yml starts on a push to more than main"]
-
-
-def test_a_job_that_decides_what_a_gated_job_runs_is_gated_by_it() -> None:
-    """The jobs a gated job waits for, such as the one naming the products a change reaches, need not check themselves."""
-    changes = {"steps": [{"uses": "dorny/paths-filter@0000000000000000000000000000000000000000"}]}
-    workflow = {"jobs": {"changes": changes, "check": job("asymptote check", needs="changes")}}
-    assert problems(workflow) == []
-    tagging = {"jobs": {"tag": job("uv run ci/tag/command.py --push"), "check": job("asymptote check"), "build": job(needs="check")}}
-    tagging["jobs"]["build"]["needs"] = ["tag", "check"]
-    assert problems(tagging) == []
+    assert trigger_problems("release.yml", by_hand | {"on": {"workflow_run": WORKFLOW_RUN, "workflow_dispatch": None}}) == []
 '''
 then.findings = [
   { rule = 'idiomatic.arch/ci/job-command#count', path = 'ci' },
@@ -849,19 +957,39 @@ import yaml
 DIRECTORY = Path(__file__).resolve().parents[1] / ".github/workflows"
 WORKFLOWS = sorted(DIRECTORY.glob("*.yml"))
 
-# The one command a job's checks are, with the product root and the groups it names: Asymptote decides what runs.
-CHECK = re.compile(r"asymptote check( --root [\w./-]+)?( --groups [a-z]+(,[a-z]+)*)?")
-# The release itself: a job that does not check runs one job command (`ci/<job>/command.py`) with plain arguments, which no shell
-# chains anything to. The one value it is handed is crates.io's token, from the `release` environment or its trusted publishing.
-COMMAND = re.compile(r"uv run ci/[a-z_]+/command\.py( [\w./=-]+)*")
-HANDED = {"CARGO_REGISTRY_TOKEN"}
-# What may start a workflow: a hand run, a pull request, a push to main. A schedule starts only the workflows `SCHEDULED` names, and a
-# workflow that publishes starts only by hand or on a push to main, which only a gated pull request makes; `pull_request_target`,
-# which runs a fork's code with the repository's secrets, never.
-ALLOWED = {"workflow_dispatch", "pull_request", "push"}
-SCHEDULED = {"benchmarks.yml"}
-# What may follow a job's check: uploading what its tools left (a bench's documents) as the run's artifact.
+NIGHTLY_CHECK = 'asymptote check --format github --root "$ROOT" --groups "$GROUP" ${TOOL:+--tool "$TOOL"}'
+
+# The one command a job's checks are, with optional format, timings, root, groups (plain or quoted), and --diff <rev>.
+CHECK = re.compile(
+    r'asymptote check( --format github)?( --timings=(?:tree|chrome|off))?( --root (?:[\w./-]+|"[\w./$-]+"))?( --groups (?:[a-z][a-z-]*(?:,[a-z][a-z-]*)*(?:value)?|"[\w./$-]+"))?( --diff [\w./-]+)?'
+)
+# A job that does not check runs one hexagonal job command (`ci/<job>/command.py`) with plain arguments (or only actions).
+COMMAND = re.compile(r'(?:uv run|python3) ci/[a-z_]+/command\.py( (?:\'?[\w./=-]+\'?|--[a-z-]+="\$[A-Z_]+"))*')
+# Seeding a product's ratchet lock on the runner that judges it (benchmarks.yml).
+SEED = re.compile(r'asymptote (up --root projects/[\w-]+ --reason "seed on [\w.-]+"|down --root projects/[\w-]+)')
+HANDED = {"BASE_REF", "CARGO_REGISTRY_TOKEN", "COMMIT", "GH_TOKEN", "INPUT_PRODUCT", "PRODUCT", "PRODUCTS"}
+# Allowed triggers per workflow.
+ALLOWED = {"workflow_dispatch", "pull_request"}
+REQUESTED = {"check.yml"}
+PULL_REQUEST = {"types": ["opened", "synchronize", "reopened", "edited", "ready_for_review"]}
+PUSHED = {"check.yml"}
+RELEASED = {"release.yml"}
+WORKFLOW_RUN = {"workflows": ["check"], "types": ["completed"], "branches": ["main"]}
+SCHEDULED = {"nightly.yml"}
 UPLOAD = "actions/upload-artifact@"
+SETUP = re.compile(r"^(rustup toolchain install|uv run --script tools/install\.py( --profile [a-z-]+)?( --no-build)?)$")
+
+
+DRAFT_REFUSAL = {
+    "name": "A draft pull request has no verdict",
+    "if": "github.event_name == 'pull_request' && github.event.pull_request.draft",
+    "run": 'echo "::error title=Draft pull request::A draft pull request runs no check, so it has no verdict: mark it ready for review,'
+    ' which runs the checks."\nexit 1\n',
+}
+
+
+def read(path: Path) -> str:
+    return path.read_text(encoding="utf-8")
 
 
 def triggers(workflow: dict) -> set[str]:
@@ -876,18 +1004,28 @@ def environment(job: dict) -> str | None:
 
 
 def trigger_problems(name: str, workflow: dict) -> list[str]:
-    """What starts the workflow that may not: a trigger outside `ALLOWED` (a schedule outside `SCHEDULED`), a push to a branch other
-    than main, and anything but a hand run or a push to main for a workflow that publishes (a `publish` job, or a job in the
-    `release` environment)."""
+    """What starts the workflow that may not."""
     started = triggers(workflow)
+    pushed = name in PUSHED
     allowed = ALLOWED | ({"schedule"} if name in SCHEDULED else set())
-    found = [f"{name} starts on {each}" for each in sorted(started - allowed)]
+    extra = ({"push"} if pushed else set()) | ({"workflow_run"} if name in RELEASED else set())
+    found = [f"{name} starts on {each}" for each in sorted(started - allowed - extra)]
     on = workflow["on" if "on" in workflow else True]
-    if "push" in started and (on.get("push") if isinstance(on, dict) else None) != {"branches": ["main"]}:
+    if pushed and "push" in started and (on.get("push") if isinstance(on, dict) else None) != {"branches": ["main"]}:
         found.append(f"{name} starts on a push to more than main")
+    if name in RELEASED and "workflow_run" in started and (on.get("workflow_run") if isinstance(on, dict) else None) != WORKFLOW_RUN:
+        found.append(f"{name} must start on the completion of the check on main alone")
+    if "pull_request" in started and name not in REQUESTED:
+        found.append(f"{name} starts on pull_request")
+    elif "pull_request" in started:
+        given = (on.get("pull_request") if isinstance(on, dict) else None) or {}
+        if "branches" in given:
+            found.append(f"{name} filters pull requests by branch, which skips stacked pull requests")
+        elif given != PULL_REQUEST:
+            found.append(f"{name} must start on {PULL_REQUEST['types']} of a pull request, an edited title and a draft turning ready among them")
     jobs = workflow["jobs"]
-    if ("publish" in jobs or any(environment(job) == "release" for job in jobs.values())) and started - {"workflow_dispatch", "push"}:
-        found.append(f"{name} publishes, so it starts only by hand or on a push to main")
+    if ("publish" in jobs or any(environment(job) == "release" for job in jobs.values())) and started - {"workflow_dispatch", "workflow_run"}:
+        found.append(f"{name} publishes, so it starts only by hand or on a completed check on main")
     return found
 
 
@@ -896,17 +1034,19 @@ def checks(job: dict) -> list[int]:
     return [index for index, step in enumerate(job["steps"]) if re.search(r"(^|\s)asymptote check\b", step.get("run", ""))]
 
 
+def seeds(job: dict) -> list[int]:
+    """The positions of the job's steps that seed a product's lock."""
+    return [index for index, step in enumerate(job["steps"]) if SEED.fullmatch(step.get("run", "").strip())]
+
+
 def needs(job: dict) -> list[str]:
     """The jobs this job waits for."""
     waits = job.get("needs", [])
     return [waits] if isinstance(waits, str) else list(waits)
 
 
-def problems(workflow: dict) -> list[str]:
-    """What keeps the workflow from being a thin edge over `asymptote check`: a job that calls it more than once, anywhere but
-    last, or with more than the one command line; a job that does not check and runs more than one job command; a job neither
-    checking, nor waiting for one that does, nor deciding what one runs (a job such a job waits for); a workflow no job of which
-    checks."""
+def problems(workflow: dict, *, release: bool = False) -> list[str]:
+    """What keeps the workflow from being a thin edge over `asymptote check` and hexagonal `ci/` commands."""
     jobs = workflow["jobs"]
     found = []
     for name, job in jobs.items():
@@ -914,46 +1054,72 @@ def problems(workflow: dict) -> list[str]:
         if len(positions) > 1:
             found.append(f"{name} calls asymptote check {len(positions)} times")
         elif positions:
-            run = re.sub(r"\$\{\{[^}]*\}\}", "value", job["steps"][positions[0]]["run"].strip())
-            if any(not step.get("uses", "").startswith(UPLOAD) for step in job["steps"][positions[0] + 1 :]):
+            for pos in positions:
+                run = re.sub(r"\$\{\{.*?\}\}", "value", job["steps"][pos]["run"].strip())
+                if run != NIGHTLY_CHECK and not CHECK.fullmatch(run):
+                    found.append(f"{name} runs {run!r}, not one `asymptote check [--root <dir>] [--groups <groups>] [--diff <rev>]`")
+            following = enumerate(job["steps"][positions[-1] + 1 :], start=positions[-1] + 1)
+            seeding = set(seeds(job))
+            if any(not step.get("uses", "").startswith(UPLOAD) and index not in seeding for index, step in following):
                 found.append(f"{name} does not end in its asymptote check step")
-            if not CHECK.fullmatch(run):
-                found.append(f"{name} runs {run!r}, not one `asymptote check [--root <dir>] [--groups <groups>]`")
         else:
-            runs = [re.sub(r"\$\{\{[^}]*\}\}", "value", step["run"].strip()) for step in job["steps"] if "run" in step]
-            if len(runs) != 1 or not COMMAND.fullmatch(runs[0]):
+            steps = [step for step in job["steps"] if "run" in step and step != DRAFT_REFUSAL]
+            runs = [re.sub(r"\$\{\{.*?\}\}", "value", step["run"].strip()) for step in steps]
+            runs = [each for each in runs if not SETUP.fullmatch(each)]
+            if seeds(job) and all(SEED.fullmatch(each) for each in runs):
+                runs = []
+            if len(runs) > 1 or any(not COMMAND.fullmatch(each) for each in runs):
                 found.append(f"{name} does not check and does not run exactly one job command: {runs}")
             if any(set(step.get("env", {})) - HANDED for step in job["steps"]):
                 found.append(f"{name} hands a step more than {sorted(HANDED)}")
 
     def gated(name: str, seen: frozenset[str] = frozenset()) -> bool:
-        return bool(checks(jobs[name])) or any(gated(each, seen | {name}) for each in needs(jobs[name]) if each not in seen)
+        return bool(checks(jobs[name]) or seeds(jobs[name])) or any(
+            gated(each, seen | {name}) for each in needs(jobs[name]) if each not in seen
+        )
 
-    # The jobs a gated job waits for: the ones that decide what it runs (which products a change reaches, which a push releases).
     deciding = {each for name in jobs if gated(name) for each in needs(jobs[name])}
+    if release:
+        if any(checks(job) or seeds(job) for job in jobs.values()):
+            found.append("release must not repeat checks")
+        if set(jobs) != {"tag", "dispatch", "build", "publish"}:
+            found.append("release must only coordinate, build and publish")
+        return found
     found += [f"{name} neither checks nor waits for a job that does" for name in jobs if not gated(name) and name not in deciding]
-    if not any(checks(job) for job in jobs.values()):
+    if not any(checks(job) or seeds(job) for job in jobs.values()):
         found.append("no job calls asymptote check")
     return found
 
 
 def job(*run: str, needs: str | None = None) -> dict:
-    """A job whose steps run the given commands in order."""
     return {"steps": [{"run": each} for each in run]} | ({"needs": needs} if needs else {})
 
 
 @pytest.mark.parametrize("path", WORKFLOWS, ids=lambda path: path.name)
 def test_every_workflow_runs_only_on_its_allowed_triggers(path: Path) -> None:
-    """A workflow starts by hand, on a pull request or on a push to main; a schedule starts only the workflows `SCHEDULED` names, and
-    a workflow that publishes starts only by hand or on a push to main. The git hook `asymptote init` installs stays the per-change gate."""
-    assert trigger_problems(path.name, yaml.safe_load(path.read_text())) == []
+    """Required by idiomatic.arch/ci: every workflow runs only on its allowed triggers."""
+    assert trigger_problems(path.name, yaml.safe_load(read(path))) == []
 
 
 @pytest.mark.parametrize("path", WORKFLOWS, ids=lambda path: path.name)
 def test_every_workflow_checks_through_one_asymptote_call(path: Path) -> None:
-    """Beside the steps that set up its machine and install the tools, a job that checks ends in one `asymptote check` call, and
-    every other job of the workflow waits for one that does."""
-    assert problems(yaml.safe_load(path.read_text())) == []
+    """Required by idiomatic.arch/ci: every checking job ends in one `asymptote check` call and every non-checking job runs one hexagonal `ci/` command."""
+    assert problems(yaml.safe_load(read(path)), release=path.name == "release.yml") == []
+
+
+def test_release_only_builds_and_publishes_after_a_green_push() -> None:
+    workflow = yaml.safe_load((DIRECTORY / "release.yml").read_text())
+    jobs = workflow["jobs"]
+    assert set(jobs) == {"tag", "dispatch", "build", "publish"}
+    assert not any(checks(job) for job in jobs.values())
+    assert needs(jobs["publish"]) == ["build"]
+    assert triggers(workflow) == {"workflow_dispatch", "workflow_run"}
+    on = workflow["on" if "on" in workflow else True]
+    assert on["workflow_run"] == {"workflows": ["check"], "types": ["completed"], "branches": ["main"]}
+    assert jobs["tag"]["if"] == (
+        "github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' "
+        "&& github.event.workflow_run.conclusion == 'success'"
+    )
 
 
 def test_there_are_workflows_to_hold() -> None:
@@ -961,17 +1127,16 @@ def test_there_are_workflows_to_hold() -> None:
 
 
 def test_a_job_that_installs_and_ends_in_one_check_is_a_thin_edge() -> None:
-    workflow = {"jobs": {"check": job("cargo install --path crates/asymptote/cli --locked", "asymptote check --groups lint,perf")}}
-    assert problems(workflow) == []
+    assert problems({"jobs": {"check": job("uv run --script tools/install.py --profile pr-rust --no-build", "asymptote check --groups pr --diff origin/main")}}) == []
 
 
 def test_a_job_that_installs_with_the_script_and_ends_in_one_check_is_a_thin_edge() -> None:
-    assert problems({"jobs": {"check": job("uv run --script tools/install.py", "asymptote check --groups test")}}) == []
+    assert problems({"jobs": {"check": job("uv run --script tools/install.py --profile full --no-build", "asymptote check --groups check")}}) == []
 
 
 def test_a_job_that_waits_for_the_checking_job_is_gated_by_it() -> None:
-    workflow = {"jobs": {"check": job("asymptote check"), "publish": job("uv run ci/release/command.py --publish", needs="check")}}
-    assert problems(workflow) == []
+    publish = job("rustup toolchain install", "uv run --script tools/install.py --profile full --no-build", "uv run ci/release/command.py --publish", needs="check")
+    assert problems({"jobs": {"check": job("asymptote check"), "publish": publish}}) == []
 
 
 def test_a_job_that_runs_more_than_its_job_command_is_refused() -> None:
@@ -982,10 +1147,10 @@ def test_a_job_that_runs_more_than_its_job_command_is_refused() -> None:
 
 
 def test_a_step_handed_more_than_the_tokens_is_refused() -> None:
-    publish = job("uv run ci/release/command.py", needs="check")
-    publish["steps"][0]["env"] = {"CARGO_REGISTRY_TOKEN": "x", "OTHER": "y"}
-    assert problems({"jobs": {"check": job("asymptote check"), "publish": publish}}) == [
-        "publish hands a step more than ['CARGO_REGISTRY_TOKEN']"
+    extra_env = job("uv run ci/release/command.py", needs="check")
+    extra_env["steps"][0]["env"] = {"CARGO_REGISTRY_TOKEN": "x", "OTHER": "y"}
+    assert problems({"jobs": {"check": job("asymptote check"), "publish": extra_env}}) == [
+        f"publish hands a step more than {sorted(HANDED)}"
     ]
 
 
@@ -994,9 +1159,8 @@ def test_a_job_that_does_not_end_in_its_check_is_refused() -> None:
 
 
 def test_a_check_may_take_its_group_from_the_matrix_and_upload_what_its_tools_left() -> None:
-    # The expression is written in pieces, since the template this file is rendered from reads two braces as its own.
     expression = "$" + "{" * 2 + " matrix.group " + "}" * 2
-    checking = job("uv run --script tools/install.py", f"asymptote check --groups {expression}")
+    checking = job("uv run --script tools/install.py --profile full --no-build", f"asymptote check --groups {expression}")
     checking["steps"].append({"uses": "actions/upload-artifact@0000000000000000000000000000000000000000", "with": {"path": "target"}})
     assert problems({"jobs": {"check": checking}}) == []
 
@@ -1008,18 +1172,23 @@ def test_a_job_that_checks_twice_is_refused() -> None:
 
 
 def test_a_check_that_chains_another_command_is_refused() -> None:
-    assert problems({"jobs": {"check": job("asymptote check && echo done")}}) == [
-        "check runs 'asymptote check && echo done', not one `asymptote check [--root <dir>] [--groups <groups>]`"
-    ]
+    assert "not one `asymptote check" in problems({"jobs": {"check": job("asymptote check && echo done")}})[0]
 
 
 def test_a_job_that_neither_checks_nor_waits_for_a_check_is_refused() -> None:
-    workflow = {"jobs": {"check": job("asymptote check"), "publish": job("uv run ci/release/command.py --publish")}}
-    assert problems(workflow) == ["publish neither checks nor waits for a job that does"]
+    assert problems({"jobs": {"check": job("asymptote check"), "publish": job("uv run ci/release/command.py --publish")}}) == [
+        "publish neither checks nor waits for a job that does"
+    ]
 
 
 def test_a_workflow_that_never_calls_asymptote_is_refused() -> None:
     assert "no job calls asymptote check" in problems({"jobs": {"build": job("uv run ci/release/command.py")}})
+
+
+def test_a_job_that_decides_what_a_gated_job_runs_is_gated_by_it() -> None:
+    tagging = {"jobs": {"tag": job("uv run ci/tag/command.py --push"), "check": job("asymptote check"), "build": job(needs="check")}}
+    tagging["jobs"]["build"]["needs"] = ["tag", "check"]
+    assert problems(tagging) == []
 
 
 def test_a_trigger_other_than_dispatch_is_told_apart() -> None:
@@ -1030,46 +1199,39 @@ def test_a_trigger_other_than_dispatch_is_told_apart() -> None:
 
 
 def test_a_schedule_starts_only_the_scheduled_workflows() -> None:
-    scheduled = yaml.safe_load("on:\n  schedule:\n    - cron: '0 3 * * 0'\njobs: {}\n")
+    scheduled = yaml.safe_load("on:\n  schedule:\n    - cron: '0 3 * * *'\n  workflow_dispatch:\njobs: {}\n")
     assert trigger_problems("check.yml", scheduled) == ["check.yml starts on schedule"]
-    assert trigger_problems("benchmarks.yml", scheduled) == []
+    assert trigger_problems("nightly.yml", scheduled) == []
+    assert trigger_problems("benchmarks.yml", scheduled) == ["benchmarks.yml starts on schedule"]
 
 
 def test_a_pull_request_target_is_refused() -> None:
-    """`pull_request_target` runs a fork's code with the repository's secrets."""
-    target = yaml.safe_load("on:\n  pull_request_target:\njobs: {}\n")
-    assert trigger_problems("check.yml", target) == ["check.yml starts on pull_request_target"]
+    assert trigger_problems("check.yml", yaml.safe_load("on:\n  pull_request_target:\njobs: {}\n")) == ["check.yml starts on pull_request_target"]
+
+
+def test_a_pull_request_trigger_allows_stacked_prs_and_refuses_branch_filters() -> None:
+    stacked_ok = {"on": {"pull_request": PULL_REQUEST}, "jobs": {}}
+    assert trigger_problems("check.yml", stacked_ok) == []
+    filtered = {"on": {"pull_request": PULL_REQUEST | {"branches": ["main"]}}, "jobs": {}}
+    assert trigger_problems("check.yml", filtered) == ["check.yml filters pull requests by branch, which skips stacked pull requests"]
 
 
 def test_a_push_starts_a_workflow_only_on_main() -> None:
     main = yaml.safe_load("on:\n  push:\n    branches: [main]\njobs: {}\n")
-    every = yaml.safe_load("on:\n  push:\njobs: {}\n")
-    other = yaml.safe_load("on:\n  push:\n    branches: [main, release]\njobs: {}\n")
     assert trigger_problems("check.yml", main) == []
-    assert trigger_problems("check.yml", every) == trigger_problems("check.yml", other) == ["check.yml starts on a push to more than main"]
+    assert trigger_problems("release.yml", main) == ["release.yml starts on push"]
+    assert trigger_problems("check.yml", yaml.safe_load("on:\n  push:\njobs: {}\n")) == ["check.yml starts on a push to more than main"]
 
 
-def test_a_workflow_that_publishes_starts_only_by_hand_or_on_a_push_to_main() -> None:
-    """A push to main is a merged pull request, which its gate checked; a pull request's own run never publishes."""
+def test_release_starts_only_by_hand_or_after_check() -> None:
     publish = {"environment": "release", "steps": [{"run": "uv run ci/release/command.py --publish"}]}
-    on_a_pull_request = {"on": {"workflow_dispatch": None, "pull_request": None}, "jobs": {"publish": publish}}
-    assert trigger_problems("release.yml", on_a_pull_request) == ["release.yml publishes, so it starts only by hand or on a push to main"]
+    assert trigger_problems("release.yml", {"on": {"workflow_dispatch": None, "pull_request": None}, "jobs": {"publish": publish}}) == [
+        "release.yml starts on pull_request",
+        "release.yml publishes, so it starts only by hand or on a completed check on main",
+    ]
     by_hand = {"on": {"workflow_dispatch": None}, "jobs": {"upload": {"environment": {"name": "release"}, "steps": []}}}
     assert trigger_problems("release.yml", by_hand) == []
-    on_a_push = by_hand | {"on": {"push": {"branches": ["main"]}, "workflow_dispatch": None}}
-    assert trigger_problems("release.yml", on_a_push) == []
-    on_any_push = by_hand | {"on": {"push": None}}
-    assert trigger_problems("release.yml", on_any_push) == ["release.yml starts on a push to more than main"]
-
-
-def test_a_job_that_decides_what_a_gated_job_runs_is_gated_by_it() -> None:
-    """The jobs a gated job waits for, such as the one naming the products a change reaches, need not check themselves."""
-    changes = {"steps": [{"uses": "dorny/paths-filter@0000000000000000000000000000000000000000"}]}
-    workflow = {"jobs": {"changes": changes, "check": job("asymptote check", needs="changes")}}
-    assert problems(workflow) == []
-    tagging = {"jobs": {"tag": job("uv run ci/tag/command.py --push"), "check": job("asymptote check"), "build": job(needs="check")}}
-    tagging["jobs"]["build"]["needs"] = ["tag", "check"]
-    assert problems(tagging) == []
+    assert trigger_problems("release.yml", by_hand | {"on": {"workflow_run": WORKFLOW_RUN, "workflow_dispatch": None}}) == []
 '''
 then.findings = [
   { rule = 'idiomatic.arch/ci#closed', path = 'ci/demo/helpers.py' },
@@ -1142,19 +1304,39 @@ import yaml
 DIRECTORY = Path(__file__).resolve().parents[1] / ".github/workflows"
 WORKFLOWS = sorted(DIRECTORY.glob("*.yml"))
 
-# The one command a job's checks are, with the product root and the groups it names: Asymptote decides what runs.
-CHECK = re.compile(r"asymptote check( --root [\w./-]+)?( --groups [a-z]+(,[a-z]+)*)?")
-# The release itself: a job that does not check runs one job command (`ci/<job>/command.py`) with plain arguments, which no shell
-# chains anything to. The one value it is handed is crates.io's token, from the `release` environment or its trusted publishing.
-COMMAND = re.compile(r"uv run ci/[a-z_]+/command\.py( [\w./=-]+)*")
-HANDED = {"CARGO_REGISTRY_TOKEN"}
-# What may start a workflow: a hand run, a pull request, a push to main. A schedule starts only the workflows `SCHEDULED` names, and a
-# workflow that publishes starts only by hand or on a push to main, which only a gated pull request makes; `pull_request_target`,
-# which runs a fork's code with the repository's secrets, never.
-ALLOWED = {"workflow_dispatch", "pull_request", "push"}
-SCHEDULED = {"benchmarks.yml"}
-# What may follow a job's check: uploading what its tools left (a bench's documents) as the run's artifact.
+NIGHTLY_CHECK = 'asymptote check --format github --root "$ROOT" --groups "$GROUP" ${TOOL:+--tool "$TOOL"}'
+
+# The one command a job's checks are, with optional format, timings, root, groups (plain or quoted), and --diff <rev>.
+CHECK = re.compile(
+    r'asymptote check( --format github)?( --timings=(?:tree|chrome|off))?( --root (?:[\w./-]+|"[\w./$-]+"))?( --groups (?:[a-z][a-z-]*(?:,[a-z][a-z-]*)*(?:value)?|"[\w./$-]+"))?( --diff [\w./-]+)?'
+)
+# A job that does not check runs one hexagonal job command (`ci/<job>/command.py`) with plain arguments (or only actions).
+COMMAND = re.compile(r'(?:uv run|python3) ci/[a-z_]+/command\.py( (?:\'?[\w./=-]+\'?|--[a-z-]+="\$[A-Z_]+"))*')
+# Seeding a product's ratchet lock on the runner that judges it (benchmarks.yml).
+SEED = re.compile(r'asymptote (up --root projects/[\w-]+ --reason "seed on [\w.-]+"|down --root projects/[\w-]+)')
+HANDED = {"BASE_REF", "CARGO_REGISTRY_TOKEN", "COMMIT", "GH_TOKEN", "INPUT_PRODUCT", "PRODUCT", "PRODUCTS"}
+# Allowed triggers per workflow.
+ALLOWED = {"workflow_dispatch", "pull_request"}
+REQUESTED = {"check.yml"}
+PULL_REQUEST = {"types": ["opened", "synchronize", "reopened", "edited", "ready_for_review"]}
+PUSHED = {"check.yml"}
+RELEASED = {"release.yml"}
+WORKFLOW_RUN = {"workflows": ["check"], "types": ["completed"], "branches": ["main"]}
+SCHEDULED = {"nightly.yml"}
 UPLOAD = "actions/upload-artifact@"
+SETUP = re.compile(r"^(rustup toolchain install|uv run --script tools/install\.py( --profile [a-z-]+)?( --no-build)?)$")
+
+
+DRAFT_REFUSAL = {
+    "name": "A draft pull request has no verdict",
+    "if": "github.event_name == 'pull_request' && github.event.pull_request.draft",
+    "run": 'echo "::error title=Draft pull request::A draft pull request runs no check, so it has no verdict: mark it ready for review,'
+    ' which runs the checks."\nexit 1\n',
+}
+
+
+def read(path: Path) -> str:
+    return path.read_text(encoding="utf-8")
 
 
 def triggers(workflow: dict) -> set[str]:
@@ -1169,18 +1351,28 @@ def environment(job: dict) -> str | None:
 
 
 def trigger_problems(name: str, workflow: dict) -> list[str]:
-    """What starts the workflow that may not: a trigger outside `ALLOWED` (a schedule outside `SCHEDULED`), a push to a branch other
-    than main, and anything but a hand run or a push to main for a workflow that publishes (a `publish` job, or a job in the
-    `release` environment)."""
+    """What starts the workflow that may not."""
     started = triggers(workflow)
+    pushed = name in PUSHED
     allowed = ALLOWED | ({"schedule"} if name in SCHEDULED else set())
-    found = [f"{name} starts on {each}" for each in sorted(started - allowed)]
+    extra = ({"push"} if pushed else set()) | ({"workflow_run"} if name in RELEASED else set())
+    found = [f"{name} starts on {each}" for each in sorted(started - allowed - extra)]
     on = workflow["on" if "on" in workflow else True]
-    if "push" in started and (on.get("push") if isinstance(on, dict) else None) != {"branches": ["main"]}:
+    if pushed and "push" in started and (on.get("push") if isinstance(on, dict) else None) != {"branches": ["main"]}:
         found.append(f"{name} starts on a push to more than main")
+    if name in RELEASED and "workflow_run" in started and (on.get("workflow_run") if isinstance(on, dict) else None) != WORKFLOW_RUN:
+        found.append(f"{name} must start on the completion of the check on main alone")
+    if "pull_request" in started and name not in REQUESTED:
+        found.append(f"{name} starts on pull_request")
+    elif "pull_request" in started:
+        given = (on.get("pull_request") if isinstance(on, dict) else None) or {}
+        if "branches" in given:
+            found.append(f"{name} filters pull requests by branch, which skips stacked pull requests")
+        elif given != PULL_REQUEST:
+            found.append(f"{name} must start on {PULL_REQUEST['types']} of a pull request, an edited title and a draft turning ready among them")
     jobs = workflow["jobs"]
-    if ("publish" in jobs or any(environment(job) == "release" for job in jobs.values())) and started - {"workflow_dispatch", "push"}:
-        found.append(f"{name} publishes, so it starts only by hand or on a push to main")
+    if ("publish" in jobs or any(environment(job) == "release" for job in jobs.values())) and started - {"workflow_dispatch", "workflow_run"}:
+        found.append(f"{name} publishes, so it starts only by hand or on a completed check on main")
     return found
 
 
@@ -1189,17 +1381,19 @@ def checks(job: dict) -> list[int]:
     return [index for index, step in enumerate(job["steps"]) if re.search(r"(^|\s)asymptote check\b", step.get("run", ""))]
 
 
+def seeds(job: dict) -> list[int]:
+    """The positions of the job's steps that seed a product's lock."""
+    return [index for index, step in enumerate(job["steps"]) if SEED.fullmatch(step.get("run", "").strip())]
+
+
 def needs(job: dict) -> list[str]:
     """The jobs this job waits for."""
     waits = job.get("needs", [])
     return [waits] if isinstance(waits, str) else list(waits)
 
 
-def problems(workflow: dict) -> list[str]:
-    """What keeps the workflow from being a thin edge over `asymptote check`: a job that calls it more than once, anywhere but
-    last, or with more than the one command line; a job that does not check and runs more than one job command; a job neither
-    checking, nor waiting for one that does, nor deciding what one runs (a job such a job waits for); a workflow no job of which
-    checks."""
+def problems(workflow: dict, *, release: bool = False) -> list[str]:
+    """What keeps the workflow from being a thin edge over `asymptote check` and hexagonal `ci/` commands."""
     jobs = workflow["jobs"]
     found = []
     for name, job in jobs.items():
@@ -1207,46 +1401,72 @@ def problems(workflow: dict) -> list[str]:
         if len(positions) > 1:
             found.append(f"{name} calls asymptote check {len(positions)} times")
         elif positions:
-            run = re.sub(r"\$\{\{[^}]*\}\}", "value", job["steps"][positions[0]]["run"].strip())
-            if any(not step.get("uses", "").startswith(UPLOAD) for step in job["steps"][positions[0] + 1 :]):
+            for pos in positions:
+                run = re.sub(r"\$\{\{.*?\}\}", "value", job["steps"][pos]["run"].strip())
+                if run != NIGHTLY_CHECK and not CHECK.fullmatch(run):
+                    found.append(f"{name} runs {run!r}, not one `asymptote check [--root <dir>] [--groups <groups>] [--diff <rev>]`")
+            following = enumerate(job["steps"][positions[-1] + 1 :], start=positions[-1] + 1)
+            seeding = set(seeds(job))
+            if any(not step.get("uses", "").startswith(UPLOAD) and index not in seeding for index, step in following):
                 found.append(f"{name} does not end in its asymptote check step")
-            if not CHECK.fullmatch(run):
-                found.append(f"{name} runs {run!r}, not one `asymptote check [--root <dir>] [--groups <groups>]`")
         else:
-            runs = [re.sub(r"\$\{\{[^}]*\}\}", "value", step["run"].strip()) for step in job["steps"] if "run" in step]
-            if len(runs) != 1 or not COMMAND.fullmatch(runs[0]):
+            steps = [step for step in job["steps"] if "run" in step and step != DRAFT_REFUSAL]
+            runs = [re.sub(r"\$\{\{.*?\}\}", "value", step["run"].strip()) for step in steps]
+            runs = [each for each in runs if not SETUP.fullmatch(each)]
+            if seeds(job) and all(SEED.fullmatch(each) for each in runs):
+                runs = []
+            if len(runs) > 1 or any(not COMMAND.fullmatch(each) for each in runs):
                 found.append(f"{name} does not check and does not run exactly one job command: {runs}")
             if any(set(step.get("env", {})) - HANDED for step in job["steps"]):
                 found.append(f"{name} hands a step more than {sorted(HANDED)}")
 
     def gated(name: str, seen: frozenset[str] = frozenset()) -> bool:
-        return bool(checks(jobs[name])) or any(gated(each, seen | {name}) for each in needs(jobs[name]) if each not in seen)
+        return bool(checks(jobs[name]) or seeds(jobs[name])) or any(
+            gated(each, seen | {name}) for each in needs(jobs[name]) if each not in seen
+        )
 
-    # The jobs a gated job waits for: the ones that decide what it runs (which products a change reaches, which a push releases).
     deciding = {each for name in jobs if gated(name) for each in needs(jobs[name])}
+    if release:
+        if any(checks(job) or seeds(job) for job in jobs.values()):
+            found.append("release must not repeat checks")
+        if set(jobs) != {"tag", "dispatch", "build", "publish"}:
+            found.append("release must only coordinate, build and publish")
+        return found
     found += [f"{name} neither checks nor waits for a job that does" for name in jobs if not gated(name) and name not in deciding]
-    if not any(checks(job) for job in jobs.values()):
+    if not any(checks(job) or seeds(job) for job in jobs.values()):
         found.append("no job calls asymptote check")
     return found
 
 
 def job(*run: str, needs: str | None = None) -> dict:
-    """A job whose steps run the given commands in order."""
     return {"steps": [{"run": each} for each in run]} | ({"needs": needs} if needs else {})
 
 
 @pytest.mark.parametrize("path", WORKFLOWS, ids=lambda path: path.name)
 def test_every_workflow_runs_only_on_its_allowed_triggers(path: Path) -> None:
-    """A workflow starts by hand, on a pull request or on a push to main; a schedule starts only the workflows `SCHEDULED` names, and
-    a workflow that publishes starts only by hand or on a push to main. The git hook `asymptote init` installs stays the per-change gate."""
-    assert trigger_problems(path.name, yaml.safe_load(path.read_text())) == []
+    """Required by idiomatic.arch/ci: every workflow runs only on its allowed triggers."""
+    assert trigger_problems(path.name, yaml.safe_load(read(path))) == []
 
 
 @pytest.mark.parametrize("path", WORKFLOWS, ids=lambda path: path.name)
 def test_every_workflow_checks_through_one_asymptote_call(path: Path) -> None:
-    """Beside the steps that set up its machine and install the tools, a job that checks ends in one `asymptote check` call, and
-    every other job of the workflow waits for one that does."""
-    assert problems(yaml.safe_load(path.read_text())) == []
+    """Required by idiomatic.arch/ci: every checking job ends in one `asymptote check` call and every non-checking job runs one hexagonal `ci/` command."""
+    assert problems(yaml.safe_load(read(path)), release=path.name == "release.yml") == []
+
+
+def test_release_only_builds_and_publishes_after_a_green_push() -> None:
+    workflow = yaml.safe_load((DIRECTORY / "release.yml").read_text())
+    jobs = workflow["jobs"]
+    assert set(jobs) == {"tag", "dispatch", "build", "publish"}
+    assert not any(checks(job) for job in jobs.values())
+    assert needs(jobs["publish"]) == ["build"]
+    assert triggers(workflow) == {"workflow_dispatch", "workflow_run"}
+    on = workflow["on" if "on" in workflow else True]
+    assert on["workflow_run"] == {"workflows": ["check"], "types": ["completed"], "branches": ["main"]}
+    assert jobs["tag"]["if"] == (
+        "github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' "
+        "&& github.event.workflow_run.conclusion == 'success'"
+    )
 
 
 def test_there_are_workflows_to_hold() -> None:
@@ -1254,17 +1474,16 @@ def test_there_are_workflows_to_hold() -> None:
 
 
 def test_a_job_that_installs_and_ends_in_one_check_is_a_thin_edge() -> None:
-    workflow = {"jobs": {"check": job("cargo install --path crates/asymptote/cli --locked", "asymptote check --groups lint,perf")}}
-    assert problems(workflow) == []
+    assert problems({"jobs": {"check": job("uv run --script tools/install.py --profile pr-rust --no-build", "asymptote check --groups pr --diff origin/main")}}) == []
 
 
 def test_a_job_that_installs_with_the_script_and_ends_in_one_check_is_a_thin_edge() -> None:
-    assert problems({"jobs": {"check": job("uv run --script tools/install.py", "asymptote check --groups test")}}) == []
+    assert problems({"jobs": {"check": job("uv run --script tools/install.py --profile full --no-build", "asymptote check --groups check")}}) == []
 
 
 def test_a_job_that_waits_for_the_checking_job_is_gated_by_it() -> None:
-    workflow = {"jobs": {"check": job("asymptote check"), "publish": job("uv run ci/release/command.py --publish", needs="check")}}
-    assert problems(workflow) == []
+    publish = job("rustup toolchain install", "uv run --script tools/install.py --profile full --no-build", "uv run ci/release/command.py --publish", needs="check")
+    assert problems({"jobs": {"check": job("asymptote check"), "publish": publish}}) == []
 
 
 def test_a_job_that_runs_more_than_its_job_command_is_refused() -> None:
@@ -1275,10 +1494,10 @@ def test_a_job_that_runs_more_than_its_job_command_is_refused() -> None:
 
 
 def test_a_step_handed_more_than_the_tokens_is_refused() -> None:
-    publish = job("uv run ci/release/command.py", needs="check")
-    publish["steps"][0]["env"] = {"CARGO_REGISTRY_TOKEN": "x", "OTHER": "y"}
-    assert problems({"jobs": {"check": job("asymptote check"), "publish": publish}}) == [
-        "publish hands a step more than ['CARGO_REGISTRY_TOKEN']"
+    extra_env = job("uv run ci/release/command.py", needs="check")
+    extra_env["steps"][0]["env"] = {"CARGO_REGISTRY_TOKEN": "x", "OTHER": "y"}
+    assert problems({"jobs": {"check": job("asymptote check"), "publish": extra_env}}) == [
+        f"publish hands a step more than {sorted(HANDED)}"
     ]
 
 
@@ -1287,9 +1506,8 @@ def test_a_job_that_does_not_end_in_its_check_is_refused() -> None:
 
 
 def test_a_check_may_take_its_group_from_the_matrix_and_upload_what_its_tools_left() -> None:
-    # The expression is written in pieces, since the template this file is rendered from reads two braces as its own.
     expression = "$" + "{" * 2 + " matrix.group " + "}" * 2
-    checking = job("uv run --script tools/install.py", f"asymptote check --groups {expression}")
+    checking = job("uv run --script tools/install.py --profile full --no-build", f"asymptote check --groups {expression}")
     checking["steps"].append({"uses": "actions/upload-artifact@0000000000000000000000000000000000000000", "with": {"path": "target"}})
     assert problems({"jobs": {"check": checking}}) == []
 
@@ -1301,18 +1519,23 @@ def test_a_job_that_checks_twice_is_refused() -> None:
 
 
 def test_a_check_that_chains_another_command_is_refused() -> None:
-    assert problems({"jobs": {"check": job("asymptote check && echo done")}}) == [
-        "check runs 'asymptote check && echo done', not one `asymptote check [--root <dir>] [--groups <groups>]`"
-    ]
+    assert "not one `asymptote check" in problems({"jobs": {"check": job("asymptote check && echo done")}})[0]
 
 
 def test_a_job_that_neither_checks_nor_waits_for_a_check_is_refused() -> None:
-    workflow = {"jobs": {"check": job("asymptote check"), "publish": job("uv run ci/release/command.py --publish")}}
-    assert problems(workflow) == ["publish neither checks nor waits for a job that does"]
+    assert problems({"jobs": {"check": job("asymptote check"), "publish": job("uv run ci/release/command.py --publish")}}) == [
+        "publish neither checks nor waits for a job that does"
+    ]
 
 
 def test_a_workflow_that_never_calls_asymptote_is_refused() -> None:
     assert "no job calls asymptote check" in problems({"jobs": {"build": job("uv run ci/release/command.py")}})
+
+
+def test_a_job_that_decides_what_a_gated_job_runs_is_gated_by_it() -> None:
+    tagging = {"jobs": {"tag": job("uv run ci/tag/command.py --push"), "check": job("asymptote check"), "build": job(needs="check")}}
+    tagging["jobs"]["build"]["needs"] = ["tag", "check"]
+    assert problems(tagging) == []
 
 
 def test_a_trigger_other_than_dispatch_is_told_apart() -> None:
@@ -1323,46 +1546,39 @@ def test_a_trigger_other_than_dispatch_is_told_apart() -> None:
 
 
 def test_a_schedule_starts_only_the_scheduled_workflows() -> None:
-    scheduled = yaml.safe_load("on:\n  schedule:\n    - cron: '0 3 * * 0'\njobs: {}\n")
+    scheduled = yaml.safe_load("on:\n  schedule:\n    - cron: '0 3 * * *'\n  workflow_dispatch:\njobs: {}\n")
     assert trigger_problems("check.yml", scheduled) == ["check.yml starts on schedule"]
-    assert trigger_problems("benchmarks.yml", scheduled) == []
+    assert trigger_problems("nightly.yml", scheduled) == []
+    assert trigger_problems("benchmarks.yml", scheduled) == ["benchmarks.yml starts on schedule"]
 
 
 def test_a_pull_request_target_is_refused() -> None:
-    """`pull_request_target` runs a fork's code with the repository's secrets."""
-    target = yaml.safe_load("on:\n  pull_request_target:\njobs: {}\n")
-    assert trigger_problems("check.yml", target) == ["check.yml starts on pull_request_target"]
+    assert trigger_problems("check.yml", yaml.safe_load("on:\n  pull_request_target:\njobs: {}\n")) == ["check.yml starts on pull_request_target"]
+
+
+def test_a_pull_request_trigger_allows_stacked_prs_and_refuses_branch_filters() -> None:
+    stacked_ok = {"on": {"pull_request": PULL_REQUEST}, "jobs": {}}
+    assert trigger_problems("check.yml", stacked_ok) == []
+    filtered = {"on": {"pull_request": PULL_REQUEST | {"branches": ["main"]}}, "jobs": {}}
+    assert trigger_problems("check.yml", filtered) == ["check.yml filters pull requests by branch, which skips stacked pull requests"]
 
 
 def test_a_push_starts_a_workflow_only_on_main() -> None:
     main = yaml.safe_load("on:\n  push:\n    branches: [main]\njobs: {}\n")
-    every = yaml.safe_load("on:\n  push:\njobs: {}\n")
-    other = yaml.safe_load("on:\n  push:\n    branches: [main, release]\njobs: {}\n")
     assert trigger_problems("check.yml", main) == []
-    assert trigger_problems("check.yml", every) == trigger_problems("check.yml", other) == ["check.yml starts on a push to more than main"]
+    assert trigger_problems("release.yml", main) == ["release.yml starts on push"]
+    assert trigger_problems("check.yml", yaml.safe_load("on:\n  push:\njobs: {}\n")) == ["check.yml starts on a push to more than main"]
 
 
-def test_a_workflow_that_publishes_starts_only_by_hand_or_on_a_push_to_main() -> None:
-    """A push to main is a merged pull request, which its gate checked; a pull request's own run never publishes."""
+def test_release_starts_only_by_hand_or_after_check() -> None:
     publish = {"environment": "release", "steps": [{"run": "uv run ci/release/command.py --publish"}]}
-    on_a_pull_request = {"on": {"workflow_dispatch": None, "pull_request": None}, "jobs": {"publish": publish}}
-    assert trigger_problems("release.yml", on_a_pull_request) == ["release.yml publishes, so it starts only by hand or on a push to main"]
+    assert trigger_problems("release.yml", {"on": {"workflow_dispatch": None, "pull_request": None}, "jobs": {"publish": publish}}) == [
+        "release.yml starts on pull_request",
+        "release.yml publishes, so it starts only by hand or on a completed check on main",
+    ]
     by_hand = {"on": {"workflow_dispatch": None}, "jobs": {"upload": {"environment": {"name": "release"}, "steps": []}}}
     assert trigger_problems("release.yml", by_hand) == []
-    on_a_push = by_hand | {"on": {"push": {"branches": ["main"]}, "workflow_dispatch": None}}
-    assert trigger_problems("release.yml", on_a_push) == []
-    on_any_push = by_hand | {"on": {"push": None}}
-    assert trigger_problems("release.yml", on_any_push) == ["release.yml starts on a push to more than main"]
-
-
-def test_a_job_that_decides_what_a_gated_job_runs_is_gated_by_it() -> None:
-    """The jobs a gated job waits for, such as the one naming the products a change reaches, need not check themselves."""
-    changes = {"steps": [{"uses": "dorny/paths-filter@0000000000000000000000000000000000000000"}]}
-    workflow = {"jobs": {"changes": changes, "check": job("asymptote check", needs="changes")}}
-    assert problems(workflow) == []
-    tagging = {"jobs": {"tag": job("uv run ci/tag/command.py --push"), "check": job("asymptote check"), "build": job(needs="check")}}
-    tagging["jobs"]["build"]["needs"] = ["tag", "check"]
-    assert problems(tagging) == []
+    assert trigger_problems("release.yml", by_hand | {"on": {"workflow_run": WORKFLOW_RUN, "workflow_dispatch": None}}) == []
 '''
 then.findings = [
   { rule = 'idiomatic.arch/ci/step-adapter-present', path = 'ci/demo/run/interface.py' },
@@ -1470,19 +1686,39 @@ import yaml
 DIRECTORY = Path(__file__).resolve().parents[1] / ".github/workflows"
 WORKFLOWS = sorted(DIRECTORY.glob("*.yml"))
 
-# The one command a job's checks are, with the product root and the groups it names: Asymptote decides what runs.
-CHECK = re.compile(r"asymptote check( --root [\w./-]+)?( --groups [a-z]+(,[a-z]+)*)?")
-# The release itself: a job that does not check runs one job command (`ci/<job>/command.py`) with plain arguments, which no shell
-# chains anything to. The one value it is handed is crates.io's token, from the `release` environment or its trusted publishing.
-COMMAND = re.compile(r"uv run ci/[a-z_]+/command\.py( [\w./=-]+)*")
-HANDED = {"CARGO_REGISTRY_TOKEN"}
-# What may start a workflow: a hand run, a pull request, a push to main. A schedule starts only the workflows `SCHEDULED` names, and a
-# workflow that publishes starts only by hand or on a push to main, which only a gated pull request makes; `pull_request_target`,
-# which runs a fork's code with the repository's secrets, never.
-ALLOWED = {"workflow_dispatch", "pull_request", "push"}
-SCHEDULED = {"benchmarks.yml"}
-# What may follow a job's check: uploading what its tools left (a bench's documents) as the run's artifact.
+NIGHTLY_CHECK = 'asymptote check --format github --root "$ROOT" --groups "$GROUP" ${TOOL:+--tool "$TOOL"}'
+
+# The one command a job's checks are, with optional format, timings, root, groups (plain or quoted), and --diff <rev>.
+CHECK = re.compile(
+    r'asymptote check( --format github)?( --timings=(?:tree|chrome|off))?( --root (?:[\w./-]+|"[\w./$-]+"))?( --groups (?:[a-z][a-z-]*(?:,[a-z][a-z-]*)*(?:value)?|"[\w./$-]+"))?( --diff [\w./-]+)?'
+)
+# A job that does not check runs one hexagonal job command (`ci/<job>/command.py`) with plain arguments (or only actions).
+COMMAND = re.compile(r'(?:uv run|python3) ci/[a-z_]+/command\.py( (?:\'?[\w./=-]+\'?|--[a-z-]+="\$[A-Z_]+"))*')
+# Seeding a product's ratchet lock on the runner that judges it (benchmarks.yml).
+SEED = re.compile(r'asymptote (up --root projects/[\w-]+ --reason "seed on [\w.-]+"|down --root projects/[\w-]+)')
+HANDED = {"BASE_REF", "CARGO_REGISTRY_TOKEN", "COMMIT", "GH_TOKEN", "INPUT_PRODUCT", "PRODUCT", "PRODUCTS"}
+# Allowed triggers per workflow.
+ALLOWED = {"workflow_dispatch", "pull_request"}
+REQUESTED = {"check.yml"}
+PULL_REQUEST = {"types": ["opened", "synchronize", "reopened", "edited", "ready_for_review"]}
+PUSHED = {"check.yml"}
+RELEASED = {"release.yml"}
+WORKFLOW_RUN = {"workflows": ["check"], "types": ["completed"], "branches": ["main"]}
+SCHEDULED = {"nightly.yml"}
 UPLOAD = "actions/upload-artifact@"
+SETUP = re.compile(r"^(rustup toolchain install|uv run --script tools/install\.py( --profile [a-z-]+)?( --no-build)?)$")
+
+
+DRAFT_REFUSAL = {
+    "name": "A draft pull request has no verdict",
+    "if": "github.event_name == 'pull_request' && github.event.pull_request.draft",
+    "run": 'echo "::error title=Draft pull request::A draft pull request runs no check, so it has no verdict: mark it ready for review,'
+    ' which runs the checks."\nexit 1\n',
+}
+
+
+def read(path: Path) -> str:
+    return path.read_text(encoding="utf-8")
 
 
 def triggers(workflow: dict) -> set[str]:
@@ -1497,18 +1733,28 @@ def environment(job: dict) -> str | None:
 
 
 def trigger_problems(name: str, workflow: dict) -> list[str]:
-    """What starts the workflow that may not: a trigger outside `ALLOWED` (a schedule outside `SCHEDULED`), a push to a branch other
-    than main, and anything but a hand run or a push to main for a workflow that publishes (a `publish` job, or a job in the
-    `release` environment)."""
+    """What starts the workflow that may not."""
     started = triggers(workflow)
+    pushed = name in PUSHED
     allowed = ALLOWED | ({"schedule"} if name in SCHEDULED else set())
-    found = [f"{name} starts on {each}" for each in sorted(started - allowed)]
+    extra = ({"push"} if pushed else set()) | ({"workflow_run"} if name in RELEASED else set())
+    found = [f"{name} starts on {each}" for each in sorted(started - allowed - extra)]
     on = workflow["on" if "on" in workflow else True]
-    if "push" in started and (on.get("push") if isinstance(on, dict) else None) != {"branches": ["main"]}:
+    if pushed and "push" in started and (on.get("push") if isinstance(on, dict) else None) != {"branches": ["main"]}:
         found.append(f"{name} starts on a push to more than main")
+    if name in RELEASED and "workflow_run" in started and (on.get("workflow_run") if isinstance(on, dict) else None) != WORKFLOW_RUN:
+        found.append(f"{name} must start on the completion of the check on main alone")
+    if "pull_request" in started and name not in REQUESTED:
+        found.append(f"{name} starts on pull_request")
+    elif "pull_request" in started:
+        given = (on.get("pull_request") if isinstance(on, dict) else None) or {}
+        if "branches" in given:
+            found.append(f"{name} filters pull requests by branch, which skips stacked pull requests")
+        elif given != PULL_REQUEST:
+            found.append(f"{name} must start on {PULL_REQUEST['types']} of a pull request, an edited title and a draft turning ready among them")
     jobs = workflow["jobs"]
-    if ("publish" in jobs or any(environment(job) == "release" for job in jobs.values())) and started - {"workflow_dispatch", "push"}:
-        found.append(f"{name} publishes, so it starts only by hand or on a push to main")
+    if ("publish" in jobs or any(environment(job) == "release" for job in jobs.values())) and started - {"workflow_dispatch", "workflow_run"}:
+        found.append(f"{name} publishes, so it starts only by hand or on a completed check on main")
     return found
 
 
@@ -1517,17 +1763,19 @@ def checks(job: dict) -> list[int]:
     return [index for index, step in enumerate(job["steps"]) if re.search(r"(^|\s)asymptote check\b", step.get("run", ""))]
 
 
+def seeds(job: dict) -> list[int]:
+    """The positions of the job's steps that seed a product's lock."""
+    return [index for index, step in enumerate(job["steps"]) if SEED.fullmatch(step.get("run", "").strip())]
+
+
 def needs(job: dict) -> list[str]:
     """The jobs this job waits for."""
     waits = job.get("needs", [])
     return [waits] if isinstance(waits, str) else list(waits)
 
 
-def problems(workflow: dict) -> list[str]:
-    """What keeps the workflow from being a thin edge over `asymptote check`: a job that calls it more than once, anywhere but
-    last, or with more than the one command line; a job that does not check and runs more than one job command; a job neither
-    checking, nor waiting for one that does, nor deciding what one runs (a job such a job waits for); a workflow no job of which
-    checks."""
+def problems(workflow: dict, *, release: bool = False) -> list[str]:
+    """What keeps the workflow from being a thin edge over `asymptote check` and hexagonal `ci/` commands."""
     jobs = workflow["jobs"]
     found = []
     for name, job in jobs.items():
@@ -1535,46 +1783,72 @@ def problems(workflow: dict) -> list[str]:
         if len(positions) > 1:
             found.append(f"{name} calls asymptote check {len(positions)} times")
         elif positions:
-            run = re.sub(r"\$\{\{[^}]*\}\}", "value", job["steps"][positions[0]]["run"].strip())
-            if any(not step.get("uses", "").startswith(UPLOAD) for step in job["steps"][positions[0] + 1 :]):
+            for pos in positions:
+                run = re.sub(r"\$\{\{.*?\}\}", "value", job["steps"][pos]["run"].strip())
+                if run != NIGHTLY_CHECK and not CHECK.fullmatch(run):
+                    found.append(f"{name} runs {run!r}, not one `asymptote check [--root <dir>] [--groups <groups>] [--diff <rev>]`")
+            following = enumerate(job["steps"][positions[-1] + 1 :], start=positions[-1] + 1)
+            seeding = set(seeds(job))
+            if any(not step.get("uses", "").startswith(UPLOAD) and index not in seeding for index, step in following):
                 found.append(f"{name} does not end in its asymptote check step")
-            if not CHECK.fullmatch(run):
-                found.append(f"{name} runs {run!r}, not one `asymptote check [--root <dir>] [--groups <groups>]`")
         else:
-            runs = [re.sub(r"\$\{\{[^}]*\}\}", "value", step["run"].strip()) for step in job["steps"] if "run" in step]
-            if len(runs) != 1 or not COMMAND.fullmatch(runs[0]):
+            steps = [step for step in job["steps"] if "run" in step and step != DRAFT_REFUSAL]
+            runs = [re.sub(r"\$\{\{.*?\}\}", "value", step["run"].strip()) for step in steps]
+            runs = [each for each in runs if not SETUP.fullmatch(each)]
+            if seeds(job) and all(SEED.fullmatch(each) for each in runs):
+                runs = []
+            if len(runs) > 1 or any(not COMMAND.fullmatch(each) for each in runs):
                 found.append(f"{name} does not check and does not run exactly one job command: {runs}")
             if any(set(step.get("env", {})) - HANDED for step in job["steps"]):
                 found.append(f"{name} hands a step more than {sorted(HANDED)}")
 
     def gated(name: str, seen: frozenset[str] = frozenset()) -> bool:
-        return bool(checks(jobs[name])) or any(gated(each, seen | {name}) for each in needs(jobs[name]) if each not in seen)
+        return bool(checks(jobs[name]) or seeds(jobs[name])) or any(
+            gated(each, seen | {name}) for each in needs(jobs[name]) if each not in seen
+        )
 
-    # The jobs a gated job waits for: the ones that decide what it runs (which products a change reaches, which a push releases).
     deciding = {each for name in jobs if gated(name) for each in needs(jobs[name])}
+    if release:
+        if any(checks(job) or seeds(job) for job in jobs.values()):
+            found.append("release must not repeat checks")
+        if set(jobs) != {"tag", "dispatch", "build", "publish"}:
+            found.append("release must only coordinate, build and publish")
+        return found
     found += [f"{name} neither checks nor waits for a job that does" for name in jobs if not gated(name) and name not in deciding]
-    if not any(checks(job) for job in jobs.values()):
+    if not any(checks(job) or seeds(job) for job in jobs.values()):
         found.append("no job calls asymptote check")
     return found
 
 
 def job(*run: str, needs: str | None = None) -> dict:
-    """A job whose steps run the given commands in order."""
     return {"steps": [{"run": each} for each in run]} | ({"needs": needs} if needs else {})
 
 
 @pytest.mark.parametrize("path", WORKFLOWS, ids=lambda path: path.name)
 def test_every_workflow_runs_only_on_its_allowed_triggers(path: Path) -> None:
-    """A workflow starts by hand, on a pull request or on a push to main; a schedule starts only the workflows `SCHEDULED` names, and
-    a workflow that publishes starts only by hand or on a push to main. The git hook `asymptote init` installs stays the per-change gate."""
-    assert trigger_problems(path.name, yaml.safe_load(path.read_text())) == []
+    """Required by idiomatic.arch/ci: every workflow runs only on its allowed triggers."""
+    assert trigger_problems(path.name, yaml.safe_load(read(path))) == []
 
 
 @pytest.mark.parametrize("path", WORKFLOWS, ids=lambda path: path.name)
 def test_every_workflow_checks_through_one_asymptote_call(path: Path) -> None:
-    """Beside the steps that set up its machine and install the tools, a job that checks ends in one `asymptote check` call, and
-    every other job of the workflow waits for one that does."""
-    assert problems(yaml.safe_load(path.read_text())) == []
+    """Required by idiomatic.arch/ci: every checking job ends in one `asymptote check` call and every non-checking job runs one hexagonal `ci/` command."""
+    assert problems(yaml.safe_load(read(path)), release=path.name == "release.yml") == []
+
+
+def test_release_only_builds_and_publishes_after_a_green_push() -> None:
+    workflow = yaml.safe_load((DIRECTORY / "release.yml").read_text())
+    jobs = workflow["jobs"]
+    assert set(jobs) == {"tag", "dispatch", "build", "publish"}
+    assert not any(checks(job) for job in jobs.values())
+    assert needs(jobs["publish"]) == ["build"]
+    assert triggers(workflow) == {"workflow_dispatch", "workflow_run"}
+    on = workflow["on" if "on" in workflow else True]
+    assert on["workflow_run"] == {"workflows": ["check"], "types": ["completed"], "branches": ["main"]}
+    assert jobs["tag"]["if"] == (
+        "github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' "
+        "&& github.event.workflow_run.conclusion == 'success'"
+    )
 
 
 def test_there_are_workflows_to_hold() -> None:
@@ -1582,17 +1856,16 @@ def test_there_are_workflows_to_hold() -> None:
 
 
 def test_a_job_that_installs_and_ends_in_one_check_is_a_thin_edge() -> None:
-    workflow = {"jobs": {"check": job("cargo install --path crates/asymptote/cli --locked", "asymptote check --groups lint,perf")}}
-    assert problems(workflow) == []
+    assert problems({"jobs": {"check": job("uv run --script tools/install.py --profile pr-rust --no-build", "asymptote check --groups pr --diff origin/main")}}) == []
 
 
 def test_a_job_that_installs_with_the_script_and_ends_in_one_check_is_a_thin_edge() -> None:
-    assert problems({"jobs": {"check": job("uv run --script tools/install.py", "asymptote check --groups test")}}) == []
+    assert problems({"jobs": {"check": job("uv run --script tools/install.py --profile full --no-build", "asymptote check --groups check")}}) == []
 
 
 def test_a_job_that_waits_for_the_checking_job_is_gated_by_it() -> None:
-    workflow = {"jobs": {"check": job("asymptote check"), "publish": job("uv run ci/release/command.py --publish", needs="check")}}
-    assert problems(workflow) == []
+    publish = job("rustup toolchain install", "uv run --script tools/install.py --profile full --no-build", "uv run ci/release/command.py --publish", needs="check")
+    assert problems({"jobs": {"check": job("asymptote check"), "publish": publish}}) == []
 
 
 def test_a_job_that_runs_more_than_its_job_command_is_refused() -> None:
@@ -1603,10 +1876,10 @@ def test_a_job_that_runs_more_than_its_job_command_is_refused() -> None:
 
 
 def test_a_step_handed_more_than_the_tokens_is_refused() -> None:
-    publish = job("uv run ci/release/command.py", needs="check")
-    publish["steps"][0]["env"] = {"CARGO_REGISTRY_TOKEN": "x", "OTHER": "y"}
-    assert problems({"jobs": {"check": job("asymptote check"), "publish": publish}}) == [
-        "publish hands a step more than ['CARGO_REGISTRY_TOKEN']"
+    extra_env = job("uv run ci/release/command.py", needs="check")
+    extra_env["steps"][0]["env"] = {"CARGO_REGISTRY_TOKEN": "x", "OTHER": "y"}
+    assert problems({"jobs": {"check": job("asymptote check"), "publish": extra_env}}) == [
+        f"publish hands a step more than {sorted(HANDED)}"
     ]
 
 
@@ -1615,9 +1888,8 @@ def test_a_job_that_does_not_end_in_its_check_is_refused() -> None:
 
 
 def test_a_check_may_take_its_group_from_the_matrix_and_upload_what_its_tools_left() -> None:
-    # The expression is written in pieces, since the template this file is rendered from reads two braces as its own.
     expression = "$" + "{" * 2 + " matrix.group " + "}" * 2
-    checking = job("uv run --script tools/install.py", f"asymptote check --groups {expression}")
+    checking = job("uv run --script tools/install.py --profile full --no-build", f"asymptote check --groups {expression}")
     checking["steps"].append({"uses": "actions/upload-artifact@0000000000000000000000000000000000000000", "with": {"path": "target"}})
     assert problems({"jobs": {"check": checking}}) == []
 
@@ -1629,18 +1901,23 @@ def test_a_job_that_checks_twice_is_refused() -> None:
 
 
 def test_a_check_that_chains_another_command_is_refused() -> None:
-    assert problems({"jobs": {"check": job("asymptote check && echo done")}}) == [
-        "check runs 'asymptote check && echo done', not one `asymptote check [--root <dir>] [--groups <groups>]`"
-    ]
+    assert "not one `asymptote check" in problems({"jobs": {"check": job("asymptote check && echo done")}})[0]
 
 
 def test_a_job_that_neither_checks_nor_waits_for_a_check_is_refused() -> None:
-    workflow = {"jobs": {"check": job("asymptote check"), "publish": job("uv run ci/release/command.py --publish")}}
-    assert problems(workflow) == ["publish neither checks nor waits for a job that does"]
+    assert problems({"jobs": {"check": job("asymptote check"), "publish": job("uv run ci/release/command.py --publish")}}) == [
+        "publish neither checks nor waits for a job that does"
+    ]
 
 
 def test_a_workflow_that_never_calls_asymptote_is_refused() -> None:
     assert "no job calls asymptote check" in problems({"jobs": {"build": job("uv run ci/release/command.py")}})
+
+
+def test_a_job_that_decides_what_a_gated_job_runs_is_gated_by_it() -> None:
+    tagging = {"jobs": {"tag": job("uv run ci/tag/command.py --push"), "check": job("asymptote check"), "build": job(needs="check")}}
+    tagging["jobs"]["build"]["needs"] = ["tag", "check"]
+    assert problems(tagging) == []
 
 
 def test_a_trigger_other_than_dispatch_is_told_apart() -> None:
@@ -1651,46 +1928,39 @@ def test_a_trigger_other_than_dispatch_is_told_apart() -> None:
 
 
 def test_a_schedule_starts_only_the_scheduled_workflows() -> None:
-    scheduled = yaml.safe_load("on:\n  schedule:\n    - cron: '0 3 * * 0'\njobs: {}\n")
+    scheduled = yaml.safe_load("on:\n  schedule:\n    - cron: '0 3 * * *'\n  workflow_dispatch:\njobs: {}\n")
     assert trigger_problems("check.yml", scheduled) == ["check.yml starts on schedule"]
-    assert trigger_problems("benchmarks.yml", scheduled) == []
+    assert trigger_problems("nightly.yml", scheduled) == []
+    assert trigger_problems("benchmarks.yml", scheduled) == ["benchmarks.yml starts on schedule"]
 
 
 def test_a_pull_request_target_is_refused() -> None:
-    """`pull_request_target` runs a fork's code with the repository's secrets."""
-    target = yaml.safe_load("on:\n  pull_request_target:\njobs: {}\n")
-    assert trigger_problems("check.yml", target) == ["check.yml starts on pull_request_target"]
+    assert trigger_problems("check.yml", yaml.safe_load("on:\n  pull_request_target:\njobs: {}\n")) == ["check.yml starts on pull_request_target"]
+
+
+def test_a_pull_request_trigger_allows_stacked_prs_and_refuses_branch_filters() -> None:
+    stacked_ok = {"on": {"pull_request": PULL_REQUEST}, "jobs": {}}
+    assert trigger_problems("check.yml", stacked_ok) == []
+    filtered = {"on": {"pull_request": PULL_REQUEST | {"branches": ["main"]}}, "jobs": {}}
+    assert trigger_problems("check.yml", filtered) == ["check.yml filters pull requests by branch, which skips stacked pull requests"]
 
 
 def test_a_push_starts_a_workflow_only_on_main() -> None:
     main = yaml.safe_load("on:\n  push:\n    branches: [main]\njobs: {}\n")
-    every = yaml.safe_load("on:\n  push:\njobs: {}\n")
-    other = yaml.safe_load("on:\n  push:\n    branches: [main, release]\njobs: {}\n")
     assert trigger_problems("check.yml", main) == []
-    assert trigger_problems("check.yml", every) == trigger_problems("check.yml", other) == ["check.yml starts on a push to more than main"]
+    assert trigger_problems("release.yml", main) == ["release.yml starts on push"]
+    assert trigger_problems("check.yml", yaml.safe_load("on:\n  push:\njobs: {}\n")) == ["check.yml starts on a push to more than main"]
 
 
-def test_a_workflow_that_publishes_starts_only_by_hand_or_on_a_push_to_main() -> None:
-    """A push to main is a merged pull request, which its gate checked; a pull request's own run never publishes."""
+def test_release_starts_only_by_hand_or_after_check() -> None:
     publish = {"environment": "release", "steps": [{"run": "uv run ci/release/command.py --publish"}]}
-    on_a_pull_request = {"on": {"workflow_dispatch": None, "pull_request": None}, "jobs": {"publish": publish}}
-    assert trigger_problems("release.yml", on_a_pull_request) == ["release.yml publishes, so it starts only by hand or on a push to main"]
+    assert trigger_problems("release.yml", {"on": {"workflow_dispatch": None, "pull_request": None}, "jobs": {"publish": publish}}) == [
+        "release.yml starts on pull_request",
+        "release.yml publishes, so it starts only by hand or on a completed check on main",
+    ]
     by_hand = {"on": {"workflow_dispatch": None}, "jobs": {"upload": {"environment": {"name": "release"}, "steps": []}}}
     assert trigger_problems("release.yml", by_hand) == []
-    on_a_push = by_hand | {"on": {"push": {"branches": ["main"]}, "workflow_dispatch": None}}
-    assert trigger_problems("release.yml", on_a_push) == []
-    on_any_push = by_hand | {"on": {"push": None}}
-    assert trigger_problems("release.yml", on_any_push) == ["release.yml starts on a push to more than main"]
-
-
-def test_a_job_that_decides_what_a_gated_job_runs_is_gated_by_it() -> None:
-    """The jobs a gated job waits for, such as the one naming the products a change reaches, need not check themselves."""
-    changes = {"steps": [{"uses": "dorny/paths-filter@0000000000000000000000000000000000000000"}]}
-    workflow = {"jobs": {"changes": changes, "check": job("asymptote check", needs="changes")}}
-    assert problems(workflow) == []
-    tagging = {"jobs": {"tag": job("uv run ci/tag/command.py --push"), "check": job("asymptote check"), "build": job(needs="check")}}
-    tagging["jobs"]["build"]["needs"] = ["tag", "check"]
-    assert problems(tagging) == []
+    assert trigger_problems("release.yml", by_hand | {"on": {"workflow_run": WORKFLOW_RUN, "workflow_dispatch": None}}) == []
 '''
 
 [[scenarios]]
@@ -1789,19 +2059,39 @@ import yaml
 DIRECTORY = Path(__file__).resolve().parents[1] / ".github/workflows"
 WORKFLOWS = sorted(DIRECTORY.glob("*.yml"))
 
-# The one command a job's checks are, with the product root and the groups it names: Asymptote decides what runs.
-CHECK = re.compile(r"asymptote check( --root [\w./-]+)?( --groups [a-z]+(,[a-z]+)*)?")
-# The release itself: a job that does not check runs one job command (`ci/<job>/command.py`) with plain arguments, which no shell
-# chains anything to. The one value it is handed is crates.io's token, from the `release` environment or its trusted publishing.
-COMMAND = re.compile(r"uv run ci/[a-z_]+/command\.py( [\w./=-]+)*")
-HANDED = {"CARGO_REGISTRY_TOKEN"}
-# What may start a workflow: a hand run, a pull request, a push to main. A schedule starts only the workflows `SCHEDULED` names, and a
-# workflow that publishes starts only by hand or on a push to main, which only a gated pull request makes; `pull_request_target`,
-# which runs a fork's code with the repository's secrets, never.
-ALLOWED = {"workflow_dispatch", "pull_request", "push"}
-SCHEDULED = {"benchmarks.yml"}
-# What may follow a job's check: uploading what its tools left (a bench's documents) as the run's artifact.
+NIGHTLY_CHECK = 'asymptote check --format github --root "$ROOT" --groups "$GROUP" ${TOOL:+--tool "$TOOL"}'
+
+# The one command a job's checks are, with optional format, timings, root, groups (plain or quoted), and --diff <rev>.
+CHECK = re.compile(
+    r'asymptote check( --format github)?( --timings=(?:tree|chrome|off))?( --root (?:[\w./-]+|"[\w./$-]+"))?( --groups (?:[a-z][a-z-]*(?:,[a-z][a-z-]*)*(?:value)?|"[\w./$-]+"))?( --diff [\w./-]+)?'
+)
+# A job that does not check runs one hexagonal job command (`ci/<job>/command.py`) with plain arguments (or only actions).
+COMMAND = re.compile(r'(?:uv run|python3) ci/[a-z_]+/command\.py( (?:\'?[\w./=-]+\'?|--[a-z-]+="\$[A-Z_]+"))*')
+# Seeding a product's ratchet lock on the runner that judges it (benchmarks.yml).
+SEED = re.compile(r'asymptote (up --root projects/[\w-]+ --reason "seed on [\w.-]+"|down --root projects/[\w-]+)')
+HANDED = {"BASE_REF", "CARGO_REGISTRY_TOKEN", "COMMIT", "GH_TOKEN", "INPUT_PRODUCT", "PRODUCT", "PRODUCTS"}
+# Allowed triggers per workflow.
+ALLOWED = {"workflow_dispatch", "pull_request"}
+REQUESTED = {"check.yml"}
+PULL_REQUEST = {"types": ["opened", "synchronize", "reopened", "edited", "ready_for_review"]}
+PUSHED = {"check.yml"}
+RELEASED = {"release.yml"}
+WORKFLOW_RUN = {"workflows": ["check"], "types": ["completed"], "branches": ["main"]}
+SCHEDULED = {"nightly.yml"}
 UPLOAD = "actions/upload-artifact@"
+SETUP = re.compile(r"^(rustup toolchain install|uv run --script tools/install\.py( --profile [a-z-]+)?( --no-build)?)$")
+
+
+DRAFT_REFUSAL = {
+    "name": "A draft pull request has no verdict",
+    "if": "github.event_name == 'pull_request' && github.event.pull_request.draft",
+    "run": 'echo "::error title=Draft pull request::A draft pull request runs no check, so it has no verdict: mark it ready for review,'
+    ' which runs the checks."\nexit 1\n',
+}
+
+
+def read(path: Path) -> str:
+    return path.read_text(encoding="utf-8")
 
 
 def triggers(workflow: dict) -> set[str]:
@@ -1816,18 +2106,28 @@ def environment(job: dict) -> str | None:
 
 
 def trigger_problems(name: str, workflow: dict) -> list[str]:
-    """What starts the workflow that may not: a trigger outside `ALLOWED` (a schedule outside `SCHEDULED`), a push to a branch other
-    than main, and anything but a hand run or a push to main for a workflow that publishes (a `publish` job, or a job in the
-    `release` environment)."""
+    """What starts the workflow that may not."""
     started = triggers(workflow)
+    pushed = name in PUSHED
     allowed = ALLOWED | ({"schedule"} if name in SCHEDULED else set())
-    found = [f"{name} starts on {each}" for each in sorted(started - allowed)]
+    extra = ({"push"} if pushed else set()) | ({"workflow_run"} if name in RELEASED else set())
+    found = [f"{name} starts on {each}" for each in sorted(started - allowed - extra)]
     on = workflow["on" if "on" in workflow else True]
-    if "push" in started and (on.get("push") if isinstance(on, dict) else None) != {"branches": ["main"]}:
+    if pushed and "push" in started and (on.get("push") if isinstance(on, dict) else None) != {"branches": ["main"]}:
         found.append(f"{name} starts on a push to more than main")
+    if name in RELEASED and "workflow_run" in started and (on.get("workflow_run") if isinstance(on, dict) else None) != WORKFLOW_RUN:
+        found.append(f"{name} must start on the completion of the check on main alone")
+    if "pull_request" in started and name not in REQUESTED:
+        found.append(f"{name} starts on pull_request")
+    elif "pull_request" in started:
+        given = (on.get("pull_request") if isinstance(on, dict) else None) or {}
+        if "branches" in given:
+            found.append(f"{name} filters pull requests by branch, which skips stacked pull requests")
+        elif given != PULL_REQUEST:
+            found.append(f"{name} must start on {PULL_REQUEST['types']} of a pull request, an edited title and a draft turning ready among them")
     jobs = workflow["jobs"]
-    if ("publish" in jobs or any(environment(job) == "release" for job in jobs.values())) and started - {"workflow_dispatch", "push"}:
-        found.append(f"{name} publishes, so it starts only by hand or on a push to main")
+    if ("publish" in jobs or any(environment(job) == "release" for job in jobs.values())) and started - {"workflow_dispatch", "workflow_run"}:
+        found.append(f"{name} publishes, so it starts only by hand or on a completed check on main")
     return found
 
 
@@ -1836,17 +2136,19 @@ def checks(job: dict) -> list[int]:
     return [index for index, step in enumerate(job["steps"]) if re.search(r"(^|\s)asymptote check\b", step.get("run", ""))]
 
 
+def seeds(job: dict) -> list[int]:
+    """The positions of the job's steps that seed a product's lock."""
+    return [index for index, step in enumerate(job["steps"]) if SEED.fullmatch(step.get("run", "").strip())]
+
+
 def needs(job: dict) -> list[str]:
     """The jobs this job waits for."""
     waits = job.get("needs", [])
     return [waits] if isinstance(waits, str) else list(waits)
 
 
-def problems(workflow: dict) -> list[str]:
-    """What keeps the workflow from being a thin edge over `asymptote check`: a job that calls it more than once, anywhere but
-    last, or with more than the one command line; a job that does not check and runs more than one job command; a job neither
-    checking, nor waiting for one that does, nor deciding what one runs (a job such a job waits for); a workflow no job of which
-    checks."""
+def problems(workflow: dict, *, release: bool = False) -> list[str]:
+    """What keeps the workflow from being a thin edge over `asymptote check` and hexagonal `ci/` commands."""
     jobs = workflow["jobs"]
     found = []
     for name, job in jobs.items():
@@ -1854,46 +2156,72 @@ def problems(workflow: dict) -> list[str]:
         if len(positions) > 1:
             found.append(f"{name} calls asymptote check {len(positions)} times")
         elif positions:
-            run = re.sub(r"\$\{\{[^}]*\}\}", "value", job["steps"][positions[0]]["run"].strip())
-            if any(not step.get("uses", "").startswith(UPLOAD) for step in job["steps"][positions[0] + 1 :]):
+            for pos in positions:
+                run = re.sub(r"\$\{\{.*?\}\}", "value", job["steps"][pos]["run"].strip())
+                if run != NIGHTLY_CHECK and not CHECK.fullmatch(run):
+                    found.append(f"{name} runs {run!r}, not one `asymptote check [--root <dir>] [--groups <groups>] [--diff <rev>]`")
+            following = enumerate(job["steps"][positions[-1] + 1 :], start=positions[-1] + 1)
+            seeding = set(seeds(job))
+            if any(not step.get("uses", "").startswith(UPLOAD) and index not in seeding for index, step in following):
                 found.append(f"{name} does not end in its asymptote check step")
-            if not CHECK.fullmatch(run):
-                found.append(f"{name} runs {run!r}, not one `asymptote check [--root <dir>] [--groups <groups>]`")
         else:
-            runs = [re.sub(r"\$\{\{[^}]*\}\}", "value", step["run"].strip()) for step in job["steps"] if "run" in step]
-            if len(runs) != 1 or not COMMAND.fullmatch(runs[0]):
+            steps = [step for step in job["steps"] if "run" in step and step != DRAFT_REFUSAL]
+            runs = [re.sub(r"\$\{\{.*?\}\}", "value", step["run"].strip()) for step in steps]
+            runs = [each for each in runs if not SETUP.fullmatch(each)]
+            if seeds(job) and all(SEED.fullmatch(each) for each in runs):
+                runs = []
+            if len(runs) > 1 or any(not COMMAND.fullmatch(each) for each in runs):
                 found.append(f"{name} does not check and does not run exactly one job command: {runs}")
             if any(set(step.get("env", {})) - HANDED for step in job["steps"]):
                 found.append(f"{name} hands a step more than {sorted(HANDED)}")
 
     def gated(name: str, seen: frozenset[str] = frozenset()) -> bool:
-        return bool(checks(jobs[name])) or any(gated(each, seen | {name}) for each in needs(jobs[name]) if each not in seen)
+        return bool(checks(jobs[name]) or seeds(jobs[name])) or any(
+            gated(each, seen | {name}) for each in needs(jobs[name]) if each not in seen
+        )
 
-    # The jobs a gated job waits for: the ones that decide what it runs (which products a change reaches, which a push releases).
     deciding = {each for name in jobs if gated(name) for each in needs(jobs[name])}
+    if release:
+        if any(checks(job) or seeds(job) for job in jobs.values()):
+            found.append("release must not repeat checks")
+        if set(jobs) != {"tag", "dispatch", "build", "publish"}:
+            found.append("release must only coordinate, build and publish")
+        return found
     found += [f"{name} neither checks nor waits for a job that does" for name in jobs if not gated(name) and name not in deciding]
-    if not any(checks(job) for job in jobs.values()):
+    if not any(checks(job) or seeds(job) for job in jobs.values()):
         found.append("no job calls asymptote check")
     return found
 
 
 def job(*run: str, needs: str | None = None) -> dict:
-    """A job whose steps run the given commands in order."""
     return {"steps": [{"run": each} for each in run]} | ({"needs": needs} if needs else {})
 
 
 @pytest.mark.parametrize("path", WORKFLOWS, ids=lambda path: path.name)
 def test_every_workflow_runs_only_on_its_allowed_triggers(path: Path) -> None:
-    """A workflow starts by hand, on a pull request or on a push to main; a schedule starts only the workflows `SCHEDULED` names, and
-    a workflow that publishes starts only by hand or on a push to main. The git hook `asymptote init` installs stays the per-change gate."""
-    assert trigger_problems(path.name, yaml.safe_load(path.read_text())) == []
+    """Required by idiomatic.arch/ci: every workflow runs only on its allowed triggers."""
+    assert trigger_problems(path.name, yaml.safe_load(read(path))) == []
 
 
 @pytest.mark.parametrize("path", WORKFLOWS, ids=lambda path: path.name)
 def test_every_workflow_checks_through_one_asymptote_call(path: Path) -> None:
-    """Beside the steps that set up its machine and install the tools, a job that checks ends in one `asymptote check` call, and
-    every other job of the workflow waits for one that does."""
-    assert problems(yaml.safe_load(path.read_text())) == []
+    """Required by idiomatic.arch/ci: every checking job ends in one `asymptote check` call and every non-checking job runs one hexagonal `ci/` command."""
+    assert problems(yaml.safe_load(read(path)), release=path.name == "release.yml") == []
+
+
+def test_release_only_builds_and_publishes_after_a_green_push() -> None:
+    workflow = yaml.safe_load((DIRECTORY / "release.yml").read_text())
+    jobs = workflow["jobs"]
+    assert set(jobs) == {"tag", "dispatch", "build", "publish"}
+    assert not any(checks(job) for job in jobs.values())
+    assert needs(jobs["publish"]) == ["build"]
+    assert triggers(workflow) == {"workflow_dispatch", "workflow_run"}
+    on = workflow["on" if "on" in workflow else True]
+    assert on["workflow_run"] == {"workflows": ["check"], "types": ["completed"], "branches": ["main"]}
+    assert jobs["tag"]["if"] == (
+        "github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' "
+        "&& github.event.workflow_run.conclusion == 'success'"
+    )
 
 
 def test_there_are_workflows_to_hold() -> None:
@@ -1901,17 +2229,16 @@ def test_there_are_workflows_to_hold() -> None:
 
 
 def test_a_job_that_installs_and_ends_in_one_check_is_a_thin_edge() -> None:
-    workflow = {"jobs": {"check": job("cargo install --path crates/asymptote/cli --locked", "asymptote check --groups lint,perf")}}
-    assert problems(workflow) == []
+    assert problems({"jobs": {"check": job("uv run --script tools/install.py --profile pr-rust --no-build", "asymptote check --groups pr --diff origin/main")}}) == []
 
 
 def test_a_job_that_installs_with_the_script_and_ends_in_one_check_is_a_thin_edge() -> None:
-    assert problems({"jobs": {"check": job("uv run --script tools/install.py", "asymptote check --groups test")}}) == []
+    assert problems({"jobs": {"check": job("uv run --script tools/install.py --profile full --no-build", "asymptote check --groups check")}}) == []
 
 
 def test_a_job_that_waits_for_the_checking_job_is_gated_by_it() -> None:
-    workflow = {"jobs": {"check": job("asymptote check"), "publish": job("uv run ci/release/command.py --publish", needs="check")}}
-    assert problems(workflow) == []
+    publish = job("rustup toolchain install", "uv run --script tools/install.py --profile full --no-build", "uv run ci/release/command.py --publish", needs="check")
+    assert problems({"jobs": {"check": job("asymptote check"), "publish": publish}}) == []
 
 
 def test_a_job_that_runs_more_than_its_job_command_is_refused() -> None:
@@ -1922,10 +2249,10 @@ def test_a_job_that_runs_more_than_its_job_command_is_refused() -> None:
 
 
 def test_a_step_handed_more_than_the_tokens_is_refused() -> None:
-    publish = job("uv run ci/release/command.py", needs="check")
-    publish["steps"][0]["env"] = {"CARGO_REGISTRY_TOKEN": "x", "OTHER": "y"}
-    assert problems({"jobs": {"check": job("asymptote check"), "publish": publish}}) == [
-        "publish hands a step more than ['CARGO_REGISTRY_TOKEN']"
+    extra_env = job("uv run ci/release/command.py", needs="check")
+    extra_env["steps"][0]["env"] = {"CARGO_REGISTRY_TOKEN": "x", "OTHER": "y"}
+    assert problems({"jobs": {"check": job("asymptote check"), "publish": extra_env}}) == [
+        f"publish hands a step more than {sorted(HANDED)}"
     ]
 
 
@@ -1934,9 +2261,8 @@ def test_a_job_that_does_not_end_in_its_check_is_refused() -> None:
 
 
 def test_a_check_may_take_its_group_from_the_matrix_and_upload_what_its_tools_left() -> None:
-    # The expression is written in pieces, since the template this file is rendered from reads two braces as its own.
     expression = "$" + "{" * 2 + " matrix.group " + "}" * 2
-    checking = job("uv run --script tools/install.py", f"asymptote check --groups {expression}")
+    checking = job("uv run --script tools/install.py --profile full --no-build", f"asymptote check --groups {expression}")
     checking["steps"].append({"uses": "actions/upload-artifact@0000000000000000000000000000000000000000", "with": {"path": "target"}})
     assert problems({"jobs": {"check": checking}}) == []
 
@@ -1948,18 +2274,23 @@ def test_a_job_that_checks_twice_is_refused() -> None:
 
 
 def test_a_check_that_chains_another_command_is_refused() -> None:
-    assert problems({"jobs": {"check": job("asymptote check && echo done")}}) == [
-        "check runs 'asymptote check && echo done', not one `asymptote check [--root <dir>] [--groups <groups>]`"
-    ]
+    assert "not one `asymptote check" in problems({"jobs": {"check": job("asymptote check && echo done")}})[0]
 
 
 def test_a_job_that_neither_checks_nor_waits_for_a_check_is_refused() -> None:
-    workflow = {"jobs": {"check": job("asymptote check"), "publish": job("uv run ci/release/command.py --publish")}}
-    assert problems(workflow) == ["publish neither checks nor waits for a job that does"]
+    assert problems({"jobs": {"check": job("asymptote check"), "publish": job("uv run ci/release/command.py --publish")}}) == [
+        "publish neither checks nor waits for a job that does"
+    ]
 
 
 def test_a_workflow_that_never_calls_asymptote_is_refused() -> None:
     assert "no job calls asymptote check" in problems({"jobs": {"build": job("uv run ci/release/command.py")}})
+
+
+def test_a_job_that_decides_what_a_gated_job_runs_is_gated_by_it() -> None:
+    tagging = {"jobs": {"tag": job("uv run ci/tag/command.py --push"), "check": job("asymptote check"), "build": job(needs="check")}}
+    tagging["jobs"]["build"]["needs"] = ["tag", "check"]
+    assert problems(tagging) == []
 
 
 def test_a_trigger_other_than_dispatch_is_told_apart() -> None:
@@ -1970,46 +2301,39 @@ def test_a_trigger_other_than_dispatch_is_told_apart() -> None:
 
 
 def test_a_schedule_starts_only_the_scheduled_workflows() -> None:
-    scheduled = yaml.safe_load("on:\n  schedule:\n    - cron: '0 3 * * 0'\njobs: {}\n")
+    scheduled = yaml.safe_load("on:\n  schedule:\n    - cron: '0 3 * * *'\n  workflow_dispatch:\njobs: {}\n")
     assert trigger_problems("check.yml", scheduled) == ["check.yml starts on schedule"]
-    assert trigger_problems("benchmarks.yml", scheduled) == []
+    assert trigger_problems("nightly.yml", scheduled) == []
+    assert trigger_problems("benchmarks.yml", scheduled) == ["benchmarks.yml starts on schedule"]
 
 
 def test_a_pull_request_target_is_refused() -> None:
-    """`pull_request_target` runs a fork's code with the repository's secrets."""
-    target = yaml.safe_load("on:\n  pull_request_target:\njobs: {}\n")
-    assert trigger_problems("check.yml", target) == ["check.yml starts on pull_request_target"]
+    assert trigger_problems("check.yml", yaml.safe_load("on:\n  pull_request_target:\njobs: {}\n")) == ["check.yml starts on pull_request_target"]
+
+
+def test_a_pull_request_trigger_allows_stacked_prs_and_refuses_branch_filters() -> None:
+    stacked_ok = {"on": {"pull_request": PULL_REQUEST}, "jobs": {}}
+    assert trigger_problems("check.yml", stacked_ok) == []
+    filtered = {"on": {"pull_request": PULL_REQUEST | {"branches": ["main"]}}, "jobs": {}}
+    assert trigger_problems("check.yml", filtered) == ["check.yml filters pull requests by branch, which skips stacked pull requests"]
 
 
 def test_a_push_starts_a_workflow_only_on_main() -> None:
     main = yaml.safe_load("on:\n  push:\n    branches: [main]\njobs: {}\n")
-    every = yaml.safe_load("on:\n  push:\njobs: {}\n")
-    other = yaml.safe_load("on:\n  push:\n    branches: [main, release]\njobs: {}\n")
     assert trigger_problems("check.yml", main) == []
-    assert trigger_problems("check.yml", every) == trigger_problems("check.yml", other) == ["check.yml starts on a push to more than main"]
+    assert trigger_problems("release.yml", main) == ["release.yml starts on push"]
+    assert trigger_problems("check.yml", yaml.safe_load("on:\n  push:\njobs: {}\n")) == ["check.yml starts on a push to more than main"]
 
 
-def test_a_workflow_that_publishes_starts_only_by_hand_or_on_a_push_to_main() -> None:
-    """A push to main is a merged pull request, which its gate checked; a pull request's own run never publishes."""
+def test_release_starts_only_by_hand_or_after_check() -> None:
     publish = {"environment": "release", "steps": [{"run": "uv run ci/release/command.py --publish"}]}
-    on_a_pull_request = {"on": {"workflow_dispatch": None, "pull_request": None}, "jobs": {"publish": publish}}
-    assert trigger_problems("release.yml", on_a_pull_request) == ["release.yml publishes, so it starts only by hand or on a push to main"]
+    assert trigger_problems("release.yml", {"on": {"workflow_dispatch": None, "pull_request": None}, "jobs": {"publish": publish}}) == [
+        "release.yml starts on pull_request",
+        "release.yml publishes, so it starts only by hand or on a completed check on main",
+    ]
     by_hand = {"on": {"workflow_dispatch": None}, "jobs": {"upload": {"environment": {"name": "release"}, "steps": []}}}
     assert trigger_problems("release.yml", by_hand) == []
-    on_a_push = by_hand | {"on": {"push": {"branches": ["main"]}, "workflow_dispatch": None}}
-    assert trigger_problems("release.yml", on_a_push) == []
-    on_any_push = by_hand | {"on": {"push": None}}
-    assert trigger_problems("release.yml", on_any_push) == ["release.yml starts on a push to more than main"]
-
-
-def test_a_job_that_decides_what_a_gated_job_runs_is_gated_by_it() -> None:
-    """The jobs a gated job waits for, such as the one naming the products a change reaches, need not check themselves."""
-    changes = {"steps": [{"uses": "dorny/paths-filter@0000000000000000000000000000000000000000"}]}
-    workflow = {"jobs": {"changes": changes, "check": job("asymptote check", needs="changes")}}
-    assert problems(workflow) == []
-    tagging = {"jobs": {"tag": job("uv run ci/tag/command.py --push"), "check": job("asymptote check"), "build": job(needs="check")}}
-    tagging["jobs"]["build"]["needs"] = ["tag", "check"]
-    assert problems(tagging) == []
+    assert trigger_problems("release.yml", by_hand | {"on": {"workflow_run": WORKFLOW_RUN, "workflow_dispatch": None}}) == []
 '''
 then.findings = [
   { rule = 'idiomatic.arch/ci#closed', path = 'ci/helper.sh' },

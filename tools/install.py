@@ -130,8 +130,7 @@ class Profile:
     nightly: bool = False
 
 
-# The Rust tools declared once for the whole repository: every tool more than one product's checks run, and the ones the release
-# job and the root's checks run.
+# Rust tools shared by multiple products or installed by repository jobs.
 ROOT_CRATES = [
     Crate("idiomatic-sh-tastemaker", pinned("tastemaker"), bins=("tm",)),
     Crate("idiomatic-sh-asymptote", pinned("asymptote"), bins=("asymptote",)),
@@ -179,6 +178,17 @@ NODE_TOOLS = {"pnpm": "11.25.0", "bun": "1.4.4"}
 # The gh extensions, by repository, each at the release tag it is pinned to: gh-stack opens the stacked pull requests.
 GH_EXTENSIONS = {"github/gh-stack": "v0.2.1"}
 
+
+def check_profile(*tools: str, nightly: bool = False) -> Profile:
+    """Install Asymptote and the Cargo tools used by one merge check."""
+    return Profile(
+        crates=frozenset({"idiomatic-sh-asymptote", *tools}),
+        archives=frozenset(),
+        python_tools=frozenset(),
+        nightly=nightly,
+    )
+
+
 # Named install profiles: each CI job installs ONLY the prebuilt tools its checks run.
 PROFILES: dict[str, Profile] = {
     "pull-request": Profile(
@@ -197,34 +207,16 @@ PROFILES: dict[str, Profile] = {
         gh_extensions=False,
         nightly=False,
     ),
-    "pr-lint": Profile(
-        crates=frozenset(
-            {
-                "idiomatic-sh-asymptote",
-                "idiomatic-sh-tastemaker",
-                "cargo-deny",
-            }
-        ),
-        archives=frozenset(),
-        python_tools=frozenset(),
-        node_tools=False,
-        gh_extensions=False,
-        nightly=False,
-    ),
-    "pr-dylint": Profile(
-        crates=frozenset(
-            {
-                "idiomatic-sh-asymptote",
-                "cargo-dylint",
-                "dylint-link",
-            }
-        ),
-        archives=frozenset(),
-        python_tools=frozenset(),
-        node_tools=False,
-        gh_extensions=False,
-        nightly=False,
-    ),
+    "pr-lint": check_profile("idiomatic-sh-tastemaker", "cargo-deny"),
+    "pr-dylint": check_profile("cargo-dylint", "dylint-link"),
+    "pr-crate": check_profile("cargo-nextest"),
+    "pr-cross": check_profile("cargo-nextest", nightly=True),
+    "pr-cross-api": check_profile("cargo-nextest", "cargo-public-api", "cargo-semver-checks", nightly=True),
+    "pr-release-tests": check_profile("cargo-nextest", nightly=True),
+    "pr-coverage": check_profile("cargo-llvm-cov", "cargo-nextest"),
+    "pr-release-gates": check_profile("clippy-sarif", "cargo-hack"),
+    "pr-msrv": check_profile("cargo-msrv"),
+    "pr-perf": check_profile(),
     "pr-rust": Profile(
         crates=frozenset(
             {
@@ -714,6 +706,8 @@ def selected_crates(profile: Profile, root: Path = ROOT) -> list[Crate]:
 def main(argv: list[str]) -> int:
     args = parse(argv)
     profile = PROFILES[args.profile]
+    if args.profile == "pr-cross" and os.environ.get("API") == "true":
+        profile = PROFILES["pr-cross-api"]
     crates = selected_crates(profile)
     own_crates = [crate for crate in crates if crate.name.startswith(OURS)]
     third_party_crates = [crate for crate in crates if not crate.name.startswith(OURS)]
@@ -773,7 +767,7 @@ def main(argv: list[str]) -> int:
             sys.exit(f"gh installs {', '.join(GH_EXTENSIONS)}: install the GitHub CLI first")
         install_gh_extensions(installed_gh_extensions())
 
-    if profile.nightly or (args.profile == "pr-rust" and os.environ.get("PRODUCT") == "ryo"):
+    if profile.nightly or (args.profile == "pr-crate" and os.environ.get("PRODUCT") == "ryo"):
         toolchains = run(["rustup", "toolchain", "list"], capture=True).stdout
         wanted = nightly()
         if not toolchains.count(wanted):

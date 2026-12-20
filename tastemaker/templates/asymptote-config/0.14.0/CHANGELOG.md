@@ -1,3 +1,7 @@
+## 0.14.0
+
+Use Nextest for coverage. Select default tests without installation smoke tests and Linux workspace checks without repeating crate jobs.
+
 ## 0.13.0
 
 Drop the legacy bucketed `test-core`, `test-cli`, and workspace `test-doc` entries so products declare pure-Rust per-crate `<crate>/test` (and `<crate>/doc`) tools directly.

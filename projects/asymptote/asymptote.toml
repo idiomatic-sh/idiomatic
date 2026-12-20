@@ -74,20 +74,20 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "test-bdd"
-groups = ["check"]
+groups = ["check", "linux-check"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
 run = ["bash", "-c", "mkdir -p target/checks/bdd; set +e; cargo test --workspace --locked --all-features --test bdd > target/checks/bdd/stdout.log 2> target/checks/bdd/stderr.log; tool_status=$?; cat target/checks/bdd/stdout.log; cat target/checks/bdd/stderr.log >&2; printf '%s\\n' \"$tool_status\" > target/checks/bdd/status; exit \"$tool_status\""]
 timeout-seconds = 3600
 
 [[tools]]
 id = "test-doc"
-groups = ["check"]
+groups = ["check", "linux-check"]
 run = ["bash", "-c", "set -e; nightly=$(python3 -c 'import tomllib; print(tomllib.load(open(\"Cargo.toml\", \"rb\"))[\"workspace\"][\"metadata\"][\"api\"][\"nightly\"])'); cargo \"+$nightly\" test --workspace --locked --all-features --doc"]
 timeout-seconds = 3600
 
 [[tools]]
 id = "cargo-doc"
-groups = ["check"]
+groups = ["check", "linux-check"]
 # The rustdoc lints of `[workspace.lints.rustdoc]`: only a documentation build reports them.
 run = ["cargo", "doc", "--workspace", "--no-deps", "--all-features", "--locked"]
 timeout-seconds = 3600
@@ -102,7 +102,7 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "test-default"
-groups = ["release-tests"]
+groups = ["release-tests", "default-tests"]
 # Tests are strictly pass or fail: no lock holds a failing test. nextest runs every libtest target; the BDD runners and the
 # doctests, which it cannot list, run in `test-bdd` and `test-doc`.
 run = ["cargo", "nextest", "run", "--workspace", "--locked"]
@@ -125,7 +125,7 @@ timeout-seconds = 3600
 id = "coverage"
 groups = ["release-coverage"]
 # Line coverage, a report with no threshold: the run fails only when a test does.
-run = ["cargo", "llvm-cov", "--workspace", "--all-features", "--locked"]
+run = ["cargo", "llvm-cov", "nextest", "--workspace", "--all-features", "--locked"]
 timeout-seconds = 3600
 
 [[tools]]

@@ -3,8 +3,6 @@
 A job that runs the same groups for every product asks each product for the ones its tools declare, since asymptote refuses a
 `--groups` naming a group no tool of the product declares. A group no product declares is refused, not dropped, so a misspelt
 group never leaves a check unseen; so are a product with no `asymptote.toml` and a product left with no group to run.
-A hand release's check is one job per row of `RELEASE_ROWS`: the product's rows are the ones whose group it declares (and for
-`api`, only when the product declares `[workspace.metadata.api] package`), plus the root's.
 The nightly workflow's check is one job per row of `nightly_rows`: the root's full groups (`repository`, `repository-check`,
 `repository-nightly`) plus every slow, cross-OS, coverage, memory, benchmark, and release check for each selected product.
 """
@@ -19,33 +17,6 @@ from ci.tag.use_case import PRODUCTS
 if typing.TYPE_CHECKING:
     from ci.groups.manifest.interface import Manifest
 
-
-# A hand release's check, one job per row: a row's group on its machine, from the product's root, or from the repository's root
-# (`root`) for the root's own `repository` group, which no product has. The tests (check, release-tests) run on every machine;
-# the groups whose verdict is the same on every platform run once, on Linux, and `api` on macOS only for products declaring
-# `[workspace.metadata.api] package`.
-RELEASE_ROWS: tuple[dict[str, str], ...] = (
-    {"runner": "ubuntu-26.04", "group": "repository", "root": "."},
-    {"runner": "ubuntu-26.04", "group": "lint"},
-    {"runner": "ubuntu-26.04", "group": "clippy"},
-    {"runner": "macos-26", "group": "api"},
-    {"runner": "ubuntu-26.04", "group": "check"},
-    {"runner": "ubuntu-26.04-arm", "group": "check"},
-    {"runner": "macos-26", "group": "check"},
-    {"runner": "windows-2025", "group": "check"},
-    {"runner": "ubuntu-26.04", "group": "release-tests"},
-    {"runner": "ubuntu-26.04-arm", "group": "release-tests"},
-    {"runner": "macos-26", "group": "release-tests"},
-    {"runner": "windows-2025", "group": "release-tests"},
-    {"runner": "ubuntu-26.04", "group": "release-clippy"},
-    {"runner": "ubuntu-26.04", "group": "release-coverage"},
-    {"runner": "ubuntu-26.04", "group": "python-release"},
-    {"runner": "ubuntu-26.04", "group": "memory"},
-    {"runner": "ubuntu-26.04", "group": "release-msrv"},
-    {"runner": "ubuntu-26.04", "group": "release-dylint"},
-    {"runner": "ubuntu-26.04", "group": "release-hack"},
-    {"runner": "ubuntu-26.04", "group": "release-resolution"},
-)
 
 # Nightly per-product rows beyond Linux combined check: cross-OS, release checks, benchmarks, and API.
 NIGHTLY_LINUX_GROUPS = ("lint", "clippy", "check", "release-tests", "release-coverage", "memory", "nightly-32bit")
@@ -100,34 +71,6 @@ class UseCase:
         if not kept:
             raise Refused(f"{request.product} declares none of {', '.join(request.asked)}")
         return kept
-
-    def rows(self, product: str) -> tuple[dict[str, str], ...]:
-        """The rows of `RELEASE_ROWS` a hand release of `product` checks, in their order: the root's, and each whose group the
-        product's tools declare (skipping `api` unless `[workspace.metadata.api] package` is set), through `run`."""
-        asked = tuple(dict.fromkeys(row["group"] for row in RELEASE_ROWS if "root" not in row))
-        kept = set(self.run(Request(product, asked)))
-        if not self.manifest.has_api_package(product):
-            kept.discard("api")
-        rows = tuple(row for row in RELEASE_ROWS if "root" in row or row["group"] in kept)
-        if "release-tests" not in kept:
-            return rows
-        # The source install and the default tests otherwise contend for one Cargo target lock.
-        # Derive the shards from the same group local and nightly checks run in full.
-        tools = self.manifest.tools(product, "release-tests")
-        if not tools or not all(tools) or len(tools) != len(set(tools)):
-            raise Refused(f"{product} needs distinct tool ids in release-tests")
-        jobs = []
-        for row in rows:
-            if row["group"] == "release-tests":
-                for tool in tools:
-                    # `smoke` recompiles/installs from scratch and is redundant on non-Linux release runners
-                    # where `check`, `test-default`, and `build` already verify cross-OS compilation and tests.
-                    if tool == "smoke" and row["runner"] != "ubuntu-26.04":
-                        continue
-                    jobs.append(dict(row, tool=tool))
-            else:
-                jobs.append(row)
-        return tuple(jobs)
 
     def nightly_rows(self, product: str = "") -> tuple[dict[str, str], ...]:
         """The full nightly matrix for `nightly.yml`: the root's full groups plus every slow/cross-OS/release check for all

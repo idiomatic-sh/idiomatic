@@ -25,3 +25,7 @@ class Builds(typing.Protocol):
     def crate_graph(self, product: str) -> WorkspaceCrates:
         """The workspace members, reverse-dependency edges, and local path-dependency dependents of `projects/<product>/Cargo.toml`."""
         ...
+
+    def msrv(self, product: str) -> str:
+        """The workspace Rust version inherited by the command line crate."""
+        ...
