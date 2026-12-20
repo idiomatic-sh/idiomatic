@@ -53,7 +53,7 @@ use ryo_language::connection::concepts::walk_engine::types::OptionalCapabilities
 use ryo_language::connection::errors::{ProjectError, WalkError};
 use ryo_language::connection::interface::ConnectionServicePort as _;
 use ryo_language::connection::types::{
-    Coverage, FileRelation, LanguageConnection, ProjectUse, Recognition, RenderSupport,
+    Coverage, FileRelation, FillDemand, LanguageConnection, ProjectUse, Recognition, RenderSupport,
     VisitRequest,
 };
 use ryo_language::project::concepts::linked::interface::LinkedServicePort;
@@ -62,7 +62,7 @@ use ryo_language::project::types::{
 };
 use ryo_language::{
     Count, Expansions, FileId, InternServicePort, KindBits, NameText, Relation, TermsServicePort,
-    TextCarriage, TreesServicePort, UnknownName,
+    TextCarriage, TokenDemand, TreesServicePort, UnknownName,
 };
 use ryo_python::settings::{PythonTargetVersion, Settings};
 use ryo_query::inbound::use_cases::query::types::SessionReportSelection;
@@ -894,6 +894,18 @@ macro_rules! define_runner_languages {
             fn coverage(&self, relation: Relation) -> Coverage {
                 match self {
                     $(Self::$lang(inner) => inner.coverage(relation),)+
+                }
+            }
+
+            fn fill_demand(&self, relation: Relation) -> FillDemand {
+                match self {
+                    $(Self::$lang(inner) => inner.fill_demand(relation),)+
+                }
+            }
+
+            fn node_id_demand(&self) -> TokenDemand {
+                match self {
+                    $(Self::$lang(inner) => inner.node_id_demand(),)+
                 }
             }
 
