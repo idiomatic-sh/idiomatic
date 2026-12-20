@@ -71,6 +71,8 @@ jobs:
           key: cargo-bin-pull-request-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml') }}
       - run: asymptote check --format github --root . --groups pull-request
   root:
+    env:
+      RUSTC_WRAPPER: ""
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-26.04
     steps:
@@ -100,6 +102,8 @@ jobs:
           key: cargo-bin-root-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml', 'tastemaker.toml') }}
       - run: asymptote check --format github --timings=tree --root . --groups repository,repository-check
   check-lint:
+    env:
+      RUSTC_WRAPPER: ""
     name: check-lint (${{ matrix.product }})
     needs: changes
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !contains(fromJSON(needs.changes.outputs.skips), 'check-lint')
@@ -283,6 +287,8 @@ jobs:
           enable-cache: false
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        env:
+          RUSTC_WRAPPER: ""  # Cargo metadata runs before the tool installer.
         with:
           cache-bin: false
           cache-workspace-crates: true
@@ -348,6 +354,8 @@ jobs:
           enable-cache: false
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        env:
+          RUSTC_WRAPPER: ""  # Cargo metadata runs before the tool installer.
         with:
           cache-bin: false
           cache-workspace-crates: true
@@ -400,6 +408,8 @@ jobs:
           enable-cache: false
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        env:
+          RUSTC_WRAPPER: ""  # Cargo metadata runs before the tool installer.
         with:
           cache-bin: false
           cache-workspace-crates: true
@@ -463,6 +473,8 @@ jobs:
           enable-cache: false
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        env:
+          RUSTC_WRAPPER: ""  # Cargo metadata runs before the tool installer.
         with:
           cache-bin: false
           cache-workspace-crates: true
@@ -517,6 +529,8 @@ jobs:
           enable-cache: false
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        env:
+          RUSTC_WRAPPER: ""  # Cargo metadata runs before the tool installer.
         with:
           cache-bin: false
           cache-workspace-crates: true
@@ -580,6 +594,8 @@ jobs:
           enable-cache: false
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        env:
+          RUSTC_WRAPPER: ""  # Cargo metadata runs before the tool installer.
         with:
           cache-bin: false
           cache-workspace-crates: true
@@ -636,6 +652,8 @@ jobs:
           enable-cache: false
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        env:
+          RUSTC_WRAPPER: ""  # Cargo metadata runs before the tool installer.
         with:
           cache-bin: false
           cache-workspace-crates: true

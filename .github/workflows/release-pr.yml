@@ -59,6 +59,8 @@ jobs:
       - run: asymptote check --format github --root projects/${{ inputs.product }} --groups lint
   # The release pull request, opened or updated, and its check started on its branch.
   release_pr:
+    env:
+      RUSTC_WRAPPER: ""  # release-plz queries Cargo without installing build tools.
     needs: check
     runs-on: ubuntu-26.04
     permissions:

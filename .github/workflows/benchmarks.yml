@@ -46,6 +46,8 @@ jobs:
       - name: Rust toolchain (rust-toolchain.toml)
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        env:
+          RUSTC_WRAPPER: ""  # Cargo metadata runs before the tool installer.
         with:
           cache-bin: false
           cache-workspace-crates: true
@@ -107,6 +109,8 @@ jobs:
       - name: Rust toolchain (rust-toolchain.toml)
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        env:
+          RUSTC_WRAPPER: ""  # Cargo metadata runs before the tool installer.
         with:
           cache-bin: false
           cache-workspace-crates: true

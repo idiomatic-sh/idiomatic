@@ -324,7 +324,8 @@ def test_base_ref_resolution_handles_stacked_prs_ci_pushes_and_local_runs() -> N
     assert affected.resolve_base_ref(None, {}, lambda r: r == "main") == "main"
 
 
-def test_dry_run_against_real_ryo_workspace_wave_b1_skips_language_adapters() -> None:
+def test_dry_run_against_real_ryo_workspace_wave_b1_skips_language_adapters(monkeypatch) -> None:
+    monkeypatch.setenv("RUSTC_WRAPPER", "")  # Only resolve metadata, as in the root job.
     script = Path(__file__).with_name("affected_nextest.py")
     done = subprocess.run(
         [
@@ -382,9 +383,10 @@ def test_real_git_branch_and_uncommitted_edit_detected_by_dry_run(tmp_path: Path
     assert changed == ["README.md", "crates/a/src/lib.rs"]
 
 
-def test_junit_flag_emits_valid_empty_xml_on_skip_and_routes_logs_to_stderr() -> None:
+def test_junit_flag_emits_valid_empty_xml_on_skip_and_routes_logs_to_stderr(monkeypatch) -> None:
     import xml.etree.ElementTree as ET
 
+    monkeypatch.setenv("RUSTC_WRAPPER", "")  # Only resolve metadata, as in the root job.
     script = Path(__file__).with_name("affected_nextest.py")
     done = subprocess.run(
         [sys.executable, str(script), "--junit", "--files", "projects/ryo/README.md"],

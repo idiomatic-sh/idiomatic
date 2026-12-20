@@ -185,6 +185,62 @@ def test_every_machine_the_checks_run_on_has_a_recorded_archive() -> None:
             assert len(tool["assets"][host][1]) == 64
 
 
+@pytest.mark.parametrize(("host", "digest"), [
+    ("x86_64-unknown-linux-gnu", "4b3f16ecc0fb2062961848ec79443fe1a925be80b9d1f9a6985a4fbd839e357c"),
+    ("aarch64-unknown-linux-gnu", "cacd62d3ca19167f6ab9a0aeb571bef7b1da368ef008817f3f40074ffa5aceb0"),
+    ("x86_64-apple-darwin", "7120b3b0e8e61736a561d72049f2590baa6c19fddabea7b6f99325a008e48a98"),
+    ("aarch64-apple-darwin", "6dc66b4708994e0fae454f290ec010cb54eb3e1d409580c1c4bd5e99aad0d2ab"),
+    ("x86_64-pc-windows-msvc", "4a66f4175d9492f1b8912113713a4656521f90b9b3cd0189e2ce0f5ccd16ce7d"),
+    ("aarch64-pc-windows-msvc", "04b9c9eb406089d13deebc0135dcb9f29acba52c201b78f8a4d11c93486d1e9d"),
+])
+def test_sccache_installs_the_pinned_nested_release_binary(host, digest, tmp_path, monkeypatch):
+    import io
+    import tarfile
+    import zipfile
+
+    windows = host.endswith("-windows-msvc")
+    name = "sccache.exe" if windows else "sccache"
+    directory = "sccache-v0.22.0-" + host.replace("-linux-gnu", "-linux-musl")
+    asset = directory + (".zip" if windows else ".tar.gz")
+    member = f"{directory}/{name}"
+    packed = io.BytesIO()
+    if windows:
+        with zipfile.ZipFile(packed, "w") as archive:
+            archive.writestr(member, b"cache")
+    else:
+        with tarfile.open(fileobj=packed, mode="w:gz") as archive:
+            info = tarfile.TarInfo(member)
+            info.size = len(b"cache")
+            archive.addfile(info, io.BytesIO(b"cache"))
+
+    def fetch(url, sha256):
+        assert url == f"https://github.com/mozilla/sccache/releases/download/v0.22.0/{asset}"
+        assert sha256 == digest
+        return packed.getvalue()
+
+    monkeypatch.setattr(install, "fetched", fetch)
+    assert install.install_archive("sccache", host, tmp_path) == "prebuilt archive"
+    binary = tmp_path / name
+    assert binary.read_bytes() == b"cache"
+    assert binary.stat().st_mode & 0o111
+    monkeypatch.setattr(install, "run", lambda argv, **kw: subprocess.CompletedProcess(argv, 0, "sccache 0.22.0\n"))
+    assert install.install_archive("sccache", host, tmp_path) == "installed"
+
+
+def test_local_install_bootstraps_sccache_before_building_unreleased_tools(tmp_path, monkeypatch):
+    monkeypatch.setenv("CARGO_HOME", str(tmp_path))
+    monkeypatch.setenv("PATH", "")
+    monkeypatch.delenv("GITHUB_PATH", raising=False)
+    monkeypatch.setattr(install, "host_target", lambda: "x86_64-unknown-linux-gnu")
+    monkeypatch.setattr(install, "tree_crates", lambda: {})
+    monkeypatch.setattr(install, "unreleased", lambda crate, tree: tmp_path)
+    calls = []
+    monkeypatch.setattr(install, "install_archive", lambda command, host, directory: calls.append(command))
+    monkeypatch.setattr(install, "install_from_tree", lambda crate, directory: calls.append(crate.name))
+    assert install.main(["--profile", "pr-perf"]) == 0
+    assert calls == ["sccache", "idiomatic-sh-asymptote"]
+
+
 def test_an_archive_s_executable_is_its_member_of_that_name_or_the_whole_of_a_gzip() -> None:
     import gzip
     import io
@@ -360,20 +416,25 @@ def test_profiles_install_only_their_declared_subsets() -> None:
 
     pr_dylint = install.PROFILES["pr-dylint"]
     assert pr_dylint.crates == frozenset({"idiomatic-sh-asymptote", "cargo-dylint", "dylint-link"})
-    assert not pr_dylint.archives and not pr_dylint.python_tools and not pr_dylint.node_tools and not pr_dylint.gh_extensions and not pr_dylint.nightly
+    assert pr_dylint.archives == {"sccache"}
+    assert not pr_dylint.python_tools and not pr_dylint.node_tools and not pr_dylint.gh_extensions and not pr_dylint.nightly
     assert {c.name for c in install.selected_crates(pr_dylint)} == {"idiomatic-sh-asymptote", "cargo-dylint", "dylint-link"}
 
     pr_rust = install.PROFILES["pr-rust"]
     assert pr_rust.crates == frozenset(
         {"idiomatic-sh-asymptote", "idiomatic-sh-tastemaker", "cargo-nextest", "cargo-deny", "clippy-sarif"}
     )
-    assert not pr_rust.archives and not pr_rust.python_tools and not pr_rust.node_tools and not pr_rust.gh_extensions and not pr_rust.nightly
+    assert pr_rust.archives == {"sccache"}
+    assert not pr_rust.python_tools and not pr_rust.node_tools and not pr_rust.gh_extensions and not pr_rust.nightly
+    assert not install.PROFILES["release-pr"].archives
+    assert install.PROFILES["full"].archives is None
     assert install.PROFILES["full"].nightly
 
 
 @pytest.mark.parametrize("product, installed", [("ryo", False), ("ryo", True), ("tastemaker", False), ("asymptote", False), ("", False)])
 def test_pr_crate_installs_the_pinned_nightly_only_for_ryo(product, installed, tmp_path, monkeypatch) -> None:
     pin = tomllib.loads((ROOT / "projects/ryo/Cargo.toml").read_text())["workspace"]["metadata"]["api"]["nightly"]
+    monkeypatch.setattr(install, "install_archive", lambda command, host, directory: "installed")
     monkeypatch.setenv("PRODUCT", product)
     monkeypatch.setenv("PATH", str(tmp_path))
     monkeypatch.setenv("CARGO_HOME", str(tmp_path))
@@ -495,13 +556,15 @@ def test_merge_gate_installs_only_the_selected_tools(profile, tools, nightly):
     selected = install.PROFILES[profile]
     assert {crate.name for crate in install.selected_crates(selected)} == {"idiomatic-sh-asymptote"} | tools
     assert selected.nightly is nightly
-    assert selected.archives == selected.python_tools == frozenset()
+    assert selected.archives == {"sccache"}
+    assert not selected.python_tools
     assert not selected.node_tools and not selected.gh_extensions
 
 
 @pytest.mark.parametrize(("api", "expected"), [("false", "pr-cross"), ("true", "pr-cross-api")])
 def test_cross_installer_adds_api_tools_only_when_requested(api, expected, tmp_path, monkeypatch):
     selected = []
+    monkeypatch.setattr(install, "install_archive", lambda command, host, directory: "installed")
     monkeypatch.setenv("API", api)
     monkeypatch.setenv("CARGO_HOME", str(tmp_path))
     monkeypatch.setenv("PATH", str(tmp_path))

@@ -22,6 +22,7 @@ from ci.changes.use_case import Request as ChangesRequest
 from ci.groups import composition as groups_composition
 from ci.groups.manifest.adapters.file.adapter import FileManifest as FileGroups
 from ci.tag.use_case import PRODUCTS
+from tools import install
 
 ROOT = Path(__file__).resolve().parents[1]
 DIRECTORY = ROOT / ".github/workflows"
@@ -202,6 +203,33 @@ def test_every_workflow_checks_through_one_asymptote_call(path: Path) -> None:
 
 def test_there_are_workflows_to_hold() -> None:
     assert {path.name for path in WORKFLOWS} == {"benchmarks.yml", "check.yml", "nightly.yml", "release-pr.yml", "release.yml"}
+
+
+def test_every_cargo_step_has_sccache_or_disables_the_wrapper() -> None:
+    assert tomllib.loads(read(ROOT / ".cargo/config.toml"))["build"]["rustc-wrapper"] == "sccache"
+    for path in WORKFLOWS:
+        workflow = yaml.safe_load(read(path))
+        for name, job in workflow["jobs"].items():
+            installed = False
+            for step in job["steps"]:
+                command = step.get("run", "")
+                action = step.get("uses", "")
+                if SETUP.fullmatch(command) and "tools/install.py" in command:
+                    args = install.parse(command.split()[4:])
+                    profile = install.PROFILES[args.profile]
+                    if "if" not in step and not step.get("continue-on-error"):
+                        installed |= profile.archives is None or "sccache" in profile.archives
+                    continue
+
+                # The repository tests query Cargo metadata. Only the PR title check is independent of Cargo.
+                check = "asymptote check" in command and not command.endswith(" --groups pull-request")
+                cargo = re.search(r"\b(?:cargo|cross|maturin)\s|ci/release(?:_pr)?/command\.py", command)
+                if not (check or cargo or action.startswith(("Swatinem/rust-cache@", "PyO3/maturin-action@"))):
+                    continue
+                env = workflow.get("env", {}) | job.get("env", {}) | step.get("env", {})
+                wrapper = env.get("RUSTC_WRAPPER", "sccache")
+                context = (path.name, name, command or action)
+                assert wrapper == ("sccache" if installed else ""), context
 
 
 def test_no_workflow_or_pr_asymptote_tool_invokes_cargo_install_or_cargo_run_manifest_path() -> None:
@@ -1368,8 +1396,10 @@ def test_linux_runs_memory_even_when_the_owning_crate_is_unaffected() -> None:
 
 
 @pytest.mark.parametrize("product", PRODUCTS)
-def test_file_builds_crate_graph_matches_cargo_metadata(product: str) -> None:
+def test_file_builds_crate_graph_matches_cargo_metadata(product: str, monkeypatch) -> None:
     """Pure-Python `FileBuilds.crate_graph` must match `cargo metadata` reverse-dependency edges identically."""
+    # The root profile runs these tests without build tools. Resolving dependencies probes rustc.
+    monkeypatch.setenv("RUSTC_WRAPPER", "")
     ws_root = ROOT / "projects" / product
     meta = json.loads(
         subprocess.run(

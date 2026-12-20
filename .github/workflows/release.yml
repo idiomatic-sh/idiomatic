@@ -94,6 +94,7 @@ jobs:
           - { target: aarch64-pc-windows-msvc, runner: windows-2025 }
     runs-on: ${{ matrix.platform.runner }}
     env:
+      RUSTC_WRAPPER: ""  # Maturin builds on hosts and in containers without the repository tools.
       RUSTFLAGS: ${{ contains(matrix.platform.target, 'windows') && '-C target-feature=+crt-static' || ' ' }}
       MACOSX_DEPLOYMENT_TARGET: ${{ matrix.platform.macosx-deployment-target }}
     steps:
@@ -145,6 +146,7 @@ jobs:
       contents: write
       id-token: write
     env:
+      RUSTC_WRAPPER: ""  # Cargo verifies packages without the repository tools.
       PUBLISH: ${{ inputs.publish && github.ref_type == 'tag' && startsWith(github.ref_name, format('idiomatic-sh-{0}-v', matrix.product)) && ((vars.RELEASE_MAINTAINER != '' && github.triggering_actor == vars.RELEASE_MAINTAINER) || github.triggering_actor == 'github-actions[bot]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

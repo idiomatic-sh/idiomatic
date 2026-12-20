@@ -291,11 +291,17 @@ def cli_manifest(product: str) -> Path:
     return ROOT / "projects" / product / "cli" / "Cargo.toml"
 
 
+@pytest.fixture
+def metadata(product: str, monkeypatch: pytest.MonkeyPatch) -> dict:
+    # Match the release job, which queries Cargo without the repository build tools.
+    monkeypatch.setenv("RUSTC_WRAPPER", "")
+    return cargo_metadata(cli_manifest(product))
+
+
 @pytest.mark.parametrize(("product", "package"), COMMAND_LINES.items())
-def test_each_products_real_order_puts_every_dependency_before_its_dependent(product: str, package: str) -> None:
+def test_each_products_real_order_puts_every_dependency_before_its_dependent(package: str, metadata: dict) -> None:
     """Over this repository's own Cargo metadata, not a list: every crate the command line
     needs is before the crate that needs it, and the command line is last."""
-    metadata = cargo_metadata(cli_manifest(product))
     order = publication_order(metadata, package)
     position = {each["name"]: index for index, each in enumerate(order)}
     assert names(order)[-1] == package
@@ -309,11 +315,10 @@ def test_each_products_real_order_puts_every_dependency_before_its_dependent(pro
 
 
 @pytest.mark.parametrize(("product", "package"), COMMAND_LINES.items())
-def test_each_products_real_order_holds_every_crate_of_this_checkout_the_command_line_links(product: str, package: str) -> None:
+def test_each_products_real_order_holds_every_crate_of_this_checkout_the_command_line_links(package: str, metadata: dict) -> None:
     """Completeness, from Cargo's resolved graph and not from the dependency lists the order
     is built from: every crate of this checkout that the command line's normal and build
     dependencies reach, renamed ones included, is published."""
-    metadata = cargo_metadata(cli_manifest(product))
     local = {each["id"]: each["name"] for each in metadata["packages"] if each["source"] is None}
     nodes = {node["id"]: node for node in metadata["resolve"]["nodes"]}
     root = next(identity for identity, name in local.items() if name == package)
@@ -333,11 +338,10 @@ def test_each_products_real_order_holds_every_crate_of_this_checkout_the_command
 
 
 @pytest.mark.parametrize(("product", "package"), COMMAND_LINES.items())
-def test_each_product_publishes_only_its_own_crates(product: str, package: str) -> None:
+def test_each_product_publishes_only_its_own_crates(product: str, package: str, metadata: dict) -> None:
     """Each product is released on its own: of the crates its command line needs, it publishes those of its own workspace, all
     named for it (ryo's every `idiomatic-sh-ryo-*`, tastemaker's and asymptote's their command line and core), and none of another
     product's (tastemaker's ryo crates come from ryo's release)."""
-    metadata = cargo_metadata(cli_manifest(product))
     order = publication_order(metadata, package)
     own = {each["name"] for each in order if owned(metadata, each)}
     assert own and all(name == package or name.startswith(f"{package}-") for name in own)

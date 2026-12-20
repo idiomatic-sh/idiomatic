@@ -179,11 +179,11 @@ NODE_TOOLS = {"pnpm": "11.25.0", "bun": "1.4.4"}
 GH_EXTENSIONS = {"github/gh-stack": "v0.2.1"}
 
 
-def check_profile(*tools: str, nightly: bool = False) -> Profile:
+def check_profile(*tools: str, nightly: bool = False, compiles: bool = True) -> Profile:
     """Install Asymptote and the Cargo tools used by one merge check."""
     return Profile(
         crates=frozenset({"idiomatic-sh-asymptote", *tools}),
-        archives=frozenset(),
+        archives=frozenset({"sccache"}) if compiles else frozenset(),
         python_tools=frozenset(),
         nightly=nightly,
     )
@@ -207,7 +207,7 @@ PROFILES: dict[str, Profile] = {
         gh_extensions=False,
         nightly=False,
     ),
-    "pr-lint": check_profile("idiomatic-sh-tastemaker", "cargo-deny"),
+    "pr-lint": check_profile("idiomatic-sh-tastemaker", "cargo-deny", compiles=False),
     "pr-dylint": check_profile("cargo-dylint", "dylint-link"),
     "pr-crate": check_profile("cargo-nextest"),
     "pr-cross": check_profile("cargo-nextest", nightly=True),
@@ -217,22 +217,7 @@ PROFILES: dict[str, Profile] = {
     "pr-release-gates": check_profile("clippy-sarif", "cargo-hack"),
     "pr-msrv": check_profile("cargo-msrv"),
     "pr-perf": check_profile(),
-    "pr-rust": Profile(
-        crates=frozenset(
-            {
-                "idiomatic-sh-asymptote",
-                "idiomatic-sh-tastemaker",
-                "cargo-nextest",
-                "cargo-deny",
-                "clippy-sarif",
-            }
-        ),
-        archives=frozenset(),
-        python_tools=frozenset(),
-        node_tools=False,
-        gh_extensions=False,
-        nightly=False,
-    ),
+    "pr-rust": check_profile("idiomatic-sh-tastemaker", "cargo-nextest", "cargo-deny", "clippy-sarif"),
     "release-pr": Profile(
         crates=frozenset({"release-plz"}),
         archives=frozenset(),
@@ -521,9 +506,22 @@ def verify_release(crate: Crate, host: str, bin_dir: Path) -> None:
             sys.exit(f"{bin_dir / name} is not the {name} of {archive}, whose SHA-256 SHA256SUMS names")
 
 
-# The tools whose releases ship one gzipped executable per machine, which cargo-binstall does not find: the command, its version, the
-# archive for each target, and each archive's SHA-256 as downloaded from the release.
+# Direct release downloads, pinned by version and the SHA-256 of each machine's archive.
 ARCHIVES = {
+    # Linux hosts use the static musl binary. The directory inside each archive names the release target.
+    "sccache": {
+        "version": "0.22.0",
+        "url": "https://github.com/mozilla/sccache/releases/download/v{version}/sccache-v{version}-{asset}",
+        "member": "sccache-v{version}-{stem}/sccache",
+        "assets": {
+            "x86_64-unknown-linux-gnu": ("x86_64-unknown-linux-musl.tar.gz", "4b3f16ecc0fb2062961848ec79443fe1a925be80b9d1f9a6985a4fbd839e357c"),
+            "aarch64-unknown-linux-gnu": ("aarch64-unknown-linux-musl.tar.gz", "cacd62d3ca19167f6ab9a0aeb571bef7b1da368ef008817f3f40074ffa5aceb0"),
+            "x86_64-apple-darwin": ("x86_64-apple-darwin.tar.gz", "7120b3b0e8e61736a561d72049f2590baa6c19fddabea7b6f99325a008e48a98"),
+            "aarch64-apple-darwin": ("aarch64-apple-darwin.tar.gz", "6dc66b4708994e0fae454f290ec010cb54eb3e1d409580c1c4bd5e99aad0d2ab"),
+            "x86_64-pc-windows-msvc": ("x86_64-pc-windows-msvc.zip", "4a66f4175d9492f1b8912113713a4656521f90b9b3cd0189e2ce0f5ccd16ce7d"),
+            "aarch64-pc-windows-msvc": ("aarch64-pc-windows-msvc.zip", "04b9c9eb406089d13deebc0135dcb9f29acba52c201b78f8a4d11c93486d1e9d"),
+        },
+    },
     "taplo": {
         "version": "0.10.0",
         "url": "https://github.com/tamasfe/taplo/releases/download/{version}/taplo-{asset}.gz",
@@ -597,16 +595,20 @@ def unpacked(data: bytes, asset: str, name: str) -> bytes:
 
 def install_archive(command: str, host: str, bin_dir: Path) -> str:
     """Puts `command`'s release executable for `host` in `bin_dir` unless the one there answers its version: the archive's `member`
-    (`{target}` is `host`), or the member named `command` where the tool names none."""
+    (`{target}` is the host and `{stem}` the asset without its archive extension), or the command itself."""
     tool = ARCHIVES[command]
-    name = command + (".exe" if os.name == "nt" else "")
+    suffix = ".exe" if host.endswith("-windows-msvc") else ""
+    name = command + suffix
     found = shutil.which(name, path=str(bin_dir))
-    if found and tool["version"] in run([found, "--version"], check=False, capture=True).stdout.split():
-        return "installed"
+    if found:
+        answered = run([found, "--version"], check=False, capture=True)
+        if answered.returncode == 0 and tool["version"] in answered.stdout.split():
+            return "installed"
     if host not in tool["assets"]:
         sys.exit(f"{command} {tool['version']} has no archive recorded for {host}")
     asset, sha256 = tool["assets"][host]
-    member = tool.get("member", command).format(target=host) + (".exe" if os.name == "nt" else "")
+    stem = asset.removesuffix(".tar.gz").removesuffix(".zip")
+    member = tool.get("member", command).format(target=host, version=tool["version"], stem=stem) + suffix
     data = unpacked(fetched(tool["url"].format(version=tool["version"], asset=asset), sha256), asset, member)
     bin_dir.mkdir(parents=True, exist_ok=True)
     (bin_dir / name).write_bytes(data)
@@ -724,8 +726,15 @@ def main(argv: list[str]) -> int:
             handle.write(f"{bin_dir}\n")
 
     how: dict[str, str] = {}
+    # Cargo can probe rustc even during setup. Bootstrap the wrapper before any Cargo command.
+    for command in archives:
+        how[command] = install_archive(command, host, bin_dir)
+
     tree = tree_crates() if not args.no_build else {}
     built = {crate.name: directory for crate in own_crates if not args.no_build and (directory := unreleased(crate, tree))}
+    if "sccache" not in archives and (built or third_party_crates):
+        # A minimal profile may still install an unpublished local tool or invoke cargo-binstall.
+        os.environ.setdefault("RUSTC_WRAPPER", "")
     for crate in own_crates:
         if crate.name in built:
             how[crate.name] = install_from_tree(crate, built[crate.name])
@@ -739,9 +748,6 @@ def main(argv: list[str]) -> int:
         for crate in third_party_crates:
             if stale_crate(crate, installed):
                 how[crate.name] = install_crate(crate, host)
-
-    for command in archives:
-        how[command] = install_archive(command, host, bin_dir)
 
     for name, done in how.items():
         print(f"{name}: {done}", flush=True)

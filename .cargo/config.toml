@@ -5,6 +5,8 @@
 # asymptote, their dependencies' features unified differently in each workspace; no product rebuilds another's.
 [build]
 target-dir = "target"
+# Run `uv run --script tools/install.py` before building. Set RUSTC_WRAPPER="" to build without the cache.
+rustc-wrapper = "sccache"
 
 # Statically link the C runtime so the shipped executable does not depend on a
 # separately installed MSVC redistributable.
