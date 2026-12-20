@@ -29,7 +29,7 @@ tempfile.workspace = true
 thiserror.workspace = true
 toml.workspace = true
 tracing.workspace = true
-asymptote_values = { package = "idiomatic-sh-asymptote-values", path = "../values", version = "0.2.7" }
+asymptote_values = { package = "idiomatic-sh-asymptote-values", path = "../values", version = "0.2.8" }
 
 [target.'cfg(unix)'.dependencies]
 nix.workspace = true

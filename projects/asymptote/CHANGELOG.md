@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.2.8](https://github.com/idiomatic-sh/idiomatic/compare/idiomatic-sh-asymptote-v0.2.7...idiomatic-sh-asymptote-v0.2.8) - 2026-12-20
+
+### Bug Fixes
+
+- *(asymptote)* wrap `ToolsPort::run_batch` return in nominal `Completions` and fix macOS jemalloc release config ([#1208](https://github.com/idiomatic-sh/idiomatic/pull/1208))
+
 ## [0.2.7](https://github.com/idiomatic-sh/idiomatic/compare/idiomatic-sh-asymptote-v0.2.6...idiomatic-sh-asymptote-v0.2.7) - 2026-12-19
 
 ### Features
