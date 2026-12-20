@@ -1,5 +1,5 @@
 description = "One provider adapter instance, discovered by its directory."
-why = "A private adapter exposes its port through its own crate-visible constructor. Each implementation must exercise that port's shared contract independently."
+why = "Syntax readers share worker arenas and project nodes before demanded tokens during a live parser visit. A private adapter exposes its port through its own crate-visible constructor. Each implementation must exercise that port's shared contract independently."
 rules = [
   { rule = "idiomatic.arch/component-factory-shape@0.1.2", include = ["factory.rs"], params = { contracts = { param = "contracts" } }, description = "Expose one crate-visible constructor returning the port." },
   { rule = "idiomatic.arch/unfilled-scaffold@0.1.1", include = ["factory.rs", "adapter.rs", "adapter_test.rs"], description = "Supply the adapter's inputs and implementation." },

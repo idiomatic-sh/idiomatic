@@ -42,10 +42,14 @@ use ryo_language::author::concepts::symbol_table::types::Symbols;
 use ryo_language::connection::concepts::source_words::interface::SourceWordsServicePort;
 use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort;
 use ryo_language::connection::types::Coverage;
+use ryo_operators::compare::types::{Comparator, Function, PlanConstant, PlanExpression};
+use ryo_operators::operands::types::RowCondition;
+use ryo_operators::operator_catalog::types::OperatorName;
 use ryo_operators::prepare::types::{
     BoundSource, PreparedNode, PreparedOverview, PreparedProgram, RelationInputs, RuleOrdinal,
     StepScope,
 };
+use ryo_operators::prepare::types::{SelectCall, TreeForm};
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::run::types::ColoringFingerprint;
 use ryo_operators::run::types::FrameColoring;
@@ -78,7 +82,7 @@ use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextId};
 use ryo_table::pack_tables::interface::PackTablesServicePort as PackTables;
 use ryo_table::table::interface::TableServicePort;
-use ryo_table::table::types::{CellWord, Count, ReservedWords};
+use ryo_table::table::types::{CellWord, ColumnName, Count, NameText, ReservedWords};
 use ryo_table::tables::interface::TablesServicePort as StoreFactory;
 use ryo_table::tables::types::WorkerShare;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
@@ -104,6 +108,7 @@ impl Default for FileDemand {
             named: Vec::new(),
             absent_named: Vec::new(),
             needs_words: Presence::Absent,
+            needs_tokens: Presence::Absent,
             needs_fields: Presence::Absent,
             needs_native: Presence::Absent,
             initial_refusals: Vec::new(),
@@ -504,6 +509,140 @@ fn binding_roots<'a>(
         RuleCut::ProjectOnly => {}
     }
     Ok(())
+}
+
+/// A literal is node-only when every vocabulary entry with that spelling is in the AST prefix.
+fn node_literal(vocab: &TargetLanguageVocab<'_>, value: &PlanExpression) -> Presence {
+    let (ScreenTarget::Claimed(target), PlanExpression::Literal(PlanConstant::Text(text))) =
+        (vocab.screen_target, value)
+    else {
+        return Presence::Absent;
+    };
+    let literal: &str = text.as_ref();
+    let prefix = usize::from(vocab.walk.node_kinds);
+    let matches = |name: &NameText<'_>| <&str>::from(*name) == literal;
+    // Some grammars emit decoded property leaves under a Node vocabulary code.
+    let mut entries = target
+        .kinds
+        .iter()
+        .enumerate()
+        .filter(|(_, name)| matches(name))
+        .peekable();
+    if entries.peek().is_some()
+        && entries.all(|(code, _)| {
+            code < prefix && vocab.text_kinds.get(code) == Some(&TextCarriage::Omitted)
+        })
+    {
+        Presence::Present
+    } else {
+        Presence::Absent
+    }
+}
+
+/// Prove a single-source predicate excludes every token, including omitted-text tokens.
+fn node_condition(
+    vocab: &TargetLanguageVocab<'_>,
+    expr: &PlanExpression,
+    kind_column: &ColumnName,
+) -> Presence {
+    let kind = |operand: &PlanExpression| matches!(operand, PlanExpression::Column(col) if &col.column == kind_column);
+    let proven = match expr {
+        PlanExpression::Compare(test) if test.comparator == Comparator::Equal => {
+            kind(&test.left) && node_literal(vocab, &test.right) == Presence::Present
+                || kind(&test.right) && node_literal(vocab, &test.left) == Presence::Present
+        }
+        PlanExpression::And(pair) => {
+            node_condition(vocab, &pair.left, kind_column) == Presence::Present
+                || node_condition(vocab, &pair.right, kind_column) == Presence::Present
+        }
+        PlanExpression::Or(pair) => {
+            node_condition(vocab, &pair.left, kind_column) == Presence::Present
+                && node_condition(vocab, &pair.right, kind_column) == Presence::Present
+        }
+        PlanExpression::In(pair) if kind(&pair.left) => {
+            matches!(&*pair.right, PlanExpression::List(items) if items.iter().all(|value| node_literal(vocab,value) == Presence::Present))
+        }
+        PlanExpression::Call(call) if call.function == Function::GlobAny => {
+            matches!(call.arguments.as_slice(), [column, pattern] if kind(column) && node_literal(vocab,pattern) == Presence::Present
+                && matches!(pattern, PlanExpression::Literal(PlanConstant::Text(text)) if !text.as_ref().contains(['*','?','[',']','{','}', '\\'])))
+        }
+        PlanExpression::Call(_)
+        | PlanExpression::Column(_)
+        | PlanExpression::Compare(_)
+        | PlanExpression::In(_)
+        | PlanExpression::List(_)
+        | PlanExpression::Literal(_)
+        | PlanExpression::Not(_)
+        | PlanExpression::NotIn(_)
+        | PlanExpression::Number(_) => false,
+    };
+    if proven {
+        Presence::Present
+    } else {
+        Presence::Absent
+    }
+}
+
+/// Walk only this binding's file roots. A proof applies to the immediate base on this
+/// consumer edge, never to other consumers of a shared plan node.
+fn binding_needs_tokens(
+    bound: &BoundPrograms,
+    binding: BindingNumber,
+    vocab: &TargetLanguageVocab<'_>,
+    stack: &mut Vec<PlanNodeId>,
+    seen: &mut FxHashSet<PlanNodeId>,
+) -> Presence {
+    stack.clear();
+    seen.clear();
+    if binding_roots(bound, binding, stack).is_err() {
+        return Presence::Present;
+    }
+    let plan = BoundPlanView::from(bound).0;
+    let count = usize::from(PreparedOverview::from(plan).node_count);
+    while let Some(id) = stack.pop() {
+        if usize::try_from(u32::from(id)).unwrap_or(usize::MAX) >= count {
+            return Presence::Present;
+        }
+        if !seen.insert(id) {
+            continue;
+        }
+        let node = PreparedNode::from((plan, id));
+        if let SelectCall::Select(select) = SelectCall::from(node.call)
+            && let RowCondition::Tested(expr) = &select.condition
+            && select.sources.len() == 1
+            && let [BoundSource::Node(input)] = node.sources
+        {
+            let base = PreparedNode::from((plan, *input));
+            if OperatorName::from(base.call) == OperatorName::Base
+                && let [BoundSource::Tree {
+                    relation, form: TreeForm::Elements, columns, ..
+                }] = base.sources
+                // IDs of expanded roots include earlier segments' token counts.
+                && !vocab.walk.expansions_included.contains(relation)
+            {
+                // The syntax-tree kind is physical column 1, even in a narrowed base.
+                let index = if columns.is_empty() {
+                    Some(1)
+                } else {
+                    columns.iter().position(|column| u32::from(*column) == 1)
+                };
+                if let Some(kind) = index.and_then(|idx| base.shape.as_ref().get(idx))
+                    && node_condition(vocab, expr.as_ref(), &kind.name) == Presence::Present
+                {
+                    continue;
+                }
+            }
+        }
+        for source in node.sources {
+            match source {
+                BoundSource::Tree { .. } => return Presence::Present,
+                BoundSource::Node(input) => stack.push(*input),
+                BoundSource::Other | BoundSource::Catalog { .. } => {}
+            }
+        }
+        stack.extend_from_slice(node.inputs);
+    }
+    Presence::Absent
 }
 
 /// Precomputes the static `[first_turn..=last_turn]` liveness intervals, CSR release schedule,
@@ -1006,11 +1145,23 @@ where
         let mut cut_places = FxHashSet::default();
         let mut crossings = CrossingRegistry::default();
         let mut requirement_bindings = 0_usize;
+        let mut stack = Vec::new();
+        let mut seen = FxHashSet::default();
         for &place in places {
             if let Some(&binding_num) = stage.collected.place_to_binding.get(&place) {
                 match BoundReadsView::from((&stage.bound, binding_num)).0 {
                     Ok(_) => {
                         requirement_bindings += 1_usize;
+                        if binding_needs_tokens(
+                            &stage.bound,
+                            binding_num,
+                            &stage.vocab,
+                            &mut stack,
+                            &mut seen,
+                        ) == Presence::Present
+                        {
+                            let _inserted = stage.vocab.walk.token_bindings.insert(binding_num);
+                        }
                         if matches!(
                             BoundCutView::from((&stage.bound, binding_num)).0,
                             Ok(RuleCut::Split(_))
@@ -1627,7 +1778,10 @@ impl<W: WalkEngineServicePort> From<(&LanguageName, &W, &CatalogSnapshot)> for S
         let text_kinds: Vec<TextCarriage> = (0_usize..kind_count)
             .map(|idx| walk.spells(KindBits::from(u16::try_from(idx).unwrap_or(u16::MAX))))
             .collect();
-        let mut walk_snapshot = LanguageWalkSnapshot::default();
+        let mut walk_snapshot = LanguageWalkSnapshot {
+            node_kinds: walk.vocabulary().node_kinds,
+            ..LanguageWalkSnapshot::default()
+        };
         for &rel in catalog.all {
             if walk.includes_expansions(rel) == Expansions::Included {
                 let _inserted = walk_snapshot.expansions_included.insert(rel);

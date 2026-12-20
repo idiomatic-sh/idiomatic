@@ -616,6 +616,7 @@ impl WalkEngineServicePort for SampleWalk {
     }
     fn vocabulary(&self) -> WalkVocabulary {
         WalkVocabulary {
+            node_kinds: 0_usize.into(),
             kinds: WalkKinds(vec![NameText::from("entry"), NameText::from("comment")]),
             fields: FieldNames(Vec::new()),
             fixed: FixedNames(Vec::new()),

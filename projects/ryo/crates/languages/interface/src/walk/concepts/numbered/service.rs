@@ -7,7 +7,7 @@ use super::schema::{CheckedVocabulary, ReaderParts};
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::concepts::token_words::interface::TokenWordsServicePort;
 use crate::author::concepts::token_words::types::TokenWordBuffer;
-use crate::author::types::{Bytes, SourcePath};
+use crate::author::types::{ByteSlice, Bytes, SourcePath, ValidatedSource};
 use crate::connection::concepts::facts::interface::FileFactsServicePort;
 use crate::connection::concepts::fillers::interface::FillersServicePort as Fillers;
 use crate::connection::concepts::fillers::interface::SyntaxRenderer as _;
@@ -34,6 +34,7 @@ use crate::connection::concepts::walk_engine::types::OptionalCapabilities;
 use crate::connection::errors::WalkError;
 use crate::connection::types::{
     Coverage, FileRelation, LanguageNaming, ProjectUse, Recognition, RenderSupport, VisitRequest,
+    WordRequest,
 };
 use crate::walk::concepts::walk_factory::interface::WalkFactoryServicePort;
 use crate::walk::concepts::walk_provider::interface::WalkProviderServicePort;
@@ -56,7 +57,7 @@ use std::panic::AssertUnwindSafe;
 
 use ryo_table::table::types::{Count, NameText};
 use ryo_tree::tree_read::interface::TreeReadServicePort as _;
-use ryo_tree::tree_read::types::KindBits;
+use ryo_tree::tree_read::types::{KindBits, TokenDemand};
 use ryo_tree::trees::interface::TreesServicePort;
 
 /// Count every callback and lend only the first model while its borrow is valid.
@@ -521,8 +522,15 @@ where
             reader.dictionaries.clear(&mut reader.named_words);
             instruments.leave(clear_start, &[]);
 
+            let validated = ValidatedSource::from(request.source);
+            let mut request = request;
+            request.source = ByteSlice::from(&validated);
             let writer_start = instruments.enter(PointName::from(LanguagePoint::WalkWriter));
-            let writer = reader.tree.writer(W::Worker::KIND_COUNT);
+            let writer = reader.tree.projected_writer(
+                W::Worker::KIND_COUNT,
+                TokenDemand::from(words),
+                Count::from(<&[u8]>::from(request.source).len()),
+            );
             instruments.leave(writer_start, &[]);
 
             let mut publications = Count::from(0_usize);
@@ -590,19 +598,7 @@ where
                 instruments.leave(walk_start, &[]);
                 std::panic::resume_unwind(payload)
             }
-            Ok(Ok(elements)) => {
-                instruments.outcome(walk_point, OutcomeName::from(LanguageOutcome::Walked));
-                instruments.leave(
-                    walk_start,
-                    &count_metric(CountName::from(LanguageCount::Elements), elements),
-                );
-                Ok(())
-            }
-            Ok(Err(error)) => {
-                instruments.outcome(walk_point, walk_verdict(error));
-                instruments.leave(walk_start, &[]);
-                Err(error)
-            }
+            Ok(outcome) => reader.report_visit(walk_start, outcome),
         }
     }
 }
@@ -658,6 +654,31 @@ where
     Trees: TreesServicePort,
     E: ParsedFileVisitServicePort<I> + 'static,
 {
+    /// Close the worker walk point with the actual publication count or rejection.
+    fn report_visit(
+        &self,
+        start: I::Start,
+        outcome: Result<CountAmount, WalkError>,
+    ) -> Result<(), WalkError> {
+        let point = PointName::from(LanguagePoint::Walk);
+        match outcome {
+            Ok(elements) => {
+                self.instruments
+                    .outcome(point, OutcomeName::from(LanguageOutcome::Walked));
+                self.instruments.leave(
+                    start,
+                    &count_metric(CountName::from(LanguageCount::Elements), elements),
+                );
+                Ok(())
+            }
+            Err(error) => {
+                self.instruments.outcome(point, walk_verdict(error));
+                self.instruments.leave(start, &[]);
+                Err(error)
+            }
+        }
+    }
+
     /// Bind the checked worker and its two spelling layers to the reader.
     pub(super) fn new(
         registration: &'a CheckedVocabulary<W, W::Worker, D>,
@@ -688,6 +709,15 @@ where
             named_words,
             words: TokenWordBuffer::default(),
             notes: Bytes::default(),
+        }
+    }
+}
+
+impl From<WordRequest> for TokenDemand {
+    fn from(words: WordRequest) -> Self {
+        match words {
+            WordRequest::NodesOnly => Self::NodesOnly,
+            WordRequest::Wanted | WordRequest::Unwanted => Self::WithTokens,
         }
     }
 }

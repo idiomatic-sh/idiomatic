@@ -2,7 +2,7 @@
 use super::types::{PatternEvalCtx, WalkOutcome};
 use crate::compare::types::LiteralWord;
 use crate::operands::types::ExistsMark;
-use crate::prefix::types::{MatcherFileState, PositionStack, PrefixKindDispatch, SpanEpochs};
+use crate::prefix::types::{MatcherFileState, PositionStack, PrefixKindDispatch};
 use crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS;
 use crate::prepare::concepts::prefix::types::{
     AxisPatternDir, ChildCountSpec, ExistentialCheck, NodeCheck, PatternGuard, PrefixMatcherId,
@@ -57,14 +57,9 @@ pub trait PrefixPatternWalkServicePort {
         kind_codes: &[KindBits],
         text_fields: &[LiteralWord],
         all_spans: Presence,
-        epochs: &mut SpanEpochs,
     ) -> WalkOutcome;
-    /// Validate spans across every present `TextCarriage::Carries` kind once per file (cached in `epochs`).
-    fn validate_all_spans(
-        &self,
-        frame: &PatternEvalCtx<'_>,
-        epochs: &mut SpanEpochs,
-    ) -> WalkOutcome;
+    /// Validate spans across every present `TextCarriage::Carries` kind via construction bounds.
+    fn validate_all_spans(&self, frame: &PatternEvalCtx<'_>) -> WalkOutcome;
     /// Count visible positions across a pre-resolved `KindBits` slice in O(codes.len()).
     fn count_codes_postings(&self, frame: &PatternEvalCtx<'_>, codes: &[KindBits]) -> Count;
     /// Evaluate all pairwise, ordinal, and child-count guards on the fully bound `regs`.

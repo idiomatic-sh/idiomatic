@@ -178,6 +178,7 @@ fn check(service: &impl SyntaxServicePort) {
         .map(NameText::from)
         .collect::<Vec<_>>();
     let vocabulary = WalkVocabulary {
+        node_kinds: usize::from(ryo_language::kinds!(@count Node)).into(),
         kinds: WalkKinds(expected),
         fields: FieldNames(
             ["none", "key", "val", "simple-key"]

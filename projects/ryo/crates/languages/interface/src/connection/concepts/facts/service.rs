@@ -4,8 +4,9 @@ use super::interface::{
     WorkerFactsServicePort,
 };
 use super::types::NamedFillOutcomes;
+use crate::author::concepts::symbol_table::types::SymbolText;
 use crate::author::concepts::token_words::types::TokenWordSpelling;
-use crate::author::types::{ByteSlice, Bytes};
+use crate::author::types::{ByteSlice, Bytes, ValidatedSource};
 use crate::connection::concepts::fill_dispatch::interface::FillDispatchServicePort as FillDispatch;
 use crate::connection::concepts::fill_item::interface::FillItemServicePort as FillItem;
 use crate::connection::concepts::filler_writer;
@@ -36,7 +37,7 @@ use ryo_relations::catalog::types::{CatalogMembership, Relation};
 use ryo_relations::cells::interface::RelationsItem;
 use ryo_relations::terms::types::AbsenceCause;
 use ryo_symbols::intern::types::Dictionary;
-use ryo_table::table::types::{ByteSpan, NameText};
+use ryo_table::table::types::ByteSpan;
 use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
 use ryo_tree::tree_read::types::FileColumns;
 use ryo_tree::tree_read::types::KindBits;
@@ -69,10 +70,18 @@ impl<E: FillerWriterServicePort + Send + Sync, I: Instruments> FactsServicePort<
     fn spelling<'a>(
         &self,
         token: TokenText<'a>,
-        source: ByteSlice<'a>,
+        source: &ValidatedSource<'a>,
         span: ByteSpan,
     ) -> TokenWordSpelling<'a> {
-        TokenWordSpelling::from(token_spelling(token, source, span))
+        match token {
+            TokenText::Decoded(text) => TokenWordSpelling::Text(text),
+            TokenText::AsWritten
+                if matches!(SymbolText::from((source, span)), SymbolText::Text(_)) =>
+            {
+                TokenWordSpelling::Source(span)
+            }
+            TokenText::AsWritten => TokenWordSpelling::Omitted,
+        }
     }
     type Session<'a, W>
         = FactsReader<'a, Self, W>
@@ -474,26 +483,6 @@ where
                 self.fill(file, words);
                 Fill::Written(FillExtent::Asked)
             }
-        }
-    }
-}
-/// Borrows the decoded or as-written spelling of a text-bearing leaf.
-fn token_spelling<'a>(
-    token: TokenText<'a>,
-    source: ByteSlice<'a>,
-    span: ByteSpan,
-) -> Option<NameText<'a>> {
-    match token {
-        TokenText::Decoded(decoded) => Some(decoded),
-        TokenText::AsWritten => {
-            let start = usize::try_from(u32::from(span.start)).unwrap_or(usize::MAX);
-            let end = usize::try_from(u32::from(span.end)).unwrap_or(usize::MAX);
-            <&[u8]>::from(source).get(start..end).and_then(|slice| {
-                match core::str::from_utf8(slice) {
-                    Ok(valid) => Some(NameText::from(valid)),
-                    Err(_) => None,
-                }
-            })
         }
     }
 }

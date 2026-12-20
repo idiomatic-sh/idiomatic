@@ -23,7 +23,30 @@ use ryo_table::table_fill::interface::TableFillServicePort;
 use ryo_table::table_write::interface::TableWriteServicePort as _;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::tree_lookup::interface::TreeLookupServicePort as _;
-use ryo_tree::tree_read::types::{Element, FieldCode, FileSummary, KindBits, TokenText};
+use ryo_tree::tree_read::types::{
+    Element, FieldCode, FileColumns, FileSummary, KindBits, Presence, SpanValidity, TokenText,
+};
+
+/// Only a read of the invalid endpoint faults, even when its kind contains other bad spans.
+fn check_place(
+    tree: &FileColumns,
+    at: Position,
+    offset: Count,
+    bytes: Count,
+) -> Result<(), OperatorFault> {
+    let own = if at < FileSummary::from(tree).own_end {
+        Presence::Present
+    } else {
+        Presence::Absent
+    };
+    let kind = Element::from((tree, at)).kind;
+    if SpanValidity::from((tree, kind, bytes, own)).invalid_places == Presence::Present
+        && offset > bytes
+    {
+        return Err(OperatorFault::InvalidSpan);
+    }
+    Ok(())
+}
 
 /// Tree values that still need the open file or its dictionary are resolved during the write.
 enum NativeValue<'a> {
@@ -416,9 +439,7 @@ where
                         let source = self.resources.source();
                         let offset = usize::try_from(u32::from(offset))
                             .map_err(|_overflow| OperatorFault::InvalidSpan)?;
-                        if offset > <&[u8]>::from(source).len() {
-                            return Err(OperatorFault::InvalidSpan);
-                        }
+                        check_place(tree, at, offset.into(), <&[u8]>::from(source).len().into())?;
                         let starts = &mut self.buffers.0.scratch.lines;
                         if starts.is_empty() {
                             starts.extend(line_starts(source));

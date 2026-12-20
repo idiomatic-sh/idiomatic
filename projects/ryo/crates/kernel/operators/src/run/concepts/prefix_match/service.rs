@@ -21,7 +21,7 @@ use instrumentation::Instruments;
 use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::table::types::{ByteSpan, Count, Position};
 use ryo_tree::tree_lookup::interface::TreeLookupServicePort;
-use ryo_tree::tree_read::types::{Element, FileColumns, Presence, TokenText};
+use ryo_tree::tree_read::types::{Element, FileColumns, Presence, SpanValidity, TokenText};
 
 /// A source match distinguishes a missing span from a malformed one.
 impl<'a> From<(ByteSpan, OpenFileBytes<'a>)> for SpanBytes<'a> {
@@ -630,8 +630,16 @@ impl<I: Instruments, T: TreeLookupServicePort> PrefixMatchServicePort for Prefix
         text_kinds: &[TextCarriage],
         at: Position,
     ) -> Result<(), OperatorFault> {
-        let kind = usize::from(u16::from(Element::from((tree, at)).kind));
-        if text_kinds.get(kind) == Some(&TextCarriage::Carries)
+        let kind = Element::from((tree, at)).kind;
+        if text_kinds.get(usize::from(u16::from(kind))) == Some(&TextCarriage::Carries)
+            && SpanValidity::from((
+                tree,
+                kind,
+                Count::from(<&[u8]>::from(source).len()),
+                Presence::Absent,
+            ))
+            .invalid_text
+                == Presence::Present
             && self
                 .resolve_text(tree, source, at, TextCarriage::Carries)
                 .is_err()

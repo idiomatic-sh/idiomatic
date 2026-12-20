@@ -94,6 +94,8 @@ pub enum FieldRequest {
 /// Whether the caller requests per-element token words populated during a file visit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum WordRequest {
+    /// Only the node prefix is observable. No spelling column is required.
+    NodesOnly,
     /// Populate per-element token words for syntax-tree screening.
     Wanted,
     /// Skip populating per-element token words.

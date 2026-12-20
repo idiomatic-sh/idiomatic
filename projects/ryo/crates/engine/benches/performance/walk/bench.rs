@@ -472,6 +472,7 @@ where
             NameText::from("ident"),
         ]);
         WalkVocabulary {
+            node_kinds: 2_usize.into(),
             kinds,
             fields: FieldNames(vec![NameText::from("")]),
             fixed: FixedNames(vec![NameText::from("token-link")]),

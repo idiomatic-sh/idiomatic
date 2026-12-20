@@ -2,7 +2,7 @@ description = "Declare and implement one private parser traversal."
 why = "A pass implements part of the same parser behind its existing adapter boundary. The adapter owns all worker dependencies."
 content = '''
 {% if scaffold | default(false) -%}
-compile_error!("TM: supply the parser traversal");
+compile_error!("TM: project nodes first and only walk requested tokens, without interning");
 // tastemaker-delete: Wire the private traversal into the parser and remove this reminder.
 use super::ParserReader;
 pub(in super::super) trait TraversalServicePort { fn visit(&mut self); }

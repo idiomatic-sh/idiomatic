@@ -233,6 +233,13 @@ fn accumulate_binding_demand(
         .0
         .map_err(|err| BindingRefusal::from(err.to_string()))?;
     accum.demand.has_plan = Presence::Present;
+    if group.walk.token_bindings.contains(&binding_num)
+        || !reads.filled.is_empty()
+        || !reads.declared.is_empty()
+        || reads.tree.contains(&TreeNeed::Render)
+    {
+        accum.demand.needs_tokens = Presence::Present;
+    }
     if matches!(
         BoundCutView::from((&group.bound, binding_num))
             .0

@@ -1,7 +1,7 @@
 //! The runtime answers lent to the language consumer.
 use super::types::NamedFillOutcomes;
 use crate::author::concepts::token_words::types::TokenWordSpelling;
-use crate::author::types::{ByteSlice, Bytes};
+use crate::author::types::{ByteSlice, Bytes, ValidatedSource};
 use crate::connection::concepts::fillers::interface::FillersServicePort;
 use crate::connection::errors::WalkError;
 use crate::connection::types::{FactAnswer, FileCompleteness, FillCompleteness, NamedRequest};
@@ -23,7 +23,7 @@ pub trait FactsServicePort<I: Instruments>: Send + Sync {
     fn spelling<'a>(
         &self,
         token: TokenText<'a>,
-        source: ByteSlice<'a>,
+        source: &ValidatedSource<'a>,
         span: ByteSpan,
     ) -> TokenWordSpelling<'a>;
     /// Worker-specific deferred evaluation.

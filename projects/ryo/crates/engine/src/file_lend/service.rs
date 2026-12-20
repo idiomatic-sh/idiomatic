@@ -293,6 +293,7 @@ where
             };
             let mut access = A::File::from((state.access, facts));
             let lent = LentFile {
+                source: file.source,
                 tree: file.tree,
                 words: file.words,
                 fact_words: file.fact_words,
@@ -608,7 +609,13 @@ where
                     request,
                     naming: file.naming,
                     notes,
-                    words: word_request(demand.needs_words),
+                    words: if demand.needs_tokens == Presence::Absent
+                        && notes == NoteRequest::Unwanted
+                    {
+                        WordRequest::NodesOnly
+                    } else {
+                        word_request(demand.needs_words)
+                    },
                 },
                 &mut worker_symbols,
             );

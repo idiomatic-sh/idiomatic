@@ -4,15 +4,47 @@
 use ryo_table::table::types::NameText;
 use std::sync::Arc;
 
-/// A borrowed slice of source or note bytes.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct ByteSlice<'a>(&'a [u8]);
+/// Original bytes borrowed for the duration of a parser visit.
+type SourceBytes<'a> = &'a [u8];
+/// Contiguous UTF-8 within the original source.
+type SourceText<'a> = &'a str;
+/// Absolute byte index in a parser input.
+type SourceIndex = usize;
 
-impl<'a> From<&'a [u8]> for ByteSlice<'a> {
-    #[inline]
-    fn from(bytes: &'a [u8]) -> Self {
-        Self(bytes)
-    }
+/// A borrowed slice of source or note bytes.
+#[derive(Clone, Copy, Debug, Default, Eq)]
+pub struct ByteSlice<'a>(
+    pub(super) SourceBytes<'a>,
+    pub(super) Option<&'a ValidatedSource<'a>>,
+);
+
+/// A valid run following malformed input. Offsets always refer to the original bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct SourceRun<'a> {
+    /// Offset of the first valid byte.
+    pub start: SourceIndex,
+    /// Borrowed UTF-8 run.
+    pub text: SourceText<'a>,
+}
+
+/// Single validation of a parser input, preserving malformed bytes and the original BOM.
+#[derive(Debug, PartialEq, Eq)]
+pub struct ValidatedSource<'a> {
+    /// Original input including invalid suffixes.
+    pub(super) bytes: SourceBytes<'a>,
+    /// Longest valid prefix, normally the entire file.
+    pub(super) prefix: SourceText<'a>,
+    /// Recovery runs allocated only for malformed input.
+    pub(super) recovery: SourceRuns<'a>,
+}
+
+/// Validation owns recovery ranges until the end of the visit.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum SourceRuns<'a> {
+    /// First validation of a file.
+    Owned(Vec<SourceRun<'a>>),
+    /// A subsequent reader borrowing the same ranges.
+    Borrowed(&'a [SourceRun<'a>]),
 }
 
 impl<'a> From<ByteSlice<'a>> for &'a [u8] {

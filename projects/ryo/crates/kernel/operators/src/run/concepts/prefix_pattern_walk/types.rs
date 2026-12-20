@@ -40,7 +40,7 @@ pub struct PatternEvalCtx<'a> {
     pub limit: Position,
     /// Whether the tree contains embedded segments past `own_end`.
     pub has_embedded: Presence,
-    /// Active file epoch for `spans_valid` / `spans_invalid` caching.
+    /// Active file epoch for matcher seeds.
     pub file_epoch: PrefixEpoch,
 }
 

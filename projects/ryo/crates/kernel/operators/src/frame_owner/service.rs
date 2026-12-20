@@ -736,15 +736,6 @@ fn bump_prefix_file_epoch(scratch: &mut PrefixScratch) -> PrefixEpoch {
         for state in &mut scratch.states {
             state.epoch = zero;
         }
-        let spans = &mut scratch.span_epochs;
-        spans.spans_valid_own.fill(zero);
-        spans.spans_invalid_own.fill(zero);
-        spans.spans_valid_whole.fill(zero);
-        spans.spans_invalid_whole.fill(zero);
-        spans.all_spans_valid_own = zero;
-        spans.all_spans_invalid_own = zero;
-        spans.all_spans_valid_whole = zero;
-        spans.all_spans_invalid_whole = zero;
         scratch.file_epoch = PrefixEpoch(1);
     } else {
         scratch.file_epoch = PrefixEpoch(next);

@@ -23,6 +23,7 @@ impl SymbolTable for RecordingTable {
         start: Offset,
         end: Offset,
     ) -> Symbol {
+        let _previous = self.0.fetch_add(1, Ordering::SeqCst);
         author_fixture::table().intern_source(symbols, source, start, end)
     }
     fn commit_name(&self, symbols: &mut Symbols, source: ByteSlice<'_>, start: Count) -> Symbol {

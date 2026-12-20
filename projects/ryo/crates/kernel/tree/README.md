@@ -1,6 +1,6 @@
 # idiomatic-sh-ryo-tree
 
-This crate stores the syntax tree of a parsed file and indexes its source locations. Workers can traverse the tree and turn byte offsets into line and column numbers for diagnostics.
+This crate stores the syntax tree of a parsed file and indexes its source locations. Workers can traverse the tree and turn byte offsets into line and column numbers for diagnostics. Workers can defer tokens until a parser segment closes and append them without moving its nodes.
 
 ## Usage example
 

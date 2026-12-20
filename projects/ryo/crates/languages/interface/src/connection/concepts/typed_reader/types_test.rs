@@ -1,5 +1,6 @@
 //! Format a file without touching its deferred model.
 use super::types::NumberedFile;
+use crate::author::types::ByteSlice;
 use crate::author::types::Bytes;
 use crate::author::types::SyntaxCompleteness;
 use crate::connection::concepts::vocabulary::types::FieldNames;
@@ -19,6 +20,7 @@ fn numbered_file_formats_debug() {
     let fields = FieldNames::default();
     let notes = Bytes::default();
     let file = NumberedFile {
+        source: ByteSlice::default(),
         tree: tree.as_ref(),
         words: &[],
         fact_words: &mut fact_words,

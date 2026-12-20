@@ -1,8 +1,6 @@
 //! Limits for speculative and requested pattern evaluation.
 use crate::prefix::types::PositionStack;
-use crate::prefix::types::{
-    MatcherFileState, PrefixEpoch, PrefixKindDispatch, PrefixScratch, SpanEpochs,
-};
+use crate::prefix::types::{MatcherFileState, PrefixEpoch, PrefixKindDispatch, PrefixScratch};
 use crate::prepare::concepts::prefix::types::PrefixMatcherId;
 use ryo_table::table::types::{Count, Position};
 
@@ -19,7 +17,7 @@ pub enum AnchorBudget {
 /// Frontier discovery and active-rule selection remain with the calling pass.
 #[derive(Debug)]
 pub struct PatternState<'a> {
-    /// Epoch against which fused seeds and cached span checks are valid.
+    /// Epoch against which fused seeds are valid.
     pub file_epoch: PrefixEpoch,
     /// Matcher statuses and hit offsets, indexed by matcher id.
     pub states: &'a mut [MatcherFileState],
@@ -27,8 +25,6 @@ pub struct PatternState<'a> {
     pub hit_positions: &'a mut Vec<Position>,
     /// Worklist consumed during prescreening.
     pub pattern_active: &'a mut Vec<PrefixMatcherId>,
-    /// Validation epochs of the current kind buckets.
-    pub span_epochs: &'a mut SpanEpochs,
     /// Traversal stack reused across nested axis hops.
     pub desc_stack: &'a mut PositionStack,
     /// Dispatch for the active kind dictionary.
@@ -42,7 +38,6 @@ impl<'a> From<&'a mut PrefixScratch> for PatternState<'a> {
             states: &mut file.states,
             hit_positions: &mut file.hit_positions,
             pattern_active: &mut file.pattern_active,
-            span_epochs: &mut file.span_epochs,
             desc_stack: &mut file.desc_stack,
             dispatch_cache: &mut file.dispatch_cache,
         }

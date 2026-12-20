@@ -237,6 +237,8 @@ pub struct FileDemand {
     pub(crate) absent_named: Vec<&'static FileRelation>,
     /// Whether any runnable binding or screen needs projected token words.
     pub(crate) needs_words: Presence,
+    /// At least one enabled binding can observe the token suffix.
+    pub(crate) needs_tokens: Presence,
     /// Whether any runnable binding or screen needs grammar fields.
     pub(crate) needs_fields: Presence,
     /// Whether any runnable binding uses syntax rendering or named relations.

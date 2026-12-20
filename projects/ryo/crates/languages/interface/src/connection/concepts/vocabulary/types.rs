@@ -2,7 +2,7 @@
 
 use crate::author::types::FixedNames;
 use ryo_relations::{catalog::types::NameRef, terms::types::UnknownName};
-use ryo_table::table::types::NameText;
+use ryo_table::table::types::{Count, NameText};
 
 /// Display name of a linked language together with its build.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
@@ -48,6 +48,8 @@ pub struct FieldNames(pub Vec<NameText<'static>>);
 /// Static names declared once for a language: kinds, fields, and fixed words.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WalkVocabulary {
+    /// Width of the leading grammar node range. Text-bearing property leaves are classified separately.
+    pub node_kinds: Count,
     /// Grammar kinds indexed by `KindBits`.
     pub kinds: WalkKinds,
     /// Grammar fields indexed by `FieldCode` (slot 0 is no field).

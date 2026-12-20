@@ -764,3 +764,171 @@ fn a_reused_writer_cannot_see_any_cached_positions_from_the_previous_file() {
     assert!(second.child_rows(0.into()).next().is_none());
     assert_eq!(second.attached_roots(), &[]);
 }
+
+#[test]
+fn live_suffix_preserves_node_ids_and_restores_source_order_and_indexes() {
+    let mut tree = service_test::trees(Off).empty();
+    let writer = tree.projected_writer(8.into(), TokenDemand::NodesOnly, 3.into());
+    assert_eq!(writer.token_demand(), TokenDemand::NodesOnly);
+    writer.enter_node(1.into(), 0.into(), 0.into());
+    writer.token(3.into(), 0.into(), 0.into(), 1.into());
+    writer.enter_node(2.into(), 0.into(), 1.into());
+    writer.leave_node(2.into());
+    writer.leave_node(3.into());
+    let before = writer.finished();
+    assert_eq!(before.token_state(), TokenState::Deferred);
+    assert_eq!(before.kind_codes(), &[1.into(), 2.into()]);
+    assert_eq!(before.children_of(0.into()), &[1.into()]);
+    assert_eq!(before.ids_of_kind(3.into()), []);
+    assert!(before.starting_at(0.into()).eq([0.into()]));
+    let ids = before.ids_of_kind(2.into()).to_vec();
+    let token = TokenProjection {
+        parent: 0.into(),
+        ordinal: 0.into(),
+        kind: 3.into(),
+        field: 4.into(),
+        span: ByteSpan {
+            start: 0.into(),
+            end: 1.into(),
+        },
+        text: TokenText::AsWritten,
+    };
+    let after = writer.materialize_tokens([
+        token,
+        TokenProjection {
+            ordinal: 2.into(),
+            span: ByteSpan {
+                start: 2.into(),
+                end: 3.into(),
+            },
+            text: TokenText::Decoded("end".into()),
+            ..token
+        },
+    ]);
+    assert_eq!(after.token_state(), TokenState::Materialized);
+    assert_eq!(after.ids_of_kind(2.into()), ids);
+    assert_eq!(after.ids_of_kind(3.into()), &[2.into(), 3.into()]);
+    assert_eq!(after.ids_of_field(4.into()), &[2.into(), 3.into()]);
+    assert_eq!(after.children_of(0.into()), &[2.into(), 1.into(), 3.into()]);
+    assert_eq!(after.ordinal_of(1.into()), 1.into());
+    assert_eq!(after.decoded_of(3.into()), TokenText::Decoded("end".into()));
+    assert!(after.starting_at(0.into()).eq([0.into(), 2.into()]));
+    let capacity = after.as_ref().kind.capacity();
+    assert_eq!(writer.materialize_tokens([token]).element_count(), 4.into());
+    tree.clear();
+    assert_eq!(tree.as_ref().kind.capacity(), capacity);
+    assert_eq!(
+        tree.writer(8.into()).token_demand(),
+        TokenDemand::WithTokens
+    );
+}
+
+#[test]
+fn embedded_live_suffix_keeps_host_identity_and_separates_text_from_places() {
+    let mut tree = service_test::trees(Off).empty();
+    let writer = tree.projected_writer(8.into(), TokenDemand::WithTokens, 1.into());
+    writer.defer_tokens();
+    writer.enter_node(1.into(), 0.into(), 0.into());
+    writer.leave_node(1.into());
+    let outer = writer.materialize_tokens([TokenProjection {
+        parent: 0.into(),
+        ordinal: 0.into(),
+        kind: 2.into(),
+        field: 0.into(),
+        span: ByteSpan {
+            start: 0.into(),
+            end: 1.into(),
+        },
+        text: TokenText::AsWritten,
+    }]);
+    assert_eq!(outer.ids_of_kind(2.into()), &[1.into()]);
+    let root = writer.embed(
+        1.into(),
+        EmbeddedText {
+            text: "λ".into(),
+            mapping: EmbeddedMapping::Exact(5.into()),
+        },
+    );
+    writer.defer_tokens();
+    writer.enter_node(1.into(), 0.into(), 0.into());
+    writer.leave_node(2.into());
+    assert_eq!(root.0, 2.into());
+    assert_eq!(writer.finished().parent_of(root.0), 1.into());
+    let after = writer.materialize_tokens([TokenProjection {
+        parent: root.0,
+        ordinal: 0.into(),
+        kind: 2.into(),
+        field: 0.into(),
+        span: ByteSpan {
+            start: 0.into(),
+            end: 2.into(),
+        },
+        text: TokenText::AsWritten,
+    }]);
+    assert_eq!(after.own_end(), root.0);
+    assert_eq!(after.parent_of(root.0), 1.into());
+    assert_eq!(after.parent_of(3.into()), root.0);
+    assert_eq!(after.form_of(3.into()), ElementForm::Token);
+    assert_eq!(after.ids_of_kind(2.into()), &[1.into(), 3.into()]);
+    assert_eq!(
+        after.span_of(3.into()),
+        ByteSpan {
+            start: 5.into(),
+            end: 7.into()
+        }
+    );
+    assert_eq!(after.decoded_of(3.into()), TokenText::Decoded("λ".into()));
+    let validity = |length: usize, own| {
+        SpanValidity::from((after.as_ref(), KindBits::from(2), Count::from(length), own))
+    };
+    assert_eq!(validity(1, Presence::Absent).invalid_text, Presence::Absent);
+    assert_eq!(
+        validity(1, Presence::Present).invalid_places,
+        Presence::Absent
+    );
+    assert_eq!(
+        validity(1, Presence::Absent).invalid_places,
+        Presence::Present
+    );
+    assert_eq!(
+        validity(0, Presence::Present).invalid_text,
+        Presence::Present
+    );
+    assert_eq!(
+        validity(0, Presence::Absent).invalid_text,
+        Presence::Present
+    );
+}
+
+#[test]
+fn failed_live_projection_cannot_leak_pending_text_into_next_file() {
+    let mut tree = service_test::trees(Off).empty();
+    let outcome = std::panic::catch_unwind(AssertUnwindSafe(|| {
+        let sink = tree.projected_writer(3.into(), TokenDemand::NodesOnly, 1.into());
+        sink.enter_node(1.into(), 0.into(), 0.into());
+        sink.leave_node(1.into());
+        let _read = sink.materialize_tokens([TokenProjection {
+            parent: 0.into(),
+            ordinal: 3.into(),
+            kind: 2.into(),
+            field: 0.into(),
+            span: ByteSpan {
+                start: 0.into(),
+                end: 1.into(),
+            },
+            text: TokenText::Decoded("old".into()),
+        }]);
+    }));
+    let panic = outcome.expect_err("invalid ordinal must be refused");
+    assert_eq!(
+        panic.downcast_ref::<&str>().copied(),
+        Some("invalid segment parent or token ordinal")
+    );
+    let sink = tree.writer(3.into());
+    sink.enter_node(1.into(), 0.into(), 0.into());
+    sink.token(2.into(), 0.into(), 0.into(), 1.into());
+    sink.leave_node(1.into());
+    let read = sink.finished();
+    assert_eq!(read.decoded_of(1.into()), TokenText::AsWritten);
+    assert_eq!(read.ids_of_kind(2.into()), &[1.into()]);
+}

@@ -23,6 +23,7 @@ impl<I: Instruments, C: Cells> SyntaxService<I, C> {
 impl<I: Instruments, C: Cells> SyntaxServicePort for SyntaxService<I, C> {
     fn vocabulary(&self) -> WalkVocabulary {
         WalkVocabulary {
+            node_kinds: compile_error!("TM: count the leading node-only grammar kinds"),
             kinds: kind_names(&self.instruments),
             fields: compile_error!("TM: list the grammar fields in code order"),
             fixed: compile_error!("TM: list the fixed spellings in code order"),

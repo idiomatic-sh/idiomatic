@@ -19,7 +19,7 @@ use ryo_language::connection::types::LanguageNaming;
 use ryo_operators::prepare::types::HostedNumber;
 use ryo_operators::prepare::types::RuleOrdinal;
 use ryo_operators::run::types::TextCarriage;
-use ryo_plan::lower::types::{BindingSlice, GivenBase};
+use ryo_plan::lower::types::{BindingNumber, BindingSlice, GivenBase};
 use ryo_programs::load::types::LinkedLanguage;
 use ryo_programs::load::types::Programs;
 use ryo_relations::catalog::types::Relation;
@@ -289,6 +289,10 @@ pub struct ScanVocabulary {
 /// Static per-language walk metadata captured once during `share` from `WalkEngine`.
 #[derive(Clone, Debug, Default)]
 pub struct LanguageWalkSnapshot {
+    /// Number of grammar codes reserved for nodes.
+    pub node_kinds: Count,
+    /// Dense bindings whose prepared tree reads can observe tokens.
+    pub token_bindings: FxHashSet<BindingNumber>,
     /// Relations for which `WalkEngine::includes_expansions(rel)` returns `Included`.
     pub expansions_included: FxHashSet<Relation>,
     /// Relations for which `WalkEngine::coverage(rel)` returns `Coverage::Absent(_)`.

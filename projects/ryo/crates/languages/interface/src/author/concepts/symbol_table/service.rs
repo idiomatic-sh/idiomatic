@@ -193,6 +193,14 @@ impl<T: TermsServicePort, I: Instruments> SymbolTableServicePort for SymbolTable
             SymbolMeaning::Word(text) => return SymbolText::Text(text),
             SymbolMeaning::Unassigned | SymbolMeaning::Unknown(_) => return SymbolText::NoBytes,
             SymbolMeaning::Name => {
+                let at = usize::try_from(u32::from(symbol)).unwrap_or(usize::MAX);
+                if let Some(validated) = source.1
+                    && symbols.0.storage.get(at) == Some(&SymbolStorage::Source)
+                    && let (Some(&start), Some(&end)) =
+                        (symbols.0.start.get(at), symbols.0.end.get(at))
+                {
+                    return SymbolText::from((validated, ByteSpan { start, end }));
+                }
                 let Some(bytes) = bytes_of(&symbols.0, source, symbol) else {
                     return SymbolText::NoBytes;
                 };
@@ -478,6 +486,9 @@ impl From<CellWord> for NoteWord {
 }
 impl<'a> From<(ByteSlice<'a>, Offset, Offset)> for SymbolText<'a> {
     fn from((source, start, end): (ByteSlice<'a>, Offset, Offset)) -> Self {
+        if let Some(validated) = source.1 {
+            return SymbolText::from((validated, ByteSpan { start, end }));
+        }
         let source = <&[u8]>::from(source);
         let (Ok(from), Ok(to)) = (
             usize::try_from(u32::from(start)),

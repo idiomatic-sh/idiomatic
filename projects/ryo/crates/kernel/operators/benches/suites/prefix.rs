@@ -24,7 +24,7 @@ use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::{
     compare::types::Comparator,
     operands::types::ExistsMark,
-    prefix::types::{PositionStack, PrefixEpoch, SpanEpochs},
+    prefix::types::{PositionStack, PrefixEpoch},
     prepare::concepts::{
         prefix::{
             constants::MAX_PATTERN_REGS,
@@ -716,14 +716,13 @@ fn identifiers(
     Ok(ids)
 }
 
-/// A new file epoch invalidates the successful validation of the complete source.
+/// A truncated source must fail even after a complete source passed.
 fn check_spans(
     pass: &impl PrefixMatchServicePort,
     walk: &impl PrefixPatternWalkServicePort,
     frame: PatternEvalCtx<'_>,
     codes: &[KindBits],
 ) -> Result<(), ReplayError> {
-    let mut epochs = SpanEpochs::default();
     let short = PrefixPassInput {
         source: b"a".as_slice().into(),
         ..*frame.input
@@ -733,9 +732,8 @@ fn check_spans(
         file_epoch: PrefixEpoch(2),
         ..frame
     };
-    if walk.validate_text_buckets(&frame, codes, &[], Presence::Absent, &mut epochs)
-        != WalkOutcome::Done
-        || walk.validate_text_buckets(&truncated, codes, &[], Presence::Absent, &mut epochs)
+    if walk.validate_text_buckets(&frame, codes, &[], Presence::Absent) != WalkOutcome::Done
+        || walk.validate_text_buckets(&truncated, codes, &[], Presence::Absent)
             != WalkOutcome::Fallback
         || !matches!(
             pass.validate_text_span(short.tree, short.source, short.text_kinds, 2.into()),

@@ -24,7 +24,7 @@ use crate::author::schema::CheckedNames;
 
 use crate::author::types::{
     ByteSlice, FilePath, ManifestName, ObservedEntries, ObservedEntryState, PrimaryFileRole,
-    SourcePath,
+    SourcePath, ValidatedSource,
 };
 use crate::author::types_test::author_fixture;
 
@@ -37,7 +37,7 @@ use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::interface::LookupServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_symbols::lookup::types::{TextBytes, TextId, TextLookup};
-use ryo_table::table::types::{CellWord, NameText, Offset, Position};
+use ryo_table::table::types::{ByteSpan, CellWord, NameText, Offset, Position};
 use ryo_tree::tree_read::types::KindBits;
 
 #[test]
@@ -208,4 +208,31 @@ fn provider_dictionary_fixture_keeps_file_writes_out_of_the_shared_vocabulary() 
     let id = dictionaries.intern(&mut file, local);
     assert_eq!(dictionaries.find(&file, local), TextLookup::Found(id));
     assert_eq!(dictionaries.find(&frozen, local), TextLookup::Missing);
+}
+
+#[test]
+fn validated_source_keeps_original_offsets_through_invalid_bytes_and_bom() {
+    let raw = ByteSlice::from(&b"\xef\xbb\xbfabc\xff\xce\xbb"[..]);
+    let source = ValidatedSource::from(raw);
+    let view = ValidatedSource::from(ByteSlice::from(&source));
+    assert_eq!(<&str>::from(&view), "\u{feff}abc");
+    assert_eq!(ByteSlice::from(&view), raw);
+    for (start, end, expected) in [
+        (3, 6, SymbolText::Text(NameText::from("abc"))),
+        (6, 8, SymbolText::NotUtf8),
+        (7, 9, SymbolText::Text(NameText::from("λ"))),
+        (7, 8, SymbolText::NotUtf8),
+        (9, 10, SymbolText::NoBytes),
+    ] {
+        assert_eq!(
+            SymbolText::from((
+                &view,
+                ByteSpan {
+                    start: start.into(),
+                    end: end.into()
+                }
+            )),
+            expected
+        );
+    }
 }

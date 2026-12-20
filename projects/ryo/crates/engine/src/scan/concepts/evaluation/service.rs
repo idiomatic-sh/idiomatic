@@ -807,6 +807,7 @@ impl<'l, 'f, F> From<&'l mut LentFileLoan<'f, F>> for FileLend<'l, 'f, F> {
     fn from(loan: &'l mut LentFileLoan<'f, F>) -> Self {
         match loan {
             LentFileLoan::Lent(lf) => Self::Lent(LentWalk {
+                source: lf.source,
                 tree: lf.tree,
                 words: lf.words,
                 fact_words: lf.fact_words,

@@ -30,7 +30,6 @@ use instrumentation::Instruments;
 use ryo_language::NameText;
 use ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort as SymbolTable;
 use ryo_language::author::concepts::symbol_table::types::{SymbolText, Symbols};
-use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::concepts::facts::interface::FileFactsServicePort as FactAccess;
 #[cfg(test)]
 use ryo_language::connection::types::FileCompleteness;
@@ -244,7 +243,6 @@ where
         }
         cache.0.clear();
         let unmapped = TextId::from(u32::MAX);
-        let slice = ByteSlice::from(<&[u8]>::from(source));
         let zero = TextId::from(0_u32);
         let mut has_non_ascii_bare = NonAsciiBareWord::Absent;
         out.0.reserve(tokens.len());
@@ -262,7 +260,7 @@ where
                 out.0.push(cached);
                 continue;
             }
-            let id = match self.symbols.text_of(symbols, slice, sym) {
+            let id = match self.symbols.text_of(symbols, source, sym) {
                 SymbolText::Text(name) => {
                     if context::is_normalizable_bare_word(name) == NonAsciiBareWord::Present {
                         has_non_ascii_bare = NonAsciiBareWord::Present;
@@ -390,7 +388,6 @@ where
     fn prepare_group_contents(
         self,
         key: GroupKey,
-        ctx: &GroupScreenContext<'_>,
         entries: &[GroupRuleEntry],
     ) -> PassStep<Self, Option<GroupProjectionState>> {
         let this = self;
@@ -410,10 +407,7 @@ where
         };
         let contents_words = (context::contents_needs_position_words(group, entries)
             == Presence::Present)
-            .then_some(WordProjectionRequest {
-                source_bytes: ctx.source_bytes,
-                mode: context::contents_word_mode(group),
-            });
+            .then_some(context::contents_word_mode(group));
         let Some(worker_group) = core.groups.get_mut(&key) else {
             return PassStep {
                 next: this,
@@ -445,12 +439,15 @@ where
                 core.position_words.0.clear();
                 WordProjectionState::NotProjected
             }
-            Some(req) => {
+            Some(mode) => {
                 worker_group.screen_scratch.non_ascii_bare_word = match &this.lend {
                     FileLend::Lent(walk) => owner.project_position_words(
                         walk.words,
                         walk.symbols,
-                        req,
+                        WordProjectionRequest {
+                            source_bytes: walk.source,
+                            mode,
+                        },
                         &mut worker_group.dictionary,
                         &mut worker_group.screen_scratch.symbol_word_cache,
                         &mut core.position_words,
@@ -460,7 +457,7 @@ where
                         NonAsciiBareWord::Absent
                     }
                 };
-                match req.mode {
+                match mode {
                     WordProjectionMode::FindOnly => WordProjectionState::FindOnly,
                     WordProjectionMode::Intern => WordProjectionState::Interned,
                 }
@@ -585,7 +582,7 @@ where
                     walk.words,
                     walk.symbols,
                     WordProjectionRequest {
-                        source_bytes: ctx.source_bytes,
+                        source_bytes: walk.source,
                         mode: needed_mode,
                     },
                     &mut worker_group.dictionary,
@@ -760,7 +757,7 @@ where
             language_name: &language_name,
         };
         for (key, entries) in by_group {
-            let prep = self.prepare_group_contents(key, &ctx, &entries);
+            let prep = self.prepare_group_contents(key, &entries);
             self = prep.next;
             let Some(projection) = prep.value else {
                 continue;

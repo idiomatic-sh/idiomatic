@@ -7,7 +7,7 @@ use crate::scan::errors::FileRefusal;
 use crate::scan::types::{FileBytes, FileLanguage, HostSource, LanguageWalkSnapshot};
 use rustc_hash::FxHashSet;
 use ryo_language::author::concepts::symbol_table::types::Symbols;
-use ryo_language::author::types::{Bytes, SourcePath};
+use ryo_language::author::types::{ByteSlice, Bytes, SourcePath};
 use ryo_language::connection::concepts::vocabulary::types::FieldNames;
 use ryo_language::connection::types::FileCompleteness;
 use ryo_programs::bind::types::BoundEmit;
@@ -24,6 +24,8 @@ use std::collections::BTreeMap;
 
 /// Lent numbered file and symbol arena passed into rule evaluation.
 pub struct LentFile<'a, F> {
+    /// Original parser input carrying the visit's validated UTF-8 ranges.
+    pub source: ByteSlice<'a>,
     /// Finished file tree written by the walk.
     pub tree: &'a FileColumns,
     /// Per-element token words (`NO_SYMBOL` for non-leaves or omitted kinds).

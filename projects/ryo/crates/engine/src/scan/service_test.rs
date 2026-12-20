@@ -819,6 +819,7 @@ impl WalkEngine for DummyWalkEngine {
 
     fn vocabulary(&self) -> WalkVocabulary {
         WalkVocabulary {
+            node_kinds: 0_usize.into(),
             kinds: WalkKinds(Vec::new()),
             fields: FieldNames(Vec::new()),
             fixed: FixedNames(Vec::new()),

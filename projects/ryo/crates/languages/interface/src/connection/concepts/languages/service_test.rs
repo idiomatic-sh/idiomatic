@@ -125,6 +125,7 @@ impl WalkEngine for ExtWalk {
     }
     fn vocabulary(&self) -> WalkVocabulary {
         WalkVocabulary {
+            node_kinds: 0_usize.into(),
             kinds: WalkKinds(vec![NameText::from(self.extension)]),
             ..WalkVocabulary::default()
         }

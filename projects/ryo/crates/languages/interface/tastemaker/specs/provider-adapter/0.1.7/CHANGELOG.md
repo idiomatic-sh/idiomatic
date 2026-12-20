@@ -1,4 +1,8 @@
-# provider-adapter 0.1.6
+# provider-adapter 0.1.7
+
+Syntax readers share worker arenas and project nodes before demanded tokens during a live parser visit.
+
+## 0.1.6
 
 - Bump `port-contract-test` to `0.2.1`.
 

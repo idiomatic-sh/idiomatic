@@ -117,6 +117,7 @@ macro_rules! stub_walk {
             }
             fn vocabulary(&self) -> WalkVocabulary {
                 WalkVocabulary {
+                    node_kinds: 0_usize.into(),
                     kinds: WalkKinds(vec![
                         NameText::from("blank"),
                         NameText::from("group"),
@@ -375,6 +376,7 @@ impl Fillers for GatedWalk {
             "root"
         });
         WalkVocabulary {
+            node_kinds: 0_usize.into(),
             kinds: WalkKinds(vec![kind]),
             fields: FieldNames(vec![NameText::from("")]),
             fixed: FixedNames(match self.metadata {

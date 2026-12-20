@@ -1,9 +1,13 @@
 //! Freeze validated names into the worker's shared base dictionary.
 use super::interface::{AuthorServicePort, FrozenVocabulary};
-use super::types::{ByteSlice, Bytes, EntryObservation, ObservedEntries};
+use super::types::{
+    ByteSlice, Bytes, EntryObservation, ObservedEntries, SourceRun, SourceRuns, ValidatedSource,
+};
+use crate::author::concepts::symbol_table::types::SymbolText;
 use crate::author::schema::CheckedNames;
 use crate::author::types::{FixedWord, ManifestName, NameNote, Why};
 use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
+use ryo_table::table::types::{ByteSpan, NameText};
 use std::sync::Arc;
 
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
@@ -141,5 +145,102 @@ impl From<Vec<EntryObservation>> for ObservedEntries {
     fn from(mut entries: Vec<EntryObservation>) -> Self {
         entries.sort_by(|left, right| left.path.cmp(&right.path));
         Self(Arc::from(entries))
+    }
+}
+
+impl<'a> From<ByteSlice<'a>> for ValidatedSource<'a> {
+    fn from(input: ByteSlice<'a>) -> Self {
+        if let Some(source) = input.1 {
+            return Self {
+                bytes: source.bytes,
+                prefix: source.prefix,
+                recovery: SourceRuns::Borrowed(source.recovery.as_ref()),
+            };
+        }
+        let bytes = input.0;
+        let mut chunks = bytes.utf8_chunks();
+        let mut start = 0_usize;
+        let prefix = chunks.next().map_or(EMPTY_STR, |chunk| {
+            start = chunk.valid().len() + chunk.invalid().len();
+            chunk.valid()
+        });
+        let mut recovery = Vec::new();
+        for chunk in chunks {
+            if !chunk.valid().is_empty() {
+                recovery.push(SourceRun {
+                    start,
+                    text: chunk.valid(),
+                });
+            }
+            start += chunk.valid().len() + chunk.invalid().len();
+        }
+        Self {
+            bytes,
+            prefix,
+            recovery: SourceRuns::Owned(recovery),
+        }
+    }
+}
+
+impl<'a> From<&'a ValidatedSource<'a>> for ByteSlice<'a> {
+    fn from(source: &'a ValidatedSource<'a>) -> Self {
+        Self(source.bytes, Some(source))
+    }
+}
+
+impl PartialEq for ByteSlice<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0
+    }
+}
+
+impl<'a> AsRef<[SourceRun<'a>]> for SourceRuns<'a> {
+    fn as_ref(&self) -> &[SourceRun<'a>] {
+        match self {
+            Self::Owned(runs) => runs,
+            Self::Borrowed(runs) => runs,
+        }
+    }
+}
+
+impl<'a> From<&'a [u8]> for ByteSlice<'a> {
+    #[inline]
+    fn from(bytes: &'a [u8]) -> Self {
+        Self(bytes, None)
+    }
+}
+
+impl<'a> From<&ValidatedSource<'a>> for &'a str {
+    fn from(source: &ValidatedSource<'a>) -> Self {
+        source.prefix
+    }
+}
+
+impl<'a> From<(&ValidatedSource<'a>, ByteSpan)> for SymbolText<'a> {
+    fn from((source, span): (&ValidatedSource<'a>, ByteSpan)) -> Self {
+        let (Ok(start), Ok(end)) = (
+            usize::try_from(u32::from(span.start)),
+            usize::try_from(u32::from(span.end)),
+        ) else {
+            return SymbolText::NoBytes;
+        };
+        if start > end || end > source.bytes.len() {
+            return SymbolText::NoBytes;
+        }
+        let slice = if start == end {
+            Some(EMPTY_STR)
+        } else if start <= source.prefix.len() {
+            source.prefix.get(start..end)
+        } else {
+            let runs = source.recovery.as_ref();
+            let index = runs.partition_point(|run| run.start <= start);
+            index
+                .checked_sub(1)
+                .and_then(|at| runs.get(at))
+                .and_then(|run| run.text.get(start - run.start..end - run.start))
+        };
+        slice.map_or(SymbolText::NotUtf8, |text| {
+            SymbolText::Text(NameText::from(text))
+        })
     }
 }

@@ -1,0 +1,26 @@
+description = "Syntax passes may emit raw spans and decoded spellings but cannot probe or populate a dictionary."
+why = "A live parser visit writes nodes first and projects tokens only on engine demand. Word identity belongs to consumers that need a key."
+query = '''
+let probes = select file,span from "static-call" where glob_any(target,"{intern,find_slot,*::intern,*::find_slot}");
+emit probes subject "file" key("span");
+'''
+[diagnostic]
+primary = "span"
+message = "Eager dictionary access during syntax projection"
+help = "Emit token spans or decoded text and intern only when a consumer needs a word."
+[given]
+include = ["passes/**/*.rs"]
+[[scenarios]]
+id = "written"
+scenario = "Borrow a token from the original bytes."
+given.files.'passes/live.rs' = 'fn visit() { tree.token(kind, field, start, end); }'
+[[scenarios]]
+id = "method"
+scenario = "A dictionary method is eager."
+given.files.'passes/live.rs' = 'fn visit() { words.intern(text); }'
+then.findings = [{ path = "passes/live.rs", line = 1 }]
+[[scenarios]]
+id = "qualified"
+scenario = "A qualified lookup is eager."
+given.files.'passes/nested/live.rs' = 'fn visit() { Dictionary::find_slot(words, text); }'
+then.findings = [{ path = "passes/nested/live.rs", line = 1 }]

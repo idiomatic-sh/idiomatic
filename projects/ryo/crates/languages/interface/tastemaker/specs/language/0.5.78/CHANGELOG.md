@@ -1,3 +1,7 @@
+## 0.5.78
+
+Project [nodes | tokens] during the live visit. Validate UTF-8 once at ingestion, defer token spelling and interning, and leave InvalidSpan to coordinate readers.
+
 ## 0.5.77
 
 Use `benchmark@0.2.27` for Tastemaker 0.3.0.

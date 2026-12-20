@@ -58,6 +58,7 @@ fn projection_keeps_repeat_and_empty_slots_at_their_original_codes() {
 fn check(service: &impl VocabularyServicePort) {
     let language = LanguageName::from("sample".to_owned());
     let names = WalkVocabulary {
+        node_kinds: 0_usize.into(),
         kinds: WalkKinds(vec![
             NameText::from("Z"),
             NameText::from("A"),

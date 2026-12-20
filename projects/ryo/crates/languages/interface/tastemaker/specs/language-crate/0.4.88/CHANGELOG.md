@@ -1,3 +1,7 @@
+## 0.4.88
+
+Adopt language 0.5.78 for every provider, including its parser pass checks.
+
 ## 0.4.87
 
 Use `language@0.5.77` for Tastemaker 0.3.0.

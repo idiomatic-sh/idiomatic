@@ -113,8 +113,6 @@ pub struct PrefixScratch {
     pub(crate) pattern_active: Vec<PrefixMatcherId>,
     /// Per-file active union matchers prescreened after single-node and pattern prescreening.
     pub(crate) union_active: Vec<PrefixMatcherId>,
-    /// Reuse the bounds checks for each extent and grammar kind.
-    pub(crate) span_epochs: SpanEpochs,
     /// Reusable stack for `Axis(Descendant)` walks inside multi-hop patterns (shrunk in `ended`).
     pub(crate) desc_stack: PositionStack,
     /// Cached CSR dispatch index built once per worker when `prepare` had empty `kind_words`.
@@ -138,27 +136,6 @@ impl From<Vec<Position>> for PositionStack {
     fn from(value: Vec<Position>) -> Self {
         Self(value)
     }
-}
-
-/// Validity epochs of the text spans observed at each syntax extent.
-#[derive(Debug, Default)]
-pub struct SpanEpochs {
-    /// Per-`KindBits` epoch stamps caching span-bounds validity for `upstream_text_kinds` (`Own` extent).
-    pub spans_valid_own: Vec<PrefixEpoch>,
-    /// Per-`KindBits` epoch stamps caching span-bounds invalidity (`Own` extent).
-    pub spans_invalid_own: Vec<PrefixEpoch>,
-    /// Per-`KindBits` epoch stamps caching span-bounds validity (`Whole` extent).
-    pub spans_valid_whole: Vec<PrefixEpoch>,
-    /// Per-`KindBits` epoch stamps caching span-bounds invalidity (`Whole` extent).
-    pub spans_invalid_whole: Vec<PrefixEpoch>,
-    /// File epoch when every `TextCarriage::Carries` element in `Own` passed span validation.
-    pub all_spans_valid_own: PrefixEpoch,
-    /// File epoch when at least one `TextCarriage::Carries` element in `Own` failed span validation.
-    pub all_spans_invalid_own: PrefixEpoch,
-    /// File epoch when every `TextCarriage::Carries` element in `Whole` passed span validation.
-    pub all_spans_valid_whole: PrefixEpoch,
-    /// File epoch when at least one `TextCarriage::Carries` element in `Whole` failed span validation.
-    pub all_spans_invalid_whole: PrefixEpoch,
 }
 
 /// A direct prefix result or a request to run the ordinary kernel.

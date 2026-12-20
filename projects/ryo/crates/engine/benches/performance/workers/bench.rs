@@ -57,8 +57,8 @@ use ryo_engine::scan::concepts::upfront_fill::interface::UpfrontFillServicePort;
 use ryo_engine::scan::concepts::word_projection;
 use ryo_engine::scan::concepts::word_projection::interface::WordProjectionServicePort;
 use ryo_engine::scan::types::{
-    BindingPlace, CarriedBlock, CarriedInput, EnabledRule, FileBytes, FileLanguage,
-    LanguageWalkSnapshot, RequestPlace, ScanCounters, SyntaxGate,
+    BindingPlace, CarriedBlock, CarriedInput, EnabledRule, FileLanguage, LanguageWalkSnapshot,
+    RequestPlace, ScanCounters, SyntaxGate,
 };
 use ryo_engine::screen::interface::{ScreenPreparationServicePort as _, ScreenServicePort};
 use ryo_engine::screen::types::PositionWordBuffer;
@@ -431,7 +431,7 @@ where
         &[sym],
         &syms,
         WordProjectionRequest {
-            source_bytes: FileBytes::from(b"".as_slice()),
+            source_bytes: ByteSlice::from(b"".as_slice()),
             mode: WordProjectionMode::FindOnly,
         },
         words,

@@ -2,7 +2,7 @@
 
 use super::types::{
     AttachedRoot, ChildOrdinal, ElementForm, FieldCode, FieldColumn, FileColumns, Implied,
-    KindBits, KindSet, KindsPresent, Presence,
+    KindBits, KindSet, KindsPresent, Presence, TokenDemand, TokenProjection, TokenState,
 };
 use crate::tree_events::interface::TreeEventsServicePort;
 use crate::tree_lookup::interface::TreeLookupServicePort;
@@ -28,6 +28,28 @@ pub trait TreeReadServicePort:
     fn clear(&mut self);
     /// Begin a new file, reusing the previous parser storage.
     fn writer(&mut self, kinds: Count) -> &mut Self;
+    /// Start a visit with explicit demand, retaining all worker buffers.
+    fn projected_writer(
+        &mut self,
+        kinds: Count,
+        demand: TokenDemand,
+        source_length: Count,
+    ) -> &mut Self;
+    /// Inspect demand before traversing the live parser's tokens.
+    fn token_demand(&self) -> TokenDemand;
+    /// Inspect publication of the current segment.
+    fn token_state(&self) -> TokenState;
+    /// Call before the first node of a segment to supply its tokens separately.
+    /// Event tokens then advance the parser cursor without retaining token data.
+    /// The live parser owns all omitted token data until materialization.
+    fn defer_tokens(&mut self);
+    /// Append one closed segment's tokens once, before starting the next segment.
+    /// # Panics
+    /// Parents and ordinals must identify distinct child slots in the current segment.
+    fn materialize_tokens<'a>(
+        &mut self,
+        tokens: impl IntoIterator<Item = TokenProjection<'a>>,
+    ) -> &Self;
     /// Record additional structural summaries and nearest enclosing kinds.
     fn structured_writer(&mut self, kinds: Count, sets: &[KindSet]) -> &mut Self;
     /// Finish and lend the current file without copying its columns.

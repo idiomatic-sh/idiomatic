@@ -1498,6 +1498,7 @@ fn two_loads_on_one_language_fill_each_catalog_and_named_relation_only_once() {
     let (notes, fields, mut symbols) =
         (Bytes::default(), FieldNames(Vec::new()), Symbols::default());
     let lent = LentFile {
+        source: ByteSlice::default(),
         tree: tree.as_ref(),
         words: &[],
         fact_words: &mut fact_words,
@@ -1524,6 +1525,7 @@ fn two_loads_on_one_language_fill_each_catalog_and_named_relation_only_once() {
     };
     let pass = checks_screening_pass();
     let file_lend = FileLend::Lent(LentWalk {
+        source: lent.source,
         tree: lent.tree,
         words: lent.words,
         fact_words: lent.fact_words,

@@ -1553,3 +1553,61 @@ fn scan_partial_attribution_is_independent_of_other_enabled_rules() {
     });
     log.assert_all_balanced();
 }
+
+#[test]
+fn enabled_node_only_query_never_projects_the_token_suffix() {
+    let log = PointLog::default();
+    let rules = ["root", "function"]
+        .into_iter()
+        .enumerate()
+        .map(|(index, kind)| {
+            plan::local_planned_rule(
+                u32::try_from(index).unwrap(),
+                vec![
+                    base(0),
+                    select_where(0, col_eq_text("kind", kind)),
+                    project_cols(1, &["file", "span", "id"]),
+                ],
+                2,
+                "file",
+                0,
+                &["span"],
+            )
+        })
+        .collect::<Vec<_>>();
+    let programs = plan::build_programs(
+        &[plan::catalog_plan_relation(Relation::SyntaxTree)],
+        &rules,
+        &KIND_NAMES,
+    );
+    let spec = ScanHarnessSpec {
+        programs: &programs,
+        supplied_relations: &[Relation::SyntaxTree],
+        offered_relations: &[Relation::SyntaxTree],
+        rule_count: 2,
+        unclaimed_count: 0,
+        paths: &[SourcePath::from("one.ext"), SourcePath::from("two.ext")],
+    };
+    scan::with_scan_worker(&file::scan_service(log.clone()), &log, &spec, |session| {
+        for (index, rows, total) in [(0_usize, 1, 1), (1, 2, 5)] {
+            let enabled = [scan::enabled_rule(
+                session.places[index],
+                SyntaxGate::AcceptedOnly,
+                RowKeeping::EveryRow,
+                0,
+            )];
+            let number = u32::try_from(index).unwrap();
+            let (scan, answers) = session.scan_claimed(
+                number,
+                b"one call_skip two",
+                ExecutablePermission::NotExecutable,
+                SelectionNumber::from(number),
+                &enabled,
+                ProjectNotes::Unwanted,
+            );
+            scan.status.expect("enabled binding runs");
+            file::assert_rows(&answers.rules[0].answer, rows, "selected kind");
+            assert_eq!(log.count_sum("language.walk", "elements"), total);
+        }
+    });
+}

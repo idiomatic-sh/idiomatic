@@ -377,6 +377,9 @@ fn the_structured_pass_indexes_its_real_child_kinds() {
 
 fn check(service: &impl TreeWriteServicePort) {
     let mut columns = FileColumns::default();
+    service.begin(&mut columns, TokenDemand::NodesOnly, 11.into());
+    assert_eq!(columns.tokens, TokenState::Deferred);
+    assert_eq!(columns.source_length, 11.into());
     columns.topology.by_kind.offsets = vec![0, 1, 1, 3];
     let expected = KindsPresent(vec![MaskWord::from(5), MaskWord::from(0)]);
     assert_ne!(columns.present, expected);

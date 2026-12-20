@@ -4,7 +4,10 @@ content = '''
 {% if scaffold | default(false) -%}
 //! Read syntax with the selected {{ library }} adapter.
 
-compile_error!("TM: bind the parser API for {{ library }}");
+// Keep the parse live through publication. Validate with ValidatedSource once at ingestion.
+// Use the worker tree for [nodes | tokens]. Consult token_demand() before walking tokens.
+// Preserve byte offsets during recovery. The tree records validity and operators raise InvalidSpan.
+compile_error!("TM: project {{ library }} nodes and demanded tokens from the live parse");
 
 {% else -%}
 //! The syntax port, implemented with `{{ library }}`: the library's reading of a file is written straight into the element table. The
@@ -62,25 +65,32 @@ impl<'a, Tree: TreeRead, I> From<(&'a Syntax{{ library | pascal }}Adapter<I>, &'
 
 impl<Tree: TreeRead, I: Instruments> BoundSyntaxServicePort for Syntax{{ library | pascal }}Reader<'_, Tree, I> {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
-{% if scaffold | default(false) %}        compile_error!("TM: parse request.source with {{ library }} under the injected instruments, respecting request.path and request.fields. Write events and recoverable diagnostics to self.writer and retain file data in self.scratch")
+        let source = ryo_language::author::types::ValidatedSource::from(request.source);
+{% if scaffold | default(false) %}        let demand = self.writer.token_demand();
+        self.writer.defer_tokens();
+        // Parse <&str>::from(&source) with {{ library }} and close the node prefix here.
+        // Preserve byte offsets for malformed input and publish diagnostics through self.writer.
+        if demand == ryo_language::TokenDemand::WithTokens {
+            self.writer.materialize_tokens(compile_error!("TM: iterate TokenProjection from the live parse in parser order"));
+        }
+        Ok(())
 {% else %}        let bytes: &[u8] = request.source.into();
         let builder = &mut *self.writer;
         let mark = self.worker.instruments.enter(concat!(module_path!(), stringify!(::), stringify!(Syntax{{ library | pascal }}Adapter.read)).into());
-        let readable = match std::str::from_utf8(bytes) {
-            Ok(text) => text.len(),
-            Err(error) => error.valid_up_to(),
-        };
+        let readable = <&str>::from(&source).len();
         let valid = Offset::from(u32::try_from(readable).unwrap_or(u32::MAX));
         let length = Offset::from(u32::try_from(bytes.len()).unwrap_or(u32::MAX));
         let start = Offset::from(0_u32);
         let field = FieldCode::from(0_u16);
         builder.enter_node(kind_bits(piece_kind(Piece::File)), field, start);
-        if valid > start {
+        if valid > start && builder.token_demand() == ryo_language::TokenDemand::WithTokens {
             builder.token(kind_bits(piece_kind(Piece::Text)), field, start, valid);
         }
         self.scratch.unread = (valid < length).then_some(ryo_language::ByteSpan { start: valid, end: length });
         if let Some(span) = self.scratch.unread {
-            builder.token(kind_bits(Kind::Extra(Extra::Error)), field, span.start, span.end);
+            if builder.token_demand() == ryo_language::TokenDemand::WithTokens {
+                builder.token(kind_bits(Kind::Extra(Extra::Error)), field, span.start, span.end);
+            }
             builder.diagnose(span.start, span.end, NameText::from(NOT_UTF8));
         }
         builder.leave_node(length);
@@ -151,24 +161,24 @@ impl<'a, Tree: TreeRead, I> From<(&'a SyntaxDemoParserAdapter<I>, &'a mut Tree, 
 
 impl<Tree: TreeRead, I: Instruments> BoundSyntaxServicePort for SyntaxDemoParserReader<'_, Tree, I> {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
+        let source = ryo_language::author::types::ValidatedSource::from(request.source);
         let bytes: &[u8] = request.source.into();
         let builder = &mut *self.writer;
         let mark = self.worker.instruments.enter(concat!(module_path!(), stringify!(::), stringify!(SyntaxDemoParserAdapter.read)).into());
-        let readable = match std::str::from_utf8(bytes) {
-            Ok(text) => text.len(),
-            Err(error) => error.valid_up_to(),
-        };
+        let readable = <&str>::from(&source).len();
         let valid = Offset::from(u32::try_from(readable).unwrap_or(u32::MAX));
         let length = Offset::from(u32::try_from(bytes.len()).unwrap_or(u32::MAX));
         let start = Offset::from(0_u32);
         let field = FieldCode::from(0_u16);
         builder.enter_node(kind_bits(piece_kind(Piece::File)), field, start);
-        if valid > start {
+        if valid > start && builder.token_demand() == ryo_language::TokenDemand::WithTokens {
             builder.token(kind_bits(piece_kind(Piece::Text)), field, start, valid);
         }
         self.scratch.unread = (valid < length).then_some(ryo_language::ByteSpan { start: valid, end: length });
         if let Some(span) = self.scratch.unread {
-            builder.token(kind_bits(Kind::Extra(Extra::Error)), field, span.start, span.end);
+            if builder.token_demand() == ryo_language::TokenDemand::WithTokens {
+                builder.token(kind_bits(Kind::Extra(Extra::Error)), field, span.start, span.end);
+            }
             builder.diagnose(span.start, span.end, NameText::from(NOT_UTF8));
         }
         builder.leave_node(length);
@@ -237,24 +247,24 @@ impl<'a, Tree: TreeRead, I> From<(&'a SyntaxDemoParserAdapter<I>, &'a mut Tree, 
 
 impl<Tree: TreeRead, I: Instruments> BoundSyntaxServicePort for SyntaxDemoParserReader<'_, Tree, I> {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
+        let source = ryo_language::author::types::ValidatedSource::from(request.source);
         let bytes: &[u8] = request.source.into();
         let builder = &mut *self.writer;
         let mark = self.worker.instruments.enter(concat!(module_path!(), stringify!(::), stringify!(SyntaxDemoParserAdapter.read)).into());
-        let readable = match std::str::from_utf8(bytes) {
-            Ok(text) => text.len(),
-            Err(error) => error.valid_up_to(),
-        };
+        let readable = <&str>::from(&source).len();
         let valid = Offset::from(u32::try_from(readable).unwrap_or(u32::MAX));
         let length = Offset::from(u32::try_from(bytes.len()).unwrap_or(u32::MAX));
         let start = Offset::from(0_u32);
         let field = FieldCode::from(0_u16);
         builder.enter_node(kind_bits(piece_kind(Piece::File)), field, start);
-        if valid > start {
+        if valid > start && builder.token_demand() == ryo_language::TokenDemand::WithTokens {
             builder.token(kind_bits(piece_kind(Piece::Text)), field, start, valid);
         }
         self.scratch.unread = (valid < length).then_some(ryo_language::ByteSpan { start: valid, end: length });
         if let Some(span) = self.scratch.unread {
-            builder.token(kind_bits(Kind::Extra(Extra::Error)), field, span.start, span.end);
+            if builder.token_demand() == ryo_language::TokenDemand::WithTokens {
+                builder.token(kind_bits(Kind::Extra(Extra::Error)), field, span.start, span.end);
+            }
             builder.diagnose(span.start, span.end, NameText::from(NOT_UTF8));
         }
         builder.leave_node(length);
@@ -390,24 +400,24 @@ impl<'a, Tree: TreeRead, I> From<(&'a SyntaxDemoParserAdapter<I>, &'a mut Tree, 
 
 impl<Tree: TreeRead, I: Instruments> BoundSyntaxServicePort for SyntaxDemoParserReader<'_, Tree, I> {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
+        let source = ryo_language::author::types::ValidatedSource::from(request.source);
         let bytes: &[u8] = request.source.into();
         let builder = &mut *self.writer;
         let mark = self.worker.instruments.enter(concat!(module_path!(), stringify!(::), stringify!(SyntaxDemoParserAdapter.read)).into());
-        let readable = match std::str::from_utf8(bytes) {
-            Ok(text) => text.len(),
-            Err(error) => error.valid_up_to(),
-        };
+        let readable = <&str>::from(&source).len();
         let valid = Offset::from(u32::try_from(readable).unwrap_or(u32::MAX));
         let length = Offset::from(u32::try_from(bytes.len()).unwrap_or(u32::MAX));
         let start = Offset::from(0_u32);
         let field = FieldCode::from(0_u16);
         builder.enter_node(kind_bits(piece_kind(Piece::File)), field, start);
-        if valid > start {
+        if valid > start && builder.token_demand() == ryo_language::TokenDemand::WithTokens {
             builder.token(kind_bits(piece_kind(Piece::Text)), field, start, valid);
         }
         self.scratch.unread = (valid < length).then_some(ryo_language::ByteSpan { start: valid, end: length });
         if let Some(span) = self.scratch.unread {
-            builder.token(kind_bits(Kind::Extra(Extra::Error)), field, span.start, span.end);
+            if builder.token_demand() == ryo_language::TokenDemand::WithTokens {
+                builder.token(kind_bits(Kind::Extra(Extra::Error)), field, span.start, span.end);
+            }
             builder.diagnose(span.start, span.end, NameText::from(NOT_UTF8));
         }
         builder.leave_node(length);
@@ -478,24 +488,24 @@ impl<'a, Tree: TreeRead, I> From<(&'a SyntaxDemoParserAdapter<I>, &'a mut Tree, 
 
 impl<Tree: TreeRead, I: Instruments> BoundSyntaxServicePort for SyntaxDemoParserReader<'_, Tree, I> {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
+        let source = ryo_language::author::types::ValidatedSource::from(request.source);
         let bytes: &[u8] = request.source.into();
         let builder = &mut *self.writer;
         let mark = self.worker.instruments.enter(concat!(module_path!(), stringify!(::), stringify!(SyntaxDemoParserAdapter.read)).into());
-        let readable = match std::str::from_utf8(bytes) {
-            Ok(text) => text.len(),
-            Err(error) => error.valid_up_to(),
-        };
+        let readable = <&str>::from(&source).len();
         let valid = Offset::from(u32::try_from(readable).unwrap_or(u32::MAX));
         let length = Offset::from(u32::try_from(bytes.len()).unwrap_or(u32::MAX));
         let start = Offset::from(0_u32);
         let field = FieldCode::from(0_u16);
         builder.enter_node(kind_bits(piece_kind(Piece::File)), field, start);
-        if valid > start {
+        if valid > start && builder.token_demand() == ryo_language::TokenDemand::WithTokens {
             builder.token(kind_bits(piece_kind(Piece::Text)), field, start, valid);
         }
         self.scratch.unread = (valid < length).then_some(ryo_language::ByteSpan { start: valid, end: length });
         if let Some(span) = self.scratch.unread {
-            builder.token(kind_bits(Kind::Extra(Extra::Error)), field, span.start, span.end);
+            if builder.token_demand() == ryo_language::TokenDemand::WithTokens {
+                builder.token(kind_bits(Kind::Extra(Extra::Error)), field, span.start, span.end);
+            }
             builder.diagnose(span.start, span.end, NameText::from(NOT_UTF8));
         }
         builder.leave_node(length);
@@ -561,24 +571,24 @@ impl<'a, Tree: TreeRead, I> From<(&'a SyntaxDemoParserAdapter<I>, &'a mut Tree, 
 
 impl<Tree: TreeRead, I: Instruments> BoundSyntaxServicePort for SyntaxDemoParserReader<'_, Tree, I> {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
+        let source = ryo_language::author::types::ValidatedSource::from(request.source);
         let bytes: &[u8] = request.source.into();
         let builder = &mut *self.writer;
         let mark = self.worker.instruments.enter(concat!(module_path!(), stringify!(::), stringify!(SyntaxDemoParserAdapter.read)).into());
-        let readable = match std::str::from_utf8(bytes) {
-            Ok(text) => text.len(),
-            Err(error) => error.valid_up_to(),
-        };
+        let readable = <&str>::from(&source).len();
         let valid = Offset::from(u32::try_from(readable).unwrap_or(u32::MAX));
         let length = Offset::from(u32::try_from(bytes.len()).unwrap_or(u32::MAX));
         let start = Offset::from(0_u32);
         let field = FieldCode::from(0_u16);
         builder.enter_node(kind_bits(piece_kind(Piece::File)), field, start);
-        if valid > start {
+        if valid > start && builder.token_demand() == ryo_language::TokenDemand::WithTokens {
             builder.token(kind_bits(piece_kind(Piece::Text)), field, start, valid);
         }
         self.scratch.unread = (valid < length).then_some(ryo_language::ByteSpan { start: valid, end: length });
         if let Some(span) = self.scratch.unread {
-            builder.token(kind_bits(Kind::Extra(Extra::Error)), field, span.start, span.end);
+            if builder.token_demand() == ryo_language::TokenDemand::WithTokens {
+                builder.token(kind_bits(Kind::Extra(Extra::Error)), field, span.start, span.end);
+            }
             builder.diagnose(span.start, span.end, NameText::from(NOT_UTF8));
         }
         builder.leave_node(length);

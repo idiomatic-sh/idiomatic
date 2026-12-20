@@ -291,6 +291,7 @@ impl<
 
     fn vocabulary(&self) -> WalkVocabulary {
         WalkVocabulary {
+            node_kinds: 2_usize.into(),
             kinds: WalkKinds(vec![
                 NameText::from("blank"),
                 NameText::from("root"),

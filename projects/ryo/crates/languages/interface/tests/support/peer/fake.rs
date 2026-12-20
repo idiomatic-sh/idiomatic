@@ -94,6 +94,7 @@ impl Fillers for SecondWalk {
     }
     fn vocabulary(&self) -> WalkVocabulary {
         WalkVocabulary {
+            node_kinds: 0_usize.into(),
             kinds: WalkKinds(vec![NameText::from("blank"), NameText::from("doc")]),
             fields: FieldNames(vec![NameText::from("")]),
             fixed: FixedNames(vec![NameText::from("let"), NameText::from("pub")]),
