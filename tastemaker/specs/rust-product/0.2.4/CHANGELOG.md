@@ -1,3 +1,7 @@
+## 0.2.4
+
+Bump `cargo-workspace` to `0.16.2` to deny `clippy::iter_over_hash_type`.
+
 ## 0.2.3
 
 Bump `asymptote-config` to `0.13.0` for per-crate test and doctest tools.
