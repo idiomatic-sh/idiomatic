@@ -303,6 +303,51 @@ fn compiler_policy_checks_defining_interfaces_across_crates() {
             include_str!("fixtures/generic_impl_method_projection_disallowed_arg.rs"),
             Expected::Disallowed,
         ),
+        (
+            "opaque fn nominal",
+            include_str!("fixtures/opaque_fn_nominal.rs"),
+            Expected::Accepted,
+        ),
+        (
+            "opaque fn disallowed arg",
+            include_str!("fixtures/opaque_fn_disallowed_arg.rs"),
+            Expected::Disallowed,
+        ),
+        (
+            "opaque fn disallowed output",
+            include_str!("fixtures/opaque_fn_disallowed_output.rs"),
+            Expected::Disallowed,
+        ),
+        (
+            "generic impl deref port",
+            include_str!("fixtures/generic_impl_deref_port.rs"),
+            Expected::Accepted,
+        ),
+        (
+            "generic impl deref slice rejected",
+            include_str!("fixtures/generic_impl_deref_slice_rejected.rs"),
+            Expected::Unproven,
+        ),
+        (
+            "generic impl fn nominal",
+            include_str!("fixtures/generic_impl_fn_nominal.rs"),
+            Expected::Accepted,
+        ),
+        (
+            "generic impl fn unproven output",
+            include_str!("fixtures/generic_impl_fn_unproven_output.rs"),
+            Expected::Unproven,
+        ),
+        (
+            "generic impl self session",
+            include_str!("fixtures/generic_impl_self_session.rs"),
+            Expected::Accepted,
+        ),
+        (
+            "generic impl trait param",
+            include_str!("fixtures/generic_impl_trait_param.rs"),
+            Expected::Accepted,
+        ),
     ];
     for (name, source, expected) in cases {
         let output = consumer.check(source);

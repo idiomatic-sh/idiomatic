@@ -144,6 +144,45 @@ impl BoundaryRustcAdapter {
         }
     }
 
+    fn impl_self_ty<'tcx>(context: TyCtxt<'tcx>, owner: LocalDefId) -> Option<Ty<'tcx>> {
+        let implementation = context.impl_of_assoc(owner.to_def_id())?;
+        let self_ty = context
+            .type_of(implementation)
+            .instantiate_identity()
+            .skip_norm_wip();
+        context
+            .try_normalize_erasing_regions(
+                TypingEnv::non_body_analysis(context, implementation),
+                ty::Unnormalized::new_wip(self_ty),
+            )
+            .ok()
+    }
+
+    fn is_impl_trait_param<'tcx>(context: TyCtxt<'tcx>, owner: DefId, value: Ty<'tcx>) -> bool {
+        let Some(implementation) = context.impl_of_assoc(owner) else {
+            return false;
+        };
+        if !matches!(
+            context.def_kind(implementation),
+            DefKind::Impl { of_trait: true }
+        ) {
+            return false;
+        }
+        context
+            .impl_trait_ref(implementation)
+            .instantiate_identity()
+            .skip_norm_wip()
+            .args
+            .types()
+            .skip(1)
+            .any(|argument| argument == value)
+    }
+
+    fn is_method_param(context: TyCtxt<'_>, owner: DefId, parameter: ty::ParamTy) -> bool {
+        parameter.index
+            >= u32::try_from(context.generics_of(owner).parent_count).unwrap_or(u32::MAX)
+    }
+
     fn nominal_type<'tcx>(
         &self,
         context: TyCtxt<'tcx>,
@@ -151,17 +190,67 @@ impl BoundaryRustcAdapter {
         value: Ty<'tcx>,
         site: BoundarySite,
         visiting: &mut FxHashSet<DefId>,
+        visiting_params: &mut FxHashSet<(DefId, Ty<'tcx>)>,
     ) -> bool {
+        let Ok(value) = context.try_normalize_erasing_regions(
+            TypingEnv::non_body_analysis(context, owner),
+            ty::Unnormalized::new_wip(value),
+        ) else {
+            return false;
+        };
         match value.kind() {
             ty::Adt(definition, arguments) => {
                 !self.definitions.contains_key(&definition.did())
                     && (matches!(site, BoundarySite::Receiver)
+                        || owner.as_local().is_some_and(|local| {
+                            matches!(site, BoundarySite::Implementation)
+                                && Self::impl_self_ty(context, local) == Some(value)
+                        })
                         || arguments.types().all(|argument| {
-                            self.nominal_type(context, owner, argument, site, visiting)
+                            self.nominal_type(
+                                context,
+                                owner,
+                                argument,
+                                site,
+                                visiting,
+                                visiting_params,
+                            )
                         }))
             }
-            ty::Ref(_, element, _) => self.nominal_type(context, owner, *element, site, visiting),
-            ty::Param(_) => self.nominal_param(context, owner, value, site, visiting),
+            ty::Ref(_, element, _) => match element.kind() {
+                ty::Slice(inner) => {
+                    self.nominal_type(context, owner, *inner, site, visiting, visiting_params)
+                }
+                _ => self.nominal_type(context, owner, *element, site, visiting, visiting_params),
+            },
+            ty::Tuple(elements) => {
+                !matches!(site, BoundarySite::Receiver)
+                    && elements.iter().all(|element| {
+                        self.nominal_type(context, owner, element, site, visiting, visiting_params)
+                    })
+            }
+            ty::Never => !matches!(site, BoundarySite::Receiver),
+            ty::Param(parameter) => {
+                (matches!(site, BoundarySite::Implementation)
+                    && (Self::is_method_param(context, owner, *parameter)
+                        || Self::is_impl_trait_param(context, owner, value)))
+                    || self.nominal_param(context, owner, value, site, visiting, visiting_params)
+            }
+            ty::Alias(
+                alias @ ty::AliasTy {
+                    kind: ty::Projection { def_id },
+                    ..
+                },
+            ) if !matches!(site, BoundarySite::Receiver)
+                && !context.is_impl_trait_in_trait(*def_id)
+                && context
+                    .trait_of_assoc(*def_id)
+                    .is_some_and(|trait_id| Self::selected(context, trait_id)) =>
+            {
+                alias.args.types().all(|argument| {
+                    self.nominal_type(context, owner, argument, site, visiting, visiting_params)
+                })
+            }
             _ => false,
         }
     }
@@ -173,63 +262,132 @@ impl BoundaryRustcAdapter {
         value: Ty<'tcx>,
         site: BoundarySite,
         visiting: &mut FxHashSet<DefId>,
+        visiting_params: &mut FxHashSet<(DefId, Ty<'tcx>)>,
     ) -> bool {
+        if !visiting_params.insert((owner, value)) {
+            return false;
+        }
         let sized = value.is_sized(context, TypingEnv::non_body_analysis(context, owner));
-        context
-            .param_env(owner)
-            .caller_bounds()
-            .iter()
-            .any(|clause| {
-                let Some(bound) = clause.as_trait_clause() else {
+        let bounds = context.param_env(owner).caller_bounds();
+        let deref_trait = context.lang_items().deref_trait();
+        let deref_target = context.lang_items().deref_target();
+        let fn_once_trait = context.lang_items().fn_once_trait();
+        let fn_once_output = context.lang_items().fn_once_output();
+        let result = bounds.iter().any(|clause| {
+            let Some(bound) = clause.as_trait_clause() else {
+                return false;
+            };
+            let bound = context.instantiate_bound_regions_with_erased(bound);
+            let trait_id = bound.trait_ref.def_id;
+            if bound.polarity != ty::PredicatePolarity::Positive
+                || context.erase_and_anonymize_regions(bound.trait_ref.self_ty()) != value
+            {
+                return false;
+            }
+            // A selected interface trait enforces nominal receivers on every impl.
+            if Self::selected(context, trait_id) {
+                return true;
+            }
+            // Smart pointers dereferencing to a proven-nominal target (`Deref<Target = Port>`):
+            // `String` derefs to `str` and `Vec<T>` derefs to `[T]`, both rejected by `nominal_type`.
+            if !matches!(site, BoundarySite::Receiver) && Some(trait_id) == deref_trait {
+                return bounds.iter().any(|candidate| {
+                    let ty::ClauseKind::Projection(projection) =
+                        context.instantiate_bound_regions_with_erased(candidate.kind())
+                    else {
+                        return false;
+                    };
+                    Some(projection.projection_term.def_id()) == deref_target
+                        && context.erase_and_anonymize_regions(projection.projection_term.self_ty())
+                            == value
+                        && projection.term.as_type().is_some_and(|target| {
+                            self.nominal_type(
+                                context,
+                                owner,
+                                target,
+                                site,
+                                visiting,
+                                visiting_params,
+                            )
+                        })
+                });
+            }
+            // Callable bounds (`FnOnce`/`FnMut`/`Fn`) whose input tuple and output type are both
+            // proven nominal: none of the 27 disallowed representation types implement `FnOnce`.
+            if Some(trait_id) == fn_once_trait {
+                let Some(args_tuple) = bound.trait_ref.args.types().nth(1) else {
                     return false;
                 };
-                let bound = context.instantiate_bound_regions_with_erased(bound);
-                let trait_id = bound.trait_ref.def_id;
-                if bound.polarity != ty::PredicatePolarity::Positive
-                    || context.erase_and_anonymize_regions(bound.trait_ref.self_ty()) != value
-                {
-                    return false;
-                }
-                // A selected interface trait enforces nominal receivers on every impl.
-                if Self::selected(context, trait_id) {
-                    return true;
-                }
-                // Orphan rules close downstream implementations for single-parameter
-                // non-std traits; inspect every visible impl, including blankets that
-                // could admit primitives or disallowed representations.
-                if !sized
-                    || context.trait_def(trait_id).has_auto_impl
-                    || context.generics_of(trait_id).count() != 1
-                    || (!trait_id.is_local()
-                        && matches!(
-                            context.crate_name(trait_id.krate).as_str(),
-                            "core" | "alloc" | "std"
-                        ))
-                    || !visiting.insert(trait_id)
-                {
-                    return false;
-                }
-                let implementations = context.trait_impls_of(trait_id);
-                let nominal = implementations
-                    .blanket_impls()
-                    .iter()
-                    .chain(implementations.non_blanket_impls().values().flatten())
-                    .all(|&implementation| {
-                        let impl_ty = context
-                            .type_of(implementation)
-                            .instantiate_identity()
-                            .skip_norm_wip();
-                        let Ok(impl_ty) = context.try_normalize_erasing_regions(
-                            TypingEnv::non_body_analysis(context, implementation),
-                            ty::Unnormalized::new_wip(impl_ty),
-                        ) else {
+                let args_ok = self.nominal_type(
+                    context,
+                    owner,
+                    args_tuple,
+                    BoundarySite::Implementation,
+                    visiting,
+                    visiting_params,
+                );
+                return args_ok
+                    && bounds.iter().any(|candidate| {
+                        let ty::ClauseKind::Projection(projection) =
+                            context.instantiate_bound_regions_with_erased(candidate.kind())
+                        else {
                             return false;
                         };
-                        self.nominal_type(context, implementation, impl_ty, site, visiting)
+                        Some(projection.projection_term.def_id()) == fn_once_output
+                            && context
+                                .erase_and_anonymize_regions(projection.projection_term.self_ty())
+                                == value
+                            && projection.term.as_type().is_some_and(|output| {
+                                self.nominal_type(
+                                    context,
+                                    owner,
+                                    output,
+                                    BoundarySite::Implementation,
+                                    visiting,
+                                    visiting_params,
+                                )
+                            })
                     });
-                visiting.remove(&trait_id);
-                nominal
-            })
+            }
+            // Orphan rules close downstream implementations for single-parameter
+            // non-std traits; inspect every visible impl, including blankets that
+            // could admit primitives or disallowed representations.
+            if !sized
+                || context.trait_def(trait_id).has_auto_impl
+                || context.generics_of(trait_id).count() != 1
+                || (!trait_id.is_local()
+                    && matches!(
+                        context.crate_name(trait_id.krate).as_str(),
+                        "core" | "alloc" | "std"
+                    ))
+                || !visiting.insert(trait_id)
+            {
+                return false;
+            }
+            let implementations = context.trait_impls_of(trait_id);
+            let nominal = implementations
+                .blanket_impls()
+                .iter()
+                .chain(implementations.non_blanket_impls().values().flatten())
+                .all(|&implementation| {
+                    let impl_ty = context
+                        .type_of(implementation)
+                        .instantiate_identity()
+                        .skip_norm_wip();
+                    self.nominal_type(
+                        context,
+                        implementation,
+                        impl_ty,
+                        site,
+                        visiting,
+                        visiting_params,
+                    )
+                });
+            visiting.remove(&trait_id);
+            nominal
+        });
+        visiting_params.remove(&(owner, value));
+        result
     }
 
     fn check_opaque<'tcx>(
@@ -246,9 +404,13 @@ impl BoundaryRustcAdapter {
         if !visiting_opaques.insert(def_id) {
             return;
         }
+        let fn_once_trait = context.tcx.lang_items().fn_once_trait();
+        let fn_once_output = context.tcx.lang_items().fn_once_output();
         let mut has_selected_bound = false;
         let mut has_iterator_bound = false;
         let mut has_iterator_item = false;
+        let mut has_fn_once_bound = false;
+        let mut has_fn_once_output = false;
         for clause in context
             .tcx
             .item_bounds(def_id)
@@ -273,6 +435,9 @@ impl BoundaryRustcAdapter {
                     if context.tcx.is_diagnostic_item(sym::Iterator, trait_id) {
                         has_iterator_bound = true;
                     }
+                    if Some(trait_id) == fn_once_trait {
+                        has_fn_once_bound = true;
+                    }
                     for argument in predicate.trait_ref.args.types().skip(1) {
                         self.check_inner(context, owner, span, argument, site, visiting_opaques);
                     }
@@ -283,14 +448,18 @@ impl BoundaryRustcAdapter {
                         .erase_and_anonymize_regions(projection.projection_term.self_ty())
                         == value =>
                 {
+                    let assoc_def_id = projection.projection_term.def_id();
                     if context
                         .tcx
-                        .trait_of_assoc(projection.projection_term.def_id())
+                        .trait_of_assoc(assoc_def_id)
                         .is_some_and(|trait_id| {
                             context.tcx.is_diagnostic_item(sym::Iterator, trait_id)
                         })
                     {
                         has_iterator_item = true;
+                    }
+                    if Some(assoc_def_id) == fn_once_output {
+                        has_fn_once_output = true;
                     }
                     for argument in projection.projection_term.args.types().skip(1) {
                         self.check_inner(context, owner, span, argument, site, visiting_opaques);
@@ -303,7 +472,9 @@ impl BoundaryRustcAdapter {
             }
         }
         visiting_opaques.remove(&def_id);
-        let proven_nominal = has_selected_bound || (has_iterator_bound && has_iterator_item);
+        let proven_nominal = has_selected_bound
+            || (has_iterator_bound && has_iterator_item)
+            || (has_fn_once_bound && has_fn_once_output);
         if !proven_nominal {
             span_lint(
                 context,
@@ -376,7 +547,10 @@ impl BoundaryRustcAdapter {
                         span,
                         format!("interface boundary resolves to disallowed type `{name}`"),
                     );
-                } else if !matches!(site, BoundarySite::Receiver) {
+                } else if !matches!(site, BoundarySite::Receiver)
+                    && !(matches!(site, BoundarySite::Implementation)
+                        && Self::impl_self_ty(context.tcx, owner) == Some(value))
+                {
                     for argument in arguments.types() {
                         self.check_inner(context, owner, span, argument, site, visiting_opaques);
                     }
@@ -440,14 +614,14 @@ impl BoundaryRustcAdapter {
             // bound (e.g., a selected port trait or an orphan-closed nominal trait).
             ty::Param(parameter)
                 if matches!(site, BoundarySite::Implementation)
-                    && (parameter.index
-                        >= u32::try_from(context.tcx.generics_of(owner).parent_count)
-                            .unwrap_or(u32::MAX)
+                    && (Self::is_method_param(context.tcx, owner.to_def_id(), *parameter)
+                        || Self::is_impl_trait_param(context.tcx, owner.to_def_id(), value)
                         || self.nominal_param(
                             context.tcx,
                             owner.to_def_id(),
                             value,
                             site,
+                            &mut FxHashSet::default(),
                             &mut FxHashSet::default(),
                         )) => {}
             ty::Param(_)
@@ -457,6 +631,7 @@ impl BoundaryRustcAdapter {
                         owner.to_def_id(),
                         value,
                         site,
+                        &mut FxHashSet::default(),
                         &mut FxHashSet::default(),
                     ) => {}
             ty::Alias(alias)
