@@ -4,11 +4,11 @@
 
 use crate::domain::model::types::JsonModel;
 use crate::domain::syntax::types::Kind;
-use ryo_language::Count;
 use ryo_language::FileColumns;
 use ryo_language::FileId;
 use ryo_language::Offset;
 use ryo_language::author::types::ByteSlice;
+use ryo_language::{ChildOrdinal, Count, Position};
 use std::collections::HashMap;
 
 /// Text slice belonging to one syntax element or source span.
@@ -61,22 +61,17 @@ pub(crate) struct Decodings {
     pub(crate) text: DecodedStringArena,
 }
 
-/// Whether an open object member has already written its leading name string token.
+/// A contiguous group of lexical children between compound nodes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum MemberNaming {
-    /// No member name token has been written yet.
-    Unnamed,
-    /// The member's name string token has already been written.
-    Named,
-}
-
-/// An open syntax construct tracked on the reusable parser-walk stack.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct OpenConstruct {
-    /// What construct is open.
+pub(crate) struct TokenRun {
+    /// Container in the writer's node prefix.
+    pub(crate) parent: Position,
+    /// Grammar role used for field selection.
     pub(crate) kind: Kind,
-    /// Whether its first string, the name of a member, has been written.
-    pub(crate) named: MemberNaming,
+    /// Mixed ordinal of the first leaf.
+    pub(crate) first: ChildOrdinal,
+    /// Number of leaves, including gap tokens.
+    pub(crate) count: Count,
 }
 
 /// A walked file's syntax: its finished file tree in place, its bytes, its file id, and decoded strings.
@@ -127,8 +122,8 @@ pub(crate) enum Modelled {
 pub(crate) struct ParserScratch {
     /// What the library decoded of the tokens of the file in hand.
     pub(crate) decodings: Decodings,
-    /// Reusable stack of open constructs used during syntax walking.
-    pub(crate) open: Vec<OpenConstruct>,
+    /// Nonempty ranges of lexical siblings between compound nodes.
+    pub(crate) runs: Vec<TokenRun>,
 }
 
 /// Worker buffers. Only parser storage is lent to the syntax adapter.

@@ -11,21 +11,20 @@ use super::constants::{
     BYTE_ORDER_MARK, MISSING, NEEDS_COMMA, NOT_UTF8, OUTSIDE_FUNCTION, UNREADABLE, UNTERMINATED,
     WHITE_SPACE,
 };
-use super::types::{Base, Said, TreeSitterBuffers, WriteCursor};
+use super::types::{Base, Container, Said, SourcePiece, TokenRun, TreeSitterBuffers, WriteCursor};
 use super::writer;
 use crate::domain::buffers::interface::BuffersServicePort;
 use crate::domain::extras::types::Extra;
 use crate::domain::grammar::interface::GrammarAssemblyServicePort;
 use crate::domain::grammar::types::{ByteIndex, GoText};
-use crate::domain::modfile::interface::TreeOutputServicePort as _;
-use crate::domain::modfile::types::DecodedToken;
+
 use crate::domain::nodes::types::Node;
 use crate::domain::pieces::interface::PieceOrderingServicePort;
 use crate::domain::pieces::types::AstPieces;
+use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::domain::tree_shapes::interface::TreeShapesServicePort;
-use ryo_language::Count;
 use ryo_language::Instruments;
 use ryo_language::NameText;
 use ryo_language::Offset;
@@ -36,6 +35,9 @@ use ryo_language::connection::errors::WalkError;
 use ryo_language::connection::types::WalkRequest;
 use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort as BoundSyntaxServicePort;
 use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort;
+use ryo_language::{
+    ByteSpan, ChildOrdinal, Count, FieldCode, Position, TokenDemand, TokenProjection, TokenText,
+};
 /// The `tree_sitter_go` syntax adapter.
 pub(super) struct SyntaxTreeSitterGoAdapter<I, T, G, S, A, Q> {
     /// Creates reusable parser state before reading a file.
@@ -122,6 +124,8 @@ fn reset(buffers: &mut TreeSitterBuffers) {
         Count::from(RETAINED_PIECE_CAP),
     );
     clear_and_shrink_vec(&mut buffers.pending, Count::from(SOFT_CAP_PENDING));
+    clear_and_shrink_vec(&mut buffers.runs, Count::from(SOFT_CAP_STACK));
+    clear_and_shrink_vec(&mut buffers.counts, Count::from(SOFT_CAP_STACK));
     clear_and_shrink_vec(&mut buffers.open_write, Count::from(SOFT_CAP_STACK));
 }
 
@@ -178,165 +182,181 @@ impl<'a, Tree, I, T, G, S, A, Q: BuffersServicePort>
 impl<Tree: TreeRead, I, T, G, S, A, Q: BuffersServicePort>
     SyntaxTreeSitterGoReader<'_, Tree, I, T, G, S, A, Q>
 {
-    /// Writes the text between two tokens: white space, or text the library could not read, as the tokens it is made of.
-    fn write_gap(&mut self, cursor: &WriteCursor<'_>, from: Offset, to: Offset) {
-        let (mut at, stop) = (
-            usize::try_from(u32::from(from)).unwrap_or(usize::MAX),
-            usize::try_from(u32::from(to)).unwrap_or(usize::MAX),
-        );
-        let bytes: &[u8] = cursor.bytes.into();
-        // The byte order mark that opens a file is white space, as `go/scanner` reads it.
-        let mark = BYTE_ORDER_MARK.len_utf8();
-        if at == 0
-            && stop >= mark
-            && bytes.starts_with(BYTE_ORDER_MARK.encode_utf8(&mut [0; 4]).as_bytes())
+    /// Group consecutive lexical children without copying the scanner's tokens.
+    fn interval(&mut self, cursor: &mut WriteCursor<'_>, end: Offset, first: Count, after: Count) {
+        let start = cursor.end;
+        cursor.end = start.max(end);
+        if self.writer.token_demand() == TokenDemand::NodesOnly
+            || (start == cursor.end && first == after)
         {
-            self.writer.emit_token(
-                Kind::Extra(Extra::Whitespace),
-                Offset::from(0_u32),
-                writer::offset(writer::byte_index(Count::from(mark))),
-                DecodedToken::Raw,
-            );
-            at = mark;
+            return;
         }
-        let readable_usize = usize::from(cursor.readable);
-        while at < stop {
-            let read = at < readable_usize;
-            let limit = if read { stop.min(readable_usize) } else { stop };
-            let space = |byte: &_| WHITE_SPACE.contains(byte);
-            let first = bytes.get(at).copied().unwrap_or(b' ');
-            let kind = if !read {
-                Kind::Extra(Extra::Error)
-            } else if space(&first) {
-                Kind::Extra(Extra::Whitespace)
+        let buffers = self.scratch.as_mut();
+        if let Some(&owner) = buffers.open_write.last() {
+            if let Some(previous) = buffers.runs.last_mut()
+                && previous.owner.id == owner.id
+                && previous.owner.children == owner.children
+            {
+                previous.span.end = cursor.end;
+                previous.tokens.end = after;
             } else {
-                Kind::Token(Token::Illegal)
-            };
-            let mut next = at + 1;
-            if read {
-                while next < limit && bytes.get(next).is_some_and(space) == space(&first) {
-                    next += 1;
-                }
-            } else {
-                next = limit;
+                buffers.runs.push(TokenRun {
+                    owner,
+                    span: ByteSpan {
+                        start,
+                        end: cursor.end,
+                    },
+                    tokens: first..after,
+                });
             }
-            self.writer.emit_token(
-                kind,
-                writer::offset(writer::byte_index(Count::from(at))),
-                writer::offset(writer::byte_index(Count::from(next))),
-                DecodedToken::Raw,
-            );
-            at = next;
         }
     }
 
-    /// Writes the gap from where the last token ends to `to`.
-    fn fill_to(&mut self, cursor: &mut WriteCursor<'_>, to: Offset) {
-        if to > cursor.end {
-            let from = cursor.end;
-            self.write_gap(cursor, from, to);
-            cursor.end = to;
-        }
-    }
-
-    /// Opens a node of `kind` at `start`, after the gap before it, or where the last token ends when the event starts before it.
-    fn enter_written(&mut self, cursor: &mut WriteCursor<'_>, kind: Kind, start: Offset) {
-        self.fill_to(cursor, start);
-        self.writer.enter(kind, start.max(cursor.end));
-    }
-
-    /// Writes a token of `kind`, after the gap before it; a token that starts before the last one ends starts where it ends.
-    fn token_written(
-        &mut self,
-        cursor: &mut WriteCursor<'_>,
-        kind: Kind,
-        start: Offset,
-        end: Offset,
-    ) {
-        self.fill_to(cursor, start);
-        let start = start.max(cursor.end);
-        let end = end.max(start);
-        self.writer.emit_token(kind, start, end, DecodedToken::Raw);
-        cursor.end = end;
-    }
-
-    /// Closes the innermost node at `end`, after the gap before it, or where the last token ends when that is later.
-    fn leave_written(&mut self, cursor: &mut WriteCursor<'_>, end: Offset) {
-        self.fill_to(cursor, end);
-        self.writer.leave(end.max(cursor.end));
-    }
-
-    /// Closes the open nodes that end at or before `upto`.
-    fn close_nodes(&mut self, cursor: &mut WriteCursor<'_>, upto: Offset) {
+    /// Never close the file wrapper while processing coincident node ends.
+    fn close_nodes(&mut self, cursor: &mut WriteCursor<'_>, upto: Offset, next: Count) {
         while self
             .scratch
             .as_mut()
             .open_write
             .last()
-            .is_some_and(|end| *end <= upto)
+            .is_some_and(|frame| u32::from(frame.id) != 0 && frame.end <= upto)
         {
-            if let Some(end) = self.scratch.as_mut().open_write.pop() {
-                self.leave_written(cursor, end);
+            if let Some(&frame) = self.scratch.as_mut().open_write.last() {
+                self.interval(cursor, frame.end, next, next);
+                self.writer.leave_node(cursor.end);
+                let _: Option<Container> = self.scratch.as_mut().open_write.pop();
             }
         }
     }
 
-    /// The file as the table of its root and what `scratch.pieces` holds under it, in the order of the file: a token is under the innermost
-    /// node that holds it, and the text between two tokens, under the node that holds it.
+    /// Merge native syntax boundaries once. Even a node-only visit needs the
+    /// last scanner boundary to clamp overlapping recovered Go constructs.
+    /// Only a requested suffix retains the attachment ranges.
     fn write_tree(&mut self, cursor: &mut WriteCursor<'_>, base: Base) {
-        self.scratch.as_mut().open_write.clear();
         let length = writer::offset(writer::byte_index(Count::from(
             <&[u8]>::from(cursor.bytes).len(),
         )));
-        let base = u32::try_from(base.0).unwrap_or(u32::MAX);
-        let shifted = |index: ByteIndex| writer::offset(ByteIndex(index.0.saturating_add(base)));
-        self.enter_written(cursor, Kind::Node(Node::File), Offset::from(0_u32));
-
+        let shifted = |at: ByteIndex| shift(base, at);
+        self.writer.enter_node(
+            syntax_types::kind_bits(Kind::Node(Node::File)),
+            FieldCode::from(0_u16),
+            Offset::from(0_u32),
+        );
+        let buffers = self.scratch.as_mut();
+        buffers.open_write.clear();
+        buffers.runs.clear();
+        buffers.open_write.push(Container {
+            id: Position::from(0_u32),
+            end: length,
+            children: ChildOrdinal::from(0),
+        });
         let (mut next_node, mut next_lexeme) = (0_usize, 0_usize);
         loop {
-            let (node, lexeme) = {
-                let pieces = &self.scratch.as_mut().pieces;
-                (
-                    pieces.nodes.get(next_node).copied(),
-                    pieces
-                        .lexemes
-                        .get(next_lexeme)
-                        .map(|each| (each.kind, each.span.start, each.span.end)),
-                )
+            let pieces = &self.scratch.as_mut().pieces;
+            let node = pieces.nodes.get(next_node).copied();
+            let leaf = pieces
+                .lexemes
+                .get(next_lexeme)
+                .map(|each| (each.span.start, each.span.end));
+            let node = node.filter(|each| leaf.is_none_or(|(from, _)| each.start <= from));
+            let Some(start) = node
+                .map(|each| each.start)
+                .or_else(|| leaf.map(|(from, _)| from))
+                .map(shifted)
+            else {
+                break;
             };
-            let nodes_first = match (node, lexeme) {
-                (Some(each), Some((_, start, _))) => each.start <= start,
-                (Some(_), None) => true,
-                (None, _) => false,
-            };
-            let start = match (node, lexeme) {
-                (Some(each), _) if nodes_first => shifted(each.start),
-                (_, Some((_, start, _))) => shifted(start),
-                (_, None) => break,
-            };
-            // The nodes that end where the last token ended are closed before the white space after it, and those that end where the next
-            // element starts before that element.
-            let last = cursor.end;
-            self.close_nodes(cursor, last);
-            self.fill_to(cursor, start);
-            self.close_nodes(cursor, start);
-            match (nodes_first, node, lexeme) {
-                (true, Some(each), _) => {
-                    self.enter_written(cursor, Kind::Node(each.kind), shifted(each.start));
-                    self.scratch.as_mut().open_write.push(shifted(each.end));
-                    next_node += 1;
+            let next = Count::from(next_lexeme);
+            self.close_nodes(cursor, cursor.end, next);
+            self.interval(cursor, start, next, next);
+            self.close_nodes(cursor, start, next);
+            if let Some(each) = node {
+                let stack = &mut self.scratch.as_mut().open_write;
+                if let Some(parent) = stack.last_mut() {
+                    parent.children =
+                        ChildOrdinal::from(u32::from(parent.children).saturating_add(1));
                 }
-                (false, _, Some((kind, from, to))) => {
-                    let (from, to) = (shifted(from), shifted(to));
-                    self.token_written(cursor, Kind::Token(kind), from, to);
-                    next_lexeme += 1;
-                }
-                (true, None, _) | (false, _, None) => break,
+                self.writer.enter_node(
+                    syntax_types::kind_bits(Kind::Node(each.kind)),
+                    FieldCode::from(0_u16),
+                    cursor.end,
+                );
+                next_node += 1;
+                stack.push(Container {
+                    id: Position::from(u32::try_from(next_node).unwrap_or(u32::MAX)),
+                    end: shifted(each.end),
+                    children: ChildOrdinal::from(0),
+                });
+            } else if let Some((_, end)) = leaf {
+                next_lexeme += 1;
+                self.interval(cursor, shifted(end), next, Count::from(next_lexeme));
+            } else {
+                break;
             }
         }
-        self.close_nodes(cursor, Offset::from(u32::MAX));
-        self.fill_to(cursor, length);
-        self.leave_written(cursor, length);
+        let next = Count::from(next_lexeme);
+        self.close_nodes(cursor, Offset::from(u32::MAX), next);
+        self.interval(cursor, length, next, next);
+        self.writer.leave_node(cursor.end);
+    }
+
+    /// Expand gaps only while the writer consumes the requested native token suffix.
+    fn project(&mut self, cursor: WriteCursor<'_>, base: Base) {
+        let buffers = self.scratch.as_mut();
+        let lexemes = &buffers.pieces.lexemes;
+        let counts = &mut buffers.counts;
+        counts.clear();
+        counts.resize(buffers.pieces.nodes.len() + 1, ChildOrdinal::from(0));
+        let tokens = buffers
+            .runs
+            .drain(..)
+            .flat_map(|run| {
+                let mut at = run.span.start;
+                let native = lexemes
+                    .get(usize::from(run.tokens.start)..usize::from(run.tokens.end))
+                    .unwrap_or_default();
+                native
+                    .iter()
+                    .map(Some)
+                    .chain(std::iter::once(None))
+                    .flat_map(move |leaf| {
+                        let start = at;
+                        let stop = leaf
+                            .map_or(run.span.end, |each| shift(base, each.span.start))
+                            .max(at);
+                        at = leaf
+                            .map_or(stop, |each| shift(base, each.span.end))
+                            .max(stop);
+                        let token = leaf.map(|each| SourcePiece {
+                            kind: Kind::Token(each.kind),
+                            span: ByteSpan {
+                                start: stop,
+                                end: at,
+                            },
+                        });
+                        gaps(cursor, start, stop)
+                            .chain(token)
+                            .map(move |piece| (run.owner, piece))
+                    })
+            })
+            .map(|(owner, SourcePiece { kind, span })| {
+                let index = usize::try_from(u32::from(owner.id)).unwrap_or(usize::MAX);
+                let mut ordinal = owner.children;
+                if let Some(count) = counts.get_mut(index) {
+                    ordinal =
+                        ChildOrdinal::from(u32::from(ordinal).saturating_add(u32::from(*count)));
+                    *count = ChildOrdinal::from(u32::from(*count).saturating_add(1));
+                }
+                TokenProjection {
+                    parent: owner.id,
+                    ordinal,
+                    kind: syntax_types::kind_bits(kind),
+                    field: FieldCode::from(0_u16),
+                    span,
+                    text: TokenText::AsWritten,
+                }
+            });
+        let _mixed = self.writer.materialize_tokens(tokens);
     }
 
     /// Writes what the library said, in the file's own places.
@@ -354,10 +374,10 @@ impl<Tree: TreeRead, I, T, G, S, A, Q: BuffersServicePort>
                 Said::NeedsComma => NEEDS_COMMA,
                 Said::Unterminated => UNTERMINATED,
             };
-            self.writer.report(
-                NameText::from(message),
+            self.writer.diagnose(
                 writer::offset(ByteIndex(each.start.0.saturating_add(base_u32))),
                 writer::offset(ByteIndex(each.end.0.saturating_add(base_u32))),
+                NameText::from(message),
             );
         }
     }
@@ -367,17 +387,17 @@ impl<Tree: TreeRead, I, T, G, S, A, Q: BuffersServicePort>
         let readable_len = writer::byte_index(cursor.readable);
         let bytes: &[u8] = cursor.bytes.into();
         if let Some(reason) = refused {
-            self.writer.report(
-                reason,
+            self.writer.diagnose(
                 writer::offset(ByteIndex(0)),
                 writer::offset(readable_len),
+                reason,
             );
         }
         if usize::from(cursor.readable) < bytes.len() {
-            self.writer.report(
-                NameText::from(NOT_UTF8),
+            self.writer.diagnose(
                 writer::offset(readable_len),
                 writer::offset(writer::byte_index(Count::from(bytes.len()))),
+                NameText::from(NOT_UTF8),
             );
         }
         self.say(base);
@@ -395,6 +415,8 @@ where
     A: PieceOrderingServicePort,
 {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
+        let demand = self.writer.token_demand();
+        self.writer.defer_tokens();
         let text = request.source;
         let mark = self.worker.instruments.enter(PointName::from(concat!(
             module_path!(),
@@ -444,6 +466,9 @@ where
             bytes: text,
         };
         self.write_tree(&mut cursor, base);
+        if demand == TokenDemand::WithTokens {
+            self.project(cursor, base);
+        }
         {
             let scratch = self.scratch.as_mut();
             if scratch.pieces.nodes.capacity() > RETAINED_PIECE_CAP
@@ -456,4 +481,53 @@ where
         self.worker.instruments.leave(mark, &[]);
         Ok(())
     }
+}
+
+/// Translate library offsets after a leading byte order mark.
+fn shift(base: Base, at: ByteIndex) -> Offset {
+    Offset::from(at.0.saturating_add(u32::try_from(base.0).unwrap_or(u32::MAX)))
+}
+
+/// A gap may contain the BOM, whitespace, illegal code, or a malformed UTF-8 tail.
+fn gaps(cursor: WriteCursor<'_>, from: Offset, to: Offset) -> impl Iterator<Item = SourcePiece> {
+    let bytes = <&[u8]>::from(cursor.bytes);
+    let mut at = usize::try_from(u32::from(from)).unwrap_or(usize::MAX);
+    let stop = usize::try_from(u32::from(to)).unwrap_or(usize::MAX);
+    let readable = usize::from(cursor.readable);
+    std::iter::from_fn(move || {
+        if at >= stop {
+            return None;
+        }
+        let start = writer::offset(writer::byte_index(Count::from(at)));
+        let mark = BYTE_ORDER_MARK.len_utf8();
+        let kind = if at == 0
+            && stop >= mark
+            && bytes.starts_with(BYTE_ORDER_MARK.encode_utf8(&mut [0; 4]).as_bytes())
+        {
+            at = mark;
+            Kind::Extra(Extra::Whitespace)
+        } else if at >= readable {
+            at = stop;
+            Kind::Extra(Extra::Error)
+        } else {
+            let space = |byte: &_| WHITE_SPACE.contains(byte);
+            let blank = bytes.get(at).is_some_and(space);
+            at += 1;
+            while at < stop.min(readable) && bytes.get(at).is_some_and(space) == blank {
+                at += 1;
+            }
+            if blank {
+                Kind::Extra(Extra::Whitespace)
+            } else {
+                Kind::Token(Token::Illegal)
+            }
+        };
+        Some(SourcePiece {
+            kind,
+            span: ByteSpan {
+                start,
+                end: writer::offset(writer::byte_index(Count::from(at))),
+            },
+        })
+    })
 }

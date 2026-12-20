@@ -3,13 +3,13 @@
 
 use crate::domain::model::types::Sections;
 use crate::domain::syntax::types::{Kind, Level};
-use ryo_language::Count;
 use ryo_language::FileColumns;
 use ryo_language::FileId;
 use ryo_language::NameText;
 use ryo_language::Offset;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::author::types::SourcePath;
+use ryo_language::{ChildOrdinal, Count, Position};
 use std::collections::HashMap;
 use std::ops::{Deref, DerefMut};
 
@@ -179,7 +179,9 @@ pub(crate) struct WalkBuffers {
     /// Stack of open sections held while traversing events.
     pub(crate) sections: Vec<OpenSection>,
     /// Stack of open constructs held by the numbered tree writer for field classification.
-    pub(crate) numbered_open: Vec<Kind>,
+    pub(crate) numbered_open: Vec<Container>,
+    /// Contiguous lexical stream from the pull parser, only for a requested suffix.
+    pub(crate) lexemes: Vec<Lexeme>,
     /// Sorted link-reference definitions pointing into `definition_labels`.
     pub(crate) definitions: Vec<DefinitionRecord>,
     /// Concatenated link-reference definition labels for the current file.
@@ -252,4 +254,30 @@ pub(super) struct ViewPorts<C, T, D> {
     pub(super) node_id: C,
     /// Worker-bound targets operations.
     pub(super) targets: T,
+}
+
+/// Active grammar parent and the mixed child slot to assign next.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Container {
+    /// Parent grammar role.
+    pub(crate) kind: Kind,
+    /// Preorder node position.
+    pub(crate) id: Position,
+    /// Number of preceding children.
+    pub(crate) next: ChildOrdinal,
+}
+
+/// A parser leaf. Each leaf starts at the previous end, including empty recovery tokens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Lexeme {
+    /// Containing node.
+    pub(crate) parent: Position,
+    /// Slot among nodes and tokens.
+    pub(crate) ordinal: ChildOrdinal,
+    /// Parent grammar role for field selection.
+    pub(crate) container: Kind,
+    /// Leaf grammar role.
+    pub(crate) kind: Kind,
+    /// Exclusive byte boundary.
+    pub(crate) end: Offset,
 }

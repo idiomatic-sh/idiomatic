@@ -418,8 +418,13 @@ fn check_source_reader() {
     assert_eq!(parser.0.load(Ordering::Relaxed), 0);
 }
 
+fn projects_only_requested_tokens_across_files() {
+    crate::outbound::syntax::fixtures::contract::check_projection(&contracts::syntax());
+}
+
 #[test]
 fn succeeds() {
+    projects_only_requested_tokens_across_files();
     check_source_reader();
     check_recording_view();
     crate::outbound::syntax::fixtures::contract::check(&contracts::syntax());

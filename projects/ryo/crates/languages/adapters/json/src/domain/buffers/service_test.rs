@@ -1,7 +1,7 @@
 //! Exercise both reuse of normal storage and shrinking after an oversized document.
 use super::interface::BuffersServicePort;
 use super::service::{
-    SOFT_CAP_DECODED_BYTES, SOFT_CAP_DECODINGS, SOFT_CAP_MODEL_ITEMS, SOFT_CAP_OPEN,
+    SOFT_CAP_DECODED_BYTES, SOFT_CAP_DECODINGS, SOFT_CAP_MODEL_ITEMS, SOFT_CAP_RUNS,
 };
 use crate::cases::{self, Case, CaseName, Expect, Word};
 use crate::domain::file_view::types::JsonScratch;
@@ -70,7 +70,7 @@ fn check_worker_capacity_after_reset() {
         .text
         .0
         .reserve(SOFT_CAP_DECODED_BYTES * 4);
-    scratch.parser.open.reserve(SOFT_CAP_OPEN * 8);
+    scratch.parser.runs.reserve(SOFT_CAP_RUNS * 8);
     scratch.model.places.reserve(SOFT_CAP_MODEL_ITEMS * 4);
     scratch.model.line_starts.reserve(SOFT_CAP_MODEL_ITEMS * 4);
     let old_capacity = scratch.parser.decodings.places.capacity();
@@ -81,11 +81,11 @@ fn check_worker_capacity_after_reset() {
         cleared.parser.decodings,
         crate::domain::file_view::types::Decodings::default()
     );
-    assert_eq!(cleared.parser.open.len(), 0);
+    assert_eq!(cleared.parser.runs.len(), 0);
     // Hash table capacity rounds up to a bucket count.
     assert!(cleared.parser.decodings.places.capacity() < old_capacity);
     assert!(cleared.parser.decodings.text.0.capacity() <= SOFT_CAP_DECODED_BYTES);
-    assert!(cleared.parser.open.capacity() <= SOFT_CAP_OPEN);
+    assert!(cleared.parser.runs.capacity() <= SOFT_CAP_RUNS);
     assert!(cleared.model.places.capacity() <= SOFT_CAP_MODEL_ITEMS);
     assert!(cleared.model.line_starts.capacity() <= SOFT_CAP_MODEL_ITEMS);
 }

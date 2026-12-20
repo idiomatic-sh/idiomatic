@@ -2,9 +2,8 @@
 use super::constants::{BYTE_ORDER_MARK, CHARSET, CUSTOM_PROPERTY, NOT_UTF8, POINT_SHEET_INTO};
 use super::schemas;
 use super::types::{
-    Body, Contents, CssText, CssparserScratch, DiagnosticIndex, HeldOp, HoldState, Met,
-    OpenClosing, OpenFrame, ParseDiagnostic, ParseEvent, Pieces, Recovered, RecoveryList,
-    StagedTokenText, WriteCursor,
+    Body, Contents, CssText, CssparserScratch, Lexeme, Met, OpenClosing, OpenFrame,
+    ParseDiagnostic, Pieces, Recovered, RecoveryList,
 };
 use super::writer;
 use crate::domain::extras::types::Extra;
@@ -21,14 +20,15 @@ use cssparser::{
     ParserState, QualifiedRuleParser, RuleBodyItemParser, RuleBodyParser, StyleSheetParser,
 };
 use ryo_language::author::concepts::source_trees::interface::SourceTreesServicePort as Trees;
-use ryo_language::author::types::{ByteSlice, SourcePath};
+use ryo_language::author::types::{ByteSlice, SourcePath, ValidatedSource};
 use ryo_language::connection::errors::WalkError;
 use ryo_language::connection::types::WalkRequest;
 use ryo_language::walk::concepts::syntax_read::interface::{
     ReadServicePort as BoundSyntaxServicePort, SyntaxReadServicePort,
 };
 use ryo_language::{
-    Count, FieldCode, Instruments, NameText, Offset, PointName, ReportText, SyntaxAcceptance,
+    ByteSpan, ChildOrdinal, Count, FieldCode, Instruments, NameText, Offset, PointName, Position,
+    ReportText, SyntaxAcceptance, TokenDemand, TokenProjection, TokenText,
     TreeReadServicePort as TreeRead,
 };
 
@@ -83,8 +83,6 @@ pub(super) struct SyntaxCssparserReader<'a, Tree, I, T, V, W, U> {
     builder: &'a mut Tree,
     /// Shared decodings and adapter-owned parser workspace reused across files.
     scratch: &'a mut ParserScratch<CssparserScratch>,
-    /// End offset of the last component value met during `cssparser`'s rule walk.
-    content_end: TextIndex,
 }
 
 impl<'a, Tree, I, T, V, W, U>
@@ -105,7 +103,6 @@ impl<'a, Tree, I, T, V, W, U>
             parser,
             builder,
             scratch,
-            content_end: TextIndex(0),
         }
     }
 }
@@ -127,26 +124,138 @@ impl<
         )));
         self.scratch.decodings.places.clear();
         self.scratch.decodings.text.0.clear();
-        self.builder.enter_node(
-            syntax_types::kind_bits(Kind::Node(Node::Stylesheet)),
-            FieldCode::from(Field::None),
-            Offset::from(0_u32),
-        );
-        let cursor = self.sheet_into(request.source, request.path);
+        let demand = self.builder.token_demand();
+        self.builder.defer_tokens();
+        let sheet_mark = self
+            .parser
+            .instruments
+            .enter(PointName::from(POINT_SHEET_INTO));
+        let validated = ValidatedSource::from(request.source);
+        let source = ByteSlice::from(&validated);
+        let readable = <&str>::from(self.parser.trees.readable_text(source).0);
+        let (base, text) = match readable.strip_prefix(BYTE_ORDER_MARK) {
+            Some(rest) => (TextIndex(BYTE_ORDER_MARK.len_utf8()), rest),
+            None => (TextIndex(0), readable),
+        };
+        let length = TextIndex(<&[u8]>::from(request.source).len());
         writer::reset_buffers(&mut self.scratch.adapter);
-        let said = usize::from(cursor.said);
-        self.builder.set_syntax_acceptance(if said == 0 {
-            SyntaxAcceptance::Accepted
-        } else {
-            SyntaxAcceptance::Rejected
-        });
+        let mut sheet = self.sheet(CssText(text), request.path, base);
+        sheet.visit(length);
+        let acceptance = sheet.acceptance;
+        if demand == TokenDemand::WithTokens {
+            let mut start = Offset::from(0_u32);
+            let tokens = self.scratch.adapter.lexemes.drain(..).map(|leaf| {
+                let span = ByteSpan {
+                    start,
+                    end: leaf.end,
+                };
+                start = leaf.end;
+                TokenProjection {
+                    parent: leaf.parent,
+                    ordinal: leaf.ordinal,
+                    kind: syntax_types::kind_bits(leaf.kind),
+                    field: FieldCode::from(Field::None),
+                    span,
+                    text: TokenText::AsWritten,
+                }
+            });
+            let _mixed = self.builder.materialize_tokens(tokens);
+            let mut fields = self.builder.take_fields();
+            writer::classify(
+                self.builder.as_ref(),
+                source,
+                &self.scratch.decodings,
+                &mut fields.0,
+            );
+            self.builder.publish_fields(fields);
+        }
+        self.parser.instruments.leave(sheet_mark, &[]);
+        writer::reset_buffers(&mut self.scratch.adapter);
+        self.builder.set_syntax_acceptance(acceptance);
         self.parser.instruments.leave(mark, &[]);
         Ok(())
     }
 }
 
-impl<'i, Tree, I, T, V, W, U> QualifiedRuleParser<'i>
+/// Reborrow the syntax reader for the lifetime of a single parser input.
+trait CssparserSessionServicePort {
+    /// The callbacks share the request's lifetime.
+    type Visit<'a>
+    where
+        Self: 'a;
+
+    /// Bind this file's valid prefix and URL base.
+    fn sheet<'a>(
+        &'a mut self,
+        text: CssText<'a>,
+        location: SourcePath<'a>,
+        base: TextIndex,
+    ) -> Self::Visit<'a>;
+}
+
+impl<Tree, I, T, V, W, U> CssparserSessionServicePort
     for SyntaxCssparserReader<'_, Tree, I, T, V, W, U>
+{
+    type Visit<'a>
+        = CssparserVisit<'a, Tree, V, W, U>
+    where
+        Self: 'a;
+
+    fn sheet<'a>(
+        &'a mut self,
+        text: CssText<'a>,
+        location: SourcePath<'a>,
+        base: TextIndex,
+    ) -> Self::Visit<'a> {
+        Self::Visit {
+            view: &self.parser.view,
+            targets: &self.parser.targets,
+            delimiters: &self.parser.tokens,
+            builder: self.builder,
+            scratch: self.scratch,
+            text,
+            location,
+            base,
+            content_end: TextIndex(0),
+            written: TextIndex(0),
+            acceptance: SyntaxAcceptance::Accepted,
+        }
+    }
+}
+
+/// One live cssparser callback session. The input belongs to this request only.
+struct CssparserVisit<'a, Tree, V, W, U> {
+    /// Records parser decodings.
+    view: &'a V,
+    /// Resolves stylesheet URLs.
+    targets: &'a W,
+    /// Matches closing tokens.
+    delimiters: &'a U,
+    /// Open writer.
+    builder: &'a mut Tree,
+    /// Worker buffers.
+    scratch: &'a mut ParserScratch<CssparserScratch>,
+    /// Valid input after any BOM.
+    text: CssText<'a>,
+    /// Sheet path for URL resolution.
+    location: SourcePath<'a>,
+    /// Byte offset after the BOM.
+    base: TextIndex,
+    /// Last significant component.
+    content_end: TextIndex,
+    /// End of the last lexical interval.
+    written: TextIndex,
+    /// Verdict from parser diagnostics.
+    acceptance: SyntaxAcceptance,
+}
+
+impl<
+    'i,
+    Tree: TreeRead,
+    V: FileViewServicePort,
+    W: WalkedTargetsServicePort<V::Instruments>,
+    U: TokensServicePort,
+> QualifiedRuleParser<'i> for CssparserVisit<'_, Tree, V, W, U>
 {
     type Prelude = ();
     type QualifiedRule = ();
@@ -174,7 +283,14 @@ impl<'i, Tree, I, T, V, W, U> QualifiedRuleParser<'i>
     }
 }
 
-impl<'i, Tree, I, T, V, W, U> AtRuleParser<'i> for SyntaxCssparserReader<'_, Tree, I, T, V, W, U> {
+impl<
+    'i,
+    Tree: TreeRead,
+    V: FileViewServicePort,
+    W: WalkedTargetsServicePort<V::Instruments>,
+    U: TokensServicePort,
+> AtRuleParser<'i> for CssparserVisit<'_, Tree, V, W, U>
+{
     type Prelude = Body;
     type AtRule = ();
     type Error = ();
@@ -190,14 +306,8 @@ impl<'i, Tree, I, T, V, W, U> AtRuleParser<'i> for SyntaxCssparserReader<'_, Tre
             ));
         }
         let at = schemas::place(input);
-        self.scratch
-            .adapter
-            .parse_events
-            .push(ParseEvent::EnterAtRule(at));
-        self.scratch.adapter.open.push(OpenFrame {
-            node: Node::AtRule,
-            closing: OpenClosing::AtContent,
-        });
+        let keyword = schemas::keyword_start(self.text, self.written, at);
+        self.record_enter(Node::AtRule, keyword);
         self.content_end = at;
         self.components(input);
         Ok(schemas::body_of(NameText::from(name.as_ref())))
@@ -224,8 +334,13 @@ impl<'i, Tree, I, T, V, W, U> AtRuleParser<'i> for SyntaxCssparserReader<'_, Tre
     }
 }
 
-impl<'i, Tree, I, T, V, W, U> DeclarationParser<'i>
-    for SyntaxCssparserReader<'_, Tree, I, T, V, W, U>
+impl<
+    'i,
+    Tree: TreeRead,
+    V: FileViewServicePort,
+    W: WalkedTargetsServicePort<V::Instruments>,
+    U: TokensServicePort,
+> DeclarationParser<'i> for CssparserVisit<'_, Tree, V, W, U>
 {
     type Declaration = ();
     type Error = ();
@@ -246,17 +361,17 @@ impl<'i, Tree, I, T, V, W, U> DeclarationParser<'i>
         self.record_enter(Node::Declaration, TextIndex(start.position().byte_index()));
         self.content_end = TextIndex(begin.position().byte_index());
         self.components(input);
-        self.scratch
-            .adapter
-            .parse_events
-            .push(ParseEvent::Leave(self.content_end));
-        let _: Option<OpenFrame> = self.scratch.adapter.open.pop();
+        self.close(self.content_end);
         Ok(())
     }
 }
 
-impl<Tree, I, T, V, W, U> RuleBodyItemParser<'_, (), ()>
-    for SyntaxCssparserReader<'_, Tree, I, T, V, W, U>
+impl<
+    Tree: TreeRead,
+    V: FileViewServicePort,
+    W: WalkedTargetsServicePort<V::Instruments>,
+    U: TokensServicePort,
+> RuleBodyItemParser<'_, (), ()> for CssparserVisit<'_, Tree, V, W, U>
 {
     fn parse_declarations(&self) -> bool {
         true
@@ -267,27 +382,64 @@ impl<Tree, I, T, V, W, U> RuleBodyItemParser<'_, (), ()>
     }
 }
 
-impl<Tree, I, T, V, W, U> SyntaxCssparserReader<'_, Tree, I, T, V, W, U> {
-    /// Records opening a node at `at` during the structural parse pass.
+impl<
+    Tree: TreeRead,
+    V: FileViewServicePort,
+    W: WalkedTargetsServicePort<V::Instruments>,
+    U: TokensServicePort,
+> CssparserVisit<'_, Tree, V, W, U>
+{
+    /// Open the node directly at the grammar boundary.
     fn record_enter(&mut self, node: Node, at: TextIndex) {
-        self.scratch
-            .adapter
-            .parse_events
-            .push(ParseEvent::Enter(node, at));
+        self.advance(at);
+        let mut field = Field::None;
+        if let Some(parent) = self.scratch.adapter.open.last_mut() {
+            if parent.node == Node::Declaration {
+                field = Field::Value;
+            }
+            parent.next = ChildOrdinal::from(u32::from(parent.next).saturating_add(1));
+        }
+        let id = Position::from(u32::try_from(self.builder.kind_codes().len()).unwrap_or(u32::MAX));
+        self.builder.enter_node(
+            syntax_types::kind_bits(Kind::Node(node)),
+            FieldCode::from(field),
+            schemas::offset(self.base, at),
+        );
         self.scratch.adapter.open.push(OpenFrame {
             node,
+            id,
+            next: ChildOrdinal::from(0),
             closing: OpenClosing::AtContent,
         });
     }
 
-    /// Records one diagnostic into `parse_diagnostics` and appends its index to `parse_events`.
+    /// Finish children before returning to the containing grammar.
+    fn close(&mut self, at: TextIndex) {
+        let at = at.max(self.written);
+        self.advance(at);
+        self.builder.leave_node(schemas::offset(self.base, at));
+        let _: Option<OpenFrame> = self.scratch.adapter.open.pop();
+    }
+
+    /// Close recovered rules at the same boundary as successful rules.
+    fn close_to(&mut self, mark: Count, at: TextIndex) {
+        while self.scratch.adapter.open.len() > usize::from(mark) {
+            let end = match self.scratch.adapter.open.last().map(|frame| frame.closing) {
+                Some(OpenClosing::AtPlace) => at,
+                Some(OpenClosing::AtContent) | None => self.content_end,
+            };
+            self.close(end);
+            self.content_end = end;
+        }
+    }
+
+    /// Forward diagnostics while the parser's source window is live.
     fn push_diagnostic(&mut self, diagnostic: ParseDiagnostic) {
-        let index = DiagnosticIndex(self.scratch.adapter.parse_diagnostics.len());
-        self.scratch.adapter.parse_diagnostics.push(diagnostic);
-        self.scratch
-            .adapter
-            .parse_events
-            .push(ParseEvent::Diagnose(index));
+        let span =
+            schemas::diagnostic_span(self.base, &self.scratch.adapter.error_text, diagnostic);
+        self.builder.diagnose(span.from, span.to, span.message);
+        self.scratch.adapter.error_text.0.clear();
+        self.acceptance = SyntaxAcceptance::Rejected;
     }
 
     /// Records a recovered rule or declaration error during `cssparser` recovery.
@@ -339,11 +491,7 @@ impl<Tree, I, T, V, W, U> SyntaxCssparserReader<'_, Tree, I, T, V, W, U> {
                             end: after,
                         });
                     }
-                    self.scratch
-                        .adapter
-                        .parse_events
-                        .push(ParseEvent::Leave(after));
-                    let _: Option<OpenFrame> = self.scratch.adapter.open.pop();
+                    self.close(after);
                     self.content_end = after;
                 }
                 Met::Broken(message) => {
@@ -380,13 +528,7 @@ impl<Tree, I, T, V, W, U> SyntaxCssparserReader<'_, Tree, I, T, V, W, U> {
                     RecoveryList::RuleBody,
                 );
             }
-            writer::close_to(
-                &mut body.parser.scratch.adapter.open,
-                &mut body.parser.scratch.adapter.parse_events,
-                &mut body.parser.content_end,
-                mark,
-                at,
-            );
+            body.parser.close_to(mark, at);
         }
     }
 
@@ -411,170 +553,38 @@ impl<Tree, I, T, V, W, U> SyntaxCssparserReader<'_, Tree, I, T, V, W, U> {
                     RecoveryList::Stylesheet,
                 );
             }
-            writer::close_to(
-                &mut sheet.parser.scratch.adapter.open,
-                &mut sheet.parser.scratch.adapter.parse_events,
-                &mut sheet.parser.content_end,
-                mark,
-                at,
-            );
+            sheet.parser.close_to(mark, at);
         }
     }
-}
-
-impl<
-    Tree: TreeRead,
-    I: Instruments,
-    T: Trees,
-    V: FileViewServicePort<Instruments = I>,
-    W: WalkedTargetsServicePort<I>,
-    U: TokensServicePort,
-> SyntaxCssparserReader<'_, Tree, I, T, V, W, U>
-{
-    /// Writes what a closed declaration held, each of its parts in its role, and closes it at `at`.
-    fn flush_declaration(&mut self, source: ByteSlice<'_>, at: Offset) {
-        let ParserScratch { decodings, adapter } = &mut *self.scratch;
-        writer::assign_roles(
-            source,
-            &adapter.held_ops,
-            &adapter.held_text,
-            &mut adapter.decl_parts,
-            &mut adapter.decl_roles,
-        );
-        for (place_idx, op) in adapter.held_ops.iter().enumerate() {
-            let field = FieldCode::from(
-                adapter
-                    .decl_roles
-                    .get(place_idx)
-                    .copied()
-                    .unwrap_or(Field::None),
-            );
-            match *op {
-                HeldOp::Enter(kind, start) => {
-                    self.builder
-                        .enter_node(syntax_types::kind_bits(kind), field, start);
-                }
-                HeldOp::Leave(end) => self.builder.leave_node(end),
-                HeldOp::Token(kind, from, to, None) => {
-                    self.builder
-                        .token(syntax_types::kind_bits(kind), field, from, to);
-                }
-                HeldOp::Token(kind, from, to, Some(range)) => {
-                    self.builder
-                        .token(syntax_types::kind_bits(kind), field, from, to);
-                    if let Some(decoded) = adapter.held_text.0.get(range.start.0..range.end.0) {
-                        self.parser
-                            .view
-                            .record(decodings, from, to, NameText::from(decoded));
-                    }
-                }
-            }
-        }
-        adapter.held_ops.clear();
-        adapter.held_text.0.clear();
-        self.builder.leave_node(at);
-    }
-
-    /// Opens a node in the numbered tree, holding its children until declaration roles are available.
-    fn numbered_enter(&mut self, cursor: &mut WriteCursor, kind: Kind, at: Offset) {
-        let adapter = &mut self.scratch.adapter;
-        if cursor.holding == HoldState::Buffering {
-            adapter.held_ops.push(HeldOp::Enter(kind, at));
-            cursor.held_depth = Count::from(usize::from(cursor.held_depth).saturating_add(1));
-            return;
-        }
-        self.builder.enter_node(
-            syntax_types::kind_bits(kind),
-            FieldCode::from(Field::None),
-            at,
-        );
-        if kind == Kind::Node(Node::Declaration) {
-            cursor.holding = HoldState::Buffering;
-            cursor.held_depth = Count::from(0_usize);
-            adapter.held_ops.clear();
-            adapter.held_text.0.clear();
-        }
-    }
-
-    /// Closes a node in the numbered tree and flushes a complete declaration.
-    fn numbered_leave(&mut self, cursor: &mut WriteCursor, source: ByteSlice<'_>, at: Offset) {
-        if cursor.holding == HoldState::Buffering {
-            let depth = usize::from(cursor.held_depth);
-            if depth > 0 {
-                self.scratch.adapter.held_ops.push(HeldOp::Leave(at));
-                cursor.held_depth = Count::from(depth.saturating_sub(1));
-            } else {
-                cursor.holding = HoldState::Direct;
-                self.flush_declaration(source, at);
-            }
-            return;
-        }
-        self.builder.leave_node(at);
-    }
-
-    /// Records a token and its decoded spelling when available.
-    fn numbered_token(
-        &mut self,
-        cursor: &WriteCursor,
-        kind: Kind,
-        from: Offset,
-        to: Offset,
-        text: StagedTokenText<'_>,
-    ) {
-        let ParserScratch { decodings, adapter } = &mut *self.scratch;
-        let decoded = match text {
-            StagedTokenText::Inline(value) => value,
-            StagedTokenText::StagedResolved => {
-                Some(NameText::from(adapter.resolved_text.0.as_str()))
-            }
-        };
-        if cursor.holding == HoldState::Buffering {
-            writer::buffer_token(
-                &mut adapter.held_ops,
-                &mut adapter.held_text,
+    /// Keep a lexical boundary, never an operation on the node writer.
+    fn lexeme(&mut self, kind: Kind, end: Offset) {
+        if let Some(parent) = self.scratch.adapter.open.last_mut() {
+            self.scratch.adapter.lexemes.push(Lexeme {
                 kind,
-                from,
-                to,
-                decoded,
-            );
-            return;
-        }
-        self.builder.token(
-            syntax_types::kind_bits(kind),
-            FieldCode::from(Field::None),
-            from,
-            to,
-        );
-        if let Some(value) = decoded {
-            self.parser.view.record(decodings, from, to, value);
+                end,
+                parent: parent.id,
+                ordinal: parent.next,
+            });
+            parent.next = ChildOrdinal::from(u32::from(parent.next).saturating_add(1));
         }
     }
 
-    /// Writes one token of `kind` from `start` to `end` of `text`, with the text the library decoded from it.
-    fn put(
-        &mut self,
-        cursor: &WriteCursor,
-        base: TextIndex,
-        kind: Kind,
-        start: TextIndex,
-        end: TextIndex,
-        decoded: Option<NameText<'_>>,
-    ) {
-        let (from, to) = (schemas::offset(base, start), schemas::offset(base, end));
-        self.numbered_token(cursor, kind, from, to, StagedTokenText::Inline(decoded));
+    /// Retain parser decodings for relations. The syntax token spells its source.
+    fn put(&mut self, kind: Kind, start: TextIndex, end: TextIndex, decoded: Option<NameText<'_>>) {
+        let (from, to) = (
+            schemas::offset(self.base, start),
+            schemas::offset(self.base, end),
+        );
+        self.lexeme(kind, to);
+        if let Some(value) = decoded {
+            self.view
+                .record(&mut self.scratch.decodings, from, to, value);
+        }
     }
 
     /// Writes every token the library's tokenizer reads of the text `parser` reads, `shift` bytes into `text`, those inside the
     /// blocks it opens too, up to `limit`, and answers where the last one ends.
-    fn tokens(
-        &mut self,
-        cursor: &WriteCursor,
-        parser: &mut Parser<'_>,
-        location: SourcePath<'_>,
-        base: TextIndex,
-        shift: TextIndex,
-        limit: TextIndex,
-    ) -> TextIndex {
+    fn tokens(&mut self, parser: &mut Parser<'_>, shift: TextIndex, limit: TextIndex) -> TextIndex {
         let mut last = TextIndex(shift.0 + schemas::place(parser).0);
         loop {
             let start = TextIndex(shift.0 + schemas::place(parser).0);
@@ -590,39 +600,41 @@ impl<
             match (schemas::pieces(&token), pointed) {
                 (Pieces::TwoDelims, _) => {
                     let middle = TextIndex(start.0 + 1);
-                    self.put(cursor, base, kind, start, middle, None);
-                    self.put(cursor, base, kind, middle, end, None);
+                    self.put(kind, start, middle, None);
+                    self.put(kind, middle, end, None);
                 }
                 (Pieces::Whole, Some(written)) => {
-                    self.parser.targets.resolve_target_into(
-                        location,
+                    self.targets.resolve_target_into(
+                        self.location,
                         written,
                         &mut self.scratch.adapter.resolved_text,
                         &mut self.scratch.adapter.joined_text,
                         &mut self.scratch.adapter.path_parts,
                     );
-                    let (from, to) = (schemas::offset(base, start), schemas::offset(base, end));
-                    self.numbered_token(cursor, kind, from, to, StagedTokenText::StagedResolved);
+                    let (from, to) = (
+                        schemas::offset(self.base, start),
+                        schemas::offset(self.base, end),
+                    );
+                    self.lexeme(kind, to);
+                    self.view.record(
+                        &mut self.scratch.decodings,
+                        from,
+                        to,
+                        NameText::from(self.scratch.adapter.resolved_text.0.as_str()),
+                    );
                 }
                 (Pieces::Whole, None) => {
-                    self.put(
-                        cursor,
-                        base,
-                        kind,
-                        start,
-                        end,
-                        schemas::decoded_text(&token),
-                    );
+                    self.put(kind, start, end, schemas::decoded_text(&token));
                 }
             }
             last = end;
             if let Kind::Token(lexeme) = kind
-                && let MirrorToken::Closing(closed) = self.parser.tokens.mirror(lexeme)
+                && let MirrorToken::Closing(closed) = self.delimiters.mirror(lexeme)
             {
                 let closing = Kind::Token(closed);
                 let mut inside = None;
                 let nested: Result<(), ParseError<()>> = parser.parse_nested_block(|inner| {
-                    inside = Some(self.tokens(cursor, inner, location, base, shift, limit));
+                    inside = Some(self.tokens(inner, shift, limit));
                     Ok(())
                 });
                 if let Some(reached) = inside
@@ -633,10 +645,10 @@ impl<
                 let after = TextIndex(shift.0 + schemas::place(parser).0);
                 match (nested, inside) {
                     (Ok(()), Some(inside_end)) if after > inside_end => {
-                        self.put(cursor, base, closing, inside_end, after, None);
+                        self.put(closing, inside_end, after, None);
                     }
                     (Err(_), None) if after > end => {
-                        self.put(cursor, base, Kind::Extra(Extra::Error), end, after, None);
+                        self.put(Kind::Extra(Extra::Error), end, after, None);
                     }
                     (Ok(()) | Err(_), Some(_) | None) => {}
                 }
@@ -645,142 +657,53 @@ impl<
         }
     }
 
-    /// Writes the tokens of `text` up to `to`.
-    fn advance(
-        &mut self,
-        cursor: &mut WriteCursor,
-        text: CssText<'_>,
-        location: SourcePath<'_>,
-        base: TextIndex,
-        to: TextIndex,
-    ) {
-        if to <= cursor.written {
+    /// Only requested lexical intervals need a tokenizer.
+    fn advance(&mut self, to: TextIndex) {
+        if to <= self.written {
             return;
         }
-        let from = cursor.written;
-        let mut parser = Parser::new(text.0.get(from.0..).unwrap_or_default());
-        let reached = self.tokens(cursor, &mut parser, location, base, from, to);
-        cursor.written = reached.max(to);
-    }
-
-    /// Emits one diagnostic and records it against `cursor.said`.
-    fn emit_diagnostic(
-        &mut self,
-        cursor: &mut WriteCursor,
-        base: TextIndex,
-        diagnostic: ParseDiagnostic,
-    ) {
-        let span = schemas::diagnostic_span(base, &self.scratch.adapter.error_text, diagnostic);
-        self.builder.diagnose(span.from, span.to, span.message);
-        cursor.said = Count::from(usize::from(cursor.said).saturating_add(1));
-    }
-
-    /// Replays recorded structural parse events while interleaving tokens and diagnostics.
-    fn replay_events(
-        &mut self,
-        cursor: &mut WriteCursor,
-        source: ByteSlice<'_>,
-        text: CssText<'_>,
-        location: SourcePath<'_>,
-        base: TextIndex,
-    ) {
-        for index in 0..self.scratch.adapter.parse_events.len() {
-            let Some(event) = self.scratch.adapter.parse_events.get(index).copied() else {
-                break;
-            };
-            match event {
-                ParseEvent::Enter(node, at) => {
-                    self.advance(cursor, text, location, base, at);
-                    self.numbered_enter(cursor, Kind::Node(node), schemas::offset(base, at));
-                }
-                ParseEvent::EnterAtRule(at) => {
-                    let keyword = schemas::keyword_start(text, cursor.written, at);
-                    self.advance(cursor, text, location, base, keyword);
-                    self.numbered_enter(
-                        cursor,
-                        Kind::Node(Node::AtRule),
-                        schemas::offset(base, keyword),
-                    );
-                }
-                ParseEvent::Leave(at) => {
-                    let at = at.max(cursor.written);
-                    self.advance(cursor, text, location, base, at);
-                    self.numbered_leave(cursor, source, schemas::offset(base, at));
-                }
-                ParseEvent::Diagnose(diag_index) => {
-                    if let Some(diagnostic) = self
-                        .scratch
-                        .adapter
-                        .parse_diagnostics
-                        .get(diag_index.0)
-                        .copied()
-                    {
-                        self.emit_diagnostic(cursor, base, diagnostic);
-                    }
-                }
-            }
+        let from = self.written;
+        self.written = to;
+        if self.builder.token_demand() == TokenDemand::WithTokens {
+            let mut parser = Parser::new(self.text.0.get(from.0..).unwrap_or_default());
+            self.written = self.tokens(&mut parser, from, to).max(to);
         }
     }
 
-    /// Reads `text` into the open stylesheet node and closes the stylesheet.
-    fn sheet_into(&mut self, text: ByteSlice<'_>, at: SourcePath<'_>) -> WriteCursor {
-        let mark = self
-            .parser
-            .instruments
-            .enter(PointName::from(POINT_SHEET_INTO));
-        let readable: &str = self.parser.trees.readable_text(text).0.into();
-        let (base_len, sheet) = match readable.strip_prefix(BYTE_ORDER_MARK) {
-            Some(rest) => (BYTE_ORDER_MARK.len_utf8(), rest),
-            None => (0, readable),
-        };
-        let base = TextIndex(base_len);
-        let raw_len = <&[u8]>::from(text).len();
-        let length = Offset::from(u32::try_from(raw_len).unwrap_or(u32::MAX));
-        let adapter = &mut self.scratch.adapter;
-        adapter.open.clear();
-        adapter.open.push(OpenFrame {
+    /// Visit the stylesheet including BOM and any malformed suffix.
+    fn visit(&mut self, length: TextIndex) {
+        self.builder.enter_node(
+            syntax_types::kind_bits(Kind::Node(Node::Stylesheet)),
+            FieldCode::from(Field::None),
+            Offset::from(0_u32),
+        );
+        self.scratch.adapter.open.push(OpenFrame {
             node: Node::Stylesheet,
+            id: Position::from(0_u32),
+            next: ChildOrdinal::from(0),
             closing: OpenClosing::AtContent,
         });
-        adapter.parse_events.clear();
-        adapter.parse_diagnostics.clear();
-        adapter.error_text.0.clear();
-        self.content_end = TextIndex(0);
-
-        let mut parser = Parser::new(sheet);
-        self.stylesheet(&mut parser);
-
-        let mut cursor = WriteCursor::default();
-        writer::clear_replay_buffers(&mut self.scratch.adapter);
-
-        if base.0 > 0 {
-            let zero = TextIndex(0);
-            self.put(
-                &cursor,
-                zero,
+        if self.base.0 > 0 && self.builder.token_demand() == TokenDemand::WithTokens {
+            self.lexeme(
                 Kind::Extra(Extra::ByteOrderMark),
-                zero,
-                base,
-                None,
+                schemas::offset(TextIndex(0), self.base),
             );
         }
-        let css_text = CssText(sheet);
-        self.replay_events(&mut cursor, text, css_text, at, base);
-        self.advance(&mut cursor, css_text, at, base, TextIndex(sheet.len()));
-        let read = schemas::offset(base, TextIndex(sheet.len()));
-        if read < length {
-            let start = TextIndex(sheet.len());
-            let end = TextIndex(raw_len.saturating_sub(base.0));
-            self.put(&cursor, base, Kind::Extra(Extra::Error), start, end, None);
-            let diagnostic = ParseDiagnostic::Static {
+        let mut parser = Parser::new(self.text.0);
+        self.stylesheet(&mut parser);
+        let read = TextIndex(self.text.0.len());
+        self.advance(read);
+        let end = TextIndex(length.0.saturating_sub(self.base.0));
+        if read < end {
+            if self.builder.token_demand() == TokenDemand::WithTokens {
+                self.lexeme(Kind::Extra(Extra::Error), schemas::offset(self.base, end));
+            }
+            self.push_diagnostic(ParseDiagnostic::Static {
                 message: ReportText::from(NOT_UTF8),
-                start,
+                start: read,
                 end,
-            };
-            self.emit_diagnostic(&mut cursor, base, diagnostic);
+            });
         }
-        self.numbered_leave(&mut cursor, text, length);
-        self.parser.instruments.leave(mark, &[]);
-        cursor
+        self.builder.leave_node(schemas::offset(self.base, end));
     }
 }

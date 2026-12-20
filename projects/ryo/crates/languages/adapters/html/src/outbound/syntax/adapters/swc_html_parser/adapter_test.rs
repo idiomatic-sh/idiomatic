@@ -130,8 +130,13 @@ fn subject(input: Input) -> Result<Value, Failure> {
     Ok(String::new())
 }
 
+fn projects_only_requested_tokens_across_files() {
+    crate::outbound::syntax::fixtures::contract::check_projection(&contracts::syntax());
+}
+
 #[test]
 fn succeeds() {
+    projects_only_requested_tokens_across_files();
     selected_targets();
     parser_uses_the_selected_source_reader();
     crate::outbound::syntax::fixtures::contract::check(&contracts::syntax());

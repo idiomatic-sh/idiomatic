@@ -5,8 +5,6 @@ use super::types::{ImportNote, ImportPath, ImportSpelling, Note};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::file_view::types::WalkedTree;
-use crate::domain::modfile::interface::TreeOutputServicePort as _;
-use crate::domain::modfile::types::DecodedToken;
 use crate::domain::nodes::types::Node;
 use crate::domain::string_token::interface::StringTokenServicePort;
 use crate::domain::string_token::types::FoundStringToken;
@@ -17,9 +15,11 @@ use crate::fixtures::contract::QuietKit;
 use crate::outbound::notes::adapters::postcard;
 use crate::outbound::notes::interface::NotesOutboundPort as _;
 use ryo_language::Count;
+use ryo_language::FieldCode;
 use ryo_language::FileId;
 use ryo_language::Offset;
 use ryo_language::Position;
+use ryo_language::TreeEventsServicePort as _;
 use ryo_language::TreeReadServicePort as TreeRead;
 use ryo_language::TreesServicePort as FileTrees;
 use ryo_language::author::types::ByteSlice;
@@ -49,21 +49,37 @@ fn check(service: &impl FactNotesServicePort) {
     let mut table = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
     let builder = TreeRead::writer(&mut table, Count::from(syntax_types::kinds().count()));
     let out = &mut *builder;
-    out.enter(Kind::Node(Node::ImportSpec), Offset::from(0_u32));
-    out.enter(Kind::Node(Node::BasicLit), Offset::from(0_u32));
-    out.emit_token(
-        Kind::Token(Token::String),
+    out.enter_node(
+        syntax_types::kind_bits(Kind::Node(Node::ImportSpec)),
+        FieldCode::from(0_u16),
+        Offset::from(0_u32),
+    );
+    out.enter_node(
+        syntax_types::kind_bits(Kind::Node(Node::BasicLit)),
+        FieldCode::from(0_u16),
+        Offset::from(0_u32),
+    );
+    out.token(
+        syntax_types::kind_bits(Kind::Token(Token::String)),
+        FieldCode::from(0_u16),
         Offset::from(0_u32),
         Offset::from(8_u32),
-        DecodedToken::Raw,
     );
-    out.leave(Offset::from(8_u32));
-    out.leave(Offset::from(8_u32));
+    out.leave_node(Offset::from(8_u32));
+    out.leave_node(Offset::from(8_u32));
     // A recovered import may contain a literal without any string token.
-    out.enter(Kind::Node(Node::ImportSpec), Offset::from(9_u32));
-    out.enter(Kind::Node(Node::BasicLit), Offset::from(9_u32));
-    out.leave(Offset::from(10_u32));
-    out.leave(Offset::from(10_u32));
+    out.enter_node(
+        syntax_types::kind_bits(Kind::Node(Node::ImportSpec)),
+        FieldCode::from(0_u16),
+        Offset::from(9_u32),
+    );
+    out.enter_node(
+        syntax_types::kind_bits(Kind::Node(Node::BasicLit)),
+        FieldCode::from(0_u16),
+        Offset::from(9_u32),
+    );
+    out.leave_node(Offset::from(10_u32));
+    out.leave_node(Offset::from(10_u32));
     let built = TreeRead::finished(builder).as_ref();
     let tree = WalkedTree {
         table: built,

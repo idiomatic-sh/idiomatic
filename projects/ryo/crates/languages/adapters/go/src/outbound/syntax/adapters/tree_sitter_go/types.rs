@@ -2,10 +2,12 @@
 
 use crate::domain::grammar::types::{ByteIndex, Index, RawNodes};
 use crate::domain::pieces::types::AstPieces;
+use crate::domain::syntax::types::Kind;
 use crate::domain::tree_shapes::types::ShapeVisitStack;
-use ryo_language::Count;
 use ryo_language::Offset;
 use ryo_language::author::types::ByteSlice;
+use ryo_language::{ByteSpan, ChildOrdinal, Count, Position};
+use std::ops::Range;
 use tree_sitter::Parser;
 /// A spelling the language has no token for: the text the library names an anonymous node by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -92,5 +94,38 @@ pub(crate) struct TreeSitterBuffers {
     /// Reusable DFS stack for `domain::shapes::service::find_into`.
     pub(crate) pending: ShapeVisitStack,
     /// Reusable open-node end-offset stack during tree emission.
-    pub(crate) open_write: Vec<Offset>,
+    pub(crate) open_write: Vec<Container>,
+    /// Native token ranges between structural siblings.
+    pub(crate) runs: Vec<TokenRun>,
+    /// Leaf counts already projected for each container.
+    pub(crate) counts: Vec<ChildOrdinal>,
+}
+
+/// A live Go AST parent.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Container {
+    /// Absolute node id.
+    pub id: Position,
+    /// End of this construct.
+    pub end: Offset,
+    /// Structural child count.
+    pub children: ChildOrdinal,
+}
+
+/// A contiguous slice of native lexemes belonging to a single parent.
+pub(crate) struct TokenRun {
+    /// The parent and preceding node count.
+    pub owner: Container,
+    /// Source interval including any intervening gaps.
+    pub span: ByteSpan,
+    /// Go scanner lexemes in this interval.
+    pub tokens: Range<Count>,
+}
+
+/// One Go token or an uncovered source interval between native tokens.
+pub(super) struct SourcePiece {
+    /// Grammar or trivia kind.
+    pub kind: Kind,
+    /// Byte range in the original file.
+    pub span: ByteSpan,
 }

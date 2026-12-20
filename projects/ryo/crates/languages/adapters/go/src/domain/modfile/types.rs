@@ -1,34 +1,6 @@
 //! The types of the `modfile` concept: what it reads a line of a `go.mod` file into.
 
-use ryo_language::NameText;
-use ryo_language::Offset;
-
-/// Decoded spelling attached to a syntax token, or `Raw` when the raw slice is the spelling.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum DecodedToken<'a> {
-    /// Decoded token text supplied by the reader.
-    Decoded(NameText<'a>),
-    /// Token uses its raw source slice with no separate decoded text.
-    Raw,
-}
-
-impl<'a> From<Option<NameText<'a>>> for DecodedToken<'a> {
-    fn from(value: Option<NameText<'a>>) -> Self {
-        match value {
-            Some(text) => Self::Decoded(text),
-            None => Self::Raw,
-        }
-    }
-}
-
-impl<'a> From<DecodedToken<'a>> for Option<NameText<'a>> {
-    fn from(value: DecodedToken<'a>) -> Self {
-        match value {
-            DecodedToken::Decoded(text) => Some(text),
-            DecodedToken::Raw => None,
-        }
-    }
-}
+use ryo_language::{ChildOrdinal, Offset, Position};
 /// What a piece of a line is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum PieceKind {
@@ -47,6 +19,10 @@ pub(super) enum PieceKind {
 /// A piece of a line: its kind and the bytes of the file it spans.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Piece {
+    /// Absolute containing line, block or file.
+    pub parent: Position,
+    /// Place among all line children.
+    pub ordinal: ChildOrdinal,
     /// What it is.
     pub kind: PieceKind,
     /// Where it starts in the file.
@@ -62,4 +38,12 @@ pub(super) enum OpenedDirective {
     Closed,
     /// A block is open, from where it starts: its lines follow, up to its `)`.
     Open(Offset),
+}
+
+/// Next child position within an open module directive or the file.
+pub(super) struct DirectiveParent {
+    /// Absolute node position in this file.
+    pub id: Position,
+    /// Mixed slot after all preceding nodes and tokens.
+    pub next: ChildOrdinal,
 }

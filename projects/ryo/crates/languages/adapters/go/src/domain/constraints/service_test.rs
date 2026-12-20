@@ -5,8 +5,6 @@ use super::types::{At, Constraint, ConstraintBytes};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::file_view::types::GoFillScratch;
-use crate::domain::modfile::interface::TreeOutputServicePort as _;
-use crate::domain::modfile::types::DecodedToken;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
@@ -17,8 +15,10 @@ use ryo_language::ByteSpan;
 use ryo_language::Count;
 use ryo_language::DirectiveRow;
 use ryo_language::Element;
+use ryo_language::FieldCode;
 use ryo_language::NameText;
 use ryo_language::Offset;
+use ryo_language::TreeEventsServicePort as _;
 use ryo_language::TreeReadServicePort as TreeRead;
 use ryo_language::TreesServicePort as FileTrees;
 type Input = (&'static [u8], usize);
@@ -128,9 +128,18 @@ fn check(service: &impl ConstraintsServicePort) {
     let out = &mut *builder;
     let start = Offset::from(0_u32);
     let end = Offset::from(17_u32);
-    out.enter(Kind::Node(Node::File), start);
-    out.emit_token(Kind::Token(Token::Comment), start, end, DecodedToken::Raw);
-    out.leave(Offset::from(18_u32));
+    out.enter_node(
+        syntax_types::kind_bits(Kind::Node(Node::File)),
+        FieldCode::from(0_u16),
+        start,
+    );
+    out.token(
+        syntax_types::kind_bits(Kind::Token(Token::Comment)),
+        FieldCode::from(0_u16),
+        start,
+        end,
+    );
+    out.leave_node(Offset::from(18_u32));
     let invalid = reading::walked(TreeRead::finished(builder).as_ref(), bytes);
     let at = reading::position(&invalid, Kind::Token(Token::Comment), 0);
     assert_eq!(service.constraint_at(&invalid, at), Constraint::GoBuild);

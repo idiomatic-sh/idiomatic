@@ -13,13 +13,12 @@ use super::types::{Closing, MarkdownText, Passed, Stretch, Within, WriteCursor};
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::{
-    DefinitionRecord, OpenSection, ParserScratch, PendingCarry, TextSlice,
+    Container, DefinitionRecord, Lexeme, OpenSection, ParserScratch, PendingCarry, TextSlice,
 };
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self, Field, Kind, Level};
 use crate::domain::tokens::types::Token;
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
-use ryo_language::Count;
 use ryo_language::FieldCode;
 use ryo_language::Instruments;
 use ryo_language::NameText;
@@ -33,6 +32,9 @@ use ryo_language::connection::errors::WalkError;
 use ryo_language::connection::types::WalkRequest;
 use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort as BoundSyntaxServicePort;
 use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort;
+use ryo_language::{
+    ByteSpan, ChildOrdinal, Count, Position, TokenDemand, TokenProjection, TokenText,
+};
 
 /// The offset of a byte index of the text.
 fn offset(index: Count) -> Offset {
@@ -293,25 +295,41 @@ impl<
             .walk
             .numbered_open
             .last()
-            .map_or(Field::None, |parent| Field::from((*parent, kind)));
+            .map_or(Field::None, |parent| Field::from((parent.kind, kind)));
         FieldCode::from(role)
     }
 
-    /// Emits a plain token of `kind` over `from..to`.
-    fn emit_token(&mut self, kind: Kind, from: Offset, to: Offset) {
+    /// Advance the mixed sibling cursor when entering a child node.
+    fn open_node(&mut self, kind: Kind, start: Offset) {
         let field = self.field(kind);
-        self.builder.token(types::kind_bits(kind), field, from, to);
+        let id = Position::from(u32::try_from(self.builder.kind_codes().len()).unwrap_or(u32::MAX));
+        if let Some(parent) = self.scratch.walk.numbered_open.last_mut() {
+            parent.next = ChildOrdinal::from(u32::from(parent.next).saturating_add(1));
+        }
+        self.builder
+            .enter_node(types::kind_bits(kind), field, start);
+        self.scratch.walk.numbered_open.push(Container {
+            kind,
+            id,
+            next: ChildOrdinal::from(0),
+        });
     }
 
-    /// Emits a token of `kind` over `from..to` and records its decoded text.
-    fn emit_decoded(&mut self, kind: Kind, from: Offset, to: Offset, text: NameText<'_>) {
-        let field = self.field(kind);
-        self.builder.token(types::kind_bits(kind), field, from, to);
-        self.parser
-            .view
-            .record(&mut self.scratch.decodings, from, to, text);
+    /// Retain only the requested parser leaves. Node events go directly to the writer.
+    fn lexeme(&mut self, kind: Kind, end: Offset) {
+        if self.builder.token_demand() == TokenDemand::WithTokens
+            && let Some(parent) = self.scratch.walk.numbered_open.last_mut()
+        {
+            self.scratch.walk.lexemes.push(Lexeme {
+                parent: parent.id,
+                ordinal: parent.next,
+                container: parent.kind,
+                kind,
+                end,
+            });
+            parent.next = ChildOrdinal::from(u32::from(parent.next).saturating_add(1));
+        }
     }
-
     /// Emits a plain gap slice as whitespace or markup (attaching any pending carried text to the
     /// first non-whitespace markup token).
     fn emit_plain(&mut self, source: ByteSlice<'_>, from: Offset, to: Offset) {
@@ -323,16 +341,10 @@ impl<
             )
             .unwrap_or_default();
         if bytes.iter().all(|byte| WHITE_SPACE.contains(byte)) {
-            self.emit_token(Kind::Token(Token::Whitespace), from, to);
+            self.lexeme(Kind::Token(Token::Whitespace), to);
         } else if self.scratch.walk.pending_state == PendingCarry::Carrying {
             self.scratch.walk.pending_state = PendingCarry::Empty;
-            let field = self.field(Kind::Extra(Extra::Markup));
-            self.builder.token(
-                types::kind_bits(Kind::Extra(Extra::Markup)),
-                field,
-                from,
-                to,
-            );
+            self.lexeme(Kind::Extra(Extra::Markup), to);
             self.parser.view.record(
                 &mut self.scratch.decodings,
                 from,
@@ -340,7 +352,7 @@ impl<
                 NameText::from(self.scratch.walk.pending_text.0.as_str()),
             );
         } else {
-            self.emit_token(Kind::Extra(Extra::Markup), from, to);
+            self.lexeme(Kind::Extra(Extra::Markup), to);
         }
     }
 
@@ -366,13 +378,7 @@ impl<
             let next = self.scratch.walk.definitions.get(cursor.passed.0).copied();
             if let Some(record) = next.filter(|record| record.start <= position) {
                 let stop = record.end.min(to);
-                let field = self.field(Kind::Node(Node::Definition));
-                self.builder.token(
-                    types::kind_bits(Kind::Node(Node::Definition)),
-                    field,
-                    position,
-                    stop,
-                );
+                self.lexeme(Kind::Node(Node::Definition), stop);
                 let label = self
                     .scratch
                     .walk
@@ -402,7 +408,9 @@ impl<
     fn fill_to(&mut self, cursor: &mut WriteCursor, source: ByteSlice<'_>, to: Offset) {
         if to > cursor.end {
             let from = cursor.end;
-            self.fill_gap(cursor, source, from, to);
+            if self.builder.token_demand() == TokenDemand::WithTokens {
+                self.fill_gap(cursor, source, from, to);
+            }
             cursor.end = to;
         }
     }
@@ -416,16 +424,13 @@ impl<
         start: Offset,
     ) {
         self.fill_to(cursor, source, start);
-        let field = self.field(kind);
-        self.builder
-            .enter_node(types::kind_bits(kind), field, start.max(cursor.end));
-        self.scratch.walk.numbered_open.push(kind);
+        self.open_node(kind, start.max(cursor.end));
     }
 
     /// Closes the innermost open node at the end of the last emitted token.
     fn leave(&mut self, cursor: &WriteCursor) {
         self.builder.leave_node(cursor.end);
-        let _: Option<Kind> = self.scratch.walk.numbered_open.pop();
+        let _: Option<Container> = self.scratch.walk.numbered_open.pop();
     }
 
     /// Emits a token of `kind` over `start..end` after filling any preceding gap.
@@ -440,7 +445,7 @@ impl<
         self.fill_to(cursor, source, start);
         let clamped_start = start.max(cursor.end);
         let clamped_end = end.max(clamped_start);
-        self.emit_token(kind, clamped_start, clamped_end);
+        self.lexeme(kind, clamped_end);
         cursor.end = clamped_end;
     }
 
@@ -457,7 +462,15 @@ impl<
         self.fill_to(cursor, source, start);
         let clamped_start = start.max(cursor.end);
         let clamped_end = end.max(clamped_start);
-        self.emit_decoded(kind, clamped_start, clamped_end, text);
+        self.lexeme(kind, clamped_end);
+        if self.builder.token_demand() == TokenDemand::WithTokens {
+            self.parser.view.record(
+                &mut self.scratch.decodings,
+                clamped_start,
+                clamped_end,
+                text,
+            );
+        }
         cursor.end = clamped_end;
     }
 
@@ -468,6 +481,9 @@ impl<
 
     /// Sets the pending carried text to be attached to the next non-whitespace markup token.
     fn set_pending(&mut self, text: NameText<'_>) {
+        if self.builder.token_demand() == TokenDemand::NodesOnly {
+            return;
+        }
         self.scratch.walk.pending_text.0.clear();
         self.scratch
             .walk
@@ -500,8 +516,7 @@ impl<
         let read = offset(read);
         self.fill_to(cursor, source, read);
         if length > cursor.end {
-            let from = cursor.end;
-            self.emit_token(Kind::Extra(Extra::Error), from, length);
+            self.lexeme(Kind::Extra(Extra::Error), length);
             cursor.end = length;
         }
         self.builder.leave_node(length);
@@ -509,7 +524,7 @@ impl<
         // invalid UTF-8. Only the root pushed at the start of read can remain at this point.
         let root = self.scratch.walk.numbered_open.pop();
         debug_assert_eq!(
-            root,
+            root.map(|parent| parent.kind),
             Some(Kind::Node(Node::Root)),
             "the final construct must be the document root"
         );
@@ -529,6 +544,10 @@ impl<
 > BoundSyntaxServicePort for SyntaxPulldownCmarkReader<'_, Tree, I, S, V>
 {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
+        let demand = self.builder.token_demand();
+        self.builder.defer_tokens();
+        self.scratch.walk.lexemes.clear();
+        self.scratch.walk.numbered_open.clear();
         self.scratch.decodings.places.clear();
         self.scratch.decodings.text.0.clear();
         let bytes: &[u8] = request.source.into();
@@ -540,36 +559,32 @@ impl<
         let content = MarkdownText(<&str>::from(
             self.parser.source.readable_text(request.source).0,
         ));
-        self.builder.enter_node(
-            types::kind_bits(Kind::Node(Node::Root)),
-            FieldCode::from(Field::None),
-            Offset::from(0_u32),
-        );
+        self.open_node(Kind::Node(Node::Root), Offset::from(0_u32));
         let parser = Parser::new_ext(content.0, OPTIONS);
         self.scratch.walk.definitions.clear();
         self.scratch.walk.definition_labels.0.clear();
-        for (label, definition) in parser.reference_definitions().iter() {
-            let label_start = self.scratch.walk.definition_labels.0.len();
-            self.scratch.walk.definition_labels.0.push_str(label);
-            let label_end = self.scratch.walk.definition_labels.0.len();
-            self.scratch.walk.definitions.push(DefinitionRecord {
-                start: offset(Count::from(definition.span.start)),
-                end: offset(Count::from(definition.span.end)),
-                label: TextSlice {
-                    start: Count::from(label_start),
-                    end: Count::from(label_end),
-                },
-            });
+        if demand == TokenDemand::WithTokens {
+            for (label, definition) in parser.reference_definitions().iter() {
+                let label_start = self.scratch.walk.definition_labels.0.len();
+                self.scratch.walk.definition_labels.0.push_str(label);
+                let label_end = self.scratch.walk.definition_labels.0.len();
+                self.scratch.walk.definitions.push(DefinitionRecord {
+                    start: offset(Count::from(definition.span.start)),
+                    end: offset(Count::from(definition.span.end)),
+                    label: TextSlice {
+                        start: Count::from(label_start),
+                        end: Count::from(label_end),
+                    },
+                });
+            }
+            self.scratch
+                .walk
+                .definitions
+                .sort_unstable_by_key(|record| record.start);
         }
-        self.scratch
-            .walk
-            .definitions
-            .sort_unstable_by_key(|record| record.start);
         self.scratch.walk.open.clear();
         self.scratch.walk.sections.clear();
         self.scratch.walk.pending_state = PendingCarry::Empty;
-        self.scratch.walk.numbered_open.clear();
-        self.scratch.walk.numbered_open.push(Kind::Node(Node::Root));
 
         let mut cursor = WriteCursor {
             passed: Passed(0),
@@ -591,6 +606,25 @@ impl<
             offset(Count::from(bytes.len())),
         );
 
+        if demand == TokenDemand::WithTokens {
+            let mut start = Offset::from(0_u32);
+            let tokens = self.scratch.walk.lexemes.drain(..).map(|leaf| {
+                let span = ByteSpan {
+                    start,
+                    end: leaf.end,
+                };
+                start = leaf.end;
+                TokenProjection {
+                    parent: leaf.parent,
+                    ordinal: leaf.ordinal,
+                    kind: types::kind_bits(leaf.kind),
+                    field: FieldCode::from(Field::from((leaf.container, leaf.kind))),
+                    span,
+                    text: TokenText::AsWritten,
+                }
+            });
+            let _mixed = self.builder.materialize_tokens(tokens);
+        }
         let accepted = content.0.len() == bytes.len();
         if !accepted {
             self.builder.diagnose(

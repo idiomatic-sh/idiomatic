@@ -74,6 +74,7 @@ impl<I: Instruments> WalkScratchServicePort for BuffersService<I> {
         let stacks_cap = Count::from(SOFT_CAP_STACKS);
         clear_and_shrink_vec(&mut state.parser.walk.open, stacks_cap);
         clear_and_shrink_vec(&mut state.parser.walk.sections, stacks_cap);
+        clear_and_shrink_vec(&mut state.parser.walk.lexemes, stacks_cap);
         clear_and_shrink_vec(&mut state.parser.walk.numbered_open, stacks_cap);
         clear_and_shrink_vec(&mut state.parser.walk.definitions, stacks_cap);
         for buf in [

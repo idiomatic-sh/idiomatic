@@ -1,11 +1,11 @@
 //! A fixture parser for a package clause and unreadable input.
 
 use crate::domain::extras::types::Extra;
-use crate::domain::modfile::interface::TreeOutputServicePort as Output;
-use crate::domain::modfile::types::DecodedToken;
 use crate::domain::nodes::types::Node;
+use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
+use ryo_language::FieldCode;
 use ryo_language::Instruments;
 use ryo_language::Offset;
 use ryo_language::TreeReadServicePort as TreeRead;
@@ -47,7 +47,11 @@ impl<Tree: TreeRead> BoundSyntaxServicePort for SyntaxFakeReader<'_, Tree> {
         let at = |index: usize| Offset::from(u32::try_from(index).expect("small fixture"));
         let end = at(source.len());
         let out = &mut *self.out;
-        out.enter(Kind::Node(Node::File), at(0));
+        out.enter_node(
+            syntax_types::kind_bits(Kind::Node(Node::File)),
+            FieldCode::from(0_u16),
+            at(0),
+        );
         match source
             .strip_prefix(b"package ")
             .and_then(|tail| tail.strip_suffix(b"\n"))
@@ -56,50 +60,49 @@ impl<Tree: TreeRead> BoundSyntaxServicePort for SyntaxFakeReader<'_, Tree> {
                 let keyword = b"package".len();
                 let start = keyword + 1;
                 let stop = start + name.len();
-                Output::emit_token(
-                    out,
-                    Kind::Token(Token::Package),
+                out.token(
+                    syntax_types::kind_bits(Kind::Token(Token::Package)),
+                    FieldCode::from(0_u16),
                     at(0),
                     at(keyword),
-                    DecodedToken::Raw,
                 );
-                Output::emit_token(
-                    out,
-                    Kind::Extra(Extra::Whitespace),
+                out.token(
+                    syntax_types::kind_bits(Kind::Extra(Extra::Whitespace)),
+                    FieldCode::from(0_u16),
                     at(keyword),
                     at(start),
-                    DecodedToken::Raw,
                 );
-                out.enter(Kind::Node(Node::Ident), at(start));
-                Output::emit_token(
-                    out,
-                    Kind::Token(Token::Ident),
+                out.enter_node(
+                    syntax_types::kind_bits(Kind::Node(Node::Ident)),
+                    FieldCode::from(0_u16),
+                    at(start),
+                );
+                out.token(
+                    syntax_types::kind_bits(Kind::Token(Token::Ident)),
+                    FieldCode::from(0_u16),
                     at(start),
                     at(stop),
-                    DecodedToken::Raw,
                 );
-                out.leave(at(stop));
-                Output::emit_token(
-                    out,
-                    Kind::Extra(Extra::Whitespace),
+                out.leave_node(at(stop));
+                out.token(
+                    syntax_types::kind_bits(Kind::Extra(Extra::Whitespace)),
+                    FieldCode::from(0_u16),
                     at(stop),
                     end,
-                    DecodedToken::Raw,
                 );
             }
             None if source.is_empty() => {}
             None => {
-                Output::emit_token(
-                    out,
-                    Kind::Extra(Extra::Error),
+                out.token(
+                    syntax_types::kind_bits(Kind::Extra(Extra::Error)),
+                    FieldCode::from(0_u16),
                     at(0),
                     end,
-                    DecodedToken::Raw,
                 );
-                Output::report(out, "unreadable package".into(), at(0), end);
+                out.diagnose(at(0), end, "unreadable package".into());
             }
         }
-        out.leave(end);
+        out.leave_node(end);
         Ok(())
     }
 }

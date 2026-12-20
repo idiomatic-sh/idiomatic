@@ -14,14 +14,19 @@ use ryo_language::FileSummary;
 use ryo_language::Instruments;
 use ryo_language::Position;
 use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::TreeReportsServicePort as _;
 use ryo_language::TreesServicePort as FileTrees;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::author::types::SourcePath;
+use ryo_language::author::types::ValidatedSource;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::connection::types::FieldRequest;
 use ryo_language::connection::types::WalkRequest;
 use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort as _;
 use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort;
+use ryo_language::{
+    FieldCode, KindBits, Offset, TokenDemand, TokenState, TokenText, TreeEventsServicePort as _,
+};
 
 /// What a row of the contract is given: html text.
 type Input = &'static str;
@@ -187,4 +192,124 @@ where
         }
         found
     })
+}
+
+/// Check the numbered contract on a single worker, including abandonment before a root closes.
+pub(crate) fn check_projection<S>(adapter: &S)
+where
+    S: SyntaxReadServicePort<QuietKit>,
+{
+    let mut scratch = adapter.scratch();
+    let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
+    let kinds = Count::from(256_usize);
+    let abandoned = tree.projected_writer(kinds, TokenDemand::WithTokens, Count::from(1_usize));
+    abandoned.defer_tokens();
+    abandoned.enter_node(
+        KindBits::from(0_u16),
+        FieldCode::from(0_u16),
+        Offset::from(0_u32),
+    );
+    abandoned.diagnose(Offset::from(0_u32), Offset::from(1_u32), "abandoned".into());
+    let sample = b"<p>&amp;</p>".as_slice();
+    let bad = b"<b>\xffz".as_slice();
+    for bytes in [sample, bad, b"", sample] {
+        let source = ValidatedSource::from(ByteSlice::from(bytes));
+        let request = WalkRequest {
+            path: SourcePath::from("fixture.html"),
+            source: ByteSlice::from(&source),
+            file: FileId::from(1_u32),
+            fields: FieldRequest::Wanted,
+        };
+        let mut prefix = Vec::new();
+        let mut reports = Vec::new();
+        for demand in [TokenDemand::NodesOnly, TokenDemand::WithTokens] {
+            let writer = tree.projected_writer(kinds, demand, Count::from(bytes.len()));
+            S::Reader::from((adapter, &mut *writer, &mut scratch))
+                .read(&request)
+                .expect("recover syntax");
+            assert_eq!(writer.token_demand(), demand);
+            let view = writer.finished();
+            let summary = FileSummary::from(view.as_ref());
+            let nodes = u32::try_from(usize::from(summary.nodes)).expect("small tree");
+            let elements = u32::try_from(usize::from(summary.elements)).expect("small tree");
+            let structure = (0..nodes)
+                .map(Position::from)
+                .map(|id| {
+                    (
+                        view.kind_of(id),
+                        view.parent_of(id),
+                        view.span_of(id),
+                        view.field_of(id),
+                        view.implied_of(id),
+                    )
+                })
+                .collect::<Vec<_>>();
+            let errors = view
+                .diagnostics()
+                .map(|error| {
+                    (
+                        error.start,
+                        error.end,
+                        <&str>::from(error.message).to_owned(),
+                    )
+                })
+                .collect::<Vec<_>>();
+            assert!(errors.iter().all(|(_, _, text)| text != "abandoned"));
+            let malformed_tail = bytes.len().checked_sub(2).is_some_and(|start| {
+                errors.iter().any(|(from, to, _)| {
+                    usize::try_from(u32::from(*from)) == Ok(start)
+                        && usize::try_from(u32::from(*to)) == Ok(bytes.len())
+                })
+            });
+            assert_eq!(malformed_tail, bytes == bad);
+            if demand == TokenDemand::NodesOnly {
+                assert_eq!(view.token_state(), TokenState::Deferred);
+                assert_eq!(elements, nodes);
+                prefix = structure;
+                reports = errors;
+                continue;
+            }
+            assert_eq!(view.token_state(), TokenState::Materialized);
+            assert_eq!(structure, prefix);
+            assert_eq!(errors, reports);
+            for parent in (0..nodes).map(Position::from) {
+                for (index, &child) in view.children_of(parent).iter().enumerate() {
+                    assert_eq!(view.parent_of(child), parent);
+                    assert_eq!(
+                        usize::try_from(u32::from(view.ordinal_of(child))),
+                        Ok(index)
+                    );
+                }
+            }
+            if bytes == sample {
+                check_slots(view, nodes, elements);
+            }
+        }
+    }
+}
+
+/// Pin parser order and mixed child slots independently of the writer.
+fn check_slots(view: &impl TreeRead, nodes: u32, elements: u32) {
+    let decoded = (nodes..elements)
+        .map(Position::from)
+        .filter_map(|id| match view.decoded_of(id) {
+            TokenText::Decoded(value) => Some(<&str>::from(value)),
+            TokenText::AsWritten => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(decoded.last(), Some(&"&"));
+    let written = (nodes..elements)
+        .map(Position::from)
+        .filter(|&id| view.decoded_of(id) == TokenText::AsWritten)
+        .map(|id| {
+            let span = view.span_of(id);
+            (
+                u32::from(view.parent_of(id)),
+                u32::from(view.ordinal_of(id)),
+                u32::from(span.start),
+                u32::from(span.end),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(written, [(0, 1, 0, 3), (0, 2, 3, 8), (0, 3, 8, 12)]);
 }

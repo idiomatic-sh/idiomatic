@@ -493,7 +493,7 @@ fn check_source_reader() {
 
 /// Verify diagnostics, tree structure, field roles, and scratch reuse on mixed malformed input:
 /// BOM + nested-block error + rule-body recovery + stylesheet recovery + at-rule after recovery + non-UTF-8 tail.
-fn check_mixed_malformed_replay() {
+fn check_mixed_malformed_projection() {
     let mut source = Vec::new();
     source.extend_from_slice("\u{feff}".as_bytes());
     let bracket_offset = source.len() + "a { width: calc(1px ".len();
@@ -616,11 +616,18 @@ fn assert_mixed_elements(
     }
 }
 
+fn projects_only_requested_tokens_across_files() {
+    crate::outbound::syntax::fixtures::contract::check_projection(
+        &crate::fixtures::contracts::syntax(),
+    );
+}
+
 #[test]
 fn succeeds() {
+    projects_only_requested_tokens_across_files();
     check_incomplete_standard();
     check_source_reader();
-    check_mixed_malformed_replay();
+    check_mixed_malformed_projection();
     crate::outbound::syntax::fixtures::contract::check(&crate::fixtures::contracts::syntax());
     cases::run(CASES, Word::Succeeds, subject);
 }

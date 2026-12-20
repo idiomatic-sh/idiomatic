@@ -82,18 +82,9 @@ pub(crate) const IMPORT: &str = "import";
 /// The function that writes a url in quotes, `url("a.png")`, as the library decodes its name.
 pub(super) const URL: &str = "url";
 
-/// Empty text fallback for non-token declaration words.
-pub(super) const EMPTY: &str = "";
-
 /// Preserve the original replay clock across the move into the parser adapter.
 pub(super) const POINT_SHEET_INTO: &str =
     "ryo_css::outbound::syntax::adapters::cssparser::writer::service::SheetWriter.sheet_into";
-
-/// Maximum structural parse event capacity retained by the `cssparser` adapter across files.
-pub(super) const SOFT_CAP_PARSE_EVENTS: usize = 4_096;
-
-/// Maximum diagnostic event capacity retained by the `cssparser` adapter across files.
-pub(super) const SOFT_CAP_PARSE_DIAGNOSTICS: usize = 1_024;
 
 /// Maximum parser worklist vector capacity retained by the `cssparser` adapter across files.
 pub(super) const SOFT_CAP_PARSE_ITEMS: usize = 1_024;

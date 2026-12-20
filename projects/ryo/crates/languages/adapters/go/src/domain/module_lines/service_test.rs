@@ -6,7 +6,7 @@ use crate::cases::{self, Case, CaseName, Expect, Word};
 use crate::domain::extras::types::Extra;
 use crate::domain::literals::types::Unquoted;
 use crate::domain::modfile::interface::ModfileServicePort;
-use crate::domain::modfile::interface::{ModuleReadServicePort as _, TreeOutputServicePort};
+use crate::domain::modfile::interface::ModuleReadServicePort as _;
 use crate::domain::modules::types::{ModuleMapping, RequiredLine};
 use crate::domain::syntax::types::{self, Kind};
 use crate::fixtures::contract::QuietKit;
@@ -118,7 +118,7 @@ fn each_requirement_closes_its_clock_before_returning_to_the_consumer() {
     );
 }
 
-fn read<S>(service: &S, out: &mut impl TreeOutputServicePort, source: ByteSlice<'_>)
+fn read<S>(service: &S, out: &mut impl TreeRead, source: ByteSlice<'_>)
 where
     S: ModfileServicePort,
 {

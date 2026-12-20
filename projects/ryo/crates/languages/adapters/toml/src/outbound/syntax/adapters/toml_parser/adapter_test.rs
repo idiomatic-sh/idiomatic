@@ -758,8 +758,20 @@ fn check_depth_boundaries() {
     assert!(tables.contains(&(Kind::Token(Token::UnquotedKey), "tail".to_owned())));
 }
 
+fn projects_only_requested_tokens_across_files() {
+    crate::outbound::syntax::fixtures::contract::check_projection(&contracts::build_syntax(
+        QuietKit,
+        views::new(
+            QuietKit,
+            ryo_provider_fixtures::dictionaries(QuietKit),
+            ryo_provider_fixtures::cells(QuietKit),
+        ),
+    ));
+}
+
 #[test]
 fn succeeds() {
+    projects_only_requested_tokens_across_files();
     check_adapter_buffer_caps();
     check_depth_boundaries();
     check_source_reader();
