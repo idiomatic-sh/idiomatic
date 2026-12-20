@@ -7,6 +7,7 @@ use crate::domain::node::types::WalkedAst;
 use crate::domain::node_fields::interface::NodeFieldsServicePort;
 use crate::domain::string_annotations::interface::StringAnnotationsServicePort;
 use crate::settings::Settings;
+use ryo_language::author::types::ValidatedSource;
 use ryo_language::connection::types::WalkRequest;
 use ryo_language::{Instruments, TreeReadServicePort as TreeRead};
 
@@ -94,7 +95,7 @@ impl<
 {
     fn parse(&mut self, request: &WalkRequest<'_>) -> WalkedAst {
         self.walked(&WalkInput {
-            text: request.source,
+            text: ValidatedSource::from(request.source),
             source_kind: PythonSourceKind::from(request.path),
             emit_fields: request.fields,
         })

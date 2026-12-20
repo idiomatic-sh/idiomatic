@@ -126,7 +126,7 @@ pub(crate) fn viewed(
     fixture: &mut ModelFixture<impl TreeRead>,
     source: &str,
     file: FileId,
-    visit: &mut dyn FnMut(&mut FixtureView<'_>),
+    visit: &mut impl FnMut(&mut FixtureView<'_>),
 ) {
     let parsed = model_walk::parsed(source, fixture.settings);
     let indexed = IndexedModel::new(fixture, &parsed);

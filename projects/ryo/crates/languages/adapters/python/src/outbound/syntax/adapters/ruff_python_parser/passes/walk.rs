@@ -4,12 +4,10 @@ use super::super::constants::{
     INVALID_UTF8, NOT_UTF8, PARSER_ERROR, RETAINED_WALK_NODE_CAP, UNSUPPORTED_SYNTAX,
 };
 use super::super::types::{
-    ByteIndex, DecodedSource, EmbeddedDone, FutureAnnotations, FutureDirectives, ModuleWalkOutput,
-    ParserRefusal, Readable, WalkInput,
+    ByteIndex, FutureAnnotations, FutureDirectives, ParserRefusal, Readable, WalkInput,
 };
 use super::annotation::AnnotationCheckServicePort as _;
 use super::declaration::DeclarationCheckServicePort as _;
-use super::embedded;
 use super::embedded::EmbeddedWriterServicePort as _;
 use super::future::FutureImportsCheckServicePort as _;
 use super::lexical;
@@ -22,14 +20,11 @@ use super::{RuffPasses, RuffReader};
 use crate::domain::language::types::PythonSourceKind;
 use crate::domain::model::types::TextBuffer;
 use crate::domain::model::types::{AnnotatedDeclarations, BindingAnnotationTiming};
-use crate::domain::model_lexical::types::EmbeddedSite;
 use crate::domain::model_lexical::types::TypedTree;
 use crate::domain::model_view::types::Built;
 use crate::domain::node::interface::NodeServicePort;
-use crate::domain::node::types::HostPositions;
-use crate::domain::node::types::{
-    StringSite, TypedNodes, WalkBuffers, WalkedAst, WalkedTree, Wholeness,
-};
+use crate::domain::node::types::{HostPositions, StringSite};
+use crate::domain::node::types::{WalkBuffers, WalkedAst, WalkedAstView, Wholeness};
 use crate::domain::node_fields::interface::NodeFieldsServicePort;
 use crate::domain::string_annotations::interface::StringAnnotationsServicePort;
 use crate::domain::string_annotations::types::FormSource;
@@ -63,44 +58,6 @@ const fn parse_impact(lexical: SyntaxCompleteness) -> TreeImpact {
     }
 }
 
-/// Flattens reverse-ordered embedded rounds into segment write order without extra allocation in
-/// the common 0-round and 1-round cases.
-fn flatten_embedded_rounds(mut rounds: Vec<Vec<ModExpression>>) -> Vec<ModExpression> {
-    if rounds.len() <= 1 {
-        return rounds.pop().unwrap_or_default();
-    }
-    let total = rounds.iter().map(Vec::len).sum();
-    let mut out = Vec::with_capacity(total);
-    for round in rounds.into_iter().rev() {
-        out.extend(round);
-    }
-    out
-}
-
-/// Result of walking the top-level module into the bound table before dropping `Parsed<Mod>`'s tokens.
-struct ModuleWalkDone {
-    /// Parent position per module syntax node.
-    parents: Vec<Position>,
-    /// Subtree end position per module syntax node.
-    ends: Vec<Position>,
-    /// String literal sites discovered in the module.
-    strings: Vec<StringSite>,
-    /// Imported alias positions discovered in the module.
-    imports: Vec<Position>,
-    /// Embedded segment buffer carried through from `WalkBuffers`.
-    segments: Vec<EmbeddedSite>,
-    /// Open node end offsets carried through from `WalkBuffers`.
-    open_ends: Vec<Offset>,
-    /// Host position scratch buffer carried through from `WalkBuffers`.
-    hosts: HostPositions,
-    /// Whether the module postpones annotation evaluation.
-    annotations: BindingAnnotationTiming,
-    /// Whether declarations without values bind names.
-    declarations: AnnotatedDeclarations,
-    /// Syntax and lexical completeness of the module.
-    completeness: Wholeness,
-}
-
 /// Clears `buf` and retains its allocation only if capacity stays within `RETAINED_WALK_NODE_CAP`.
 pub(in super::super) fn return_bounded<T>(mut buf: Vec<T>) -> Vec<T> {
     if buf.capacity() > RETAINED_WALK_NODE_CAP {
@@ -111,16 +68,6 @@ pub(in super::super) fn return_bounded<T>(mut buf: Vec<T>) -> Vec<T> {
     }
 }
 
-/// Scratch vectors carried from one round of nested string annotations to the next.
-struct StringBuffers<'p> {
-    /// Unclosed nodes while the segment is written.
-    open_ends: Vec<Offset>,
-    /// Positions selected by the language for this round.
-    hosts: HostPositions,
-    /// Borrowed source texts used by nested segments.
-    texts: Vec<NameText<'p>>,
-}
-
 impl<
     I: Instruments,
     N: NodeFieldsServicePort,
@@ -129,119 +76,37 @@ impl<
     H: StringAnnotationsServicePort,
 > RuffReader<'_, RuffPasses<I, N, G>, T, H>
 {
-    /// Walks `input.text` into the bound syntax table, reports diagnostics in order, drops the module's
-    /// token stream before string-annotation embedding and tree publication, and returns the
-    /// walked AST.
+    /// Keep Ruff's parse alive through the module and all its embedded annotations.
     pub(in super::super) fn walked(&mut self, input: &WalkInput<'_>) -> WalkedAst {
         let buffers = std::mem::take(&mut self.state.scratch.walk);
-        let Readable(source) = lexical::readable(input.text);
-        let decoded = DecodedSource(source);
+        let decoded = lexical::readable(&input.text);
         let parsed = self.parse_module(&decoded, input.source_kind);
-        let module_done = self.walk_module(input, buffers, &decoded, &parsed);
-        // Drop the module's token stream and parser diagnostics immediately, before string-annotation
-        // embedding writes into the bound table and before the reader publishes the completed tree.
-        let module = parsed.into_syntax();
-        let text = NameText::from(decoded.0.as_ref());
-        let EmbeddedDone {
-            embedded_rounds,
-            node_count,
-            parents,
-            ends,
-            segments,
-            annotations,
-            declarations,
-            completeness,
-            buffers: walk_buffers,
-        } = if module_done.strings.is_empty() {
-            let node_count = Count::from(module_done.parents.len());
-            EmbeddedDone {
-                embedded_rounds: Vec::new(),
-                node_count,
-                parents: module_done.parents,
-                ends: module_done.ends,
-                segments: module_done.segments,
-                annotations: module_done.annotations,
-                declarations: module_done.declarations,
-                completeness: module_done.completeness,
-                buffers: WalkBuffers {
-                    parents: Vec::new(),
-                    ends: Vec::new(),
-                    strings: return_bounded(module_done.strings),
-                    imports: return_bounded(module_done.imports),
-                    segments: Vec::new(),
-                    open_ends: return_bounded(module_done.open_ends),
-                    hosts: HostPositions(return_bounded(module_done.hosts.0)),
-                },
-            }
-        } else {
-            let mut nodes = TypedNodes(Vec::with_capacity(module_done.parents.len()));
-            self.config.nodes.collect_mod_nodes(&module, &mut nodes);
-            let tree = WalkedTree {
-                nodes,
-                parents: module_done.parents,
-                ends: module_done.ends,
-                annotations: module_done.annotations,
-                declarations: module_done.declarations,
-                strings: module_done.strings,
-                imports: module_done.imports,
-                segments: module_done.segments,
-                text,
-                completeness: module_done.completeness,
-            };
-            self.embedded(
-                tree,
-                StringBuffers {
-                    open_ends: module_done.open_ends,
-                    hosts: module_done.hosts,
-                    texts: Vec::new(),
-                },
-                input.emit_fields,
-            )
+        let mut ast = self.walk_module(input, buffers, &decoded, parsed);
+        ast.recovered = match decoded.0 {
+            Cow::Borrowed(_) => None,
+            Cow::Owned(recovered) => Some(TextBuffer(recovered)),
         };
-        let embedded_exprs = flatten_embedded_rounds(embedded_rounds);
-        let ast = WalkedAst {
-            module: Some(module),
-            embedded: embedded_exprs,
-            node_count,
-            parents,
-            ends,
-            segments,
-            annotations,
-            declarations,
-            recovered: match decoded.0 {
-                Cow::Borrowed(_) => None,
-                Cow::Owned(recovered) => Some(TextBuffer(recovered)),
-            },
-            completeness,
-        };
-        self.state.scratch.walk = walk_buffers;
         ast
     }
 
-    /// The places of the strings the walk met since it last asked that the language reads as type expressions.
-    fn type_hosts(&mut self, tree: &WalkedTree<'_>, hosts: &mut HostPositions) {
+    /// Select hosts using the semantic view of the enclosing expressions.
+    fn type_hosts(
+        &mut self,
+        typed: TypedTree<'_, '_>,
+        imports: &[Position],
+        strings: &[StringSite],
+        hosts: &mut HostPositions,
+    ) {
         let scratch = &mut *self.state.scratch;
         let built = &mut *self.state.built;
         *built = Built::default();
-        hosts.0.clear();
-        if tree.strings.is_empty() {
-            return;
-        }
-        let strings_examined = u64::try_from(tree.strings.len()).unwrap_or(u64::MAX);
+        let strings_examined = u64::try_from(strings.len()).unwrap_or(u64::MAX);
         let model_mark = self
             .config
             .instruments
             .enter(PointName::from(PythonPoint::WalkModel));
-        let typed = TypedTree {
-            segments: &tree.segments,
-            parents: &tree.parents,
-            ends: &tree.ends,
-            nodes: &tree.nodes,
-            annotations: tree.annotations,
-            declarations: tree.declarations,
-        };
         self.annotations
-            .form_imports(typed, &tree.imports, &mut scratch.forms);
+            .form_imports(typed, imports, &mut scratch.forms);
         self.annotations.type_strings(
             &mut FormSource {
                 tree: typed,
@@ -250,7 +115,7 @@ impl<
                 built,
                 path: &mut scratch.path,
             },
-            &tree.strings,
+            strings,
             hosts,
         );
         self.config.instruments.leave(
@@ -273,10 +138,9 @@ impl<
     }
 
     /// Reports each interval of bytes that is not UTF-8, where the parser received replacement text; answers how many there are.
-    fn report_invalid_utf8(&mut self, source: ByteSlice<'_>) -> Count {
-        let checked = ValidatedSource::from(source);
+    fn report_invalid_utf8(&mut self, source: &ValidatedSource<'_>) -> Count {
         let mut count = 0_usize;
-        for span in InvalidSequences::from(&checked) {
+        for span in InvalidSequences::from(source) {
             self.builder.diagnose_with_metadata(
                 lexical::offset(ByteIndex(span.start)),
                 lexical::offset(ByteIndex(span.end)),
@@ -369,53 +233,54 @@ impl<
         }
     }
 
-    /// Selects the host strings for this round and keeps the enclosing AST alive
-    /// while nested annotations borrow from it.
-    fn embedded<'p>(
+    /// Each round selects the next hosts before growing the tree. Keep only the current
+    /// round's borrowed literals while writing, releasing the semantic index first.
+    fn embedded(
         &mut self,
-
-        mut tree: WalkedTree<'p>,
-        buffers: StringBuffers<'p>,
+        module: &Mod,
+        annotations: BindingAnnotationTiming,
+        declarations: AnnotatedDeclarations,
+        buffers: &mut WalkBuffers,
+        source: NameText<'_>,
         emit_fields: FieldRequest,
-    ) -> EmbeddedDone {
-        let StringBuffers {
-            mut open_ends,
-            mut hosts,
-            mut texts,
-        } = buffers;
-        hosts.0.clear();
-        self.type_hosts(&tree, &mut hosts);
-        tree.strings.clear();
-        if hosts.0.is_empty() {
-            return embedded::finish_embedded(tree, open_ends, hosts, Vec::new());
-        }
-        let round_exprs =
-            self.write_round(&mut tree, &mut open_ends, &hosts.0, &mut texts, emit_fields);
-        if round_exprs.is_empty() || tree.strings.is_empty() {
-            let embedded_rounds = if round_exprs.is_empty() {
-                Vec::new()
-            } else {
-                vec![round_exprs]
+    ) -> Vec<ModExpression> {
+        let mut embedded = Vec::new();
+        let mut origins = Vec::new();
+        while !buffers.strings.is_empty() {
+            let index = self.config.nodes.index_ast(WalkedAstView {
+                module: Some(module),
+                embedded: &embedded,
+                node_count: Count::from(buffers.parents.len()),
+            });
+            let typed = TypedTree {
+                segments: &buffers.segments,
+                parents: &buffers.parents,
+                ends: &buffers.ends,
+                nodes: &index.nodes,
+                annotations,
+                declarations,
             };
-            return embedded::finish_embedded(tree, open_ends, hosts, embedded_rounds);
+            self.type_hosts(
+                typed,
+                &buffers.imports,
+                &buffers.strings,
+                &mut buffers.hosts,
+            );
+            buffers.strings.clear();
+            let hosts: Vec<_> = buffers
+                .hosts
+                .0
+                .iter()
+                .filter_map(|&host| self.string_host(typed, &origins, source, host))
+                .collect();
+            drop(index);
+            if hosts.is_empty() {
+                break;
+            }
+            let round = self.write_round(buffers, &hosts, &mut origins, emit_fields);
+            embedded.extend(round);
         }
-        let mut tree: WalkedTree<'_> = tree;
-        let needed = tree.parents.len().saturating_sub(tree.nodes.len());
-        tree.nodes.reserve_exact(needed);
-        self.config
-            .nodes
-            .collect_expr_nodes(&round_exprs, &mut tree.nodes);
-        let mut done = self.embedded(
-            tree,
-            StringBuffers {
-                open_ends,
-                hosts,
-                texts,
-            },
-            emit_fields,
-        );
-        done.embedded_rounds.push(round_exprs);
-        done
+        embedded
     }
 
     /// Computes syntax and lexical completeness after walking `parsed`.
@@ -456,15 +321,13 @@ impl<
     fn walk_module(
         &mut self,
         input: &WalkInput<'_>,
-
-        buffers: WalkBuffers,
-        source: &DecodedSource<'_>,
-        parsed: &Parsed<Mod>,
-    ) -> ModuleWalkDone {
+        mut buffers: WalkBuffers,
+        source: &Readable<'_>,
+        parsed: Parsed<Mod>,
+    ) -> WalkedAst {
         let source = &source.0;
-        let WalkInput {
-            text, source_kind, ..
-        } = *input;
+        let source_kind = input.source_kind;
+        let text = ByteSlice::from(&input.text);
         let utf8 = matches!(source, Cow::Borrowed(_));
         self.builder
             .set_syntax_acceptance(if utf8 && parsed.errors().is_empty() {
@@ -483,24 +346,15 @@ impl<
             }
         };
         let future_annotations = future.annotations;
-        let ModuleWalkOutput {
-            open_ends,
-            parents,
-            subtree_ends,
-            refused,
-            literals,
-            imports,
-            segments,
-            hosts,
-        } = self.write_module(parsed, input, future_annotations, buffers);
-        let unreadable = if source.len() == <&[u8]>::from(text).len() && !utf8 {
-            self.report_invalid_utf8(text)
-        } else {
+        let refused = self.write_module(&parsed, input, future_annotations, &mut buffers);
+        let unreadable = if utf8 {
             Count::from(0_usize)
+        } else {
+            self.report_invalid_utf8(&input.text)
         };
         let utf8_flag = if utf8 { Flag::Raised } else { Flag::Lowered };
-        let completeness = self.wholeness_of(parsed, text, utf8_flag, &refused, unreadable);
-        self.emit_diagnostics(source_kind, parsed, future, &refused, completeness.lexical);
+        let completeness = self.wholeness_of(&parsed, text, utf8_flag, &refused, unreadable);
+        self.emit_diagnostics(source_kind, &parsed, future, &refused, completeness.lexical);
         let annotations = if super::future::annotations_deferred(future_annotations, source_kind)
             == Flag::Raised
         {
@@ -508,25 +362,42 @@ impl<
         } else {
             BindingAnnotationTiming::Immediate
         };
-        ModuleWalkDone {
-            parents,
-            ends: subtree_ends,
-            strings: literals,
-            imports,
-            segments,
-            open_ends,
-            hosts,
+        // Release Ruff's module token stream before opening any annotation.
+        let module = parsed.into_syntax();
+        let declarations = super::future::annotated_declarations(source_kind);
+        let embedded = self.embedded(
+            &module,
             annotations,
-            declarations: super::future::annotated_declarations(source_kind),
+            declarations,
+            &mut buffers,
+            NameText::from(source.as_ref()),
+            input.emit_fields,
+        );
+        let ast = WalkedAst {
+            module: Some(module),
+            embedded,
+            node_count: Count::from(buffers.parents.len()),
+            parents: std::mem::take(&mut buffers.parents),
+            ends: std::mem::take(&mut buffers.ends),
+            segments: std::mem::take(&mut buffers.segments),
+            annotations,
+            declarations,
             completeness,
-        }
+            recovered: None,
+        };
+        buffers.strings = return_bounded(buffers.strings);
+        buffers.imports = return_bounded(buffers.imports);
+        buffers.ordinals = return_bounded(buffers.ordinals);
+        buffers.hosts.0 = return_bounded(buffers.hosts.0);
+        self.state.scratch.walk = buffers;
+        ast
     }
 }
 
 /// Parse the entire module before processing its embedded expressions.
 trait ModuleWalkServicePort {
     /// Parse under the selected target version.
-    fn parse_module(&self, source: &DecodedSource<'_>, kind: PythonSourceKind) -> Parsed<Mod>;
+    fn parse_module(&self, source: &Readable<'_>, kind: PythonSourceKind) -> Parsed<Mod>;
 }
 impl<
     I: Instruments,
@@ -537,7 +408,7 @@ impl<
 > ModuleWalkServicePort for RuffReader<'_, RuffPasses<I, N, G>, T, H>
 {
     /// Parses the complete module under the configured target version.
-    fn parse_module(&self, source: &DecodedSource<'_>, kind: PythonSourceKind) -> Parsed<Mod> {
+    fn parse_module(&self, source: &Readable<'_>, kind: PythonSourceKind) -> Parsed<Mod> {
         let mark = self.config.instruments.enter(PointName::from(concat!(
             module_path!(),
             stringify!(::),

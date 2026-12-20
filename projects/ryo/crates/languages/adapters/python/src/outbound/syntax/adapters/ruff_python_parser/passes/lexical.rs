@@ -121,10 +121,9 @@ pub(in super::super) fn covered(
 
 /// The text the library reads for `bytes`: the bytes themselves when they are UTF-8, or else each byte that is not part of a
 /// character replaced by one the lexer cannot read, so every offset is the file's.
-pub(in super::super) fn readable(bytes: ByteSlice<'_>) -> Readable<'_> {
-    let source = ValidatedSource::from(bytes);
-    let prefix = <&str>::from(&source);
-    let length = <&[u8]>::from(bytes).len();
+pub(in super::super) fn readable<'a>(source: &ValidatedSource<'a>) -> Readable<'a> {
+    let prefix = <&str>::from(source);
+    let length = <&[u8]>::from(ByteSlice::from(source)).len();
     if prefix.len() == length {
         return Readable(Cow::Borrowed(prefix));
     }

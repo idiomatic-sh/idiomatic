@@ -38,7 +38,7 @@ impl<I: Instruments> BuffersServicePort for BuffersService<(I, PointName)> {
             clear_and_shrink_vec(&mut scratch.file.walk.strings, aux_cap);
             clear_and_shrink_vec(&mut scratch.file.walk.imports, aux_cap);
             clear_and_shrink_vec(&mut scratch.file.walk.segments, aux_cap);
-            clear_and_shrink_vec(&mut scratch.file.walk.open_ends, aux_cap);
+            clear_and_shrink_vec(&mut scratch.file.walk.ordinals, aux_cap);
             clear_and_shrink_vec(&mut scratch.file.walk.hosts.0, aux_cap);
             clear_and_shrink_vec(&mut scratch.file.forms.typing, aux_cap);
             clear_and_shrink_vec(&mut scratch.file.forms.generic, aux_cap);

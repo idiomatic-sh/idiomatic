@@ -1,5 +1,5 @@
 //! The `node` concept's interface.
-use super::types::{NodePosition, Numbered, SyntaxFile, TypedIndex, TypedNodes, WalkedAstView};
+use super::types::{NodePosition, Numbered, SyntaxFile, TypedIndex, WalkedAstView};
 use crate::domain::labels::types::Field;
 use crate::domain::model_lexical::types::FoundNode;
 use crate::domain::model_lexical::types::{EmbeddedSite, TypedTree};
@@ -8,7 +8,7 @@ use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use ruff_python_ast::token::TokenKind;
 use ruff_python_ast::visitor::source_order::SourceOrderVisitor;
-use ruff_python_ast::{AnyNodeRef, InterpolatedStringElement, Mod, ModExpression};
+use ruff_python_ast::{AnyNodeRef, InterpolatedStringElement};
 use ryo_language::ByteSpan;
 use ryo_language::CellWord;
 use ryo_language::Count;
@@ -136,12 +136,6 @@ pub(crate) trait NodeServicePort: NodeIndexServicePort {
         + WriteNodeServicePort
     where
         Self: 'a;
-    /// Appends every pre-order typed node of `module` to `nodes` using the same traversal as `Walker`.
-    fn collect_mod_nodes<'t>(&self, module: &'t Mod, nodes: &mut TypedNodes<'t>);
-
-    /// Appends every pre-order typed node of `exprs` to `nodes` using the same traversal as `Walker`.
-    fn collect_expr_nodes<'t>(&self, exprs: &'t [ModExpression], nodes: &mut TypedNodes<'t>);
-
     /// Materializes `TypedIndex` in exact `Walker` pre-order from `ast`.
     #[must_use = "returns the materialized typed node index"]
     fn index_ast<'t>(&self, ast: WalkedAstView<'t>) -> TypedIndex<'t>;

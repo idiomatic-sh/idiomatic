@@ -18,6 +18,7 @@ use ryo_language::FileId;
 use ryo_language::FileSummary;
 use ryo_language::Instruments;
 use ryo_language::Position;
+use ryo_language::TokenDemand;
 use ryo_language::TreeReadServicePort as TreeRead;
 use ryo_language::TreesServicePort as FileTrees;
 use ryo_language::author::types::ByteSlice;
@@ -180,45 +181,55 @@ where
             clean,
         ),
     ] {
-        let sink = TreeRead::writer(
-            &mut tree,
-            Count::from(Node::COUNT + Token::COUNT + Extra::COUNT),
-        );
-        let mut reader = S::Session::from((adapter, &mut *sink, &mut scratch));
-        assert!(matches!(reader.parsed(), Err(WalkError::Library)));
-        let input = request(path, source);
-        reader.read(&input).expect("recoverable input");
-        assert_eq!(reader.read(&input), Err(WalkError::Library));
-        let parsed = reader.parsed().expect("completed file");
-        assert_eq!(parsed.ast.annotations, annotations);
-        assert_eq!(parsed.ast.declarations, declarations);
-        assert_eq!(
-            parsed.ast.recovered.as_ref().map(|text| text.0.as_str()),
-            recovered
-        );
-        assert_eq!(usize::from(FileSummary::from(parsed.table).elements), 2);
-        for (index, kind) in [
-            (0_u32, Kind::Node(Node::Module)),
-            (1_u32, Kind::Token(Token::Comment)),
-        ] {
-            let at = Position::from(index);
-            assert_eq!(
-                syntax_types::kind_of(Element::from((parsed.table, at)).kind),
-                kind
+        for demand in [TokenDemand::NodesOnly, TokenDemand::WithTokens] {
+            let sink = tree.projected_writer(
+                Count::from(Node::COUNT + Token::COUNT + Extra::COUNT),
+                demand,
+                Count::from(source.len()),
             );
-            assert_eq!(u32::from(Element::from((parsed.table, at)).parent), 0);
-            assert_eq!(u32::from(Element::from((parsed.table, at)).span.start), 0);
+            let mut reader = S::Session::from((adapter, &mut *sink, &mut scratch));
+            assert!(matches!(reader.parsed(), Err(WalkError::Library)));
+            let input = request(path, source);
+            reader.read(&input).expect("recoverable input");
+            assert_eq!(reader.read(&input), Err(WalkError::Library));
+            let parsed = reader.parsed().expect("completed file");
+            assert_eq!(parsed.ast.annotations, annotations);
+            assert_eq!(parsed.ast.declarations, declarations);
             assert_eq!(
-                usize::try_from(u32::from(Element::from((parsed.table, at)).span.end)),
-                Ok(source.len())
+                parsed.ast.recovered.as_ref().map(|text| text.0.as_str()),
+                recovered
             );
+            let count = match demand {
+                TokenDemand::NodesOnly => 1,
+                TokenDemand::WithTokens => 2,
+            };
+            assert_eq!(usize::from(FileSummary::from(parsed.table).elements), count);
+            for (index, kind) in [
+                (0_u32, Kind::Node(Node::Module)),
+                (1_u32, Kind::Token(Token::Comment)),
+            ]
+            .into_iter()
+            .take(count)
+            {
+                let at = Position::from(index);
+                assert_eq!(
+                    syntax_types::kind_of(Element::from((parsed.table, at)).kind),
+                    kind
+                );
+                assert_eq!(u32::from(Element::from((parsed.table, at)).parent), 0);
+                assert_eq!(u32::from(Element::from((parsed.table, at)).span.start), 0);
+                assert_eq!(
+                    usize::try_from(u32::from(Element::from((parsed.table, at)).span.end)),
+                    Ok(source.len())
+                );
+            }
+            assert_eq!(
+                ryo_language::DiagnosticRows::from(parsed.table)
+                    .map(|error| (u32::from(error.start), u32::from(error.end)))
+                    .collect::<Vec<_>>(),
+                errors
+            );
+            assert!(matches!(reader.parsed(), Err(WalkError::Library)));
         }
-        assert_eq!(
-            ryo_language::DiagnosticRows::from(parsed.table)
-                .map(|error| (u32::from(error.start), u32::from(error.end)))
-                .collect::<Vec<_>>(),
-            errors
-        );
-        assert!(matches!(reader.parsed(), Err(WalkError::Library)));
     }
 }
