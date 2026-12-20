@@ -207,7 +207,7 @@ PROFILES: dict[str, Profile] = {
         gh_extensions=False,
         nightly=False,
     ),
-    "pr-lint": check_profile("idiomatic-sh-tastemaker", "cargo-deny", compiles=False),
+    "pr-lint": check_profile("idiomatic-sh-tastemaker", "cargo-deny"),
     "pr-dylint": check_profile("cargo-dylint", "dylint-link"),
     "pr-crate": check_profile("cargo-nextest"),
     "pr-cross": check_profile("cargo-nextest", nightly=True),

@@ -75,6 +75,7 @@ jobs:
     runs-on: ${{ matrix.platform.runner }}
     env:
       RUSTC_WRAPPER: ""  # Maturin builds on hosts and in containers without the repository tools.
+      CARGO_BUILD_RUSTC_WRAPPER: ""
       RUSTFLAGS: ${{ contains(matrix.platform.target, 'windows') && '-C target-feature=+crt-static' || ' ' }}
       MACOSX_DEPLOYMENT_TARGET: ${{ matrix.platform.macosx-deployment-target }}
     steps:
@@ -88,6 +89,7 @@ jobs:
           maturin-version: v1.15.0
           target: ${{ matrix.platform.target }}
           manylinux: ${{ matrix.platform.manylinux }}
+          docker-options: -e RUSTC_WRAPPER= -e CARGO_BUILD_RUSTC_WRAPPER=
           working-directory: projects/asymptote/distribution/pypi
           args: --locked --out ${{ github.workspace }}/dist/${{ matrix.platform.target }}
       - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
@@ -96,6 +98,7 @@ jobs:
           maturin-version: v1.15.0
           target: ${{ matrix.platform.target }}
           manylinux: ${{ matrix.platform.manylinux }}
+          docker-options: -e RUSTC_WRAPPER= -e CARGO_BUILD_RUSTC_WRAPPER=
           working-directory: projects/tastemaker/distribution/pypi
           args: --locked --out ${{ github.workspace }}/dist/${{ matrix.platform.target }}
       - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
@@ -104,6 +107,7 @@ jobs:
           maturin-version: v1.15.0
           target: ${{ matrix.platform.target }}
           manylinux: ${{ matrix.platform.manylinux }}
+          docker-options: -e RUSTC_WRAPPER= -e CARGO_BUILD_RUSTC_WRAPPER=
           working-directory: projects/ryo/crates/edges/cli
           args: --locked --bindings bin --profile dist --out ${{ github.workspace }}/dist/${{ matrix.platform.target }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -126,6 +130,7 @@ jobs:
       pull-requests: read
     env:
       RUSTC_WRAPPER: ""  # Cargo verifies packages without the repository tools.
+      CARGO_BUILD_RUSTC_WRAPPER: ""
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

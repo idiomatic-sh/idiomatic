@@ -412,7 +412,8 @@ def test_profiles_install_only_their_declared_subsets() -> None:
 
     pr_lint = install.PROFILES["pr-lint"]
     assert pr_lint.crates == frozenset({"idiomatic-sh-asymptote", "idiomatic-sh-tastemaker", "cargo-deny"})
-    assert not pr_lint.archives and not pr_lint.python_tools and not pr_lint.node_tools and not pr_lint.gh_extensions and not pr_lint.nightly
+    assert pr_lint.archives == {"sccache"}
+    assert not pr_lint.python_tools and not pr_lint.node_tools and not pr_lint.gh_extensions and not pr_lint.nightly
 
     pr_dylint = install.PROFILES["pr-dylint"]
     assert pr_dylint.crates == frozenset({"idiomatic-sh-asymptote", "cargo-dylint", "dylint-link"})

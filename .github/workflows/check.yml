@@ -100,8 +100,6 @@ jobs:
           key: cargo-bin-root-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml', 'tastemaker.toml') }}
       - run: asymptote check --format github --timings=tree --root . --groups repository,repository-check
   check-lint:
-    env:
-      RUSTC_WRAPPER: ""
     name: check-lint (${{ matrix.product }})
     needs: changes
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !contains(fromJSON(needs.changes.outputs.skips), 'check-lint')
