@@ -9,7 +9,7 @@ use crate::kernels::concepts::select_uniqueness::types::ProjectionFacts;
 use crate::kernels::concepts::select_uniqueness::types::RowDelivery;
 use crate::kernels::concepts::selection_compiler::interface::SelectionCompilerServicePort as _;
 use crate::kernels::concepts::selection_compiler::types::{
-    BoundProjectionValues, DeferredAdmission,
+    BoundProjectionValues, DeferredAdmission, SelectionTarget,
 };
 use crate::kernels::types::SelectionPolicies;
 use crate::operands::types::{
@@ -26,6 +26,8 @@ use crate::{
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_relations::catalog::types::Relation;
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, ShapeColumn};
 use std::ops::Index;
@@ -128,16 +130,20 @@ fn build_selection_preserves_deferred_fault_and_records_both_decisions() {
         crate::kernel_fixture::symbols(Off),
         kit.clone(),
     );
+    let symbols = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
     for fault in [None, Some(Box::new(OperatorFault::SourceNotText))] {
         let result = kernels.build_selection(
-            &work.plan,
-            work.node,
+            SelectionTarget {
+                program: &work.plan,
+                node: work.node,
+            },
             &[&bound.source_shapes[0]],
             Scalar::Value(CellKind::Flag, 1.into()),
             BoundProjectionValues(vec![Scalar::Column(0.into(), 0.into(), CellKind::Node)]),
             fault
                 .clone()
                 .map_or(DeferredAdmission::Admitted, DeferredAdmission::Deferred),
+            &symbols,
         );
         assert_eq!(result.admission, fault);
         assert!(matches!(result.candidates, Candidates::All));
@@ -233,27 +239,34 @@ fn the_worker_accepts_independent_candidate_and_duplicate_policies() {
         )
     };
     let source = [&node.source_shapes[0]];
+    let symbols = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
     let baseline = crate::kernels::concepts::recipe_binding::service_test::worker(
         crate::kernel_fixture::symbols(Off),
         Off,
     )
     .build_selection(
-        &work.plan,
-        work.node,
+        SelectionTarget {
+            program: &work.plan,
+            node: work.node,
+        },
         &source,
         condition(),
         BoundProjectionValues(vec![Scalar::Value(CellKind::Flag, 1.into())]),
         DeferredAdmission::Admitted,
+        &symbols,
     );
     assert!(matches!(baseline.candidates, Candidates::Literal { .. }));
     assert_eq!(baseline.multiplicity, Multiplicity::All);
     let custom = planner.build_selection(
-        &work.plan,
-        work.node,
+        SelectionTarget {
+            program: &work.plan,
+            node: work.node,
+        },
         &source,
         condition(),
         BoundProjectionValues(vec![Scalar::Value(CellKind::Flag, 1.into())]),
         DeferredAdmission::Admitted,
+        &symbols,
     );
     assert!(matches!(custom.candidates, Candidates::All));
     assert_eq!(custom.multiplicity, Multiplicity::Distinct);

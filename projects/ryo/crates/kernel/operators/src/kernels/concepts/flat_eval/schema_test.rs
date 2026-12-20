@@ -1,5 +1,5 @@
 //! Verify the public planner facts and the authored programs supplied by alternate compilers.
-use super::schema::{Check, FlatCheck, FlatProj, FlatProjection, ScanExtent};
+use super::schema::{Check, EmptySymbols, FlatCheck, FlatProj, FlatProjection, ScanExtent};
 use crate::compare::types::Scalar;
 use crate::kernels::concepts::flat_eval::schema::SelectionFilter;
 use crate::operator_catalog::collections::operators::select::types::{
@@ -20,12 +20,13 @@ fn filter_preserves_the_authored_predicate_and_first_source_extent() {
         condition: Scalar::Value(CellKind::Flag, 1.into()),
         values: Vec::new(),
     };
-    let full = SelectionFilter::from((&select, 2_usize.into(), None)).0;
+    let full = SelectionFilter::from((&select, 2_usize.into(), None, EmptySymbols::None)).0;
     assert!(ptr::eq(full.authored, &raw const select.candidates));
     assert!(ptr::eq(full.condition, &raw const select.condition));
     assert_eq!(usize::from(full.input_count), 2);
     assert_eq!(full.extent, ScanExtent::Full);
-    let filtered = SelectionFilter::from((&select, 1_usize.into(), Some(2.into()))).0;
+    let filtered =
+        SelectionFilter::from((&select, 1_usize.into(), Some(2.into()), EmptySymbols::None)).0;
     assert_eq!(filtered.extent, ScanExtent::Bucket(2.into()));
     assert_eq!(usize::from(filtered.input_count), 1);
 }

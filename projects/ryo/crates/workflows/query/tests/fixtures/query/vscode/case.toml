@@ -890,6 +890,12 @@ outcomes = { recorded = 1 }
 
 [[points]]
 operation = "query.query"
+point = "symbols.find"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "query.query"
 point = "symbols.intern"
 calls = 53
 counts = {}
@@ -1569,6 +1575,12 @@ point = "session_report.round"
 calls = 1
 counts = {}
 outcomes = { recorded = 1 }
+
+[[points]]
+operation = "query.rows"
+point = "symbols.find"
+calls = 1
+counts = {}
 
 [[points]]
 operation = "query.rows"

@@ -588,18 +588,21 @@ where
         let inputs_start = owner.observer().enter(CrossFilePoint::JoinedInputs.into());
         let readiness =
             <Owner::Readiness as ReadinessServicePort>::Check::from((owner.readiness(), retention))
-                .prepare_request_readiness(&ReadinessRequest {
-                    programs: req.programs,
-                    rule: entry.rule,
-                    coverage,
-                    binding: entry.binding,
-                    request: entry.request,
-                    files: req.files,
-                    inventory: req.inputs.inventory,
-                    cut_presence,
-                    population,
-                    joined: data.joined,
-                });
+                .prepare_request_readiness(
+                    &ReadinessRequest {
+                        programs: req.programs,
+                        rule: entry.rule,
+                        coverage,
+                        binding: entry.binding,
+                        request: entry.request,
+                        files: req.files,
+                        inventory: req.inputs.inventory,
+                        cut_presence,
+                        population,
+                        joined: data.joined,
+                    },
+                    &mut self.scratch.paths,
+                );
         owner.observer().leave(inputs_start, &[]);
         let (partial, skipped, incomplete) = match readiness {
             Ok(ReadinessVerdict::Withheld { partial, skipped }) => {

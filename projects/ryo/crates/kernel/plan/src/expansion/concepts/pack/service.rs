@@ -43,7 +43,7 @@ fn rollback(expander: &mut PackExpander<'_>, mark: &RollbackMark) {
         .retain(|entry| usize::from(entry.step) < step_limit);
     expander
         .instances
-        .retain(|_, step| usize::from(*step) < step_limit);
+        .retain(|_, outcome| usize::from(outcome.step) < step_limit);
     expander
         .observed
         .retain(|_, step| usize::from(*step) < step_limit);

@@ -723,7 +723,7 @@ fn replacing_the_policy_changes_withholding_but_preserves_partial_base_discovery
                 node,
                 ctx.catalog,
                 ctx.file,
-                Presence::Absent,
+                ctx.syntax_rejected,
                 &partials.0,
             );
             let inputs = PreparedNode::from((plan, node)).inputs;

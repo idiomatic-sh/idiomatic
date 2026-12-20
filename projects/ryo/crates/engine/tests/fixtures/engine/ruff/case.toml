@@ -1043,7 +1043,7 @@ counts = {}
 [[points]]
 operation = "engine.cross_file.receive_and_evaluate"
 point = "symbols.find"
-calls = 64
+calls = 65
 counts = {}
 
 [[points]]

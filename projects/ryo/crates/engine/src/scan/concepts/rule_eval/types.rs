@@ -127,7 +127,7 @@ pub(super) struct PartialSets {
     pub(super) named: FxHashSet<RelationName>,
 }
 
-/// Shared catalog, file, syntax, and partial-set inputs for [`crate::completeness::types::IncompleteRead`] scanning.
+/// Shared catalog, file, and partial-set inputs for [`crate::completeness::types::IncompleteRead`] scanning.
 pub(super) struct IncompleteContext<'a> {
     /// Static catalog snapshot.
     pub(super) catalog: &'a CatalogSnapshot,

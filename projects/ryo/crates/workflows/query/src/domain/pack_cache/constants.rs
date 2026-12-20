@@ -6,6 +6,9 @@ pub(crate) const VERSION_BYTES: usize = 5;
 /// Snapshot payload emitted by the original codec.
 pub(crate) const V1_PAYLOAD: [u8; VERSION_BYTES] = *b"PROG1";
 
+/// Invalidate plans that used a semijoin for counts or shared ordered-match deduplication.
+pub(crate) const V3_PAYLOAD: [u8; VERSION_BYTES] = *b"PROG3";
+
 /// Domain separation for cache keys outside the original v1 numbering and format.
 pub(crate) const VERSIONED_KEY_PREFIX: &[u8] = b"ryopack-versioned";
 

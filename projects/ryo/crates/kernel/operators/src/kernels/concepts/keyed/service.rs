@@ -40,7 +40,7 @@ fn form<'a>(
 ) -> Option<Form<'a>> {
     match (&node.call, &node.binding.as_deref()?.0.data) {
         (OperatorCall::Select(arguments), BoundOperation::Select(bound))
-            if arguments.count != CountMark::Counted
+            if arguments.count == CountMark::Unmarked
                 && (1..=2).contains(&node.producers.len())
                 && !node.producers.iter().any(|producer| {
                     matches!(producer, Producer::Node(id) if matches!(PreparedNode::from((program, *id)).call, OperatorCall::Closure(_)))

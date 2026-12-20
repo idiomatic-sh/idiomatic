@@ -322,3 +322,9 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 opt-level = 1
+
+# Zero-dyn monomorphization across all 9 languages in `idiomatic-sh-ryo` tests exceeds the 4 GiB
+# 32-bit `.debug_str` relocation ceiling on x86_64 Linux under `line-tables-only`; disable DWARF
+# in test builds while keeping line tables in `[profile.bench]` and `[profile.dev]`.
+[profile.test]
+debug = false

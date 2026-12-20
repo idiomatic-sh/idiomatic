@@ -104,6 +104,13 @@ fn check(keys: &impl PackKeyServicePort) {
 
     let key = |group: &PackGroup<'_>| keys.compute_group_key(V1, &build_a, group);
     let k_base = key(&base_group);
+    let mut current = V1;
+    current.payload.0 = *b"PROG2";
+    let previous = keys.compute_group_key(current, &build_a, &base_group);
+    current.payload.0 = super::super::super::constants::V3_PAYLOAD;
+    let current_key = keys.compute_group_key(current, &build_a, &base_group);
+    assert_ne!(previous, current_key);
+    assert_ne!(k_base, current_key);
     assert_eq!(k_base, key(&base_group));
     assert_eq!(blake3::hash(k_base.0.as_slice()).to_hex().len(), 64_usize);
     assert_ne!(k_base, keys.compute_group_key(V1, &build_b, &base_group));
@@ -160,7 +167,7 @@ fn group_key_is_deterministic_and_sensitive_to_build_and_pack_inputs() {
     check(&keys);
     let snapshot = kit.snapshot().expect("closed key computation");
     let point = &snapshot.threads[&std::thread::current().id()].points["ryo_query::domain::pack_cache::concepts::pack_key::service::compute_group_key"];
-    assert_eq!(point.calls, 6_u64);
+    assert_eq!(point.calls, 8_u64);
 }
 
 #[test]

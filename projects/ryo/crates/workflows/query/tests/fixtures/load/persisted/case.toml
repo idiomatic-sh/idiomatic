@@ -10,12 +10,12 @@ sha256 = "339170fff3807f1aabe21cb94d001b3dee35a0de758a109e6e3423cbd8598d63"
 [[files]]
 path = "frame.capture"
 roles = ["input", "expected"]
-sha256 = "3622eb5af793d51ee627ec013c5559fbbcd819ddeace23bac7367158650e4caa"
+sha256 = "47290e807126b665167c5875f27f3a939915f127ea81ec9551ea5fd927fe0f6d"
 
 [[files]]
 path = "key.txt"
 roles = ["expected"]
-sha256 = "4326bfdeb6785d71d13f6b9912c57bceb834a2b044697a2c17b20dab7dd56240"
+sha256 = "cce136952bb6ef142ca9581bf5b0c6aa04dcb78648aecd7096ff52e50f775e5d"
 
 [components]
 "query.load.miss" = "src/outbound/load/adapters/programs/adapter.rs"

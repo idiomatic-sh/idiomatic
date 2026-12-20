@@ -1,9 +1,10 @@
 //! Plan and execute pushed equijoins, preserving encounter order.
 use super::super::types::{
-    BandAttempt, BandInputs, BandKey, BandOutput, DriverFilter, DriverMatch, DriverRunState,
-    DriverStep, EquijoinKeys, EquijoinPlan, LocalEntry, LocalHashIndex, MatchedPair,
-    MatchedSemiPair, OutputOrder, PartnerChoiceInput, PartnerProbe, PartnerStep, PreparedSides,
-    ProbeStop, RowBitmap, RowPresence, ScanPartnerState, ScanStep, TableProbeMode,
+    BandAttempt, BandInputs, BandKey, BandOutput, ChosenPartner, CrossEquality, DriverFilter,
+    DriverMatch, DriverRunState, DriverStep, EquijoinPlan, KeyMatchKind, LocalEntry,
+    LocalHashIndex, MatchedPair, MatchedSemiPair, OutputOrder, PartnerChoiceInput, PartnerProbe,
+    PartnerStep, PreparedSides, ProbeStop, RowBitmap, RowPresence, ScanPartnerState, ScanStep,
+    TableProbeMode,
 };
 use super::SMALL_FILTER_SCAN_LIMIT;
 use super::predicates;
@@ -11,16 +12,24 @@ use crate::compare::schema::ScalarCell;
 use crate::compare::types::Scalar;
 use crate::kernels::concepts::band::schema::{BandSide, SplitPair};
 use crate::kernels::concepts::flat_eval::interface::FlatCompilerServicePort;
-use crate::kernels::concepts::flat_eval::schema::CompiledChecks;
-use crate::kernels::concepts::flat_eval::schema::FlatVerdict;
+use crate::kernels::concepts::flat_eval::schema::{CompiledChecks, EmptySymbols, FlatVerdict};
 use crate::kernels::concepts::flat_rows::interface::FlatRowsServicePort as _;
 use crate::operator_catalog::concepts::paired_columns::schema::RowNumbers;
 use crate::operator_catalog::concepts::select_execution::schema::PairDirection;
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
-use ryo_table::table::types::RowBuffer;
-use ryo_table::table::types::{Count, DirectSlice, RowNumber};
+use ryo_table::table::types::{CellWord, Count, DirectSlice, RowBuffer, RowNumber};
 use ryo_table::table_read::interface::TableReadServicePort as TableRead;
+
+/// Preserve the original stored words for output. Only the index treats the
+/// reserved and ordinary empty spellings as the same key.
+fn symbol_key(empty: EmptySymbols, word: CellWord) -> Option<BandKey> {
+    let word = match empty {
+        EmptySymbols::Pair { ordinary, absent } if word == absent => ordinary,
+        EmptySymbols::Pair { .. } | EmptySymbols::Single(_) | EmptySymbols::None => word,
+    };
+    super::hash_words(std::iter::once(word), None)
+}
 
 /// Test whether `row` is marked present in `bitmap`.
 #[inline]
@@ -38,14 +47,14 @@ fn bitmap_contains(bitmap: &RowBitmap, row: RowNumber) -> RowPresence {
 }
 
 /// Look up the contiguous run for a non-null local index key.
-fn local_rows(index: &LocalHashIndex, key: Option<BandKey>) -> Option<&[RowNumber]> {
-    let range = index.runs.get(&key?)?;
-    Some(
-        index
-            .rows
-            .get(usize::from(range.start)..usize::from(range.end))
-            .unwrap_or(&[]),
-    )
+fn local_rows(index: &LocalHashIndex, key: Option<BandKey>) -> &[RowNumber] {
+    let Some(range) = key.and_then(|key| index.runs.get(&key)) else {
+        return &[];
+    };
+    index
+        .rows
+        .get(usize::from(range.start)..usize::from(range.end))
+        .unwrap_or(&[])
 }
 
 impl<'scan, 'cols: 'read, 'read: 'scan, S, E, F, P>
@@ -69,7 +78,8 @@ where
             predicates::strip_bucketed(&split.right, BandSide::Right, self.read.ctx.bucketed[1]);
         let left_indexed = if !left_preds.is_empty()
             && usize::from(lhs.rows()) > SMALL_FILTER_SCAN_LIMIT
-            && predicates::best_single_candidate(&left_preds, BandSide::Left).is_some()
+            && predicates::best_single_candidate(&left_preds, BandSide::Left, self.read.ctx.empty)
+                .is_some()
         {
             let rows = BandAttempt::from((self.read, &mut *self.write))
                 .collect_filtered_rows(BandSide::Left, &left_preds)?;
@@ -82,7 +92,8 @@ where
         };
         let right_indexed = if !right_preds.is_empty()
             && usize::from(rhs.rows()) > SMALL_FILTER_SCAN_LIMIT
-            && predicates::best_single_candidate(&right_preds, BandSide::Right).is_some()
+            && predicates::best_single_candidate(&right_preds, BandSide::Right, self.read.ctx.empty)
+                .is_some()
         {
             let rows = BandAttempt::from((self.read, &mut *self.write))
                 .collect_filtered_rows(BandSide::Right, &right_preds)?;
@@ -118,12 +129,40 @@ where
             stop,
         }))
     }
+    /// Index both empty spellings together before any raw table or linear probe.
+    pub(super) fn symbol_partner<'a>(
+        self,
+        input: PartnerChoiceInput<'a, '_>,
+    ) -> Result<ChosenPartner<'a, S::Cursor<'cols>>, OperatorFault> {
+        let PartnerChoiceInput {
+            partner_prefiltered,
+            partner_side,
+            partner_col,
+            partner_preds,
+            ..
+        } = input;
+        let rows = match partner_prefiltered {
+            Some(rows) => rows,
+            None => BandAttempt::from((self.read, &mut *self.write))
+                .collect_filtered_rows(partner_side, partner_preds)?,
+        };
+        let column = self.source(partner_side)?.column(partner_col);
+        let index = super::build_local_index(rows.into_iter().map(|row| {
+            symbol_key(self.read.ctx.empty, column.at(row)).map(|key| LocalEntry { key, row })
+        }));
+        Ok(ChosenPartner {
+            probe: PartnerProbe::SymbolIndex(index),
+            checks: CompiledChecks::default(),
+            key_match: KeyMatchKind::ExactSingle,
+        })
+    }
+
     /// Run a two-source equijoin with filter pushdown, smaller-side driving, partner reuse,
     /// and composite local indexing when beneficial.
     pub(super) fn run_equijoin_pushed(
         self,
         split: &SplitPair<'_>,
-        keys: EquijoinKeys,
+        keys: CrossEquality,
         stop_on_first: Option<PairDirection>,
     ) -> Result<(), OperatorFault> {
         let Some(sides) = BandAttempt::from((self.read, &mut *self.write))
@@ -177,15 +216,17 @@ where
         let driver_checks = if driver_prefiltered.is_some() {
             CompiledChecks::default()
         } else {
-            self.read.compiler.compile_checks(&driver_preds)
+            self.read
+                .compiler
+                .compile_checks(&driver_preds, self.read.ctx.empty)
         };
         let partner_reach = match partner_side {
             BandSide::Left => self.read.ctx.reaches[0],
             BandSide::Right => self.read.ctx.reaches[1],
         };
-        let phase = self.read.ctx.phase;
         let Some(chosen) = BandAttempt::from((self.read, &mut *self.write)).choose_partner_probe(
             PartnerChoiceInput {
+                kind: keys.kind,
                 direction: sides.direction,
                 driver_side,
                 partner_side,
@@ -195,13 +236,14 @@ where
                 partner_prefiltered,
                 driver_est: Count::from(driver_est),
                 non_file_pairs: &non_file_pairs,
-                phase,
+                phase: self.read.ctx.phase,
                 partner_reach,
             },
         )?
         else {
             return Ok(());
         };
+
         let residual_cross = predicates::residual_cross_preds(
             &split.cross,
             keys,
@@ -214,7 +256,10 @@ where
             driving_col,
             driver_checks,
             partner_checks: chosen.checks,
-            cross_checks: self.read.compiler.compile_checks(&residual_cross),
+            cross_checks: self
+                .read
+                .compiler
+                .compile_checks(&residual_cross, self.read.ctx.empty),
             driver_prefiltered,
             probe: chosen.probe,
             stop: sides.stop,
@@ -557,14 +602,14 @@ where
                     }
                 }
             }
+            PartnerProbe::SymbolIndex(index) => {
+                let key = symbol_key(inputs.ctx.empty, driving_key.at(d_row));
+                (local_rows(index, key), None)
+            }
             PartnerProbe::LocalIndex { driver_cols, index } => {
-                let Some(slice) = local_rows(
-                    index,
-                    super::hash_words(driver_cols.iter().map(|column| column.at(d_row)), None),
-                ) else {
-                    return Ok(());
-                };
-                (slice, None)
+                let key =
+                    super::hash_words(driver_cols.iter().map(|column| column.at(d_row)), None);
+                (local_rows(index, key), None)
             }
             PartnerProbe::ScanPartner { .. } => return Ok(()),
         };

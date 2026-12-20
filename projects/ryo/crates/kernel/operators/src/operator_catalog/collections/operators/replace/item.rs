@@ -66,49 +66,82 @@ where
     ) -> Result<(), OperatorFault> {
         let owner = self.worker();
         let (input, resources, writer) = self.active_io();
-        let symbols = resources.symbols();
 
         owner.operation_observer().measure(
             concat!(module_path!(), stringify!(::run)).into(),
             || {
                 let column =
                     ColumnNumber::from(DeclaredFieldIndex::try_from((shape, &arguments.text))?);
+                let kind = input.kind(column);
                 let text = input.column(column);
 
-                let input_words = u64::from(TextCount::from(&*symbols));
                 let mut changed = MadeText::default();
                 let mut rewritten = Vec::with_capacity(usize::from(input.rows()));
-                for row in RowNumbers::try_from(input.rows())? {
-                    if input.kind(column) != CellKind::Symbol {
-                        return Err(OperatorFault::ShapeMismatch);
+                if kind == CellKind::Symbol {
+                    let symbols = resources.symbols();
+                    let input_words = u64::from(TextCount::from(&*symbols));
+                    for row in RowNumbers::try_from(input.rows())? {
+                        let regex = pattern.as_ref().map_err(Clone::clone)?;
+                        let raw = u64::from(text.at(row));
+                        if raw >= input_words {
+                            return Err(OperatorFault::ShapeMismatch);
+                        }
+                        let id = u32::try_from(raw)
+                            .map_err(|_cause| OperatorFault::ShapeMismatch)?
+                            .into();
+                        let bytes = <&[u8]>::from(TextBytes::from(&symbols[id]));
+                        let rewritten_text =
+                            replace(regex, bytes.into(), &arguments.replacement, &mut changed);
+                        let value = if rewritten_text == Rewrite::Replaced {
+                            owner
+                                .literals()
+                                .intern(symbols, changed.0.as_slice().into())
+                        } else if let TextLookup::Found(ordinary) =
+                            owner.literals().find(&*symbols, bytes.into())
+                        {
+                            ordinary
+                        } else {
+                            // The source can be a reserved slot with no ordinary peer.
+                            changed.0.extend_from_slice(bytes);
+                            owner
+                                .literals()
+                                .intern(symbols, changed.0.as_slice().into())
+                        };
+                        rewritten.push(u64::from(u32::from(value)).into());
                     }
-                    let regex = pattern.as_ref().map_err(Clone::clone)?;
-                    let raw = u64::from(text.at(row));
-                    if raw >= input_words {
-                        return Err(OperatorFault::ShapeMismatch);
+                } else if kind == CellKind::File {
+                    let mut path_bytes = Vec::new();
+                    for row in RowNumbers::try_from(input.rows())? {
+                        let regex = pattern.as_ref().map_err(Clone::clone)?;
+                        let cell = text.at(row);
+                        if u64::from(cell) == u64::MAX {
+                            return Err(OperatorFault::ShapeMismatch);
+                        }
+                        let frozen = resources.capture_path(cell)?;
+                        path_bytes.clear();
+                        path_bytes.extend_from_slice(<&[u8]>::from(TextBytes::from(&frozen)));
+                        let rewritten_text = replace(
+                            regex,
+                            path_bytes.as_slice().into(),
+                            &arguments.replacement,
+                            &mut changed,
+                        );
+                        let symbols = resources.symbols();
+                        let value = if rewritten_text == Rewrite::Replaced {
+                            owner
+                                .literals()
+                                .intern(symbols, changed.0.as_slice().into())
+                        } else {
+                            owner
+                                .literals()
+                                .intern(symbols, path_bytes.as_slice().into())
+                        };
+                        rewritten.push(u64::from(u32::from(value)).into());
                     }
-                    let id = u32::try_from(raw)
-                        .map_err(|_cause| OperatorFault::ShapeMismatch)?
-                        .into();
-                    let bytes = <&[u8]>::from(TextBytes::from(&symbols[id]));
-                    let rewritten_text =
-                        replace(regex, bytes.into(), &arguments.replacement, &mut changed);
-                    let value = if rewritten_text == Rewrite::Replaced {
-                        owner
-                            .literals()
-                            .intern(symbols, changed.0.as_slice().into())
-                    } else if let TextLookup::Found(ordinary) =
-                        owner.literals().find(&*symbols, bytes.into())
-                    {
-                        ordinary
-                    } else {
-                        // The source can be a reserved slot with no ordinary peer.
-                        changed.0.extend_from_slice(bytes);
-                        owner
-                            .literals()
-                            .intern(symbols, changed.0.as_slice().into())
-                    };
-                    rewritten.push(u64::from(u32::from(value)).into());
+                } else if usize::from(input.rows()) > 0 {
+                    return Err(OperatorFault::ShapeMismatch);
+                } else {
+                    // Empty input produces an empty rewritten column without rejecting the column kind.
                 }
                 writer.column(rewritten.into());
                 Ok(())

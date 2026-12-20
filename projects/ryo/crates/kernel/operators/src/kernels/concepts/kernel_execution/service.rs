@@ -381,6 +381,7 @@ where
                     .check_step_ready(step)?;
                 let mut state = KernelState {
                     axis_plan: None,
+                    pair_ordinal: None,
                     primary_counted: PrimaryCount::Pending,
                     primary_bucket: None,
                     probe_span: None,

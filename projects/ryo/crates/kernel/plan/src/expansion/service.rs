@@ -12,23 +12,20 @@ use crate::expansion::concepts::select_conditions::interface::SelectConditionsSe
 use crate::expansion::concepts::state::interface::StateServicePort;
 use crate::expansion::concepts::state::types::ExpansionBaseUses;
 use crate::expansion::concepts::state::types::{
-    FragmentAlias, FragmentInstance, ModuleId, ModuleRef, ObservationVisibility, PackExpander,
-    ProgramScope, RelationKeyRef, RelationLen, RollbackMark, StepBinding, StepLen, StepLookup,
-    UnboundStepKind,
+    FragmentAlias, FragmentInstance, FragmentOutcome, ModuleId, ModuleRef, ObservationVisibility,
+    PackExpander, ProgramScope, RelationKeyRef, RelationLen, RollbackMark, StepBinding, StepLen,
+    StepLookup, UnboundStepKind,
 };
 use crate::expansion::interface::{ExpandRequest, ExpansionParts, ExpansionServicePort};
-use crate::expansion::types::BaseUses;
-use crate::expansion::types::Emitted;
-use crate::expansion::types::Readers;
-use crate::expansion::types::RuleEmit;
-use crate::expansion::types::StepReplacement;
-use crate::expansion::types::{ExpandedFailure, ExpandedPack, Steps, StepsInner};
+use crate::expansion::types::{
+    BaseUses, Emitted, ExpandedFailure, ExpandedPack, Readers, RuleEmit, StepReplacement, Steps,
+    StepsInner,
+};
 use crate::lower::constants::PlanCount;
 use crate::lower::constants::PlanPoint;
 use crate::lower::errors::PlanLoweringError;
 use crate::lower::errors::WrittenText;
-use crate::lower::types::PackRule;
-use crate::lower::types::RuleContext;
+use crate::lower::types::{PackRule, RuleContext, SchemaResolution};
 use crate::operators::interface::OperatorsServicePort;
 use crate::partition::types::BaseUse;
 use instrumentation::{Instruments, MeasurementCount};
@@ -485,36 +482,23 @@ where
         origin: &Attribution,
     ) -> Result<(), ExpandedFailure> {
         for step in lets {
-            let step_num = self.lower_expression(
-                expander,
-                scope,
-                context,
-                &step.expression,
-                origin,
-                step.span,
-            )?;
+            let out = match &step.expression {
+                Expression::Select(select) => {
+                    self.lower_select(expander, scope, context, select, origin, step.span)?
+                }
+                Expression::Call(call) => {
+                    self.lower_call(expander, scope, context, call, origin)?
+                }
+            };
             let name = StepBinding(step.name.0.as_ref());
-            let _prev = scope.steps.insert(name, step_num);
+            let _prev = scope.steps.insert(name, out.step);
+            if out.hidden_filter == Presence::Present {
+                let _inserted = scope.hidden_filter_steps.insert(name);
+            } else {
+                let _removed = scope.hidden_filter_steps.remove(&name);
+            }
         }
         Ok(())
-    }
-
-    /// Lower one `let` expression (`Select` or `Call`).
-    fn lower_expression<'p>(
-        &self,
-        expander: &mut PackExpander<'_>,
-        scope: &ProgramScope<'p>,
-        context: &RuleContext,
-        written: &'p Expression,
-        origin: &Attribution,
-        span: QuerySpan,
-    ) -> Result<StepNumber, ExpandedFailure> {
-        match written {
-            Expression::Select(select) => {
-                self.lower_select(expander, scope, context, select, origin, span)
-            }
-            Expression::Call(call) => self.lower_call(expander, scope, context, call, origin),
-        }
     }
 
     /// Lower a `select` expression into an [`OperatorCall::Select`] step.
@@ -526,7 +510,7 @@ where
         select: &Select,
         origin: &Attribution,
         span: QuerySpan,
-    ) -> Result<StepNumber, ExpandedFailure> {
+    ) -> Result<FragmentOutcome, ExpandedFailure> {
         let columns = self
             .parts
             .conditions
@@ -549,7 +533,11 @@ where
             probe: ProbeMark::Unmarked,
             count: CountMark::Unmarked,
         });
-        self.push_step(expander, call, None, None, origin, span)
+        let step = self.push_step(expander, call, None, None, origin, span)?;
+        Ok(FragmentOutcome {
+            step,
+            hidden_filter: self.parts.conditions.has_unprojected_filter(select),
+        })
     }
 
     /// Lower one source reference of a `select` (`"relation"` or earlier step).
@@ -592,7 +580,7 @@ where
         context: &RuleContext,
         call: &'p Call,
         origin: &Attribution,
-    ) -> Result<StepNumber, ExpandedFailure> {
+    ) -> Result<FragmentOutcome, ExpandedFailure> {
         let operator = OperatorSpelling(call.name.as_ref());
         if let Some(&fragment_id) = scope.imports.get(&FragmentAlias(operator.0)) {
             let program = self
@@ -610,16 +598,16 @@ where
         }
         let op_lookup = self.operators.find(OperatorWord::from(operator.0));
         if matches!(op_lookup, OperatorLookup::Named(OperatorName::Join)) {
-            return self.lower_join_call(
-                expander,
-                scope,
-                context,
-                &call.arguments,
-                origin,
-                call.span,
-            );
+            let step =
+                self.lower_join_call(expander, scope, context, &call.arguments, origin, call.span)?;
+            return Ok(FragmentOutcome {
+                step,
+                hidden_filter: Presence::Absent,
+            });
         }
+        let cond = &self.parts.conditions;
         let is_rows = matches!(op_lookup, OperatorLookup::Named(OperatorName::Rows));
+        let is_om = matches!(op_lookup, OperatorLookup::Named(OperatorName::OrderedMatch));
         let deduped = self.arguments.deduplicate_args(&call.arguments);
         let mut lowered_args = Vec::with_capacity(deduped.0.len());
         let mut written_inputs = Vec::new();
@@ -627,14 +615,20 @@ where
             let name = ArgKeyRef(arg.name.as_ref());
             let value = if RELATION_ARGUMENTS.contains(&name.0) && !(name.0 == ARG_FROM && is_rows)
             {
-                let step = self
+                let mut step = self
                     .lower_relation_arg(expander, scope, context, &arg.value, origin, call.span)?;
+                if is_om
+                    && (name.0 == ARG_LEFT || name.0 == ARG_RIGHT)
+                    && let SchemaResolution::Resolved(proj) =
+                        cond.ordered_projection(scope, &arg.value, &expander.steps, step)
+                {
+                    let call_proj = OperatorCall::Project(proj);
+                    step = self.push_step(expander, call_proj, None, None, origin, call.span)?;
+                }
                 written_inputs.push(step);
                 LoweredArgValue::Step(step)
             } else {
-                let val = self
-                    .parts
-                    .conditions
+                let val = cond
                     .lower_constant(&arg.value, &scope.parameters)
                     .map_err(ExpandedFailure::Lowering)?;
                 LoweredArgValue::Constant(val)
@@ -653,7 +647,11 @@ where
                 StepInputs(written_inputs),
             )
             .map_err(ExpandedFailure::Lowering)?;
-        self.push_step(expander, op_call, None, None, origin, call.span)
+        let step = self.push_step(expander, op_call, None, None, origin, call.span)?;
+        Ok(FragmentOutcome {
+            step,
+            hidden_filter: Presence::Absent,
+        })
     }
 
     /// Lower a `join(left=..., right=..., left-on=..., right-on=..., output=...)` call into a `Select`.
@@ -701,15 +699,16 @@ where
         caller: &ProgramScope<'p>,
         context: &RuleContext,
         invocation: &FragmentCall<'p>,
-    ) -> Result<StepNumber, ExpandedFailure> {
-        let fragment = invocation.fragment;
+    ) -> Result<FragmentOutcome, ExpandedFailure> {
+        let (fragment, frags) = (invocation.fragment, &self.parts.fragments);
         let mut inputs = Vec::with_capacity(fragment.inputs.len());
+        let mut hidden_inputs = Vec::new();
         for input in &fragment.inputs {
-            let input_name = ArgKeyRef(input.name.as_ref());
-            let arg = self
-                .parts
-                .fragments
-                .require_named_arg(invocation.arguments, input_name)?;
+            let arg =
+                frags.require_named_arg(invocation.arguments, ArgKeyRef(input.name.as_ref()))?;
+            if self.parts.conditions.arg_has_hidden_filter(caller, arg) == Presence::Present {
+                hidden_inputs.push(StepBinding(input.name.as_ref()));
+            }
             inputs.push(self.lower_relation_arg(
                 expander,
                 caller,
@@ -719,12 +718,10 @@ where
                 invocation.span,
             )?);
         }
-        let values = self.parts.fragments.lower_fragment_parameters(
-            fragment,
-            invocation.arguments,
-            caller,
-        )?;
-        let shareable = context.tables.is_empty() && context.observations.is_empty();
+        let values = frags.lower_fragment_parameters(fragment, invocation.arguments, caller)?;
+        let shareable = context.tables.is_empty()
+            && context.observations.is_empty()
+            && hidden_inputs.is_empty();
         let instance = FragmentInstance {
             fragment: ModuleId(invocation.name.0.to_owned()),
             inputs,
@@ -733,10 +730,8 @@ where
         if shareable && let Some(&cached) = expander.instances.get(&instance) {
             return Ok(cached);
         }
-        let mut inner_scope = self
-            .parts
-            .fragments
-            .build_fragment_scope(fragment, &instance);
+        let mut inner_scope = frags.build_fragment_scope(fragment, &instance);
+        inner_scope.hidden_filter_steps.extend(hidden_inputs);
         self.lower_lets(
             expander,
             &mut inner_scope,
@@ -745,15 +740,24 @@ where
             invocation.origin,
         )?;
         let result_name = StepBinding(fragment.result.step.0.as_ref());
-        let result_step = self
+        let step = self
             .parts
             .scopes
             .lookup_step(&inner_scope, result_name)
             .map_err(ExpandedFailure::Lowering)?;
+        let hidden_filter = if inner_scope.hidden_filter_steps.contains(&result_name) {
+            Presence::Present
+        } else {
+            Presence::Absent
+        };
+        let outcome = FragmentOutcome {
+            step,
+            hidden_filter,
+        };
         if shareable {
-            let _prev = expander.instances.insert(instance, result_step);
+            let _prev = expander.instances.insert(instance, outcome);
         }
-        Ok(result_step)
+        Ok(outcome)
     }
 }
 

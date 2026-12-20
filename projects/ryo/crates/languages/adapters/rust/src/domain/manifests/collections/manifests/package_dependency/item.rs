@@ -16,7 +16,12 @@ ryo_language::reads! {
     PackageDependencyItem => ryo_language::PackageDependency, manifests(Linked) |input, symbols, _kit, worker|
     model located: Located = (input.derived.located.as_ref()) {
         each (&located.packages.refused) as refused {
-            partial Cause::from(refused).to_string() => ryo_language::Missing::Any;
+            when identity(Analysis::from(refused)) {
+                Analysis::Unanalyzed => {
+                    partial Cause::from(refused).to_string() => ryo_language::Missing::Any;
+                }
+                Analysis::Analyzed => {}
+            }
         }
         each (&located.packages.dependencies) as dependency {
             given listed = located.listed.as_ref()?;

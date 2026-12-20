@@ -687,6 +687,7 @@ where
         packed: &S::Packed,
         shard_paths: &mut ShardPaths<'_>,
         words: &mut Dictionary,
+        absent: TextId,
     ) -> Result<S::Table, FileRefusal> {
         let buffers = self.buffers;
         let owner = self.owner;
@@ -734,6 +735,12 @@ where
                     }
                 }
 
+                let absent_cell =
+                    if u64::from(u32::from(absent)) < u64::from(TextCount::from(&*words)) {
+                        CellWord::from(u64::from(u32::from(absent)))
+                    } else {
+                        CellWord::from(NULL_WORD)
+                    };
                 let mut tmp_writer = buffers.writes().write(&prepared, RowCount::from(row_count));
                 let kinds = policy.catalog.kinds(relation);
                 let mut row_cells = Vec::with_capacity(width);
@@ -743,7 +750,11 @@ where
                     for (col_idx, &kind) in kinds.iter().enumerate() {
                         let cn = ColumnNumber::from(u32::try_from(col_idx).unwrap_or(u32::MAX));
                         let raw = packed.cell(rn, cn);
-                        let mapped = MappedCell::from((kind, raw, (&*file_map), (&*word_map))).0;
+                        let mapped = if kind == CellKind::Symbol && u64::from(raw) == NULL_WORD {
+                            absent_cell
+                        } else {
+                            MappedCell::from((kind, raw, (&*file_map), (&*word_map))).0
+                        };
                         row_cells.push(mapped);
                     }
                     tmp_writer.row(&row_cells);

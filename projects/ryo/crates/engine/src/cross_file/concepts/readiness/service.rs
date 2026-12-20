@@ -8,7 +8,8 @@ use super::types::{
 use crate::answers::types::AnswerPlace;
 use crate::completeness::types::{IncompleteRead, IncompleteScope};
 use crate::cross_file::concepts::framing::types::FileSource;
-use crate::cross_file::concepts::joined::types::FrontierSlotKey;
+use crate::cross_file::concepts::joined::schema::CheckedFileId;
+use crate::cross_file::concepts::joined::types::{FrontierSlotKey, ShardPaths};
 use crate::cross_file::concepts::last_reader::interface::HandoverRetentionServicePort;
 use crate::cross_file::concepts::last_reader::types::RetainedSlot;
 use crate::cross_file::constants::{
@@ -296,14 +297,13 @@ where
     ) -> Option<OperatorWord<'static>> {
         let name = self.policies.operators.name(call);
         let unverified = match name {
-            OperatorName::Order | OperatorName::SubtreeClass => {
+            OperatorName::Order | OperatorName::OrderedMatch | OperatorName::SubtreeClass => {
                 certainty == InputCertainty::Uncertain
             }
             OperatorName::FitsRendered
             | OperatorName::Follow
             | OperatorName::GroupOrdinal
             | OperatorName::OrderedDfs
-            | OperatorName::OrderedMatch
             | OperatorName::Prefixes
             | OperatorName::RenderSyntax
             | OperatorName::SourceMatches
@@ -346,10 +346,10 @@ where
         &self,
         coverage: &RuleCoverage,
         pop_partials: &[CollectedPartial],
-        path_ids: &FxHashMap<FilePath, FileId>,
+        shard_paths: &mut ShardPaths<'_>,
         partial: &mut Vec<CrossFilePartial>,
         incomplete_names: &mut Vec<IncompleteNamed>,
-    ) {
+    ) -> Result<(), FileRefusal> {
         for item in pop_partials {
             let rel_name: &str = self.policies.relations.name(item.relation).into();
             if !coverage.reads.iter().any(|read| read.as_ref() == rel_name) {
@@ -365,15 +365,16 @@ where
             });
             let scope = match &item.at {
                 PartialPlace::Repository => IncompleteScope::Repository,
-                PartialPlace::File(path) => path_ids
-                    .get(path)
-                    .map_or(IncompleteScope::Repository, |&id| IncompleteScope::File(id)),
+                PartialPlace::File(path) => {
+                    IncompleteScope::File(CheckedFileId::try_from((&mut *shard_paths, path))?.0)
+                }
             };
             incomplete_names.push(IncompleteNamed {
                 name: RelationName::from(rel_name.to_owned()),
                 scope,
             });
         }
+        Ok(())
     }
 
     /// Records partial diagnostics or syntax skips for one live cut frontier entry.
@@ -551,6 +552,7 @@ where
     fn prepare_request_readiness(
         &self,
         req: &ReadinessRequest<'_, S>,
+        shard_paths: &mut ShardPaths<'_>,
     ) -> Result<ReadinessVerdict, FileRefusal> {
         let mut partial = Vec::new();
         let mut incomplete_names: Vec<IncompleteNamed> = Vec::new();
@@ -558,10 +560,10 @@ where
             self.owner.collect_project_partials(
                 req.coverage,
                 &pop.partials,
-                &req.joined.path_ids,
+                shard_paths,
                 &mut partial,
                 &mut incomplete_names,
-            );
+            )?;
         }
 
         let fs_name: &str = self.owner.filesystem_file_name().into();

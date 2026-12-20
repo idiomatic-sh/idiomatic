@@ -1,7 +1,7 @@
 //! Compile predicate and projection expressions against already-open columns.
 use super::schema::{
-    CompiledChecks, CompiledProjections, FlatCheck, FlatProj, FlatVerdict, ScanFilter,
-    SelectScanPlan,
+    CompiledChecks, CompiledProjections, EmptySymbols, FlatCheck, FlatProj, FlatVerdict,
+    ScanFilter, SelectScanPlan,
 };
 use crate::compare::schema::ScalarCell;
 use crate::compare::types::{Scalar, SourceColumns};
@@ -28,7 +28,11 @@ pub trait FlatEvalServicePort {
 /// Compiled operations borrow the same column readers through the scan.
 pub trait FlatCompilerServicePort<'a, C> {
     /// Compile the checks that remain after candidate selection.
-    fn compile_checks<'expr>(&self, preds: &[&'expr Scalar]) -> CompiledChecks<'expr, C>
+    fn compile_checks<'expr>(
+        &self,
+        preds: &[&'expr Scalar],
+        empty: EmptySymbols,
+    ) -> CompiledChecks<'expr, C>
     where
         'a: 'expr;
     /// Preserve fallback expressions when the cursor cannot be resolved.

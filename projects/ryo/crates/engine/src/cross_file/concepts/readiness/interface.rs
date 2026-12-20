@@ -7,6 +7,7 @@ use super::types::ReadinessRequest;
 use super::types::ReadinessVerdict;
 use crate::completeness::types::IncompleteRead;
 use crate::cross_file::concepts::framing::types::{CarriedNodeSet, FileSourceMap};
+use crate::cross_file::concepts::joined::types::ShardPaths;
 use crate::cross_file::concepts::last_reader::interface::HandoverRetentionServicePort;
 use crate::cross_file::types::RequestFile;
 use crate::scan::errors::FileRefusal;
@@ -76,6 +77,7 @@ pub trait ReadinessCheckServicePort<S: Tables> {
     fn prepare_request_readiness(
         &self,
         req: &ReadinessRequest<'_, S>,
+        shard_paths: &mut ShardPaths<'_>,
     ) -> Result<ReadinessVerdict, FileRefusal>;
 }
 

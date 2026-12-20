@@ -12,6 +12,7 @@ use crate::lower::errors::WrittenText;
 use crate::lower::types::PackRule;
 use hashbrown::{DefaultHashBuilder, HashMap};
 use instrumentation::Instruments;
+use rustc_hash::FxHashSet;
 use ryo_operators::operands::types::ParameterName;
 use ryo_operators::operands::types::StepInputs;
 use ryo_operators::operator_catalog::types::OperatorCall;
@@ -184,6 +185,7 @@ impl<I: Instruments> StateServicePort for StateService<I> {
         ProgramScope {
             imports,
             steps: HashMap::new(),
+            hidden_filter_steps: FxHashSet::default(),
             parameters: HashMap::new(),
         }
     }

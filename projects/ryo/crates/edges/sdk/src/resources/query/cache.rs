@@ -1,10 +1,11 @@
 //! `query cache`: caller-chosen findings stores for [`crate::query::Linter`].
+pub use crate::domain::cache::types::PackCacheDirectory;
 pub use errors::CacheError;
 pub use interface::CacheEntryServicePort;
 pub use types::{
     BuildIdentity, CacheBacking, CacheBuild, CacheFailure, CachePersistence, Kept, KeptEntry,
-    KeptKey, KeptRecord, KeptScope, PackBuild, PackBuildIdentity, PackCacheDirectory,
-    PackCacheLocation, PackCachePolicy, SkippedDirectories,
+    KeptKey, KeptRecord, KeptScope, PackBuild, PackBuildIdentity, PackCacheLocation,
+    PackCachePolicy, SkippedDirectories,
 };
 
 pub(crate) mod composition;

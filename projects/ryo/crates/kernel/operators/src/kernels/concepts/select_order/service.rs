@@ -5,7 +5,7 @@ use crate::compare::types::Scalar;
 use crate::kernels::types::BoundCondition;
 use crate::operands::types::{FileDomain, ProbeMark};
 use crate::operator_catalog::concepts::select_execution::schema::{
-    Conjuncts, ScoredCandidate, SourcePredicate,
+    Conjuncts, EmptyFilter, ScoredCandidate, SourcePredicate,
 };
 use crate::operator_catalog::types::OperatorCall as Call;
 use crate::prepare::types::{
@@ -119,10 +119,9 @@ fn is_tree_producer(
 /// Check whether `condition` contains a single-source indexable literal/member constraint on `ordinal`.
 fn has_bucket_filter(condition: &Scalar, ordinal: SourceOrdinal) -> BucketFilter {
     let Conjuncts(conjuncts) = Conjuncts::from(condition);
-    if conjuncts
-        .into_iter()
-        .any(|conj| Option::<ScoredCandidate>::from(SourcePredicate(conj, ordinal)).is_some())
-    {
+    if conjuncts.into_iter().any(|conj| {
+        Option::<ScoredCandidate>::from(SourcePredicate(conj, ordinal, EmptyFilter::None)).is_some()
+    }) {
         BucketFilter::Present
     } else {
         BucketFilter::Absent

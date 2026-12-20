@@ -21,6 +21,7 @@ use ryo::query::{
     SourceLanguage, SourceText, StepCount, ValidateEntryServicePort as _, ValidateError,
     ValidateRequest, Validator, WorkerCount, WorkerPool, Workers,
 };
+use ryo::query::{LanguageBundle as _, LinterCache, LinterPool};
 use ryo_validate::inbound::use_cases::validate::errors::ValidateError as CoreValidateError;
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
 use ryo_validate::inbound::use_cases::validate::types::{
@@ -37,7 +38,7 @@ use std::os::unix::ffi::OsStrExt as _;
 #[cfg(windows)]
 use std::os::windows::ffi::OsStringExt as _;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError, mpsc};
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::time::Duration;
 
 mod fixtures;
@@ -863,9 +864,6 @@ fn cache_memory_reuses_and_multi_root_batch_deterministically_reorders_and_canon
         .expect("single-crossing canonical and given batches");
 }
 
-/// Reentrant nested lint callback invoked from inside Rayon worker threads.
-type NestedLintCallback = Arc<dyn Fn(usize) -> usize + Send + Sync>;
-
 #[test]
 fn b2_nested_lint_inside_same_rayon_pool_never_deadlocks() {
     let base = tempfile::tempdir().expect("base");
@@ -896,45 +894,36 @@ fn b2_nested_lint_inside_same_rayon_pool_never_deadlocks() {
     let outer_path = outer_dir.path().to_path_buf();
     let driver = std::thread::spawn(move || {
         let nested_counts = Arc::new(Mutex::new(vec![0_usize; 4_usize]));
-        let shared_slot: Arc<OnceLock<NestedLintCallback>> = Arc::new(OnceLock::new());
-        let hook_slot = Arc::clone(&shared_slot);
+        let pool = LinterPool::Workers(Workers(NonZeroUsize::new(2_usize).expect("non-zero")));
+        let nested = fixtures::demo_registrations(DemoWalk::default())
+            .expect("nested demo")
+            .into_bundle()
+            .build_linter(pool.clone(), MemoryBudget::Unbounded, LinterCache::Memory);
+        let requests: Vec<_> = roots
+            .iter()
+            .map(|repo| walked_request(repo, id.clone(), query.clone()))
+            .collect();
         let hook_counts = Arc::clone(&nested_counts);
-        let reentrant_linter = Arc::new(Linter::new(
-            fixtures::demo_registrations_with_hook(DemoWalk::default(), move |path| {
-                if let Some(stem) = path
-                    .strip_prefix("trigger_")
-                    .and_then(|rest| rest.strip_suffix(".demo"))
-                    && let Ok(idx) = stem.parse::<usize>()
-                    && let Some(run_nested) = hook_slot.get()
-                {
-                    let rows = run_nested(idx);
-                    let mut guard = hook_counts.lock().unwrap_or_else(PoisonError::into_inner);
-                    if let Some(cell) = guard.get_mut(idx) {
-                        *cell = rows;
-                    }
-                }
-            })
-            .expect("reentrant demo"),
-            WorkerPool::from(Workers(NonZeroUsize::new(2_usize).expect("non-zero"))),
-            CacheAdapter::memory(),
-        ));
-        let linter_for_hook = Arc::clone(&reentrant_linter);
-        let id_for_hook = id.clone();
-        let query_for_hook = query.clone();
-        let _set = shared_slot.set(Arc::new(move |idx: usize| {
-            let repo = roots.get(idx).expect("inner root");
-            let ans = linter_for_hook.lint(vec![walked_request(
-                repo,
-                id_for_hook.clone(),
-                query_for_hook.clone(),
-            )]);
-            ans.first()
-                .expect("nested reply")
-                .as_ref()
-                .expect("nested lint inside same Rayon pool")
-                .rows
-                .len()
-        }));
+        let hook = move |path: &str| {
+            if let Some(stem) = path
+                .strip_prefix("trigger_")
+                .and_then(|rest| rest.strip_suffix(".demo"))
+                && let Ok(idx) = stem.parse::<usize>()
+            {
+                let ans = nested.lint(vec![requests[idx].clone()]);
+                let rows = ans[0]
+                    .as_ref()
+                    .expect("nested lint inside same Rayon pool")
+                    .rows
+                    .len();
+                hook_counts.lock().unwrap_or_else(PoisonError::into_inner)[idx] = rows;
+            }
+        };
+        let reentrant_linter =
+            fixtures::demo_registrations_inner(DemoWalk::default(), Some(Arc::new(hook)))
+                .expect("reentrant demo")
+                .into_bundle()
+                .build_linter(pool, MemoryBudget::Unbounded, LinterCache::Memory);
         let outer_answers = reentrant_linter.lint(vec![walked_request(&outer_path, id, query)]);
         let outer_report = outer_answers
             .first()
@@ -1024,7 +1013,7 @@ fn multi_language_registrations_and_unclaimed_files_work_together() {
                     instruments: InstrumentsOff,
                     dictionaries: words.clone(),
                 },
-                on_walk: None,
+                on_walk: None::<Arc<fn(&str)>>,
             }
         },
         |_| NoopProjectEngine,

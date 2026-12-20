@@ -11,6 +11,7 @@ use crate::passes::concepts::reachability::types::{
 };
 use hashbrown::HashSet;
 use instrumentation::Instruments;
+use ryo_operators::operands::types::CountMark;
 use ryo_operators::operands::types::CountedRows;
 use ryo_operators::operands::types::RowCondition;
 use ryo_operators::operands::types::SelectedColumns;
@@ -227,6 +228,9 @@ impl<I: Instruments, E: PlanExpressionsServicePort> ReachabilityServicePort
                     OperatorCall::GroupCount(_)
                         if distinctness(read_step) == Distinctness::Distinct =>
                     {
+                        MultiplicityView::Blind
+                    }
+                    OperatorCall::Select(select) if select.count == CountMark::Distinct => {
                         MultiplicityView::Blind
                     }
                     OperatorCall::Select(_) => self.multiplicity_view(steps, memo, reader),

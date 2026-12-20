@@ -283,6 +283,7 @@ impl<
             let count_tag = match args.count {
                 CountMark::Unmarked => 0_u8,
                 CountMark::Counted => 1_u8,
+                CountMark::Distinct => 2_u8,
             };
             self.args_wire.write_tag(encoded, WireTag(count_tag));
         });
@@ -330,6 +331,7 @@ impl<
         let count = match self.args_wire.read_tag(unread)?.0 {
             0_u8 => CountMark::Unmarked,
             1_u8 => CountMark::Counted,
+            2_u8 => CountMark::Distinct,
             _ => return Err(PackDecodeFault::InvalidPayload),
         };
         Ok(SelectArguments {

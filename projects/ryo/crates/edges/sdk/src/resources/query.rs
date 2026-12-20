@@ -1,5 +1,14 @@
 //! `query`: one module per entry, and the vocabulary types its callers construct and inspect.
 
+pub use crate::domain::bundle::types::{
+    LanguageBundleServicePort as LanguageBundle, LinterCache, LinterPool,
+};
+pub use crate::domain::catalog::types::{
+    CatalogText, ColumnDescription, FieldRequirement, GrammarProduction, GrammarProductions,
+    LanguageReading, LanguageSkip, LanguageSkips, LinkedLanguage, LinkedLanguages,
+    OperatorDescription, OperatorField, OperatorLookup, OperatorSummaries, OperatorSummary,
+    RelationDescription, RelationLookup, RelationReading, RelationSummaries, RelationSummary,
+};
 pub use crate::domain::query::types::{
     Cell, CellNode, CellNumber, CellText, FlagState, NodeFile, RyoQlQuery, Slot,
 };
@@ -62,6 +71,7 @@ pub use validate::types::{
 
 pub mod cache;
 pub(crate) mod lint;
+mod macros;
 pub mod report;
 pub(crate) mod run;
 pub(crate) mod types;
