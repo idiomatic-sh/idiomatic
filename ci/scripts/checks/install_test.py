@@ -667,7 +667,7 @@ def check_selections(planner, name, product, profile, groups):
     if name in {"check-tests", "check-coverage", "crate"}:
         plan = planner.run(Request("workflow_dispatch", product))
         if name == "check-coverage":
-            return [(profile, row["coverage_group"]) for row in planner.crate_rows(plan)]
+            return [(profile, row["coverage_group"]) for row in planner.coverage_rows(plan)]
         if name == "crate":
             return [(profile, row["groups"] + ",test-benches,test-bdd") for row in plan.shards()]
         return [(profile, row["suite"]) for row in planner.release_test_rows(plan)]

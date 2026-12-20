@@ -24,6 +24,7 @@ def test_a_pull_request_s_products_and_skips_are_printed(capsys, monkeypatch) ->
         "workspaces=[]",
         "release_tests=[]",
         "crates=[]",
+        "coverage_crates=[]",
         "perf_products=[]",
         'skips=["check-lint","check-dylint","check-cross-os","check-coverage","check-gates","check-tests","check-msrv","crate","check-perf"]',
     ]
@@ -32,8 +33,8 @@ def test_a_pull_request_s_products_and_skips_are_printed(capsys, monkeypatch) ->
 def test_product_prose_reaches_only_the_lint_matrix(capsys, monkeypatch) -> None:
     monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
     assert command.run(["--event=pull_request"], job("projects/ryo/docs/guide.md")) == 0
-    assert capsys.readouterr().out.splitlines()[:6] == [
-        "products=[]", 'lint_products=["ryo"]', "workspaces=[]", "release_tests=[]", "crates=[]", "perf_products=[]",
+    assert capsys.readouterr().out.splitlines()[:7] == [
+        "products=[]", 'lint_products=["ryo"]', "workspaces=[]", "release_tests=[]", "crates=[]", "coverage_crates=[]", "perf_products=[]",
     ]
 
 
@@ -47,8 +48,10 @@ def test_a_ryo_only_pull_request_selects_only_affected_ryo_crates(capsys, monkey
         'lint_products=["ryo"]',
         'workspaces=[{"product":"ryo","msrv":"1.97","packages":"idiomatic-sh-ryo-engine,idiomatic-sh-ryo"}]',
         'release_tests=[{"product":"ryo","suite":"linux-check"},{"product":"ryo","suite":"smoke"}]',
-        'crates=[{"product":"ryo","groups":"crate/engine","package":"idiomatic-sh-ryo-engine","coverage_group":"coverage/engine","macos_groups":"cross-os","first":true,"macos_writer":true},'
-        '{"product":"ryo","groups":"crate/cli","package":"idiomatic-sh-ryo","coverage_group":"coverage/cli","macos_groups":"cross-os","first":false,"macos_writer":false}]',
+        'crates=[{"product":"ryo","groups":"crate/engine","package":"idiomatic-sh-ryo-engine","macos_groups":"cross-os","first":true,"macos_writer":true},'
+        '{"product":"ryo","groups":"crate/cli","package":"idiomatic-sh-ryo","macos_groups":"cross-os","first":false,"macos_writer":false}]',
+        'coverage_crates=[{"product":"ryo","package":"idiomatic-sh-ryo-engine","coverage_group":"coverage/engine","first":true},'
+        '{"product":"ryo","package":"idiomatic-sh-ryo","coverage_group":"coverage/cli","first":false}]',
         'perf_products=["ryo"]',
         'skips=[]',
     ]
@@ -65,8 +68,10 @@ def test_on_github_actions_they_are_the_step_s_outputs(tmp_path, monkeypatch) ->
         'lint_products=["tastemaker"]',
         'workspaces=[{"product":"tastemaker","msrv":"1.97","packages":""}]',
         'release_tests=[{"product":"tastemaker","suite":"linux-check"},{"product":"tastemaker","suite":"smoke"}]',
-        'crates=[{"product":"tastemaker","groups":"crate/core","package":"idiomatic-sh-tastemaker-core","coverage_group":"coverage/core","macos_groups":"cross-os","first":true,"macos_writer":true},'
-        '{"product":"tastemaker","groups":"crate/cli","package":"idiomatic-sh-tastemaker","coverage_group":"coverage/cli","macos_groups":"cross-os","first":false,"macos_writer":false}]',
+        'crates=[{"product":"tastemaker","groups":"crate/core","package":"idiomatic-sh-tastemaker-core","macos_groups":"cross-os","first":true,"macos_writer":true},'
+        '{"product":"tastemaker","groups":"crate/cli","package":"idiomatic-sh-tastemaker","macos_groups":"cross-os","first":false,"macos_writer":false}]',
+        'coverage_crates=[{"product":"tastemaker","package":"idiomatic-sh-tastemaker-core","coverage_group":"coverage/core","first":true},'
+        '{"product":"tastemaker","package":"idiomatic-sh-tastemaker","coverage_group":"coverage/cli","first":false}]',
         "perf_products=[]",
         'skips=["check-perf"]',
     ]

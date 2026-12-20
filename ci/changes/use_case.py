@@ -108,6 +108,11 @@ class Plan:
     lint_only: tuple[str, ...] = ()
     # Ratchet locks select only their owners for crate shards, but require workspace checks.
     lock_products: frozenset[str] = frozenset()
+    coverage_only: tuple[CrateTarget, ...] = ()
+
+    @property
+    def coverage_crates(self) -> tuple[CrateTarget, ...]:
+        return self.crates + self.coverage_only
 
     @property
     def lint_products(self) -> tuple[str, ...]:
@@ -198,6 +203,7 @@ class UseCase:
         full_checks: set[str] = set()
         directly_touched: set[str] = set()
         lock_products: set[str] = set()
+        operation_locks: set[str] = set()
         reads = {product: self.builds.built_on(product) | self.manifest.named(product) for product in PRODUCTS}
         if request.event == "pull_request":
             code = []
@@ -207,17 +213,20 @@ class UseCase:
                     if owner and path.startswith("projects/"):
                         lint.add(owner)
                     continue
-                code.append(path)
                 if owner:
                     directly_touched.add(owner)
                     if path.endswith(".lock"):
                         lock_products.add(owner)
+                        if path.startswith(f"projects/{owner}/.asymptote/operations/"):
+                            operation_locks.add(owner)
+                            continue
                 elif path.startswith("tastemaker/"):
                     # Every product runs tm check. Only Tastemaker executes scaffold replays and the memory benchmark.
                     lint.update(PRODUCTS)
                     full_checks.add("tastemaker")
                 elif shared(path):
                     full_checks.update(PRODUCTS)
+                code.append(path)
             paths = tuple(code)
             touched = full_checks | self.readers(directly_touched, reads)
             products = tuple(product for product in PRODUCTS if product in touched)
@@ -229,13 +238,19 @@ class UseCase:
             raise Refused(f"{request.event} starts no check")
 
         crates: list[CrateTarget] = []
+        coverage_only: list[CrateTarget] = []
         selected_products = set(products)
         for product in products:
             pulled_by_reader = bool(reads[product] & selected_products)
             if product in full_checks or product not in directly_touched or pulled_by_reader:
                 crates.extend(CrateTarget(product, short) for short, _ in self.manifest.crates(product))
             else:
-                crates.extend(self.affected_crates(product, paths))
+                owners = self.manifest.lock_crates(product) if product in operation_locks else frozenset()
+                affected = self.affected_crates(product, paths, owners)
+                crates.extend(affected)
+                if product in operation_locks:
+                    coverage = self.manifest.lock_crates(product, "coverage") - {item.crate for item in affected}
+                    coverage_only.extend(CrateTarget(product, short) for short in sorted(coverage))
 
         perf_products = tuple(product for product in products if product in PERF_PRODUCTS)
         lint_only = tuple(product for product in PRODUCTS if product in lint and product not in selected_products)
@@ -243,15 +258,17 @@ class UseCase:
         if not products:
             skips.extend(BUILD_JOBS)
         elif not crates:
-            skips.extend(("check-cross-os", "check-coverage"))
+            skips.append("check-cross-os")
+            if not coverage_only:
+                skips.append("check-coverage")
         if not crates:
             skips.append("crate")
         if not perf_products:
             skips.append("check-perf")
-        return Plan(products, tuple(crates), perf_products, tuple(skips), lint_only, frozenset(lock_products))
+        return Plan(products, tuple(crates), perf_products, tuple(skips), lint_only, frozenset(lock_products), tuple(coverage_only))
 
     def crate_rows(self, plan: Plan) -> list[dict[str, str | bool]]:
-        """All crate matrices use the same rows. Choose one cache writer per product and macOS tool profile."""
+        """Choose one cache writer per product and macOS tool profile."""
         packages = {product: dict(self.manifest.crates(product)) for product in plan.products}
         api = {product: self.groups.api_package(product) for product in plan.products}
         seen_products = set()
@@ -264,13 +281,27 @@ class UseCase:
             rows.append({
                 **shard,
                 "package": package,
-                "coverage_group": f"coverage/{item.crate}",
                 "macos_groups": macos,
                 "first": item.product not in seen_products,
                 "macos_writer": profile not in seen_profiles,
             })
             seen_products.add(item.product)
             seen_profiles.add(profile)
+        return rows
+
+    def coverage_rows(self, plan: Plan) -> list[dict[str, str | bool]]:
+        """Include lock owners and choose the first coverage job per product to save the cache."""
+        packages = {product: dict(self.manifest.crates(product)) for product in plan.products}
+        seen = set()
+        rows = []
+        for item in plan.coverage_crates:
+            rows.append({
+                "product": item.product,
+                "package": packages[item.product][item.crate],
+                "coverage_group": f"coverage/{item.crate}",
+                "first": item.product not in seen,
+            })
+            seen.add(item.product)
         return rows
 
     def workspace_rows(self, plan: Plan) -> list[dict[str, str]]:
@@ -307,7 +338,7 @@ class UseCase:
             rows.extend({"product": product, "suite": suite} for suite in suites)
         return rows
 
-    def affected_crates(self, product: str, paths: tuple[str, ...]) -> tuple[CrateTarget, ...]:
+    def affected_crates(self, product: str, paths: tuple[str, ...], extra_shorts: frozenset[str]) -> tuple[CrateTarget, ...]:
         """The crates of `product` affected by `paths`, closed over Cargo's reverse-dependency graph."""
         declared = self.manifest.crates(product)
         if not declared:
@@ -321,18 +352,12 @@ class UseCase:
 
         prefix = f"projects/{product}/"
         direct_pkgs: set[str] = set()
-        extra_shorts: set[str] = set()
         for path in paths:
             matched = _match_prefix(path, candidates)
             if matched is not None:
                 direct_pkgs.update(matched)
                 continue
-            if not path.startswith(prefix):
-                continue
-            rel = path.removeprefix(prefix)
-            if rel.startswith(".asymptote/operations/") and rel.endswith(".lock"):
-                extra_shorts.update(self.manifest.lock_crates(product))
-            else:
+            if path.startswith(prefix):
                 return tuple(CrateTarget(product, short) for short, _ in declared)
 
         closure = _reverse_closure(direct_pkgs, graph.rdeps)

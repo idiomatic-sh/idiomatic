@@ -8,17 +8,39 @@ from pathlib import Path
 
 import pytest
 
-from ci.scripts.checks.coverage_bmf import report
+from ci.scripts.checks.coverage_bmf import coverage_target, report
 
 
 def summary(lines, regions):
-    return {"data": [{"totals": {"lines": {"percent": lines}, "regions": {"percent": regions}}}]}
+    return {"data": [{"totals": {"lines": {"count": 10, "percent": lines}, "regions": {"count": 20, "percent": regions}}}]}
 
 
 def test_coverage_accepts_both_endpoints():
     assert report(summary(0, 100), "demo") == {
         "demo": {"line-percent": {"value": 0.0}, "region-percent": {"value": 100.0}}
     }
+
+
+@pytest.mark.parametrize("unit", ["line", "region"])
+@pytest.mark.parametrize("count", [0, -1, True, None, "10", 1.5])
+def test_invalid_counts_cannot_report_full_coverage(unit, count):
+    data = summary(100, 100)
+    data["data"][0]["totals"][unit + "s"]["count"] = count
+    with pytest.raises(ValueError, match=f"{unit} count"):
+        report(data, "demo")
+
+
+def test_overlapping_runs_isolate_targets_and_reuse_the_package_build(tmp_path, monkeypatch):
+    monkeypatch.setenv("CARGO_TARGET_DIR", str(tmp_path))
+    monkeypatch.delenv("CARGO_LLVM_COV_TARGET_DIR", raising=False)
+    with coverage_target("demo-core") as core, coverage_target("demo-values") as values:
+        assert core == tmp_path / "llvm-cov-target" / "demo-core"
+        assert values == tmp_path / "llvm-cov-target" / "demo-values"
+        with coverage_target("demo-core") as concurrent:
+            assert concurrent not in (core, values)
+        assert not concurrent.exists()
+    with coverage_target("demo-core") as repeat:
+        assert repeat == core
 
 
 @pytest.mark.parametrize("bad", [-0.001, 100.001, float("nan"), float("inf"), -float("inf"), True, None, "90"])
@@ -46,6 +68,10 @@ assert sys.argv[1:-1] == [
 ]
 path = Path(sys.argv[-1])
 assert path.name == "cov.json" and not path.exists()
+target = Path(os.environ["CARGO_LLVM_COV_TARGET_DIR"])
+assert target == Path(__file__).parent / "shared" / "demo-values"
+assert target == Path(os.environ["CARGO_LLVM_COV_BUILD_DIR"])
+assert os.environ["RUSTC_WRAPPER"] == "sccache"
 if "SUMMARY" in os.environ:
     path.write_text(os.environ["SUMMARY"])
 sys.exit(int(os.environ["STATUS"]))
@@ -54,6 +80,9 @@ sys.exit(int(os.environ["STATUS"]))
     cargo.chmod(0o755)
     monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
     monkeypatch.setenv("CI_PACKAGES", "unrelated")
+    monkeypatch.setenv("RUSTC_WRAPPER", "sccache")
+    monkeypatch.setenv("CARGO_LLVM_COV_TARGET_DIR", str(tmp_path / "shared"))
+    monkeypatch.setenv("CARGO_LLVM_COV_BUILD_DIR", str(tmp_path / "build"))
 
     def run(contents, status=0):
         monkeypatch.setenv("STATUS", str(status))

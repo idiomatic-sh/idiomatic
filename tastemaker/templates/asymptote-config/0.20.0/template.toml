@@ -107,7 +107,7 @@ timeout-seconds = 3600
 {% for member in members + (external | split(" ") | list) if member -%}
 {% if member is string -%}
 {% set path = member -%}
-{% set short = path | split("/") | list | last -%}
+{% set short = path | split("/") | list | last | kebab -%}
 {% else -%}
 {% set path = member.path -%}
 {% set short = member.short | default(member.name) | kebab -%}

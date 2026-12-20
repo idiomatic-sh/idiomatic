@@ -52,3 +52,4 @@ def test_crates_and_lock_crates_are_read_from_asymptote_manifest(tmp_path) -> No
     adapter = FileManifest(tmp_path)
     assert adapter.crates("ryo") == (("table", "idiomatic-sh-ryo-table"), ("engine", "idiomatic-sh-ryo-engine"))
     assert adapter.lock_crates("ryo") == frozenset({"engine"})
+    assert adapter.lock_crates("ryo", "coverage") == frozenset({"table"})

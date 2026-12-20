@@ -51,7 +51,7 @@ SETUP = re.compile(r"^(rustup toolchain install|uv run --script tools/install\.p
 CHANGES = "changes"
 CHANGES_RUN = 'python3 ci/changes/command.py --event=${{ github.event_name }} --product="$INPUT_PRODUCT" --base="$BASE_REF"'
 CHANGES_ENV = {"INPUT_PRODUCT": "${{ inputs.product }}", "BASE_REF": "${{ github.base_ref }}"}
-CHANGES_OUTPUTS = {name: "${{ steps.changes.outputs." + name + " }}" for name in ("products", "lint_products", "workspaces", "release_tests", "crates", "perf_products", "skips")}
+CHANGES_OUTPUTS = {name: "${{ steps.changes.outputs." + name + " }}" for name in ("products", "lint_products", "workspaces", "release_tests", "crates", "coverage_crates", "perf_products", "skips")}
 PRODUCTS_MATRIX = "${{ fromJSON(needs.changes.outputs.products) }}"
 WORKSPACES_MATRIX = "${{ fromJSON(needs.changes.outputs.workspaces) }}"
 PERF_PRODUCTS_MATRIX = "${{ fromJSON(needs.changes.outputs.perf_products) }}"
@@ -804,6 +804,10 @@ def test_product_scoped_pr_selection() -> None:
     assert changed("ci/release/publish/adapters/cargo/adapter.py", "projects/ryo/Cargo.toml") == ChangesPlan(
         products=("ryo",), crates=all_ryo, perf_products=("ryo",), skips=()
     )
+    lock = changed("projects/tastemaker/.asymptote/operations/abc.lock")
+    assert lock.crates == ()
+    assert set(lock.coverage_crates) == set(all_tm)
+    assert lock.skips == ("check-cross-os", "crate", "check-perf")
     # Shared paths fan out to all products and all crates.
     all_crates = (*all_ryo, *all_tm, *all_asy)
     for shared_path in (
@@ -940,7 +944,10 @@ def test_check_runs_one_job_per_crate_on_every_runner() -> None:
     jobs = check["jobs"]
     crates = "${{ fromJSON(needs.changes.outputs.crates) }}"
     assert jobs["crate"]["strategy"] == {"fail-fast": False, "matrix": {"include": crates}}
-    assert jobs["check-coverage"]["strategy"] == jobs["crate"]["strategy"]
+    assert jobs["changes"]["outputs"]["coverage_crates"] == "${{ steps.changes.outputs.coverage_crates }}"
+    assert jobs["check-coverage"]["strategy"] == {
+        "fail-fast": False, "matrix": {"include": "${{ fromJSON(needs.changes.outputs.coverage_crates) }}"},
+    }
     assert jobs["crate"]["steps"][-1]["env"]["CI_PACKAGES"] == "${{ matrix.package }}"
     coverage = jobs["check-coverage"]["steps"][-1]
     assert coverage["env"] == {
@@ -968,8 +975,11 @@ def test_check_runs_one_job_per_crate_on_every_runner() -> None:
         plan = selection.run(ChangesRequest("workflow_dispatch", product))
         rows = selection.crate_rows(plan)
         crates = selection.manifest.crates(product)
-        assert [(row["groups"], row["coverage_group"], row["package"]) for row in rows] == [
-            (f"crate/{short}", f"coverage/{short}", package) for short, package in crates
+        assert [(row["groups"], row["package"]) for row in rows] == [
+            (f"crate/{short}", package) for short, package in crates
+        ]
+        assert [(row["coverage_group"], row["package"]) for row in selection.coverage_rows(plan)] == [
+            (f"coverage/{short}", package) for short, package in crates
         ]
         tools = tomllib.loads(read(ROOT / f"projects/{product}/asymptote.toml"))["tools"]
         by_id = {tool["id"]: tool for tool in tools}
@@ -1535,7 +1545,7 @@ def test_upfront_groups_prove_each_platform_and_partition_linux_without_duplicat
                    members("clippy", "clippy-all", "hack", "resolution"),
                    members("test-benches", "test-bdd")]
         buckets.extend(members(test["suite"]) for test in gate.release_test_rows(plan))
-        buckets.extend(members(shard["coverage_group"]) for shard in gate.crate_rows(plan))
+        buckets.extend(members(shard["coverage_group"]) for shard in gate.coverage_rows(plan))
         buckets.extend(members(*shard["groups"].split(",")) for shard in plan.shards())
         if plan.perf_products:
             buckets.append(members(perf))

@@ -58,6 +58,7 @@ def run(argv: list[str], job: UseCase) -> int:
         ("workspaces", job.workspace_rows(plan)),
         ("release_tests", job.release_test_rows(plan)),
         ("crates", job.crate_rows(plan)),
+        ("coverage_crates", job.coverage_rows(plan)),
         ("perf_products", list(plan.perf_products)),
         ("skips", list(plan.skips)),
     )

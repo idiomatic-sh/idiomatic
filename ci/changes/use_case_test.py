@@ -120,7 +120,9 @@ class FakeManifest(Manifest):
     def crates(self, product: str) -> tuple[tuple[str, str], ...]:
         return self.declared.get(product, ())
 
-    def lock_crates(self, product: str) -> frozenset[str]:
+    def lock_crates(self, product: str, group: str = "crate") -> frozenset[str]:
+        if group == "coverage":
+            return frozenset(short for short, _ in self.crates(product))
         return self.locks.get(product, frozenset())
 
 
@@ -222,6 +224,32 @@ def test_a_lockfile_edit_triggers_only_lock_owning_crates() -> None:
     assert plan.products == ("ryo",)
     assert plan.crates == (CrateTarget("ryo", "engine"),)
     assert plan.skips == ()
+
+
+def test_tastemaker_operation_lock_runs_coverage_without_crate_or_cross_os_jobs() -> None:
+    selection = job("projects/tastemaker/.asymptote/operations/abc.lock")
+    plan = selection.run(Request("pull_request", ""))
+    assert plan.products == ("tastemaker",)
+    assert plan.crates == ()
+    assert selection.crate_rows(plan) == []
+    assert plan.skips == ("check-cross-os", "crate", "check-perf")
+    rows = selection.coverage_rows(plan)
+    assert {(row["coverage_group"], row["package"]) for row in rows} == {
+        ("coverage/core", "idiomatic-sh-tastemaker-core"),
+        ("coverage/cli", "idiomatic-sh-tastemaker"),
+    }
+    assert [row["first"] for row in rows] == [True, False]
+
+
+def test_operation_locks_extend_coverage_once_without_widening_a_source_change() -> None:
+    plan = pull_request(
+        "projects/tastemaker/cli/src/main.rs",
+        "projects/tastemaker/.asymptote/operations/abc.lock",
+        "projects/tastemaker/.asymptote/operations/def.lock",
+    )
+    assert plan.crates == (CrateTarget("tastemaker", "cli"),)
+    assert plan.coverage_crates == (CrateTarget("tastemaker", "cli"), CrateTarget("tastemaker", "core"))
+    assert plan.skips == ("check-perf",)
 
 
 def test_a_change_under_ryo_e2e_gate_runs_only_ryo_and_closes_over_readers() -> None:
@@ -459,9 +487,10 @@ def test_macos_api_follows_the_reverse_dependency_closure(api, macos):
     selection.groups = FakeGroups({"ryo": set()}, api_packages={"ryo": api})
     row, = selection.workspace_rows(selection.run(Request("pull_request", "")))
     assert row["packages"] == "idiomatic-sh-ryo-engine,idiomatic-sh-ryo"
-    rows = selection.crate_rows(selection.run(Request("pull_request", "")))
+    plan = selection.run(Request("pull_request", ""))
+    rows = selection.crate_rows(plan)
     assert [item["package"] for item in rows] == row["packages"].split(",")
-    assert [item["coverage_group"] for item in rows] == ["coverage/engine", "coverage/cli"]
+    assert [item["coverage_group"] for item in selection.coverage_rows(plan)] == ["coverage/engine", "coverage/cli"]
     assert [item["first"] for item in rows] == [True, False]
     assert [item["macos_writer"] for item in rows] == [True, macos == "cross-os,api"]
     assert [item["package"] for item in rows if item["macos_groups"] == "cross-os,api"] == (

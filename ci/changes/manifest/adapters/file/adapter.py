@@ -59,12 +59,13 @@ class FileManifest(Manifest):
             found.append((short, pkg))
         return tuple(found)
 
-    def lock_crates(self, product: str) -> frozenset[str]:
+    def lock_crates(self, product: str, group: str = "crate") -> frozenset[str]:
+        prefix = f"{group}/"
         found: set[str] = set()
         for tool in self._tools(product):
             if tool.get("output") not in ("sarif", "bmf"):
                 continue
-            for group in tool.get("groups") or []:
-                if group.startswith("crate/"):
-                    found.add(group.removeprefix("crate/"))
+            for name in tool.get("groups") or []:
+                if name.startswith(prefix):
+                    found.add(name.removeprefix(prefix))
         return frozenset(found)

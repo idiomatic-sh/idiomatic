@@ -17,6 +17,6 @@ class Manifest(typing.Protocol):
         """The ordered `(crate_short_name, cargo_package_name)` pairs declared as `crate/<short>` test tools in `projects/<product>/asymptote.toml`."""
         ...
 
-    def lock_crates(self, product: str) -> frozenset[str]:
-        """The crate short names whose tools read `.asymptote/operations/*.lock` (such as BMF `memory-allocation`)."""
+    def lock_crates(self, product: str, group: str = "crate") -> frozenset[str]:
+        """The short names of lock-backed tools in the requested group, such as crate/engine or coverage/cli."""
         ...
