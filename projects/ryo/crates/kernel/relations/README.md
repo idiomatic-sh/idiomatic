@@ -37,5 +37,5 @@ assert_eq!(
 
 let terms = catalog.terms();
 let declarations = terms.words_of(WordBlock::Declaration);
-assert_eq!(declarations.first().copied(), Some("function".into()));
+assert_eq!(declarations.0.first().copied(), Some("function".into()));
 ```

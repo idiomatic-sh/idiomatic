@@ -1,7 +1,9 @@
 //! Unit proofs for `run::concepts::prefix::service` lifecycle and shrinking.
 #![cfg(test)]
 use super::constants::{SOFT_CAP_PREFIX_ACTIVE, SOFT_CAP_PREFIX_HITS};
-use super::interface::{PrefixSelectionServicePort as _, PrefixServicePort};
+use super::interface::{
+    PrefixScratchServicePort as _, PrefixSelectionServicePort as _, PrefixServicePort,
+};
 use super::types::{
     MatcherEvalStatus, MatcherFileState, PrefixEpoch, PrefixHitOffset, PrefixScratch,
     PrefixSuspendDepth, SpanEpochs,

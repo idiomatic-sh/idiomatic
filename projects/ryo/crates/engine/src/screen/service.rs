@@ -713,7 +713,9 @@ impl<'a> From<(&'a ScreenScratch, &'a Screens, BindingNumber)> for LocatedNodesI
 /// Looks up an exact location certificate in sorted `program.exact` by `root`.
 fn find_cert(program: &WitnessProgram, root: RootIndex) -> Option<&[LocationColumn]> {
     let exact = &program.exact.0;
-    let index = exact.binary_search_by_key(&root, |cert| cert.root).ok()?;
+    let Ok(index) = exact.binary_search_by_key(&root, |cert| cert.root) else {
+        return None;
+    };
     Some(&exact.get(index)?.columns)
 }
 

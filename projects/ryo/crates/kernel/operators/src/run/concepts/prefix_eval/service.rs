@@ -5,6 +5,7 @@ use super::types::{
     CachedRelationExtent, ExtentScope, KindBucketSlice, KindSlice, KindState, SeededMatchers,
 };
 use crate::compare::types::LiteralWord;
+use crate::prefix::interface::PrefixScratchServicePort as _;
 use crate::prefix::types::PrefixResolution;
 use crate::prefix::types::{
     MatcherEvalStatus, MatcherFileState, PrefixEpoch, PrefixHit, PrefixHitOffset, PrefixScratch,

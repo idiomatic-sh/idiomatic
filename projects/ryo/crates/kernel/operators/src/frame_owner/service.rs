@@ -6,6 +6,7 @@ use crate::compare::constants::{
     SOFT_CAP_DYNAMIC_LOCAL, SOFT_CAP_PAGE_EXCEPTIONS, SOFT_CAP_PAGE_SLOTS, SOFT_CAP_TESTED_PAGES,
 };
 use crate::observation::interface::ObservationServicePort;
+use crate::prefix::interface::PrefixScratchServicePort as _;
 use crate::run::concepts::frame_access::interface::FrameAccessServicePort;
 use crate::run::concepts::frame_storage::interface::FrameStorageServicePort;
 use crate::run::constants::ROWS_IN;

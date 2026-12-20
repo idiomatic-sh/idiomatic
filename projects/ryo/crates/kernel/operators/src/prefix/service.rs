@@ -1,6 +1,6 @@
 //! Public and internal orchestration entry points for fused single-pass syntax prefix execution.
 use super::constants::{SOFT_CAP_PREFIX_ACTIVE, SOFT_CAP_PREFIX_HITS};
-use super::interface::{PrefixSelectionServicePort, PrefixServicePort};
+use super::interface::{PrefixScratchServicePort, PrefixSelectionServicePort, PrefixServicePort};
 use super::types::PositionStack;
 use super::types::{
     MatcherEvalStatus, PrefixEpoch, PrefixKindDispatch, PrefixScratch, PrefixSuspendDepth,
@@ -223,6 +223,8 @@ impl<
     B: PrefixUnionServicePort + Clone + Send + Sync,
 > PrefixServicePort for PrefixService<I, A, P, U, B>
 {
+    type Scratch = PrefixScratch;
+
     /// Whether `program` contains at least one compiled kind-dispatched syntax prefix matcher.
     fn has_matchers(&self, program: &PreparedProgram) -> Presence {
         if program.as_ref().prefix.matchers.is_empty() {
@@ -717,9 +719,9 @@ impl<T> From<PrefixResolution<T>> for Option<T> {
     }
 }
 
-impl PrefixScratch {
+impl PrefixScratchServicePort for PrefixScratch {
     /// Advance the file epoch in constant time except on 32-bit wraparound.
-    pub(crate) fn bump_file_epoch(&mut self) -> PrefixEpoch {
+    fn bump_file_epoch(&mut self) -> PrefixEpoch {
         let next = self.file_epoch.0.wrapping_add(1);
         if next == 0 {
             for state in &mut self.states {
@@ -746,7 +748,7 @@ impl PrefixScratch {
     }
 
     /// Clear per-file prefix state in O(1) without releasing cross-file caches.
-    pub(crate) fn clear_file(&mut self) {
+    fn clear_file(&mut self) {
         let _epoch = self.bump_file_epoch();
         self.hit_positions.clear();
         self.multi_hits.clear();
@@ -758,7 +760,7 @@ impl PrefixScratch {
     }
 
     /// Clear per-file prefix state and shrink scratch arenas back to soft caps at file end.
-    pub(crate) fn end_file_and_shrink(&mut self) {
+    fn end_file_and_shrink(&mut self) {
         self.clear_file();
         if self.hit_positions.capacity() > SOFT_CAP_PREFIX_HITS {
             self.hit_positions.shrink_to(SOFT_CAP_PREFIX_HITS);
@@ -782,7 +784,7 @@ impl PrefixScratch {
     }
 
     /// Clear cross-file worker caches (`root_matchers`, `dispatch_cache`) at request end.
-    pub(crate) fn clear_request(&mut self) {
+    fn clear_request(&mut self) {
         self.end_file_and_shrink();
         self.root_matchers.clear();
         self.root_cache_fp = PrefixFingerprint(0);
