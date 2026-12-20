@@ -1,7 +1,8 @@
 description = "Keep host clocks, filesystem access, working-directory access, ambient authority, processes and sockets at their external boundaries."
 why = """
 A domain that consults the host can produce different results for the same inputs. Keep host access behind a port whose adapter the composition root selects.
-The rule checks imports and references to `Instant`, `SystemTime` and `UNIX_EPOCH` through `std::time` or `time`. Importing `std::time` itself exposes the clocks too. A `Duration` is pure data, so importing it directly or using a qualified path is safe.
+The rule checks imports and references to `Instant`, `SystemTime` and `UNIX_EPOCH` through `std::time`, `::std::time` or `time`. Importing the standard library time module or its contents with a wildcard also exposes the clocks. A `Duration` is pure data, so importing it directly or using a qualified path is safe.
+Clocks outside the standard library, including those in `tokio::time`, `chrono` and the external `time` crate, are out of scope. The rule matches short `time::` paths without resolving the crate.
 
 The same check covers filesystem operations, socket access, commands and process exits, working-directory queries and changes, and ambient authority. Entry exclusions define the boundary alongside placed external adapters, adapter connections and benchmark workflows.
 Renamed imports are checked at the import site. The rule cannot follow aliases or see paths inside macro arguments. Zero-argument methods named `exists`, `try_exists`, `is_file`, `is_dir` or `is_symlink` can also match on non-path receivers.
@@ -17,7 +18,7 @@ let files = select * from mentions where glob_any(target, "{std::fs,std::fs::*,t
 let ambient = select * from mentions where glob_any(target, "{std::env::current_dir,std::env::set_current_dir,env::current_dir,env::set_current_dir,cap_std::ambient_authority,ambient_authority,*::ambient_authority,*open_ambient_dir,*Path::exists,*Path::try_exists,*Path::is_file,*Path::is_dir,*Path::is_symlink,*PathBuf::exists,*PathBuf::try_exists,*PathBuf::is_file,*PathBuf::is_dir,*PathBuf::is_symlink}");
 let world = union(left=files, right=ambient);
 let processes = select * from mentions where glob_any(target, "{std::process::Command,std::process::Command::*,process::Command,process::Command::*,std::process::exit,process::exit,std::process::abort,process::abort,tokio::process,tokio::process::*,std::net::TcpStream,std::net::TcpStream::*,std::net::TcpListener,std::net::TcpListener::*,std::net::UdpSocket,std::net::UdpSocket::*,net::TcpStream,net::TcpStream::*,net::TcpListener,net::TcpListener::*,net::UdpSocket,net::UdpSocket::*,tokio::net,tokio::net::*}");
-let clocks = select * from mentions where glob_any(target, "{std::time,std::time::Instant,std::time::Instant::*,time::Instant,time::Instant::*,std::time::SystemTime,std::time::SystemTime::*,time::SystemTime,time::SystemTime::*,std::time::UNIX_EPOCH,time::UNIX_EPOCH}");
+let clocks = select * from mentions where glob_any(target, "{std::time,::std::time,std::time::[*],::std::time::[*],std::time::Instant,std::time::Instant::*,::std::time::Instant,::std::time::Instant::*,time::Instant,time::Instant::*,std::time::SystemTime,std::time::SystemTime::*,::std::time::SystemTime,::std::time::SystemTime::*,time::SystemTime,time::SystemTime::*,std::time::UNIX_EPOCH,::std::time::UNIX_EPOCH,time::UNIX_EPOCH}");
 let effects = union(left=world, right=processes);
 let paths = union(left=effects, right=clocks);
 let query-names = select * from tree-tokens where glob_any(text, "{exists,try_exists,is_file,is_dir,is_symlink}");
@@ -213,6 +214,45 @@ then.findings = [
 ]
 
 [[scenarios]]
+id = 'wildcard-clock-import'
+scenario = 'A wildcard import exposes both clocks even without a qualified clock read.'
+given.files.'src/lib.rs' = 'use std::time::*;'
+then.findings = [{ path = 'src/lib.rs', line = 1 }]
+
+[[scenarios]]
+id = 'absolute-wildcard-clock-import'
+scenario = 'An absolute wildcard import also exposes both clocks.'
+given.files.'src/lib.rs' = 'use ::std::time::*;'
+then.findings = [{ path = 'src/lib.rs', line = 1 }]
+
+[[scenarios]]
+id = 'absolute-clock-import'
+scenario = 'Renaming a clock imported through an absolute path still exposes it.'
+given.files.'src/lib.rs' = 'use ::std::time::Instant as Tick;'
+then.findings = [{ path = 'src/lib.rs', line = 1 }]
+
+[[scenarios]]
+id = 'absolute-clock-paths'
+scenario = 'Absolute paths to the time module, clocks and epoch cross the boundary.'
+given.files.'src/lib.rs' = '''
+use ::std::time;
+
+pub fn stamp() -> ::std::time::SystemTime {
+    let _start = ::std::time::Instant::now();
+    let now = ::std::time::SystemTime::now();
+    let _elapsed = now.duration_since(::std::time::UNIX_EPOCH);
+    now
+}
+'''
+then.findings = [
+  { path = 'src/lib.rs', line = 1 },
+  { path = 'src/lib.rs', line = 3 },
+  { path = 'src/lib.rs', line = 4 },
+  { path = 'src/lib.rs', line = 5 },
+  { path = 'src/lib.rs', line = 6 },
+]
+
+[[scenarios]]
 id = 'short-clock-paths'
 scenario = 'Short paths to clock types, their methods and the epoch are also restricted.'
 given.files.'src/lib.rs' = '''
@@ -237,6 +277,17 @@ use std::time::Duration;
 
 pub fn delay() -> std::time::Duration {
     Duration::from_millis(5) + std::time::Duration::from_secs(1)
+}
+'''
+
+[[scenarios]]
+id = 'qualified-duration-is-pure-data'
+scenario = 'Absolute, core and short paths to Duration allow arithmetic without clock access.'
+given.files.'src/lib.rs' = '''
+use core::time;
+
+pub fn delay() -> core::time::Duration {
+    ::std::time::Duration::from_secs(1) + time::Duration::from_millis(5)
 }
 '''
 
@@ -487,13 +538,19 @@ pub fn read(path: &str) -> String {
 
 [[scenarios]]
 id = "governed-external-adapter-roles"
-scenario = "Only explicitly placed adapter roles gain boundary access; unplaced lookalikes and other roles remain rejected."
+scenario = "Only placed adapter roles may access the filesystem and read the host clock."
 given.include = ["**"]
 given.exclude = []
-given.files.'edge/adapter.rs' = 'use std::fs;'
+given.files.'edge/adapter.rs' = '''
+use std::fs;
+fn start() { let _start = std::time::Instant::now(); }
+'''
 given.files.'edge/connection.rs' = 'use std::fs;'
 given.files.'edge/settings.rs' = 'use std::fs;'
-given.files.'domain/adapter.rs' = 'use std::fs;'
+given.files.'domain/adapter.rs' = '''
+use std::fs;
+fn start() { let _start = std::time::Instant::now(); }
+'''
 given.files.'tastemaker.toml' = '''
 workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", path = "../../.." }] }
 rules = [{ rule = "idiomatic.arch/io-at-boundary", include = ["**"] }]
@@ -503,6 +560,7 @@ then.only = ['idiomatic.arch/io-at-boundary', 'idiomatic.arch/io-at-boundary#unk
 then.findings = [
   { path = 'edge/settings.rs', line = 1 },
   { path = 'domain/adapter.rs', line = 1 },
+  { path = 'domain/adapter.rs', line = 2 },
 ]
 
 [[scenarios]]
