@@ -12,6 +12,8 @@ use ryo_language::Instruments;
 use ryo_language::Integer;
 use ryo_language::PointName;
 use ryo_language::Position;
+use ryo_language::SignedCellCount;
+use ryo_language::TableOrdinal;
 
 /// Writes what `frame` holds of `key`.
 fn store(model: &mut FrameModel, frame: FrameCode, key: NamespaceKey, value: Reaching) {
@@ -24,7 +26,7 @@ fn store(model: &mut FrameModel, frame: FrameCode, key: NamespaceKey, value: Rea
 
 /// The end of the arena.
 fn arena_end(model: &FrameModel) -> ReachPlace {
-    ReachPlace(Count::from(model.arena.len()).ordinal())
+    ReachPlace(TableOrdinal::from_index(model.arena.len()).0)
 }
 
 /// The `model_frames` concept's implementation.
@@ -68,7 +70,7 @@ impl<I: Instruments> ModelFramesServicePort for ModelFramesService<I> {
 
     fn open(&self, model: &mut FrameModel, parent: ParentFrame) -> FrameCode {
         let parent = Option::from(parent);
-        let code = FrameCode(Count::from(usize::from(model.active)).ordinal());
+        let code = FrameCode(TableOrdinal::from_index(usize::from(model.active)).0);
         model.active = Count::from(usize::from(model.active).saturating_add(1));
         if let Some(frame) = model.frames.get_mut(usize::from(code)) {
             frame.parent = parent;
@@ -309,7 +311,7 @@ impl<F: ModelFramesServicePort, I: Instruments> FrameTraversalServicePort
                     let Some(current) = self.cursor.frame else {
                         return FrameStep::Halted;
                     };
-                    let ordinal = Integer::from(Count::from(cursor).integer());
+                    let ordinal = Integer::from(SignedCellCount::from_index(cursor).0);
                     return FrameStep::Action(FrameAction::Name {
                         frame: current,
                         step: *step,

@@ -10,6 +10,7 @@ use ra_ap_parser::StrStep;
 use ra_ap_syntax::SyntaxKind;
 use ryo_language::Count;
 use ryo_language::Offset;
+use ryo_language::TableOrdinal;
 use ryo_language::author::types::ByteSlice;
 use std::borrow::Cow;
 
@@ -24,7 +25,7 @@ impl From<StepSchema<'_>> for Step {
             StrStep::Exit => Self::Exit,
             StrStep::Error { msg, pos } => Self::Error(
                 ParserMessage(msg.into()),
-                Offset::from(Count::from(pos).ordinal()),
+                Offset::from(TableOrdinal::from_index(pos).0),
             ),
         }
     }

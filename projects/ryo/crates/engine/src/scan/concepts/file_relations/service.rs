@@ -17,6 +17,7 @@ use crate::scan::errors::ProviderFault;
 use crate::scan::errors::{FileRefusal, PartialCause};
 use crate::scan::types::FileBytes;
 use ryo_relations::catalog::types::NameRef;
+use ryo_table::table::types::TableOrdinal;
 
 use crate::scan::types::PartialRead;
 use crate::scan::types::{ExecutablePermission, FileRead, HostSource, InputReadFailure};
@@ -437,9 +438,9 @@ impl<
         let mut row_cells = Vec::with_capacity(width);
         for row_idx in 0_usize..row_count {
             row_cells.clear();
-            let rn = RowNumber::from(Count::from(row_idx).ordinal());
+            let rn = RowNumber::from(TableOrdinal::from_index(row_idx).0);
             for (col_idx, col) in columns.iter().enumerate() {
-                let cn = ColumnNumber::from(Count::from(col_idx).ordinal());
+                let cn = ColumnNumber::from(TableOrdinal::from_index(col_idx).0);
                 let cell = reader.cell(rn, cn);
                 let translated = if col.kind == CellKind::Symbol {
                     self.policy.translate_symbol_cell(copy, cell, dst_dict)

@@ -21,6 +21,7 @@ use ryo_relations::catalog::types::NodeExtent;
 use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::TableOrdinal;
 use ryo_table::table::types::{CellKind, CellWord, Count, Position, RowCount, RowNumber};
 use ryo_table::table_write::interface::TableWriteServicePort as _;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
@@ -431,9 +432,9 @@ where
     fn extent_limit(&self, tree: &FileColumns, extent: NodeExtent) -> Position {
         match extent {
             NodeExtent::Own => FileSummary::from(tree).own_end,
-            NodeExtent::Embedded => {
-                Position::from(Count::from(usize::from(FileSummary::from(tree).elements)).ordinal())
-            }
+            NodeExtent::Embedded => Position::from(
+                TableOrdinal::from_index(usize::from(FileSummary::from(tree).elements)).0,
+            ),
         }
     }
 

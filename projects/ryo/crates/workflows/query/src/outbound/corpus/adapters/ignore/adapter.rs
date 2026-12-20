@@ -1,12 +1,12 @@
 //! Disk-backed `CorpusOutboundPort` adapter using `ignore::WalkBuilder` and single-`fstat` reads.
+#[cfg(unix)]
+use super::constants::POSIX_EXEC_MASK;
 use super::constants::{
     ANCESTOR_HASH_BUFFER_BYTES, BACKSLASH_CHAR, CANONICAL_SEPARATOR, CANONICAL_SEPARATOR_STR,
     COLON_CHAR, CURRENT_SEGMENT, EXACT_SKIP_PREFIX, FNV1A_OFFSET_BASIS, FNV1A_PRIME, GIT_DIRECTORY,
-    NON_UTF8_PATH_MESSAGE, NOT_REGULAR_FILE_MESSAGE, NUL_CHAR, PARENT_SEGMENT,
+    NANOS_PER_SECOND, NON_UTF8_PATH_MESSAGE, NOT_REGULAR_FILE_MESSAGE, NUL_CHAR, PARENT_SEGMENT,
     PATH_ESCAPES_ROOT_MESSAGE,
 };
-#[cfg(unix)]
-use super::constants::{NANOS_PER_SECOND, POSIX_EXEC_MASK};
 use super::types::{
     AncestorTarget, DescentDecision, IgnoreCorpusShared, ReadStability, UnreadableWalkEntry,
     WalkItem, WalkedRoot,
@@ -188,25 +188,10 @@ fn modified_nanos(meta: &Metadata) -> Nanoseconds {
     )
 }
 
-/// Extracts POSIX executable permission state on Unix hosts.
-#[cfg(unix)]
-fn executable_permission(meta: &Metadata) -> FileExecutable {
-    if meta.permissions().mode() & POSIX_EXEC_MASK != 0_u32 {
-        FileExecutable::PosixExecutable
-    } else {
-        FileExecutable::PosixNotExecutable
-    }
-}
-
-/// Reports unsupported executable permission on non-Unix hosts.
-#[cfg(not(unix))]
-fn executable_permission(_meta: &Metadata) -> FileExecutable {
-    FileExecutable::Unsupported
-}
-
-/// Builds a disk [`Stamp`] from one filesystem [`Metadata`] snapshot on Unix hosts.
+/// Builds a disk stamp using one permissions read for both the mode and the executable bit.
 #[cfg(unix)]
 fn disk_stamp(meta: &Metadata) -> Stamp {
+    let mode = meta.permissions().mode();
     let ctime_sec = meta.ctime().max(0).cast_unsigned();
     let ctime_ns = meta.ctime_nsec().max(0).cast_unsigned();
     let changed = Nanoseconds::from(
@@ -222,10 +207,14 @@ fn disk_stamp(meta: &Metadata) -> Stamp {
             },
             modified: modified_nanos(meta),
             changed,
-            mode: DiskMode::Posix(PermissionBits::from(meta.permissions().mode())),
+            mode: DiskMode::Posix(PermissionBits::from(mode)),
         },
         size: FileSize::from(meta.len()),
-        executable: executable_permission(meta),
+        executable: if mode & POSIX_EXEC_MASK == 0 {
+            FileExecutable::PosixNotExecutable
+        } else {
+            FileExecutable::PosixExecutable
+        },
     }
 }
 
@@ -243,7 +232,7 @@ fn disk_stamp(meta: &Metadata) -> Stamp {
             mode: DiskMode::Unsupported,
         },
         size: FileSize::from(meta.len()),
-        executable: executable_permission(meta),
+        executable: FileExecutable::Unsupported,
     }
 }
 

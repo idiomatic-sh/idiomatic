@@ -41,6 +41,7 @@ use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextId};
 use ryo_table::stored_read::interface::StoredReadServicePort as StoredRead;
 use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::TableOrdinal;
 use ryo_table::table::types::{
     CellKind, CellWord, ColumnName, Count, PackedColumn, RowCount, RowNumber, ShapeColumn,
 };
@@ -341,9 +342,9 @@ where
             column_cells.0.clear();
             column_cells.0.reserve(row_count);
             if let Some(block) = self.packed {
-                let col_num = ColumnNumber::from(Count::from(col_idx).ordinal());
+                let col_num = ColumnNumber::from(TableOrdinal::from_index(col_idx).0);
                 for row_idx in 0_usize..row_count {
-                    let row_num = RowNumber::from(Count::from(row_idx).ordinal());
+                    let row_num = RowNumber::from(TableOrdinal::from_index(row_idx).0);
                     let raw = block.cell(row_num, col_num);
                     let out_cell = match kind {
                         CellKind::File if u64::from(raw) == NULL_WORD => null_cell,
@@ -532,7 +533,7 @@ where
                 return Err(SliceFailure::Unpackable);
             };
             // The width check above bounds every column position.
-            let key_col = ColumnNumber::from(Count::from(key_col_idx).ordinal());
+            let key_col = ColumnNumber::from(TableOrdinal::from_index(key_col_idx).0);
             let mut by_file: BTreeMap<FilePath, Vec<RowNumber>> = BTreeMap::new();
             let bad_path = {
                 let reader = self.store.read(&table);

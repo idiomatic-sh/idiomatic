@@ -429,17 +429,7 @@ impl<
         } else {
             coloring
         };
-        let frame = &mut self.storage.borrow_mut().0;
-        let unchanged = match (&frame.scratch.coloring, &coloring) {
-            (FrameColoring::Identity, FrameColoring::Identity) => true,
-            (FrameColoring::Colored(current), FrameColoring::Colored(next)) => {
-                current.fingerprint == next.fingerprint
-                    && current.slot_count == next.slot_count
-                    && current.node_to_slot == next.node_to_slot
-            }
-            _ => false,
-        };
-        if unchanged {
+        if self.storage.borrow().0.scratch.coloring == coloring {
             return;
         }
         self.clear_dirty();

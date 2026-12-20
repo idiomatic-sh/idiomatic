@@ -75,7 +75,10 @@ impl ValidateStorePort for ValidateStorePostcardAdapter {
         let Ok(kept) = std::fs::read(&self.file) else {
             return ProvenVersions(Vec::new());
         };
-        ProvenVersions(definitions(&kept, &self.store.build).unwrap_or_default())
+        let Some(found) = definitions(&kept, &self.store.build) else {
+            return ProvenVersions(Vec::new());
+        };
+        ProvenVersions(found)
     }
 
     fn keep_definitions(&self, rows: &[ProvenVersion]) -> Result<(), ValidateStoreError> {

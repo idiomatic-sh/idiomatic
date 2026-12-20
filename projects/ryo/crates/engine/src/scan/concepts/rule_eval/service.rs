@@ -46,6 +46,8 @@ use ryo_symbols::lookup::types::{TextBytes, TextId, TextLookup};
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::Half;
+use ryo_table::table::types::TableOrdinal;
 use ryo_table::table::types::{ByteSpan, CellKind, CellWord, Count, Offset, Position, RowNumber};
 use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
@@ -79,7 +81,7 @@ fn location_columns(shape: &Shape) -> Vec<LocationColumnSpec> {
         .filter(|&(_, col)| matches!(col.kind, CellKind::Span | CellKind::Node))
         .map(|(idx, col)| LocationColumnSpec {
             kind: col.kind,
-            column: ColumnNumber::from(Count::from(idx).ordinal()),
+            column: ColumnNumber::from(TableOrdinal::from_index(idx).0),
         })
         .collect()
 }
@@ -97,15 +99,15 @@ fn cell_byte_span(
     }
     match kind {
         CellKind::Span => {
-            let start = u32::from(CellWord::from(raw).high());
-            let end = u32::from(CellWord::from(raw).low());
+            let start = u32::from(Half::high(CellWord::from(raw)));
+            let end = u32::from(Half::low(CellWord::from(raw)));
             Some(ByteSpan {
                 start: Offset::from(start),
                 end: Offset::from(end),
             })
         }
         CellKind::Node => {
-            let pos = u32::from(CellWord::from(raw).low());
+            let pos = u32::from(Half::low(CellWord::from(raw)));
             let pos_usize = usize::try_from(pos).unwrap_or(usize::MAX);
             (pos_usize < usize::from(elem_count))
                 .then(|| Element::from((tree, Position::from(pos))).span)

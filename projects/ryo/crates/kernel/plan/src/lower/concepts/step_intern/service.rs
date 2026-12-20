@@ -28,6 +28,7 @@ use ryo_operators::prepare::types::RuleOrdinal;
 use ryo_operators::steps::types::RelationInput;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::Count;
+use ryo_table::table::types::TableOrdinal;
 use std::hash::Hash;
 
 /// Intern literals and normalize select aliases for a batch of steps.
@@ -219,7 +220,7 @@ impl<I: Instruments, N: SelectNormalizationServicePort> StepInternServicePort
                 source: relation.source,
             };
             let global = *relation_map.0.entry(key).or_insert_with(|| {
-                let id = RelationInput::from(Count::from(plan_relations.0.len()).ordinal());
+                let id = RelationInput::from(TableOrdinal::from_index(plan_relations.0.len()).0);
                 plan_relations.0.push(relation.clone());
                 id
             });

@@ -5,6 +5,7 @@ use super::interface::LocateServicePort;
 use super::types::{Line, LineColumn, LineIndex, Place, PlaceBytes, TreePoint};
 use instrumentation::{Instruments, PointName};
 use ryo_table::table::types::Offset;
+use ryo_table::table::types::TableOrdinal;
 
 impl From<TreePoint> for PointName {
     fn from(point: TreePoint) -> Self {
@@ -53,11 +54,10 @@ impl<I: Instruments> LocateServicePort for LocateService<I> {
             // at that byte is already outside the addressable prefix.
             let limit = usize::try_from(u32::MAX).unwrap_or(usize::MAX);
             let prefix = source.get(..limit).unwrap_or(source);
-            self.starts
-                .offsets
-                .extend(memchr::memchr_iter(b'\n', prefix).map(|index| {
-                    Offset::from(ryo_table::table::types::Count::from(index + 1).ordinal())
-                }));
+            self.starts.offsets.extend(
+                memchr::memchr_iter(b'\n', prefix)
+                    .map(|index| Offset::from(TableOrdinal::from_index(index + 1).0)),
+            );
             self.instruments.leave(span, &[]);
         }
         // Findings commonly arrive on the same or next line. Retain binary search for arbitrary order.
@@ -103,16 +103,8 @@ impl<I: Instruments> LocateServicePort for LocateService<I> {
             String::from_utf8_lossy(prefix).chars().count()
         };
         Place::At {
-            line: Line::from(
-                ryo_table::table::types::Count::from(line)
-                    .ordinal()
-                    .saturating_add(1),
-            ),
-            column: LineColumn::from(
-                ryo_table::table::types::Count::from(column)
-                    .ordinal()
-                    .saturating_add(1),
-            ),
+            line: Line::from(TableOrdinal::from_index(line).0.saturating_add(1)),
+            column: LineColumn::from(TableOrdinal::from_index(column).0.saturating_add(1)),
         }
     }
 

@@ -18,6 +18,7 @@ use ryo_language::NameText;
 use ryo_language::PointName;
 use ryo_language::Position;
 use ryo_language::RowsServicePort as Rows;
+use ryo_language::TableOrdinal;
 
 /// Write rows with the syntax reader and recorder selected for this worker.
 pub(super) struct ExpressionTypesService<I, Source, Out = ()> {
@@ -155,7 +156,7 @@ impl<Voc: NameBatchServicePort, I: Instruments, N: NodeServicePort, Out>
             stringify!(ExpressionTypeWriter.expression_type_rows)
         )));
         for (place, found) in types.iter().enumerate() {
-            let place = Position::from(ryo_language::Count::from(place).ordinal());
+            let place = Position::from(TableOrdinal::from_index(place).0);
             let id = self.types.types.nodes.table_id(syntax.tree.segments, place);
             self.type_rows(syntax, words, memo, id, found);
         }

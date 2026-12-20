@@ -13,6 +13,7 @@ use ruff_text_size::Ranged as _;
 use ryo_language::Instruments;
 use ryo_language::Offset;
 use ryo_language::PointName;
+use ryo_language::TableOrdinal;
 use ryo_language::author::types::ByteSlice;
 use std::borrow::Cow;
 
@@ -136,7 +137,7 @@ pub(in super::super) fn readable(bytes: ByteSlice<'_>) -> Readable<'_> {
 
 /// The offset of a byte index of the text.
 pub(in super::super) fn offset(index: ByteIndex) -> Offset {
-    Offset::from(ryo_language::Count::from(index.0).ordinal())
+    Offset::from(TableOrdinal::from_index(index.0).0)
 }
 
 /// The kind of string a node of the library opens, for the interpolations inside it: an f-string or a format spec, a t-string, or

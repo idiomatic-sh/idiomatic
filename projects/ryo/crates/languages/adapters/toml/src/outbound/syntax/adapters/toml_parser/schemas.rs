@@ -6,6 +6,7 @@ use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use ryo_language::Count;
 use ryo_language::Offset;
+use ryo_language::TableOrdinal;
 use toml::Table;
 use toml::de::DeTable;
 use toml_parser::decoder::{Encoding, ScalarKind};
@@ -115,7 +116,7 @@ pub(super) fn reports(text: TomlText<'_>, refusals: &[ParseError]) -> Vec<ParseR
 
 /// The offset of a byte index of the text.
 pub(super) fn offset(index: Count) -> Offset {
-    Offset::from(Count::from(usize::from(index)).ordinal())
+    Offset::from(TableOrdinal::from_index(usize::from(index)).0)
 }
 
 /// Where a span of the parser starts.

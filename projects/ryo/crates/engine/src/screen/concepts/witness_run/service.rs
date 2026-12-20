@@ -28,6 +28,7 @@ use crate::screen::concepts::witness_run::interface::WitnessRunServicePort;
 use crate::screen::concepts::witness_run::interface::WitnessRunSessionServicePort;
 use core::fmt::{Debug, Formatter, Result as FmtResult};
 use core::ops::{BitAnd, BitOr};
+use ryo_table::table::types::TableOrdinal;
 
 use crate::screen::concepts::fact_words::interface::FactWordsServicePort;
 use crate::screen::concepts::probe::types::CompiledWordMatcher;
@@ -93,7 +94,7 @@ impl WitnessBitMask {
                     index.previous.push(end);
                     continue;
                 }
-                let pos_u32 = Count::from(index.previous.len()).ordinal();
+                let pos_u32 = TableOrdinal::from_index(index.previous.len()).0;
                 let prev = index.heads.insert(word, PosLink(pos_u32)).unwrap_or(end);
                 index.previous.push(prev);
             }

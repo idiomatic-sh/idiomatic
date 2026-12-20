@@ -1,7 +1,11 @@
 //! Fixed vocabulary admission.
 use super::errors::FixedNamesError;
+#[cfg(target_pointer_width = "64")]
+use super::schema::CheckedFixedWord;
 use super::schema::CheckedNames;
 use super::types::FixedWord;
+#[cfg(target_pointer_width = "64")]
+use ryo_table::table::types::Count;
 use ryo_table::table::types::NameText;
 
 #[test]
@@ -46,4 +50,18 @@ fn an_empty_fixed_name_is_refused() {
         }),
         "empty fixed name reports its place"
     );
+}
+
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn fixed_words_reject_the_first_index_beyond_capacity() {
+    let last = usize::try_from(u32::MAX).expect("64-bit indices hold every fixed word");
+    assert_eq!(
+        CheckedFixedWord::try_from(Count::from(last)),
+        Ok(CheckedFixedWord(FixedWord::from(u32::MAX)))
+    );
+    assert!(matches!(
+        CheckedFixedWord::try_from(Count::from(last + 1)),
+        Err(FixedNamesError::CapacityExceeded)
+    ));
 }

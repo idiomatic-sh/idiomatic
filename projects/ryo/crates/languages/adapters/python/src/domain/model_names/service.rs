@@ -17,6 +17,7 @@ use ryo_language::NameText;
 use ryo_language::Offset;
 use ryo_language::PointName;
 use ryo_language::Symbol;
+use ryo_language::TableOrdinal;
 use ryo_language::TextBytes;
 use ryo_language::TextId;
 use ryo_language::author::types::FixedWord;
@@ -93,7 +94,7 @@ fn grow(table: &mut NameTable) {
         if let Some(entry) = table.entries.get(number).copied() {
             place(
                 table,
-                NameCode(ryo_language::Count::from(number).ordinal()),
+                NameCode(TableOrdinal::from_index(number).0),
                 entry.hash,
             );
         }
@@ -234,7 +235,7 @@ impl<I: Instruments, D: Dictionaries, U: UnresolvedNamesServicePort + Clone + Se
                 .declared
                 .iter()
                 .position(|each| *each == text)
-                .map(|at| FixedWord::from(ryo_language::Count::from(at).ordinal()));
+                .map(|at| FixedWord::from(TableOrdinal::from_index(at).0));
             let _new = known.held.insert(place, handle);
             handle
         };
@@ -276,12 +277,12 @@ impl<I: Instruments, D: Dictionaries, U: UnresolvedNamesServicePort + Clone + Se
             return code;
         }
         grow(table);
-        let code = NameCode(ryo_language::Count::from(table.entries.len()).ordinal());
-        let start = Offset::from(ryo_language::Count::from(table.texts.0.len()).ordinal());
+        let code = NameCode(TableOrdinal::from_index(table.entries.len()).0);
+        let start = Offset::from(TableOrdinal::from_index(table.texts.0.len()).0);
         table.texts.0.push_str(<&str>::from(text));
         table.entries.push(NameEntry {
             start,
-            end: Offset::from(ryo_language::Count::from(table.texts.0.len()).ordinal()),
+            end: Offset::from(TableOrdinal::from_index(table.texts.0.len()).0),
             hash,
             builtin: BUILTINS
                 .get(

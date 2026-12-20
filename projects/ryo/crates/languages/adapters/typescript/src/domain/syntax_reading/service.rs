@@ -31,6 +31,7 @@ use ryo_language::PropertyId;
 use ryo_language::PropertyText;
 use ryo_language::RowsServicePort;
 use ryo_language::Symbol;
+use ryo_language::TableOrdinal;
 use ryo_language::TextBytes;
 use ryo_language::TextId;
 use ryo_language::TreeLookupServicePort as TreeLookup;
@@ -279,7 +280,7 @@ where
         file: &'a TypeScriptFile<'_>,
     ) -> impl Iterator<Item = Position> + 'a {
         (0..usize::from(FileSummary::from(file.table).elements))
-            .map(|index| Position::from(ryo_language::Count::from(index).ordinal()))
+            .map(|index| Position::from(TableOrdinal::from_index(index).0))
     }
 
     fn written<'a>(&self, file: &TypeScriptFile<'a>, at: Position) -> NameText<'a> {

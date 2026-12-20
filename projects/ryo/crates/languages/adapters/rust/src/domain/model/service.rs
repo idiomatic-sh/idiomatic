@@ -4,6 +4,7 @@ use super::types::ReadIndexes;
 use ryo_language::Instruments;
 use ryo_language::Offset;
 use ryo_language::PointName;
+use ryo_language::TableOrdinal;
 use ryo_language::author::concepts::shapes::interface::ShapesServicePort as Shapes;
 use ryo_language::author::types::ByteSlice;
 
@@ -49,7 +50,7 @@ impl<I: Instruments, S: Shapes> ModelServicePort for ModelService<I, S> {
                 }
                 at += 1;
                 if newline {
-                    starts.push(Offset::from(ryo_language::Count::from(at).ordinal()));
+                    starts.push(Offset::from(TableOrdinal::from_index(at).0));
                 }
             }
             self.instruments.leave(start, &[]);

@@ -23,6 +23,7 @@ use ryo_query::inbound::use_cases::query::types::{
     RunRequest as CoreRunRequest, SchedulerSelection, SessionReportOutput, UnreadFile,
 };
 use ryo_ryoql::ryo_ql_syntax::schema::RyoQlQuery as CoreRyoQlQuery;
+use ryo_table::table::types::TableOrdinal;
 use ryo_table::table::types::{ColumnName, RowCount};
 use std::path::PathBuf;
 
@@ -49,11 +50,7 @@ impl From<WorkerCount> for u32 {
 /// Converts a host parallelism `Count` into a positive [`WorkerCount`].
 pub(crate) fn host_worker_count() -> WorkerCount {
     let raw = usize::from(connections::host_parallelism());
-    WorkerCount::from(
-        ryo_table::table::types::Count::from(raw)
-            .ordinal()
-            .max(1_u32),
-    )
+    WorkerCount::from(TableOrdinal::from_index(raw).0.max(1_u32))
 }
 
 /// Clamps `asked` to `host` so oversized requests never spawn excessive OS threads.

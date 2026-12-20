@@ -31,6 +31,7 @@ use ryo_language::Offset;
 use ryo_language::PointName;
 use ryo_language::Position;
 use ryo_language::ReportText;
+use ryo_language::TableOrdinal;
 use std::collections::VecDeque;
 
 /// The arguments of the call whose token tree `done` held, ending at `end` of `text`.
@@ -242,7 +243,7 @@ pub(in super::super) fn index(offset_val: Offset) -> Count {
 
 /// The offset a text index stands for.
 pub(in super::super) fn offset(index_val: Count) -> Offset {
-    Offset::from(Count::from(usize::from(index_val)).ordinal())
+    Offset::from(TableOrdinal::from_index(usize::from(index_val)).0)
 }
 
 /// Sink receiving preorder syntax events from a parser walk.

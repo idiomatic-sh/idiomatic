@@ -24,6 +24,7 @@ use ryo_language::ParameterKind;
 use ryo_language::ParameterRow;
 use ryo_language::PointName;
 use ryo_language::Position;
+use ryo_language::SignedCellCount;
 /// How many nodes a field holds: all its names, and then their type.
 fn held(tree: &WalkedTree<'_>, field: Position) -> Count {
     Count::from(ChildNodes::from((tree.table, field)).count())
@@ -41,7 +42,7 @@ fn width(tree: &WalkedTree<'_>, field: Position) -> Count {
 
 /// The place of the parameter `offset` places after the first of a field that starts `before` places into its list.
 fn place(before: Count, offset: Count) -> Integer {
-    Integer::from(Count::from(usize::from(before) + usize::from(offset)).integer())
+    Integer::from(SignedCellCount::from_index(usize::from(before) + usize::from(offset)).0)
 }
 
 /// Project rows using the worker's signatures lookup.

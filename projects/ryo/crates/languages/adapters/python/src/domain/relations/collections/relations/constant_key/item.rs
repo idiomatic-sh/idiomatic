@@ -3,12 +3,15 @@ use crate::domain::key_facts::constants::{INCOMPLETE, STORAGE_REFUSED};
 use crate::domain::key_facts::interface::KeyFactsServicePort;
 use crate::domain::key_facts::types::KeyBuild;
 use crate::domain::model::types::KeyTableState;
+use ryo_language::TableOrdinal;
 
 use crate::domain::model_view::types::PartState;
 use crate::domain::node::interface::NodeServicePort;
 
 use crate::domain::model_view::types::PythonFile;
+use ryo_language::Column;
 use ryo_language::ConstantKey;
+use ryo_language::ConstantKeyColumn;
 use ryo_language::ConstantKeyRow;
 use ryo_language::Missing;
 use ryo_language::Position;
@@ -62,7 +65,7 @@ ryo_language::fills! {
             let classes = file.buffers.keys.classes.iter();
             for (place, class) in classes.enumerate() {
                 if let Some(class) = class {
-                    let place = Position::from(ryo_language::Count::from(place).ordinal());
+                    let place = Position::from(TableOrdinal::from_index(place).0);
                     let (id, key) = (
                         owner.nodes.table_id(file.syntax.tree.segments, place),
                         owner.nodes.table_id(file.syntax.tree.segments, class.representative),
@@ -79,7 +82,7 @@ ryo_language::fills! {
                 rows.partial(ReportText::from(INCOMPLETE), Missing::Any);
             }
         }
-        key(ryo_language::Column::ConstantKey(ryo_language::ConstantKeyColumn::Id)) |file, words, key, rows, owner| {
+        key(Column::ConstantKey(ConstantKeyColumn::Id)) |file, words, key, rows, owner| {
             let state = if file.analysed.keys == PartState::Pending {
                 let index = &mut file.buffers.keys;
                 let state = owner.keys.keyed(

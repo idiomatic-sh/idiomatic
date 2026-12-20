@@ -52,6 +52,7 @@ use ryo_symbols::lookup::types::{TextBytes, TextCount, TextId, TextLookup};
 use ryo_table::pack_tables::interface::PackTablesServicePort;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::TableOrdinal;
 use ryo_table::table::types::{
     CellKind, CellWord, ColumnName, Count, Half, RowCount, RowNumber, ShapeColumn,
 };
@@ -328,7 +329,7 @@ where
     fn frontier(&self, place: FrontierPlace) -> HeldRows<S::Table> {
         match self.inputs.frontiers.get(&place.input) {
             Some(table) => HeldRows::Held(table.clone()),
-            None => HeldRows::Withheld(Count::from(usize::from(place.input)).ordinal().into()),
+            None => HeldRows::Withheld(TableOrdinal::from_index(usize::from(place.input)).0.into()),
         }
     }
 
@@ -340,7 +341,7 @@ where
     }
 
     fn supplied(&self, number: InputNumber) -> HeldRows<S::Table> {
-        HeldRows::Withheld(Count::from(usize::from(number)).ordinal().into())
+        HeldRows::Withheld(TableOrdinal::from_index(usize::from(number)).0.into())
     }
 
     fn observation(&self, place: BoundObservationPlace) -> HeldRows<S::Table> {

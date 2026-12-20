@@ -15,6 +15,7 @@ use crate::domain::patterns::types::Directory;
 use ryo_language::FileId;
 use ryo_language::Instruments;
 use ryo_language::PointName;
+use ryo_language::TableOrdinal;
 use ryo_language::author::types::FilePath;
 use ryo_language::author::types::SourcePath;
 use std::collections::BTreeSet;
@@ -87,7 +88,7 @@ fn written_import(import: &ImportNote) -> WrittenImport {
 
 /// The number of the file at `place` among the files of the run.
 fn file_id(place: PythonFileIndex) -> FileId {
-    FileId::from(ryo_language::Count::from(place.0).ordinal())
+    FileId::from(TableOrdinal::from_index(place.0).0)
 }
 
 /// Every directory that holds a Python file of `files`, at any depth, the root included.

@@ -19,6 +19,7 @@ use ryo_language::Position;
 use ryo_language::PropertyId;
 use ryo_language::PropertyText;
 use ryo_language::Symbol;
+use ryo_language::TableOrdinal;
 use ryo_language::TextBytes;
 use ryo_language::TreeLookupServicePort as TreeLookup;
 use ryo_language::connection::types::WalkRequest;
@@ -77,8 +78,7 @@ impl<
     }
 
     fn elements(&self, tree: &FileColumns) -> impl Iterator<Item = Position> {
-        let count =
-            ryo_language::Count::from(usize::from(FileSummary::from(tree).elements)).ordinal();
+        let count = TableOrdinal::from_index(usize::from(FileSummary::from(tree).elements)).0;
         (0_u32..count).map(Position::from)
     }
 

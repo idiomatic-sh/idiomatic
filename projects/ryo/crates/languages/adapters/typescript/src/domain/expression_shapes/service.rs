@@ -27,6 +27,7 @@ use ryo_language::PointName;
 use ryo_language::Position;
 use ryo_language::ReportText;
 use ryo_language::RowsServicePort;
+use ryo_language::TableOrdinal;
 use ryo_language::author::concepts::key_classes::interface::ClassifyServicePort as _;
 use ryo_language::author::concepts::key_classes::interface::KeyClassesServicePort;
 use ryo_language::author::concepts::keys::interface::KeysServicePort as Keys;
@@ -295,7 +296,7 @@ where
             }
             let root = Position::from(0);
             for raw in 0..count {
-                let expression = Position::from(Count::from(raw).ordinal());
+                let expression = Position::from(TableOrdinal::from_index(raw).0);
                 if reader.syntax.is_token(file, expression) == Leaf::Token || expression == root {
                     continue;
                 }

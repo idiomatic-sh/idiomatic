@@ -62,6 +62,7 @@ use ryo_programs::bind::types::{
 };
 use ryo_programs::load::types::Programs;
 use ryo_symbols::{intern::types::Dictionary, lookup::types::TextCount};
+use ryo_table::table::types::TableOrdinal;
 use ryo_table::table::types::{Count, Position};
 use ryo_tree::tree_read::types::{FieldCode, KindBits, Presence};
 use std::array;
@@ -763,9 +764,8 @@ impl Iterator for NodeSetIter<'_> {
         }
         let tz = usize::try_from(self.bits.0.trailing_zeros()).unwrap_or(0_usize);
         self.bits.0 &= self.bits.0.wrapping_sub(1_u64);
-        Some(Position::from(
-            Count::from(usize::from(self.base).saturating_add(tz)).ordinal(),
-        ))
+        let index = usize::from(self.base).saturating_add(tz);
+        Some(Position::from(TableOrdinal::from_index(index).0))
     }
 }
 

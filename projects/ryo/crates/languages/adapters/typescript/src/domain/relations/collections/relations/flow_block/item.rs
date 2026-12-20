@@ -3,6 +3,7 @@ use crate::domain::file_view::types::TypeScriptFile;
 use ryo_language::FlowBlock;
 use ryo_language::Integer;
 use ryo_language::RelationsItem;
+use ryo_language::SignedCellCount;
 
 /// Reads the `flow-block` rows of one TypeScript file from the graphs its read kept.
 pub(super) struct FlowBlockItem<I> {
@@ -28,7 +29,7 @@ ryo_language::fills! {
         };
         for (number, block) in flow.blocks.iter().enumerate() {
             rows.write(Row {
-                block: Integer::from(ryo_language::Count::from(number).integer()),
+                block: Integer::from(SignedCellCount::from_index(number).0),
                 reachable: block.reachable,
                 live: block.live,
                 implicit_return: block.implicit_return,

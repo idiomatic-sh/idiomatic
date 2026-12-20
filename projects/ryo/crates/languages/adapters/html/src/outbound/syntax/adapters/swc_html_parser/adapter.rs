@@ -18,6 +18,7 @@ use ryo_language::NameText;
 use ryo_language::Offset;
 use ryo_language::PointName;
 use ryo_language::PropertyId;
+use ryo_language::TableOrdinal;
 use ryo_language::TreeReadServicePort as TreeRead;
 use ryo_language::author::concepts::source_trees::interface::SourceTreesServicePort as Trees;
 use ryo_language::author::concepts::targets::types::WrittenTarget;
@@ -135,7 +136,7 @@ fn field(kind: Kind) -> FieldCode {
 
 /// The offset a length of the text reaches.
 fn offset(value: SourceLength) -> Offset {
-    Offset::from(ryo_language::Count::from(value.0).ordinal())
+    Offset::from(TableOrdinal::from_index(value.0).0)
 }
 
 /// The `href` of the first `<base>` element of the document that has one, in tree order, template contents left out.

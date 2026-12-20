@@ -30,6 +30,7 @@ use ryo_symbols::lookup::types::{TextBytes, TextId};
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::TableOrdinal;
 use ryo_table::table::types::{CellWord, Count, DirectSlice, Position};
 use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 use ryo_tree::tree_read::types::Presence;
@@ -165,7 +166,7 @@ where
                             return false;
                         };
                         let stored = Position::from(key);
-                        let idx_u32 = Count::from(col_idx.positions.len()).ordinal();
+                        let idx_u32 = TableOrdinal::from_index(col_idx.positions.len()).0;
                         let prev = col_idx
                             .heads
                             .insert(IndexedWord(u64::from(val_word)), PosLink(idx_u32))

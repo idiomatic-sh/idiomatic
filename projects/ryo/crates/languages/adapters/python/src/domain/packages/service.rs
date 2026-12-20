@@ -18,6 +18,7 @@ use ryo_language::DependencyOrigin;
 use ryo_language::FileId;
 use ryo_language::Instruments;
 use ryo_language::PointName;
+use ryo_language::TableOrdinal;
 use ryo_language::author::types::FilePath;
 
 /// The directory above `directory`; the root above the root.
@@ -165,7 +166,7 @@ impl<P: PatternsServicePort, I: Instruments> PackagesServicePort for PackagesSer
     fn file_of(&self, files: &[FilePath], manifest: &ManifestPath) -> ManifestFileMatch {
         match files.binary_search_by(|each| each.as_ref().cmp(&manifest.0)) {
             Ok(place) => {
-                ManifestFileMatch::Matched(FileId::from(ryo_language::Count::from(place).ordinal()))
+                ManifestFileMatch::Matched(FileId::from(TableOrdinal::from_index(place).0))
             }
             // The search answers where the manifest would go: the run does not list it.
             Err(_) => ManifestFileMatch::Unlisted,
@@ -253,7 +254,7 @@ impl<P: PatternsServicePort, I: Instruments> PackagesServicePort for PackagesSer
                 && let ManifestFileMatch::Matched(manifest) = self.file_of(files, &package.manifest)
             {
                 rows.push(FilePlacement {
-                    path: FileId::from(ryo_language::Count::from(place).ordinal()),
+                    path: FileId::from(TableOrdinal::from_index(place).0),
                     package: manifest,
                 });
             }

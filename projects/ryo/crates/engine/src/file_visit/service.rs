@@ -65,6 +65,7 @@ use ryo_programs::bind::types::{
 use ryo_programs::load::errors::RuleRefusal;
 use ryo_programs::load::types::{ProgramAbsentWordView, ProgramSymbolsView};
 use ryo_relations::description::types::LanguageName;
+use ryo_table::table::types::TableOrdinal;
 
 use super::types::FileDemandCache;
 use super::types::HostRefusals;
@@ -1226,7 +1227,7 @@ fn finish_shared_scan<P>(
         let plan = BoundPlanView::from(&group.bound).0;
         let node_count = usize::from(PreparedOverview::from(plan).node_count);
         for idx in 0_usize..node_count {
-            let node_id = PlanNodeId::from(Count::from(idx).ordinal());
+            let node_id = PlanNodeId::from(TableOrdinal::from_index(idx).0);
             for direct in RelationInputs::from((plan, node_id)) {
                 let _warmed = CapturedShape::from((&snapshot, direct.relation));
             }

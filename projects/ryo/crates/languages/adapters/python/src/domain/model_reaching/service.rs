@@ -26,6 +26,7 @@ use ryo_language::Count;
 use ryo_language::Instruments;
 use ryo_language::PointName;
 use ryo_language::Position;
+use ryo_language::TableOrdinal;
 
 /// Bound reaching pass for a whole file.
 #[derive(Clone, Debug)]
@@ -388,7 +389,7 @@ impl<
             let Some(key) = self.mutated(source, step.occurrence) else {
                 continue;
             };
-            let next = MutationList(Count::from(usize::from(model.mutation_count)).ordinal());
+            let next = MutationList(TableOrdinal::from_index(usize::from(model.mutation_count)).0);
             let list = *model.mutations.entry(key).or_insert(next);
             if list == next {
                 model.mutation_count =

@@ -4,6 +4,7 @@ use super::types::{IndexState, LineStarts, ReadIndexes, ShapeTable};
 use ryo_language::Instruments;
 use ryo_language::Offset;
 use ryo_language::PointName;
+use ryo_language::TableOrdinal;
 use ryo_language::author::concepts::keys::interface::KeysServicePort as Keys;
 use ryo_language::author::concepts::keys::types::RetainedKeyIndex;
 use ryo_language::author::types::ByteSlice;
@@ -92,7 +93,7 @@ where
             }
             at += 1;
             if newline {
-                starts.push(Offset::from(ryo_language::Count::from(at).ordinal()));
+                starts.push(Offset::from(TableOrdinal::from_index(at).0));
             }
         }
         self.instruments.leave(mark, &[]);

@@ -2,11 +2,14 @@
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::model::interface::ModelServicePort;
+use ryo_language::FileSummary;
 use ryo_language::Integer;
 use ryo_language::Offset;
 use ryo_language::Position;
 use ryo_language::RelationsItem;
+use ryo_language::SignedCellCount;
 use ryo_language::SourceLocation;
+use ryo_language::TableOrdinal;
 
 /// Fills the `source-location` rows of one TypeScript file from its file tree.
 pub(super) struct SourceLocationItem<I, V, M> {
@@ -46,7 +49,7 @@ fn place(starts: &[Offset], offset: Offset) -> LineColumn {
         .max(1);
     let start = starts.get(line - 1).copied().map_or(0_u32, u32::from);
     LineColumn {
-        line: Integer::from(ryo_language::Count::from(line).integer()),
+        line: Integer::from(SignedCellCount::from_index(line).0),
         column: Integer::from(i64::from(offset_bytes.saturating_sub(start))),
     }
 }
@@ -59,7 +62,7 @@ ryo_language::fills! {
         let bytes = <&[u8]>::from(file.source);
         let mut starts = file.model.lines.borrow_mut();
         owner.model.line_starts(file.source, &mut starts);
-        let count = ryo_language::FileSummary::from(file.table).elements.ordinal();
+        let count = TableOrdinal::from_index(FileSummary::from(file.table).elements).0;
         for id in (0..count).map(Position::from) {
             let span = owner.views.span_at(file, id);
             let start_u32 = u32::from(span.start);

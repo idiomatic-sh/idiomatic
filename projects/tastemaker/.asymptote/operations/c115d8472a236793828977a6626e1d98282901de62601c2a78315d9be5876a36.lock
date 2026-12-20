@@ -1,0 +1,40 @@
+version = 1
+parents = ["7c015e38c1f48a8ab83b6549d01a81eaa1c8bed4df6f0ba1c1d1be3cda314a8d"]
+
+removed = [
+  { tool = "tastemaker", rule = "idiomatic.arch/no-unwrap-or-default", path = "crates/core/src/inbound/use_cases/validate/use_case.rs", level = "error", fingerprint = "26416a70a1bfd3aa" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-unwrap-or-default", path = "cli/src/main.rs", level = "error", fingerprint = "dd9bea9abe014718" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-unwrap-or-default", path = "crates/core/src/outbound/check_store/adapters/postcard/adapter.rs", level = "error", fingerprint = "03b4e4bffecf299a" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-unwrap-or-default", path = "crates/core/src/outbound/validate_store/adapters/postcard/adapter.rs", level = "error", fingerprint = "bef7bd5b2c0f6f72" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-unwrap-or-default", path = "crates/core/src/outbound/packages/adapters/path/adapter.rs", level = "error", fingerprint = "6f59416a4793f885" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-unwrap-or-default", path = "crates/core/src/outbound/manifest/adapters/toml/schemas.rs", level = "error", fingerprint = "cdf8f79eb640fb34" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-unwrap-or-default", path = "crates/values/src/domain/placement/service.rs", level = "error", fingerprint = "8c8e338a3ca23b74" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-unwrap-or-default", path = "crates/core/src/outbound/manifest/adapters/toml/schemas.rs", level = "error", fingerprint = "d2cbbfe0d63d87bc" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-unwrap-or-default", path = "crates/core/src/inbound/use_cases/validate/use_case.rs", level = "error", fingerprint = "b1caf63db1c98443" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-unwrap-or-default", path = "crates/core/src/inbound/use_cases/validate/use_case.rs", level = "error", fingerprint = "824dbfc5ba477ba7" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-unwrap-or-default", path = "crates/core/src/inbound/use_cases/validate/use_case.rs", level = "error", fingerprint = "da2e4182d12cf1bc" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-unwrap-or-default", path = "crates/core/src/outbound/manifest/adapters/toml/schemas.rs", level = "error", fingerprint = "789cff7513a3df75" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-unwrap-or-default", path = "crates/core/src/inbound/use_cases/validate/use_case.rs", level = "error", fingerprint = "c4352b51c7765d2c" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-unwrap-or-default", path = "crates/values/src/domain/counting/service.rs", level = "error", fingerprint = "a82e36f5e7735e10" },
+]
+
+suppressed-removed = [
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/outbound/validate_store/adapters/postcard/schemas.rs", level = "error", fingerprint = "3a3a3743e45a7e07" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/inbound/use_cases/check/use_case.rs", level = "error", fingerprint = "c00fcaa945a5f9ff" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/inbound/use_cases/validate/use_case.rs", level = "error", fingerprint = "0b70a516ebdd567b" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/inbound/use_cases/validate/use_case.rs", level = "error", fingerprint = "c4fcabc777bae90e" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/outbound/check_store/adapters/postcard/schemas.rs", level = "error", fingerprint = "a425c83b3653e534" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/outbound/validate_store/adapters/postcard/schemas.rs", level = "error", fingerprint = "8df4faae3c3a65f9" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/inbound/use_cases/validate/use_case.rs", level = "error", fingerprint = "5c9a0ced8393744e" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/outbound/check_store/adapters/postcard/schemas.rs", level = "error", fingerprint = "19a09739f3f26810" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/outbound/repository/adapters/memory/adapter.rs", level = "error", fingerprint = "12d619f2489020f5" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/values/src/domain/scenario_judging/service.rs", level = "error", fingerprint = "52669d9c5ae667c9" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/inbound/use_cases/check/use_case.rs", level = "error", fingerprint = "a27eabcc70e94504" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/outbound/check_store/adapters/postcard/adapter.rs", level = "error", fingerprint = "9058c658edbfeacb" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/outbound/validate_store/adapters/postcard/schemas.rs", level = "error", fingerprint = "19a09739f3f26810" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/application/reporting/service.rs", level = "error", fingerprint = "9292e6d2b46f1667" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/inbound/use_cases/check/use_case.rs", level = "error", fingerprint = "920e2c5792effdb3" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/outbound/validate_store/adapters/postcard/adapter.rs", level = "error", fingerprint = "d408c9aa49192d7d" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/inbound/use_cases/check/use_case.rs", level = "error", fingerprint = "2629c4999d6761ef" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/inbound/use_cases/validate/use_case.rs", level = "error", fingerprint = "1cda602aa94ea2c9" },
+]

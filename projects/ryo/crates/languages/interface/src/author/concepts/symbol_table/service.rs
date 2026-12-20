@@ -6,6 +6,7 @@ use crate::author::types::ByteSlice;
 #[cfg(test)]
 use crate::author::types::Bytes;
 use ryo_table::table::types::CellWord;
+use ryo_table::table::types::TableOrdinal;
 
 use hashbrown::HashTable;
 use hashbrown::hash_table::OccupiedEntry;
@@ -106,8 +107,8 @@ impl<T: TermsServicePort, I: Instruments> SymbolTableServicePort for SymbolTable
                 }
                 let end_len = engine.derived.as_ref().len();
                 let place = ByteSpan {
-                    start: Offset::from(Count::from(start_index).ordinal()),
-                    end: Offset::from(Count::from(end_len).ordinal()),
+                    start: Offset::from(TableOrdinal::from_index(start_index).0),
+                    end: Offset::from(TableOrdinal::from_index(end_len).0),
                 };
                 insert_name(engine, place, hash, SymbolStorage::Derived)
             },
@@ -331,7 +332,7 @@ fn insert_name(
     hash: TextHash,
     storage: SymbolStorage,
 ) -> Symbol {
-    let symbol = Symbol::from(Count::from(engine.start.len()).ordinal());
+    let symbol = Symbol::from(TableOrdinal::from_index(engine.start.len()).0);
     if storage == SymbolStorage::Derived {
         engine.committed = Count::from(engine.derived.as_ref().len());
     }
@@ -379,9 +380,9 @@ fn derive(engine: &mut SymbolsEngine, source: ByteSlice<'_>, text: NameText<'_>)
         return found;
     }
     let derived = engine.derived.as_mut();
-    let start = Offset::from(Count::from(derived.len()).ordinal());
+    let start = Offset::from(TableOrdinal::from_index(derived.len()).0);
     derived.extend_from_slice(raw);
-    let end = Offset::from(Count::from(derived.len()).ordinal());
+    let end = Offset::from(TableOrdinal::from_index(derived.len()).0);
     insert_name(
         engine,
         ByteSpan { start, end },

@@ -8,6 +8,7 @@ use ryo_language::NameText;
 use ryo_language::PointName;
 use ryo_language::Position;
 use ryo_language::Symbol;
+use ryo_language::TableOrdinal;
 use ryo_language::TextBytes;
 use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort as ElementReads;
 use ryo_language::author::concepts::element_reads::types::Elements;
@@ -74,7 +75,7 @@ impl<D: Dictionaries, I: Instruments, E: ElementReads, S: SymbolTable> FileViewS
     }
 
     fn visited(&self, elements: &Elements, scope: VisitScope) -> impl Iterator<Item = Position> {
-        let own = ryo_language::Count::from(self.elements.positions(elements).count()).ordinal();
+        let own = TableOrdinal::from_index(self.elements.positions(elements).count()).0;
         let end = match scope {
             VisitScope::WithExpansions => u32::from(self.elements.end_of(elements)),
             VisitScope::OwnOnly => own,

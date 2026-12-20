@@ -23,6 +23,7 @@ use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, Poi
 use ryo_relations::catalog::types::Relation;
 use ryo_relations::description::types::KindVocabularies;
 use ryo_relations::terms::types::UnknownName;
+use ryo_table::table::types::TableOrdinal;
 use std::ffi::OsStr;
 use std::path::Path;
 
@@ -292,8 +293,7 @@ impl<L: LanguagesServicePort, R: ProjectRowsServicePort + Send + Sync, I: Instru
         let mut collected = ProjectEntries::default();
         let mut notes_buf: Vec<ByteSlice<'_>> = Vec::new();
         for (index, language) in self.languages.connections().iter().enumerate() {
-            let number =
-                LanguageNumber::from(ryo_table::table::types::Count::from(index).ordinal());
+            let number = LanguageNumber::from(TableOrdinal::from_index(index).0);
             if self.language_wants_project(number, project.wanted) == ProjectDemand::Skipped {
                 continue;
             }

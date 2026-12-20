@@ -20,6 +20,7 @@ use ryo_language::Position;
 use ryo_language::RawFormatFieldRow;
 use ryo_language::ReportText;
 use ryo_language::RowsServicePort as Rows;
+use ryo_language::SignedCellCount;
 use ryo_language::TokenText;
 use ryo_language::TreeLookupServicePort as TreeLookup;
 use ryo_language::author::types::SyntaxCompleteness;
@@ -153,12 +154,10 @@ impl<Q: TreeLookup, Voc: NameBatchServicePort, I: Instruments, N: NodeServicePor
                 self.rows.write(RawFormatFieldRow {
                     id: self.segments.segments.nodes.node_cell(syntax, id),
                     segment: self.segments.segments.nodes.node_cell(syntax, token),
-                    segment_ordinal: Integer::from(
-                        ryo_language::Count::from(segment_index).integer(),
-                    ),
-                    ordinal: Integer::from(ryo_language::Count::from(among).integer()),
+                    segment_ordinal: Integer::from(SignedCellCount::from_index(segment_index).0),
+                    ordinal: Integer::from(SignedCellCount::from_index(among).0),
                     segment_field_ordinal: Integer::from(
-                        ryo_language::Count::from(field.ordinal.0).integer(),
+                        SignedCellCount::from_index(field.ordinal.0).0,
                     ),
                     argument_kind: self.segments.segments.spelling.fixed_word(
                         words,

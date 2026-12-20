@@ -14,6 +14,7 @@ use crate::tables::constants::{NODE_FILE_SHIFT, NULL, NULL_WORD};
 use crate::tables::types::StorePoint;
 use instrumentation::Instruments;
 use rustc_hash::FxHashMap;
+use ryo_table::table::types::TableOrdinal;
 
 use ryo_table::table::errors::TableError;
 use ryo_table::table::schema::ColumnNumber;
@@ -350,7 +351,7 @@ fn same_piece(left: &PieceBlock, right: &PieceBlock) -> PieceMatch {
                     left_base == right_base
                 }
                 _ => (0..row_len).all(|row| {
-                    let ord = RowNumber::from(Count::from(row).ordinal());
+                    let ord = RowNumber::from(TableOrdinal::from_index(row).0);
                     CellWord::from(PackedCell(&left_col.words, ord))
                         == CellWord::from(PackedCell(&right_col.words, ord))
                 }),
@@ -371,7 +372,7 @@ fn piece_offsets(pop: &Population) -> &[RowNumber] {
             .iter()
             .map(|piece| {
                 let offset = RowNumber::from(cursor);
-                let piece_len = Count::from(usize::from(piece.rows)).ordinal();
+                let piece_len = TableOrdinal::from_index(usize::from(piece.rows)).0;
                 cursor = cursor.saturating_add(piece_len);
                 offset
             })

@@ -9,6 +9,7 @@ use crate::domain::constant_numbers::types::{
     Binary64, ExactInteger, NumberKey, NumericState, RealKey,
 };
 use crate::domain::model::interface::ModelServicePort;
+use ryo_language::TableOrdinal;
 
 use crate::domain::constant_numbers::types::NegatedKey;
 use crate::domain::model::types::{KeyClass, KeyTable, KeyTableState, KeyWord, LiteralKind};
@@ -358,7 +359,7 @@ impl<
                     all_pushed = false;
                 }
             }
-            let at = Position::from(Count::from(id).ordinal());
+            let at = Position::from(TableOrdinal::from_index(id).0);
             let InternedKey::Representative(representative) =
                 self.keys.intern_key(&mut build.index.index, at)
             else {

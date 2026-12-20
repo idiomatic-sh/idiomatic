@@ -269,8 +269,8 @@ fn comparable_cell(kind: CellKind, word: TypedWord, dict: &AnswerWords) -> Compa
     if raw == NULL_WORD {
         return ComparableCell::Null;
     }
-    let low = u32::from(CellWord::from(raw).low());
-    let high = u32::from(CellWord::from(raw).high());
+    let low = u32::from(Half::low(CellWord::from(raw)));
+    let high = u32::from(Half::high(CellWord::from(raw)));
     match kind {
         CellKind::Node => ComparableCell::Node {
             path: dict.path_text(PathOrdinal::from(high)),
@@ -336,7 +336,7 @@ fn subject_admitted(
             } else {
                 let file_num = match origin {
                     NodeOrigin::File(file_id) => u32::from(file_id),
-                    NodeOrigin::InCell => u32::from(CellWord::from(raw).high()),
+                    NodeOrigin::InCell => u32::from(Half::high(CellWord::from(raw))),
                 };
                 files.contains(&FileId::from(file_num))
             }
@@ -376,7 +376,7 @@ where
             CellKind::Node => {
                 let file_id = match origin {
                     NodeOrigin::File(id) => u32::from(id),
-                    NodeOrigin::InCell => u32::from(CellWord::from(raw).high()),
+                    NodeOrigin::InCell => u32::from(Half::high(CellWord::from(raw))),
                 };
                 let file_idx = usize::try_from(file_id).unwrap_or(usize::MAX);
                 let Some(&path) = paths.get(file_idx) else {

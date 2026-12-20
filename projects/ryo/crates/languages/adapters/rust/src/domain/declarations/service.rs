@@ -39,6 +39,7 @@ use ryo_language::NameText;
 use ryo_language::PointName;
 use ryo_language::Position;
 use ryo_language::ReportText;
+use ryo_language::TableOrdinal;
 
 use ryo_language::Symbol;
 use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort as ElementReads;
@@ -342,7 +343,7 @@ impl<
                 name: self.number(
                     tree,
                     symbols,
-                    ChildOrdinal::from(ryo_language::Count::from(index).ordinal()),
+                    ChildOrdinal::from(TableOrdinal::from_index(index).0),
                 ),
                 named: at,
                 from: self.navigation.start(tree, at),

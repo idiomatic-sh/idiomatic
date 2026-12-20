@@ -21,6 +21,8 @@ use ryo_language::Integer;
 use ryo_language::Offset;
 use ryo_language::PointName;
 use ryo_language::Position;
+use ryo_language::SignedCellCount;
+use ryo_language::TableOrdinal;
 use ryo_language::author::types::SyntaxCompleteness;
 
 /// Python token layout and indentation services.
@@ -133,7 +135,7 @@ impl<I: Instruments, G: NodeServicePort, L: TokenLinksServicePort> LayoutFactsSe
         file: &SyntaxFile<'f>,
     ) -> impl Iterator<Item = TokenAt> + use<'f, I, G, L> {
         let table = file.table;
-        let from = Count::from(usize::from(FileSummary::from(table).nodes)).ordinal();
+        let from = TableOrdinal::from_index(usize::from(FileSummary::from(table).nodes)).0;
         let to = u32::from(self.source.nodes.own_end(file));
         (from..to).filter_map(move |id| {
             let pos = Position::from(id);
@@ -153,7 +155,7 @@ impl<I: Instruments, G: NodeServicePort, L: TokenLinksServicePort> LayoutFactsSe
     where
         Self: 'a;
     fn link_index(&self, file: &SyntaxFile<'_>, stack: &mut OpenerStack, index: &mut LinkIndex) {
-        let first = Count::from(usize::from(FileSummary::from(file.table).nodes)).ordinal();
+        let first = TableOrdinal::from_index(usize::from(FileSummary::from(file.table).nodes)).0;
         let places = usize::from(self.source.nodes.index_of(Position::from(
             u32::from(self.source.nodes.own_end(file)).saturating_sub(first),
         )));
@@ -259,7 +261,7 @@ impl<I: Instruments, G: NodeServicePort, L: TokenLinksServicePort> LayoutFactsSe
             .extend(bytes.iter().enumerate().filter_map(|(at, &byte)| {
                 let next = at.saturating_add(1_usize);
                 let newline = byte == b'\n' || (byte == b'\r' && bytes.get(next) != Some(&b'\n'));
-                newline.then(|| Offset::from(Count::from(next).ordinal()))
+                newline.then(|| Offset::from(TableOrdinal::from_index(next).0))
             }));
     }
 
@@ -293,7 +295,7 @@ impl<I: Instruments, G: NodeServicePort, L: TokenLinksServicePort> LayoutFactsSe
             .copied()
             .unwrap_or(Offset::from(0_u32));
         LinePlace {
-            line: Integer::from(Count::from(line).integer()),
+            line: Integer::from(SignedCellCount::from_index(line).0),
             column: Integer::from(i64::from(
                 u32::from(offset).saturating_sub(u32::from(start)),
             )),

@@ -25,6 +25,7 @@ use ryo_language::Missing;
 use ryo_language::NameText;
 use ryo_language::ReportText;
 use ryo_language::RowsServicePort as Rows;
+use ryo_language::SignedCellCount;
 use ryo_language::author::types::SyntaxCompleteness;
 
 impl<
@@ -64,7 +65,7 @@ where
                 let outcome = writer.recognize(FormatSpecText(&spec.0), nested.into(), target);
                 rows.write(FormatSpecificationRow {
                     id: nodes.node_cell(&syntax, id),
-                    ordinal: Integer::from(ryo_language::Count::from(field.ordinal.0).integer()),
+                    ordinal: Integer::from(SignedCellCount::from_index(field.ordinal.0).0),
                     parent_ordinal: composition::parent_ordinal(&field.context),
                     origin: nodes.node_cell(&syntax, id),
                     source_kind: spelling.fixed_word(words, memo, NameText::from(BRACE_STRING)),

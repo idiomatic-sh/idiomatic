@@ -10,6 +10,7 @@ use crate::operator_catalog::concepts::select_execution::schema::{
 use instrumentation::Instruments;
 use ryo_table::column_read::interface::ColumnReadServicePort;
 use ryo_table::table::types::RowBuffer;
+use ryo_table::table::types::TableOrdinal;
 use ryo_table::table::types::{CellWord, Count, DirectSlice, KeyReach, RowHit, RowNumber};
 use ryo_table::table_read::interface::TableReadServicePort as TableRead;
 use std::borrow::Cow;
@@ -30,22 +31,22 @@ impl<C: ColumnReadServicePort> KeyRows<C> {
                 let matched = slice.get(idx).copied() == Some(key);
                 idx += 1;
                 if matched {
-                    *row = RowNumber::from(Count::from(idx).ordinal());
-                    return Some(RowNumber::from(Count::from(found_idx).ordinal()));
+                    *row = RowNumber::from(TableOrdinal::from_index(idx).0);
+                    return Some(RowNumber::from(TableOrdinal::from_index(found_idx).0));
                 }
             }
-            *row = RowNumber::from(Count::from(idx).ordinal());
+            *row = RowNumber::from(TableOrdinal::from_index(idx).0);
             return None;
         }
         while idx < limit {
-            let at = RowNumber::from(Count::from(idx).ordinal());
+            let at = RowNumber::from(TableOrdinal::from_index(idx).0);
             idx += 1;
             if column.at(at) == key {
-                *row = RowNumber::from(Count::from(idx).ordinal());
+                *row = RowNumber::from(TableOrdinal::from_index(idx).0);
                 return Some(at);
             }
         }
-        *row = RowNumber::from(Count::from(idx).ordinal());
+        *row = RowNumber::from(TableOrdinal::from_index(idx).0);
         None
     }
 
@@ -64,23 +65,23 @@ impl<C: ColumnReadServicePort> KeyRows<C> {
                 let key = slice.get(idx).copied().unwrap_or_else(|| u64::MAX.into());
                 idx += 1;
                 if u64::from(key) != u64::MAX {
-                    *driver_row = RowNumber::from(Count::from(idx).ordinal());
+                    *driver_row = RowNumber::from(TableOrdinal::from_index(idx).0);
                     return Some(key);
                 }
             }
-            *driver_row = RowNumber::from(Count::from(idx).ordinal());
+            *driver_row = RowNumber::from(TableOrdinal::from_index(idx).0);
             return None;
         }
         while idx < limit {
-            let at = RowNumber::from(Count::from(idx).ordinal());
+            let at = RowNumber::from(TableOrdinal::from_index(idx).0);
             idx += 1;
             let key = driving_key.at(at);
             if u64::from(key) != u64::MAX {
-                *driver_row = RowNumber::from(Count::from(idx).ordinal());
+                *driver_row = RowNumber::from(TableOrdinal::from_index(idx).0);
                 return Some(key);
             }
         }
-        *driver_row = RowNumber::from(Count::from(idx).ordinal());
+        *driver_row = RowNumber::from(TableOrdinal::from_index(idx).0);
         None
     }
 }
@@ -197,7 +198,7 @@ impl<S: TableRead> Partner<'_, S> {
     fn skip_remaining(&mut self) {
         match self {
             Self::Linear { rows, .. } => {
-                rows.row = Count::from(usize::from(rows.len)).ordinal().into();
+                rows.row = TableOrdinal::from_index(usize::from(rows.len)).0.into();
             }
             Self::Indexed { remaining, .. } => *remaining = &[],
             Self::Pieces { rows, index, .. } => *index = rows.0.len().into(),

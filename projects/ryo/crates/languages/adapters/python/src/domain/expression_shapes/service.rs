@@ -14,6 +14,7 @@ use ryo_language::Instruments;
 use ryo_language::PointName;
 use ryo_language::Position;
 use ryo_language::RowsServicePort as Rows;
+use ryo_language::TableOrdinal;
 
 /// Write rows with the syntax reader and recorder selected for this worker.
 pub(super) struct ExpressionShapesService<I, Source, Out = ()> {
@@ -120,7 +121,7 @@ impl<I: Instruments, N: NodeServicePort, Out> ExpressionShapesProjectionServiceP
         for (place, class) in classes.iter().enumerate() {
             let id = self.shapes.shapes.nodes.table_id(
                 syntax.tree.segments,
-                Position::from(ryo_language::Count::from(place).ordinal()),
+                Position::from(TableOrdinal::from_index(place).0),
             );
             if let Some(class) = *class
                 && let ExpressionShapeRowMatch::Row(row) =

@@ -1,6 +1,7 @@
 //! Publish the first parsed model to the typed consumer and count every delivery.
 
 use core::fmt::{Debug, Formatter, Result as FmtResult};
+use ryo_table::table::types::TableOrdinal;
 
 use super::interface::{ParsedFileVisitServicePort, ParsedVisitServicePort};
 use super::types::{NumberedVisitState, ParsedFile};
@@ -159,7 +160,7 @@ where
                 if provider.spells(kind) == TextCarriage::Omitted {
                     return TokenWordSpelling::Omitted;
                 }
-                let at = Position::from(Count::from(index).ordinal());
+                let at = Position::from(TableOrdinal::from_index(index).0);
                 let element = Element::from((tree, at));
                 if self.lookup.form_of(tree, at) != ElementForm::Token
                     && !element.children.is_empty()

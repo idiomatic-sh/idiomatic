@@ -23,6 +23,7 @@ use crate::cross_file::types::{
 use crate::scan::types::{PartialRead, PartialTarget};
 use crate::source_read::interface::SourceReadServicePort;
 use crate::source_read::types::ProjectSource;
+use ryo_table::table::types::Half;
 use std::collections::hash_map::Entry;
 
 use super::types::AdmittedFileIds;
@@ -202,7 +203,7 @@ where
                             if raw == NULL_WORD || raw == u64::from(absent_span) {
                                 continue;
                             }
-                            let start = u32::from(CellWord::from(raw).high());
+                            let start = u32::from(Half::high(CellWord::from(raw)));
                             let end =
                                 usize::try_from(raw & u64::from(u32::MAX)).unwrap_or(usize::MAX);
                             if end <= raw_bytes.len() {

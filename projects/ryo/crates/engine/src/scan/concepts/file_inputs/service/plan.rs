@@ -17,6 +17,7 @@ use ryo_relations::catalog::types::{
 };
 use ryo_relations::cells::types::FileId;
 use ryo_symbols::lookup::types::TextBytes;
+use ryo_table::table::types::TableOrdinal;
 use ryo_table::table::types::{CellWord, Count};
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::cell::OnceCell;
@@ -66,7 +67,7 @@ pub(super) fn file_phase<'a>(file: FileId) -> RunPhase<'a> {
 
 /// Converts held input index to a withheld `HeldRows` table handle.
 pub(super) fn withheld_input<T>(index: Count) -> HeldRows<T> {
-    HeldRows::Withheld(Count::from(usize::from(index)).ordinal().into())
+    HeldRows::Withheld(TableOrdinal::from_index(usize::from(index)).0.into())
 }
 
 impl<S> FileInputs<'_, S>

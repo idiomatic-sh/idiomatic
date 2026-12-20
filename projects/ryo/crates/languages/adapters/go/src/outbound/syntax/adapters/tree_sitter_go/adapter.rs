@@ -30,6 +30,7 @@ use ryo_language::Instruments;
 use ryo_language::NameText;
 use ryo_language::Offset;
 use ryo_language::PointName;
+use ryo_language::TableOrdinal;
 use ryo_language::TreeReadServicePort as TreeRead;
 use ryo_language::author::concepts::source_trees::interface::SourceTreesServicePort as Trees;
 use ryo_language::connection::errors::WalkError;
@@ -288,7 +289,7 @@ impl<Tree: TreeRead, I, T, G, S, A, Q: BuffersServicePort>
         let length = writer::offset(writer::byte_index(Count::from(
             <&[u8]>::from(cursor.bytes).len(),
         )));
-        let base = Count::from(base.0).ordinal();
+        let base = TableOrdinal::from_index(base.0).0;
         let shifted = |index: ByteIndex| writer::offset(ByteIndex(index.0.saturating_add(base)));
         self.enter_written(cursor, Kind::Node(Node::File), Offset::from(0_u32));
 
@@ -341,7 +342,7 @@ impl<Tree: TreeRead, I, T, G, S, A, Q: BuffersServicePort>
 
     /// Writes what the library said, in the file's own places.
     fn say(&mut self, base: Base) {
-        let base_u32 = Count::from(base.0).ordinal();
+        let base_u32 = TableOrdinal::from_index(base.0).0;
         let report_count = self.scratch.as_mut().reports.len();
         for index in 0..report_count {
             let Some(each) = self.scratch.as_mut().reports.get(index).copied() else {

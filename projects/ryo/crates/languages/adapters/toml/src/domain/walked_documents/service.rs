@@ -25,6 +25,7 @@ use ryo_language::Integer;
 use ryo_language::MappingKind;
 use ryo_language::PointName;
 use ryo_language::Position;
+use ryo_language::SignedCellCount;
 use ryo_language::ValueKind;
 
 /// Worker operations for walked documents.
@@ -465,7 +466,7 @@ fn record_mapping(
         id,
         kind,
         owner,
-        ordinal: Integer::from(Count::from(usize::from(ordinal)).integer()),
+        ordinal: Integer::from(SignedCellCount::from_index(usize::from(ordinal)).0),
     });
 }
 
@@ -481,6 +482,6 @@ fn record_element(
         occurrence,
         kind,
         owner,
-        ordinal: Integer::from(Count::from(usize::from(ordinal)).integer()),
+        ordinal: Integer::from(SignedCellCount::from_index(usize::from(ordinal)).0),
     });
 }

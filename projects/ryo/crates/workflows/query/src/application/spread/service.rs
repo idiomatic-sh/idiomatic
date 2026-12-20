@@ -13,6 +13,7 @@ use ryo_engine::cross_file::errors::CrossFileError;
 use ryo_engine::cross_file::types::{ShardCount, ShardOrdinal};
 use ryo_engine::shard_spread::interface::{DispatchServicePort, ShardSpreadServicePort};
 use ryo_engine::shard_spread::types::{CrossFileJobs, JobAnswers};
+use ryo_table::table::types::TableOrdinal;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Dispatches cross-file rule shards across an injected [`SchedulerOutboundPort`] and merges shard answers
@@ -55,7 +56,7 @@ where
                 .unwrap_or(MAX_CROSS_FILE_SHARDS)
                 .clamp(1_usize, MAX_CROSS_FILE_SHARDS),
         };
-        ShardCount::from(ryo_table::table::types::Count::from(cap).ordinal())
+        ShardCount::from(TableOrdinal::from_index(cap).0)
     }
 }
 
@@ -119,7 +120,7 @@ where
         let slots = usize::try_from(raw_slots)
             .unwrap_or(MAX_CROSS_FILE_SHARDS)
             .clamp(1_usize, max_shards);
-        ShardCount::from(ryo_table::table::types::Count::from(slots).ordinal())
+        ShardCount::from(TableOrdinal::from_index(slots).0)
     }
 }
 

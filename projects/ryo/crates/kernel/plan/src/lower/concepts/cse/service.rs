@@ -52,6 +52,7 @@ use ryo_operators::steps::types::StepNumber;
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::ColumnName;
+use ryo_table::table::types::TableOrdinal;
 use ryo_tree::tree_read::types::Presence;
 
 /// Resolve physical native column ordinal for `col_name` in `base` + `base_shape`.
@@ -69,7 +70,7 @@ fn physical_tree_column(
         .position(|col| col.name == *col_name)?;
     let physical = match columns.get(logical_idx) {
         Some(&column) => column,
-        None => ColumnNumber::from(ryo_table::table::types::Count::from(logical_idx).ordinal()),
+        None => ColumnNumber::from(TableOrdinal::from_index(logical_idx).0),
     };
     Some(TreeColumnInfo {
         form: *form,

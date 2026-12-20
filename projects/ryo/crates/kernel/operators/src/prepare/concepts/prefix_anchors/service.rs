@@ -20,6 +20,7 @@ use crate::prepare::schema::KindDispatch;
 use crate::prepare::types::{BoundGraph, BoundNode};
 use instrumentation::{Instruments, MeasurementCount};
 use rustc_hash::{FxHashMap, FxHasher};
+use ryo_table::table::types::TableOrdinal;
 use ryo_table::table::types::{CellWord, Count};
 use ryo_tree::tree_read::types::{KindBits, Presence};
 use std::hash::{Hash as _, Hasher as _};
@@ -363,30 +364,30 @@ fn build_pattern_dispatch_from_map(
             matcher_text_base.push(PrefixDispatchOffset(u32::MAX));
             continue;
         };
-        let node_base = Count::from(node_offsets.len()).ordinal();
-        let text_base = Count::from(text_offsets.len()).ordinal();
+        let node_base = TableOrdinal::from_index(node_offsets.len()).0;
+        let text_base = TableOrdinal::from_index(text_offsets.len()).0;
         matcher_node_base.push(PrefixDispatchOffset(node_base));
         matcher_text_base.push(PrefixDispatchOffset(text_base));
         for node in &pattern.nodes {
             node_offsets.push(PrefixDispatchOffset(
-                Count::from(node_codes.len()).ordinal(),
+                TableOrdinal::from_index(node_codes.len()).0,
             ));
             push_resolved_codes(&node.required_kinds, word_to_codes, &mut node_codes);
         }
         text_offsets.push(PrefixDispatchOffset(
-            Count::from(text_codes.len()).ordinal(),
+            TableOrdinal::from_index(text_codes.len()).0,
         ));
         push_resolved_codes(&pattern.upstream_text_kinds, word_to_codes, &mut text_codes);
         text_offsets.push(PrefixDispatchOffset(
-            Count::from(text_codes.len()).ordinal(),
+            TableOrdinal::from_index(text_codes.len()).0,
         ));
         push_resolved_codes(&pattern.rhs_text_kinds, word_to_codes, &mut text_codes);
     }
     node_offsets.push(PrefixDispatchOffset(
-        Count::from(node_codes.len()).ordinal(),
+        TableOrdinal::from_index(node_codes.len()).0,
     ));
     text_offsets.push(PrefixDispatchOffset(
-        Count::from(text_codes.len()).ordinal(),
+        TableOrdinal::from_index(text_codes.len()).0,
     ));
     PatternKindDispatch {
         matcher_node_base: matcher_node_base.into_boxed_slice(),
@@ -616,7 +617,7 @@ fn compute_fingerprint_from_parts(
     let mut hasher = FxHasher::default();
     predicates.len().hash(&mut hasher);
     for (idx, pred) in predicates.iter().enumerate() {
-        let id = Count::from(idx).ordinal();
+        let id = TableOrdinal::from_index(idx).0;
         id.hash(&mut hasher);
         byte_predicate_key(pred).hash(&mut hasher);
     }

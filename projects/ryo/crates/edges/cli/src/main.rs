@@ -5,6 +5,7 @@ use mimalloc::MiMalloc;
 use ryo_cli::resources::{CliRunnerServicePort as _, CommandLine};
 use ryo_language::author::types::RootPath;
 use ryo_query::inbound::use_cases::query::types::QueryWorkers;
+use ryo_table::table::types::TableOrdinal;
 use std::io::Write as _;
 use std::process::ExitCode;
 #[cfg(all(
@@ -64,7 +65,7 @@ fn main() -> ExitCode {
     // exact directory without replacing bytes in its absolute path.
     let start = directory.to_str().unwrap_or(".");
     let machine = match std::thread::available_parallelism() {
-        Ok(workers) => ryo_table::table::types::Count::from(workers.get()).ordinal(),
+        Ok(workers) => TableOrdinal::from_index(workers.get()).0,
         Err(_) => 1_u32,
     };
     let runner = ryo_cli::factory::new(

@@ -15,6 +15,7 @@ use ryo_language::Instruments;
 use ryo_language::NameText;
 use ryo_language::Offset;
 use ryo_language::PointName;
+use ryo_language::TableOrdinal;
 use ryo_language::TreeReadServicePort as TreeRead;
 use ryo_language::author::types::ByteSlice;
 impl<Tree: TreeRead> Output for Tree {
@@ -73,7 +74,7 @@ fn offset(at: ByteIndex) -> Offset {
 
 /// Converts a `Count` byte position to a `ByteIndex`.
 fn byte_index(at: Count) -> ByteIndex {
-    ByteIndex(Count::from(usize::from(at)).ordinal())
+    ByteIndex(TableOrdinal::from_index(usize::from(at)).0)
 }
 
 /// The pieces of one line of the file, its end included, which starts at `base`.

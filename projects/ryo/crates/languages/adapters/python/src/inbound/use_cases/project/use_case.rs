@@ -31,6 +31,7 @@ use crate::outbound::notes::interface::NotesOutboundPort;
 use crate::types::ProjectPorts;
 use crate::types::{PythonManifests, PythonPoint};
 use core::marker::PhantomData;
+use ryo_language::TableOrdinal;
 use ryo_language::author::concepts::files::interface::FilesServicePort;
 use ryo_language::author::concepts::project_context::interface::ProjectContextServicePort;
 use ryo_language::author::concepts::symbol_table::types::Symbols;
@@ -210,8 +211,7 @@ where
                     PythonFileNote::Recorded(note)
                 } else {
                     if !<&[u8]>::from(bytes).is_empty() {
-                        incomplete_notes
-                            .push(FileId::from(ryo_language::Count::from(number).ordinal()));
+                        incomplete_notes.push(FileId::from(TableOrdinal::from_index(number).0));
                     }
                     PythonFileNote::Absent
                 }

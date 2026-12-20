@@ -35,11 +35,11 @@ fn joined(high: Half, low: Half) -> CellWord {
 }
 /// Read the high 32 bits.
 fn high(word: CellWord) -> Half {
-    word.high()
+    Half::high(word)
 }
 /// Read the low 32 bits.
 fn low(word: CellWord) -> Half {
-    word.low()
+    Half::low(word)
 }
 impl PartialEq for Name {
     fn eq(&self, other: &Self) -> bool {

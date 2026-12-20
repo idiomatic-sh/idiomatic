@@ -3,6 +3,7 @@
 use super::constants::INLINE;
 use super::interface::RowKeyServicePort;
 use super::types::{GroupingPoint, InlineKey, InlineLength, Storage};
+use crate::table::types::TableOrdinal;
 use crate::table::types::{CellWord, Half, RowBuffer, RowCount, RowNumber};
 use core::borrow::Borrow;
 use core::cmp::Ordering;
@@ -100,9 +101,7 @@ impl<I: Instruments> RowKeyServicePort for RowKeyService<I> {
             .measure(GroupingPoint::FirstRows.into(), || {
                 order.0.clear();
                 order.0.extend(
-                    (0..row_len).map(|row| {
-                        RowNumber::from(crate::table::types::Count::from(row).ordinal())
-                    }),
+                    (0..row_len).map(|row| RowNumber::from(TableOrdinal::from_index(row).0)),
                 );
                 order.0.sort_unstable_by(|&left_row, &right_row| {
                     for col in columns.clone() {

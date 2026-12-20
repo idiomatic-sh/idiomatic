@@ -1,0 +1,51 @@
+version = 1
+parents = ["fa170fae74831123fb463a78ce247378c742450bab91fe45787d1ac8a70c9d76"]
+
+removed = [
+  { tool = "tastemaker", rule = "idiomatic.arch/no-unwrap-or-default", path = "cli/src/main.rs", level = "error", fingerprint = "52a1f741ea48daf6" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-unwrap-or-default", path = "crates/core/src/outbound/check_store/adapters/postcard/adapter.rs", level = "error", fingerprint = "81dbe6fb849a7fc8" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-unwrap-or-default", path = "cli/src/main.rs", level = "error", fingerprint = "dd9bea9abe014718" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-unwrap-or-default", path = "crates/core/src/outbound/tools/adapters/subprocess/connection.rs", level = "error", fingerprint = "8847a4a0bea7d7d7" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-unwrap-or-default", path = "crates/core/src/outbound/lock/adapters/toml/schemas.rs", level = "error", fingerprint = "4cf119c1abe5f43c" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-unwrap-or-default", path = "crates/core/src/outbound/sarif/adapters/serde_sarif/schemas.rs", level = "error", fingerprint = "671d5b2597db254b" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-unwrap-or-default", path = "crates/core/src/outbound/lock/adapters/toml/schemas.rs", level = "error", fingerprint = "b2b9bf9bf964fc7d" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-unwrap-or-default", path = "crates/core/src/outbound/lock/adapters/toml/schemas.rs", level = "error", fingerprint = "633084eddf07b3f5" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-unwrap-or-default", path = "crates/core/src/outbound/lock/adapters/toml/schemas.rs", level = "error", fingerprint = "14ffe9c850cea34c" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-unwrap-or-default", path = "cli/src/main.rs", level = "error", fingerprint = "1d01097e28c28cd2" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-unwrap-or-default", path = "crates/core/src/outbound/sarif/adapters/serde_sarif/schemas.rs", level = "error", fingerprint = "dd9676a6ce9384b2" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-unwrap-or-default", path = "crates/core/src/outbound/lock/adapters/toml/schemas.rs", level = "error", fingerprint = "302d165b6c9d432f" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-unwrap-or-default", path = "crates/core/src/outbound/lock/adapters/toml/schemas.rs", level = "error", fingerprint = "341a9eb343b1071a" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-unwrap-or-default", path = "crates/core/src/outbound/sarif/adapters/serde_sarif/schemas.rs", level = "error", fingerprint = "ef2c1c1596c08b82" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-unwrap-or-default", path = "crates/core/src/outbound/repository/adapters/git/connection.rs", level = "error", fingerprint = "91bae50540726a46" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-unwrap-or-default", path = "crates/core/src/outbound/sarif/adapters/serde_sarif/schemas.rs", level = "error", fingerprint = "63f78343d68ca93d" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-unwrap-or-default", path = "crates/core/src/outbound/lock/adapters/toml/schemas.rs", level = "error", fingerprint = "258f6bea54111f91" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-unwrap-or-default", path = "crates/core/src/outbound/sarif/adapters/serde_sarif/schemas.rs", level = "error", fingerprint = "0d9f4e61bb45566f" },
+]
+
+suppressed = [
+  { tool = "tastemaker", rule = "idiomatic.arch/serialize-dont-format", path = "crates/core/src/outbound/lock/adapters/toml/schemas.rs", level = "error", fingerprint = "9668d8bb33ef4c89", count = 1, message = "`\"covers = [{{}}]\"` assembles a document by hand", since_rev = "afa61e9c54a6724f17a4f0522dcf02bc97f8db82", since = "2026-12-20" },
+  { tool = "tastemaker", rule = "idiomatic.arch/serialize-dont-format", path = "crates/core/src/outbound/lock/adapters/toml/schemas.rs", level = "error", fingerprint = "fe7817a433290047", count = 1, message = "`\", since = {{}}\"` assembles a document by hand", since_rev = "afa61e9c54a6724f17a4f0522dcf02bc97f8db82", since = "2026-12-20" },
+  { tool = "tastemaker", rule = "idiomatic.arch/serialize-dont-format", path = "crates/core/src/outbound/lock/adapters/toml/schemas.rs", level = "error", fingerprint = "0cd3d1dfea930f50", count = 1, message = "`\"  {{{{ {{row}} }}}},\"` assembles a document by hand", since_rev = "afa61e9c54a6724f17a4f0522dcf02bc97f8db82", since = "2026-12-20" },
+  { tool = "tastemaker", rule = "idiomatic.arch/serialize-dont-format", path = "crates/core/src/outbound/lock/adapters/toml/schemas.rs", level = "error", fingerprint = "80fa5b9e31f98bac", count = 1, message = "`\"  {{{{ {{row}} }}}},\"` assembles a document by hand", since_rev = "afa61e9c54a6724f17a4f0522dcf02bc97f8db82", since = "2026-12-20" },
+  { tool = "tastemaker", rule = "idiomatic.arch/serialize-dont-format", path = "crates/core/src/outbound/lock/adapters/toml/schemas.rs", level = "error", fingerprint = "6192e0a9b4994356", count = 1, message = "`\", since_rev = {{}}\"` assembles a document by hand", since_rev = "afa61e9c54a6724f17a4f0522dcf02bc97f8db82", since = "2026-12-20" },
+]
+
+suppressed-removed = [
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/outbound/sarif/adapters/serde_sarif/schemas.rs", level = "error", fingerprint = "1cfa9de50b2410fd" },
+  { tool = "tastemaker", rule = "idiomatic.arch/serialize-dont-format", path = "crates/core/src/outbound/lock/adapters/toml/schemas.rs", level = "error", fingerprint = "341a9eb343b1071a" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/outbound/check_store/adapters/postcard/adapter.rs", level = "error", fingerprint = "da3fb2691b80adc8" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/outbound/check_store/adapters/postcard/schemas.rs", level = "error", fingerprint = "c1e98f115d18bb28" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/outbound/sarif/adapters/serde_sarif/schemas.rs", level = "error", fingerprint = "67cdf43ecd25693b" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/application/accepted_state/service.rs", level = "error", fingerprint = "0b77d5d73b66c476" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "cli/src/resources/ratchet/up/schemas.rs", level = "error", fingerprint = "d88bbc51decdbde5" },
+  { tool = "tastemaker", rule = "idiomatic.arch/serialize-dont-format", path = "crates/core/src/outbound/lock/adapters/toml/schemas.rs", level = "error", fingerprint = "258f6bea54111f91" },
+  { tool = "tastemaker", rule = "idiomatic.arch/serialize-dont-format", path = "crates/core/src/outbound/lock/adapters/toml/schemas.rs", level = "error", fingerprint = "4cf119c1abe5f43c" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/inbound/use_cases/check/use_case.rs", level = "error", fingerprint = "015b041ae3e8fcc2" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/outbound/sarif/adapters/serde_sarif/schemas.rs", level = "error", fingerprint = "27071459d7d46d34" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/outbound/sarif/adapters/serde_sarif/schemas.rs", level = "error", fingerprint = "78fe84ffb88161c0" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "cli/src/resources/ratchet/check/schemas.rs", level = "error", fingerprint = "e8ffe0625c413bad" },
+  { tool = "tastemaker", rule = "idiomatic.arch/serialize-dont-format", path = "crates/core/src/outbound/lock/adapters/toml/schemas.rs", level = "error", fingerprint = "302d165b6c9d432f" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/values/src/domain/manifest/service.rs", level = "error", fingerprint = "bd133efccc91ee31" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/inbound/use_cases/check/use_case.rs", level = "error", fingerprint = "597e4a46d0158694" },
+  { tool = "tastemaker", rule = "idiomatic.arch/serialize-dont-format", path = "crates/core/src/outbound/lock/adapters/toml/schemas.rs", level = "error", fingerprint = "b2b9bf9bf964fc7d" },
+]

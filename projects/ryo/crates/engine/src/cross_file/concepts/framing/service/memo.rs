@@ -19,6 +19,7 @@ use ryo_operators::prepare::types::{HostedNumber, InputNumber};
 use ryo_operators::steps::types::PlanNodeId;
 use ryo_plan::partition::types::Cut;
 use ryo_relations::cells::types::FileId;
+use ryo_table::table::types::TableOrdinal;
 use ryo_table::{
     table::types::{Count, RowCount},
     worker_tables::interface::WorkerTablesServicePort as Tables,
@@ -155,7 +156,7 @@ pub(super) fn collect_split_carried(split_cut: &Cut) -> SplitCarried {
     let mut pairs = Vec::with_capacity(split_cut.crossing.len());
     let mut nodes = CarriedNodeSet::default();
     for (cross_idx, crossing) in split_cut.crossing.iter().enumerate() {
-        let node = PlanNodeId::from(Count::from(usize::from(crossing.step)).ordinal());
+        let node = PlanNodeId::from(TableOrdinal::from_index(usize::from(crossing.step)).0);
         let _ins = nodes.0.insert(node);
         pairs.push(CarriedInputNode {
             input: InputNumber::from(cross_idx),

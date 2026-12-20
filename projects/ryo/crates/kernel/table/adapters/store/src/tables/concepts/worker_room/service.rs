@@ -16,6 +16,7 @@ use instrumentation::{Instruments, MeasurementCount};
 use rustc_hash::FxHashMap;
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::CellColumn;
+use ryo_table::table::types::TableOrdinal;
 use ryo_table::table::types::{CellWord, Count, MatchedRows, RowCount, RowNumber};
 use std::cell::{Cell, OnceCell, RefCell, RefMut};
 use std::rc::{Rc, Weak};
@@ -361,7 +362,7 @@ fn entry_to_packed(entry: &EmptyPackEntry) -> PackedTable {
 fn identity_rows(block: &PieceBlock) -> &[RowNumber] {
     block.identity_rows.get_or_init(|| {
         (0..usize::from(block.rows))
-            .map(|row| RowNumber::from(Count::from(row).ordinal()))
+            .map(|row| RowNumber::from(TableOrdinal::from_index(row).0))
             .collect()
     })
 }
@@ -372,11 +373,11 @@ fn posting_ordinal(posting: &Posting, position: Count, rows: RowCount) -> RowNum
     let pos = usize::from(position);
     let row_len = usize::from(rows);
     match posting {
-        Posting::Ordered => RowNumber::from(Count::from(pos).ordinal()),
+        Posting::Ordered => RowNumber::from(TableOrdinal::from_index(pos).0),
         Posting::Sorted(order) => order
             .get(pos)
             .copied()
-            .unwrap_or_else(|| RowNumber::from(Count::from(row_len).ordinal())),
+            .unwrap_or_else(|| RowNumber::from(TableOrdinal::from_index(row_len).0)),
     }
 }
 
@@ -425,15 +426,15 @@ fn posting_bounds(
 fn build_posting(words: &Words, rows: RowCount) -> Posting {
     let row_len = usize::from(rows);
     let ordered = (1..row_len).all(|row| {
-        let prev = RowNumber::from(Count::from(row - 1).ordinal());
-        let curr = RowNumber::from(Count::from(row).ordinal());
+        let prev = RowNumber::from(TableOrdinal::from_index(row - 1).0);
+        let curr = RowNumber::from(TableOrdinal::from_index(row).0);
         CellWord::from(PackedCell(words, prev)) <= CellWord::from(PackedCell(words, curr))
     });
     if ordered {
         return Posting::Ordered;
     }
     let mut order: Vec<RowNumber> = (0..row_len)
-        .map(|row| RowNumber::from(Count::from(row).ordinal()))
+        .map(|row| RowNumber::from(TableOrdinal::from_index(row).0))
         .collect();
     order.sort_unstable_by_key(|&row| (CellWord::from(PackedCell(words, row)), row));
     Posting::Sorted(order.into_boxed_slice())

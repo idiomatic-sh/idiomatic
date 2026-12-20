@@ -25,6 +25,7 @@ use ryo_language::Position;
 use ryo_language::RowsServicePort;
 use ryo_language::Symbol;
 use ryo_language::SyntaxErrorRow;
+use ryo_language::TableOrdinal;
 use ryo_language::TextBytes;
 use ryo_language::author::concepts::diagnostics::interface::DiagnosticsServicePort as DiagnosticRows;
 use ryo_language::author::concepts::symbol_table::types::SymbolText;
@@ -148,9 +149,8 @@ where
         if let Some(semantics) = file.semantics {
             let base = usize::from(FileSummary::from(file.table).errors);
             for (offset, diag) in semantics.diagnostics.iter().enumerate() {
-                let ordinal = ChildOrdinal::from(
-                    ryo_language::Count::from(base.saturating_add(offset)).ordinal(),
-                );
+                let ordinal =
+                    ChildOrdinal::from(TableOrdinal::from_index(base.saturating_add(offset)).0);
                 let message = Symbol::from(u32::from(
                     reader
                         .dictionaries

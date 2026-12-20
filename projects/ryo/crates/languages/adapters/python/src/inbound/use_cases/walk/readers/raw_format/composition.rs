@@ -39,6 +39,7 @@ use ryo_language::RawFormatSegmentRow;
 use ryo_language::RelationsItem;
 use ryo_language::ReportText;
 use ryo_language::RowsServicePort as Rows;
+use ryo_language::SignedCellCount;
 use ryo_language::TokenText;
 use ryo_language::author::types::SyntaxCompleteness;
 use ryo_language::connection::types::Fill;
@@ -140,14 +141,14 @@ where
             self.rows.write(RawFormatSegmentRow {
                 id: nodes.node_cell(syntax, id),
                 segment: nodes.node_cell(syntax, *token),
-                segment_ordinal: Integer::from(ryo_language::Count::from(ordinal).integer()),
+                segment_ordinal: Integer::from(SignedCellCount::from_index(ordinal).0),
                 dialect: spelling.fixed_word(words, read.memo, NameText::from(PERCENT_STRING)),
                 outcome: spelling.fixed_word(words, read.memo, summary.outcome),
                 error_category: spelling.fixed_word(words, read.memo, errors.category),
                 error_character: spelling.word(words, NameText::from(character)),
                 error_index: errors.index,
                 positional_consumption: Integer::from(
-                    ryo_language::Count::from(summary.summary.positional_consumption.0).integer(),
+                    SignedCellCount::from_index(summary.summary.positional_consumption.0).0,
                 ),
                 mapping_present: Flag::from(summary.summary.mapping_present),
                 dynamic_width: Flag::from(summary.summary.dynamic_width),

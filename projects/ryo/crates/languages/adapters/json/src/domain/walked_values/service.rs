@@ -22,6 +22,7 @@ use ryo_language::MappingKind;
 use ryo_language::PointName;
 use ryo_language::Position;
 use ryo_language::Symbol;
+use ryo_language::TableOrdinal;
 use ryo_language::ValueKind;
 use ryo_language::author::concepts::decoded::interface::DecodedServicePort as Decoded;
 use ryo_language::author::concepts::decoded::types::FloatBits;
@@ -285,7 +286,7 @@ where
         let count = usize::from(FileSummary::from(syntax.table).elements);
         model.places.clear();
         model.places.resize(count, Integer::from(0_i64));
-        for id in 0..ryo_language::Count::from(count).ordinal() {
+        for id in 0..TableOrdinal::from_index(count).0 {
             let container = Position::from(id);
             let counting = match self.view.kind(syntax, container) {
                 Kind::Node(Node::Object) => Counted::Members,

@@ -1,5 +1,6 @@
 //! Local `subtree-class` verification: ensures class values stay within file-local selects and are dropped before emit.
 use crate::partition::concepts::columns::interface::ColumnsServicePort;
+use ryo_table::table::types::TableOrdinal;
 
 use super::interface::SubtreeServicePort;
 use crate::expansion::types::BaseUses;
@@ -100,9 +101,7 @@ impl<ColumnsOps: ColumnsServicePort, I: Instruments> SubtreeService<I, ColumnsOp
                         )
                         && is_class_column(select, resolved, classes) == ClassReference::Found
                     {
-                        carried.push(ColumnNumber::from(
-                            ryo_table::table::types::Count::from(idx).ordinal(),
-                        ));
+                        carried.push(ColumnNumber::from(TableOrdinal::from_index(idx).0));
                         continue;
                     }
                     if self.expr_reads_class(steps, select, &item.value, classes)
@@ -130,12 +129,9 @@ impl<ColumnsOps: ColumnsServicePort, I: Instruments> SubtreeService<I, ColumnsOp
                 .map_or(&[][..], Vec::as_slice);
             let col_count = self.columns.shape_columns(&steps[source.step]).len();
             for offset in 0..col_count {
-                let src_col =
-                    ColumnNumber::from(ryo_table::table::types::Count::from(offset).ordinal());
+                let src_col = ColumnNumber::from(TableOrdinal::from_index(offset).0);
                 if src_classes.contains(&src_col) {
-                    carried.push(ColumnNumber::from(
-                        ryo_table::table::types::Count::from(out_col).ordinal(),
-                    ));
+                    carried.push(ColumnNumber::from(TableOrdinal::from_index(out_col).0));
                 }
                 out_col += 1;
             }
@@ -238,8 +234,7 @@ impl<ColumnsOps: ColumnsServicePort, I: Instruments> SubtreeServicePort
             else {
                 return ClassCheck::Escapes;
             };
-            let class_col =
-                ColumnNumber::from(ryo_table::table::types::Count::from(last).ordinal());
+            let class_col = ColumnNumber::from(TableOrdinal::from_index(last).0);
             let mut classes: Vec<Vec<ColumnNumber>> = vec![Vec::new(); steps[..].len()];
             if let Some(slot) = classes.get_mut(origin_idx) {
                 slot.push(class_col);

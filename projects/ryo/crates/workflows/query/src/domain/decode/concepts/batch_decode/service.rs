@@ -12,6 +12,7 @@ use ryo_operators::prepare::types::{PreparedNode, RuleOrdinal};
 use ryo_operators::steps::types::PlanNodeId;
 use ryo_programs::load::types::{ProgramEmitView, ProgramPlanView, Programs};
 use ryo_table::stored_read::interface::StoredReadServicePort;
+use ryo_table::table::types::{Count, TableOrdinal};
 
 /// Pure batched slot decoder bound to a [`DecodeServicePort`] and measurement adapter.
 #[derive(Clone, Debug)]
@@ -120,14 +121,16 @@ where
                         let Some(spec) = specs.get(rule_idx) else {
                             continue;
                         };
-                        let ordinal = RuleOrdinal::from(checked_ordinal(rule_idx)?);
+                        let ordinal = RuleOrdinal::from(checked_ordinal(outcome.binding.0)?.0);
                         let emit = ProgramEmitView::from((programs, ordinal))
                             .0
                             .map_err(|refusal| DecodeRefusal(refusal.to_string()))?;
                         let plan = ProgramPlanView::from((programs, ordinal))
                             .0
                             .map_err(|refusal| DecodeRefusal(refusal.to_string()))?;
-                        let emit_node = PlanNodeId::from(checked_ordinal(usize::from(emit.step))?);
+                        let emit_node = PlanNodeId::from(
+                            checked_ordinal(Count::from(usize::from(emit.step)))?.0,
+                        );
                         let shape = PreparedNode::from((plan, emit_node)).shape;
                         let decoded = match &outcome.answer {
                             RuleAnswer::Empty { partial } => self
@@ -166,7 +169,8 @@ where
                     let plan = ProgramPlanView::from((programs, closed.rule))
                         .0
                         .map_err(|refusal| DecodeRefusal(refusal.to_string()))?;
-                    let emit_node = PlanNodeId::from(checked_ordinal(usize::from(emit.step))?);
+                    let emit_node =
+                        PlanNodeId::from(checked_ordinal(Count::from(usize::from(emit.step)))?.0);
                     let shape = PreparedNode::from((plan, emit_node)).shape;
                     let repo_path = FilePath::default();
                     let mut decoded = match &closed.answer {
@@ -205,6 +209,8 @@ where
 }
 
 /// Refuse an answer whose ordinal cannot address a prepared plan.
-fn checked_ordinal(index: usize) -> Result<u32, DecodeRefusal> {
-    u32::try_from(index).map_err(|error| DecodeRefusal(error.to_string()))
+fn checked_ordinal(index: Count) -> Result<TableOrdinal, DecodeRefusal> {
+    u32::try_from(usize::from(index))
+        .map(TableOrdinal)
+        .map_err(|error| DecodeRefusal(error.to_string()))
 }

@@ -27,6 +27,7 @@ use ryo_language::NameText;
 use ryo_language::Offset;
 use ryo_language::PointName;
 use ryo_language::Position;
+use ryo_language::TableOrdinal;
 use ryo_language::TreeReadServicePort as TreeRead;
 use ryo_language::connection::types::FieldRequest;
 
@@ -237,7 +238,7 @@ impl<I: Instruments, N: NodeFieldsServicePort, G: NodeServicePort, T: TreeRead, 
                 mapping: string.mapping,
             },
         );
-        let first = Position::from(Count::from(tree.parents.len()).ordinal());
+        let first = Position::from(TableOrdinal::from_index(tree.parents.len()).0);
         // The parentheses and the trivia around the expression are outside it: only the tokens of its range are its own.
         let tokens = parsed.tokens().in_range(TextRange::new(
             TextSize::new(start_raw),

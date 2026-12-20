@@ -14,7 +14,9 @@ use ryo_language::NodeId;
 use ryo_language::Offset;
 use ryo_language::PointName;
 use ryo_language::Position;
+use ryo_language::SignedCellCount;
 use ryo_language::SourceLocationRow;
+use ryo_language::TableOrdinal;
 use ryo_language::author::types::ByteSlice;
 use std::cell::RefCell;
 /// Access to a completed tree and its location stream.
@@ -51,8 +53,7 @@ impl<I: Instruments, C: Fn(FileId, Position) -> NodeId> FileViewServicePort<I>
             stringify!(LocationWriter.source_location_rows)
         )));
         fill_line_starts(tree.source, starts);
-        let count = ryo_language::Count::from(usize::from(FileSummary::from(tree.table).elements))
-            .ordinal();
+        let count = TableOrdinal::from_index(usize::from(FileSummary::from(tree.table).elements)).0;
         (0..count).map(Position::from).map(move |id| {
             let _span = &measurement;
             let boundaries = Element::from((tree.table, id)).span;
@@ -86,7 +87,7 @@ fn fill_line_starts(text: ByteSlice<'_>, starts: &mut Vec<Offset>) {
         let next = at + 1;
         let newline = byte == b'\n' || (byte == b'\r' && raw.get(next) != Some(&b'\n'));
         if newline {
-            starts.push(Offset::from(ryo_language::Count::from(next).ordinal()));
+            starts.push(Offset::from(TableOrdinal::from_index(next).0));
         }
     }
 }
@@ -96,7 +97,7 @@ fn place(starts: &[Offset], offset: Offset) -> SourceCoordinate {
     let line = starts.partition_point(|start| *start <= offset).max(1);
     let start = starts.get(line - 1).copied().unwrap_or(Offset::from(0_u32));
     SourceCoordinate {
-        line: Integer::from(ryo_language::Count::from(line).integer()),
+        line: Integer::from(SignedCellCount::from_index(line).0),
         column: Integer::from(i64::from(
             u32::from(offset).saturating_sub(u32::from(start)),
         )),

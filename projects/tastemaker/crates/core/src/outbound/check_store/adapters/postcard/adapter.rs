@@ -55,7 +55,10 @@ impl CheckStorePort for CheckStorePostcardAdapter {
         let Ok(kept) = std::fs::read(&self.file) else {
             return Checked::default();
         };
-        checked(&kept, &self.store.build).unwrap_or_default()
+        let Some(found) = checked(&kept, &self.store.build) else {
+            return Checked::default();
+        };
+        found
     }
 
     fn keep_checked(&self, checked: &Checked) -> Result<(), CheckStoreError> {

@@ -21,6 +21,8 @@ use ryo_relations::cells::types::{FileId, NodeId};
 use ryo_relations::terms::types::Symbol;
 use ryo_table::stored_read::interface::StoredReadServicePort;
 use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::Half;
+use ryo_table::table::types::TableOrdinal;
 use ryo_table::table::types::{
     ByteSpan, CellKind, CellWord, ColumnName, Offset, RowCount, RowNumber,
 };
@@ -118,8 +120,8 @@ where
                 if raw == NULL_CELL_WORD || raw == no_span_word {
                     return Slot::Nothing;
                 }
-                let start = u32::from(CellWord::from(raw).high());
-                let end = u32::from(CellWord::from(raw).low());
+                let start = u32::from(Half::high(CellWord::from(raw)));
+                let end = u32::from(Half::low(CellWord::from(raw)));
                 Slot::Value(DecodedCell::Span(ByteSpan {
                     start: Offset::from(start),
                     end: Offset::from(end),
@@ -197,13 +199,12 @@ where
         let mut emitted = Vec::with_capacity(row_total);
 
         for row_idx in 0_usize..row_total {
-            let row_num = RowNumber::from(ryo_table::table::types::Count::from(row_idx).ordinal());
+            let row_num = RowNumber::from(TableOrdinal::from_index(row_idx).0);
             let mut decoded_cols = Vec::with_capacity(payload_width);
             let mut slots = Vec::with_capacity(payload_width);
 
             for (col_idx, col_decl) in cols.iter().enumerate() {
-                let col_num =
-                    ColumnNumber::from(ryo_table::table::types::Count::from(col_idx).ordinal());
+                let col_num = ColumnNumber::from(TableOrdinal::from_index(col_idx).0);
                 let cell_word = self.table.cell(row_num, col_num);
                 let slot = self.decoder.decode_cell(col_decl.kind, cell_word, &guard);
                 slots.push(slot.clone());
@@ -220,12 +221,9 @@ where
                 .collect();
 
             let place = if has_location {
-                let line_col = ColumnNumber::from(
-                    ryo_table::table::types::Count::from(payload_width).ordinal(),
-                );
+                let line_col = ColumnNumber::from(TableOrdinal::from_index(payload_width).0);
                 let col_col = ColumnNumber::from(
-                    ryo_table::table::types::Count::from(payload_width.saturating_add(1_usize))
-                        .ordinal(),
+                    TableOrdinal::from_index(payload_width.saturating_add(1_usize)).0,
                 );
                 match (
                     u32::try_from(u64::from(self.table.cell(row_num, line_col))),

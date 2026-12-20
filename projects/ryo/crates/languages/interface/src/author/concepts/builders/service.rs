@@ -21,6 +21,7 @@ use ryo_relations::row_writer::types::ReportText;
 use ryo_relations::terms::types::Symbol;
 #[cfg(test)]
 use ryo_table::table::types::ByteSpan;
+use ryo_table::table::types::TableOrdinal;
 use ryo_table::table::types::{Count, NameText, Offset, Position};
 use ryo_tree::tree_read::types::SyntaxAcceptance;
 use ryo_tree::tree_read::types::{
@@ -85,9 +86,9 @@ where
         }
         let table = &mut engine.elements.0.engine;
         let bytes = table.decoded_text.as_mut();
-        let from = Offset::from(Count::from(bytes.len()).ordinal());
+        let from = Offset::from(TableOrdinal::from_index(bytes.len()).0);
         bytes.extend_from_slice(<&str>::from(decoded).as_bytes());
-        let to = Offset::from(Count::from(bytes.len()).ordinal());
+        let to = Offset::from(TableOrdinal::from_index(bytes.len()).0);
         table.decoded.push(DecodedProperty {
             element,
             property: PropertyId::default(),
@@ -191,8 +192,8 @@ where
         let record_entry = DecodedProperty {
             element,
             property,
-            from: Offset::from(Count::from(checkpoint).ordinal()),
-            to: Offset::from(Count::from(texts.len()).ordinal()),
+            from: Offset::from(TableOrdinal::from_index(checkpoint).0),
+            to: Offset::from(TableOrdinal::from_index(texts.len()).0),
         };
         let target = ElementPropertyKey { element, property };
         let records = &mut table.decoded;
@@ -281,7 +282,7 @@ fn place(elements: &mut Elements) -> ElementPlacement {
 
 /// Storage assigns row positions. Opening and closing a subtree use the same physical extent.
 fn next_position(elements: &Elements) -> Position {
-    Position::from(Count::from(elements.0.kind.values.len()).ordinal())
+    Position::from(TableOrdinal::from_index(elements.0.kind.values.len()).0)
 }
 
 /// Append all columns together and return the actual row index.
@@ -533,10 +534,10 @@ fn record(
     start: Offset,
     end: Offset,
 ) {
-    let from = Offset::from(Count::from(found.text.0.len()).ordinal());
+    let from = Offset::from(TableOrdinal::from_index(found.text.0.len()).0);
     found.from.push(from);
     found.text.0.push_str(<&str>::from(message));
-    let to = Offset::from(Count::from(found.text.0.len()).ordinal());
+    let to = Offset::from(TableOrdinal::from_index(found.text.0.len()).0);
     found.to.push(to);
     found.start.push(start);
     found.end.push(end);

@@ -2,6 +2,7 @@
 
 use super::interface::ColumnsServicePort;
 use crate::lower::types::SchemaResolution;
+use ryo_table::table::types::TableOrdinal;
 
 use crate::expansion::types::RuleEmit;
 use crate::expansion::types::Steps;
@@ -415,7 +416,7 @@ fn select_output_column(
                 if let Some(col_item) = src_cols.get(offset) {
                     return Some(ResolvedColumn {
                         source: Count::from(src_idx),
-                        column: ColumnNumber::from(Count::from(offset).ordinal()),
+                        column: ColumnNumber::from(TableOrdinal::from_index(offset).0),
                         kind: col_item.kind,
                     });
                 }
@@ -497,7 +498,7 @@ fn find_column_index(step_shape: &Shape, name: NameText<'_>) -> Option<ColumnNum
     let idx = shape_columns(step_shape)
         .iter()
         .position(|col| NameText::from(col.name.as_ref()) == name)?;
-    Some(ColumnNumber::from(Count::from(idx).ordinal()))
+    Some(ColumnNumber::from(TableOrdinal::from_index(idx).0))
 }
 
 /// Find the cell kind of `name` in `step_shape`.

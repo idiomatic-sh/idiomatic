@@ -13,6 +13,7 @@ use ryo_language::DependencyOrigin;
 use ryo_language::FileId;
 use ryo_language::Instruments;
 use ryo_language::PointName;
+use ryo_language::TableOrdinal;
 use ryo_language::author::types::FilePath;
 /// Module assembly with the registration's recording policy.
 #[derive(Clone, Debug)]
@@ -115,7 +116,7 @@ fn file_of(files: &[FilePath], manifest: &ManifestPath) -> Option<FileId> {
     let place = files
         .iter()
         .position(|file| file.as_ref() == &*manifest.0)?;
-    Some(FileId::from(ryo_language::Count::from(place).ordinal()))
+    Some(FileId::from(TableOrdinal::from_index(place).0))
 }
 
 impl From<(&[FilePath], &GoModules)> for ManifestDiagnoses {
@@ -266,7 +267,7 @@ impl From<(&[FilePath], &GoModules)> for Wired<FilePlacement> {
                 && let Some(manifest) = file_of(files, &module.manifest)
             {
                 rows.push(FilePlacement {
-                    path: FileId::from(ryo_language::Count::from(place).ordinal()),
+                    path: FileId::from(TableOrdinal::from_index(place).0),
                     module: manifest,
                 });
             }

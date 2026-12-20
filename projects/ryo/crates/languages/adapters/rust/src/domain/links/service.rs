@@ -28,13 +28,14 @@ use ryo_language::ByteSpan;
 use ryo_language::FileId;
 use ryo_language::Instruments;
 use ryo_language::PointName;
+use ryo_language::TableOrdinal;
 use ryo_language::author::types::FilePath;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 impl From<ListIndex> for FileId {
     fn from(place: ListIndex) -> Self {
-        Self::from(ryo_language::Count::from(place.0).ordinal())
+        Self::from(TableOrdinal::from_index(place.0).0)
     }
 }
 

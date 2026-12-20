@@ -11,6 +11,7 @@ use crate::outbound::scheduler::types::{
 };
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rayon::ThreadPool;
+use ryo_table::table::types::TableOrdinal;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::thread;
@@ -459,11 +460,7 @@ impl<I: Instruments> SchedulerOutboundPort for SchedulerRayonOverAdapter<I> {
     fn slots(&self) -> JobCount {
         self.pool.pool().map_or_else(
             |_| JobCount::from(0_u32),
-            |pool| {
-                JobCount::from(
-                    ryo_table::table::types::Count::from(pool.current_num_threads()).ordinal(),
-                )
-            },
+            |pool| JobCount::from(TableOrdinal::from_index(pool.current_num_threads()).0),
         )
     }
 }

@@ -493,12 +493,11 @@ where
             let raw_table = buffers.as_ref().bound(&validated);
             let table = match (|| {
                 let inv_numbers = req.inv_numbers;
-                let prepared = &prepared;
                 let cols = Shape::as_ref(shape);
                 if inv_numbers.is_empty() || !cols.iter().any(|col| col.kind == CellKind::File) {
                     return Ok(raw_table);
                 }
-                let mut remapped_filler = buffers.writes().write_filled(prepared);
+                let mut remapped_filler = buffers.writes().write_filled(&prepared);
                 {
                     let reader = buffers.as_ref().read(&raw_table);
                     let rc = usize::from(reader.rows());
@@ -506,13 +505,11 @@ where
                     let width =
                         u32::try_from(cols.len()).map_err(|_overflow| FileRefusal::OverBudget)?;
                     for (col_idx, col) in (0..width).zip(cols) {
-                        let cn = ColumnNumber::from(col_idx);
-                        let cursor = reader.column(cn);
+                        let cursor = reader.column(ColumnNumber::from(col_idx));
                         let mut out_col = remapped_filler.take();
                         out_col.0.reserve(rc);
                         for row_idx in 0..rows {
-                            let rn = RowNumber::from(row_idx);
-                            let cell = cursor.at(rn);
+                            let cell = cursor.at(RowNumber::from(row_idx));
                             out_col
                                 .0
                                 .push(RenumberedHostCell::from((col.kind, cell, inv_numbers)).0);

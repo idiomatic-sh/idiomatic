@@ -2,11 +2,14 @@
 
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::TomlFile;
+use ryo_language::FileSummary;
 use ryo_language::Integer;
 use ryo_language::Offset;
 use ryo_language::Position;
+use ryo_language::SignedCellCount;
 use ryo_language::SourceLocation;
 use ryo_language::SourceLocationRow;
+use ryo_language::TableOrdinal;
 use ryo_language::author::types::ByteSlice;
 
 /// Fills the `source_location` rows of one TOML file from its file tree.
@@ -42,7 +45,7 @@ fn fill_line_starts(text: ByteSlice<'_>, starts: &mut Vec<Offset>) {
         let next = at + 1;
         let newline = byte == b'\n' || (byte == b'\r' && raw.get(next) != Some(&b'\n'));
         if newline {
-            starts.push(Offset::from(ryo_language::Count::from(next).ordinal()));
+            starts.push(Offset::from(TableOrdinal::from_index(next).0));
         }
     }
 }
@@ -55,7 +58,7 @@ fn place(starts: &[Offset], offset: Offset) -> LinePlace {
         .copied()
         .unwrap_or_else(|| Offset::from(0_u32));
     LinePlace {
-        line: Integer::from(ryo_language::Count::from(line).integer()),
+        line: Integer::from(SignedCellCount::from_index(line).0),
         column: Integer::from(i64::from(
             u32::from(offset).saturating_sub(u32::from(start)),
         )),
@@ -68,7 +71,7 @@ ryo_language::fills! {
         let syntax = file.syntax;
         fill_line_starts(syntax.text, file.line_starts);
         let starts: &[Offset] = file.line_starts;
-        let count = ryo_language::FileSummary::from(syntax.table).elements.ordinal();
+        let count = TableOrdinal::from_index(FileSummary::from(syntax.table).elements).0;
         for id in (0_u32..count).map(Position::from) {
             let span = owner.view.span_at(&syntax, id);
             let start = place(starts, span.start);

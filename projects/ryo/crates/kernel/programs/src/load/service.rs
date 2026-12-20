@@ -39,6 +39,7 @@ use ryo_plan::lower::types::Plan;
 use ryo_plan::lower::types::PlannedRule;
 use ryo_plan::lower::types::WorkerRule;
 use ryo_table::table::types::Count;
+use ryo_table::table::types::TableOrdinal;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
@@ -307,7 +308,7 @@ impl From<Plan> for CompactCatalog {
                     indices.push(existing);
                     return false;
                 }
-                let next = PoolStepIndex(Count::from(pool_index.len()).ordinal());
+                let next = PoolStepIndex(TableOrdinal::from_index(pool_index.len()).0);
                 let _prev = pool_index.insert(call.clone(), next);
                 indices.push(next);
                 true

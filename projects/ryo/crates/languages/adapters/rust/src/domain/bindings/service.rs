@@ -38,6 +38,7 @@ use ryo_language::NameText;
 use ryo_language::ParameterRow;
 use ryo_language::PointName;
 use ryo_language::Position;
+use ryo_language::TableOrdinal;
 use ryo_language::author::concepts::symbol_table::types::SymbolText;
 
 use ryo_language::Symbol;
@@ -358,7 +359,7 @@ impl<
                     .map(move |item| (at, item))
             })
             .map(move |(at, (index, parameter))| {
-                let ordinal = Integer::from(i64::from(ryo_language::Count::from(index).ordinal()));
+                let ordinal = Integer::from(i64::from(TableOrdinal::from_index(index).0));
                 if self.navigation.kind(tree, parameter) == Kind::Node(Node::SelfParam) {
                     let (param_kind, refinement_name) = RECEIVER;
                     let refinement =

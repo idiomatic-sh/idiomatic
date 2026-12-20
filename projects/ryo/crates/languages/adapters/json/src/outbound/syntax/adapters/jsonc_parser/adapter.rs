@@ -20,6 +20,7 @@ use crate::domain::file_view::types::{DecodedString, MemberNaming, OpenConstruct
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{Dialect, Field, Kind, Valueness};
 use crate::domain::tokens::types::Token;
+use ryo_language::TableOrdinal;
 
 use jsonc_parser::ast::Value;
 use jsonc_parser::common::Range;
@@ -67,7 +68,7 @@ impl<I, T, V> SyntaxJsoncParserAdapter<I, T, V> {
 
 /// The offset of a byte index of the text.
 fn offset(index: Count) -> Offset {
-    Offset::from(Count::from(usize::from(index)).ordinal())
+    Offset::from(TableOrdinal::from_index(usize::from(index)).0)
 }
 
 /// Where a range of the library starts.
@@ -264,7 +265,7 @@ impl<
         let blanks = text.0.get(start..end).map_or(0, |gap| {
             gap.len() - gap.trim_start_matches([' ', '\t', '\n', '\r']).len()
         });
-        let middle = Offset::from(Count::from(start.saturating_add(blanks)).ordinal());
+        let middle = Offset::from(TableOrdinal::from_index(start.saturating_add(blanks)).0);
         if blanks > 0 {
             let kind = schemas::piece_kind(Piece::Whitespace);
             let field = self.field(kind);
@@ -316,8 +317,8 @@ impl<
         scanned: &TokenAndRange<'_>,
     ) {
         let kind = schemas::piece_kind(schemas::token_piece(&scanned.token));
-        let start = Offset::from(Count::from(scanned.range.start).ordinal());
-        let end = Offset::from(Count::from(scanned.range.end).ordinal());
+        let start = Offset::from(TableOrdinal::from_index(scanned.range.start).0);
+        let end = Offset::from(TableOrdinal::from_index(scanned.range.end).0);
         self.fill_to(cursor, text, start);
         let start = start.max(cursor.end);
         let end = end.max(start);

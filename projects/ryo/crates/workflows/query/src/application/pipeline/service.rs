@@ -152,6 +152,7 @@ use ryo_relations::cells::types::FileId;
 use ryo_relations::description::interface::DescriptionServicePort as _;
 use ryo_relations::description::types::HostedRelation;
 use ryo_ryoql::ryo_ql_syntax::schema::{CatalogIdentity, QueryModuleCatalog, RyoQlQuery};
+use ryo_table::table::types::TableOrdinal;
 use ryo_table::table::types::{Count, NameText};
 use ryo_table::tables::types::WorkerShare;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
@@ -741,7 +742,7 @@ fn build_scan_file<'a, G>(
         OnDiskReadOutcome::NotNeeded => (held_file_read(prepared.held), prepared.held.executable),
     };
     ScanFile {
-        file: FileId::from(Count::from(usize::from(file_index)).ordinal()),
+        file: FileId::from(TableOrdinal::from_index(usize::from(file_index)).0),
         path: SourcePath::from(prepared.held.path.as_ref()),
         language: prepared.file_lang,
         read: file_read,
@@ -871,7 +872,7 @@ fn find_held_file_index(slot_files: &[HeldFile], target: SourcePath<'_>) -> Opti
 fn build_path_index(paths: &[FilePath]) -> BTreeMap<FilePath, FileId> {
     let mut path_index = BTreeMap::new();
     for (idx, path) in paths.iter().enumerate() {
-        let _prev = path_index.insert(path.clone(), FileId::from(Count::from(idx).ordinal()));
+        let _prev = path_index.insert(path.clone(), FileId::from(TableOrdinal::from_index(idx).0));
     }
     path_index
 }
@@ -1016,7 +1017,8 @@ impl<E: PipelineEnv, O: SlotObserverSessionServicePort> SlotProjectReader<'_, E,
         );
         let mut project_reach = Vec::with_capacity(rule_count);
         for idx in 0_usize..rule_count {
-            project_reach.push(population.per_file(RuleOrdinal::from(Count::from(idx).ordinal())));
+            project_reach
+                .push(population.per_file(RuleOrdinal::from(TableOrdinal::from_index(idx).0)));
         }
         let plan = self
             .service
@@ -1058,7 +1060,7 @@ impl<E: PipelineEnv, O: SlotObserverSessionServicePort> SlotProjectReader<'_, E,
         let mut vocabs = Vec::with_capacity(connections.len());
         for (idx, conn) in connections.iter().enumerate() {
             vocabs.push(TransferVocabulary {
-                language: LanguageNumber::from(Count::from(idx).ordinal()),
+                language: LanguageNumber::from(TableOrdinal::from_index(idx).0),
                 reasons: conn.as_ref().walk.unknown_reasons(),
             });
         }
@@ -1696,7 +1698,7 @@ impl<E: PipelineEnv, O: SlotObserverSessionServicePort> SlotProjectReader<'_, E,
                 continue;
             }
             let file_id = FileId::from(
-                Count::from(slot.files.len().saturating_add(extra_paths.len())).ordinal(),
+                TableOrdinal::from_index(slot.files.len().saturating_add(extra_paths.len())).0,
             );
             extra_paths.push(path.clone());
             if let Some(overlay) = slot.listed.overlays.get(path) {
@@ -2566,7 +2568,7 @@ fn build_request_files<'a>(
         .iter()
         .enumerate()
         .map(|(idx, held)| {
-            let file_id = FileId::from(Count::from(idx).ordinal());
+            let file_id = FileId::from(TableOrdinal::from_index(idx).0);
             let effective_failure = held
                 .failure
                 .as_ref()
@@ -3380,7 +3382,7 @@ impl<E: PipelineEnv> PipelineService<E> {
         let connections = self.parts.language.connections();
         let mut needs = ClosedProjectNeeds::default();
         for (idx, conn) in connections.iter().enumerate() {
-            let lang_num = LanguageNumber::from(Count::from(idx).ordinal());
+            let lang_num = LanguageNumber::from(TableOrdinal::from_index(idx).0);
             for &rel in &wanted_project_rels {
                 if !matches!(conn.as_ref().project.coverage(rel), Coverage::Absent(_)) {
                     let _ins_manifest = needs.manifest_languages.insert(lang_num);
@@ -4409,7 +4411,7 @@ impl<E: PipelineEnv> PipelineService<E> {
         }
         let description = self.domain.catalog.description();
         for rule_idx in 0_usize..slot.specs.len() {
-            let ordinal = RuleOrdinal::from(Count::from(rule_idx).ordinal());
+            let ordinal = RuleOrdinal::from(TableOrdinal::from_index(rule_idx).0);
             let Ok(bases) = ProgramBasesView::from((loaded_programs, ordinal)).0 else {
                 continue;
             };
@@ -4708,7 +4710,7 @@ fn group_cross_file_requests(
             existing
         } else {
             let next = cf_groups.len();
-            let place = RequestPlace::from(Count::from(next).ordinal());
+            let place = RequestPlace::from(TableOrdinal::from_index(next).0);
             let _prev = cf_group_map.insert(key.clone(), next);
             cf_groups.push(CrossFileGroup {
                 files: key.0,

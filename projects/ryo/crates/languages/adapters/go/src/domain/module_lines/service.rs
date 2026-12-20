@@ -17,6 +17,7 @@ use ryo_language::Integer;
 use ryo_language::MappingKind;
 use ryo_language::PointName;
 use ryo_language::Position;
+use ryo_language::SignedCellCount;
 use std::borrow::Cow;
 /// Per-worker interpretation of go.mod words.
 #[derive(Clone)]
@@ -86,7 +87,7 @@ impl<I: Instruments, L: LiteralTextServicePort> ModuleLinesService<I, L> {
             path,
             version,
             owner,
-            ordinal: Integer::from(ryo_language::Count::from(earlier).integer()),
+            ordinal: Integer::from(SignedCellCount::from_index(earlier).0),
         })
     }
 }

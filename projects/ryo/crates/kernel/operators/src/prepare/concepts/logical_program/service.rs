@@ -6,6 +6,7 @@ use crate::prepare::types::{
 use crate::steps::schema::NodeAddress;
 use crate::steps::types::PlanNodeId;
 use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::TableOrdinal;
 
 use super::interface::LogicalProgramServicePort;
 use crate::prepare::types::{
@@ -41,7 +42,7 @@ impl<I: Instruments> LogicalProgramServicePort for LogicalProgramService<I> {
     }
     fn node<'p>(&self, program: &mut LogicalProgram<'p>, node: LogicalNode<'p>) -> PlanNodeId {
         let ordinal = program.0.nodes.len();
-        let id = PlanNodeId::from(Count::from(ordinal).ordinal());
+        let id = PlanNodeId::from(TableOrdinal::from_index(ordinal).0);
         assert_eq!(
             NodeAddress::from(id).0,
             ordinal,

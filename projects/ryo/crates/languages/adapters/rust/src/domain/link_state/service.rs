@@ -6,6 +6,7 @@ use crate::domain::paths::types::RepoPathSet;
 use ryo_language::FileId;
 use ryo_language::Instruments;
 use ryo_language::PointName;
+use ryo_language::TableOrdinal;
 use ryo_language::author::types::FilePath;
 
 /// Resolves manifest numbers using the reader's worker.
@@ -45,10 +46,7 @@ impl<I: Instruments> LinkStateServicePort for LinkStateService<I> {
                             next += 1;
                             assigned
                         };
-                        (
-                            name,
-                            FileId::from(ryo_language::Count::from(index).ordinal()),
-                        )
+                        (name, FileId::from(TableOrdinal::from_index(index).0))
                     })
                     .collect();
                 Located {

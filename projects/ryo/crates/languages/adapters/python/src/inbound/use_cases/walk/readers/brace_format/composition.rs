@@ -12,6 +12,7 @@ use crate::domain::literal_facts::types::StringValue;
 use crate::domain::model::types::TextBuffer;
 use crate::domain::model_names::interface::NameBatchServicePort;
 use crate::inbound::use_cases::walk::readers::ProjectionReader;
+use ryo_language::SignedCellCount;
 
 use crate::domain::literal_facts::types::StringValueMatch;
 use crate::domain::model_view::types::PythonFile;
@@ -86,10 +87,10 @@ fn counts(result: Option<&BraceFormatResult>) -> FieldCounts {
         };
     };
     FieldCounts {
-        automatic: Integer::from(ryo_language::Count::from(parsed.automatic_count.0).integer()),
-        indexed: Integer::from(ryo_language::Count::from(parsed.indexed_count.0).integer()),
-        keyword: Integer::from(ryo_language::Count::from(parsed.keyword_count.0).integer()),
-        nested: Integer::from(ryo_language::Count::from(parsed.nested_field_count.0).integer()),
+        automatic: Integer::from(SignedCellCount::from_index(parsed.automatic_count.0).0),
+        indexed: Integer::from(SignedCellCount::from_index(parsed.indexed_count.0).0),
+        keyword: Integer::from(SignedCellCount::from_index(parsed.keyword_count.0).0),
+        nested: Integer::from(SignedCellCount::from_index(parsed.nested_field_count.0).0),
     }
 }
 
@@ -106,7 +107,7 @@ pub(crate) fn parent_ordinal(context: &BraceFieldContext) -> Integer {
     match context {
         BraceFieldContext::Literal => Integer::from(NO_PARENT),
         BraceFieldContext::FormatSpec { parent_ordinal } => {
-            Integer::from(ryo_language::Count::from(parent_ordinal.0).integer())
+            Integer::from(SignedCellCount::from_index(parent_ordinal.0).0)
         }
     }
 }
@@ -132,7 +133,7 @@ fn selector_index(selector: &BraceSelector) -> Integer {
             index,
             overflow: SelectorRange::Representable,
             ..
-        } => Integer::from(ryo_language::Count::from(index.0).integer()),
+        } => Integer::from(SignedCellCount::from_index(index.0).0),
         BraceSelector::Keyword(_)
         | BraceSelector::Automatic {
             overflow: SelectorRange::Overflow,
@@ -276,7 +277,7 @@ where
             for field in &parsed.fields {
                 rows.write(BraceFormatFieldRow {
                     id: nodes.node_cell(&syntax, id),
-                    ordinal: Integer::from(ryo_language::Count::from(field.ordinal.0).integer()),
+                    ordinal: Integer::from(SignedCellCount::from_index(field.ordinal.0).0),
                     context: spelling.fixed_word(words, memo, context_name(&field.context)),
                     parent_ordinal: parent_ordinal(&field.context),
                     selector_kind: spelling.fixed_word(words, memo, selector_kind(&field.selector)),

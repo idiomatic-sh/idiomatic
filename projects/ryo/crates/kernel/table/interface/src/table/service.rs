@@ -5,7 +5,7 @@ use super::interface::TableServicePort;
 use super::schema::{ColumnNumber, Shape};
 use super::types::{
     ByteSpan, CellColumn, CellWord, ColumnName, Count, Half, NameText, Offset, ReservedWords,
-    TranslationPoint, WordMap, WordRenumbering,
+    SignedCellCount, TableOrdinal, TranslationPoint, WordMap, WordRenumbering,
 };
 use crate::row_key::interface::RowKeyServicePort;
 use crate::row_lookup::interface::RowLookupServicePort;
@@ -17,55 +17,59 @@ use zerocopy::IntoBytes as _;
 
 use std::sync::Arc;
 
-impl Count {
+impl TableOrdinal {
     /// Read a position in a table whose ordinals are already bounded by its format.
     ///
     /// # Panics
     /// A position above the format limit would alias an existing row.
-    #[must_use]
+    #[must_use = "use the ordinal to address the table"]
     #[track_caller]
-    pub fn ordinal(self) -> u32 {
-        let [first, second, third, fourth, ..] = self.0.to_le_bytes();
+    pub fn from_index(index: impl Into<Count>) -> Self {
+        let count = index.into();
+        let [first, second, third, fourth, ..] = count.0.to_le_bytes();
         let ordinal = u32::from_le_bytes([first, second, third, fourth]);
         assert_eq!(
             usize::try_from(ordinal),
-            Ok(self.0),
+            Ok(count.0),
             "table ordinal exceeds 32 bits"
         );
-        ordinal
+        Self(ordinal)
     }
+}
 
+impl SignedCellCount {
     /// Encode a slice position as a signed cell.
     ///
     /// # Panics
     /// Counts beyond the maximum slice length cannot be represented as signed cells.
-    #[must_use]
-    pub fn integer(self) -> i64 {
+    #[must_use = "use the signed count when writing the cell"]
+    pub fn from_index(index: impl Into<Count>) -> Self {
+        let count = index.into();
         #[cfg(target_pointer_width = "32")]
         {
-            i64::from(self.ordinal())
+            Self(i64::from(TableOrdinal::from_index(count).0))
         }
         #[cfg(target_pointer_width = "64")]
         {
-            let number = i64::from_le_bytes(self.0.to_le_bytes());
+            let number = i64::from_le_bytes(count.0.to_le_bytes());
             assert!(number >= 0, "count exceeds signed cell width");
-            number
+            Self(number)
         }
     }
 }
 
-impl CellWord {
+impl Half {
     /// Upper half of a packed word, independent of the host byte order.
-    #[must_use]
-    pub fn high(self) -> Half {
-        let [_, _, _, _, first, second, third, fourth] = self.0.to_le_bytes();
+    #[must_use = "use the upper half of the packed word"]
+    pub fn high(word: CellWord) -> Self {
+        let [_, _, _, _, first, second, third, fourth] = word.0.to_le_bytes();
         Half::from(u32::from_le_bytes([first, second, third, fourth]))
     }
 
     /// Lower half of a packed word, independent of the host byte order.
-    #[must_use]
-    pub fn low(self) -> Half {
-        let [first, second, third, fourth, ..] = self.0.to_le_bytes();
+    #[must_use = "use the lower half of the packed word"]
+    pub fn low(word: CellWord) -> Self {
+        let [first, second, third, fourth, ..] = word.0.to_le_bytes();
         Half::from(u32::from_le_bytes([first, second, third, fourth]))
     }
 }

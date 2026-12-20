@@ -33,6 +33,7 @@ use ryo_language::PointName;
 use ryo_language::Position;
 use ryo_language::RelationsItem;
 use ryo_language::RowsServicePort as Rows;
+use ryo_language::SignedCellCount;
 use ryo_language::Symbol;
 
 /// The place of a parameter that takes its argument one way.
@@ -320,7 +321,7 @@ impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort> NameFactsSer
             .iter()
             .position(|each| self.arguments.nodes.id_of(each) == NodePosition::Present(id))
             .unwrap_or(0);
-        Integer::from(ryo_language::Count::from(ordinal).integer())
+        Integer::from(SignedCellCount::from_index(ordinal).0)
     }
 
     type Recorder = I;
@@ -376,7 +377,7 @@ impl<I: Instruments, G: NodeServicePort, V: NameBatchServicePort, O: Rows<CallAr
                 let at = inputs.nodes.table_id(syntax.tree.segments, place);
                 self.rows.write(Row {
                     call: inputs.nodes.node_cell(syntax, id),
-                    position: Integer::from(ryo_language::Count::from(position).integer()),
+                    position: Integer::from(SignedCellCount::from_index(position).0),
                     expression: inputs.nodes.node_cell(syntax, at),
                     passes: match self.passed(expression) {
                         PassedName::Named(name) => inputs.spelling.word(words, name),

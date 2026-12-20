@@ -38,6 +38,7 @@ use ryo_language::Position;
 use ryo_language::ReferenceRow;
 use ryo_language::StaticCallRow;
 use ryo_language::Symbol;
+use ryo_language::TableOrdinal;
 use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort as ElementReads;
 use ryo_language::author::concepts::element_reads::types::FirstToken;
 use ryo_language::author::concepts::element_reads::types::Tree;
@@ -406,8 +407,7 @@ impl<
                 if let Some((callee, (ordinal, argument))) =
                     pending.as_mut().and_then(Iterator::next)
                 {
-                    let position =
-                        Integer::from(i64::from(ryo_language::Count::from(ordinal).ordinal()));
+                    let position = Integer::from(i64::from(TableOrdinal::from_index(ordinal).0));
                     let passed = self.passed(&tree, argument);
                     return Some(CallArgumentRow {
                         call: self.cells.node_id(tree.file, callee),
@@ -479,7 +479,7 @@ impl<
                     .take_while(|each| *each != at)
                     .filter(|each| self.navigation.kind(&tree, *each) == Kind::Node(Node::Attr))
                     .count();
-                let ordinal = Integer::from(i64::from(ryo_language::Count::from(before).ordinal()));
+                let ordinal = Integer::from(i64::from(TableOrdinal::from_index(before).0));
                 let arguments = self.attribute_arguments(&tree, symbols, at);
                 Some(DecoratesRow {
                     occurrence: self.cells.node_id(tree.file, at),

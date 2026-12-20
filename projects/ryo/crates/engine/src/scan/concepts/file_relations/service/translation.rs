@@ -18,6 +18,7 @@ use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::{BodyMatch, TextBytes, TextCount, TextId};
 use ryo_table::table::interface::TableServicePort;
+use ryo_table::table::types::TableOrdinal;
 use ryo_table::table::types::{CellWord, Count, Half, ReservedWords, WordMap, WordRenumbering};
 use ryo_tree::tree_read::types::Presence;
 impl<D: InternServicePort, Tab: TableServicePort, I: Instruments> FileRelationsService<D, Tab, I> {
@@ -133,8 +134,8 @@ impl<D: InternServicePort, Tab: TableServicePort, I: Instruments> FileRelationsS
             self.dictionaries
                 .intern(run_words, TextBytes::from(normalized.as_bytes()))
         };
-        let span_start = Count::from(start_idx).ordinal();
-        let span_end = Count::from(end_idx).ordinal();
+        let span_start = TableOrdinal::from_index(start_idx).0;
+        let span_end = TableOrdinal::from_index(end_idx).0;
         let span_word = (u64::from(span_start) << 32_u32) | u64::from(span_end);
         let line_word = u64::try_from(usize::from(line_num)).unwrap_or(u64::MAX);
         LineCells {

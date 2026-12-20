@@ -26,6 +26,7 @@ use ryo_language::Instruments;
 use ryo_language::NameText;
 use ryo_language::PointName;
 use ryo_language::PropertyId;
+use ryo_language::TableOrdinal;
 use std::cmp::Reverse;
 
 /// Converts an AST `NodeIndex` into a `PieceHandle`.
@@ -173,16 +174,16 @@ pub(in super::super) fn pooled_text(pool: &TextPool, range: TextRange) -> NameTe
 
 /// Copies `text` into `arena.text_pool` and returns its `TextRange`.
 pub(in super::super) fn intern_text(arena: &mut FlatArena, text: NameText<'_>) -> TextRange {
-    let start = Count::from(arena.text_pool.0.len()).ordinal();
+    let start = TableOrdinal::from_index(arena.text_pool.0.len()).0;
     arena.text_pool.0.push_str(<&str>::from(text));
-    let end = Count::from(arena.text_pool.0.len()).ordinal();
+    let end = TableOrdinal::from_index(arena.text_pool.0.len()).0;
     TextRange(Span::new(start, end))
 }
 
 /// Copies `text` into `arena.text_pool`, records its `TextRange` in `arena.decoded_ranges`, and returns its `DecodedIndex`.
 pub(in super::super) fn push_decoded(arena: &mut FlatArena, text: NameText<'_>) -> DecodedIndex {
     let range = intern_text(arena, text);
-    let idx = DecodedIndex(Count::from(arena.decoded_ranges.len()).ordinal());
+    let idx = DecodedIndex(TableOrdinal::from_index(arena.decoded_ranges.len()).0);
     arena.decoded_ranges.push(range);
     idx
 }
@@ -194,7 +195,7 @@ pub(in super::super) fn push_prop(
     id: PropertyId,
     value: PropValue,
 ) -> PropIndex {
-    let idx = PropIndex(Count::from(arena.properties.len()).ordinal());
+    let idx = PropIndex(TableOrdinal::from_index(arena.properties.len()).0);
     arena.properties.push(FlatProp {
         id,
         value,
@@ -212,7 +213,7 @@ pub(in super::super) fn alloc_node(
     first_prop: PropIndex,
     node_id: SemanticNodeIndex,
 ) -> NodeIndex {
-    let index = NodeIndex(Count::from(arena.nodes.len()).ordinal());
+    let index = NodeIndex(TableOrdinal::from_index(arena.nodes.len()).0);
     arena.nodes.push(FlatNode {
         kind,
         span,
@@ -229,7 +230,7 @@ pub(in super::super) fn alloc_node(
 
 /// Appends a `RawLeaf` to `arena.leaves` and returns its `LeafIndex`.
 pub(in super::super) fn alloc_leaf(arena: &mut FlatArena, raw: RawLeaf) -> LeafIndex {
-    let index = LeafIndex(Count::from(arena.leaves.len()).ordinal());
+    let index = LeafIndex(TableOrdinal::from_index(arena.leaves.len()).0);
     arena.leaves.push(FlatLeaf {
         kind: raw.kind,
         span: raw.span,
@@ -526,8 +527,8 @@ impl ArenaState<'_> {
         words: [NameText<'static>; 2],
     ) -> [NodeIndex; 2] {
         let [meta, property] = words;
-        let meta_end = span.start + Count::from(<&str>::from(meta).len()).ordinal();
-        let property_start = span.end - Count::from(<&str>::from(property).len()).ordinal();
+        let meta_end = span.start + TableOrdinal::from_index(<&str>::from(meta).len()).0;
+        let property_start = span.end - TableOrdinal::from_index(<&str>::from(property).len()).0;
         let spans = [
             Span::new(span.start, meta_end),
             Span::new(property_start, span.end),
