@@ -274,10 +274,10 @@ impl<
                 let parent = inputs.facts.parent_place(syntax, group, *each);
                 self.rows.write(FormatSpecificationRow {
                     id: inputs.nodes.node_cell(syntax, each.owner),
-                    ordinal: Integer::from(i64::try_from(ordinal).unwrap_or(i64::MAX)),
+                    ordinal: Integer::from(ryo_language::Count::from(ordinal).integer()),
                     parent_ordinal: Integer::from(match parent {
                         ParentSpecPlace::Nested(place) => {
-                            i64::try_from(place.0).unwrap_or(i64::MAX)
+                            ryo_language::Count::from(place.0).integer()
                         }
                         ParentSpecPlace::TopLevel => -1,
                     }),

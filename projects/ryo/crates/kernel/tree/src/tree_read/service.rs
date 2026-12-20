@@ -32,7 +32,7 @@ fn slot(id: Position) -> StorageIndex {
 
 /// Saturating grammar position assigned to an element slot.
 fn position(index: StorageIndex) -> Position {
-    Position::from(u32::try_from(index).unwrap_or(u32::MAX))
+    Position::from(Count::from(index).ordinal())
 }
 
 /// Borrow the source-order children of one element directly from tree columns.

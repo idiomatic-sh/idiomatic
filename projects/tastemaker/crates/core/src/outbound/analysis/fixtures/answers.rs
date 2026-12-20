@@ -125,7 +125,7 @@ pub(super) fn count_answers(
     };
     use tastemaker_values::domain::judging::types::{Bounds, EntryKind};
     use tastemaker_values::domain::scopes::types::Answer;
-    let outside = |found: u32, bounds: Bounds| found < bounds.min.0 || found > bounds.max.0;
+    let outside = |found: i64, bounds: Bounds| found < bounds.min.0 || found > bounds.max.0;
     let mut answers = Vec::new();
     for row in &rows.entries {
         let holds = rows

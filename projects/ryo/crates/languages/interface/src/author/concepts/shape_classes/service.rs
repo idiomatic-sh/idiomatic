@@ -78,7 +78,7 @@ where
             let end = match extent {
                 ShapeExtent::Table => u32::from(self.reads.end_of(elements)),
                 ShapeExtent::OwnTree => {
-                    u32::try_from(self.reads.positions(elements).count()).unwrap_or(u32::MAX)
+                    Count::from(self.reads.positions(elements).count()).ordinal()
                 }
             };
             let Ok(count) = usize::try_from(end).map(Count::from) else {

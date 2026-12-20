@@ -203,7 +203,7 @@ fn planned(catalog: &impl Catalog) -> Vec<(Relation, Demand)> {
         })
         .map(|relation| {
             let columns = (0..catalog.kinds(relation).len())
-                .map(|index| ColumnNumber::from(u32::try_from(index).unwrap_or(u32::MAX)))
+                .map(|index| ColumnNumber::from(ryo_language::Count::from(index).ordinal()))
                 .collect();
             (relation, Demand::Columns(ColumnSet(columns)))
         })

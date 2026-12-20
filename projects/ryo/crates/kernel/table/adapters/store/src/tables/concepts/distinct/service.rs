@@ -165,7 +165,7 @@ where
         if col_len == 1 {
             scratch.seen.clear();
             for row in 0..row_len {
-                let row_num = RowNumber::from(u32::try_from(row).unwrap_or(u32::MAX));
+                let row_num = RowNumber::from(Count::from(row).ordinal());
                 if scratch
                     .seen
                     .insert(view.cell(ColumnNumber::from(0), row_num))
@@ -178,7 +178,7 @@ where
         let scratch = &mut *scratch;
         let cells = (0..col_len).map(|i| ColumnWords {
             view,
-            column: ColumnNumber::from(u32::try_from(i).unwrap_or(u32::MAX)),
+            column: ColumnNumber::from(Count::from(i).ordinal()),
             position: RowCount::from(0),
             rows,
         });
@@ -213,7 +213,7 @@ where
             .enumerate()
             .take(usize::from(source_width))
         {
-            let col_num = ColumnNumber::from(u32::try_from(col_idx).unwrap_or(u32::MAX));
+            let col_num = ColumnNumber::from(Count::from(col_idx).ordinal());
             dst.extend(kept.iter().map(|&row| view.cell(col_num, row)));
         }
         self.context
@@ -305,7 +305,7 @@ where
                     buf.push(filled_cell_at(
                         filled,
                         column,
-                        RowNumber::from(u32::try_from(row).unwrap_or(u32::MAX)),
+                        RowNumber::from(Count::from(row).ordinal()),
                     ));
                 }
                 self.finalize_sorted_keys(buf)
@@ -349,7 +349,7 @@ impl Iterator for ColumnWords<'_> {
         self.position = RowCount::from(index + 1);
         Some(self.view.cell(
             self.column,
-            RowNumber::from(u32::try_from(index).unwrap_or(u32::MAX)),
+            RowNumber::from(Count::from(index).checked_fit::<u32>()?),
         ))
     }
 }

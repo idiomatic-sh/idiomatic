@@ -393,7 +393,7 @@ pub(crate) struct FileVerdict {
 
 /// Exclusive upper bound of immutable base-dictionary symbol IDs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct BaseSymbolCount(pub u32);
+pub(crate) struct BaseSymbolCount(pub u64);
 
 /// Sparse 512-symbol bitmap pages storing 2-bit verdicts (unseen / holds / fails) with zero byte copies.
 #[derive(Debug, Default)]

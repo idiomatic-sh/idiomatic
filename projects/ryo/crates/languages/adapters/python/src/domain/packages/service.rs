@@ -165,7 +165,7 @@ impl<P: PatternsServicePort, I: Instruments> PackagesServicePort for PackagesSer
     fn file_of(&self, files: &[FilePath], manifest: &ManifestPath) -> ManifestFileMatch {
         match files.binary_search_by(|each| each.as_ref().cmp(&manifest.0)) {
             Ok(place) => {
-                ManifestFileMatch::Matched(FileId::from(u32::try_from(place).unwrap_or(u32::MAX)))
+                ManifestFileMatch::Matched(FileId::from(ryo_language::Count::from(place).ordinal()))
             }
             // The search answers where the manifest would go: the run does not list it.
             Err(_) => ManifestFileMatch::Unlisted,
@@ -253,7 +253,7 @@ impl<P: PatternsServicePort, I: Instruments> PackagesServicePort for PackagesSer
                 && let ManifestFileMatch::Matched(manifest) = self.file_of(files, &package.manifest)
             {
                 rows.push(FilePlacement {
-                    path: FileId::from(u32::try_from(place).unwrap_or(u32::MAX)),
+                    path: FileId::from(ryo_language::Count::from(place).ordinal()),
                     package: manifest,
                 });
             }

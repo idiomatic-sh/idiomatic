@@ -183,7 +183,7 @@ pub(super) fn validate(
     scratch: &Path,
 ) -> std::io::Result<(u128, u128, u64)> {
     let run = timed(command, project, scratch, "validate")?;
-    if run.ended != Some(0) {
+    if run.ended != Some(0_i32) {
         return Err(std::io::Error::other(format!(
             "`validate` ended with exit code {:?}: {}",
             run.ended,

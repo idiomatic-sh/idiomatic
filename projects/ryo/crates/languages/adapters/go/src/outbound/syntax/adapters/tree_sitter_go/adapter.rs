@@ -288,7 +288,7 @@ impl<Tree: TreeRead, I, T, G, S, A, Q: BuffersServicePort>
         let length = writer::offset(writer::byte_index(Count::from(
             <&[u8]>::from(cursor.bytes).len(),
         )));
-        let base = u32::try_from(base.0).unwrap_or(u32::MAX);
+        let base = Count::from(base.0).ordinal();
         let shifted = |index: ByteIndex| writer::offset(ByteIndex(index.0.saturating_add(base)));
         self.enter_written(cursor, Kind::Node(Node::File), Offset::from(0_u32));
 
@@ -341,7 +341,7 @@ impl<Tree: TreeRead, I, T, G, S, A, Q: BuffersServicePort>
 
     /// Writes what the library said, in the file's own places.
     fn say(&mut self, base: Base) {
-        let base_u32 = u32::try_from(base.0).unwrap_or(u32::MAX);
+        let base_u32 = Count::from(base.0).ordinal();
         let report_count = self.scratch.as_mut().reports.len();
         for index in 0..report_count {
             let Some(each) = self.scratch.as_mut().reports.get(index).copied() else {

@@ -71,8 +71,10 @@ impl CheckUseCaseImpl {
             Fingerprinted::Known(print) => Fingerprinted::Known(print),
             Fingerprinted::Unknown => {
                 let entry = read.entry(path.clone()).or_insert_with(|| {
-                    // ignore: idiomatic.arch/no-ok-on-result - a source that cannot be read leaves its finding's fingerprint unknown, which the lock matches by place
-                    self.ports.sources.read(&path).ok().map(|text| ReadFile {
+                    let Ok(text) = self.ports.sources.read(&path) else {
+                        return None;
+                    };
+                    Some(ReadFile {
                         lines: self.ports.digest.lines(&text),
                     })
                 });
@@ -384,7 +386,9 @@ impl CheckUseCase for CheckUseCaseImpl {
                 head,
                 scanned: kept,
             }));
-            let _: Option<()> = self.ports.store.keep(&stored).ok(); // ignore: idiomatic.arch/no-ok-on-result - a check whose store cannot be saved still answers; the next one runs every tool
+            if let Err(error) = self.ports.store.keep(&stored) {
+                tracing::warn!("could not save check results: {error}");
+            }
         }
         Ok(CheckReport {
             root,

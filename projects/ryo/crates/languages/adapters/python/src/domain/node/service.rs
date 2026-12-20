@@ -164,8 +164,7 @@ impl<C: CellsServicePort + Clone, I: Instruments> NodeServicePort for NodeServic
         file.tree.segments.first().map_or_else(
             || {
                 Position::from(
-                    u32::try_from(usize::from(FileSummary::from(file.table).elements))
-                        .unwrap_or(u32::MAX),
+                    Count::from(usize::from(FileSummary::from(file.table).elements)).ordinal(),
                 )
             },
             |segment| segment.root,
@@ -485,10 +484,9 @@ impl<I: Instruments, N: NodeServicePort, Voc: NameBatchServicePort, O: Rows<Iden
                 if name.is_empty() || name == EVERYTHING {
                     continue;
                 }
-                let id = self.cells.table_id(
-                    tree.segments,
-                    Position::from(u32::try_from(place).unwrap_or(u32::MAX)),
-                );
+                let id = self
+                    .cells
+                    .table_id(tree.segments, Position::from(Count::from(place).ordinal()));
                 self.output.write(Row {
                     id: self.cells.node_cell(syntax, id),
                     name: self.spelling.word(words, NameText::from(name)),

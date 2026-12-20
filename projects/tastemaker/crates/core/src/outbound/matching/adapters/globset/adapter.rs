@@ -16,7 +16,7 @@ use tastemaker_values::domain::selectors::types::{
 #[derive(Debug, Default)]
 pub(crate) struct MatchingGlobsetAdapter {
     /// What it has compiled so far, so a spelling is compiled once a run.
-    pub(super) compiled: CompiledPatterns,
+    pub compiled: CompiledPatterns,
 }
 
 impl std::fmt::Debug for CompiledPatterns {

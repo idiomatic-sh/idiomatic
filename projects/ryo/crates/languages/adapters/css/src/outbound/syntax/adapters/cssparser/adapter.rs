@@ -735,7 +735,7 @@ impl<
         };
         let base = TextIndex(base_len);
         let raw_len = <&[u8]>::from(text).len();
-        let length = Offset::from(u32::try_from(raw_len).unwrap_or(u32::MAX));
+        let length = Offset::from(Count::from(raw_len).ordinal());
         let adapter = &mut self.scratch.adapter;
         adapter.open.clear();
         adapter.open.push(OpenFrame {

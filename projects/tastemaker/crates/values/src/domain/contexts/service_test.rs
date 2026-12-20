@@ -184,16 +184,18 @@ fn nested() -> Result<Value, Failure> {
     let placing = entry("adapter-module", "adapters/{implementation}.txt");
     let empty = template("", ParamDeclarations(BTreeMap::new()));
     let file = RepoPath("src/port/adapters/ignore.txt".into());
-    let found = context(ContextRequest {
-        workspace: &loaded,
-        scopes: &scopes,
-        matched: &matched,
-        index: ScopeIndex(0),
-        entry: &placing,
-        template: &empty,
-        file: &file,
-        captures: &implementation,
-        written: &crate::domain::entries::fixtures::unwritten,
+    let found = crate::domain::entries::fixtures::without_params(|writer| {
+        context(ContextRequest {
+            workspace: &loaded,
+            scopes: &scopes,
+            matched: &matched,
+            index: ScopeIndex(0),
+            entry: &placing,
+            template: &empty,
+            file: &file,
+            captures: &implementation,
+            written: writer,
+        })
     })
     .map_err(|unvalued| unvalued.0)?;
     let errors = found
@@ -326,16 +328,18 @@ fn subject(question: Input) -> Result<Value, Failure> {
     let loaded = workspace();
     let file = RepoPath("src/greeting/errors.txt".into());
     let captures = Captures::default();
-    let found = context(ContextRequest {
-        workspace: &loaded,
-        scopes: &scopes,
-        matched: &[],
-        index: ScopeIndex(0),
-        entry: &entry,
-        template: &template,
-        file: &file,
-        captures: &captures,
-        written: &crate::domain::entries::fixtures::unwritten,
+    let found = crate::domain::entries::fixtures::without_params(|writer| {
+        context(ContextRequest {
+            workspace: &loaded,
+            scopes: &scopes,
+            matched: &[],
+            index: ScopeIndex(0),
+            entry: &entry,
+            template: &template,
+            file: &file,
+            captures: &captures,
+            written: writer,
+        })
     })
     .map_err(|unvalued| unvalued.0)?;
     let part = found

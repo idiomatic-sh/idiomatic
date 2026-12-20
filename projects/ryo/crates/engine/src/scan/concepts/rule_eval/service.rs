@@ -79,13 +79,10 @@ fn location_columns(shape: &Shape) -> Vec<LocationColumnSpec> {
         .filter(|&(_, col)| matches!(col.kind, CellKind::Span | CellKind::Node))
         .map(|(idx, col)| LocationColumnSpec {
             kind: col.kind,
-            column: ColumnNumber::from(u32::try_from(idx).unwrap_or(u32::MAX)),
+            column: ColumnNumber::from(Count::from(idx).ordinal()),
         })
         .collect()
 }
-
-/// Bit shift separating the packed span start offset from end offset in a `Span` cell word.
-const SPAN_START_SHIFT: u32 = 32_u32;
 
 /// Decodes one `Span` or `Node` table cell word into a [`ByteSpan`] inside `tree`.
 fn cell_byte_span(
@@ -100,15 +97,15 @@ fn cell_byte_span(
     }
     match kind {
         CellKind::Span => {
-            let start = u32::try_from(raw >> SPAN_START_SHIFT).unwrap_or(u32::MAX);
-            let end = u32::try_from(raw & u64::from(u32::MAX)).unwrap_or(u32::MAX);
+            let start = u32::from(CellWord::from(raw).high());
+            let end = u32::from(CellWord::from(raw).low());
             Some(ByteSpan {
                 start: Offset::from(start),
                 end: Offset::from(end),
             })
         }
         CellKind::Node => {
-            let pos = u32::try_from(raw & u64::from(u32::MAX)).unwrap_or(u32::MAX);
+            let pos = u32::from(CellWord::from(raw).low());
             let pos_usize = usize::try_from(pos).unwrap_or(usize::MAX);
             (pos_usize < usize::from(elem_count))
                 .then(|| Element::from((tree, Position::from(pos))).span)
@@ -608,8 +605,11 @@ where
                                 Count::from(usize::from(FileSummary::from(ctx.tree).elements));
                             let mut places = Vec::with_capacity(row_count);
                             for row_idx in 0_usize..row_count {
-                                let row =
-                                    RowNumber::from(u32::try_from(row_idx).unwrap_or(u32::MAX));
+                                let row = RowNumber::from(
+                                    Count::from(row_idx)
+                                        .checked_fit::<u32>()
+                                        .ok_or(FileRefusal::OverBudget)?,
+                                );
                                 let found = loc_cols
                                     .iter()
                                     .find_map(|spec| {

@@ -338,7 +338,10 @@ impl<I: Instruments> InternServicePort for CliInternService<I> {
         raw_dictionaries(self.0.clone()).intern_all(words, input, ids)
     }
 
-    fn snapshot_frozen(&self, words: &FrozenDictionary) -> DictionarySnapshot {
+    fn snapshot_frozen(
+        &self,
+        words: &FrozenDictionary,
+    ) -> Result<DictionarySnapshot, DictionaryRestoreFault> {
         raw_dictionaries(Off).snapshot_frozen(words)
     }
 
@@ -599,7 +602,7 @@ where
             destination,
             self.kit.clone(),
         );
-        let outcome = std::panic::catch_unwind(AssertUnwindSafe(|| {
+        let outcome = match std::panic::catch_unwind(AssertUnwindSafe(|| {
             let _settle = ProgressSettleGuard::new(slot.clone());
             let _guard = render.install_progress();
             match (self.connect)() {
@@ -614,8 +617,10 @@ where
                     render.fail(&error, remedy.next(), Outcome::Error)
                 }
             }
-        }))
-        .unwrap_or(Outcome::Error);
+        })) {
+            Ok(outcome) => outcome,
+            Err(_) => Outcome::Error,
+        };
         let captured = CapturedBytes::new(captured.map_or_else(Vec::new, |held| held.take()));
         InvocationOutcome { outcome, captured }
     }

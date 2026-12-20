@@ -173,16 +173,16 @@ pub(in super::super) fn pooled_text(pool: &TextPool, range: TextRange) -> NameTe
 
 /// Copies `text` into `arena.text_pool` and returns its `TextRange`.
 pub(in super::super) fn intern_text(arena: &mut FlatArena, text: NameText<'_>) -> TextRange {
-    let start = u32::try_from(arena.text_pool.0.len()).unwrap_or(u32::MAX);
+    let start = Count::from(arena.text_pool.0.len()).ordinal();
     arena.text_pool.0.push_str(<&str>::from(text));
-    let end = u32::try_from(arena.text_pool.0.len()).unwrap_or(u32::MAX);
+    let end = Count::from(arena.text_pool.0.len()).ordinal();
     TextRange(Span::new(start, end))
 }
 
 /// Copies `text` into `arena.text_pool`, records its `TextRange` in `arena.decoded_ranges`, and returns its `DecodedIndex`.
 pub(in super::super) fn push_decoded(arena: &mut FlatArena, text: NameText<'_>) -> DecodedIndex {
     let range = intern_text(arena, text);
-    let idx = DecodedIndex(u32::try_from(arena.decoded_ranges.len()).unwrap_or(NO_INDEX));
+    let idx = DecodedIndex(Count::from(arena.decoded_ranges.len()).ordinal());
     arena.decoded_ranges.push(range);
     idx
 }
@@ -194,7 +194,7 @@ pub(in super::super) fn push_prop(
     id: PropertyId,
     value: PropValue,
 ) -> PropIndex {
-    let idx = PropIndex(u32::try_from(arena.properties.len()).unwrap_or(NO_INDEX));
+    let idx = PropIndex(Count::from(arena.properties.len()).ordinal());
     arena.properties.push(FlatProp {
         id,
         value,
@@ -212,7 +212,7 @@ pub(in super::super) fn alloc_node(
     first_prop: PropIndex,
     node_id: SemanticNodeIndex,
 ) -> NodeIndex {
-    let index = NodeIndex(u32::try_from(arena.nodes.len()).unwrap_or(NO_INDEX));
+    let index = NodeIndex(Count::from(arena.nodes.len()).ordinal());
     arena.nodes.push(FlatNode {
         kind,
         span,
@@ -229,7 +229,7 @@ pub(in super::super) fn alloc_node(
 
 /// Appends a `RawLeaf` to `arena.leaves` and returns its `LeafIndex`.
 pub(in super::super) fn alloc_leaf(arena: &mut FlatArena, raw: RawLeaf) -> LeafIndex {
-    let index = LeafIndex(u32::try_from(arena.leaves.len()).unwrap_or(NO_INDEX));
+    let index = LeafIndex(Count::from(arena.leaves.len()).ordinal());
     arena.leaves.push(FlatLeaf {
         kind: raw.kind,
         span: raw.span,
@@ -526,9 +526,8 @@ impl ArenaState<'_> {
         words: [NameText<'static>; 2],
     ) -> [NodeIndex; 2] {
         let [meta, property] = words;
-        let meta_end = span.start + u32::try_from(<&str>::from(meta).len()).unwrap_or(0_u32);
-        let property_start =
-            span.end - u32::try_from(<&str>::from(property).len()).unwrap_or(0_u32);
+        let meta_end = span.start + Count::from(<&str>::from(meta).len()).ordinal();
+        let property_start = span.end - Count::from(<&str>::from(property).len()).ordinal();
         let spans = [
             Span::new(span.start, meta_end),
             Span::new(property_start, span.end),

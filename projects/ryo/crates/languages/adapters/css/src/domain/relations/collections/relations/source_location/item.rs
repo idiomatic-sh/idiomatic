@@ -42,7 +42,7 @@ fn fill_line_starts(text: ByteSlice<'_>, starts: &mut Vec<Offset>) {
         let next = at + 1;
         let newline = byte == b'\n' || (byte == b'\r' && raw.get(next) != Some(&b'\n'));
         if newline {
-            starts.push(Offset::from(u32::try_from(next).unwrap_or(u32::MAX)));
+            starts.push(Offset::from(ryo_language::Count::from(next).ordinal()));
         }
     }
 }
@@ -52,7 +52,7 @@ fn place(starts: &[Offset], offset: Offset) -> LineColumn {
     let line = starts.partition_point(|start| *start <= offset).max(1);
     let start = starts.get(line - 1).copied().unwrap_or(Offset::from(0_u32));
     LineColumn {
-        line: Integer::from(i64::try_from(line).unwrap_or(i64::MAX)),
+        line: Integer::from(ryo_language::Count::from(line).integer()),
         column: Integer::from(i64::from(
             u32::from(offset).saturating_sub(u32::from(start)),
         )),
@@ -66,7 +66,7 @@ ryo_language::fills! {
         fill_line_starts(syntax.text, file.line_starts);
         let starts = file.line_starts.as_slice();
         let elements = ryo_language::FileSummary::from(syntax.table).elements;
-        let count = u32::try_from(usize::from(elements)).unwrap_or(u32::MAX);
+        let count = ryo_language::Count::from(usize::from(elements)).ordinal();
         for id in (0_u32..count).map(Position::from) {
             let span = owner.view.span_at(&syntax, id);
             let start = place(starts, span.start);

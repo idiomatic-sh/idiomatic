@@ -97,7 +97,7 @@ impl<'a> Visit<'a> for ArenaState<'_> {
             PropIndex(NO_INDEX)
         };
         let sem_node_id = if self.track_nodes == TrackNodes::Yes {
-            SemanticNodeIndex(u32::try_from(kind.node_id().index()).unwrap_or(NO_INDEX))
+            SemanticNodeIndex(Count::from(kind.node_id().index()).ordinal())
         } else {
             SemanticNodeIndex(NO_INDEX)
         };
@@ -596,9 +596,8 @@ impl<
         let source = self.source.readable_text(script.text).0;
         let source_str = <&str>::from(source);
         let source_type = schemas::source_type_of(script.dialect);
-        let readable = Offset::from(u32::try_from(source_str.len()).unwrap_or(u32::MAX));
-        let length =
-            Offset::from(u32::try_from(<&[u8]>::from(script.text).len()).unwrap_or(u32::MAX));
+        let readable = Offset::from(Count::from(source_str.len()).ordinal());
+        let length = Offset::from(Count::from(<&[u8]>::from(script.text).len()).ordinal());
         let root = {
             let allocator = arena::take_allocator(buffers);
             let parsed = Parser::new(&allocator, source_str, source_type)

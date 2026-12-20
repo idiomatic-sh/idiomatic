@@ -61,11 +61,13 @@ impl ToolsConnection {
         for group in self.groups().iter() {
             if let Ok(group) = i32::try_from(group.0) {
                 // Best effort: a group that already ended cannot be killed.
-                nix::sys::signal::killpg(
+                if let Err(error) = nix::sys::signal::killpg(
                     nix::unistd::Pid::from_raw(group),
                     nix::sys::signal::Signal::SIGKILL,
-                )
-                .unwrap_or_default();
+                ) && error != nix::errno::Errno::ESRCH
+                {
+                    tracing::warn!("cannot stop process group {group}: {error}");
+                }
             }
         }
     }

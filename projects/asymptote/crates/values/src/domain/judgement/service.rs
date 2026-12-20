@@ -42,15 +42,16 @@ pub fn compare(violations: &[Violation], accepted: &[Record], runs: &[Run]) -> J
     let mut short: Vec<Short<'_>> = Vec::new();
     for (key, (allowed, record)) in allowance {
         let seen = observed.remove(key).unwrap_or_default();
-        let count = u32::try_from(seen.len()).unwrap_or(u32::MAX);
-        let covered = seen
-            .len()
-            .min(usize::try_from(allowed).unwrap_or(usize::MAX));
         let mut sightings = seen.into_iter();
-        outcome
-            .accepted
-            .extend(sightings.by_ref().take(covered).cloned());
-        if count >= allowed {
+        // Count only covered sightings. Excess sightings never need a u32 ordinal.
+        let mut count = 0;
+        while count < allowed
+            && let Some(found) = sightings.next()
+        {
+            outcome.accepted.push(found.clone());
+            count += 1;
+        }
+        if count == allowed {
             pending.push(Sightings {
                 key,
                 violations: sightings.rev().map(Some).collect(),

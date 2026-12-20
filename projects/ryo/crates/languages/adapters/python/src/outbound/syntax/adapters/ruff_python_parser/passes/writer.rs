@@ -252,7 +252,7 @@ impl<'t, Tree: TreeRead, I: Instruments, N: NodeFieldsServicePort, G: NodeServic
             .copied()
             .unwrap_or(Strings::Formatted);
         // The id the table gives the node as it opens: the walk keeps it in the library's own node index.
-        let id = u32::try_from(self.state.parents.len()).unwrap_or(u32::MAX);
+        let id = ryo_language::Count::from(self.state.parents.len()).ordinal();
         node.node_index().set(NodeIndex::from(id));
         let field_code = self.config.nodes.field_code(field);
         self.builder.enter_node(
@@ -337,7 +337,8 @@ impl<'t, Tree: TreeRead, I: Instruments, N: NodeFieldsServicePort, G: NodeServic
         self.fill(end);
         if let Some(open) = self.state.open.pop() {
             self.state.fields.truncate(open.from.0);
-            let after = Position::from(u32::try_from(self.state.parents.len()).unwrap_or(u32::MAX));
+            let after =
+                Position::from(ryo_language::Count::from(self.state.parents.len()).ordinal());
             if let Some(subtree_end) = self
                 .state
                 .subtree_ends

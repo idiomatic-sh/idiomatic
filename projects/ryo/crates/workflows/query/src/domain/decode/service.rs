@@ -118,8 +118,8 @@ where
                 if raw == NULL_CELL_WORD || raw == no_span_word {
                     return Slot::Nothing;
                 }
-                let start = u32::try_from(raw >> 32_u32).unwrap_or(u32::MAX);
-                let end = u32::try_from(raw & u64::from(u32::MAX)).unwrap_or(u32::MAX);
+                let start = u32::from(CellWord::from(raw).high());
+                let end = u32::from(CellWord::from(raw).low());
                 Slot::Value(DecodedCell::Span(ByteSpan {
                     start: Offset::from(start),
                     end: Offset::from(end),
@@ -197,12 +197,13 @@ where
         let mut emitted = Vec::with_capacity(row_total);
 
         for row_idx in 0_usize..row_total {
-            let row_num = RowNumber::from(u32::try_from(row_idx).unwrap_or(u32::MAX));
+            let row_num = RowNumber::from(ryo_table::table::types::Count::from(row_idx).ordinal());
             let mut decoded_cols = Vec::with_capacity(payload_width);
             let mut slots = Vec::with_capacity(payload_width);
 
             for (col_idx, col_decl) in cols.iter().enumerate() {
-                let col_num = ColumnNumber::from(u32::try_from(col_idx).unwrap_or(u32::MAX));
+                let col_num =
+                    ColumnNumber::from(ryo_table::table::types::Count::from(col_idx).ordinal());
                 let cell_word = self.table.cell(row_num, col_num);
                 let slot = self.decoder.decode_cell(col_decl.kind, cell_word, &guard);
                 slots.push(slot.clone());
@@ -219,21 +220,22 @@ where
                 .collect();
 
             let place = if has_location {
-                let line_col = ColumnNumber::from(u32::try_from(payload_width).unwrap_or(u32::MAX));
-                let col_col = ColumnNumber::from(
-                    u32::try_from(payload_width.saturating_add(1_usize)).unwrap_or(u32::MAX),
+                let line_col = ColumnNumber::from(
+                    ryo_table::table::types::Count::from(payload_width).ordinal(),
                 );
-                let line_raw =
-                    u32::try_from(u64::from(self.table.cell(row_num, line_col))).unwrap_or(0_u32);
-                let col_raw =
-                    u32::try_from(u64::from(self.table.cell(row_num, col_col))).unwrap_or(0_u32);
-                if line_raw == 0_u32 && col_raw == 0_u32 {
-                    Place::Missing
-                } else {
-                    Place::At {
-                        line: Line::from(line_raw),
-                        column: LineColumn::from(col_raw),
-                    }
+                let col_col = ColumnNumber::from(
+                    ryo_table::table::types::Count::from(payload_width.saturating_add(1_usize))
+                        .ordinal(),
+                );
+                match (
+                    u32::try_from(u64::from(self.table.cell(row_num, line_col))),
+                    u32::try_from(u64::from(self.table.cell(row_num, col_col))),
+                ) {
+                    (Ok(0), Ok(0)) | (Err(_), _) | (_, Err(_)) => Place::Missing,
+                    (Ok(line), Ok(column)) => Place::At {
+                        line: Line::from(line),
+                        column: LineColumn::from(column),
+                    },
                 }
             } else {
                 Place::Missing

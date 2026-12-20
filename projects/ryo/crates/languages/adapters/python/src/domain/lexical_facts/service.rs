@@ -59,7 +59,7 @@ use ryo_language::author::types::SyntaxCompleteness;
 
 /// The positions of the file's nodes, in id order.
 fn positions(read: ModelRead<'_>) -> impl Iterator<Item = Position> + use<> {
-    (0..u32::try_from(read.model.lexical.class.len()).unwrap_or(u32::MAX)).map(Position::from)
+    (0..ryo_language::Count::from(read.model.lexical.class.len()).ordinal()).map(Position::from)
 }
 
 /// The word that says what a definition is, more finely than its kind.
@@ -268,7 +268,7 @@ impl<
     }
 
     fn own_count(&self, read: ModelRead<'_>) -> Position {
-        let all = u32::try_from(read.model.lexical.class.len()).unwrap_or(u32::MAX);
+        let all = ryo_language::Count::from(read.model.lexical.class.len()).ordinal();
         Position::from(
             read.tree
                 .segments

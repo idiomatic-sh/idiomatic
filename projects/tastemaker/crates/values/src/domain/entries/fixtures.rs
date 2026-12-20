@@ -1,13 +1,26 @@
-//! The test support of the `entries` concept: a value writer for the cases that pass no param.
+//! The test support of the `entries` concept.
 
-use crate::domain::entries::types::{Value, ValueText};
+use super::types::{Value, ValueText, ValueWriter};
+use std::sync::OnceLock;
 
-/// A value writer that is never asked: the cases it is handed to pass no param.
+/// Records the first unexpected request to write a parameter.
+#[derive(Debug, Default)]
+pub struct ParameterProbe(OnceLock<Value>);
+
+impl ValueWriter for ParameterProbe {
+    fn write(&self, value: &Value) -> ValueText {
+        let first = self.0.get_or_init(|| value.clone());
+        ValueText(format!("{first:?}"))
+    }
+}
+
+/// Exercise a case that declares no parameters.
 ///
 /// # Panics
-///
-/// When it is asked to write `value`, which a case that passes no param never does.
-#[must_use]
-pub fn unwritten(value: &Value) -> ValueText {
-    panic!("nothing passes a param, but {value:?} was written")
+/// Fails the case if the subject asks to write a parameter.
+pub fn without_params<T>(exercise: impl FnOnce(&ParameterProbe) -> T) -> T {
+    let writer = ParameterProbe::default();
+    let answer = exercise(&writer);
+    assert_eq!(writer.0.get(), None, "unexpected parameter");
+    answer
 }

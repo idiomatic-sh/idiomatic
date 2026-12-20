@@ -269,8 +269,8 @@ fn comparable_cell(kind: CellKind, word: TypedWord, dict: &AnswerWords) -> Compa
     if raw == NULL_WORD {
         return ComparableCell::Null;
     }
-    let low = u32::try_from(raw & u64::from(u32::MAX)).unwrap_or(u32::MAX);
-    let high = u32::try_from(raw >> 32_u32).unwrap_or(u32::MAX);
+    let low = u32::from(CellWord::from(raw).low());
+    let high = u32::from(CellWord::from(raw).high());
     match kind {
         CellKind::Node => ComparableCell::Node {
             path: dict.path_text(PathOrdinal::from(high)),
@@ -336,7 +336,7 @@ fn subject_admitted(
             } else {
                 let file_num = match origin {
                     NodeOrigin::File(file_id) => u32::from(file_id),
-                    NodeOrigin::InCell => u32::try_from(raw >> 32_u32).unwrap_or(u32::MAX),
+                    NodeOrigin::InCell => u32::from(CellWord::from(raw).high()),
                 };
                 files.contains(&FileId::from(file_num))
             }
@@ -376,7 +376,7 @@ where
             CellKind::Node => {
                 let file_id = match origin {
                     NodeOrigin::File(id) => u32::from(id),
-                    NodeOrigin::InCell => u32::try_from(raw >> 32_u32).unwrap_or(u32::MAX),
+                    NodeOrigin::InCell => u32::from(CellWord::from(raw).high()),
                 };
                 let file_idx = usize::try_from(file_id).unwrap_or(usize::MAX);
                 let Some(&path) = paths.get(file_idx) else {
@@ -626,8 +626,11 @@ where
                         let subj_cursor = reader.column(emit.bound.subject);
                         let mut typed_rows = Vec::with_capacity(row_count);
                         for row_idx in 0_usize..row_count {
-                            let row_num =
-                                RowNumber::from(u32::try_from(row_idx).unwrap_or(u32::MAX));
+                            let row_num = RowNumber::from(
+                                ryo_table::table::types::Count::from(row_idx)
+                                    .checked_fit::<u32>()
+                                    .ok_or(FileRefusal::OverBudget)?,
+                            );
                             let subj_cell = subj_cursor.at(row_num);
                             if subject_admitted(emit.admitted, subj_kind, subj_cell, emit.origin)
                                 == RowAdmission::Skipped
@@ -636,8 +639,11 @@ where
                             }
                             let mut values = Vec::with_capacity(width);
                             for (col_idx, col) in columns.iter().enumerate() {
-                                let col_num =
-                                    ColumnNumber::from(u32::try_from(col_idx).unwrap_or(u32::MAX));
+                                let col_num = ColumnNumber::from(
+                                    ryo_table::table::types::Count::from(col_idx)
+                                        .checked_fit::<u32>()
+                                        .ok_or(FileRefusal::OverBudget)?,
+                                );
                                 let cell = reader.column(col_num).at(row_num);
                                 let typed = self.type_cell(
                                     col.kind,
@@ -750,8 +756,11 @@ impl<I: Instruments, S: Tables, R: RunServicePort<S>, L: FnMut(ByteSpan) -> Answ
                         };
                         values.push(TypedWord::from(raw));
                     }
-                    let row_num =
-                        RowNumber::from(u32::try_from(row_spans.len()).unwrap_or(u32::MAX));
+                    let row_num = RowNumber::from(
+                        ryo_table::table::types::Count::from(row_spans.len())
+                            .checked_fit::<u32>()
+                            .ok_or(FileRefusal::OverBudget)?,
+                    );
                     row_spans.push(span);
                     typed_rows.push(TypedCandidate {
                         row: row_num,

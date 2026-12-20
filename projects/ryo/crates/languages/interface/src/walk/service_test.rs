@@ -1002,7 +1002,10 @@ impl<D: Dictionaries<Instruments = RegistrationProbe>> Dictionaries
     {
         self.factory.intern_all(words, input, ids)
     }
-    fn snapshot_frozen(&self, words: &FrozenDictionary) -> DictionarySnapshot {
+    fn snapshot_frozen(
+        &self,
+        words: &FrozenDictionary,
+    ) -> Result<DictionarySnapshot, DictionaryRestoreFault> {
         self.factory.snapshot_frozen(words)
     }
     fn restore_frozen(

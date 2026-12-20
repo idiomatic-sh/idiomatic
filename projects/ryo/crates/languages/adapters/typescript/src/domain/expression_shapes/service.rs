@@ -295,7 +295,7 @@ where
             }
             let root = Position::from(0);
             for raw in 0..count {
-                let expression = Position::from(u32::try_from(raw).unwrap_or(u32::MAX));
+                let expression = Position::from(Count::from(raw).ordinal());
                 if reader.syntax.is_token(file, expression) == Leaf::Token || expression == root {
                     continue;
                 }

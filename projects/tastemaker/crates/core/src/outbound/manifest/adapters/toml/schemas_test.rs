@@ -386,16 +386,20 @@ fn expected(input: &str) -> &'static str {
     }
 }
 
+fn documentation() -> Result<String, Failure> {
+    Ok({
+        let mut all = Vec::new();
+        for schema in SCHEMAS {
+            all.extend(undocumented(*schema)?);
+        }
+        all.join("\n")
+    })
+}
+
 fn subject((text, reading): Input) -> Result<Value, Failure> {
     let written = format!("value = {text}");
     let answer = match reading {
-        Reading::Documented => {
-            let mut all = Vec::new();
-            for schema in SCHEMAS {
-                all.extend(undocumented(*schema)?);
-            }
-            all.join("\n")
-        }
+        Reading::Documented => documentation()?,
         Reading::Selector => {
             let holder: Holder<SelectorSchema> = toml::from_str(&written).map_err(|_refusal| ())?;
             format!("{:?}", Selector::from(holder.value))

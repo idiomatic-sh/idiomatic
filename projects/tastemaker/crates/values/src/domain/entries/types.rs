@@ -9,7 +9,7 @@ use crate::domain::selectors::types::{PathPattern, Selectors, VariableName};
 
 /// A count: how many of what an entry places.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct Amount(pub u32);
+pub struct Amount(pub i64);
 
 /// The most a range admits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

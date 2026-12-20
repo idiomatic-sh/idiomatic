@@ -123,7 +123,7 @@ where
                 for (position, argument) in reader.arguments_of(file, at).enumerate() {
                     rows.write(CallArgumentRow {
                         call: reader.views.node_cell(file, at),
-                        position: Integer::from(i64::try_from(position).unwrap_or(i64::MAX)),
+                        position: Integer::from(ryo_language::Count::from(position).integer()),
                         expression: reader.views.node_cell(file, argument),
                         passes: reader.passed(file, &mut words, argument),
                         file: file.file,

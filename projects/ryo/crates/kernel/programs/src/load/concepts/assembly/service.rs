@@ -302,9 +302,8 @@ impl<
                         match (&build.prepared, &planned.emit) {
                             (Err(fault), _) => Err(RuleRefusal::Operator(fault.clone())),
                             (Ok(shared_plan), RuleEmit::Written(emit_info)) => {
-                                let dense_ordinal = RuleOrdinal::from(
-                                    u32::try_from(usize::from(dense)).unwrap_or(u32::MAX),
-                                );
+                                let dense_ordinal =
+                                    RuleOrdinal::from(Count::from(usize::from(dense)).ordinal());
                                 if let Some(fault) = refused_by_dense.get(&dense_ordinal) {
                                     Err(RuleRefusal::Operator(fault.clone()))
                                 } else {

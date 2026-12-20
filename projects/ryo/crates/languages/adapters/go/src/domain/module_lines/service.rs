@@ -86,7 +86,7 @@ impl<I: Instruments, L: LiteralTextServicePort> ModuleLinesService<I, L> {
             path,
             version,
             owner,
-            ordinal: Integer::from(i64::try_from(earlier).unwrap_or(i64::MAX)),
+            ordinal: Integer::from(ryo_language::Count::from(earlier).checked_fit::<i64>()?),
         })
     }
 }

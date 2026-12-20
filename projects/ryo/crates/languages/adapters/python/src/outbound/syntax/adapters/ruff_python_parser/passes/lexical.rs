@@ -136,7 +136,7 @@ pub(in super::super) fn readable(bytes: ByteSlice<'_>) -> Readable<'_> {
 
 /// The offset of a byte index of the text.
 pub(in super::super) fn offset(index: ByteIndex) -> Offset {
-    Offset::from(u32::try_from(index.0).unwrap_or(u32::MAX))
+    Offset::from(ryo_language::Count::from(index.0).ordinal())
 }
 
 /// The kind of string a node of the library opens, for the interpolations inside it: an f-string or a format spec, a t-string, or

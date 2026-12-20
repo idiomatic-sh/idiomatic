@@ -388,8 +388,7 @@ impl<
             let Some(key) = self.mutated(source, step.occurrence) else {
                 continue;
             };
-            let next =
-                MutationList(u32::try_from(usize::from(model.mutation_count)).unwrap_or(u32::MAX));
+            let next = MutationList(Count::from(usize::from(model.mutation_count)).ordinal());
             let list = *model.mutations.entry(key).or_insert(next);
             if list == next {
                 model.mutation_count =

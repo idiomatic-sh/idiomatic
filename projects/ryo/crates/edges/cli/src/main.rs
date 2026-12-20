@@ -5,6 +5,7 @@ use mimalloc::MiMalloc;
 use ryo_cli::resources::{CliRunnerServicePort as _, CommandLine};
 use ryo_language::author::types::RootPath;
 use ryo_query::inbound::use_cases::query::types::QueryWorkers;
+use std::io::Write as _;
 use std::process::ExitCode;
 #[cfg(all(
     not(target_os = "windows"),
@@ -42,17 +43,22 @@ static GLOBAL: MiMalloc = MiMalloc;
 static GLOBAL: Jemalloc = Jemalloc;
 
 fn main() -> ExitCode {
-    let start = std::env::current_dir().map_or_else(
-        |_| ".".to_owned(),
-        |directory| {
-            directory
-                .into_os_string()
-                .into_string()
-                .unwrap_or_else(|_| ".".to_owned())
-        },
-    );
+    let Ok(directory) = std::env::current_dir() else {
+        drop(writeln!(
+            std::io::stderr(),
+            "cannot determine the working directory"
+        ));
+        return ExitCode::FAILURE;
+    };
+    let Ok(start) = directory.into_os_string().into_string() else {
+        drop(writeln!(
+            std::io::stderr(),
+            "the working directory is not valid UTF-8"
+        ));
+        return ExitCode::FAILURE;
+    };
     let machine = match std::thread::available_parallelism() {
-        Ok(workers) => u32::try_from(workers.get()).unwrap_or(u32::MAX),
+        Ok(workers) => ryo_table::table::types::Count::from(workers.get()).ordinal(),
         Err(_) => 1_u32,
     };
     let runner = ryo_cli::factory::new(RootPath::from(start), QueryWorkers::from(machine), Off);

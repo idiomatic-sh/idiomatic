@@ -51,8 +51,8 @@ impl<I: Instruments, C: Fn(FileId, Position) -> NodeId> FileViewServicePort<I>
             stringify!(LocationWriter.source_location_rows)
         )));
         fill_line_starts(tree.source, starts);
-        let count =
-            u32::try_from(usize::from(FileSummary::from(tree.table).elements)).unwrap_or(u32::MAX);
+        let count = ryo_language::Count::from(usize::from(FileSummary::from(tree.table).elements))
+            .ordinal();
         (0..count).map(Position::from).map(move |id| {
             let _span = &measurement;
             let boundaries = Element::from((tree.table, id)).span;
@@ -86,7 +86,7 @@ fn fill_line_starts(text: ByteSlice<'_>, starts: &mut Vec<Offset>) {
         let next = at + 1;
         let newline = byte == b'\n' || (byte == b'\r' && raw.get(next) != Some(&b'\n'));
         if newline {
-            starts.push(Offset::from(u32::try_from(next).unwrap_or(u32::MAX)));
+            starts.push(Offset::from(ryo_language::Count::from(next).ordinal()));
         }
     }
 }
@@ -96,7 +96,7 @@ fn place(starts: &[Offset], offset: Offset) -> SourceCoordinate {
     let line = starts.partition_point(|start| *start <= offset).max(1);
     let start = starts.get(line - 1).copied().unwrap_or(Offset::from(0_u32));
     SourceCoordinate {
-        line: Integer::from(i64::try_from(line).unwrap_or(i64::MAX)),
+        line: Integer::from(ryo_language::Count::from(line).integer()),
         column: Integer::from(i64::from(
             u32::from(offset).saturating_sub(u32::from(start)),
         )),

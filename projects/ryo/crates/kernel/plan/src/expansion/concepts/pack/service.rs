@@ -12,7 +12,7 @@ use crate::expansion::types::RuleRole;
 use crate::expansion::types::{
     ExpandedFailure, ExpandedRule, ExpandedUnplanned, Steps, StepsInner,
 };
-use crate::lower::errors::WrittenText;
+use crate::lower::errors::{PlanLoweringError, WrittenText};
 use crate::lower::types::PackRule;
 use crate::lower::types::RuleContext;
 use hashbrown::{DefaultHashBuilder, HashMap as HashbrownHashMap, HashTable};
@@ -192,10 +192,14 @@ impl<I: Instruments, S: StateServicePort> PackServicePort for PackService<I, S> 
                 .as_ref()
                 .iter()
                 .position(|col| col.name.as_ref() == subject_str)
-                .map_or_else(
-                    || ColumnNumber::from(0_u32),
-                    |index| ColumnNumber::from(u32::try_from(index).unwrap_or(u32::MAX)),
-                );
+                .map(u32::try_from)
+                .transpose()
+                .map_err(|error| {
+                    ExpandedFailure::Lowering(PlanLoweringError::Unread(WrittenText::from(
+                        error.to_string(),
+                    )))
+                })?
+                .map_or_else(|| ColumnNumber::from(0_u32), ColumnNumber::from);
             Ok(RuleEmit::Written(PlanEmit {
                 step: emit_step,
                 subject: EmitSubject::from(subject_str.to_owned()),

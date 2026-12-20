@@ -5,6 +5,9 @@ use super::types::FixedWord;
 /// Why a language's fixed names were refused at link time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum FixedNamesError {
+    /// A fixed name cannot be assigned a distinct word.
+    #[error("too many fixed names")]
+    CapacityExceeded,
     /// A fixed name is empty (word 0 is reserved for the empty spelling).
     #[error("the fixed name at place {} is the empty text", u32::from(*.place))]
     Empty {

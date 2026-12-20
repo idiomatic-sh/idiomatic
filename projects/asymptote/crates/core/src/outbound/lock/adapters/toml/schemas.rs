@@ -431,9 +431,15 @@ fn record_fields(record: &Record) -> String {
         quoted(&record.message.0)
     );
     if let Provenance::At(revision) = &record.since_rev {
-        write!(fields, ", since_rev = {}", quoted(&revision.0)).unwrap_or_default();
+        assert!(
+            write!(fields, ", since_rev = {}", quoted(&revision.0)).is_ok(),
+            "formatting into a String cannot fail"
+        );
     }
-    write!(fields, ", since = {}", quoted(&record.since.0)).unwrap_or_default();
+    assert!(
+        write!(fields, ", since = {}", quoted(&record.since.0)).is_ok(),
+        "formatting into a String cannot fail"
+    );
     fields
 }
 
@@ -442,9 +448,15 @@ fn section(out: &mut String, name: &str, rows: &[String]) {
     if rows.is_empty() {
         return;
     }
-    writeln!(out, "\n{name} = [").unwrap_or_default();
+    assert!(
+        writeln!(out, "\n{name} = [").is_ok(),
+        "formatting into a String cannot fail"
+    );
     for row in rows {
-        writeln!(out, "  {{ {row} }},").unwrap_or_default();
+        assert!(
+            writeln!(out, "  {{ {row} }},").is_ok(),
+            "formatting into a String cannot fail"
+        );
     }
     out.push_str("]\n");
 }
@@ -481,7 +493,10 @@ pub(super) fn render(operation: &Operation) -> String {
         ids(&operation.parents)
     );
     if !operation.covers.is_empty() {
-        writeln!(out, "covers = [{}]", ids(&operation.covers)).unwrap_or_default();
+        assert!(
+            writeln!(out, "covers = [{}]", ids(&operation.covers)).is_ok(),
+            "formatting into a String cannot fail"
+        );
     }
     let mut removed: Vec<&Removal> = operation.removed.iter().collect();
     removed.sort_by(|left, right| left.id.cmp(&right.id));
@@ -532,14 +547,20 @@ pub(super) fn render(operation: &Operation) -> String {
     }
     for (table, grouped) in [(ACCEPTED, groups), (PERF, perf_groups)] {
         for (why, rows) in grouped {
-            writeln!(
-                out,
-                "\n[[{table}]]\nreasons = [{}]\nrecords = [",
-                listed(why.into_iter())
-            )
-            .unwrap_or_default();
+            assert!(
+                writeln!(
+                    out,
+                    "\n[[{table}]]\nreasons = [{}]\nrecords = [",
+                    listed(why.into_iter())
+                )
+                .is_ok(),
+                "formatting into a String cannot fail"
+            );
             for row in rows {
-                writeln!(out, "  {{ {row} }},").unwrap_or_default();
+                assert!(
+                    writeln!(out, "  {{ {row} }},").is_ok(),
+                    "formatting into a String cannot fail"
+                );
             }
             out.push_str("]\n");
         }

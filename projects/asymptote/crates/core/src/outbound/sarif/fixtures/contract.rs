@@ -84,7 +84,7 @@ pub fn check(adapter: &impl SarifPort) {
                     }],
                     ..Judgement::default()
                 },
-            ),
+            )?,
             Question::Empty => SarifText(Box::default()),
         };
         let read = adapter.read(&text)?;

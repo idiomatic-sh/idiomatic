@@ -92,7 +92,7 @@ where
     }
 
     fn end_of(&self, elements: &Elements) -> Position {
-        Position::from(u32::try_from(elements.0.kind.values.len()).unwrap_or(u32::MAX))
+        Position::from(Count::from(elements.0.kind.values.len()).ordinal())
     }
 
     fn first_token_text(&self, elements: &Elements, of: Position) -> FirstToken {
@@ -134,7 +134,7 @@ where
     }
 
     fn positions(&self, elements: &Elements) -> impl Iterator<Item = Position> {
-        let limit = u32::try_from(usize::from(real_count(elements))).unwrap_or(u32::MAX);
+        let limit = Count::from(usize::from(real_count(elements))).ordinal();
         (0_u32..limit).map(Position::from)
     }
 

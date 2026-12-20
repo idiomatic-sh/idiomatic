@@ -81,7 +81,7 @@ impl From<&UnlinkedFile> for Cause {
 }
 impl<I: Instruments, M: ModulesServicePort> LinksServicePort for LinksService<I, M> {
     fn file_id(&self, place: GoFileIndex) -> FileId {
-        FileId::from(u32::try_from(place.0).unwrap_or(u32::MAX))
+        FileId::from(ryo_language::Count::from(place.0).ordinal())
     }
     fn layout_of<'a>(&self, files: &'a [FilePath], modules: &'a GoModules) -> Layout<'a> {
         let mut layout = Layout::default();

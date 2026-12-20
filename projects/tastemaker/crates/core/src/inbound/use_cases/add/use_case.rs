@@ -55,6 +55,17 @@ pub struct AddUseCaseImpl {
     matching: Arc<dyn MatchingPort>,
 }
 
+/// Apply the workspace variables before resolving local selectors.
+fn resolve_variables(workspace: &mut LoadedWorkspace) {
+    apply_variables(
+        &mut workspace.composition,
+        &mut [
+            &mut workspace.section.members,
+            &mut workspace.section.rules_exclude,
+        ],
+    );
+}
+
 impl std::fmt::Debug for AddUseCaseImpl {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct(std::any::type_name::<Self>())
@@ -139,13 +150,7 @@ impl AddUseCaseImpl {
             unloaded(file, found.workspace(), root).ok_or_else(|| AddError::Resolution {
                 message: MISSING_ROOT.into(),
             })?;
-        apply_variables(
-            &mut workspace.composition,
-            &mut [
-                &mut workspace.section.members,
-                &mut workspace.section.rules_exclude,
-            ],
-        );
+        resolve_variables(&mut workspace);
         // Each entry is at what the lock pins, the one added at the latest its package offers.
         let pins = self.pins(found)?;
         let compile = |spelling: &Spelling| self.matching.compile(spelling);

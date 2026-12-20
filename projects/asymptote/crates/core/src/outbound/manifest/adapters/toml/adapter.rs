@@ -210,10 +210,11 @@ impl ManifestPort for ManifestTomlAdapter {
         for directory in members {
             // Joined by `/` on every platform: it names the member in a message as the manifest wrote it.
             let mut label = String::new();
-            for part in directory
-                .strip_prefix(base)
-                .unwrap_or(&directory)
-                .components()
+            for part in match directory.strip_prefix(base) {
+                Ok(relative) => relative,
+                Err(_) => &directory,
+            }
+            .components()
             {
                 if !label.is_empty() {
                     label.push(SEPARATOR);

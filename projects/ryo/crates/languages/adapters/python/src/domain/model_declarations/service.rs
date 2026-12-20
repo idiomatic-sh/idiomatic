@@ -106,7 +106,7 @@ impl<I: Instruments, L: ModelLexicalServicePort, B: BindingScopesServicePort>
             stringify!(::),
             stringify!(DeclarationsBuilder.build)
         )));
-        for number in 1..u32::try_from(usize::from(model.nodes)).unwrap_or(u32::MAX) {
+        for number in 1..ryo_language::Count::from(usize::from(model.nodes)).ordinal() {
             let at = Position::from(number);
             let class = self.lexical.entry(&model.class, at);
             let redirect = if class == NodeClass::Global {

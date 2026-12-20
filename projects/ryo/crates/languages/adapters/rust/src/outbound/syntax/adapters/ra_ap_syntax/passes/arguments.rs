@@ -242,7 +242,7 @@ pub(in super::super) fn index(offset_val: Offset) -> Count {
 
 /// The offset a text index stands for.
 pub(in super::super) fn offset(index_val: Count) -> Offset {
-    Offset::from(u32::try_from(usize::from(index_val)).unwrap_or(u32::MAX))
+    Offset::from(Count::from(usize::from(index_val)).ordinal())
 }
 
 /// Sink receiving preorder syntax events from a parser walk.

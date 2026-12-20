@@ -688,10 +688,10 @@ fn contract_dependencies() {
         }],
         ..Plan::default()
     };
-    let check = |plan: &Plan, reuse: &Reuse, read: bool| {
+    let check = |current: &Plan, reuse: &Reuse, read: bool| {
         report(
             Reported {
-                plan,
+                plan: current,
                 answers: Answers::default(),
                 findings: Vec::new(),
                 within: &[],
@@ -732,9 +732,9 @@ fn contract_dependencies() {
     };
     assert_eq!(check(&plan("expected\n"), &reuse, false), first);
     let corrected = check(&plan("actual\n"), &reuse, true);
-    assert!(corrected.findings.is_empty());
+    assert_eq!(corrected.findings, Vec::new());
     assert_eq!(corrected, check(&plan("actual\n"), &Reuse::default(), true));
-    assert!(check(&Plan::default(), &reuse, false).findings.is_empty());
+    assert_eq!(check(&Plan::default(), &reuse, false).findings, Vec::new());
 }
 
 /// Application-level `mismatches` reports `#unknown` when `read` returns `None`, never substituting empty text.

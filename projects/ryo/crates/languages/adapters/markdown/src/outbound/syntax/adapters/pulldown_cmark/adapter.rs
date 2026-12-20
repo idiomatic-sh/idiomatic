@@ -36,7 +36,7 @@ use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort;
 
 /// The offset of a byte index of the text.
 fn offset(index: Count) -> Offset {
-    Offset::from(u32::try_from(usize::from(index)).unwrap_or(u32::MAX))
+    Offset::from(Count::from(usize::from(index)).ordinal())
 }
 
 /// The `pulldown_cmark` syntax adapter.

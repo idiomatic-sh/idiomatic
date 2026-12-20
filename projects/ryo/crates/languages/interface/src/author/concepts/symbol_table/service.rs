@@ -106,8 +106,8 @@ impl<T: TermsServicePort, I: Instruments> SymbolTableServicePort for SymbolTable
                 }
                 let end_len = engine.derived.as_ref().len();
                 let place = ByteSpan {
-                    start: Offset::from(u32::try_from(start_index).unwrap_or(u32::MAX)),
-                    end: Offset::from(u32::try_from(end_len).unwrap_or(u32::MAX)),
+                    start: Offset::from(Count::from(start_index).ordinal()),
+                    end: Offset::from(Count::from(end_len).ordinal()),
                 };
                 insert_name(engine, place, hash, SymbolStorage::Derived)
             },
@@ -331,7 +331,7 @@ fn insert_name(
     hash: TextHash,
     storage: SymbolStorage,
 ) -> Symbol {
-    let symbol = Symbol::from(u32::try_from(engine.start.len()).unwrap_or(u32::MAX));
+    let symbol = Symbol::from(Count::from(engine.start.len()).ordinal());
     if storage == SymbolStorage::Derived {
         engine.committed = Count::from(engine.derived.as_ref().len());
     }
@@ -379,9 +379,9 @@ fn derive(engine: &mut SymbolsEngine, source: ByteSlice<'_>, text: NameText<'_>)
         return found;
     }
     let derived = engine.derived.as_mut();
-    let start = Offset::from(u32::try_from(derived.len()).unwrap_or(u32::MAX));
+    let start = Offset::from(Count::from(derived.len()).ordinal());
     derived.extend_from_slice(raw);
-    let end = Offset::from(u32::try_from(derived.len()).unwrap_or(u32::MAX));
+    let end = Offset::from(Count::from(derived.len()).ordinal());
     insert_name(
         engine,
         ByteSpan { start, end },

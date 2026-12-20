@@ -47,23 +47,6 @@ pub(super) const NEW_TARGET: [&str; 2] = ["new", "target"];
 /// TypeScript retains this import-options key as a keyword token.
 pub(super) const IMPORT_OPTIONS_KEY: &str = "with";
 
-/// The extension Oxc reads plain TypeScript by.
-pub(super) const PLAIN_EXTENSION: &str = "ts";
-/// The extension Oxc reads TypeScript with JSX by.
-pub(super) const JSX_EXTENSION: &str = "tsx";
-/// The extension Oxc reads TypeScript that is always a module by.
-pub(super) const MODULE_EXTENSION: &str = "mts";
-/// The extension Oxc reads TypeScript that is always `CommonJS` by.
-pub(super) const COMMONJS_EXTENSION: &str = "cts";
-/// The extension Oxc reads plain JavaScript by.
-pub(super) const SCRIPT_EXTENSION: &str = "js";
-/// The extension Oxc reads JavaScript with JSX by.
-pub(super) const SCRIPT_JSX_EXTENSION: &str = "jsx";
-/// The extension Oxc reads JavaScript that is always a module by.
-pub(super) const SCRIPT_MODULE_EXTENSION: &str = "mjs";
-/// The extension Oxc reads JavaScript that is always `CommonJS` by.
-pub(super) const SCRIPT_COMMONJS_EXTENSION: &str = "cjs";
-
 /// The flags of a pattern whose call passes them as an argument the source does not settle.
 pub(super) const UNKNOWN_FLAGS: &str = "unknown";
 /// The flags of a pattern whose call passes no second argument: it states none.

@@ -159,7 +159,7 @@ where
                 if provider.spells(kind) == TextCarriage::Omitted {
                     return TokenWordSpelling::Omitted;
                 }
-                let at = Position::from(u32::try_from(index).unwrap_or(u32::MAX));
+                let at = Position::from(Count::from(index).ordinal());
                 let element = Element::from((tree, at));
                 if self.lookup.form_of(tree, at) != ElementForm::Token
                     && !element.children.is_empty()

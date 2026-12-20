@@ -113,7 +113,10 @@ fn resolve_within_root(root: &Path, relative: &Path) -> Option<PathBuf> {
 
 /// Formats a relative path for diagnostic unreadable records when UTF-8 conversion failed.
 fn diagnostic_path(path: &Path, root: &Path) -> FilePath {
-    let rel = path.strip_prefix(root).unwrap_or(path);
+    let rel = match path.strip_prefix(root) {
+        Ok(relative) => relative,
+        Err(_) => path,
+    };
     normalize_relative_path(rel).unwrap_or_else(|| FilePath::from(format!("{}", rel.display())))
 }
 
@@ -177,7 +180,12 @@ fn modified_nanos(meta: &Metadata) -> Nanoseconds {
     let Ok(since) = written.duration_since(UNIX_EPOCH) else {
         return Nanoseconds::from(0_u64);
     };
-    Nanoseconds::from(u64::try_from(since.as_nanos()).unwrap_or(u64::MAX))
+    Nanoseconds::from(
+        since
+            .as_secs()
+            .saturating_mul(NANOS_PER_SECOND)
+            .saturating_add(u64::from(since.subsec_nanos())),
+    )
 }
 
 /// Extracts POSIX executable permission state on Unix hosts.
@@ -199,8 +207,8 @@ fn executable_permission(_meta: &Metadata) -> FileExecutable {
 /// Builds a disk [`Stamp`] from one filesystem [`Metadata`] snapshot on Unix hosts.
 #[cfg(unix)]
 fn disk_stamp(meta: &Metadata) -> Stamp {
-    let ctime_sec = u64::try_from(meta.ctime()).unwrap_or(0_u64);
-    let ctime_ns = u64::try_from(meta.ctime_nsec()).unwrap_or(0_u64);
+    let ctime_sec = meta.ctime().max(0).cast_unsigned();
+    let ctime_ns = meta.ctime_nsec().max(0).cast_unsigned();
     let changed = Nanoseconds::from(
         ctime_sec
             .saturating_mul(NANOS_PER_SECOND)

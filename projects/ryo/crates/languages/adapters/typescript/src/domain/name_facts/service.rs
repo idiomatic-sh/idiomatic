@@ -683,7 +683,7 @@ where
                         kind: reader.syntax.parameter_kind(file, parameter),
                         refinement: reader.syntax.kind_symbol(file, &mut words, parameter),
                         name: reader.parameter_name(file, &mut words, parameter),
-                        ordinal: Integer::from(i64::try_from(ordinal).unwrap_or(i64::MAX)),
+                        ordinal: Integer::from(ryo_language::Count::from(ordinal).integer()),
                         owner: reader.views.node_cell(file, at),
                         file: file.file,
                         span: reader.views.span_at(file, parameter),

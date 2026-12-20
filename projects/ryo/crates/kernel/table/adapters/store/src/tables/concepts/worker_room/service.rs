@@ -361,7 +361,7 @@ fn entry_to_packed(entry: &EmptyPackEntry) -> PackedTable {
 fn identity_rows(block: &PieceBlock) -> &[RowNumber] {
     block.identity_rows.get_or_init(|| {
         (0..usize::from(block.rows))
-            .map(|row| RowNumber::from(u32::try_from(row).unwrap_or(u32::MAX)))
+            .map(|row| RowNumber::from(Count::from(row).ordinal()))
             .collect()
     })
 }
@@ -372,11 +372,11 @@ fn posting_ordinal(posting: &Posting, position: Count, rows: RowCount) -> RowNum
     let pos = usize::from(position);
     let row_len = usize::from(rows);
     match posting {
-        Posting::Ordered => RowNumber::from(u32::try_from(pos).unwrap_or(u32::MAX)),
+        Posting::Ordered => RowNumber::from(Count::from(pos).ordinal()),
         Posting::Sorted(order) => order
             .get(pos)
             .copied()
-            .unwrap_or_else(|| RowNumber::from(u32::try_from(row_len).unwrap_or(u32::MAX))),
+            .unwrap_or_else(|| RowNumber::from(Count::from(row_len).ordinal())),
     }
 }
 
@@ -425,15 +425,15 @@ fn posting_bounds(
 fn build_posting(words: &Words, rows: RowCount) -> Posting {
     let row_len = usize::from(rows);
     let ordered = (1..row_len).all(|row| {
-        let prev = RowNumber::from(u32::try_from(row - 1).unwrap_or(u32::MAX));
-        let curr = RowNumber::from(u32::try_from(row).unwrap_or(u32::MAX));
+        let prev = RowNumber::from(Count::from(row - 1).ordinal());
+        let curr = RowNumber::from(Count::from(row).ordinal());
         CellWord::from(PackedCell(words, prev)) <= CellWord::from(PackedCell(words, curr))
     });
     if ordered {
         return Posting::Ordered;
     }
     let mut order: Vec<RowNumber> = (0..row_len)
-        .map(|row| RowNumber::from(u32::try_from(row).unwrap_or(u32::MAX)))
+        .map(|row| RowNumber::from(Count::from(row).ordinal()))
         .collect();
     order.sort_unstable_by_key(|&row| (CellWord::from(PackedCell(words, row)), row));
     Posting::Sorted(order.into_boxed_slice())

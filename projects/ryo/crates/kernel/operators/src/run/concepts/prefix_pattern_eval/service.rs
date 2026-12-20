@@ -279,7 +279,7 @@ impl<I: Instruments, M: PrefixMatchServicePort, W: PrefixPatternWalkServicePort>
             return;
         }
         let elem_limit = Position::from(
-            u32::try_from(usize::from(FileSummary::from(input.tree).elements)).unwrap_or(u32::MAX),
+            Count::from(usize::from(FileSummary::from(input.tree).elements)).ordinal(),
         );
         {
             let frame = PatternEvalCtx {
@@ -401,7 +401,7 @@ struct MatcherExtent {
 fn pending_extent(tree: &FileColumns, status: MatcherEvalStatus) -> Option<MatcherExtent> {
     let own_end = FileSummary::from(tree).own_end;
     let elem_limit = Position::from(
-        u32::try_from(usize::from(FileSummary::from(tree).elements)).unwrap_or(u32::MAX),
+        Count::from(usize::from(FileSummary::from(tree).elements)).checked_fit::<u32>()?,
     );
     let has_embedded = if usize::try_from(u32::from(own_end)).unwrap_or(usize::MAX)
         < usize::from(FileSummary::from(tree).elements)

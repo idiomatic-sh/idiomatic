@@ -38,7 +38,11 @@ fn generic_primitive(world: &mut NativeWorld) {
 
 #[when("the implementation supplies a nominal type")]
 fn nominal(world: &mut NativeWorld) {
-    world.output = Some(world.consumer.check(include_str!("fixtures/nominal.rs")));
+    world.output = Some(
+        world
+            .consumer
+            .check_tests(include_str!("fixtures/nominal.rs")),
+    );
 }
 
 #[when("an unrelated Rust trait exposes a primitive")]

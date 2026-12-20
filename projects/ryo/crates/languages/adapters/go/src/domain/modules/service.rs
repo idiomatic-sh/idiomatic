@@ -112,10 +112,12 @@ impl<'a, 'b> From<(Directory<'a>, Relative<'b>)> for ResolvedDirectory {
 }
 /// Locate a manifest in the request's file order.
 fn file_of(files: &[FilePath], manifest: &ManifestPath) -> Option<FileId> {
-    files
+    let place = files
         .iter()
-        .position(|file| file.as_ref() == &*manifest.0)
-        .map(|place| FileId::from(u32::try_from(place).unwrap_or(u32::MAX)))
+        .position(|file| file.as_ref() == &*manifest.0)?;
+    ryo_language::Count::from(place)
+        .checked_fit::<u32>()
+        .map(FileId::from)
 }
 
 impl From<(&[FilePath], &GoModules)> for ManifestDiagnoses {
@@ -266,7 +268,7 @@ impl From<(&[FilePath], &GoModules)> for Wired<FilePlacement> {
                 && let Some(manifest) = file_of(files, &module.manifest)
             {
                 rows.push(FilePlacement {
-                    path: FileId::from(u32::try_from(place).unwrap_or(u32::MAX)),
+                    path: FileId::from(ryo_language::Count::from(place).ordinal()),
                     module: manifest,
                 });
             }

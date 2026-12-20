@@ -93,7 +93,7 @@ impl WitnessBitMask {
                     index.previous.push(end);
                     continue;
                 }
-                let pos_u32 = u32::try_from(index.previous.len()).unwrap_or(LITERAL_LIST_END);
+                let pos_u32 = Count::from(index.previous.len()).ordinal();
                 let prev = index.heads.insert(word, PosLink(pos_u32)).unwrap_or(end);
                 index.previous.push(prev);
             }

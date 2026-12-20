@@ -188,7 +188,9 @@ where
             }
             existing
         } else {
-            let id = PlanNodeId::from(u32::try_from(builder.nodes.len()).unwrap_or(u32::MAX));
+            let id = PlanNodeId::from(
+                ryo_table::table::types::Count::from(builder.nodes.len()).ordinal(),
+            );
             let stored_inputs = key.inputs.clone();
             let stored_call = self
                 .canonicalize_stored_call(call)
@@ -226,7 +228,9 @@ where
             }
             existing
         } else {
-            let id = PlanNodeId::from(u32::try_from(builder.nodes.len()).unwrap_or(u32::MAX));
+            let id = PlanNodeId::from(
+                ryo_table::table::types::Count::from(builder.nodes.len()).ordinal(),
+            );
             let stored_inputs = key.inputs.clone();
             builder.nodes.push(MergedNode {
                 call: NodeCall::Owned(Box::new(call)),
@@ -326,7 +330,8 @@ where
         rule_index: RuleIndex,
         worker_rule: &WorkerRule,
     ) {
-        let dense_ordinal = RuleOrdinal::from(u32::try_from(rule_index.0).unwrap_or(u32::MAX));
+        let dense_ordinal =
+            RuleOrdinal::from(ryo_table::table::types::Count::from(rule_index.0).ordinal());
         let Some(&plan_idx) = plan.indices.get(&worker_rule.rule) else {
             return;
         };

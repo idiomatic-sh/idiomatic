@@ -211,7 +211,7 @@ where
                 } else {
                     if !<&[u8]>::from(bytes).is_empty() {
                         incomplete_notes
-                            .push(FileId::from(u32::try_from(number).unwrap_or(u32::MAX)));
+                            .push(FileId::from(ryo_language::Count::from(number).ordinal()));
                     }
                     PythonFileNote::Absent
                 }

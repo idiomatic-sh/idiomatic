@@ -307,7 +307,7 @@ impl From<Plan> for CompactCatalog {
                     indices.push(existing);
                     return false;
                 }
-                let next = PoolStepIndex(u32::try_from(pool_index.len()).unwrap_or(u32::MAX));
+                let next = PoolStepIndex(Count::from(pool_index.len()).ordinal());
                 let _prev = pool_index.insert(call.clone(), next);
                 indices.push(next);
                 true

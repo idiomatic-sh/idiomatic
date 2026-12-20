@@ -357,12 +357,15 @@ impl PackagesPort for PackagesPathAdapter {
                         Ok(Stamp {
                             size: tastemaker_values::domain::files::types::FileSize(meta.len()),
                             modified: tastemaker_values::domain::files::types::ModifiedTime(
-                                u64::try_from(modified).unwrap_or(u64::MAX),
+                                u64::try_from(modified).map_err(std::io::Error::other)?,
                             ),
                         })
                     });
                     // A file whose size or time cannot be read has no stamp, and is read again.
-                    stamped.unwrap_or_default()
+                    let Ok(stamp) = stamped else {
+                        return Stamp::default();
+                    };
+                    stamp
                 })
                 .collect()
         };

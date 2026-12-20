@@ -14,7 +14,8 @@ impl<'n> TryFrom<&'n [NameText<'n>]> for CheckedNames<'n> {
     fn try_from(names: &'n [NameText<'n>]) -> Result<Self, Self::Error> {
         let mut seen = HashMap::<&str, u32>::with_capacity(names.len());
         for (index, &name) in names.iter().enumerate() {
-            let place = u32::try_from(index).unwrap_or(u32::MAX);
+            let place =
+                u32::try_from(index).map_err(|_overflow| FixedNamesError::CapacityExceeded)?;
             let text: &str = name.into();
             if text.is_empty() {
                 return Err(FixedNamesError::Empty {

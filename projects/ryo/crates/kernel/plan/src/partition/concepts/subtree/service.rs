@@ -100,7 +100,9 @@ impl<ColumnsOps: ColumnsServicePort, I: Instruments> SubtreeService<I, ColumnsOp
                         )
                         && is_class_column(select, resolved, classes) == ClassReference::Found
                     {
-                        carried.push(ColumnNumber::from(u32::try_from(idx).unwrap_or(u32::MAX)));
+                        carried.push(ColumnNumber::from(
+                            ryo_table::table::types::Count::from(idx).checked_fit::<u32>()?,
+                        ));
                         continue;
                     }
                     if self.expr_reads_class(steps, select, &item.value, classes)
@@ -128,10 +130,11 @@ impl<ColumnsOps: ColumnsServicePort, I: Instruments> SubtreeService<I, ColumnsOp
                 .map_or(&[][..], Vec::as_slice);
             let col_count = self.columns.shape_columns(&steps[source.step]).len();
             for offset in 0..col_count {
-                let src_col = ColumnNumber::from(u32::try_from(offset).unwrap_or(u32::MAX));
+                let src_col =
+                    ColumnNumber::from(ryo_table::table::types::Count::from(offset).ordinal());
                 if src_classes.contains(&src_col) {
                     carried.push(ColumnNumber::from(
-                        u32::try_from(out_col).unwrap_or(u32::MAX),
+                        ryo_table::table::types::Count::from(out_col).ordinal(),
                     ));
                 }
                 out_col += 1;
@@ -235,7 +238,8 @@ impl<ColumnsOps: ColumnsServicePort, I: Instruments> SubtreeServicePort
             else {
                 return ClassCheck::Escapes;
             };
-            let class_col = ColumnNumber::from(u32::try_from(last).unwrap_or(u32::MAX));
+            let class_col =
+                ColumnNumber::from(ryo_table::table::types::Count::from(last).ordinal());
             let mut classes: Vec<Vec<ColumnNumber>> = vec![Vec::new(); steps[..].len()];
             if let Some(slot) = classes.get_mut(origin_idx) {
                 slot.push(class_col);

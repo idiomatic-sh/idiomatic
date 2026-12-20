@@ -33,13 +33,13 @@ ryo_language::fills! {
             type Row = <SourceLocation as ryo_language::RelationsItem>::Row;
             let lines = &mut file.buffers.lines;
             owner.layout.line_starts(&file.syntax, lines);
-            let count = u32::try_from(usize::from(ryo_language::FileSummary::from(file.syntax.table).elements)).unwrap_or(u32::MAX);
+            let count = ryo_language::FileSummary::from(file.syntax.table).elements.ordinal();
             // Elements come in tree order, so each starts at or after the line the last one did.
             let mut near = 1;
             for id in (0..count).map(Position::from) {
                 let span = owner.nodes.span_at(&file.syntax, id);
                 let start = owner.layout.line_place_near(lines, span.start, ryo_language::Count::from(near));
-                near = usize::try_from(i64::from(start.line)).unwrap_or(1);
+                if let Ok(line) = usize::try_from(i64::from(start.line)) { near = line; }
                 let end = owner.layout.line_place_near(lines, span.end, ryo_language::Count::from(near));
                 rows.write(Row {
                     id: owner.nodes.node_cell(&file.syntax, id),

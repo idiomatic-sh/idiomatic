@@ -237,7 +237,7 @@ impl<I: Instruments, N: NodeFieldsServicePort, G: NodeServicePort, T: TreeRead, 
                 mapping: string.mapping,
             },
         );
-        let first = Position::from(u32::try_from(tree.parents.len()).unwrap_or(u32::MAX));
+        let first = Position::from(Count::from(tree.parents.len()).ordinal());
         // The parentheses and the trivia around the expression are outside it: only the tokens of its range are its own.
         let tokens = parsed.tokens().in_range(TextRange::new(
             TextSize::new(start_raw),

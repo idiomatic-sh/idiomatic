@@ -73,7 +73,7 @@ fn offset(at: ByteIndex) -> Offset {
 
 /// Converts a `Count` byte position to a `ByteIndex`.
 fn byte_index(at: Count) -> ByteIndex {
-    ByteIndex(u32::try_from(usize::from(at)).unwrap_or(u32::MAX))
+    ByteIndex(Count::from(usize::from(at)).ordinal())
 }
 
 /// The pieces of one line of the file, its end included, which starts at `base`.

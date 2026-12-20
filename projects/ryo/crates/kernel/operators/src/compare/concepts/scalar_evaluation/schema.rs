@@ -45,7 +45,7 @@ impl From<(&Scalar, FileDomain)> for EvaluationScope {
 
 impl From<(&AnswerBank, DynamicPatternKey)> for DynamicPatternSlot {
     fn from((answers, key): (&AnswerBank, DynamicPatternKey)) -> Self {
-        let scope = if u32::from(key.symbol) < answers.base_count.0 {
+        let scope = if u64::from(u32::from(key.symbol)) < answers.base_count.0 {
             DynamicPatternScope::Base
         } else {
             DynamicPatternScope::Local

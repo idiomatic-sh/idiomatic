@@ -128,12 +128,19 @@ pub(super) fn answer(
         })
         .collect();
     // A SARIF log is one product's, rendered here: the format is the edge's choice, never the core's.
-    let sarif = super::schemas::sarif_report(edge.format, request.mode, &checked).map(|report| {
-        use asymptote_core::outbound::sarif::interface::SarifPort as _;
-        let runs: Vec<_> = report.runs.iter().map(|run| run.run.clone()).collect();
-        let log = super::composition::build_sarif().write(&report.root, &runs, &report.outcome);
-        log.0.to_string()
-    });
+    let sarif = super::schemas::sarif_report(edge.format, request.mode, &checked)
+        .map(|report| {
+            use asymptote_core::outbound::sarif::interface::SarifPort as _;
+            let runs: Vec<_> = report.runs.iter().map(|run| run.run.clone()).collect();
+            super::composition::build_sarif()
+                .write(&report.root, &runs, &report.outcome)
+                .map(|log| String::from(log.0))
+        })
+        .transpose()
+        .map_err(|error| {
+            crate::output::said(&error);
+            Outcome::Error
+        })?;
     super::schemas::answered(
         workspace.layout,
         edge,

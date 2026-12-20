@@ -246,7 +246,7 @@ where
             );
         }
         let total = Position::from(
-            u32::try_from(usize::from(FileSummary::from(state.tree).elements)).unwrap_or(u32::MAX),
+            Count::from(usize::from(FileSummary::from(state.tree).elements)).ordinal(),
         );
         let own_end = EmbeddedSpans::from(state.tree)
             .next()

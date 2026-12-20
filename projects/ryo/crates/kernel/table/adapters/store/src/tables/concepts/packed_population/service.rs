@@ -350,7 +350,7 @@ fn same_piece(left: &PieceBlock, right: &PieceBlock) -> PieceMatch {
                     left_base == right_base
                 }
                 _ => (0..row_len).all(|row| {
-                    let ord = RowNumber::from(u32::try_from(row).unwrap_or(u32::MAX));
+                    let ord = RowNumber::from(Count::from(row).ordinal());
                     CellWord::from(PackedCell(&left_col.words, ord))
                         == CellWord::from(PackedCell(&right_col.words, ord))
                 }),
@@ -371,7 +371,7 @@ fn piece_offsets(pop: &Population) -> &[RowNumber] {
             .iter()
             .map(|piece| {
                 let offset = RowNumber::from(cursor);
-                let piece_len = u32::try_from(usize::from(piece.rows)).unwrap_or(u32::MAX);
+                let piece_len = Count::from(usize::from(piece.rows)).ordinal();
                 cursor = cursor.saturating_add(piece_len);
                 offset
             })

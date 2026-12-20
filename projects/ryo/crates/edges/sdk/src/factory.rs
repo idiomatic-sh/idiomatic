@@ -1476,7 +1476,10 @@ impl<I: Instruments> InternServicePort for SdkInternService<I> {
         raw_dictionaries(self.0.clone()).intern_all(words, input, ids)
     }
 
-    fn snapshot_frozen(&self, words: &FrozenDictionary) -> DictionarySnapshot {
+    fn snapshot_frozen(
+        &self,
+        words: &FrozenDictionary,
+    ) -> Result<DictionarySnapshot, DictionaryRestoreFault> {
         raw_dictionaries(Off).snapshot_frozen(words)
     }
 

@@ -46,7 +46,7 @@ fn place(starts: &[Offset], offset: Offset) -> LineColumn {
         .max(1);
     let start = starts.get(line - 1).copied().map_or(0_u32, u32::from);
     LineColumn {
-        line: Integer::from(i64::try_from(line).unwrap_or(i64::MAX)),
+        line: Integer::from(ryo_language::Count::from(line).integer()),
         column: Integer::from(i64::from(offset_bytes.saturating_sub(start))),
     }
 }
@@ -59,7 +59,7 @@ ryo_language::fills! {
         let bytes = <&[u8]>::from(file.source);
         let mut starts = file.model.lines.borrow_mut();
         owner.model.line_starts(file.source, &mut starts);
-        let count = u32::try_from(usize::from(ryo_language::FileSummary::from(file.table).elements)).unwrap_or(u32::MAX);
+        let count = ryo_language::FileSummary::from(file.table).elements.ordinal();
         for id in (0..count).map(Position::from) {
             let span = owner.views.span_at(file, id);
             let start_u32 = u32::from(span.start);

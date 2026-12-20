@@ -43,7 +43,7 @@ fn fill_line_starts(text: ByteSlice<'_>, starts: &mut Vec<Offset>) {
         let next = at + 1;
         let newline = byte == b'\n' || (byte == b'\r' && raw.get(next) != Some(&b'\n'));
         if newline {
-            starts.push(Offset::from(u32::try_from(next).unwrap_or(u32::MAX)));
+            starts.push(Offset::from(ryo_language::Count::from(next).ordinal()));
         }
     }
 }
@@ -56,7 +56,7 @@ fn place(starts: &[Offset], offset: Offset) -> LinePlace {
         .copied()
         .unwrap_or_else(|| Offset::from(0_u32));
     LinePlace {
-        line: Integer::from(i64::try_from(line).unwrap_or(i64::MAX)),
+        line: Integer::from(ryo_language::Count::from(line).integer()),
         column: Integer::from(i64::from(
             u32::from(offset).saturating_sub(u32::from(start)),
         )),
@@ -73,7 +73,7 @@ ryo_language::fills! {
             fill_line_starts(syntax.text, &mut file.model.line_starts);
         }
         let starts = &file.model.line_starts;
-        let count = u32::try_from(usize::from(ryo_language::FileSummary::from(syntax.table).elements)).unwrap_or(u32::MAX);
+        let count = ryo_language::FileSummary::from(syntax.table).elements.ordinal();
         for raw in 0..count {
             let id = Position::from(raw);
             let span = owner.view.span_at(&syntax, id);

@@ -85,9 +85,9 @@ where
         }
         let table = &mut engine.elements.0.engine;
         let bytes = table.decoded_text.as_mut();
-        let from = Offset::from(u32::try_from(bytes.len()).unwrap_or(u32::MAX));
+        let from = Offset::from(Count::from(bytes.len()).ordinal());
         bytes.extend_from_slice(<&str>::from(decoded).as_bytes());
-        let to = Offset::from(u32::try_from(bytes.len()).unwrap_or(u32::MAX));
+        let to = Offset::from(Count::from(bytes.len()).ordinal());
         table.decoded.push(DecodedProperty {
             element,
             property: PropertyId::default(),
@@ -191,8 +191,8 @@ where
         let record_entry = DecodedProperty {
             element,
             property,
-            from: Offset::from(u32::try_from(checkpoint).unwrap_or(u32::MAX)),
-            to: Offset::from(u32::try_from(texts.len()).unwrap_or(u32::MAX)),
+            from: Offset::from(Count::from(checkpoint).ordinal()),
+            to: Offset::from(Count::from(texts.len()).ordinal()),
         };
         let target = ElementPropertyKey { element, property };
         let records = &mut table.decoded;
@@ -281,7 +281,7 @@ fn place(elements: &mut Elements) -> ElementPlacement {
 
 /// Storage assigns row positions. Opening and closing a subtree use the same physical extent.
 fn next_position(elements: &Elements) -> Position {
-    Position::from(u32::try_from(elements.0.kind.values.len()).unwrap_or(u32::MAX))
+    Position::from(Count::from(elements.0.kind.values.len()).ordinal())
 }
 
 /// Append all columns together and return the actual row index.
@@ -329,7 +329,10 @@ impl<I, R, S: SymbolTableServicePort> BuildersService<I, R, S> {
             let bytes = <&[u8]>::from(logical)
                 .get(start_index..end_index)
                 .unwrap_or(&[]);
-            let text = std::str::from_utf8(bytes).unwrap_or(EMPTY_TOKEN);
+            let text = match std::str::from_utf8(bytes) {
+                Ok(text) => text,
+                Err(_) => EMPTY_TOKEN,
+            };
             self.table
                 .intern_derived(engine.symbols, engine.source, NameText::from(text))
         } else {
@@ -530,10 +533,10 @@ fn record(
     start: Offset,
     end: Offset,
 ) {
-    let from = Offset::from(u32::try_from(found.text.0.len()).unwrap_or(u32::MAX));
+    let from = Offset::from(Count::from(found.text.0.len()).ordinal());
     found.from.push(from);
     found.text.0.push_str(<&str>::from(message));
-    let to = Offset::from(u32::try_from(found.text.0.len()).unwrap_or(u32::MAX));
+    let to = Offset::from(Count::from(found.text.0.len()).ordinal());
     found.to.push(to);
     found.start.push(start);
     found.end.push(end);

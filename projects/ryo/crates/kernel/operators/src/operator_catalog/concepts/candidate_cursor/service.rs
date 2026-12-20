@@ -30,24 +30,24 @@ impl<C: ColumnReadServicePort> KeyRows<C> {
                 let matched = slice.get(idx).copied() == Some(key);
                 idx += 1;
                 if matched {
-                    *row = RowNumber::from(u32::try_from(idx).unwrap_or(u32::MAX));
+                    *row = RowNumber::from(Count::from(idx).checked_fit::<u32>()?);
                     return Some(RowNumber::from(
-                        u32::try_from(found_idx).unwrap_or(u32::MAX),
+                        Count::from(found_idx).checked_fit::<u32>()?,
                     ));
                 }
             }
-            *row = RowNumber::from(u32::try_from(idx).unwrap_or(u32::MAX));
+            *row = RowNumber::from(Count::from(idx).checked_fit::<u32>()?);
             return None;
         }
         while idx < limit {
-            let at = RowNumber::from(u32::try_from(idx).unwrap_or(u32::MAX));
+            let at = RowNumber::from(Count::from(idx).checked_fit::<u32>()?);
             idx += 1;
             if column.at(at) == key {
-                *row = RowNumber::from(u32::try_from(idx).unwrap_or(u32::MAX));
+                *row = RowNumber::from(Count::from(idx).checked_fit::<u32>()?);
                 return Some(at);
             }
         }
-        *row = RowNumber::from(u32::try_from(idx).unwrap_or(u32::MAX));
+        *row = RowNumber::from(Count::from(idx).checked_fit::<u32>()?);
         None
     }
 
@@ -66,23 +66,23 @@ impl<C: ColumnReadServicePort> KeyRows<C> {
                 let key = slice.get(idx).copied().unwrap_or_else(|| u64::MAX.into());
                 idx += 1;
                 if u64::from(key) != u64::MAX {
-                    *driver_row = RowNumber::from(u32::try_from(idx).unwrap_or(u32::MAX));
+                    *driver_row = RowNumber::from(Count::from(idx).checked_fit::<u32>()?);
                     return Some(key);
                 }
             }
-            *driver_row = RowNumber::from(u32::try_from(idx).unwrap_or(u32::MAX));
+            *driver_row = RowNumber::from(Count::from(idx).checked_fit::<u32>()?);
             return None;
         }
         while idx < limit {
-            let at = RowNumber::from(u32::try_from(idx).unwrap_or(u32::MAX));
+            let at = RowNumber::from(Count::from(idx).checked_fit::<u32>()?);
             idx += 1;
             let key = driving_key.at(at);
             if u64::from(key) != u64::MAX {
-                *driver_row = RowNumber::from(u32::try_from(idx).unwrap_or(u32::MAX));
+                *driver_row = RowNumber::from(Count::from(idx).checked_fit::<u32>()?);
                 return Some(key);
             }
         }
-        *driver_row = RowNumber::from(u32::try_from(idx).unwrap_or(u32::MAX));
+        *driver_row = RowNumber::from(Count::from(idx).checked_fit::<u32>()?);
         None
     }
 }
@@ -199,9 +199,7 @@ impl<S: TableRead> Partner<'_, S> {
     fn skip_remaining(&mut self) {
         match self {
             Self::Linear { rows, .. } => {
-                rows.row = u32::try_from(usize::from(rows.len))
-                    .unwrap_or(u32::MAX)
-                    .into();
+                rows.row = Count::from(usize::from(rows.len)).ordinal().into();
             }
             Self::Indexed { remaining, .. } => *remaining = &[],
             Self::Pieces { rows, index, .. } => *index = rows.0.len().into(),

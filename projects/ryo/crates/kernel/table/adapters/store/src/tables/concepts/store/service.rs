@@ -251,7 +251,12 @@ where
                     shape: width,
                 });
             };
-            let col_num = ColumnNumber::from(u32::try_from(col_idx).unwrap_or(u32::MAX));
+            let col_num = ColumnNumber::from(u32::try_from(col_idx).map_err(|_overflow| {
+                TableError::WrongColumnCount {
+                    filled: Count::from(col_idx),
+                    shape: width,
+                }
+            })?);
             let column_words = match descriptor {
                 PackedColumn::Constant(word) => self.store_words(Words::Constant(word)),
                 PackedColumn::Translated(values) => {
@@ -274,7 +279,10 @@ where
         }
 
         let canonical_shape = self.context.rooms().intern_shape(shape);
-        let home = HomeFile(u32::try_from(u64::from(origin)).unwrap_or(0));
+        let home = HomeFile(
+            u32::try_from(u64::from(origin))
+                .map_err(|_overflow| TableError::UnboundFile { file: origin })?,
+        );
         Ok(PackedTable::from_parts_with_id(
             self.context.rooms().next_packed_id(),
             canonical_shape,

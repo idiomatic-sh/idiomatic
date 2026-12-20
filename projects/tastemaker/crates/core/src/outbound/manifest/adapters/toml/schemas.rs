@@ -156,10 +156,10 @@ fn inline(written: &Value) -> toml_edit::Value {
     match written {
         Value::Text(text) => toml_edit::Value::from(&*text.0),
         Value::Whole(number) => toml_edit::Value::from(number.0),
-        Value::Float(text) => text
-            .0
-            .parse::<toml_edit::Value>()
-            .unwrap_or_else(|_unparsed| toml_edit::Value::from(&*text.0)),
+        Value::Float(text) => match text.0.parse::<toml_edit::Value>() {
+            Ok(value) => value,
+            Err(_) => toml_edit::Value::from(&*text.0),
+        },
         Value::Flag(FlagValue::Yes) => toml_edit::Value::from(true),
         Value::Flag(FlagValue::No) => toml_edit::Value::from(false),
         Value::List(items) => {
@@ -302,17 +302,17 @@ pub(super) struct ConditionReferenceSchema {
 impl From<CountSchema> for Count {
     fn from(schema: CountSchema) -> Self {
         match schema {
-            CountSchema::Exactly(count) => Self::Exactly(Amount(count)),
+            CountSchema::Exactly(count) => Self::Exactly(Amount(i64::from(count))),
             CountSchema::Range(range) => Self::Range {
-                min: Amount(range.min.unwrap_or(0)),
-                max: range
-                    .max
-                    .map_or(Bound::Unbounded, |max| Bound::AtMost(Amount(max))),
+                min: Amount(i64::from(range.min.unwrap_or(0))),
+                max: range.max.map_or(Bound::Unbounded, |max| {
+                    Bound::AtMost(Amount(i64::from(max)))
+                }),
             },
             CountSchema::When(when) => Self::When {
                 condition: ConditionName(when.when.condition.into()),
-                then: Amount(when.then),
-                otherwise: Amount(when.otherwise),
+                then: Amount(i64::from(when.then)),
+                otherwise: Amount(i64::from(when.otherwise)),
             },
         }
     }
@@ -678,7 +678,11 @@ impl TryFrom<CompositionSchema> for Composition {
                 },
             ));
         }
-        let count = |value: usize| Amount(u32::try_from(value).unwrap_or(u32::MAX));
+        let count = |value: usize| {
+            i64::try_from(value)
+                .map(Amount)
+                .map_err(|error| shape(format!("too many ordering entries: {error}")))
+        };
         Ok(Self {
             closed: match schema.closed {
                 Some(false) => ClosedChoice::Open,
@@ -732,8 +736,8 @@ impl TryFrom<CompositionSchema> for Composition {
                 })
                 .collect(),
             ordering: Ordering {
-                layers: count(schema.layers.len()),
-                independent: count(schema.independent.len()),
+                layers: count(schema.layers.len())?,
+                independent: count(schema.independent.len())?,
                 acyclic: if schema.acyclic {
                     Acyclicity::Written
                 } else {
@@ -1955,12 +1959,12 @@ fn kind_key(kind: DefinitionKind) -> &'static str {
 /// Writes a count as a TOML value: a number, or an inline table.
 fn count_value(count: &Count) -> toml_edit::Value {
     match count {
-        Count::Exactly(amount) => toml_edit::Value::from(i64::from(amount.0)),
+        Count::Exactly(amount) => toml_edit::Value::from(amount.0),
         Count::Range { min, max } => {
             let mut table = toml_edit::InlineTable::new();
-            drop(table.insert("min", toml_edit::Value::from(i64::from(min.0))));
+            drop(table.insert("min", toml_edit::Value::from(min.0)));
             if let Bound::AtMost(max) = max {
-                drop(table.insert("max", toml_edit::Value::from(i64::from(max.0))));
+                drop(table.insert("max", toml_edit::Value::from(max.0)));
             }
             toml_edit::Value::InlineTable(table)
         }
@@ -1973,8 +1977,8 @@ fn count_value(count: &Count) -> toml_edit::Value {
             drop(when.insert("condition", toml_edit::Value::from(&*condition.0)));
             let mut table = toml_edit::InlineTable::new();
             drop(table.insert("when", toml_edit::Value::InlineTable(when)));
-            drop(table.insert("then", toml_edit::Value::from(i64::from(then.0))));
-            drop(table.insert("else", toml_edit::Value::from(i64::from(otherwise.0))));
+            drop(table.insert("then", toml_edit::Value::from(then.0)));
+            drop(table.insert("else", toml_edit::Value::from(otherwise.0)));
             toml_edit::Value::InlineTable(table)
         }
     }

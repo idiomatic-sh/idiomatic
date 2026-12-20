@@ -123,7 +123,7 @@ fn identify_crossing(
         bound: canonicalize_bound(bound, binding, &crossing.bound)?,
         keys: canonicalize_keys(&crossing.keys),
     };
-    let next_id = u32::try_from(registry.outputs.len()).unwrap_or(u32::MAX);
+    let next_id = Count::from(registry.outputs.len()).checked_fit::<u32>()?;
     Some(
         *registry
             .outputs
@@ -431,9 +431,9 @@ where
     fn extent_limit(&self, tree: &FileColumns, extent: NodeExtent) -> Position {
         match extent {
             NodeExtent::Own => FileSummary::from(tree).own_end,
-            NodeExtent::Embedded => Position::from(
-                u32::try_from(usize::from(FileSummary::from(tree).elements)).unwrap_or(u32::MAX),
-            ),
+            NodeExtent::Embedded => {
+                Position::from(Count::from(usize::from(FileSummary::from(tree).elements)).ordinal())
+            }
         }
     }
 

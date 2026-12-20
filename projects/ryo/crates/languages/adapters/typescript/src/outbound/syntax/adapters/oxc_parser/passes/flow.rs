@@ -110,7 +110,7 @@ pub(in super::super) fn draft_flow_nodes(semantic: &Semantic<'_>, draft: &mut Fl
                 draft.cfg_steps.push(DraftStep {
                     step: FlowStepFact {
                         block: number(block),
-                        ordinal: StepOrdinal::from(u32::try_from(ordinal).unwrap_or(u32::MAX)),
+                        ordinal: StepOrdinal::from(ryo_language::Count::from(ordinal).ordinal()),
                         kind,
                         node: Position::from(0_u32),
                     },
@@ -257,7 +257,7 @@ fn edge_kind(kind: &EdgeType) -> FlowEdgeKind {
 
 /// The block an oxc block id is, by its number in the file: oxc numbers its blocks densely from zero, in the order they are drafted.
 fn number(block: BlockNodeId) -> BlockNumber {
-    BlockNumber::from(u32::try_from(block.index()).unwrap_or(u32::MAX))
+    BlockNumber::from(ryo_language::Count::from(block.index()).ordinal())
 }
 
 /// Outcome of translating lazy CFG node positions against the finalized `FileColumns`.

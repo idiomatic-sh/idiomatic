@@ -246,13 +246,15 @@ fn module_said() -> Value {
 /// What the first render of a file at `directory` holds, against what should be: the given captures, the param the
 /// directory names, and the scaffold flag.
 fn rendered_said(directory: &RepoPath) -> Result<Value, Failure> {
-    let context = first_render(
-        &captures(&[("lib", "x")]),
-        &declared("lang", ParamSource::DirectoryName),
-        &ParamValues::default(),
-        directory,
-        &tastemaker_values::domain::entries::fixtures::unwritten,
-    )?;
+    let context = tastemaker_values::domain::entries::fixtures::without_params(|writer| {
+        first_render(
+            &captures(&[("lib", "x")]),
+            &declared("lang", ParamSource::DirectoryName),
+            &ParamValues::default(),
+            directory,
+            writer,
+        )
+    })?;
     let keys = context
         .values
         .iter()
@@ -326,13 +328,15 @@ fn subject(asked: Input) -> Result<Value, Failure> {
         Asked::Waiting => waiting_said(),
         Asked::Module => module_said(),
         Asked::Missing => {
-            first_render(
-                &Captures::default(),
-                &declared("kind", ParamSource::Given),
-                &ParamValues::default(),
-                &directory,
-                &tastemaker_values::domain::entries::fixtures::unwritten,
-            )
+            tastemaker_values::domain::entries::fixtures::without_params(|writer| {
+                first_render(
+                    &Captures::default(),
+                    &declared("kind", ParamSource::Given),
+                    &ParamValues::default(),
+                    &directory,
+                    writer,
+                )
+            })
             .map(drop)?;
             String::new()
         }

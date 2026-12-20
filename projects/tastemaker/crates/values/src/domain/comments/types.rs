@@ -56,7 +56,7 @@ pub struct Comment {
 
 /// A line of a file, from one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct LineIndex(pub u32);
+pub struct LineIndex(pub usize);
 
 /// Whether a line of a file holds code: a non-blank character outside every comment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

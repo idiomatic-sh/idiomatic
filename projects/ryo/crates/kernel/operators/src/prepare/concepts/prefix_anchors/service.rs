@@ -363,30 +363,30 @@ fn build_pattern_dispatch_from_map(
             matcher_text_base.push(PrefixDispatchOffset(u32::MAX));
             continue;
         };
-        let node_base = u32::try_from(node_offsets.len()).unwrap_or(u32::MAX);
-        let text_base = u32::try_from(text_offsets.len()).unwrap_or(u32::MAX);
+        let node_base = Count::from(node_offsets.len()).ordinal();
+        let text_base = Count::from(text_offsets.len()).ordinal();
         matcher_node_base.push(PrefixDispatchOffset(node_base));
         matcher_text_base.push(PrefixDispatchOffset(text_base));
         for node in &pattern.nodes {
             node_offsets.push(PrefixDispatchOffset(
-                u32::try_from(node_codes.len()).unwrap_or(u32::MAX),
+                Count::from(node_codes.len()).ordinal(),
             ));
             push_resolved_codes(&node.required_kinds, word_to_codes, &mut node_codes);
         }
         text_offsets.push(PrefixDispatchOffset(
-            u32::try_from(text_codes.len()).unwrap_or(u32::MAX),
+            Count::from(text_codes.len()).ordinal(),
         ));
         push_resolved_codes(&pattern.upstream_text_kinds, word_to_codes, &mut text_codes);
         text_offsets.push(PrefixDispatchOffset(
-            u32::try_from(text_codes.len()).unwrap_or(u32::MAX),
+            Count::from(text_codes.len()).ordinal(),
         ));
         push_resolved_codes(&pattern.rhs_text_kinds, word_to_codes, &mut text_codes);
     }
     node_offsets.push(PrefixDispatchOffset(
-        u32::try_from(node_codes.len()).unwrap_or(u32::MAX),
+        Count::from(node_codes.len()).ordinal(),
     ));
     text_offsets.push(PrefixDispatchOffset(
-        u32::try_from(text_codes.len()).unwrap_or(u32::MAX),
+        Count::from(text_codes.len()).ordinal(),
     ));
     PatternKindDispatch {
         matcher_node_base: matcher_node_base.into_boxed_slice(),
@@ -616,7 +616,7 @@ fn compute_fingerprint_from_parts(
     let mut hasher = FxHasher::default();
     predicates.len().hash(&mut hasher);
     for (idx, pred) in predicates.iter().enumerate() {
-        let id = u32::try_from(idx).unwrap_or(u32::MAX);
+        let id = Count::from(idx).ordinal();
         id.hash(&mut hasher);
         byte_predicate_key(pred).hash(&mut hasher);
     }

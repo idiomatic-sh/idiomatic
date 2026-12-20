@@ -484,8 +484,10 @@ impl<I, M: PrefixMatchServicePort, P, G, Y: WritersServicePort>
     ) -> Result<CellWord, OperatorFault> {
         let summary = FileSummary::from(input.tree);
         let own_end = summary.own_end;
-        let elem_limit =
-            Position::from(u32::try_from(usize::from(summary.elements)).unwrap_or(u32::MAX));
+        let elem_limit = Position::from(
+            u32::try_from(usize::from(summary.elements))
+                .map_err(|_overflow| OperatorFault::InvalidSpanBounds)?,
+        );
         let has_embedded = if own_end < elem_limit {
             Presence::Present
         } else {

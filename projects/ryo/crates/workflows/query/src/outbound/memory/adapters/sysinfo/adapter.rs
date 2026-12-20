@@ -62,7 +62,13 @@ fn resolve_budget(
             let bps = u16::from(basis_points);
             let scaled = u128::from(total_bytes).saturating_mul(u128::from(bps))
                 / u128::from(BASIS_POINTS_FULL);
-            let computed = MemoryBytes::from(u64::try_from(scaled).unwrap_or(u64::MAX));
+            let Ok(bytes) = u64::try_from(scaled) else {
+                return Err(MemoryError::MoreThanAvailable {
+                    asked: MemoryBytes::from(u64::MAX),
+                    available: total,
+                });
+            };
+            let computed = MemoryBytes::from(bytes);
             if bps > BASIS_POINTS_FULL {
                 return Err(MemoryError::MoreThanAvailable {
                     asked: computed,

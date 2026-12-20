@@ -87,7 +87,7 @@ fn written_import(import: &ImportNote) -> WrittenImport {
 
 /// The number of the file at `place` among the files of the run.
 fn file_id(place: PythonFileIndex) -> FileId {
-    FileId::from(u32::try_from(place.0).unwrap_or(u32::MAX))
+    FileId::from(ryo_language::Count::from(place.0).ordinal())
 }
 
 /// Every directory that holds a Python file of `files`, at any depth, the root included.

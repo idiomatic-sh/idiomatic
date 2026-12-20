@@ -358,7 +358,7 @@ impl<
                     all_pushed = false;
                 }
             }
-            let at = Position::from(u32::try_from(id).unwrap_or(u32::MAX));
+            let at = Position::from(Count::from(id).ordinal());
             let InternedKey::Representative(representative) =
                 self.keys.intern_key(&mut build.index.index, at)
             else {

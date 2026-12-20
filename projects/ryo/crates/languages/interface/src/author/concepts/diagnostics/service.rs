@@ -126,7 +126,8 @@ impl<I: Instruments, D: InternServicePort, C: CellsServicePort> DiagnosticsServi
         words: &'a mut Dictionary,
     ) -> impl Iterator<Item = SyntaxErrorRow> + 'a {
         diagnostics.enumerate().map(move |(number, diagnostic)| {
-            let ordinal = ChildOrdinal::from(u32::try_from(number).unwrap_or(u32::MAX));
+            let ordinal =
+                ChildOrdinal::from(ryo_table::table::types::Count::from(number).ordinal());
             SyntaxErrorRow {
                 id: self.cells.diagnostic_id(file, ordinal),
                 message: self.intern_symbol(

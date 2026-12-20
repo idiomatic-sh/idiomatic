@@ -502,13 +502,16 @@ where
                 {
                     let reader = buffers.as_ref().read(&raw_table);
                     let rc = usize::from(reader.rows());
-                    for (col_idx, col) in cols.iter().enumerate() {
-                        let cn = ColumnNumber::from(u32::try_from(col_idx).unwrap_or(u32::MAX));
+                    let rows = u32::try_from(rc).map_err(|_overflow| FileRefusal::OverBudget)?;
+                    let width =
+                        u32::try_from(cols.len()).map_err(|_overflow| FileRefusal::OverBudget)?;
+                    for (col_idx, col) in (0..width).zip(cols) {
+                        let cn = ColumnNumber::from(col_idx);
                         let cursor = reader.column(cn);
                         let mut out_col = remapped_filler.take();
                         out_col.0.reserve(rc);
-                        for row_idx in 0_usize..rc {
-                            let rn = RowNumber::from(u32::try_from(row_idx).unwrap_or(u32::MAX));
+                        for row_idx in 0..rows {
+                            let rn = RowNumber::from(row_idx);
                             let cell = cursor.at(rn);
                             out_col
                                 .0

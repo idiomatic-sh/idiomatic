@@ -24,7 +24,12 @@ impl SarifPort for SarifSerdeSarifAdapter {
         decoded(&text.0)
     }
 
-    fn write(&self, root: &ProductRoot, runs: &[Judged], outcome: &Judgement) -> SarifText {
+    fn write(
+        &self,
+        root: &ProductRoot,
+        runs: &[Judged],
+        outcome: &Judgement,
+    ) -> Result<SarifText, SarifError> {
         written(root, runs, outcome)
     }
 }

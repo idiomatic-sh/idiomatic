@@ -18,7 +18,7 @@ use tastemaker_values::domain::findings::types::{
 use tastemaker_values::domain::paths::types::RepoPath;
 
 /// The number a text is kept under in `strings`.
-type Text = u32;
+type Text = usize;
 
 /// Where a file row lives: in the repository, or in a named package.
 #[derive(Clone, Copy, Serialize, Deserialize)]
@@ -129,7 +129,7 @@ impl StringsSchema {
         if let Some(number) = self.numbers.get(text) {
             return *number;
         }
-        let number = Text::try_from(self.strings.len()).unwrap_or(Text::MAX);
+        let number = self.strings.len();
         self.strings.push(text.into());
         let _: Option<Text> = self.numbers.insert(text.into(), number);
         number
@@ -167,9 +167,7 @@ const fn place_of(place: PlaceSchema) -> Place {
 impl StoreSchema {
     /// The text numbered `number`.
     fn text(&self, number: Text) -> Option<&str> {
-        self.strings
-            .get(usize::try_from(number).ok()?) // ignore: idiomatic.arch/no-ok-on-result - a number past what usize holds names no text, and a row naming none reads the whole store as none
-            .map(|text| &**text)
+        self.strings.get(number).map(|text| &**text)
     }
 
     /// The rule or check a row names; none when a text does not read.
@@ -371,7 +369,10 @@ pub(super) fn checked(
     bytes: &[u8],
     build: &tastemaker_values::domain::settings::types::Build,
 ) -> Option<Checked> {
-    Checked::try_from(ReadSchema { bytes, build }).ok() // ignore: idiomatic.arch/no-ok-on-result - a store another build wrote, or that does not read, holds nothing for this run (the doc above)
+    let Ok(value) = Checked::try_from(ReadSchema { bytes, build }) else {
+        return None;
+    };
+    Some(value)
 }
 
 /// The bytes of the store of `build` holding `checked`, each text kept once.

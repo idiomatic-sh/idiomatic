@@ -328,11 +328,7 @@ where
     fn frontier(&self, place: FrontierPlace) -> HeldRows<S::Table> {
         match self.inputs.frontiers.get(&place.input) {
             Some(table) => HeldRows::Held(table.clone()),
-            None => HeldRows::Withheld(
-                u32::try_from(usize::from(place.input))
-                    .unwrap_or(u32::MAX)
-                    .into(),
-            ),
+            None => HeldRows::Withheld(Count::from(usize::from(place.input)).ordinal().into()),
         }
     }
 
@@ -344,11 +340,7 @@ where
     }
 
     fn supplied(&self, number: InputNumber) -> HeldRows<S::Table> {
-        HeldRows::Withheld(
-            u32::try_from(usize::from(number))
-                .unwrap_or(u32::MAX)
-                .into(),
-        )
+        HeldRows::Withheld(Count::from(usize::from(number)).ordinal().into())
     }
 
     fn observation(&self, place: BoundObservationPlace) -> HeldRows<S::Table> {
@@ -745,10 +737,18 @@ where
                 let kinds = policy.catalog.kinds(relation);
                 let mut row_cells = Vec::with_capacity(width);
                 for row_idx in 0_usize..row_count {
-                    let rn = RowNumber::from(u32::try_from(row_idx).unwrap_or(u32::MAX));
+                    let rn = RowNumber::from(
+                        Count::from(row_idx)
+                            .checked_fit::<u32>()
+                            .ok_or(FileRefusal::OverBudget)?,
+                    );
                     row_cells.clear();
                     for (col_idx, &kind) in kinds.iter().enumerate() {
-                        let cn = ColumnNumber::from(u32::try_from(col_idx).unwrap_or(u32::MAX));
+                        let cn = ColumnNumber::from(
+                            Count::from(col_idx)
+                                .checked_fit::<u32>()
+                                .ok_or(FileRefusal::OverBudget)?,
+                        );
                         let raw = packed.cell(rn, cn);
                         let mapped = if kind == CellKind::Symbol && u64::from(raw) == NULL_WORD {
                             absent_cell

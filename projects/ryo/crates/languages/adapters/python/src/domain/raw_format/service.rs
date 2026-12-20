@@ -154,11 +154,11 @@ impl<Q: TreeLookup, Voc: NameBatchServicePort, I: Instruments, N: NodeServicePor
                     id: self.segments.segments.nodes.node_cell(syntax, id),
                     segment: self.segments.segments.nodes.node_cell(syntax, token),
                     segment_ordinal: Integer::from(
-                        i64::try_from(segment_index).unwrap_or(i64::MAX),
+                        ryo_language::Count::from(segment_index).integer(),
                     ),
-                    ordinal: Integer::from(i64::try_from(among).unwrap_or(i64::MAX)),
+                    ordinal: Integer::from(ryo_language::Count::from(among).integer()),
                     segment_field_ordinal: Integer::from(
-                        i64::try_from(field.ordinal.0).unwrap_or(i64::MAX),
+                        ryo_language::Count::from(field.ordinal.0).integer(),
                     ),
                     argument_kind: self.segments.segments.spelling.fixed_word(
                         words,

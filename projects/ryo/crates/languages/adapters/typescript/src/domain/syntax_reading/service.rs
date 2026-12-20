@@ -279,7 +279,7 @@ where
         file: &'a TypeScriptFile<'_>,
     ) -> impl Iterator<Item = Position> + 'a {
         (0..usize::from(FileSummary::from(file.table).elements))
-            .map(|index| Position::from(u32::try_from(index).unwrap_or(u32::MAX)))
+            .map(|index| Position::from(ryo_language::Count::from(index).ordinal()))
     }
 
     fn written<'a>(&self, file: &TypeScriptFile<'a>, at: Position) -> NameText<'a> {

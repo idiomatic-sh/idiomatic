@@ -52,10 +52,10 @@ impl CheckStorePostcardAdapter {
 
 impl CheckStorePort for CheckStorePostcardAdapter {
     fn checked(&self) -> Checked {
-        std::fs::read(&self.file)
-            .ok() // ignore: idiomatic.arch/no-ok-on-result - a store that cannot be read is no store: the check runs and writes it anew
-            .and_then(|kept| checked(&kept, &self.store.build))
-            .unwrap_or_default()
+        let Ok(kept) = std::fs::read(&self.file) else {
+            return Checked::default();
+        };
+        checked(&kept, &self.store.build).unwrap_or_default()
     }
 
     fn keep_checked(&self, checked: &Checked) -> Result<(), CheckStoreError> {

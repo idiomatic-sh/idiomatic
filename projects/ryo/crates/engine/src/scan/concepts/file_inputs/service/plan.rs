@@ -66,7 +66,7 @@ pub(super) fn file_phase<'a>(file: FileId) -> RunPhase<'a> {
 
 /// Converts held input index to a withheld `HeldRows` table handle.
 pub(super) fn withheld_input<T>(index: Count) -> HeldRows<T> {
-    HeldRows::Withheld(u32::try_from(usize::from(index)).unwrap_or(u32::MAX).into())
+    HeldRows::Withheld(Count::from(usize::from(index)).ordinal().into())
 }
 
 impl<S> FileInputs<'_, S>

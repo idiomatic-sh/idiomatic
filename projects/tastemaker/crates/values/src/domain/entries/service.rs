@@ -160,7 +160,7 @@ pub fn derived(
             .iter()
             .all(|pattern| pattern.is_some_and(names_one))
     {
-        Count::Exactly(Amount(u32::try_from(patterns.len()).unwrap_or(u32::MAX)))
+        Count::Exactly(Amount(patterns.iter().map(|_| 1_i64).sum()))
     } else {
         Count::Range {
             min: Amount(1),

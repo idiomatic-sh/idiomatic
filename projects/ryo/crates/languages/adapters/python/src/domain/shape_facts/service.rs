@@ -428,7 +428,7 @@ impl<
         for (id, node) in file.tree.nodes.iter().enumerate().rev() {
             let at = self.nodes.table_id(
                 file.tree.segments,
-                Position::from(u32::try_from(id).unwrap_or(u32::MAX)),
+                Position::from(Count::from(id).ordinal()),
             );
             let bits = Element::from((file.table, at)).kind;
             let kind = syntax_types::kind_of(bits);

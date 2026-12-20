@@ -34,7 +34,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 impl From<ListIndex> for FileId {
     fn from(place: ListIndex) -> Self {
-        Self::from(u32::try_from(place.0).unwrap_or(u32::MAX))
+        Self::from(ryo_language::Count::from(place.0).ordinal())
     }
 }
 

@@ -115,7 +115,11 @@ impl<L: LanguagesServicePort, R: ProjectRowsServicePort + Send + Sync, I: Instru
         let mut notes_buf: Vec<ByteSlice<'_>> = Vec::new();
 
         for (index, language) in self.languages.connections().iter().enumerate() {
-            let number = LanguageNumber::from(u32::try_from(index).unwrap_or(u32::MAX));
+            let number = LanguageNumber::from(u32::try_from(index).map_err(|error| {
+                LanguageError::Manifest {
+                    reason: error.to_string().into(),
+                }
+            })?);
             if self.language_wants_project(number, project.wanted) == ProjectDemand::Skipped {
                 continue;
             }
@@ -288,7 +292,8 @@ impl<L: LanguagesServicePort, R: ProjectRowsServicePort + Send + Sync, I: Instru
         let mut collected = ProjectEntries::default();
         let mut notes_buf: Vec<ByteSlice<'_>> = Vec::new();
         for (index, language) in self.languages.connections().iter().enumerate() {
-            let number = LanguageNumber::from(u32::try_from(index).unwrap_or(u32::MAX));
+            let number =
+                LanguageNumber::from(ryo_table::table::types::Count::from(index).ordinal());
             if self.language_wants_project(number, project.wanted) == ProjectDemand::Skipped {
                 continue;
             }

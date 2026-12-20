@@ -40,7 +40,7 @@ impl<I: Instruments, V: FileViewServicePort<Instruments = I>> WalkedModelService
         sections.0.clear();
         let document_end = self.view.span_at(syntax, Position::from(0_u32)).end;
         let nodes =
-            u32::try_from(usize::from(FileSummary::from(syntax.table).nodes)).unwrap_or(u32::MAX);
+            ryo_language::Count::from(usize::from(FileSummary::from(syntax.table).nodes)).ordinal();
         for id in 0..nodes {
             let at = Position::from(id);
             let HeadingLevel::Level(level) = self.view.level_of(syntax, at) else {

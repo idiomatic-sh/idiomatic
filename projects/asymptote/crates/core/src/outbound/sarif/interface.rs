@@ -17,5 +17,14 @@ pub trait SarifPort: std::fmt::Debug + Send + Sync {
 
     /// The SARIF 2.1.0 log of `outcome`, one run per tool of `runs`, its paths relative to `root`: each new violation
     /// `baselineState` `new`, each accepted one `unchanged`, each resolved record `absent`.
-    fn write(&self, root: &ProductRoot, runs: &[Run], outcome: &Judgement) -> SarifText;
+    ///
+    /// # Errors
+    ///
+    /// Returns `Encoding` if the report cannot be serialized.
+    fn write(
+        &self,
+        root: &ProductRoot,
+        runs: &[Run],
+        outcome: &Judgement,
+    ) -> Result<SarifText, SarifError>;
 }

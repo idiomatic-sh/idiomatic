@@ -67,7 +67,10 @@ struct UpArgumentsSchema<'a> {
 /// `path:line`, or `path:line:column` as `check` prints it, the column dropped.
 fn at(text: &str) -> Result<At, UpSchemaError> {
     let refused = || UpSchemaError::At(text.to_owned());
-    let number = |part: &str| part.parse::<u32>().ok().filter(|number| *number > 0); // ignore: idiomatic.arch/no-ok-on-result - a part that is no positive number is the answer: `path:line` has no column, and a last part that is none is refused by the caller
+    let number = |part: &str| match part.parse::<u32>() {
+        Ok(value) if value > 0 => Some(value),
+        Ok(_) | Err(_) => None,
+    };
     let (rest, last) = text.rsplit_once(':').ok_or_else(refused)?;
     let last = number(last).ok_or_else(refused)?;
     let (path, line) = rest

@@ -49,7 +49,7 @@ impl<I: Instruments, S: Shapes> ModelServicePort for ModelService<I, S> {
                 }
                 at += 1;
                 if newline {
-                    starts.push(Offset::from(u32::try_from(at).unwrap_or(u32::MAX)));
+                    starts.push(Offset::from(ryo_language::Count::from(at).ordinal()));
                 }
             }
             self.instruments.leave(start, &[]);

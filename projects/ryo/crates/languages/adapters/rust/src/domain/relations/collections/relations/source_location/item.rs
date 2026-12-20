@@ -59,7 +59,7 @@ fn place(starts: &[Offset], offset: Offset) -> LineColumn {
         .copied()
         .unwrap_or_else(|| Offset::from(0_u32));
     LineColumn {
-        line: Integer::from(i64::try_from(through).unwrap_or(i64::MAX)),
+        line: Integer::from(ryo_language::Count::from(through).integer()),
         column: Integer::from(i64::from(
             u32::from(offset).saturating_sub(u32::from(start)),
         )),

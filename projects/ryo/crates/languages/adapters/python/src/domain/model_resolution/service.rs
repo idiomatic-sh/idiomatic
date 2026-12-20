@@ -206,7 +206,7 @@ impl<I: Instruments, L: ModelLexicalServicePort, B: ResolveNameServicePort>
         model.resolved.clear();
         let count = lexical.class.len();
         model.resolved.resize(count, NO_NODE);
-        for number in 0..u32::try_from(count).unwrap_or(u32::MAX) {
+        for number in 0..ryo_language::Count::from(count).ordinal() {
             let at = Position::from(number);
             if self.lexical.entry(&lexical.class, at) == NodeClass::Name
                 && self.lexical.entry(&lexical.usage, at) == NameUse::Load

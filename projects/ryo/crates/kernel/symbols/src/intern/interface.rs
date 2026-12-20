@@ -47,7 +47,13 @@ pub trait InternServicePort: LookupServicePort {
     where
         B: AsRef<[u8]>;
     /// Capture an immutable dictionary preserving slot order and reservations.
-    fn snapshot_frozen(&self, words: &FrozenDictionary) -> DictionarySnapshot;
+    ///
+    /// # Errors
+    /// Reject counts and byte offsets that exceed the snapshot format.
+    fn snapshot_frozen(
+        &self,
+        words: &FrozenDictionary,
+    ) -> Result<DictionarySnapshot, DictionaryRestoreFault>;
     /// Rebuild a frozen dictionary and both indexes in a single pass over its slots.
     ///
     /// # Errors

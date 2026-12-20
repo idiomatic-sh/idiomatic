@@ -127,7 +127,12 @@ impl<I: Instruments, F> Drop for RayonSpreadWriter<'_, I, F> {
 
 impl<I: Instruments, F> RayonSpreadWriter<'_, I, F> {
     /// Runs `jobs` on `pool`, preserving deterministic job-index order and propagating panics.
-    fn spread_on_pool<J, T>(&self, pool: &ThreadPool, jobs: Vec<J>) -> Spread<T>
+    fn spread_on_pool<J, T>(
+        &self,
+        pool: &ThreadPool,
+        jobs: Vec<J>,
+        job_count: JobCount,
+    ) -> Spread<T>
     where
         J: Send,
         T: Send,
@@ -139,7 +144,7 @@ impl<I: Instruments, F> RayonSpreadWriter<'_, I, F> {
         }
         let active = pool.current_num_threads().max(1_usize).min(total);
         let caller_thread = thread::current().id();
-        let queue = Mutex::new(jobs.into_iter().enumerate());
+        let queue = Mutex::new((0..u32::from(job_count)).zip(jobs));
         let aborted = AtomicBool::new(false);
         let mut buckets: Vec<Vec<IndexedOutcome<T>>> =
             std::iter::repeat_with(Vec::new).take(active).collect();
@@ -161,7 +166,7 @@ impl<I: Instruments, F> RayonSpreadWriter<'_, I, F> {
                         let Some((index, job)) = next else {
                             break;
                         };
-                        let number = JobNumber::from(u32::try_from(index).unwrap_or(u32::MAX));
+                        let number = JobNumber::from(index);
                         let _job_guard = instruments.span(SchedulerPoint::Job.into());
                         let _off_owner_guard = if thread::current().id() == caller_thread {
                             None
@@ -177,10 +182,7 @@ impl<I: Instruments, F> RayonSpreadWriter<'_, I, F> {
             }
         });
 
-        let values = collect_indexed_outcomes(
-            buckets,
-            JobCount::from(u32::try_from(total).unwrap_or(u32::MAX)),
-        );
+        let values = collect_indexed_outcomes(buckets, job_count);
         Spread { values }
     }
 }
@@ -193,7 +195,11 @@ where
     F: Fn(JobNumber, J) -> T + Sync,
 {
     fn spread(mut self, jobs: ScheduledJobs<J>) -> Result<Spread<T>, SchedulerError> {
-        let job_count = JobCount::from(u32::try_from(jobs.len()).unwrap_or(u32::MAX));
+        let job_count = JobCount::from(u32::try_from(jobs.len()).map_err(|error| {
+            SchedulerError::Unavailable {
+                reason: error.to_string().into(),
+            }
+        })?);
         let slot_count = self.adapter.slots();
         let counts = [
             MeasurementCount {
@@ -221,7 +227,7 @@ where
                 return Err(error);
             }
         };
-        let spread = self.spread_on_pool(pool, jobs.0);
+        let spread = self.spread_on_pool(pool, jobs.0, job_count);
         self.adapter
             .instruments
             .outcome(SchedulerPoint::Spread.into(), SchedulerOutcome::Ran.into());
@@ -382,7 +388,7 @@ where
             return Ok(Spread { values: Vec::new() });
         }
         let caller_thread = thread::current().id();
-        let queue = Mutex::new(0_usize..total);
+        let queue = Mutex::new(0..active);
         let aborted = AtomicBool::new(false);
         let mut buckets: Vec<Vec<IndexedOutcome<T>>> =
             std::iter::repeat_with(Vec::new).take(total).collect();
@@ -404,7 +410,7 @@ where
                         let Some(index) = next else {
                             break;
                         };
-                        let number = JobNumber::from(u32::try_from(index).unwrap_or(u32::MAX));
+                        let number = JobNumber::from(index);
                         let _job_guard = instruments.span(SchedulerPoint::Job.into());
                         let _off_owner_guard = if thread::current().id() == caller_thread {
                             None
@@ -453,7 +459,11 @@ impl<I: Instruments> SchedulerOutboundPort for SchedulerRayonOverAdapter<I> {
     fn slots(&self) -> JobCount {
         self.pool.pool().map_or_else(
             |_| JobCount::from(0_u32),
-            |pool| JobCount::from(u32::try_from(pool.current_num_threads()).unwrap_or(1_u32)),
+            |pool| {
+                JobCount::from(
+                    ryo_table::table::types::Count::from(pool.current_num_threads()).ordinal(),
+                )
+            },
         )
     }
 }

@@ -391,13 +391,15 @@ impl<
                 let Some(pages) = bank.matchers.get_mut(slot.0) else {
                     return ScalarCell::from(self.matched(value.0, value.1, test));
                 };
-                let (slab, address) = if raw_id < base_count {
-                    (&mut pages.base, SymbolAddress::from(raw_id))
-                } else {
+                let (slab, address) = if let Ok(start) = u32::try_from(base_count)
+                    && raw_id >= start
+                {
                     if pages.local.slots.is_empty() && pages.last_file.is_none() {
                         bank.dirty_local.push(slot);
                     }
-                    (&mut pages.local, SymbolAddress::from(raw_id - base_count))
+                    (&mut pages.local, SymbolAddress::from(raw_id - start))
+                } else {
+                    (&mut pages.base, SymbolAddress::from(raw_id))
                 };
                 if let CachedVerdict::Known(outcome) = CachedVerdict::from((&*slab, address)) {
                     return ScalarCell::from(outcome);

@@ -64,7 +64,7 @@ where
                 let outcome = writer.recognize(FormatSpecText(&spec.0), nested.into(), target);
                 rows.write(FormatSpecificationRow {
                     id: nodes.node_cell(&syntax, id),
-                    ordinal: Integer::from(i64::try_from(field.ordinal.0).unwrap_or(i64::MAX)),
+                    ordinal: Integer::from(ryo_language::Count::from(field.ordinal.0).integer()),
                     parent_ordinal: composition::parent_ordinal(&field.context),
                     origin: nodes.node_cell(&syntax, id),
                     source_kind: spelling.fixed_word(words, memo, NameText::from(BRACE_STRING)),

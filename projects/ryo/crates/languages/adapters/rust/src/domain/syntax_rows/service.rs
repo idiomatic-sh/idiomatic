@@ -146,7 +146,7 @@ impl<I: Instruments, V: FileViewServicePort, E: ElementReads, C: Cells> SyntaxRo
             .flat_map(move |_| self.ports.elements.diagnostics(tree.elements).enumerate())
             .map(move |(index, diagnostic)| {
                 let _span = &scope;
-                let number = ChildOrdinal::from(u32::try_from(index).unwrap_or(u32::MAX));
+                let number = ChildOrdinal::from(ryo_language::Count::from(index).ordinal());
                 let phase = self.ports.view.intern_derived(
                     symbols,
                     tree.source,

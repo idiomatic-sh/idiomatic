@@ -120,7 +120,7 @@ impl<I: Instruments, N: NodeServicePort, Out> ExpressionShapesProjectionServiceP
         for (place, class) in classes.iter().enumerate() {
             let id = self.shapes.shapes.nodes.table_id(
                 syntax.tree.segments,
-                Position::from(u32::try_from(place).unwrap_or(u32::MAX)),
+                Position::from(ryo_language::Count::from(place).ordinal()),
             );
             if let Some(class) = *class
                 && let ExpressionShapeRowMatch::Row(row) =

@@ -161,7 +161,7 @@ fn intern_shape(pools: &mut PoolEncoder, shape: &Shape) -> ShapePoolId {
     if let Some(&existing) = pools.shape_index.get(&key) {
         return existing;
     }
-    let id = ShapePoolId(u32::try_from(pools.shapes.len()).unwrap_or(u32::MAX));
+    let id = ShapePoolId(ryo_table::table::types::Count::from(pools.shapes.len()).ordinal());
     pools.shapes.push(shape.clone());
     let _prev = pools.shape_index.insert(key, id);
     id
@@ -172,7 +172,7 @@ fn intern_regex(pools: &mut PoolEncoder, pattern: PatternString) -> RegexPoolId 
     if let Some(&existing) = pools.regex_index.get(&pattern) {
         return existing;
     }
-    let id = RegexPoolId(u32::try_from(pools.regexes.len()).unwrap_or(u32::MAX));
+    let id = RegexPoolId(ryo_table::table::types::Count::from(pools.regexes.len()).ordinal());
     pools.regexes.push(pattern.clone());
     let _prev = pools.regex_index.insert(pattern, id);
     id
@@ -194,10 +194,10 @@ fn intern_glob(pools: &mut PoolEncoder, program: &TextGlobProgram) -> GlobPoolId
             .map(|glob| InterpretedGlobSnapshot {
                 glob_pattern: PatternString(glob.pattern.0.as_ref().to_owned()),
                 required_start: GlobByteOffset(
-                    u32::try_from(glob.required.start.0).unwrap_or(u32::MAX),
+                    ryo_table::table::types::Count::from(glob.required.start.0).ordinal(),
                 ),
                 required_end: GlobByteOffset(
-                    u32::try_from(glob.required.end.0).unwrap_or(u32::MAX),
+                    ryo_table::table::types::Count::from(glob.required.end.0).ordinal(),
                 ),
             })
             .collect(),
@@ -205,7 +205,7 @@ fn intern_glob(pools: &mut PoolEncoder, program: &TextGlobProgram) -> GlobPoolId
     if let Some(&existing) = pools.glob_index.get(&entry) {
         return existing;
     }
-    let id = GlobPoolId(u32::try_from(pools.globs.len()).unwrap_or(u32::MAX));
+    let id = GlobPoolId(ryo_table::table::types::Count::from(pools.globs.len()).ordinal());
     pools.globs.push(entry.clone());
     let _prev = pools.glob_index.insert(entry, id);
     id
@@ -216,7 +216,7 @@ fn intern_call(pools: &mut PoolEncoder, call: &OperatorCall) -> CallPoolId {
     if let Some(&existing) = pools.call_index.get(call) {
         return existing;
     }
-    let id = CallPoolId(u32::try_from(pools.calls.len()).unwrap_or(u32::MAX));
+    let id = CallPoolId(ryo_table::table::types::Count::from(pools.calls.len()).ordinal());
     pools.calls.push(call.clone());
     let _prev = pools.call_index.insert(call.clone(), id);
     id
@@ -228,7 +228,8 @@ fn intern_symbol_set(pools: &mut PoolEncoder, set: &SymbolSet) -> SymbolSetPoolI
     if let Some(&existing) = pools.symbol_set_index.get(&words) {
         return existing;
     }
-    let id = SymbolSetPoolId(u32::try_from(pools.symbol_sets.len()).unwrap_or(u32::MAX));
+    let id =
+        SymbolSetPoolId(ryo_table::table::types::Count::from(pools.symbol_sets.len()).ordinal());
     pools.symbol_sets.push(words.clone());
     let _prev = pools.symbol_set_index.insert(words, id);
     id

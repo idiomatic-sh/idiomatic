@@ -468,7 +468,7 @@ impl ScaffoldUseCaseImpl {
         }
         let Ok(path) = join(placing.directory, PathText(&unescaped(Template(&file.0)).0)) else {
             return Err(ScaffoldError::InvalidPath {
-                path: file.0.to_string(),
+                path: file.0.clone(),
             });
         };
         if optionality(&entry.count) == Optionality::Optional
@@ -506,8 +506,13 @@ impl ScaffoldUseCaseImpl {
         candidates.push(draft);
         if candidates.len() > 1 {
             candidates.sort_by_cached_key(|candidate| {
-                let entry = &candidate.entry;
-                identity(&entry.header, DefinitionKind::Template, &entry.template).0
+                let template_entry = &candidate.entry;
+                identity(
+                    &template_entry.header,
+                    DefinitionKind::Template,
+                    &template_entry.template,
+                )
+                .0
             });
         }
         if matches!(entry.count, Count::When { .. }) {
@@ -516,7 +521,7 @@ impl ScaffoldUseCaseImpl {
         // Only an unambiguous unconditional draft can seed the prospective tree.
         if candidates
             .iter()
-            .filter(|d| !matches!(d.entry.count, Count::When { .. }))
+            .filter(|candidate| !matches!(candidate.entry.count, Count::When { .. }))
             .nth(1)
             .is_some()
         {
@@ -595,7 +600,8 @@ impl ScaffoldUseCaseImpl {
                     return Err(error);
                 }
                 last_conflict = Some((step, error));
-            } else if next == staged.texts {
+            }
+            if next == staged.texts {
                 for path in &staged.order {
                     if let Some(text) = next.get(path) {
                         if request.writing == Writing::Write {
@@ -724,11 +730,12 @@ impl ScaffoldUseCaseImpl {
                     let [first, second] = [&previous.entry, &draft.entry].map(|entry| {
                         identity(&entry.header, DefinitionKind::Template, &entry.template).0
                     });
-                    let _ = conflict.get_or_insert_with(|| ScaffoldError::CompetingTemplates {
-                        file: path.0.to_string(),
-                        first,
-                        second,
-                    });
+                    let _conflict =
+                        conflict.get_or_insert_with(|| ScaffoldError::CompetingTemplates {
+                            file: path.0.to_string(),
+                            first,
+                            second,
+                        });
                     break;
                 }
                 active = Some(draft);
@@ -816,11 +823,11 @@ impl ScaffoldUseCaseImpl {
                     let matching = placement
                         .matched
                         .iter()
-                        .find(|m| m.scope == index && m.entry.0 == entry);
-                    projected = matching.map(|m| {
+                        .find(|matched| matched.scope == index && matched.entry.0 == entry);
+                    projected = matching.map(|matched| {
                         tastemaker_values::domain::captures::service::project(
                             &draft.values,
-                            &m.names,
+                            &matched.names,
                         )
                     });
                     projected.as_ref().unwrap_or(&draft.values)
@@ -1080,7 +1087,7 @@ impl ScaffoldUseCaseImpl {
         };
         let mut read = self
             .manifest
-            .workspace_file(&DefinitionText(text.0.clone().into()))
+            .workspace_file(&DefinitionText(text.0.clone()))
             .map_err(service::manifest_error(PathText(&local.0)))?;
         apply_variables(&mut read.composition, &mut []);
         for mut entry in read.composition.templates {
@@ -1097,6 +1104,7 @@ impl ScaffoldUseCaseImpl {
         Ok(())
     }
 
+    /// Place each selected instance and stage its template drafts.
     fn instance(
         &self,
         workspace: &Workspace,
@@ -1165,7 +1173,7 @@ impl ScaffoldUseCaseImpl {
                     PathText(&unescaped(Template(&placed.0)).0),
                 ) else {
                     return Err(ScaffoldError::InvalidPath {
-                        path: placed.0.to_string(),
+                        path: placed.0.clone(),
                     });
                 };
                 if optional

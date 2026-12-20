@@ -133,7 +133,7 @@ impl<I: Instruments, G: NodeServicePort, L: TokenLinksServicePort> LayoutFactsSe
         file: &SyntaxFile<'f>,
     ) -> impl Iterator<Item = TokenAt> + use<'f, I, G, L> {
         let table = file.table;
-        let from = u32::try_from(usize::from(FileSummary::from(table).nodes)).unwrap_or(u32::MAX);
+        let from = Count::from(usize::from(FileSummary::from(table).nodes)).ordinal();
         let to = u32::from(self.source.nodes.own_end(file));
         (from..to).filter_map(move |id| {
             let pos = Position::from(id);
@@ -153,8 +153,7 @@ impl<I: Instruments, G: NodeServicePort, L: TokenLinksServicePort> LayoutFactsSe
     where
         Self: 'a;
     fn link_index(&self, file: &SyntaxFile<'_>, stack: &mut OpenerStack, index: &mut LinkIndex) {
-        let first =
-            u32::try_from(usize::from(FileSummary::from(file.table).nodes)).unwrap_or(u32::MAX);
+        let first = Count::from(usize::from(FileSummary::from(file.table).nodes)).ordinal();
         let places = usize::from(self.source.nodes.index_of(Position::from(
             u32::from(self.source.nodes.own_end(file)).saturating_sub(first),
         )));
@@ -260,7 +259,7 @@ impl<I: Instruments, G: NodeServicePort, L: TokenLinksServicePort> LayoutFactsSe
             .extend(bytes.iter().enumerate().filter_map(|(at, &byte)| {
                 let next = at.saturating_add(1_usize);
                 let newline = byte == b'\n' || (byte == b'\r' && bytes.get(next) != Some(&b'\n'));
-                newline.then(|| Offset::from(u32::try_from(next).unwrap_or(u32::MAX)))
+                newline.then(|| Offset::from(Count::from(next).ordinal()))
             }));
     }
 
@@ -294,7 +293,7 @@ impl<I: Instruments, G: NodeServicePort, L: TokenLinksServicePort> LayoutFactsSe
             .copied()
             .unwrap_or(Offset::from(0_u32));
         LinePlace {
-            line: Integer::from(i64::try_from(line).unwrap_or(i64::MAX)),
+            line: Integer::from(Count::from(line).integer()),
             column: Integer::from(i64::from(
                 u32::from(offset).saturating_sub(u32::from(start)),
             )),

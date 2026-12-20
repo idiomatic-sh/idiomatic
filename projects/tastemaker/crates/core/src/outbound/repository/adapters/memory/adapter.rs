@@ -105,7 +105,10 @@ fn matcher(tree: &Tree, directory: &RepoPath, file: IgnoreFile) -> Option<Gitign
     for line in held.text.0.lines() {
         drop(builder.add_line(None, line));
     }
-    builder.build().ok() // ignore: idiomatic.arch/no-ok-on-result - an ignore file whose patterns do not build ignores nothing, as git skips a pattern it cannot read
+    let Ok(value) = builder.build() else {
+        return None;
+    };
+    Some(value)
 }
 
 /// Whether `path` is ignored as `ignore` decides it: by the nearest `.ignore` that matches, else by the nearest

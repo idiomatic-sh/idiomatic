@@ -89,9 +89,9 @@ fn round(
     )?;
     taken.check_peak.push(kibibytes(check_peak));
     let proving = tempfile::tempdir()?;
-    let (_, project) = project::checkout(command, target, snapshot, proving.path())?;
-    let (_, _, cold_peak) = measure::validate(command, &project, proving.path())?;
-    let (_, _, warm_peak) = measure::validate(command, &project, proving.path())?;
+    let (_, proof_project) = project::checkout(command, target, snapshot, proving.path())?;
+    let (_, _, cold_peak) = measure::validate(command, &proof_project, proving.path())?;
+    let (_, _, warm_peak) = measure::validate(command, &proof_project, proving.path())?;
     taken
         .validate_peak
         .push(kibibytes(cold_peak.max(warm_peak)));
@@ -162,7 +162,8 @@ fn bench() -> std::io::Result<serde_json::Value> {
 fn main() -> ExitCode {
     let measured = proof::check().and_then(|()| {
         if std::env::args().any(|each| each == "--bench") {
-            bench().and_then(|document| writeln!(std::io::stdout().lock(), "{document}"))
+            let document = bench()?;
+            writeln!(std::io::stdout().lock(), "{document}")
         } else {
             Ok(())
         }
@@ -363,7 +364,7 @@ pub(super) fn validate(
     scratch: &Path,
 ) -> std::io::Result<(u128, u128, u64)> {
     let run = timed(command, project, scratch, "validate")?;
-    if run.ended != Some(0) {
+    if run.ended != Some(0_i32) {
         return Err(std::io::Error::other(format!(
             "`validate` ended with exit code {:?}: {}",
             run.ended,
@@ -503,11 +504,13 @@ impl Observer {
     /// The start time (in clock ticks since boot), parent and resident bytes of `pid`, from
     /// `/proc/<pid>/stat` and the `VmRSS` of `/proc/<pid>/status`.
     fn process(pid: Pid) -> Option<(u64, Option<Pid>, u64)> {
-        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        let Ok(process_info) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
+            return None;
+        };
         // The fields after the command's closing parenthesis: the state is the third field, the
         // parent the fourth and the start time the twenty-second.
-        let mut fields = stat
-            .get(stat.rfind(')')?.checked_add(1)?..)?
+        let mut fields = process_info
+            .get(process_info.rfind(')')?.checked_add(1)?..)?
             .split_whitespace();
         let parent = fields.nth(1)?.parse::<u32>().ok()?;
         let start = fields.nth(17)?.parse::<u64>().ok()?;
@@ -971,9 +974,9 @@ fn round(
     )?;
     taken.check_peak.push(kibibytes(check_peak));
     let proving = tempfile::tempdir()?;
-    let (_, project) = project::checkout(command, target, snapshot, proving.path())?;
-    let (_, _, cold_peak) = measure::validate(command, &project, proving.path())?;
-    let (_, _, warm_peak) = measure::validate(command, &project, proving.path())?;
+    let (_, proof_project) = project::checkout(command, target, snapshot, proving.path())?;
+    let (_, _, cold_peak) = measure::validate(command, &proof_project, proving.path())?;
+    let (_, _, warm_peak) = measure::validate(command, &proof_project, proving.path())?;
     taken
         .validate_peak
         .push(kibibytes(cold_peak.max(warm_peak)));
@@ -1044,7 +1047,8 @@ fn bench() -> std::io::Result<serde_json::Value> {
 fn main() -> ExitCode {
     let measured = proof::check().and_then(|()| {
         if std::env::args().any(|each| each == "--bench") {
-            bench().and_then(|document| writeln!(std::io::stdout().lock(), "{document}"))
+            let document = bench()?;
+            writeln!(std::io::stdout().lock(), "{document}")
         } else {
             Ok(())
         }
@@ -1245,7 +1249,7 @@ pub(super) fn validate(
     scratch: &Path,
 ) -> std::io::Result<(u128, u128, u64)> {
     let run = timed(command, project, scratch, "validate")?;
-    if run.ended != Some(0) {
+    if run.ended != Some(0_i32) {
         return Err(std::io::Error::other(format!(
             "`validate` ended with exit code {:?}: {}",
             run.ended,
@@ -1385,11 +1389,13 @@ impl Observer {
     /// The start time (in clock ticks since boot), parent and resident bytes of `pid`, from
     /// `/proc/<pid>/stat` and the `VmRSS` of `/proc/<pid>/status`.
     fn process(pid: Pid) -> Option<(u64, Option<Pid>, u64)> {
-        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        let Ok(process_info) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
+            return None;
+        };
         // The fields after the command's closing parenthesis: the state is the third field, the
         // parent the fourth and the start time the twenty-second.
-        let mut fields = stat
-            .get(stat.rfind(')')?.checked_add(1)?..)?
+        let mut fields = process_info
+            .get(process_info.rfind(')')?.checked_add(1)?..)?
             .split_whitespace();
         let parent = fields.nth(1)?.parse::<u32>().ok()?;
         let start = fields.nth(17)?.parse::<u64>().ok()?;

@@ -316,7 +316,9 @@ impl Repository for RepositoryDiskRepository {
                         Ok(duration) => Stamp {
                             size: tastemaker_values::domain::files::types::FileSize(meta.len()),
                             modified: tastemaker_values::domain::files::types::ModifiedTime(
-                                u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX),
+                                u64::try_from(duration.as_nanos()).map_err(|error| {
+                                    read_failed(path, &std::io::Error::other(error))
+                                })?,
                             ),
                         },
                         Err(_) => Stamp::default(),

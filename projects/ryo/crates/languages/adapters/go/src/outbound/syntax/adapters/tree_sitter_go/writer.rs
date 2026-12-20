@@ -28,7 +28,7 @@ pub(super) fn offset(index: ByteIndex) -> Offset {
 
 /// Converts a `Count` byte position to a compact `ByteIndex`.
 pub(super) fn byte_index(at: Count) -> ByteIndex {
-    ByteIndex(u32::try_from(usize::from(at)).unwrap_or(u32::MAX))
+    ByteIndex(Count::from(usize::from(at)).ordinal())
 }
 
 /// Encodes a 0-based `Index` as a compact 1-based `NodeLink`.

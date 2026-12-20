@@ -62,7 +62,7 @@ ryo_language::fills! {
             let classes = file.buffers.keys.classes.iter();
             for (place, class) in classes.enumerate() {
                 if let Some(class) = class {
-                    let place = Position::from(u32::try_from(place).unwrap_or(u32::MAX));
+                    let place = Position::from(ryo_language::Count::from(place).ordinal());
                     let (id, key) = (
                         owner.nodes.table_id(file.syntax.tree.segments, place),
                         owner.nodes.table_id(file.syntax.tree.segments, class.representative),

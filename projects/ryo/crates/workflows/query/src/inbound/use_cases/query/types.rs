@@ -1549,7 +1549,11 @@ impl From<Port> for Boundary<FailedPort> {
 
 impl From<Count> for QueryNumber {
     fn from(value: Count) -> Self {
-        Self(i64::try_from(usize::from(value)).unwrap_or(i64::MAX))
+        // Telemetry saturates at the largest counter the report can carry.
+        match i64::try_from(usize::from(value)) {
+            Ok(count) => Self(count),
+            Err(_) => Self(i64::MAX),
+        }
     }
 }
 

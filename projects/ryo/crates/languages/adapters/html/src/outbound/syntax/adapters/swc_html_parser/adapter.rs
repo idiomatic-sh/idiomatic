@@ -135,7 +135,7 @@ fn field(kind: Kind) -> FieldCode {
 
 /// The offset a length of the text reaches.
 fn offset(value: SourceLength) -> Offset {
-    Offset::from(u32::try_from(value.0).unwrap_or(u32::MAX))
+    Offset::from(ryo_language::Count::from(value.0).ordinal())
 }
 
 /// The `href` of the first `<base>` element of the document that has one, in tree order, template contents left out.

@@ -310,7 +310,7 @@ where
             ResolvedSourceLanguage::Recognized => {
                 for (idx, connection) in self.language.connections().iter().enumerate() {
                     if connection.as_ref().walk.recognizes(path) == Recognition::Reads {
-                        let raw = u32::try_from(idx).unwrap_or(u32::MAX);
+                        let raw = Count::from(idx).ordinal();
                         return FileLanguage::Claimed(LanguageNumber::from(raw));
                     }
                 }
@@ -329,7 +329,7 @@ where
             .zip(prepared_languages.iter())
             .enumerate()
             .map(|(idx, (conn, prep))| ScreenLanguage {
-                language: LanguageNumber::from(u32::try_from(idx).unwrap_or(u32::MAX)),
+                language: LanguageNumber::from(Count::from(idx).ordinal()),
                 kinds: prep.kinds.as_slice(),
                 fields: prep.fields.as_slice(),
                 word_columns: match conn.as_ref().walk.source_words() {
@@ -378,7 +378,7 @@ where
                 .get(rule_idx)
                 .map(|entry| entry.0.clone())
                 .unwrap_or_default();
-            let ordinal = RuleOrdinal::from(u32::try_from(rule_idx).unwrap_or(u32::MAX));
+            let ordinal = RuleOrdinal::from(Count::from(rule_idx).ordinal());
 
             if let Some(pack) = packs
                 .iter_mut()
@@ -411,7 +411,7 @@ where
         let rules_len = usize::from(rule_count);
         let mut candidates = Vec::new();
         for idx in 0_usize..rules_len {
-            let ordinal = RuleOrdinal::from(u32::try_from(idx).unwrap_or(u32::MAX));
+            let ordinal = RuleOrdinal::from(Count::from(idx).ordinal());
             let Ok(ordinary_cov) =
                 ProgramCoverageView::from((programs, ordinal, BindingSlice::Ordinary)).0
             else {
@@ -451,12 +451,15 @@ where
         let mut closed_rules = Vec::new();
 
         for idx in 0_usize..rules_len {
-            let ordinal = RuleOrdinal::from(u32::try_from(idx).unwrap_or(u32::MAX));
+            let ordinal = RuleOrdinal::from(Count::from(idx).ordinal());
             let place = BindingPlace(Count::from(idx));
             all_places.push(place);
-            let hosted_refs: Box<[HostSource]> = ProgramHostedView::from((programs, ordinal))
-                .0
-                .unwrap_or(&[])
+            let hosted_refs: Box<[HostSource]> =
+                match ProgramHostedView::from((programs, ordinal)).0 {
+                    Ok(hosted) => hosted,
+                    // Retain the binding place for reporting the rule's refusal.
+                    Err(_) => &[],
+                }
                 .iter()
                 .map(|&table| HostSource {
                     supplier: Count::from(0_usize),
@@ -537,7 +540,7 @@ where
                 let file_key = FileIndex::from(file_idx);
                 let mut enabled = Vec::new();
                 for (rule_idx, selected) in selected_per_rule.iter().enumerate() {
-                    let ordinal = RuleOrdinal::from(u32::try_from(rule_idx).unwrap_or(u32::MAX));
+                    let ordinal = RuleOrdinal::from(Count::from(rule_idx).ordinal());
                     let is_file_sliced = scan_bindings
                         .get(rule_idx)
                         .is_some_and(|binding| binding.slice == BindingSlice::FileSlice);
@@ -575,8 +578,7 @@ where
                 let sel_num = if let Some(&existing) = selection_index.get(&enabled_sel) {
                     existing
                 } else {
-                    let next =
-                        SelectionNumber::from(u32::try_from(selections.len()).unwrap_or(u32::MAX));
+                    let next = SelectionNumber::from(Count::from(selections.len()).ordinal());
                     let _old = selection_index.insert(enabled_sel.clone(), next);
                     selections.push(enabled_sel);
                     next

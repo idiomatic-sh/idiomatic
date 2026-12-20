@@ -192,9 +192,10 @@ fn specificity(scope: &Scope, entry: &TemplateEntry) -> Amount {
         .0
         .split('/')
         .filter(|part| !part.is_empty())
-        .count()
-        + written.count();
-    Amount(u32::try_from(count).unwrap_or(u32::MAX))
+        .chain(written)
+        .map(|_| 1_i64)
+        .sum();
+    Amount(count)
 }
 
 /// The files a template entry of `scope` matches beneath it, not in a nested instance, not excluded, and beside the
@@ -284,13 +285,13 @@ fn beside(
             .0
             .get(name)
             .or_else(|| matcher.values.0.get(name))
-            .and_then(|value| match join(&holding, PathText(&value.0)) {
-                Ok(directory) => Some(directory),
-                Err(_) => None,
+            .is_some_and(|value| {
+                let Ok(directory) = join(&holding, PathText(&value.0)) else {
+                    return false;
+                };
+                parent(&directory).as_ref() == Some(&holding)
+                    && !beneath(files, &directory).is_empty()
             })
-            // `.` and `..` name no directory beside the file.
-            .filter(|directory| parent(directory).as_ref() == Some(&holding))
-            .is_some_and(|directory| !beneath(files, &directory).is_empty())
     });
     if all { Beside::Present } else { Beside::Absent }
 }
@@ -321,9 +322,9 @@ fn template_record(
         .map(|matched| matched.captures.clone())
         .collect::<BTreeSet<_>>();
     let counted = if file_names.is_empty() {
-        files.len()
+        files.iter().map(|_| 1_i64).sum()
     } else {
-        tuples.len()
+        tuples.iter().map(|_| 1_i64).sum()
     };
     for MatchedFile { file, captures } in files {
         if let Some(previous) = placed.get(&file) {
@@ -352,7 +353,7 @@ fn template_record(
             entry: position,
             names: file_names,
             tuples,
-            counted: Amount(u32::try_from(counted).unwrap_or(u32::MAX)),
+            counted: Amount(counted),
             leading: leading_names,
         },
         matcher,

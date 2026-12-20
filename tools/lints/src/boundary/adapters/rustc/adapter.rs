@@ -405,11 +405,13 @@ impl BoundaryRustcAdapter {
         owner: LocalDefId,
         span: Span,
         value: Ty<'tcx>,
-        def_id: DefId,
-        args: ty::GenericArgsRef<'tcx>,
         site: BoundarySite,
         visiting_opaques: &mut FxHashSet<DefId>,
     ) {
+        let ty::Alias(alias) = value.kind() else {
+            return;
+        };
+        let def_id = alias.kind.def_id();
         if !visiting_opaques.insert(def_id) {
             return;
         }
@@ -423,7 +425,7 @@ impl BoundaryRustcAdapter {
         for clause in context
             .tcx
             .item_bounds(def_id)
-            .instantiate(context.tcx, args)
+            .instantiate(context.tcx, alias.args)
             .skip_norm_wip()
         {
             match context
@@ -653,16 +655,7 @@ impl BoundaryRustcAdapter {
                                     || context.tcx.is_impl_trait_in_trait(alias.kind.def_id())
                     ) =>
             {
-                self.check_opaque(
-                    context,
-                    owner,
-                    span,
-                    value,
-                    alias.kind.def_id(),
-                    alias.args,
-                    site,
-                    visiting_opaques,
-                );
+                self.check_opaque(context, owner, span, value, site, visiting_opaques);
             }
             ty::Alias(ty::AliasTy {
                 kind: ty::Projection { def_id },

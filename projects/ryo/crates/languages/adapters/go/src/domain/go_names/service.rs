@@ -543,7 +543,7 @@ impl<
                 ChildNodes::from((tree.table, at)).skip(1).enumerate().map(
                     move |(position, argument)| CallArgumentRow {
                         call: self.scopes.node(tree, at),
-                        position: Integer::from(i64::try_from(position).unwrap_or(i64::MAX)),
+                        position: Integer::from(ryo_language::Count::from(position).integer()),
                         expression: self.scopes.node(tree, argument),
                         passes: self.passed(tree, words, argument),
                         file: tree.file,

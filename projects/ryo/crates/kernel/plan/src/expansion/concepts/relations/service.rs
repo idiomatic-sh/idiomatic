@@ -55,7 +55,9 @@ fn intern_relation(
     let input = if let Some(&existing) = expander.relation_index.get(&relation_key) {
         existing
     } else {
-        let next = RelationInput::from(u32::try_from(expander.relations.len()).unwrap_or(u32::MAX));
+        let next = RelationInput::from(
+            ryo_table::table::types::Count::from(expander.relations.len()).ordinal(),
+        );
         expander.relations.push(PlanRelation {
             name: relation_key.clone(),
             source: descriptor.source,
@@ -96,7 +98,9 @@ fn describe_declared_or_bound(
             binding == name.0
         })
     {
-        let obs_id = ObservationBindingId::from(u32::try_from(idx).unwrap_or(u32::MAX));
+        let obs_id = ObservationBindingId::from(
+            ryo_table::table::types::Count::from(idx).checked_fit::<u32>()?,
+        );
         let columns: Vec<ShapeColumn> = obs
             .columns
             .iter()
@@ -183,14 +187,14 @@ impl<C: CatalogServicePort, I: Instruments> RelationsService<C, I> {
 
     /// Describe one hosted relation's provenance, file columns, and admitted shape.
     fn describe_hosted(&self, index: ShapeSlot, host: &HostedRelation) -> RelationDescriptor {
-        let host_num = HostedNumber::from(u32::try_from(index.0).unwrap_or(u32::MAX));
+        let host_num = HostedNumber::from(ryo_table::table::types::Count::from(index.0).ordinal());
         let mut file_cols = Vec::new();
         let mut columns = Vec::with_capacity(host.columns.len());
         for (col_idx, col) in host.columns.iter().enumerate() {
             let kind = self.catalog.host_cell_kind(col.kind);
             if kind == CellKind::File {
                 file_cols.push(ColumnNumber::from(
-                    u32::try_from(col_idx).unwrap_or(u32::MAX),
+                    ryo_table::table::types::Count::from(col_idx).ordinal(),
                 ));
             }
             columns.push(ShapeColumn {

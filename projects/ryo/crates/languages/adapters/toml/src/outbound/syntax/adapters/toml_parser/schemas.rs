@@ -115,7 +115,7 @@ pub(super) fn reports(text: TomlText<'_>, refusals: &[ParseError]) -> Vec<ParseR
 
 /// The offset of a byte index of the text.
 pub(super) fn offset(index: Count) -> Offset {
-    Offset::from(u32::try_from(usize::from(index)).unwrap_or(u32::MAX))
+    Offset::from(Count::from(usize::from(index)).ordinal())
 }
 
 /// Where a span of the parser starts.

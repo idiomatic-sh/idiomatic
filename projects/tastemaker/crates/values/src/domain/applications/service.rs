@@ -294,7 +294,7 @@ pub fn track_contracts(
             judged.unread.contains(path).hash(&mut hash);
             judged.dropped.contains(path).hash(&mut hash);
         }
-        let _ = incoming.insert(contract.target.clone(), Fingerprint(hash.finish()));
+        let _previous = incoming.insert(contract.target.clone(), Fingerprint(hash.finish()));
     }
 }
 

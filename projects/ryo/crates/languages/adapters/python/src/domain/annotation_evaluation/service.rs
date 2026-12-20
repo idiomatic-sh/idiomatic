@@ -230,7 +230,7 @@ impl<I: Instruments, G: NodeIndexServicePort>
         let gens_field = self.nodes.field_code(Field::Generators);
         let iter_field = self.nodes.field_code(Field::Iter);
 
-        let limit = u32::try_from(total).unwrap_or(u32::MAX);
+        let limit = Count::from(total).ordinal();
         for raw in 0..limit {
             let pos = Position::from(raw);
             let element = Element::from((tree, pos));
@@ -465,7 +465,7 @@ impl<I: Instruments, G: NodeIndexServicePort> AnnotationTraversalServicePort
             stringify!(AnnotationEvaluationService.rows)
         )));
         let count = self.prepare(tree, target, embedded);
-        let limit = u32::try_from(usize::from(count)).unwrap_or(u32::MAX);
+        let limit = Count::from(usize::from(count)).ordinal();
         (0..limit).flat_map(move |raw| {
             // Keep the span open until the consumer releases the iterator.
             let _span = &mark;

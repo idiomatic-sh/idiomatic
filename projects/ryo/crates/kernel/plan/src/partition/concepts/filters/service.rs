@@ -96,7 +96,7 @@ impl<ColumnsOps: ColumnsServicePort, I: Instruments> FiltersService<I, ColumnsOp
             .enumerate()
             .filter_map(|(idx, usage)| {
                 (usage == ColumnUsage::Used)
-                    .then_some(ColumnNumber::from(u32::try_from(idx).unwrap_or(u32::MAX)))
+                    .then_some(ColumnNumber::from(Count::from(idx).ordinal()))
             })
             .collect();
         ColumnSet(cols.into_boxed_slice())

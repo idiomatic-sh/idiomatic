@@ -82,8 +82,10 @@ pub fn command() -> clap::Command {
 pub fn run(start: &str, build: &str) -> std::process::ExitCode {
     report_panics();
     let outcome =
-        std::panic::catch_unwind(|| run_from(std::env::args_os().collect(), start, build))
-            .unwrap_or(crate::outcome::Outcome::Error);
+        match std::panic::catch_unwind(|| run_from(std::env::args_os().collect(), start, build)) {
+            Ok(outcome) => outcome,
+            Err(_) => crate::outcome::Outcome::Error,
+        };
     crate::output::progress::settle();
     std::process::ExitCode::from(outcome)
 }

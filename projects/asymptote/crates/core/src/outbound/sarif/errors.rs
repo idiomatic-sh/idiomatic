@@ -1,8 +1,14 @@
 //! The `sarif` port's failures.
 
-/// Why a log could not be read.
+/// Why a log could not be read or written.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum SarifError {
+    /// The report could not be encoded as JSON.
+    #[error("could not encode the SARIF report: {reason}")]
+    Encoding {
+        /// The serializer's diagnostic.
+        reason: String,
+    },
     /// The log declares that its analysis did not complete successfully.
     #[error("SARIF tool `{tool}` reported an unsuccessful invocation")]
     Incomplete {

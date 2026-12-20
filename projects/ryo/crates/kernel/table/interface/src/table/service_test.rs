@@ -15,6 +15,22 @@ use std::sync::Arc;
 use table::{NameText as TableNameText, ReservedWords, WordMap};
 
 #[test]
+fn counts_must_fit_the_selected_storage_width() {
+    assert_eq!(table::Count(255).checked_fit::<u8>(), Some(u8::MAX));
+    assert_eq!(table::Count(256).checked_fit::<u8>(), None);
+    #[cfg(target_pointer_width = "64")]
+    {
+        let maximum = 0xffff_ffff_usize;
+        assert_eq!(table::Count(maximum).ordinal(), u32::MAX);
+        assert_eq!(table::Count(maximum + 1).checked_fit::<u32>(), None);
+        assert_eq!(table::Count(maximum + 1).integer(), 4_294_967_296_i64);
+    }
+    let word = CellWord::from(0x0123_4567_89ab_cdef);
+    assert_eq!(u32::from(word.high()), 0x0123_4567);
+    assert_eq!(u32::from(word.low()), 0x89ab_cdef);
+}
+
+#[test]
 fn a_word_map_answers_base_own_reserved_and_absent_words() {
     let service = crate::factory::new(
         Off,

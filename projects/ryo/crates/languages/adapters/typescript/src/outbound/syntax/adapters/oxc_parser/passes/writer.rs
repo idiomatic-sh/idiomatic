@@ -110,11 +110,13 @@ impl<I, T, R: NumberedFieldsServicePort, D: Decoded, Tree: TreeRead>
             .get(usize::try_from(leaf.decoded.0).unwrap_or(usize::MAX))
         {
             let text = arena::pooled_text(&arena.text_pool, range);
-            let from =
-                Offset::from(u32::try_from(self.buffers.decoded.texts.0.len()).unwrap_or(u32::MAX));
+            let from = Offset::from(
+                ryo_language::Count::from(self.buffers.decoded.texts.0.len()).ordinal(),
+            );
             self.buffers.decoded.texts.0.push_str(<&str>::from(text));
-            let to =
-                Offset::from(u32::try_from(self.buffers.decoded.texts.0.len()).unwrap_or(u32::MAX));
+            let to = Offset::from(
+                ryo_language::Count::from(self.buffers.decoded.texts.0.len()).ordinal(),
+            );
             self.buffers.decoded.places.push(DecodedEntry {
                 token: *tokens,
                 start: from,

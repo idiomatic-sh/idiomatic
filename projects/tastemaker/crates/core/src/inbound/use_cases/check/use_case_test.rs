@@ -355,7 +355,6 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// The lifecycle rows: what a row answers, or nothing for a row of the others.
 fn lifecycle(scenario: Scenario) -> Option<Result<Value, Failure>> {
-    use crate::outbound::check_store::interface::CheckStorePort as _;
     match scenario {
         Scenario::EditedDuringLint => return Some(edited_during_lint()),
         Scenario::PortableCache => return Some(portable_cache()),
@@ -391,72 +390,74 @@ fn lifecycle(scenario: Scenario) -> Option<Result<Value, Failure>> {
         | Scenario::TwoVersionsApart
         | Scenario::TwoVersionsTogether => return None,
     }
+    Some(cache_lifecycle(scenario))
+}
+
+fn cache_lifecycle(scenario: Scenario) -> Result<Value, Failure> {
+    use crate::outbound::check_store::interface::CheckStorePort as _;
     let store = Arc::new(StoreFake::default());
     let files = repository();
     let held = files.clone();
-    let answer = (|| -> Result<Value, Failure> {
-        let check = use_case(files, analysis(), &store)?;
-        let _first = check.check(request(Fixing::Fix))?;
-        let kept = store.answers.checked();
-        held.reads
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clear();
-        if !matches!(scenario, Scenario::ReadsNothing)
-            && let Ok(mut texts) = held.files.lock()
-        {
-            drop(texts.insert(
-                tastemaker_values::domain::paths::types::RepoPath("src/a/errors.txt".into()),
-                tastemaker_values::domain::files::types::FileText(
-                    "// edited, and longer than the text it replaces\n".into(),
-                ),
-            ));
-        }
-        let now = if matches!(scenario, Scenario::FailedKeeps) {
-            let failing = AnalysisFake {
-                fails: true,
-                ..AnalysisFake::default()
-            };
-            let refused = use_case(held.clone(), failing, &store)?.check(request(Fixing::Report));
-            if !matches!(refused, Err(CheckError::Analysis(_))) {
-                return Ok(format!("the failing engine answered {refused:?}"));
-            }
-            store.answers.checked()
-        } else {
-            let _again = check.check(request(Fixing::Report))?;
-            store.answers.checked()
+    let check = use_case(files, analysis(), &store)?;
+    let _first = check.check(request(Fixing::Fix))?;
+    let kept = store.answers.checked();
+    held.reads
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clear();
+    if !matches!(scenario, Scenario::ReadsNothing)
+        && let Ok(mut texts) = held.files.lock()
+    {
+        drop(texts.insert(
+            tastemaker_values::domain::paths::types::RepoPath("src/a/errors.txt".into()),
+            tastemaker_values::domain::files::types::FileText(
+                "// edited, and longer than the text it replaces\n".into(),
+            ),
+        ));
+    }
+    let now = if matches!(scenario, Scenario::FailedKeeps) {
+        let failing = AnalysisFake {
+            fails: true,
+            ..AnalysisFake::default()
         };
-        let read = held
-            .reads
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone();
-        let moved = now
-            .files
-            .iter()
-            .filter(|file| !kept.files.contains(file))
-            .map(|file| match &file.location {
-                crate::outbound::check_store::types::CheckedLocation::Repository(path) => {
-                    path.0.to_string()
-                }
-                crate::outbound::check_store::types::CheckedLocation::Package { package, path } => {
-                    format!("{}/{}", package.0, path.0)
-                }
-            })
-            .collect::<Vec<_>>();
-        let only_tomls = read
-            .iter()
-            .all(|path| path.0.ends_with("tastemaker.toml") || path.0.ends_with("tastemaker.lock"));
-        let holds = (matches!(scenario, Scenario::ReadsNothing) && now == kept && only_tomls)
-            || (matches!(scenario, Scenario::OneEdit) && moved == ["src/a/errors.txt"])
-            || (matches!(scenario, Scenario::FailedKeeps) && now == kept);
-        Ok(if holds {
-            String::new()
-        } else {
-            format!("read {read:?}, moved {moved:?}")
+        let refused = use_case(held.clone(), failing, &store)?.check(request(Fixing::Report));
+        if !matches!(refused, Err(CheckError::Analysis(_))) {
+            return Ok(format!("the failing engine answered {refused:?}"));
+        }
+        store.answers.checked()
+    } else {
+        let _again = check.check(request(Fixing::Report))?;
+        store.answers.checked()
+    };
+    let read = held
+        .reads
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    let moved = now
+        .files
+        .iter()
+        .filter(|file| !kept.files.contains(file))
+        .map(|file| match &file.location {
+            crate::outbound::check_store::types::CheckedLocation::Repository(path) => {
+                path.0.to_string()
+            }
+            crate::outbound::check_store::types::CheckedLocation::Package { package, path } => {
+                format!("{}/{}", package.0, path.0)
+            }
         })
-    })();
-    Some(answer)
+        .collect::<Vec<_>>();
+    let only_tomls = read
+        .iter()
+        .all(|path| path.0.ends_with("tastemaker.toml") || path.0.ends_with("tastemaker.lock"));
+    let holds = (matches!(scenario, Scenario::ReadsNothing) && now == kept && only_tomls)
+        || (matches!(scenario, Scenario::OneEdit) && moved == ["src/a/errors.txt"])
+        || (matches!(scenario, Scenario::FailedKeeps) && now == kept);
+    Ok(if holds {
+        String::new()
+    } else {
+        format!("read {read:?}, moved {moved:?}")
+    })
 }
 
 fn subject(scenario: Input) -> Result<Value, Failure> {
@@ -769,7 +770,7 @@ fn compare_scopes(cached: &CheckUseCaseImpl, held: &RepositoryFake) -> Result<()
         let mut found = observed
             .findings
             .iter()
-            .map(|f| &*f.path.0)
+            .map(|file| &*file.path.0)
             .collect::<Vec<_>>();
         found.sort_unstable();
         assert_eq!(found, expected_paths);
@@ -1397,13 +1398,13 @@ fn rule_filter_cold() -> Result<Value, Failure> {
         .clear();
     let by_leaf = check.check(request_for_rules(Fixing::Report, &["second"]))?;
     assert_eq!(finding_rules(&by_leaf.report), vec!["p/second"]);
-    let passed = seen
+    let leaf_rules = seen
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .clone();
-    assert_eq!(passed.len(), 1);
-    assert!(passed[0].iter().any(|id| id == "p/second"));
-    assert!(!passed[0].iter().any(|id| id == "p/marker"));
+    assert_eq!(leaf_rules.len(), 1);
+    assert!(leaf_rules[0].iter().any(|id| id == "p/second"));
+    assert!(!leaf_rules[0].iter().any(|id| id == "p/marker"));
 
     // Repeatable `--rule` combining a Ryo rule and a structural count check.
     let combined = check.check(request_for_rules(
@@ -1424,12 +1425,12 @@ fn rule_filter_cold() -> Result<Value, Failure> {
         finding_rules(&closed.report),
         vec!["p/part#closed", "p/part#closed"]
     );
-    let passed = seen
+    let closed_rules = seen
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .clone();
     assert_eq!(
-        passed,
+        closed_rules,
         vec![vec!["tastemaker-comments".to_owned()]],
         "filtering to `#closed` must prune query rules while retaining built-in comments"
     );
@@ -1437,13 +1438,13 @@ fn rule_filter_cold() -> Result<Value, Failure> {
     // Partial non-segment suffix must not match (`arker` != `p/marker`).
     let partial = check.check(request_for_rules(Fixing::Report, &["arker"]));
     assert!(
-        matches!(partial, Err(CheckError::UnknownRule { ref rule }) if rule == "arker"),
+        matches!(&partial, Err(CheckError::UnknownRule { rule }) if rule == "arker"),
         "partial non-segment suffix must fail with UnknownRule, got {partial:?}"
     );
     // One valid rule plus one typo must fail naming the typo.
     let mixed = check.check(request_for_rules(Fixing::Report, &["marker", "typo-rule"]));
     assert!(
-        matches!(mixed, Err(CheckError::UnknownRule { ref rule }) if rule == "typo-rule"),
+        matches!(&mixed, Err(CheckError::UnknownRule { rule }) if rule == "typo-rule"),
         "mixed valid+typo must fail naming the typo, got {mixed:?}"
     );
     Ok(String::new())
@@ -1537,7 +1538,7 @@ fn rule_filter_warm_cache() -> Result<Value, Failure> {
     // Unknown rule against warm cache must still return `CheckError::UnknownRule` without linting.
     let unknown = cached.check(request_for_rules(Fixing::Report, &["no-such-rule"]));
     assert!(
-        matches!(unknown, Err(CheckError::UnknownRule { ref rule }) if rule == "no-such-rule"),
+        matches!(&unknown, Err(CheckError::UnknownRule { rule }) if rule == "no-such-rule"),
         "unknown rule on warm cache must return UnknownRule, got {unknown:?}"
     );
     Ok(String::new())
@@ -1571,73 +1572,7 @@ fn rule_filter_suppressions() -> Result<Value, Failure> {
             ("src/b/notes.txt", "b\n"),
         ])
     };
-    let make_analysis = || {
-        let mut fake = AnalysisFake::default();
-        fake.invalid.push("MARKER".into());
-        drop(fake.rows.insert(
-            "\" MARKER\"".into(),
-            vec![
-                (
-                    "src/a/errors.txt".into(),
-                    span_of(errors_text, "MARKER").into(),
-                ),
-                (
-                    "src/a/errors.txt".into(),
-                    span_of(errors_text, "MARKER_SUP").into(),
-                ),
-            ],
-        ));
-        drop(fake.rows.insert(
-            "\" MARKER_TWO\"".into(),
-            vec![(
-                "src/a/errors.txt".into(),
-                span_of(errors_text, "SECOND_SUP").into(),
-            )],
-        ));
-        let comment_row = |haystack: &str, comment: &str| {
-            let body = comment.strip_prefix('#').unwrap_or(comment);
-            format!("{},false,{body}", span_of(haystack, comment))
-        };
-        drop(fake.rows.insert(
-            "key(\"span\", \"doc\", \"text\")".into(),
-            vec![
-                    (
-                        "src/a/errors.txt".into(),
-                        comment_row(
-                            errors_text,
-                            "# tastemaker-ignore[p/marker]: accepted marker",
-                        )
-                        .into(),
-                    ),
-                    (
-                        "src/a/errors.txt".into(),
-                        comment_row(
-                            errors_text,
-                            "# tastemaker-ignore[p/second]: accepted second",
-                        )
-                        .into(),
-                    ),
-                    (
-                        "src/a/errors.txt".into(),
-                        comment_row(errors_text, "# tastemaker-ignore[p/marker]: nothing here")
-                            .into(),
-                    ),
-                    (
-                        "src/a/errors.txt".into(),
-                        comment_row(errors_text, "# tastemaker-delete: remove placeholder").into(),
-                    ),
-                    (
-                        "src/a/stray.txt".into(),
-                        comment_row(
-                            stray_text,
-                            "# tastemaker-ignore[p/part#closed]: structural note",
-                        )
-                        .into(),
-                    ),
-                ],
-        ));
-        fake
-    };
+    let make_analysis = || suppression_analysis(errors_text, stray_text);
 
     // 1. Seed a full run (also warming `warm_store` and writing `tastemaker.lock`).
     let warm_store = StoreFake::default();
@@ -1718,15 +1653,88 @@ fn rule_filter_suppressions() -> Result<Value, Failure> {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
-        assert_eq!(passed.len(), 1);
-        assert!(passed[0].iter().any(|id| id == "tastemaker-comments"));
-        if filters == ["tastemaker#ignore"] {
-            assert!(passed[0].iter().any(|id| id == "p/marker"));
-            assert!(passed[0].iter().any(|id| id == "p/second"));
-        } else if filters == ["tastemaker#delete"] {
-            assert!(!passed[0].iter().any(|id| id == "p/marker"));
-            assert!(!passed[0].iter().any(|id| id == "p/second"));
-        }
+        verify_suppression_rules(filters, &passed);
     }
     Ok(String::new())
+}
+
+fn verify_suppression_rules(filters: &[&str], passed: &[Vec<String>]) {
+    assert_eq!(passed.len(), 1);
+    assert!(passed[0].iter().any(|id| id == "tastemaker-comments"));
+    if filters == ["tastemaker#ignore"] {
+        assert!(passed[0].iter().any(|id| id == "p/marker"));
+        assert!(passed[0].iter().any(|id| id == "p/second"));
+    }
+    if filters == ["tastemaker#delete"] {
+        assert!(!passed[0].iter().any(|id| id == "p/marker"));
+        assert!(!passed[0].iter().any(|id| id == "p/second"));
+    }
+}
+
+fn suppression_analysis(errors_text: &str, stray_text: &str) -> AnalysisFake {
+    let mut fake = AnalysisFake::default();
+    fake.invalid.push("MARKER".into());
+    drop(fake.rows.insert(
+        "\" MARKER\"".into(),
+        vec![
+            (
+                "src/a/errors.txt".into(),
+                span_of(errors_text, "MARKER").into(),
+            ),
+            (
+                "src/a/errors.txt".into(),
+                span_of(errors_text, "MARKER_SUP").into(),
+            ),
+        ],
+    ));
+    drop(fake.rows.insert(
+        "\" MARKER_TWO\"".into(),
+        vec![(
+            "src/a/errors.txt".into(),
+            span_of(errors_text, "SECOND_SUP").into(),
+        )],
+    ));
+    let comment_row = |haystack: &str, comment: &str| {
+        let body = comment.strip_prefix('#').unwrap_or(comment);
+        format!("{},false,{body}", span_of(haystack, comment))
+    };
+    drop(fake.rows.insert(
+        "key(\"span\", \"doc\", \"text\")".into(),
+        vec![
+                    (
+                        "src/a/errors.txt".into(),
+                        comment_row(
+                            errors_text,
+                            "# tastemaker-ignore[p/marker]: accepted marker",
+                        )
+                        .into(),
+                    ),
+                    (
+                        "src/a/errors.txt".into(),
+                        comment_row(
+                            errors_text,
+                            "# tastemaker-ignore[p/second]: accepted second",
+                        )
+                        .into(),
+                    ),
+                    (
+                        "src/a/errors.txt".into(),
+                        comment_row(errors_text, "# tastemaker-ignore[p/marker]: nothing here")
+                            .into(),
+                    ),
+                    (
+                        "src/a/errors.txt".into(),
+                        comment_row(errors_text, "# tastemaker-delete: remove placeholder").into(),
+                    ),
+                    (
+                        "src/a/stray.txt".into(),
+                        comment_row(
+                            stray_text,
+                            "# tastemaker-ignore[p/part#closed]: structural note",
+                        )
+                        .into(),
+                    ),
+                ],
+    ));
+    fake
 }

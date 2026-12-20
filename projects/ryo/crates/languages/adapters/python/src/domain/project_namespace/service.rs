@@ -97,7 +97,7 @@ impl<I: Instruments> ProjectNamespaceServicePort for ProjectNamespaceService<I> 
             let PythonFileNote::Recorded(note) = note else {
                 continue;
             };
-            let file_id = FileId::from(u32::try_from(number).unwrap_or(u32::MAX));
+            let file_id = FileId::from(ryo_language::Count::from(number).ordinal());
             roots.extend(self.imported_roots_of(file_id, note));
         }
         ImportedRoots(roots.into_iter().collect())

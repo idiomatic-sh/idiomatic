@@ -777,7 +777,7 @@ where
         let Ok(emit) = ProgramEmitView::from((programs, rule)).0 else {
             return RawRuleRequirements::default();
         };
-        let root_node = PlanNodeId::from(u32::try_from(usize::from(emit.step)).unwrap_or(0_u32));
+        let root_node = PlanNodeId::from(Count::from(usize::from(emit.step)).ordinal());
         let offers = language_offers(language);
         let collected = self.collect_rule_clauses_with(
             ClauseCollectionInput {
@@ -897,9 +897,8 @@ fn rule_cache_slot(cache: &ScreenRequirements, rule: RuleOrdinal) -> &RuleCacheS
             return slot;
         }
     }
-    let mut key = u32::from(rule).saturating_sub(
-        u32::try_from(REQUIREMENT_RULE_PAGES * REQUIREMENT_PAGE_RULES).unwrap_or(u32::MAX),
-    );
+    let mut key = u32::from(rule)
+        .saturating_sub(Count::from(REQUIREMENT_RULE_PAGES * REQUIREMENT_PAGE_RULES).ordinal());
     let mut node = cache
         .overflow
         .get_or_init(|| Box::new(OverflowRuleMap::default()));
@@ -931,8 +930,8 @@ fn raw_target_cell<'a>(
             return cell;
         }
     }
-    let mut key = u32::from(lang.language)
-        .saturating_sub(u32::try_from(REQUIREMENT_LANGUAGE_SLOTS).unwrap_or(u32::MAX));
+    let mut key =
+        u32::from(lang.language).saturating_sub(Count::from(REQUIREMENT_LANGUAGE_SLOTS).ordinal());
     let mut node = slot
         .extra_languages
         .get_or_init(|| Box::new(OverflowTargetMap::default()));

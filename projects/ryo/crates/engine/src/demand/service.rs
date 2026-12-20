@@ -71,7 +71,7 @@ fn full_columns(target: DemandRelation) -> Demand {
         return Demand::Exists;
     }
     let cols: Box<[ColumnNumber]> = (0_usize..width)
-        .map(|idx| ColumnNumber::from(u32::try_from(idx).unwrap_or(u32::MAX)))
+        .map(|idx| ColumnNumber::from(Count::from(idx).ordinal()))
         .collect();
     Demand::Columns(ColumnSet(cols))
 }

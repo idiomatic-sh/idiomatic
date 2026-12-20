@@ -107,7 +107,7 @@ pub(in super::super) fn draft_semantics_from_nodes(
     out.references.clear();
     out.redeclarations.clear();
     out.diagnostics.clear();
-    let readable_bytes = u32::try_from(<&str>::from(readable).len()).unwrap_or(u32::MAX);
+    let readable_bytes = ryo_language::Count::from(<&str>::from(readable).len()).ordinal();
     for diagnostic in &semantic.diagnostics {
         let span = diagnostic
             .labels
@@ -195,7 +195,7 @@ where
         out.references.clear();
         out.redeclarations.clear();
         out.diagnostics.clear();
-        let readable_bytes = u32::try_from(<&str>::from(readable).len()).unwrap_or(u32::MAX);
+        let readable_bytes = ryo_language::Count::from(<&str>::from(readable).len()).ordinal();
         for diagnostic in &semantic.diagnostics {
             let span = diagnostic
                 .labels

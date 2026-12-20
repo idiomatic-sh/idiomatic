@@ -65,7 +65,7 @@ fn diagnoses_in(files: &[FilePath], packages: &Packages) -> Vec<Diagnosed> {
                 return None;
             };
             Some(Diagnosed {
-                file: FileId::from(u32::try_from(at).unwrap_or(u32::MAX)),
+                file: FileId::from(ryo_language::Count::from(at).ordinal()),
                 stage: if validated.iter().any(|said| **said == *refusal.reason.0) {
                     Stage::Validation
                 } else {

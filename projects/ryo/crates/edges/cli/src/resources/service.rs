@@ -57,30 +57,34 @@ where
         let dispatch = &self.dispatch;
         // Convert command panics to outcomes before returning to the recorder, so
         // it can close this attempt even when a provider fails during connection.
-        let invocation = self.kit.measure(CommandPoint::Dispatch.into(), || {
-            std::panic::catch_unwind(AssertUnwindSafe(move || {
-                super::color(&arguments.0);
-                let matches = match super::command().try_get_matches_from(arguments.0) {
-                    Ok(matches) => matches,
-                    Err(error) => return super::usage(&error, mode),
-                };
-                let cli = match <Cli as FromArgMatches>::from_arg_matches(&matches) {
-                    Ok(cli) => cli,
-                    Err(error) => return super::usage(&error, mode),
-                };
-                let edge = Edge {
-                    start: cli.root.map_or_else(|| start.clone(), RootPath::from),
-                    format: cli.output.format(),
-                    mode,
-                };
-                match cli.resource {
-                    Resource::Query(subcommand) => {
-                        QueryDispatchServicePort::run(dispatch, edge, subcommand)
+        let invocation =
+            self.kit.measure(
+                CommandPoint::Dispatch.into(),
+                || match std::panic::catch_unwind(AssertUnwindSafe(move || {
+                    super::color(&arguments.0);
+                    let matches = match super::command().try_get_matches_from(arguments.0) {
+                        Ok(matches) => matches,
+                        Err(error) => return super::usage(&error, mode),
+                    };
+                    let cli = match <Cli as FromArgMatches>::from_arg_matches(&matches) {
+                        Ok(cli) => cli,
+                        Err(error) => return super::usage(&error, mode),
+                    };
+                    let edge = Edge {
+                        start: cli.root.map_or_else(|| start.clone(), RootPath::from),
+                        format: cli.output.format(),
+                        mode,
+                    };
+                    match cli.resource {
+                        Resource::Query(subcommand) => {
+                            QueryDispatchServicePort::run(dispatch, edge, subcommand)
+                        }
                     }
-                }
-            }))
-            .unwrap_or_else(|_| InvocationOutcome::uncaptured(Outcome::Error))
-        });
+                })) {
+                    Ok(invocation) => invocation,
+                    Err(_) => InvocationOutcome::uncaptured(Outcome::Error),
+                },
+            );
         (
             ExitCode::from(invocation.outcome),
             invocation.captured.into_vec(),

@@ -437,9 +437,9 @@ impl<
         let mut row_cells = Vec::with_capacity(width);
         for row_idx in 0_usize..row_count {
             row_cells.clear();
-            let rn = RowNumber::from(u32::try_from(row_idx).unwrap_or(u32::MAX));
+            let rn = RowNumber::from(Count::from(row_idx).ordinal());
             for (col_idx, col) in columns.iter().enumerate() {
-                let cn = ColumnNumber::from(u32::try_from(col_idx).unwrap_or(u32::MAX));
+                let cn = ColumnNumber::from(Count::from(col_idx).ordinal());
                 let cell = reader.cell(rn, cn);
                 let translated = if col.kind == CellKind::Symbol {
                     self.policy.translate_symbol_cell(copy, cell, dst_dict)
@@ -493,17 +493,18 @@ impl<
         let mut words_bound = false;
         for (idx, (&kind, &col_name)) in info.kinds.iter().zip(info.column_names.iter()).enumerate()
         {
-            let col_num = ColumnNumber::from(u32::try_from(idx).unwrap_or(u32::MAX));
+            let col_num = ColumnNumber::from(
+                Count::from(idx)
+                    .checked_fit::<u32>()
+                    .ok_or(FileRefusal::OverBudget)?,
+            );
             let (is_nonempty, fault) = {
                 let raw_reader = buffers.raw(slot);
                 let count = usize::from(raw_reader.rows());
                 let nonempty = count > 0_usize;
                 let cursor = raw_reader.column(col_num);
-                let cells = (0_usize..count).map(|row_index| {
-                    cursor.at(RowNumber::from(
-                        u32::try_from(row_index).unwrap_or(u32::MAX),
-                    ))
-                });
+                let limit = u32::try_from(count).map_err(|_overflow| FileRefusal::OverBudget)?;
+                let cells = (0..limit).map(|row| cursor.at(RowNumber::from(row)));
                 let fault = self
                     .policy
                     .check_column_extent(kind, col_name, cells, meta.bounds)
@@ -722,17 +723,17 @@ impl<
                 })?;
                 let mut words_bound = false;
                 for (idx, col) in schema.columns.iter().enumerate() {
-                    let col_num = ColumnNumber::from(u32::try_from(idx).unwrap_or(u32::MAX));
+                    let col_num = ColumnNumber::from(
+                        u32::try_from(idx).map_err(|_overflow| FileRefusal::OverBudget)?,
+                    );
                     let (nonempty, fault) = {
                         let raw_reader = buffers.raw(&validated);
                         let count = usize::from(raw_reader.rows());
                         let nonempty = count > 0_usize;
                         let cursor = raw_reader.column(col_num);
-                        let cells = (0_usize..count).map(|row_index| {
-                            cursor.at(RowNumber::from(
-                                u32::try_from(row_index).unwrap_or(u32::MAX),
-                            ))
-                        });
+                        let limit =
+                            u32::try_from(count).map_err(|_overflow| FileRefusal::OverBudget)?;
+                        let cells = (0..limit).map(|row| cursor.at(RowNumber::from(row)));
                         let fault = self
                             .policy
                             .check_column_extent(col.kind, col.name, cells, ctx.bounds)

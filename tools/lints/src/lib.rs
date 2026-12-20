@@ -11,6 +11,7 @@ mod boundary;
 mod command_contract;
 mod composition;
 mod construction;
+mod result_swallow;
 
 dylint_linting::dylint_library!();
 

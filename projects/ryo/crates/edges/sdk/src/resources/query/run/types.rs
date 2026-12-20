@@ -49,15 +49,21 @@ impl From<WorkerCount> for u32 {
 /// Converts a host parallelism `Count` into a positive [`WorkerCount`].
 pub(crate) fn host_worker_count() -> WorkerCount {
     let raw = usize::from(connections::host_parallelism());
-    WorkerCount::from(u32::try_from(raw).unwrap_or(u32::MAX).max(1_u32))
+    WorkerCount::from(
+        ryo_table::table::types::Count::from(raw)
+            .ordinal()
+            .max(1_u32),
+    )
 }
 
 /// Clamps `asked` to `host` so oversized requests never spawn excessive OS threads.
 #[must_use = "size worker pool from clamped count"]
 pub(crate) fn clamp_to_host(asked: Workers, host: WorkerCount) -> WorkerCount {
     let cap = u32::from(host).max(1_u32);
-    let requested = u32::try_from(asked.0.get()).unwrap_or(cap);
-    WorkerCount::from(requested.min(cap).max(1_u32))
+    match u32::try_from(asked.0.get()) {
+        Ok(requested) => WorkerCount::from(requested.min(cap)),
+        Err(_) => WorkerCount::from(cap),
+    }
 }
 
 /// Worker execution pool selection supplied to SDK `Linter` and `Runner` constructors.

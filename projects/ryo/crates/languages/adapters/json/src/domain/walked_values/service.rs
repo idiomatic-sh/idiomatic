@@ -285,7 +285,7 @@ where
         let count = usize::from(FileSummary::from(syntax.table).elements);
         model.places.clear();
         model.places.resize(count, Integer::from(0_i64));
-        for id in 0..u32::try_from(count).unwrap_or(u32::MAX) {
+        for id in 0..ryo_language::Count::from(count).ordinal() {
             let container = Position::from(id);
             let counting = match self.view.kind(syntax, container) {
                 Kind::Node(Node::Object) => Counted::Members,

@@ -28,7 +28,7 @@ fn dependencies_are_isolated_external_packages_and_paths_cannot_escape() -> std:
     let project = scratch.path().join("target");
     let external = scratch.path().join("dependencies");
     std::fs::create_dir_all(repository.join("package"))?;
-    std::fs::create_dir(&project)?;
+    std::fs::create_dir_all(&project)?;
     std::fs::write(repository.join("package/spec.toml"), "before")?;
     preparation::dependencies(
         &repository,
@@ -102,7 +102,7 @@ fn dependency_source_and_destination_symlinks_cannot_escape() -> std::io::Result
     let project = scratch.path().join("target");
     let external = scratch.path().join("dependencies");
     std::fs::create_dir_all(repository.join("package"))?;
-    std::fs::create_dir(&project)?;
+    std::fs::create_dir_all(&project)?;
     std::os::unix::fs::symlink(scratch.path(), repository.join("escape"))?;
     std::os::unix::fs::symlink(scratch.path(), project.join("escape"))?;
     ensure(
@@ -145,13 +145,13 @@ fn a_summary_is_independent_of_order_and_names_every_change() -> std::io::Result
     let first = br#"{"passed":false,"findings":[{"rule":"a","path":"x"},{"rule":"b","path":"y"}]}"#;
     let reordered =
         br#"{"findings":[{"path":"y","rule":"b"},{"path":"x","rule":"a"}],"passed":false}"#;
-    let changed =
+    let revised_report =
         br#"{"passed":false,"findings":[{"rule":"a","path":"x"},{"rule":"a","path":"z"}]}"#;
     let summary = summary::of(first, 1)?;
     ensure(summary::of(reordered, 1)?.matches(&summary), || {
         "the order of the findings changes the summary".to_owned()
     })?;
-    let other = summary::of(changed, 1)?;
+    let other = summary::of(revised_report, 1)?;
     ensure(!other.matches(&summary), || {
         "other findings match the summary".to_owned()
     })?;
@@ -182,13 +182,13 @@ fn a_summary_is_independent_of_order_and_names_every_change() -> std::io::Result
         ("/violations/0/path", serde_json::json!("y")),
         ("/violations/0/reused", serde_json::json!(true)),
     ] {
-        let mut changed = cached.clone();
-        let at = changed
+        let mut modified = cached.clone();
+        let at = modified
             .pointer_mut(pointer)
             .ok_or_else(|| std::io::Error::other(format!("the document has no `{pointer}`")))?;
         *at = value;
         ensure(
-            summary::of(&serde_json::to_vec(&changed)?, 0)? != cold,
+            summary::of(&serde_json::to_vec(&modified)?, 0)? != cold,
             || format!("{pointer} does not change the summary"),
         )?;
     }
@@ -224,16 +224,17 @@ fn the_findings_guard_refuses_other_findings_or_exit_codes() -> std::io::Result<
     let file = tempfile::NamedTempFile::new()?;
     let expected: &Path = file.path();
     std::fs::write(expected, summary::of(printed, 1)?.text())?;
-    let total = hold(printed, Some(1), expected)?;
+    let total = hold(printed, Some(1_i32), expected)?;
     ensure(total == 2, || format!("the guard counts {total} findings"))?;
-    let ended = hold(printed, Some(0), expected).map_err(|error| error.to_string());
+    let ended = hold(printed, Some(0_i32), expected).map_err(|error| error.to_string());
     ensure(
         ended
             .as_ref()
             .is_err_and(|error| error.contains("ended with exit code 0, not the `exit_code = 1`")),
         || format!("another exit code is held as {ended:?}"),
     )?;
-    let other = hold(br#"{"findings":[]}"#, Some(1), expected).map_err(|error| error.to_string());
+    let other =
+        hold(br#"{"findings":[]}"#, Some(1_i32), expected).map_err(|error| error.to_string());
     ensure(
         other
             .as_ref()

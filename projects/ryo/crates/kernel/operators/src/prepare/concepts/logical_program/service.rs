@@ -41,7 +41,7 @@ impl<I: Instruments> LogicalProgramServicePort for LogicalProgramService<I> {
     }
     fn node<'p>(&self, program: &mut LogicalProgram<'p>, node: LogicalNode<'p>) -> PlanNodeId {
         let ordinal = program.0.nodes.len();
-        let id = PlanNodeId::from(u32::try_from(ordinal).unwrap_or(u32::MAX));
+        let id = PlanNodeId::from(Count::from(ordinal).ordinal());
         assert_eq!(
             NodeAddress::from(id).0,
             ordinal,

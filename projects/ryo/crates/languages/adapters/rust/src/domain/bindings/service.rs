@@ -358,7 +358,7 @@ impl<
                     .map(move |item| (at, item))
             })
             .map(move |(at, (index, parameter))| {
-                let ordinal = Integer::from(i64::from(u32::try_from(index).unwrap_or(u32::MAX)));
+                let ordinal = Integer::from(i64::from(ryo_language::Count::from(index).ordinal()));
                 if self.navigation.kind(tree, parameter) == Kind::Node(Node::SelfParam) {
                     let (param_kind, refinement_name) = RECEIVER;
                     let refinement =

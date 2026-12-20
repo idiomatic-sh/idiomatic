@@ -120,17 +120,14 @@ where
                         let Some(spec) = specs.get(rule_idx) else {
                             continue;
                         };
-                        let ordinal =
-                            RuleOrdinal::from(u32::try_from(rule_idx).unwrap_or(u32::MAX));
+                        let ordinal = RuleOrdinal::from(checked_ordinal(rule_idx)?);
                         let emit = ProgramEmitView::from((programs, ordinal))
                             .0
                             .map_err(|refusal| DecodeRefusal(refusal.to_string()))?;
                         let plan = ProgramPlanView::from((programs, ordinal))
                             .0
                             .map_err(|refusal| DecodeRefusal(refusal.to_string()))?;
-                        let emit_node = PlanNodeId::from(
-                            u32::try_from(usize::from(emit.step)).unwrap_or(u32::MAX),
-                        );
+                        let emit_node = PlanNodeId::from(checked_ordinal(usize::from(emit.step))?);
                         let shape = PreparedNode::from((plan, emit_node)).shape;
                         let decoded = match &outcome.answer {
                             RuleAnswer::Empty { partial } => self
@@ -169,8 +166,7 @@ where
                     let plan = ProgramPlanView::from((programs, closed.rule))
                         .0
                         .map_err(|refusal| DecodeRefusal(refusal.to_string()))?;
-                    let emit_node =
-                        PlanNodeId::from(u32::try_from(usize::from(emit.step)).unwrap_or(u32::MAX));
+                    let emit_node = PlanNodeId::from(checked_ordinal(usize::from(emit.step))?);
                     let shape = PreparedNode::from((plan, emit_node)).shape;
                     let repo_path = FilePath::default();
                     let mut decoded = match &closed.answer {
@@ -206,4 +202,9 @@ where
                 Ok(combined)
             })
     }
+}
+
+/// Refuse an answer whose ordinal cannot address a prepared plan.
+fn checked_ordinal(index: usize) -> Result<u32, DecodeRefusal> {
+    u32::try_from(index).map_err(|error| DecodeRefusal(error.to_string()))
 }

@@ -52,7 +52,11 @@ impl<I: Instruments> LocateServicePort for LocateService<I> {
             self.starts
                 .offsets
                 .extend(memchr::memchr_iter(b'\n', source).map(|index| {
-                    Offset::from(u32::try_from(index).unwrap_or(u32::MAX).saturating_add(1))
+                    Offset::from(
+                        ryo_table::table::types::Count::from(index)
+                            .ordinal()
+                            .saturating_add(1),
+                    )
                 }));
             self.instruments.leave(span, &[]);
         }
@@ -99,8 +103,16 @@ impl<I: Instruments> LocateServicePort for LocateService<I> {
             String::from_utf8_lossy(prefix).chars().count()
         };
         Place::At {
-            line: Line::from(u32::try_from(line).unwrap_or(u32::MAX).saturating_add(1)),
-            column: LineColumn::from(u32::try_from(column).unwrap_or(u32::MAX).saturating_add(1)),
+            line: Line::from(
+                ryo_table::table::types::Count::from(line)
+                    .ordinal()
+                    .saturating_add(1),
+            ),
+            column: LineColumn::from(
+                ryo_table::table::types::Count::from(column)
+                    .ordinal()
+                    .saturating_add(1),
+            ),
         }
     }
 

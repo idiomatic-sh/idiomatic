@@ -67,10 +67,12 @@ fn physical_tree_column(
         .as_ref()
         .iter()
         .position(|col| col.name == *col_name)?;
-    let physical = columns
-        .get(logical_idx)
-        .copied()
-        .unwrap_or_else(|| ColumnNumber::from(u32::try_from(logical_idx).unwrap_or(u32::MAX)));
+    let physical = match columns.get(logical_idx) {
+        Some(&column) => column,
+        None => ColumnNumber::from(
+            ryo_table::table::types::Count::from(logical_idx).checked_fit::<u32>()?,
+        ),
+    };
     Some(TreeColumnInfo {
         form: *form,
         physical,

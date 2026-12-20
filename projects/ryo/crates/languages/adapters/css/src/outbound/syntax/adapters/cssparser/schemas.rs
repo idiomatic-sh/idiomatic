@@ -250,7 +250,7 @@ fn text_slice(text: &TextBuffer, range: TextRange) -> &str {
 
 /// The offset in the file of a place of the readable stylesheet slice.
 pub(super) fn offset(base: TextIndex, at: TextIndex) -> Offset {
-    Offset::from(u32::try_from(base.0 + at.0).unwrap_or(u32::MAX))
+    Offset::from(ryo_language::Count::from(base.0 + at.0).ordinal())
 }
 
 /// Where the parser is, in bytes from the start of its text.

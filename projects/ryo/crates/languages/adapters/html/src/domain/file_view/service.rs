@@ -78,7 +78,7 @@ impl<
 
     fn elements(&self, tree: &FileColumns) -> impl Iterator<Item = Position> {
         let count =
-            u32::try_from(usize::from(FileSummary::from(tree).elements)).unwrap_or(u32::MAX);
+            ryo_language::Count::from(usize::from(FileSummary::from(tree).elements)).ordinal();
         (0_u32..count).map(Position::from)
     }
 

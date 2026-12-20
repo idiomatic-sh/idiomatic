@@ -100,7 +100,9 @@ impl<I: Instruments> RowKeyServicePort for RowKeyService<I> {
             .measure(GroupingPoint::FirstRows.into(), || {
                 order.0.clear();
                 order.0.extend(
-                    (0..row_len).map(|row| RowNumber::from(u32::try_from(row).unwrap_or(u32::MAX))),
+                    (0..row_len).map(|row| {
+                        RowNumber::from(crate::table::types::Count::from(row).ordinal())
+                    }),
                 );
                 order.0.sort_unstable_by(|&left_row, &right_row| {
                     for col in columns.clone() {

@@ -182,7 +182,7 @@ impl<B: OutputServicePort> EmitServicePort for B {
                 cursor.next = Position::from(u32::from(cursor.next).saturating_add(1));
                 let end = Offset::from(
                     u32::from(cursor.position)
-                        .saturating_add(u32::try_from(usize::from(*length)).unwrap_or(u32::MAX)),
+                        .saturating_add(Count::from(usize::from(*length)).ordinal()),
                 );
                 let from = usize::try_from(u32::from(cursor.position)).unwrap_or(usize::MAX);
                 let to = usize::try_from(u32::from(end)).unwrap_or(usize::MAX);
@@ -353,10 +353,7 @@ impl<I: Instruments, B: OutputServicePort> SourceStreamServicePort for RustPasse
                 let shifted = match schemas::step_of(step) {
                     Step::Error(msg, pos) if bom_len > 0 => Step::Error(
                         msg,
-                        Offset::from(
-                            u32::from(pos)
-                                .saturating_add(u32::try_from(bom_len).unwrap_or(u32::MAX)),
-                        ),
+                        Offset::from(u32::from(pos).saturating_add(Count::from(bom_len).ordinal())),
                     ),
                     other @ (Step::Enter(_) | Step::Token(..) | Step::Exit | Step::Error(..)) => {
                         other

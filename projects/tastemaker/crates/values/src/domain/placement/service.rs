@@ -353,9 +353,9 @@ fn apply(
         .map(|selected| selected.captures.clone())
         .collect::<BTreeSet<_>>();
     let counted = if capture_names.is_empty() {
-        found.len()
+        found.iter().map(|_| 1_i64).sum()
     } else {
-        tuples.len()
+        tuples.iter().map(|_| 1_i64).sum()
     };
     let grouped = grouping(&include);
     if !capture_names.is_empty() {
@@ -418,7 +418,7 @@ fn apply(
         parent,
         identity: Identity(identity_text.0.into()),
         count: entry.count.clone(),
-        counted: Amount(u32::try_from(counted).unwrap_or(u32::MAX)),
+        counted: Amount(counted),
         grouped,
     });
     Ok(())

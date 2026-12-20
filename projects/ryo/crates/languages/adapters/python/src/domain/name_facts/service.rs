@@ -320,7 +320,7 @@ impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort> NameFactsSer
             .iter()
             .position(|each| self.arguments.nodes.id_of(each) == NodePosition::Present(id))
             .unwrap_or(0);
-        Integer::from(i64::try_from(ordinal).unwrap_or(i64::MAX))
+        Integer::from(ryo_language::Count::from(ordinal).integer())
     }
 
     type Recorder = I;
@@ -376,7 +376,7 @@ impl<I: Instruments, G: NodeServicePort, V: NameBatchServicePort, O: Rows<CallAr
                 let at = inputs.nodes.table_id(syntax.tree.segments, place);
                 self.rows.write(Row {
                     call: inputs.nodes.node_cell(syntax, id),
-                    position: Integer::from(i64::try_from(position).unwrap_or(i64::MAX)),
+                    position: Integer::from(ryo_language::Count::from(position).integer()),
                     expression: inputs.nodes.node_cell(syntax, at),
                     passes: match self.passed(expression) {
                         PassedName::Named(name) => inputs.spelling.word(words, name),

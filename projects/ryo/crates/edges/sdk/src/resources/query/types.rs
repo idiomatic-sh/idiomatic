@@ -325,7 +325,7 @@ where
             DispatchLane::Given => self.given.query_batch_with_tally(BatchQueryRequests(batch)),
             DispatchLane::EmptyDiskRoot => {
                 let count = batch.len();
-                let count_num = QueryNumber(i64::try_from(count).unwrap_or(i64::MAX));
+                let count_num = QueryNumber::from(Count::from(count));
                 let mut reasons = BTreeMap::new();
                 let _old = reasons.insert(QueryDiagnostic::from(EMPTY_ROOT_MESSAGE), count_num);
                 QueryBatchReport {

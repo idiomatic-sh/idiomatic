@@ -155,7 +155,7 @@ impl<Voc: NameBatchServicePort, I: Instruments, N: NodeServicePort, Out>
             stringify!(ExpressionTypeWriter.expression_type_rows)
         )));
         for (place, found) in types.iter().enumerate() {
-            let place = Position::from(u32::try_from(place).unwrap_or(u32::MAX));
+            let place = Position::from(ryo_language::Count::from(place).ordinal());
             let id = self.types.types.nodes.table_id(syntax.tree.segments, place);
             self.type_rows(syntax, words, memo, id, found);
         }

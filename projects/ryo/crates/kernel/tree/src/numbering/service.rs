@@ -157,10 +157,8 @@ impl<I: Instruments> NumberingServicePort for NumberingService<I> {
                     ChildPlace {
                         parent: host,
                         ordinal: ChildOrdinal::from(
-                            u32::try_from(
-                                Element::from((&*columns, host)).children.len() + previous,
-                            )
-                            .unwrap_or(u32::MAX),
+                            Count::from(Element::from((&*columns, host)).children.len() + previous)
+                                .ordinal(),
                         ),
                     }
                 }
@@ -537,7 +535,7 @@ fn slot(id: Position) -> StorageIndex {
 
 /// Saturating grammar position assigned to an element slot.
 fn position(index: StorageIndex) -> Position {
-    Position::from(u32::try_from(index).unwrap_or(u32::MAX))
+    Position::from(Count::from(index).ordinal())
 }
 
 /// The parser records inferred positions in ascending order.

@@ -827,7 +827,7 @@ fn waiting_of(
         Answer, ConditionAt, CountCheck, CountMessage, CountUnit, FileSpelling, Identity,
         PairCheck, ScopeIndex,
     };
-    let when = |then: u32, otherwise: u32| Count::When {
+    let when = |then: i64, otherwise: i64| Count::When {
         condition: ConditionName("c".into()),
         then: Amount(then),
         otherwise: Amount(otherwise),
@@ -841,7 +841,7 @@ fn waiting_of(
         unit: CountUnit::Files,
         directory: RepoPath(directory.into()),
     };
-    let count = |count: Count, found: u32, message: CountMessage| CountCheck {
+    let count = |count: Count, found: i64, message: CountMessage| CountCheck {
         rule: check_id("p/t", "count"),
         path: RepoPath("tastemaker.toml".into()),
         scope: ScopeIndex(0),
@@ -1002,13 +1002,13 @@ fn closed_scene() -> tastemaker_values::domain::closing::types::Closings {
         scope: ScopeIndex(scope),
         identity: Identity(name.into()),
     };
-    let candidate = |stray: u32, group: u32, path: &str, home: &str| EnclosedFile {
+    let candidate = |stray: usize, group: usize, path: &str, home: &str| EnclosedFile {
         stray: StrayNumber(stray),
         group: GroupNumber(group),
         path: RepoPath(path.into()),
         home: Prefix(home.into()),
     };
-    let occupancy = |group: u32, scope: usize, prefix: &str, depth: u32| Occupancy {
+    let occupancy = |group: usize, scope: usize, prefix: &str, depth: usize| Occupancy {
         group: GroupNumber(group),
         owner: ScopeIndex(scope),
         prefix: Prefix(prefix.into()),

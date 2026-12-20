@@ -45,7 +45,7 @@ where
         let next = self.reads.children(elements, host).count();
         elements.0.engine.open.push(OpenElement {
             position: host,
-            next: ChildOrdinal::from(u32::try_from(next).unwrap_or(u32::MAX)),
+            next: ChildOrdinal::from(Count::from(next).ordinal()),
         });
         self.instruments.leave(mark, &[]);
     }

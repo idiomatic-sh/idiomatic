@@ -71,7 +71,7 @@ impl From<Option<&FormatParseResult>> for ErrorParts {
         ErrorParts {
             category: NameText::from(category),
             character: error.character,
-            index: Integer::from(i64::try_from(error.index.0).unwrap_or(i64::MAX)),
+            index: Integer::from(ryo_language::Count::from(error.index.0).integer()),
         }
     }
 }
@@ -273,7 +273,7 @@ impl<Voc: NameBatchServicePort, I: Instruments, N: NodeServicePort, Out>
                     .word(words, NameText::from(character)),
                 error_index: error.index,
                 positional_consumption: Integer::from(
-                    i64::try_from(summary.summary.positional_consumption.0).unwrap_or(i64::MAX),
+                    ryo_language::Count::from(summary.summary.positional_consumption.0).integer(),
                 ),
                 mapping_present: Flag::from(summary.summary.mapping_present),
                 dynamic_width: Flag::from(summary.summary.dynamic_width),
@@ -317,7 +317,7 @@ impl<Voc: NameBatchServicePort, I: Instruments, N: NodeServicePort, Out>
                 let conversion = &*field.conversion.0.encode_utf8(&mut buffer);
                 self.rows.write(FormatFieldRow {
                     id: self.grammar.grammar.nodes.node_cell(syntax, id),
-                    ordinal: Integer::from(i64::try_from(field.ordinal.0).unwrap_or(i64::MAX)),
+                    ordinal: Integer::from(ryo_language::Count::from(field.ordinal.0).integer()),
                     argument_kind: self.grammar.grammar.spelling.fixed_word(
                         words,
                         memo,

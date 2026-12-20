@@ -155,7 +155,7 @@ impl<
         let mut used = 0;
         // Written from the last slot back, one digit a slot, until the value is spent.
         for (slot, count) in digits.iter_mut().rev().zip(1..) {
-            *slot = b'0' + u8::try_from(value % 10).unwrap_or(0);
+            *slot = b'0' + (value % 10).to_le_bytes()[0];
             value /= 10;
             used = count;
             if value == 0 {
@@ -342,7 +342,7 @@ impl<
                 name: self.number(
                     tree,
                     symbols,
-                    ChildOrdinal::from(u32::try_from(index).unwrap_or(u32::MAX)),
+                    ChildOrdinal::from(ryo_language::Count::from(index).ordinal()),
                 ),
                 named: at,
                 from: self.navigation.start(tree, at),

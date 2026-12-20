@@ -24,7 +24,7 @@ impl From<StepSchema<'_>> for Step {
             StrStep::Exit => Self::Exit,
             StrStep::Error { msg, pos } => Self::Error(
                 ParserMessage(msg.into()),
-                Offset::from(u32::try_from(pos).unwrap_or(u32::MAX)),
+                Offset::from(Count::from(pos).ordinal()),
             ),
         }
     }

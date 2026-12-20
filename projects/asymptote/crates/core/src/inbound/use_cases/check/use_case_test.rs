@@ -499,24 +499,7 @@ fn initial(scene: Input) -> Scenario {
             ),
             ..scenario()
         },
-        Scene::StdoutFailure | Scene::LongStderrFailure => {
-            let mut tools = crate::outbound::tools::fixtures::fake::ToolsFake::default().answering(
-                "lint",
-                2,
-                "diagnostic only on stdout",
-            );
-            if matches!(scene, Scene::LongStderrFailure) {
-                for answer in tools.answers.values_mut() {
-                    answer.stderr = crate::outbound::tools::types::Captured(
-                        "first important error\n".repeat(400).into(),
-                    );
-                }
-            }
-            Scenario {
-                tools: std::sync::Arc::new(tools),
-                ..scenario()
-            }
-        }
+        Scene::StdoutFailure | Scene::LongStderrFailure => stdout_failure(scene),
         Scene::ExitStatusBothStreams => exit_tail_scenario(
             asymptote_values::domain::manifest::types::Output::ExitStatus,
             "stdout detail\n",
@@ -1216,61 +1199,8 @@ fn told(scene: Input) -> Result<String, Failure> {
                 .write("src/a.rs", "fn a() {}\nfn b() {}\n// more\n");
             said(&scenario, request())
         }
-        Scene::Accepted | Scene::SinceAccepted => {
-            let first = use_case(&scenario).check(request())?;
-            let lock = std::sync::Arc::clone(&scenario.lock);
-            let made = accepting(
-                &[],
-                &first.outcome.new,
-                &Provenance::Unknown,
-                &Day("2026-10-19".into()),
-                Some(&Reason("why".into())),
-                &|key| lock.id(key),
-            );
-            let operation = Operation {
-                parents: Vec::new(),
-                covers: Vec::new(),
-                accepted: made.records,
-                removed: Vec::new(),
-                perf: Vec::new(),
-                perf_removed: Vec::new(),
-            };
-            // The accepting operation's id is not needed: the check reads the lock back through the same fake.
-            lock.append(&operation)?;
-            let asked = if matches!(scene, Scene::SinceAccepted) {
-                CheckRequest {
-                    against: Against::Since(Revision("origin/main".into())),
-                    ..request()
-                }
-            } else {
-                request()
-            };
-            said(&scenario, asked)
-        }
-        Scene::SinceResolvedStale | Scene::SinceResolvedDrained => {
-            let first = use_case(&scenario).check(request())?;
-            let accepted = up(&scenario)
-                .up(up_request(Selectors::default()))
-                .expect("up accepts the findings");
-            assert_eq!(accepted.recorded.len(), 2, "both findings recorded");
-            assert_eq!(first.outcome.new.len(), 2, "two findings reported");
-            let clean = with_sarif(scenario, reading(LOG, Vec::new()));
-            let diff_request = CheckRequest {
-                against: Against::Since(Revision("origin/main".into())),
-                ..request()
-            };
-            if matches!(scene, Scene::SinceResolvedStale) {
-                said(&clean, diff_request)
-            } else {
-                let stale = use_case(&clean).check(diff_request.clone())?;
-                assert_eq!(stale.outcome.resolved.len(), 2, "both findings resolved");
-                let drained = down(&clean)
-                    .down(down_request())
-                    .expect("down drains the resolved findings");
-                assert_eq!(drained.dropped.len(), 2, "both findings drained");
-                said(&clean, diff_request)
-            }
-        }
+        Scene::Accepted | Scene::SinceAccepted => accepted_check(&scenario, scene),
+        Scene::SinceResolvedStale | Scene::SinceResolvedDrained => resolved_check(scenario, scene),
         Scene::SinceLockOnly => since_lock_only(scenario),
         Scene::Since | Scene::Detached => said(
             &scenario,
@@ -1856,4 +1786,82 @@ fn refuses() {
 #[test]
 fn fails() {
     run(CASES, Word::Fails, subject);
+}
+
+fn stdout_failure(scene: Input) -> Scenario {
+    let mut tools = crate::outbound::tools::fixtures::fake::ToolsFake::default().answering(
+        "lint",
+        2,
+        "diagnostic only on stdout",
+    );
+    if matches!(scene, Scene::LongStderrFailure) {
+        for answer in tools.answers.values_mut() {
+            answer.stderr = crate::outbound::tools::types::Captured(
+                "first important error\n".repeat(400).into(),
+            );
+        }
+    }
+    Scenario {
+        tools: std::sync::Arc::new(tools),
+        ..scenario()
+    }
+}
+
+fn accepted_check(scenario: &Scenario, scene: Input) -> Result<String, Failure> {
+    let first = use_case(scenario).check(request())?;
+    let lock = std::sync::Arc::clone(&scenario.lock);
+    let made = accepting(
+        &[],
+        &first.outcome.new,
+        &Provenance::Unknown,
+        &Day("2026-10-19".into()),
+        Some(&Reason("why".into())),
+        &|key| lock.id(key),
+    );
+    let operation = Operation {
+        parents: Vec::new(),
+        covers: Vec::new(),
+        accepted: made.records,
+        removed: Vec::new(),
+        perf: Vec::new(),
+        perf_removed: Vec::new(),
+    };
+    // The accepting operation's id is not needed: the check reads the lock back through the same fake.
+    lock.append(&operation)?;
+    let asked = if matches!(scene, Scene::SinceAccepted) {
+        CheckRequest {
+            against: Against::Since(Revision("origin/main".into())),
+            ..request()
+        }
+    } else {
+        request()
+    };
+    said(scenario, asked)
+}
+
+fn resolved_check(scenario: Scenario, scene: Input) -> Result<String, Failure> {
+    let first = use_case(&scenario).check(request())?;
+    let accepted = up(&scenario).up(up_request(Selectors::default()));
+    assert!(
+        matches!(&accepted, Ok(report) if report.recorded.len() == 2),
+        "expected two recorded findings, got {accepted:?}"
+    );
+    assert_eq!(first.outcome.new.len(), 2, "two findings reported");
+    let clean = with_sarif(scenario, reading(LOG, Vec::new()));
+    let diff_request = CheckRequest {
+        against: Against::Since(Revision("origin/main".into())),
+        ..request()
+    };
+    if matches!(scene, Scene::SinceResolvedStale) {
+        said(&clean, diff_request)
+    } else {
+        let stale = use_case(&clean).check(diff_request.clone())?;
+        assert_eq!(stale.outcome.resolved.len(), 2, "both findings resolved");
+        let drained = down(&clean).down(down_request());
+        assert!(
+            matches!(&drained, Ok(report) if report.dropped.len() == 2),
+            "expected two drained findings, got {drained:?}"
+        );
+        said(&clean, diff_request)
+    }
 }

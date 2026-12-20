@@ -161,12 +161,14 @@ impl<P: PlanSnapshots, I: Instruments, D: InternServicePort> ProgramSnapshotServ
                             PlanOrigin::Restored(index) => PlanPoolId(index.0),
                             PlanOrigin::Shared if state.shared_build.is_some() => PlanPoolId(0),
                             PlanOrigin::Individual | PlanOrigin::Shared => {
-                                let id = PlanPoolId(u32::try_from(plans.len()).unwrap_or(u32::MAX));
+                                let id = PlanPoolId(u32::try_from(plans.len()).map_err(
+                                    |_overflow| ProgramsSnapshotFault::CapacityExceeded,
+                                )?);
                                 plans.push(self.plans.snapshot_prepared(&record.plan));
                                 id
                             }
                         };
-                        AdmittedRecordSnapshot {
+                        Ok(AdmittedRecordSnapshot {
                             plan_id,
                             rule_bases: record.bases.to_vec(),
                             rule_hosted: record.hosted.to_vec(),
@@ -175,9 +177,9 @@ impl<P: PlanSnapshots, I: Instruments, D: InternServicePort> ProgramSnapshotServ
                                 None => OptionalRuleCut::Absent,
                                 Some(cut) => OptionalRuleCut::Cut(cut.clone()),
                             },
-                        }
+                        })
                     })
-                    .collect();
+                    .collect::<Result<_, ProgramsSnapshotFault>>()?;
 
                 let catalogs = snap_catalogs(&state.catalogs);
 
@@ -192,7 +194,10 @@ impl<P: PlanSnapshots, I: Instruments, D: InternServicePort> ProgramSnapshotServ
                     .collect();
 
                 Ok(ProgramsSnapshot {
-                    symbols: self.dictionaries.snapshot_frozen(&state.symbols),
+                    symbols: self
+                        .dictionaries
+                        .snapshot_frozen(&state.symbols)
+                        .map_err(|_overflow| ProgramsSnapshotFault::CapacityExceeded)?,
                     absent: state.absent,
                     plans,
                     catalogs,

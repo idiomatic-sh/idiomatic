@@ -41,7 +41,7 @@ fn width(tree: &WalkedTree<'_>, field: Position) -> Count {
 
 /// The place of the parameter `offset` places after the first of a field that starts `before` places into its list.
 fn place(before: Count, offset: Count) -> Integer {
-    Integer::from(i64::try_from(usize::from(before) + usize::from(offset)).unwrap_or(i64::MAX))
+    Integer::from(Count::from(usize::from(before) + usize::from(offset)).integer())
 }
 
 /// Project rows using the worker's signatures lookup.

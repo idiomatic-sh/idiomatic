@@ -473,7 +473,7 @@ impl<I: Instruments, N: InternNamesServicePort> BuildLexicalServicePort
         )));
         reset_lexical(model, names);
         for (index, node) in tree.nodes.iter().copied().enumerate() {
-            let at = Position::from(u32::try_from(index).unwrap_or(u32::MAX));
+            let at = Position::from(Count::from(index).ordinal());
             let name = if let AnyNodeRef::ExprName(name) = node {
                 self.names.intern(names, NameText::from(name.id.as_str()))
             } else if let AnyNodeRef::ExprAttribute(attribute) = node {

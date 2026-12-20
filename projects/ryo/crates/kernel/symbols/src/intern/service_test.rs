@@ -503,7 +503,8 @@ fn snapshot_and_restore_round_trips_empty_compact_wide_and_reserved() {
     let symbols = symbols(Off);
     let empty = FrozenDictionary::default();
     let empty_restored = symbols
-        .restore_frozen(symbols.snapshot_frozen(&empty))
+        .snapshot_frozen(&empty)
+        .and_then(|snapshot| symbols.restore_frozen(snapshot))
         .expect("restore empty");
     assert_eq!(symbols.count(&empty_restored), 0.into());
 
@@ -515,7 +516,8 @@ fn snapshot_and_restore_round_trips_empty_compact_wide_and_reserved() {
     let alpha = symbols.intern(&mut compact_dict, b"alpha".as_slice().into());
     let compact_frozen = symbols.freeze(compact_dict);
     let compact_restored = symbols
-        .restore_frozen(symbols.snapshot_frozen(&compact_frozen))
+        .snapshot_frozen(&compact_frozen)
+        .and_then(|snapshot| symbols.restore_frozen(snapshot))
         .expect("restore compact");
     assert_eq!(
         symbols.count(&compact_restored),
@@ -555,7 +557,8 @@ fn snapshot_and_restore_round_trips_empty_compact_wide_and_reserved() {
     let extra = symbols.intern(&mut layer2, b"layered_extra".as_slice().into());
     let final_frozen = symbols.freeze(layer2);
     let restored = symbols
-        .restore_frozen(symbols.snapshot_frozen(&final_frozen))
+        .snapshot_frozen(&final_frozen)
+        .and_then(|snapshot| symbols.restore_frozen(snapshot))
         .expect("restore wide");
     assert_eq!(symbols.count(&restored), symbols.count(&final_frozen));
     assert_eq!(
@@ -704,7 +707,7 @@ fn snapshot_membership_checks_do_not_duplicate_explicit_lookup_measurements() {
     let frozen = symbols.freeze(layer);
     assert_eq!(symbols.find(&frozen, word), TextLookup::Found(ordinary));
     let snapshot = symbols.snapshot_frozen(&frozen);
-    assert_eq!(snapshot.reserved, vec![reserved]);
+    assert_eq!(snapshot.map(|image| image.reserved), Ok(vec![reserved]));
     let recording = recorder.snapshot().expect("closed spans");
     let points = &recording.threads[&std::thread::current().id()].points;
     assert_eq!(points["symbols.find"].calls, 1);
@@ -714,7 +717,7 @@ fn snapshot_membership_checks_do_not_duplicate_explicit_lookup_measurements() {
 impl PartialEq for FrozenDictionary {
     fn eq(&self, other: &Self) -> bool {
         let observer = symbols(Off);
-        observer.snapshot_frozen(self) == observer.snapshot_frozen(other)
+        matches!((observer.snapshot_frozen(self), observer.snapshot_frozen(other)), (Ok(left), Ok(right)) if left == right)
     }
 }
 impl PartialEq for Dictionary {
@@ -755,7 +758,7 @@ fn check(service: &impl InternServicePort) {
     assert_eq!(service.text(&origin, 3.into()), print);
     assert_eq!(service.find(&origin, print), TextLookup::Found(3.into()));
     let actual = service.share(&words);
-    assert_eq!(service.snapshot_frozen(&actual), snapshot);
+    assert_eq!(service.snapshot_frozen(&actual), Ok(snapshot.clone()));
     assert_eq!(service.restore_frozen(snapshot.clone()), Ok(actual.clone()));
     let vacant = DictionarySnapshot {
         bytes: DictionaryBytes(vec![]),

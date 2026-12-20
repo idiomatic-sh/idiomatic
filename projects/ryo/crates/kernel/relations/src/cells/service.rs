@@ -4,6 +4,7 @@ use super::types::{EncodingPoint, PlaceNumber, WorkerNumber};
 use crate::catalog::types::CatalogMembership;
 use crate::cells::interface::RelationsItem;
 use crate::cells::types::{FileId, Flag, Integer, Locatedness, Name, NodeId, Value};
+use crate::terms::types::Symbol;
 use core::fmt::{Display, Formatter, Result as FmtResult};
 use instrumentation::{Instruments, PointName};
 use ryo_table::table::types::{ByteSpan, CellKind, CellWord, Half, Offset, Position};
@@ -34,15 +35,11 @@ fn joined(high: Half, low: Half) -> CellWord {
 }
 /// Read the high 32 bits.
 fn high(word: CellWord) -> Half {
-    u32::try_from(u64::from(word) >> 32_u32)
-        .unwrap_or(u32::MAX)
-        .into()
+    word.high()
 }
 /// Read the low 32 bits.
 fn low(word: CellWord) -> Half {
-    u32::try_from(u64::from(word) & u64::from(u32::MAX))
-        .unwrap_or(u32::MAX)
-        .into()
+    word.low()
 }
 impl PartialEq for Name {
     fn eq(&self, other: &Self) -> bool {
@@ -116,11 +113,17 @@ impl<I: Instruments> CellsServicePort for CellsService<I> {
     #[inline]
     fn decode(&self, kind: CellKind, word: CellWord) -> Value {
         let raw = u64::from(word);
-        let narrow = u32::try_from(raw).unwrap_or(u32::MAX);
+
         match kind {
             CellKind::Node => Value::Node(raw.into()),
-            CellKind::Symbol => Value::Symbol(narrow.into()),
-            CellKind::File => Value::File(narrow.into()),
+            CellKind::Symbol => Value::Symbol(match u32::try_from(raw) {
+                Ok(bits) => bits.into(),
+                Err(_) => Symbol::NO_SYMBOL,
+            }),
+            CellKind::File => Value::File(match u32::try_from(raw) {
+                Ok(bits) => bits.into(),
+                Err(_) => FileId::NO_FILE,
+            }),
             CellKind::Span => Value::Span(ByteSpan {
                 start: Offset::from(u32::from(high(word))),
                 end: Offset::from(u32::from(low(word))),

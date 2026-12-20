@@ -109,11 +109,18 @@ fn number_cell(number: u32) -> Cell {
     Cell::Number(HostNumber(i64::from(number)))
 }
 
+/// Convert an in-memory ordinal to a signed host cell without losing identity.
+fn index_cell(index: usize) -> Result<Cell, AnalysisError> {
+    i64::try_from(index)
+        .map(|value| Cell::Number(HostNumber(value)))
+        .map_err(engine)
+}
+
 /// The relations of a verdict call: what the scenarios expected and found, what their `only` names, the rules they
 /// prove and every rule and check their checks ran.
 fn verdict(
     rows: &tastemaker_values::domain::scenario_judging::types::VerdictRows,
-) -> Vec<HostRelation> {
+) -> Result<Vec<HostRelation>, AnalysisError> {
     use tastemaker_values::domain::scenario_judging::constants::{
         EVALUATED, EXPECTED, FINDING, FINDING_PATH, FOUND, FULL, LINE, ONLY, ONLY_RULE, OWN, PLACE,
         RULE, SCENARIO,
@@ -125,7 +132,7 @@ fn verdict(
             .map(|row| HostRow(vec![number_cell(row.scenario.0), text_cell(&row.rule.0)]))
             .collect::<Vec<_>>()
     };
-    vec![
+    Ok(vec![
         hosted(
             EXPECTED,
             &[
@@ -138,15 +145,15 @@ fn verdict(
             rows.expected
                 .iter()
                 .map(|row| {
-                    HostRow(vec![
+                    Ok(HostRow(vec![
                         number_cell(row.scenario.0),
-                        number_cell(row.finding.0),
+                        index_cell(row.finding.0)?,
                         text_cell(&row.rule.0),
                         text_cell(&row.path.0),
                         number_cell(row.line.0),
-                    ])
+                    ]))
                 })
-                .collect(),
+                .collect::<Result<_, AnalysisError>>()?,
         ),
         hosted(
             FOUND,
@@ -161,16 +168,16 @@ fn verdict(
             rows.found
                 .iter()
                 .map(|row| {
-                    HostRow(vec![
+                    Ok(HostRow(vec![
                         number_cell(row.scenario.0),
-                        number_cell(row.finding.0),
+                        index_cell(row.finding.0)?,
                         text_cell(&row.rule.0),
                         text_cell(&row.full.0),
                         text_cell(&row.path.0),
                         number_cell(row.line.0),
-                    ])
+                    ]))
                 })
-                .collect(),
+                .collect::<Result<_, AnalysisError>>()?,
         ),
         hosted(
             ONLY,
@@ -178,13 +185,13 @@ fn verdict(
             rows.only
                 .iter()
                 .map(|row| {
-                    HostRow(vec![
+                    Ok(HostRow(vec![
                         number_cell(row.scenario.0),
-                        number_cell(row.place.0),
+                        index_cell(row.place.0)?,
                         text_cell(&row.only.0),
-                    ])
+                    ]))
                 })
-                .collect(),
+                .collect::<Result<_, AnalysisError>>()?,
         ),
         hosted(OWN, &[(SCENARIO, number), (RULE, text)], rules(&rows.own)),
         hosted(
@@ -192,22 +199,23 @@ fn verdict(
             &[(SCENARIO, number), (RULE, text)],
             rules(&rows.evaluated),
         ),
-    ]
+    ])
 }
 
 /// The relations of a count call: the counts and pairs a check left waiting, each with its bounds, and what each
 /// condition they read answered; a flag or an answer as the number the count queries read.
-fn counts(rows: &tastemaker_values::domain::judging::types::CountRows) -> Vec<HostRelation> {
+fn counts(
+    rows: &tastemaker_values::domain::judging::types::CountRows,
+) -> Result<Vec<HostRelation>, AnalysisError> {
     use tastemaker_values::domain::judging::constants::{
         CONDITION, CONDITION_ANSWER, ELSE_MAX, ELSE_MIN, ENTRY_NUMBER, FOUND, HOLDS, HOLDS_NO,
         HOLDS_UNANSWERED, HOLDS_YES, IDENTITY, KIND_COUNT, KIND_PAIR, MAX, MIN, PAIR_FLAG,
         SCOPE_INDEX, TEMPLATE_ENTRY, THEN_MAX, THEN_MIN,
     };
     use tastemaker_values::domain::judging::types::EntryKind;
-    use tastemaker_values::domain::scopes::types::{Answer, ScopeIndex};
+    use tastemaker_values::domain::scopes::types::Answer;
     let (number, text) = (HostKind::Number, HostKind::Text);
-    let scope = |at: ScopeIndex| number_cell(u32::try_from(at.0).unwrap_or(u32::MAX));
-    vec![
+    Ok(vec![
         hosted(
             TEMPLATE_ENTRY,
             &[
@@ -227,25 +235,25 @@ fn counts(rows: &tastemaker_values::domain::judging::types::CountRows) -> Vec<Ho
             rows.entries
                 .iter()
                 .map(|row| {
-                    HostRow(vec![
+                    Ok(HostRow(vec![
                         number_cell(row.entry.0),
-                        scope(row.scope),
+                        index_cell(row.scope.0)?,
                         text_cell(&row.identity.0),
                         number_cell(match row.kind {
                             EntryKind::Count => KIND_COUNT,
                             EntryKind::Pair => KIND_PAIR,
                         }),
-                        number_cell(row.found.0),
+                        Cell::Number(HostNumber(row.found.0)),
                         text_cell(&row.condition.0),
-                        number_cell(row.bounds.min.0),
-                        number_cell(row.bounds.max.0),
-                        number_cell(row.then.min.0),
-                        number_cell(row.then.max.0),
-                        number_cell(row.otherwise.min.0),
-                        number_cell(row.otherwise.max.0),
-                    ])
+                        Cell::Number(HostNumber(row.bounds.min.0)),
+                        Cell::Number(HostNumber(row.bounds.max.0)),
+                        Cell::Number(HostNumber(row.then.min.0)),
+                        Cell::Number(HostNumber(row.then.max.0)),
+                        Cell::Number(HostNumber(row.otherwise.min.0)),
+                        Cell::Number(HostNumber(row.otherwise.max.0)),
+                    ]))
                 })
-                .collect(),
+                .collect::<Result<_, AnalysisError>>()?,
         ),
         hosted(
             CONDITION_ANSWER,
@@ -253,54 +261,54 @@ fn counts(rows: &tastemaker_values::domain::judging::types::CountRows) -> Vec<Ho
             rows.conditions
                 .iter()
                 .map(|row| {
-                    HostRow(vec![
-                        scope(row.scope),
+                    Ok(HostRow(vec![
+                        index_cell(row.scope.0)?,
                         text_cell(&row.condition.0),
                         number_cell(match row.holds {
                             Answer::Holds => HOLDS_YES,
                             Answer::Fails => HOLDS_NO,
                             Answer::Unanswered => HOLDS_UNANSWERED,
                         }),
-                    ])
+                    ]))
                 })
-                .collect(),
+                .collect::<Result<_, AnalysisError>>()?,
         ),
     ]
     .into_iter()
-    .chain(closings(&rows.closings))
-    .collect()
+    .chain(closings(&rows.closings)?)
+    .collect())
 }
 
 /// The relations of the closed query: the closed directories and the files beneath them, the files templates place and the
 /// `tastemaker.toml` files, the instances nested in the directories and the directories their scopes placed files in.
-fn closings(rows: &tastemaker_values::domain::closing::types::Closings) -> Vec<HostRelation> {
+fn closings(
+    rows: &tastemaker_values::domain::closing::types::Closings,
+) -> Result<Vec<HostRelation>, AnalysisError> {
     use tastemaker_values::domain::closing::constants::{
         CLOSED_DIR, CLOSED_UNDER, DEPTH, GROUP, HOME, LAST, NESTED_DIR, OCCUPIED, OWN_FILE, OWNER,
         PATH, PLACED_FILE, PREFIX, STRAY,
     };
     let (number, text) = (HostKind::Number, HostKind::Text);
-    let scope = |at: tastemaker_values::domain::scopes::types::ScopeIndex| {
-        number_cell(u32::try_from(at.0).unwrap_or(u32::MAX))
-    };
-    vec![
+    Ok(vec![
         hosted(
             CLOSED_DIR,
             &[(GROUP, number), (PREFIX, text), (LAST, number)],
             rows.directories
                 .iter()
                 .map(|row| {
-                    HostRow(vec![
-                        number_cell(row.group.0),
+                    Ok(HostRow(vec![
+                        index_cell(row.group.0)?,
                         text_cell(
                             &tastemaker_values::domain::closing::service::prefix_of(&row.directory)
                                 .0,
                         ),
-                        row.owners
-                            .last()
-                            .map_or_else(|| number_cell(0), |owner| scope(owner.scope)),
-                    ])
+                        row.owners.last().map_or_else(
+                            || Ok(number_cell(0)),
+                            |owner| index_cell(owner.scope.0),
+                        )?,
+                    ]))
                 })
-                .collect(),
+                .collect::<Result<_, AnalysisError>>()?,
         ),
         hosted(
             CLOSED_UNDER,
@@ -308,14 +316,14 @@ fn closings(rows: &tastemaker_values::domain::closing::types::Closings) -> Vec<H
             rows.candidates
                 .iter()
                 .map(|row| {
-                    HostRow(vec![
-                        number_cell(row.stray.0),
-                        number_cell(row.group.0),
+                    Ok(HostRow(vec![
+                        index_cell(row.stray.0)?,
+                        index_cell(row.group.0)?,
                         text_cell(&row.path.0),
                         text_cell(&row.home.0),
-                    ])
+                    ]))
                 })
-                .collect(),
+                .collect::<Result<_, AnalysisError>>()?,
         ),
         hosted(
             PLACED_FILE,
@@ -338,8 +346,13 @@ fn closings(rows: &tastemaker_values::domain::closing::types::Closings) -> Vec<H
             &[(GROUP, number), (PREFIX, text)],
             rows.nested
                 .iter()
-                .map(|row| HostRow(vec![number_cell(row.group.0), text_cell(&row.prefix.0)]))
-                .collect(),
+                .map(|row| {
+                    Ok(HostRow(vec![
+                        index_cell(row.group.0)?,
+                        text_cell(&row.prefix.0),
+                    ]))
+                })
+                .collect::<Result<_, AnalysisError>>()?,
         ),
         hosted(
             OCCUPIED,
@@ -352,16 +365,16 @@ fn closings(rows: &tastemaker_values::domain::closing::types::Closings) -> Vec<H
             rows.occupied
                 .iter()
                 .map(|row| {
-                    HostRow(vec![
-                        number_cell(row.group.0),
-                        scope(row.owner),
+                    Ok(HostRow(vec![
+                        index_cell(row.group.0)?,
+                        index_cell(row.owner.0)?,
                         text_cell(&row.prefix.0),
-                        number_cell(row.depth.0),
-                    ])
+                        index_cell(row.depth.0)?,
+                    ]))
                 })
-                .collect(),
+                .collect::<Result<_, AnalysisError>>()?,
         ),
-    ]
+    ])
 }
 
 /// A param's value as the SDK binds it: a list of whole numbers is numbers, a list of lists is sets of text, any other
@@ -460,10 +473,10 @@ fn inline(value: &Value) -> toml_edit::Value {
     match value {
         Value::Text(text) => toml_edit::Value::from(&*text.0),
         Value::Whole(number) => toml_edit::Value::from(number.0),
-        Value::Float(text) => text
-            .0
-            .parse::<toml_edit::Value>()
-            .unwrap_or_else(|_unparsed| toml_edit::Value::from(&*text.0)),
+        Value::Float(text) => match text.0.parse::<toml_edit::Value>() {
+            Ok(parsed) => parsed,
+            Err(_) => toml_edit::Value::from(&*text.0),
+        },
         Value::Flag(FlagValue::Yes) => toml_edit::Value::from(true),
         Value::Flag(FlagValue::No) => toml_edit::Value::from(false),
         Value::List(items) => {
@@ -626,8 +639,8 @@ fn convert_request(request: AnalysisRequest) -> Result<LintRequest, AnalysisErro
         hosted: std::iter::once(placed(&request.placed))
             .chain(match &request.hosted {
                 Hosted::Nothing => Vec::new(),
-                Hosted::Verdict(rows) => verdict(rows),
-                Hosted::Counts(rows) => counts(rows),
+                Hosted::Verdict(rows) => verdict(rows)?,
+                Hosted::Counts(rows) => counts(rows)?,
             })
             .collect(),
         corpus: match request.corpus {

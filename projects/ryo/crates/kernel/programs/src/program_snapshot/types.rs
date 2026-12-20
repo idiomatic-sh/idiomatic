@@ -175,6 +175,8 @@ pub struct ProgramsSnapshot {
 pub enum ProgramsSnapshotFault {
     /// Only refusal-free loads may be snapshotted and cached.
     HasRefusals,
+    /// A plan number or dictionary offset cannot be encoded in the snapshot.
+    CapacityExceeded,
 }
 
 /// Why a [`ProgramsSnapshot`] could not be restored into a [`crate::load::types::Programs`].

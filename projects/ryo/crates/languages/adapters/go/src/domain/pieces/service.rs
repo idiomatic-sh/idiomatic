@@ -30,7 +30,7 @@ impl<I: Instruments, G: GrammarSpanServicePort> PiecesService<I, G> {
 
 impl<I: Instruments, G: GrammarSpanServicePort> NodePiecesServicePort for PiecesService<I, G> {
     fn node(&self, pieces: &mut AstPieces, kind: Node, from: ByteIndex, to: ByteIndex) {
-        let order = PieceOrder(u32::try_from(pieces.nodes.len()).unwrap_or(u32::MAX));
+        let order = PieceOrder(ryo_language::Count::from(pieces.nodes.len()).ordinal());
         pieces.nodes.push(Placed {
             kind,
             start: from,

@@ -155,7 +155,7 @@ pub(super) fn collect_split_carried(split_cut: &Cut) -> SplitCarried {
     let mut pairs = Vec::with_capacity(split_cut.crossing.len());
     let mut nodes = CarriedNodeSet::default();
     for (cross_idx, crossing) in split_cut.crossing.iter().enumerate() {
-        let node = PlanNodeId::from(u32::try_from(usize::from(crossing.step)).unwrap_or(u32::MAX));
+        let node = PlanNodeId::from(Count::from(usize::from(crossing.step)).ordinal());
         let _ins = nodes.0.insert(node);
         pairs.push(CarriedInputNode {
             input: InputNumber::from(cross_idx),

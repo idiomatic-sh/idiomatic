@@ -161,19 +161,18 @@ where
                 };
                 let push_row =
                     |col_idx: &mut FactColumnIndex, key_word: CellWord, val_word: CellWord| {
-                        let stored = Position::from(
-                            u32::try_from(u64::from(key_word))
-                                .unwrap_or(MAX_FACT_BITMASK_KEY)
-                                .min(MAX_FACT_BITMASK_KEY),
-                        );
-                        let idx_u32 =
-                            u32::try_from(col_idx.positions.len()).unwrap_or(LITERAL_LIST_END);
+                        let Ok(key) = u32::try_from(u64::from(key_word)) else {
+                            return false;
+                        };
+                        let stored = Position::from(key);
+                        let idx_u32 = Count::from(col_idx.positions.len()).ordinal();
                         let prev = col_idx
                             .heads
                             .insert(IndexedWord(u64::from(val_word)), PosLink(idx_u32))
                             .unwrap_or(end);
                         col_idx.previous.push(prev);
                         col_idx.positions.push(stored);
+                        true
                     };
                 match (key_cursor.direct_slice(), val_cursor.direct_slice()) {
                     (DirectSlice::Contiguous(keys), DirectSlice::Contiguous(vals)) => {
@@ -181,7 +180,9 @@ where
                             return DomainMemoAnswer::Unconstrained;
                         }
                         for (&key_word, &val_word) in keys.iter().zip(vals.iter()).take(row_count) {
-                            push_row(&mut built, key_word, val_word);
+                            if !push_row(&mut built, key_word, val_word) {
+                                return DomainMemoAnswer::Unconstrained;
+                            }
                         }
                     }
                     (DirectSlice::Contiguous(_) | DirectSlice::Translated, _) => {
@@ -189,7 +190,9 @@ where
                             let Some(row) = words::row_number(Count::from(row_idx)) else {
                                 return DomainMemoAnswer::Unconstrained;
                             };
-                            push_row(&mut built, key_cursor.at(row), val_cursor.at(row));
+                            if !push_row(&mut built, key_cursor.at(row), val_cursor.at(row)) {
+                                return DomainMemoAnswer::Unconstrained;
+                            }
                         }
                     }
                 }

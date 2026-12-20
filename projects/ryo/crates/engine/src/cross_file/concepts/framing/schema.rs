@@ -40,13 +40,17 @@ impl<'a> TryFrom<(&'a Programs, RuleOrdinal)> for RulePlan<'a> {
         let emit = ProgramEmitView::from((programs, rule))
             .0
             .map_err(|error| FileRefusal::Project(ProjectRefusal::from(error.to_string())))?;
-        let node = PlanNodeId::from(u32::try_from(usize::from(emit.step)).unwrap_or(u32::MAX));
+        let node = PlanNodeId::from(
+            u32::try_from(usize::from(emit.step)).map_err(|_overflow| FileRefusal::OverBudget)?,
+        );
         let shape = PreparedNode::from((plan, node)).shape;
         let cols = Shape::as_ref(shape);
         let mut keys = Vec::with_capacity(emit.key.len());
         for key_name in &emit.key {
             if let Some(pos) = cols.iter().position(|col| col.name == *key_name) {
-                keys.push(ColumnNumber::from(u32::try_from(pos).unwrap_or(u32::MAX)));
+                keys.push(ColumnNumber::from(
+                    u32::try_from(pos).map_err(|_overflow| FileRefusal::OverBudget)?,
+                ));
             }
         }
         Ok(Self {

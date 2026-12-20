@@ -45,7 +45,7 @@ impl From<(&FrameColoring, &FxHashSet<PlanNodeId>, PlanNodeId)> for FrameSlot {
                 }
             }
         };
-        FrameSlot(u32::try_from(slot_usize).unwrap_or(u32::MAX))
+        FrameSlot(ryo_table::table::types::Count::from(slot_usize).ordinal())
     }
 }
 

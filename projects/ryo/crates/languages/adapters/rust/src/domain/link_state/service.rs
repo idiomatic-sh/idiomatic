@@ -36,14 +36,19 @@ impl<I: Instruments> LinkStateServicePort for LinkStateService<I> {
                 let listed = names
                     .into_iter()
                     .map(|name| {
-                        let index = files
-                            .binary_search_by(|file| file.as_ref().cmp(&*name.0))
-                            .unwrap_or_else(|_| {
-                                let assigned = next;
-                                next += 1;
-                                assigned
-                            });
-                        (name, FileId::from(u32::try_from(index).unwrap_or(u32::MAX)))
+                        let index = if let Ok(found) =
+                            files.binary_search_by(|file| file.as_ref().cmp(&*name.0))
+                        {
+                            found
+                        } else {
+                            let assigned = next;
+                            next += 1;
+                            assigned
+                        };
+                        (
+                            name,
+                            FileId::from(ryo_language::Count::from(index).ordinal()),
+                        )
                     })
                     .collect();
                 Located {

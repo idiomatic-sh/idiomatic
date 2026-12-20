@@ -140,14 +140,14 @@ where
             self.rows.write(RawFormatSegmentRow {
                 id: nodes.node_cell(syntax, id),
                 segment: nodes.node_cell(syntax, *token),
-                segment_ordinal: Integer::from(i64::try_from(ordinal).unwrap_or(i64::MAX)),
+                segment_ordinal: Integer::from(ryo_language::Count::from(ordinal).integer()),
                 dialect: spelling.fixed_word(words, read.memo, NameText::from(PERCENT_STRING)),
                 outcome: spelling.fixed_word(words, read.memo, summary.outcome),
                 error_category: spelling.fixed_word(words, read.memo, errors.category),
                 error_character: spelling.word(words, NameText::from(character)),
                 error_index: errors.index,
                 positional_consumption: Integer::from(
-                    i64::try_from(summary.summary.positional_consumption.0).unwrap_or(i64::MAX),
+                    ryo_language::Count::from(summary.summary.positional_consumption.0).integer(),
                 ),
                 mapping_present: Flag::from(summary.summary.mapping_present),
                 dynamic_width: Flag::from(summary.summary.dynamic_width),

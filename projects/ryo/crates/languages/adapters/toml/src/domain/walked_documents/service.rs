@@ -465,7 +465,7 @@ fn record_mapping(
         id,
         kind,
         owner,
-        ordinal: Integer::from(i64::try_from(usize::from(ordinal)).unwrap_or(i64::MAX)),
+        ordinal: Integer::from(Count::from(usize::from(ordinal)).integer()),
     });
 }
 
@@ -481,6 +481,6 @@ fn record_element(
         occurrence,
         kind,
         owner,
-        ordinal: Integer::from(i64::try_from(usize::from(ordinal)).unwrap_or(i64::MAX)),
+        ordinal: Integer::from(Count::from(usize::from(ordinal)).integer()),
     });
 }

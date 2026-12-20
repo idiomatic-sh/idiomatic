@@ -74,7 +74,7 @@ impl<D: Dictionaries, I: Instruments, E: ElementReads, S: SymbolTable> FileViewS
     }
 
     fn visited(&self, elements: &Elements, scope: VisitScope) -> impl Iterator<Item = Position> {
-        let own = u32::try_from(self.elements.positions(elements).count()).unwrap_or(u32::MAX);
+        let own = ryo_language::Count::from(self.elements.positions(elements).count()).ordinal();
         let end = match scope {
             VisitScope::WithExpansions => u32::from(self.elements.end_of(elements)),
             VisitScope::OwnOnly => own,

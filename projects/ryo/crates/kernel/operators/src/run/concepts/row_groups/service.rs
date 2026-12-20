@@ -194,10 +194,10 @@ impl<I: Instruments, P: ProjectionOutput> RowGroupsServicePort for RowGroupsServ
 /// when a caller's machine-sized count exceeds the representable number.
 impl From<AggregateCount> for CellWord {
     fn from(AggregateCount(count): AggregateCount) -> Self {
-        i64::try_from(usize::from(count))
-            .unwrap_or(i64::MAX)
-            .cast_unsigned()
-            .into()
+        let Ok(number) = i64::try_from(usize::from(count)) else {
+            return i64::MAX.cast_unsigned().into();
+        };
+        number.cast_unsigned().into()
     }
 }
 

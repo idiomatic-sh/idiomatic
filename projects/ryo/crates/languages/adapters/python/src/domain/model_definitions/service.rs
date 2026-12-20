@@ -348,7 +348,7 @@ impl<
             )
         } else {
             let head = written.split(DOT).next().unwrap_or_default();
-            let length = u32::try_from(head.len()).unwrap_or(u32::MAX);
+            let length = Count::from(head.len()).ordinal();
             let FoundName::Code(code) = self.names.find(names, NameText::from(head)) else {
                 return BuiltDefinition::Undefined;
             };
@@ -557,7 +557,7 @@ impl<
         model.of_node.resize(count, NO_DEFINITION);
         for at in &lexical.binders {
             if let BuiltDefinition::Defined(found) = self.definition(lexical, names, tree, *at) {
-                let code = DefinitionCode(u32::try_from(model.all.len()).unwrap_or(u32::MAX));
+                let code = DefinitionCode(Count::from(model.all.len()).ordinal());
                 if let Some(slot) = model
                     .of_node
                     .get_mut(usize::from(self.lexical.index_of(*at)))
@@ -569,7 +569,7 @@ impl<
         }
         model
             .sorted
-            .extend((0..u32::try_from(model.all.len()).unwrap_or(u32::MAX)).map(DefinitionCode));
+            .extend((0..Count::from(model.all.len()).ordinal()).map(DefinitionCode));
         let all = &model.all;
         model.sorted.sort_unstable_by_key(|code| {
             all.get(usize::from(*code))

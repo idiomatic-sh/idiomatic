@@ -149,7 +149,7 @@ where
             let base = usize::from(FileSummary::from(file.table).errors);
             for (offset, diag) in semantics.diagnostics.iter().enumerate() {
                 let ordinal = ChildOrdinal::from(
-                    u32::try_from(base.saturating_add(offset)).unwrap_or(u32::MAX),
+                    ryo_language::Count::from(base.saturating_add(offset)).ordinal(),
                 );
                 let message = Symbol::from(u32::from(
                     reader

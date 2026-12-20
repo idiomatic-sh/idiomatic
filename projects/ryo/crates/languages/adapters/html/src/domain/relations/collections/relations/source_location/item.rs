@@ -41,7 +41,7 @@ fn fill_line_starts(source: ByteSlice<'_>, starts: &mut Vec<Offset>) {
         let next = at + 1_usize;
         let newline = byte == b'\n' || (byte == b'\r' && text.get(next) != Some(&b'\n'));
         if newline {
-            starts.push(Offset::from(u32::try_from(next).unwrap_or(u32::MAX)));
+            starts.push(Offset::from(ryo_language::Count::from(next).ordinal()));
         }
     }
 }
@@ -56,7 +56,7 @@ fn place(starts: &[Offset], offset: Offset) -> SourcePoint {
         .copied()
         .unwrap_or_else(|| Offset::from(0_u32));
     SourcePoint {
-        line: Integer::from(i64::try_from(line).unwrap_or(i64::MAX)),
+        line: Integer::from(ryo_language::Count::from(line).integer()),
         column: Integer::from(i64::from(
             u32::from(offset).saturating_sub(u32::from(start)),
         )),

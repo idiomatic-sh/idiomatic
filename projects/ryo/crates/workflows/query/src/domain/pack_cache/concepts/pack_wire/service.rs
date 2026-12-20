@@ -88,7 +88,7 @@ impl<I: Instruments> PackWireServicePort for PackWireService<I> {
     fn write_u64(&self, encoded: &mut WireOwnedBytes, value: WireU64) {
         let mut rem = value.0;
         loop {
-            let low = u8::try_from(rem & 0x7F_u64).unwrap_or(0_u8);
+            let low = rem.to_le_bytes()[0] & 0x7F;
             rem >>= 7_u32;
             if rem == 0_u64 {
                 encoded.0.push(low);

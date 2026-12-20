@@ -130,7 +130,7 @@ fn project_node_columns(native: &[NameRef<'_>], target: &Shape) -> Vec<ColumnNum
                 .iter()
                 .position(|&name| <&str>::from(name) == col.name.as_ref())
                 .unwrap_or(fallback);
-            ColumnNumber::from(u32::try_from(idx).unwrap_or(u32::MAX))
+            ColumnNumber::from(ryo_table::table::types::Count::from(idx).ordinal())
         })
         .collect()
 }
@@ -146,7 +146,7 @@ fn project_named_columns(native: &[NameText<'_>], target: &Shape) -> Vec<ColumnN
                 .iter()
                 .position(|&name| <&str>::from(name) == col.name.as_ref())
                 .unwrap_or(fallback);
-            ColumnNumber::from(u32::try_from(idx).unwrap_or(u32::MAX))
+            ColumnNumber::from(ryo_table::table::types::Count::from(idx).ordinal())
         })
         .collect()
 }

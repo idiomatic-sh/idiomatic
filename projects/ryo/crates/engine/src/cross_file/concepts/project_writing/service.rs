@@ -341,9 +341,9 @@ where
             column_cells.0.clear();
             column_cells.0.reserve(row_count);
             if let Some(block) = self.packed {
-                let col_num = ColumnNumber::from(u32::try_from(col_idx).unwrap_or(u32::MAX));
+                let col_num = ColumnNumber::from(Count::from(col_idx).ordinal());
                 for row_idx in 0_usize..row_count {
-                    let row_num = RowNumber::from(u32::try_from(row_idx).unwrap_or(u32::MAX));
+                    let row_num = RowNumber::from(Count::from(row_idx).ordinal());
                     let raw = block.cell(row_num, col_num);
                     let out_cell = match kind {
                         CellKind::File if u64::from(raw) == NULL_WORD => null_cell,
@@ -523,20 +523,30 @@ where
                 return Err(SliceFailure::MissingWriter);
             };
             let table = entry.writer.finish();
-            let Some(key_col_idx) = entry.kinds.iter().position(|&kind| kind == CellKind::File)
-            else {
+            let (Ok(width), Some(key_col_idx)) = (
+                u32::try_from(entry.kinds.len()),
+                entry
+                    .kinds
+                    .iter()
+                    .position(|&kind| kind == CellKind::File)
+                    .and_then(|index| Count::from(index).checked_fit::<u32>()),
+            ) else {
                 self.store.release(table);
                 self.release(kept);
                 return Err(SliceFailure::Unpackable);
             };
-            let key_col = ColumnNumber::from(u32::try_from(key_col_idx).unwrap_or(u32::MAX));
+            let key_col = ColumnNumber::from(key_col_idx);
             let mut by_file: BTreeMap<FilePath, Vec<RowNumber>> = BTreeMap::new();
             let bad_path = {
                 let reader = self.store.read(&table);
                 let row_count = usize::from(reader.rows());
                 let mut invalid = false;
                 for row_idx in 0_usize..row_count {
-                    let rn = RowNumber::from(u32::try_from(row_idx).unwrap_or(u32::MAX));
+                    let Ok(row) = u32::try_from(row_idx) else {
+                        invalid = true;
+                        break;
+                    };
+                    let rn = RowNumber::from(row);
                     let file_raw = u64::from(reader.cell(rn, key_col));
                     let path = if file_raw == NULL_WORD {
                         None
@@ -561,9 +571,7 @@ where
             }
             let shape = self.owner.catalog_shape(rel);
             let prepared = self.store.prepare(&shape);
-            let all_cols: Vec<ColumnNumber> = (0_usize..entry.kinds.len())
-                .map(|i| ColumnNumber::from(u32::try_from(i).unwrap_or(u32::MAX)))
-                .collect();
+            let all_cols: Vec<ColumnNumber> = (0..width).map(ColumnNumber::from).collect();
             let mut blocks: FxHashMap<FilePath, S::Packed> = FxHashMap::default();
             for (path, rows) in by_file {
                 let mut sub_writer = self.store.write(&prepared, RowCount::from(rows.len()));

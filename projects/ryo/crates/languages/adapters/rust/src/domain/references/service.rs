@@ -407,7 +407,7 @@ impl<
                     pending.as_mut().and_then(Iterator::next)
                 {
                     let position =
-                        Integer::from(i64::from(u32::try_from(ordinal).unwrap_or(u32::MAX)));
+                        Integer::from(i64::from(ryo_language::Count::from(ordinal).ordinal()));
                     let passed = self.passed(&tree, argument);
                     return Some(CallArgumentRow {
                         call: self.cells.node_id(tree.file, callee),
@@ -479,7 +479,7 @@ impl<
                     .take_while(|each| *each != at)
                     .filter(|each| self.navigation.kind(&tree, *each) == Kind::Node(Node::Attr))
                     .count();
-                let ordinal = Integer::from(i64::from(u32::try_from(before).unwrap_or(u32::MAX)));
+                let ordinal = Integer::from(i64::from(ryo_language::Count::from(before).ordinal()));
                 let arguments = self.attribute_arguments(&tree, symbols, at);
                 Some(DecoratesRow {
                     occurrence: self.cells.node_id(tree.file, at),

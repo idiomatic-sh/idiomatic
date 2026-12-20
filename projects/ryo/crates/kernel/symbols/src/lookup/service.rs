@@ -199,7 +199,7 @@ fn find_slot(words: &SymbolSlots, text: TextBytes<'_>, hash: SpellingHash) -> Op
         }
         OrdinaryIndex::Wide(index) => index,
     };
-    let size = u32::try_from(raw_text.len()).unwrap_or(u32::MAX);
+    let size = raw_text.len();
     if let Some(key) = Option::<SpellingBits>::from(text) {
         return wide
             .find(hash.0, |entry| {
@@ -250,9 +250,6 @@ fn find_slot(words: &SymbolSlots, text: TextBytes<'_>, hash: SpellingHash) -> Op
     wide.find(hash.0, |entry| {
         if entry.length.0 != size {
             return false;
-        }
-        if size == u32::MAX {
-            return spelling(words, entry.slot) == text;
         }
         let start = usize::try_from(entry.key_or_offset.0).unwrap_or(usize::MAX);
         words

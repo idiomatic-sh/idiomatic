@@ -4,7 +4,7 @@ use super::errors::TableError;
 use super::interface::TableServicePort;
 use super::schema::{ColumnNumber, Shape};
 use super::types::{
-    ByteSpan, CellColumn, CellWord, ColumnName, Half, NameText, Offset, ReservedWords,
+    ByteSpan, CellColumn, CellWord, ColumnName, Count, Half, NameText, Offset, ReservedWords,
     TranslationPoint, WordMap, WordRenumbering,
 };
 use crate::row_key::interface::RowKeyServicePort;
@@ -16,6 +16,71 @@ use std::ops::Index;
 use zerocopy::IntoBytes as _;
 
 use std::sync::Arc;
+
+impl Count {
+    /// A lookup outside the table's ordinal range has no matching row.
+    #[must_use]
+    pub fn checked_fit<T>(self) -> Option<T>
+    where
+        T: TryFrom<usize>,
+    {
+        let Ok(value) = T::try_from(self.0) else {
+            return None;
+        };
+        Some(value)
+    }
+
+    /// Read a position in a table whose ordinals are already bounded by its format.
+    ///
+    /// # Panics
+    /// A position above the format limit would alias an existing row.
+    #[must_use]
+    #[track_caller]
+    pub fn ordinal(self) -> u32 {
+        let [first, second, third, fourth, ..] = self.0.to_le_bytes();
+        let ordinal = u32::from_le_bytes([first, second, third, fourth]);
+        assert_eq!(
+            usize::try_from(ordinal),
+            Ok(self.0),
+            "table ordinal exceeds 32 bits"
+        );
+        ordinal
+    }
+
+    /// Encode a slice position as a signed cell.
+    ///
+    /// # Panics
+    /// Counts beyond the maximum slice length cannot be represented as signed cells.
+    #[must_use]
+    pub fn integer(self) -> i64 {
+        #[cfg(target_pointer_width = "32")]
+        {
+            i64::from(self.ordinal())
+        }
+        #[cfg(target_pointer_width = "64")]
+        {
+            let number = i64::from_le_bytes(self.0.to_le_bytes());
+            assert!(number >= 0, "count exceeds signed cell width");
+            number
+        }
+    }
+}
+
+impl CellWord {
+    /// Upper half of a packed word, independent of the host byte order.
+    #[must_use]
+    pub fn high(self) -> Half {
+        let [_, _, _, _, first, second, third, fourth] = self.0.to_le_bytes();
+        Half::from(u32::from_le_bytes([first, second, third, fourth]))
+    }
+
+    /// Lower half of a packed word, independent of the host byte order.
+    #[must_use]
+    pub fn low(self) -> Half {
+        let [first, second, third, fourth, ..] = self.0.to_le_bytes();
+        Half::from(u32::from_le_bytes([first, second, third, fourth]))
+    }
+}
 
 // A borrowed [CellWord] must hash identically to the reference engine's [u64],
 // including the hasher call boundaries for empty and multiword slices.

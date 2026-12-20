@@ -67,8 +67,8 @@ impl<D: InternServicePort, Tab: TableServicePort, I: Instruments> FileRelationsS
             cache
                 .base_words
                 .reserve(usize::try_from(base_len).unwrap_or(0_usize));
-            for offset in 0_u64..base_len {
-                let id = TextId::from(u32::try_from(offset).unwrap_or(u32::MAX));
+            for id in (0..=u32::MAX).take_while(|&id| u64::from(id) < base_len) {
+                let id = TextId::from(id);
                 let run_id = self
                     .dictionaries
                     .intern(run_dict, TextBytes::from(&base[id]));
@@ -79,9 +79,9 @@ impl<D: InternServicePort, Tab: TableServicePort, I: Instruments> FileRelationsS
         }
         let end = u64::from(TextCount::from(file_dict));
         let next_start = base_len.saturating_add(u64::try_from(cache.own_words.len()).unwrap_or(0));
-        if end > next_start {
-            for offset in next_start..end {
-                let id = TextId::from(u32::try_from(offset).unwrap_or(u32::MAX));
+        if let Ok(first) = u32::try_from(next_start) {
+            for id in (first..=u32::MAX).take_while(|&id| u64::from(id) < end) {
+                let id = TextId::from(id);
                 let run_id = self
                     .dictionaries
                     .intern(run_dict, TextBytes::from(&file_dict[id]));
@@ -133,8 +133,8 @@ impl<D: InternServicePort, Tab: TableServicePort, I: Instruments> FileRelationsS
             self.dictionaries
                 .intern(run_words, TextBytes::from(normalized.as_bytes()))
         };
-        let span_start = u32::try_from(start_idx).unwrap_or(u32::MAX);
-        let span_end = u32::try_from(end_idx).unwrap_or(u32::MAX);
+        let span_start = Count::from(start_idx).ordinal();
+        let span_end = Count::from(end_idx).ordinal();
         let span_word = (u64::from(span_start) << 32_u32) | u64::from(span_end);
         let line_word = u64::try_from(usize::from(line_num)).unwrap_or(u64::MAX);
         LineCells {

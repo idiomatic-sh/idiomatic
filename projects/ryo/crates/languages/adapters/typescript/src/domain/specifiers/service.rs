@@ -35,7 +35,7 @@ impl<I: Instruments> SpecifiersService<I> {
 
 impl<I: Instruments> SpecifiersServicePort for SpecifiersService<I> {
     fn file_id(&self, place: FilePlace) -> FileId {
-        FileId::from(u32::try_from(place.0).unwrap_or(u32::MAX))
+        FileId::from(ryo_language::Count::from(place.0).ordinal())
     }
 
     fn normalized(&self, base: Directory<'_>, path: RepositoryPath<'_>) -> NormalizedCandidate {

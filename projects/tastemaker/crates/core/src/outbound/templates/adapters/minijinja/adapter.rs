@@ -117,13 +117,13 @@ struct BoundedWriter {
 }
 
 impl std::io::Write for BoundedWriter {
-    fn write(&mut self, chunk: &[u8]) -> std::io::Result<usize> {
-        if self.buffer.0.len().saturating_add(chunk.len()) > self.limit.0 {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if self.buffer.0.len().saturating_add(buf.len()) > self.limit.0 {
             self.status = OutputStatus::Exceeded;
             return Err(std::io::Error::other(OUTPUT_TOO_LARGE));
         }
-        self.buffer.0.extend_from_slice(chunk);
-        Ok(chunk.len())
+        self.buffer.0.extend_from_slice(buf);
+        Ok(buf.len())
     }
 
     fn flush(&mut self) -> std::io::Result<()> {

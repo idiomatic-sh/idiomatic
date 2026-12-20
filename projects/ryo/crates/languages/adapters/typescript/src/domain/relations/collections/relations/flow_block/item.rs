@@ -28,7 +28,7 @@ ryo_language::fills! {
         };
         for (number, block) in flow.blocks.iter().enumerate() {
             rows.write(Row {
-                block: Integer::from(i64::try_from(number).unwrap_or(i64::MAX)),
+                block: Integer::from(ryo_language::Count::from(number).integer()),
                 reachable: block.reachable,
                 live: block.live,
                 implicit_return: block.implicit_return,

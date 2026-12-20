@@ -176,14 +176,13 @@ fn within(spans: &[ByteSpan], at: ByteOffset) -> Commentary {
 #[must_use]
 pub fn line_of(lines: &SourceLines, offset: ByteOffset) -> LineIndex {
     let line = lines.starts.partition_point(|start| *start <= offset);
-    LineIndex(u32::try_from(line.max(1)).unwrap_or(u32::MAX))
+    LineIndex(line.max(1))
 }
 
 /// Whether line `line` holds code.
 #[must_use]
 pub fn holds_code(lines: &SourceLines, line: LineIndex) -> LineCode {
-    usize::try_from(line.0)
-        .unwrap_or(usize::MAX)
+    line.0
         .checked_sub(1)
         .and_then(|index| lines.code.get(index))
         .copied()
@@ -193,7 +192,7 @@ pub fn holds_code(lines: &SourceLines, line: LineIndex) -> LineCode {
 /// Whether the line holding byte `offset` of `text` has code before it.
 #[must_use]
 pub fn code_before(lines: &SourceLines, text: SourceText<'_>, offset: ByteOffset) -> LineCode {
-    let line = usize::try_from(line_of(lines, offset).0).unwrap_or(1);
+    let line = line_of(lines, offset).0;
     let start = lines.starts.get(line - 1).map_or(0, |start| start.0);
     let found = text
         .0
@@ -215,9 +214,8 @@ pub fn code_before(lines: &SourceLines, text: SourceText<'_>, offset: ByteOffset
 /// line of code a syntax node starts with are passed over; any other comment is kept, as written.
 fn first_code(lines: &SourceLines, text: SourceText<'_>, region: Region) -> LineIndex {
     let text = text.0;
-    let start_line = region.start_line.0;
-    let Some(line_start) = usize::try_from(start_line)
-        .unwrap_or(usize::MAX)
+    let start_line = usize::try_from(region.start_line.0).unwrap_or(usize::MAX);
+    let Some(line_start) = start_line
         .checked_sub(1)
         .and_then(|index| lines.starts.get(index))
     else {
@@ -251,11 +249,14 @@ fn first_code(lines: &SourceLines, text: SourceText<'_>, region: Region) -> Line
 #[must_use]
 pub fn code_region(lines: &SourceLines, text: SourceText<'_>, region: Region) -> Region {
     let line = first_code(lines, text, region);
-    if line.0 == region.start_line.0 || line.0 > region.end_line.0 {
+    let Ok(number) = u32::try_from(line.0) else {
+        return region;
+    };
+    if number == region.start_line.0 || number > region.end_line.0 {
         return region;
     }
-    let indent = usize::try_from(line.0)
-        .unwrap_or(usize::MAX)
+    let indent = line
+        .0
         .checked_sub(1)
         .and_then(|index| lines.starts.get(index))
         .map_or(0, |start| {
@@ -266,9 +267,12 @@ pub fn code_region(lines: &SourceLines, text: SourceText<'_>, region: Region) ->
                 .take_while(|character| *character != '\n' && character.is_whitespace())
                 .count()
         });
+    let Ok(column) = u32::try_from(indent + 1) else {
+        return region;
+    };
     Region {
-        start_line: Line(line.0),
-        start_column: Column(u32::try_from(indent + 1).unwrap_or(1)),
+        start_line: Line(number),
+        start_column: Column(column),
         ..region
     }
 }
@@ -277,7 +281,7 @@ pub fn code_region(lines: &SourceLines, text: SourceText<'_>, region: Region) ->
 /// reach of an ignore all read the same line.
 #[must_use]
 pub fn shown_line(lines: &SourceLines, text: SourceText<'_>, region: Region) -> LineIndex {
-    LineIndex(code_region(lines, text, region).start_line.0)
+    LineIndex(usize::try_from(code_region(lines, text, region).start_line.0).unwrap_or(usize::MAX))
 }
 
 /// The files among `comments` read for their ignores: those one of whose line comments writes the marker. A file whose

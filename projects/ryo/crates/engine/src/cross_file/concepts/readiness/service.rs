@@ -159,7 +159,11 @@ where
 
             let mut places = Vec::with_capacity(row_count);
             for row_idx in 0_usize..row_count {
-                let rn = RowNumber::from(u32::try_from(row_idx).unwrap_or(u32::MAX));
+                let rn = RowNumber::from(
+                    Count::from(row_idx)
+                        .checked_fit::<u32>()
+                        .ok_or(FileRefusal::OverBudget)?,
+                );
                 for &col in &span_cols {
                     locate::validate_span_cell(reader.cell(rn, col), absent_span)?;
                 }
@@ -200,7 +204,7 @@ where
                             if raw == NULL_WORD || raw == u64::from(absent_span) {
                                 continue;
                             }
-                            let start = u32::try_from(raw >> 32_u32).unwrap_or(u32::MAX);
+                            let start = u32::from(CellWord::from(raw).high());
                             let end =
                                 usize::try_from(raw & u64::from(u32::MAX)).unwrap_or(usize::MAX);
                             if end <= raw_bytes.len() {
