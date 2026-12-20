@@ -31,6 +31,7 @@ use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::types::WordMap;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::collections::BTreeMap;
+use std::hash::Hash;
 
 use crate::compare::types::AnswerBank;
 use crate::kernels::schema::GraphScratch;
@@ -651,7 +652,7 @@ fn shrink_worklist(queue: &mut WorkQueue, cap: Count) {
 /// Shrink an oversized `FxHashMap` back to `cap`.
 fn shrink_map<K, V>(map: &mut FxHashMap<K, V>, cap: Count)
 where
-    K: Eq + std::hash::Hash,
+    K: Eq + Hash,
 {
     let limit = usize::from(cap);
     if map.capacity() > limit {
@@ -662,7 +663,7 @@ where
 /// Shrink an oversized `FxHashSet` back to `cap`.
 fn shrink_set<K>(set: &mut FxHashSet<K>, cap: Count)
 where
-    K: Eq + std::hash::Hash,
+    K: Eq + Hash,
 {
     let limit = usize::from(cap);
     if set.capacity() > limit {
