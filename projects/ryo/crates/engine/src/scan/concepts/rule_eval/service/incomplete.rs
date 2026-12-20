@@ -76,9 +76,9 @@ where
     ) {
         match source {
             BoundSource::Tree { relation, .. } => {
-                if ctx.syntax_rejected == Presence::Present {
-                    push_incomplete(seen_out, out, node_id, IncompleteScope::File(ctx.file));
-                }
+                // Structural tree relations (`syntax-tree`, `syntax-child`, etc.) reflect the
+                // parser's actual recovered tree and are only partial when explicitly reported in
+                // `partials`.
                 let rel_name = CapturedName::from((ctx.catalog, *relation)).0;
                 if ctx.sets.catalog.contains(relation)
                     || rel_name
@@ -99,6 +99,9 @@ where
                     || rel_name
                         .as_ref()
                         .is_some_and(|name| ctx.sets.named.contains(name))
+                    || (ctx.syntax_rejected == Presence::Present
+                        && CatalogView::from((ctx.catalog, *relation)).tree_reading
+                            != TreeReading::Filled)
                 {
                     push_incomplete(
                         seen_out,
@@ -106,12 +109,6 @@ where
                         node_id,
                         catalog_scope(ctx.catalog, *relation, ctx.file),
                     );
-                }
-                if ctx.syntax_rejected == Presence::Present
-                    && CatalogView::from((ctx.catalog, *relation)).tree_reading
-                        != TreeReading::Filled
-                {
-                    push_incomplete(seen_out, out, node_id, IncompleteScope::File(ctx.file));
                 }
             }
             BoundSource::Other => {
@@ -123,7 +120,7 @@ where
         }
     }
 
-    /// Builds [`IncompleteRead`] entries for every partial or syntax-incomplete input reaching `root`.
+    /// Builds [`IncompleteRead`] entries for every partial input reaching `root`.
     pub(super) fn build_incomplete_reads(
         &self,
         plan: &PreparedProgram,

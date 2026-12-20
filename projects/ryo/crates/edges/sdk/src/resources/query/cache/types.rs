@@ -2,6 +2,7 @@
 
 use super::connections::QueryCacheConnections;
 use super::constants::MEMORY;
+use crate::domain::cache::types::PackCacheDirectory;
 use core::fmt::{Display, Formatter, Result as FmtResult};
 use instrumentation::PointName;
 use ryo_language::author::types::{Bytes, FilePath, RootPath};
@@ -203,16 +204,6 @@ pub enum PackBuild {
     Running,
     /// Scope packs to an explicit build identity.
     Explicit(PackBuildIdentity),
-}
-
-/// Directory hosting on-disk `.ryopack` rule packs.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct PackCacheDirectory(pub PathBuf);
-
-impl From<PathBuf> for PackCacheDirectory {
-    fn from(value: PathBuf) -> Self {
-        Self(value)
-    }
 }
 
 /// Checked directory and build identity for on-disk `.ryopack` caching.

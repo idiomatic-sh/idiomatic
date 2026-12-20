@@ -1909,7 +1909,7 @@ where
         let GroupedCrossFileRequests {
             rule_requests,
             groups: cf_groups,
-        } = group_cross_file_requests(&plan.closed_rules, &selected_per_rule, rules);
+        } = group_cross_file_requests(&plan.closed_rules, &selected_per_rule, rules, files);
         let file_languages = self
             .service
             .classify_slot_languages(&slot.files, slot.source_language);
@@ -4678,11 +4678,14 @@ fn slot_publish_eligibility(
 }
 
 /// Groups cross-file `closed_rules` by their sorted selected file-index set, assigning each
-/// distinct non-empty file set a deterministic [`RequestPlace`].
+/// distinct file set a deterministic [`RequestPlace`]. Rules whose globs select no files in a
+/// non-empty corpus are skipped, while rules evaluated over an empty corpus (such as hosted-only
+/// queries) still form a zero-file group.
 fn group_cross_file_requests(
     closed_rules: &[ClosedRule],
     selected_per_rule: &[SelectedRuleFiles],
     rule_count: Count,
+    corpus_files: Count,
 ) -> GroupedCrossFileRequests {
     let mut rule_requests = vec![RequestPlace::from(0_u32); usize::from(rule_count)];
     let mut cf_group_map: BTreeMap<CrossFileFileSet, usize> = BTreeMap::new();
@@ -4694,7 +4697,7 @@ fn group_cross_file_requests(
             .map(|sel| sel.files.iter().copied().collect())
             .unwrap_or_default();
         indices.sort_unstable();
-        if indices.is_empty() {
+        if indices.is_empty() && usize::from(corpus_files) > 0_usize {
             continue;
         }
         let key = CrossFileFileSet(indices);

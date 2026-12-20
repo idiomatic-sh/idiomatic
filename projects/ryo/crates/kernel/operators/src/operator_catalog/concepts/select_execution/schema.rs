@@ -1,10 +1,12 @@
 //! Row cursors, lookup constraints and projection mappings used during selection.
 use crate::compare::types::Scalar;
 use crate::kernel_prepare::types::PreparedStep;
+use crate::kernels::concepts::flat_eval::schema::EmptySymbols;
 use crate::operator_catalog::collections::operators::select::types::Candidates;
 use crate::operator_catalog::collections::operators::select::types::Selection;
 use crate::operator_catalog::types::SelectArguments;
 use crate::steps::types::SourceOrdinal;
+use ryo_symbols::intern::types::Dictionary;
 use ryo_table::table::schema::ColumnNumber;
 
 /// Whether a two-source indexed equijoin drives from source 0 or source 1.
@@ -85,8 +87,19 @@ pub(crate) struct ScoredCandidate {
 /// Top-level conjunction leaves in evaluation order.
 pub(crate) struct Conjuncts<'a>(pub Vec<&'a Scalar>);
 
-/// A candidate expression and the source that must supply its index.
-pub(crate) struct SourcePredicate<'a>(pub &'a Scalar, pub SourceOrdinal);
+/// How candidate selection checks whether a `CellKind::Symbol` literal is empty-spelled.
+#[derive(Clone, Copy)]
+pub(crate) enum EmptyFilter<'a> {
+    /// Heuristic-only query that does not execute a postings scan.
+    None,
+    /// Active dictionary during `prepare` candidate planning.
+    Dictionary(&'a Dictionary),
+    /// Pre-resolved empty-spelling words during execution.
+    Words(EmptySymbols),
+}
+
+/// A candidate expression, the source that must supply its index, and the empty-symbol filter.
+pub(crate) struct SourcePredicate<'a>(pub &'a Scalar, pub SourceOrdinal, pub EmptyFilter<'a>);
 
 /// A predicate scoped to one input column.
 pub(crate) struct ColumnPredicate<'a>(pub &'a Scalar, pub SourceOrdinal, pub ColumnNumber);

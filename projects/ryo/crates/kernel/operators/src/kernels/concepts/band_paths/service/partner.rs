@@ -10,7 +10,7 @@ use crate::compare::types::Scalar;
 use crate::compare::types::SourceColumns;
 use crate::kernels::concepts::band::schema::{BandSide, PairPhase};
 use crate::kernels::concepts::flat_eval::interface::FlatCompilerServicePort;
-use crate::kernels::concepts::flat_eval::schema::CompiledChecks;
+use crate::kernels::concepts::flat_eval::schema::{CompiledChecks, EmptySymbols};
 use crate::operator_catalog::concepts::select_execution::schema::PairDirection;
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
@@ -295,6 +295,11 @@ where
         if driver_est == 0 || partner_total == 0 {
             return Ok(None);
         }
+        if input.kind == CellKind::Symbol
+            && matches!(self.read.ctx.empty, EmptySymbols::Pair { .. })
+        {
+            return self.symbol_partner(input).map(Some);
+        }
         if let Some(p_rows) = input.partner_prefiltered {
             let meta = PartnerChoiceInput {
                 partner_prefiltered: None,
@@ -306,6 +311,11 @@ where
                 partner_rows,
             )));
         }
+        let compile_partner = || {
+            self.read
+                .compiler
+                .compile_checks(input.partner_preds, self.read.ctx.empty)
+        };
         if let Some(partner_key) = self.linear_partner_cursor(
             input.partner_side,
             input.partner_col,
@@ -319,16 +329,13 @@ where
                     partner_len: partner_rows,
                     filtered: None,
                 },
-                checks: self.read.compiler.compile_checks(input.partner_preds),
+                checks: compile_partner(),
                 key_match: KeyMatchKind::ExactSingle,
             }));
         }
-        if let Some(scan) = self.maybe_scan_partner(
-            &input,
-            Count::from(partner_total),
-            None,
-            self.read.compiler.compile_checks(input.partner_preds),
-        ) {
+        if let Some(scan) =
+            self.maybe_scan_partner(&input, Count::from(partner_total), None, compile_partner())
+        {
             return Ok(Some(scan));
         }
         let has_high_card_key = input
@@ -345,7 +352,6 @@ where
                 )? == BucketSkew::Skewed);
         if input.non_file_pairs.len() >= 2
             && composite_worthwhile
-            && partner_total > 0
             && usize::from(input.driver_est).saturating_mul(4) >= partner_total
         {
             let p_rows = BandAttempt::from((self.read, &mut *self.write))
@@ -378,7 +384,7 @@ where
                 bitmap: None,
                 mode: table_probe_mode(input.partner_reach),
             },
-            checks: self.read.compiler.compile_checks(input.partner_preds),
+            checks: compile_partner(),
             key_match: KeyMatchKind::ExactSingle,
         }))
     }

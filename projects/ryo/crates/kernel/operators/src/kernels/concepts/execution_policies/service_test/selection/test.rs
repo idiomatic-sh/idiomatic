@@ -13,6 +13,7 @@ use crate::kernels::concepts::band_path_binding::interface::BandPathBindingServi
 use crate::kernels::concepts::band_paths::interface::BandPathsServicePort;
 use crate::kernels::concepts::flat_eval;
 use crate::kernels::concepts::flat_eval::interface::FlatEvalServicePort;
+use crate::kernels::concepts::flat_eval::schema::EmptySymbols;
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use crate::kernels::concepts::selection_paths::interface::SelectionPathsServicePort;
@@ -409,11 +410,15 @@ impl<'a, W: FlatEvalServicePort, C: ColumnReadServicePort + 'a>
 }
 
 impl<'a, C, T: FlatCompilerServicePort<'a, C>> FlatCompilerServicePort<'a, C> for Reversed<T> {
-    fn compile_checks<'expr>(&self, preds: &[&'expr Scalar]) -> CompiledChecks<'expr, C>
+    fn compile_checks<'expr>(
+        &self,
+        preds: &[&'expr Scalar],
+        empty: EmptySymbols,
+    ) -> CompiledChecks<'expr, C>
     where
         'a: 'expr,
     {
-        self.0.compile_checks(preds)
+        self.0.compile_checks(preds, empty)
     }
     fn compile_projections<'expr>(&self, values: &'expr [Scalar]) -> CompiledProjections<'expr, C>
     where

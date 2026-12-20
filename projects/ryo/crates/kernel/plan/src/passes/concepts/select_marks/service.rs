@@ -8,8 +8,7 @@ use crate::lower::constants::PlanCount;
 use crate::lower::constants::PlanPoint;
 use crate::passes::concepts::plan_expressions::types::MarkCount;
 use crate::passes::concepts::reachability::interface::ReachabilityServicePort;
-use crate::passes::concepts::reachability::types::KeptSource;
-use crate::passes::concepts::reachability::types::{JoinTestPolicy, ProbePatch};
+use crate::passes::concepts::reachability::types::{JoinTestPolicy, KeptSource};
 use instrumentation::{Instruments, MeasurementCount};
 use rustc_hash::FxHashSet;
 use ryo_operators::operands::types::CountMark;
@@ -129,74 +128,46 @@ impl<I: Instruments, R: ReachabilityServicePort> SelectMarksServicePort
     fn mark_semijoins(&self, steps: &mut Steps) {
         let start = self.instruments.enter(PlanPoint::PassSemijoins.into());
         let patches = self.analysis.find_probes(steps);
-        apply_probes(steps, &patches.0, CountMark::Unmarked);
+        for patch in &patches.0 {
+            if let Some(OperatorCall::Select(select)) =
+                steps.0.calls.get_mut(usize::from(patch.step))
+            {
+                select.probe = ProbeMark::Probed(patch.probed);
+            }
+        }
         self.instruments
             .leave(start, &[MarkCount(patches.0.len()).into()]);
     }
     /// Mark every eligible select feeding a non-distinct `group-count` as counted.
     fn mark_counts(&self, steps: &mut Steps) -> MarkCount {
-        let all_calls = &steps[..];
-        let patches: Vec<ProbePatch> = all_calls
-            .iter()
-            .enumerate()
-            .filter_map(|(place, step)| {
-                let OperatorCall::Select(select) = step else {
-                    return None;
-                };
-                let step_number = StepNumber::from(place);
-                if steps[Emitted(step_number)] == Presence::Present {
-                    return None;
-                }
-                let [reader] = &steps[Readers(step_number)] else {
-                    return None;
-                };
-                if let OperatorCall::GroupCount(count) = all_calls.get(usize::from(*reader))?
-                    && count.from == step_number
-                    && !matches!(
-                        &count.distinct,
-                        CountedRows::Distinct(column) if !column.as_ref().is_empty()
-                    )
-                {
-                    let kept = Option::<KeptSource>::from(
-                        self.analysis.kept_source(select, JoinTestPolicy::Optional),
-                    )?;
-                    Some(ProbePatch {
-                        step: step_number,
-                        probed: self.analysis.probed_source(kept),
-                    })
-                } else {
-                    None
-                }
-            })
-            .collect();
-        apply_probes(steps, &patches, CountMark::Counted);
-        MarkCount(patches.len())
-    }
-}
-
-/// Mark the selected side and preserve the original input edges.
-fn apply_probes(steps: &mut Steps, patches: &[ProbePatch], count: CountMark) {
-    for patch in patches {
-        if let Some(OperatorCall::Select(select)) = steps[..].get(usize::from(patch.step)) {
-            let mut next = select.clone();
-            next.probe = ProbeMark::Probed(patch.probed);
-            if count == CountMark::Counted {
-                next.count = count;
+        let mut marked = 0;
+        for place in 0..steps[..].len() {
+            let step = StepNumber::from(place);
+            let [reader] = &steps[Readers(step)] else {
+                continue;
+            };
+            let Some(OperatorCall::GroupCount(count)) = steps[..].get(usize::from(*reader)) else {
+                continue;
+            };
+            if steps[Emitted(step)] == Presence::Present
+                || count.from != step
+                || matches!(&count.distinct, CountedRows::Distinct(column) if !column.as_ref().is_empty())
+            {
+                continue;
             }
-            let call = OperatorCall::Select(next);
-            let next_inputs = StepInputs(
-                steps
-                    .0
-                    .inputs
-                    .get(usize::from(patch.step))
-                    .cloned()
-                    .unwrap_or_default(),
-            );
-            steps.0.extend([StepReplacement {
-                step: patch.step,
-                call,
-                inputs: next_inputs,
-            }]);
+            if let Some(OperatorCall::Select(select)) = steps.0.calls.get_mut(place)
+                && select.count == CountMark::Unmarked
+                && select.probe == ProbeMark::Unmarked
+                && Option::<KeptSource>::from(
+                    self.analysis.kept_source(select, JoinTestPolicy::Optional),
+                )
+                .is_some()
+            {
+                // Counting needs every matching pair, even when only one side is projected.
+                select.count = CountMark::Counted;
+                marked += 1;
+            }
         }
+        MarkCount(marked)
     }
 }

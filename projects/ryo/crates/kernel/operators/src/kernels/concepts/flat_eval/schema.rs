@@ -10,6 +10,23 @@ use ryo_table::table::types::Count;
 use std::slice::Iter as SliceIter;
 use std::vec::IntoIter as VecIntoIter;
 
+/// Empty-spelling symbol IDs in the active dictionary (`""` and optional reserved absent word).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum EmptySymbols {
+    /// No empty-spelling symbol IDs are present in the active dictionary.
+    #[default]
+    None,
+    /// Exactly one empty-spelling symbol ID is present (no distinct pair exists).
+    Single(CellWord),
+    /// Both `""` and the reserved absent word are present with distinct IDs.
+    Pair {
+        /// Interned `""` symbol word.
+        ordinary: CellWord,
+        /// Reserved empty absent-word sentinel.
+        absent: CellWord,
+    },
+}
+
 /// Outcome of evaluating a flat compiled check slice against a row tuple.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FlatVerdict {
@@ -224,20 +241,28 @@ pub struct ScanFilter<'a> {
     pub input_count: Count,
     /// Constraints already applied to the first table.
     pub extent: ScanExtent,
+    /// Empty-spelling symbol IDs in the active dictionary.
+    pub empty: EmptySymbols,
 }
 
 /// Crate-internal wrapper for a [`ScanFilter`] built from [`Selection`].
 pub(crate) struct SelectionFilter<'a>(pub(crate) ScanFilter<'a>);
 
-impl<'a> From<(&'a Selection, Count, Option<ColumnNumber>)> for SelectionFilter<'a> {
+impl<'a> From<(&'a Selection, Count, Option<ColumnNumber>, EmptySymbols)> for SelectionFilter<'a> {
     fn from(
-        (selection, input_count, bucket): (&'a Selection, Count, Option<ColumnNumber>),
+        (selection, input_count, bucket, empty): (
+            &'a Selection,
+            Count,
+            Option<ColumnNumber>,
+            EmptySymbols,
+        ),
     ) -> Self {
         Self(ScanFilter {
             authored: &selection.candidates,
             condition: &selection.condition,
             input_count,
             extent: bucket.map_or(ScanExtent::Full, ScanExtent::Bucket),
+            empty,
         })
     }
 }

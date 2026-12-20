@@ -283,6 +283,9 @@ where
 {
     /// Retain the same projection across suspension for missing axis inputs.
     pub axis_plan: Option<AxisPlan>,
+    /// Retain the chosen partner/first ordinal across `NeedNode` suspensions so filling one input
+    /// never flips the pair order after `run.primary_reader` is already open.
+    pub pair_ordinal: Option<SourceOrdinal>,
     /// Whether `run.primary_reader` has been accounted for in `run.rows_in`.
     pub primary_counted: PrimaryCount,
     /// Logical column already bucket-filtered on `run.primary_reader` when opened via `select_bucket`.

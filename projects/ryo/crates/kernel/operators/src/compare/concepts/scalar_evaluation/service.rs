@@ -1,6 +1,6 @@
 //! Evaluate worker cells with a borrowed file dictionary and the selected scalar dispatch.
 use super::interface::{RowConstructorServicePort, ScalarEvaluationServicePort};
-use super::schema::{EvaluationScope, OrderedComparison, RowScan};
+use super::schema::{EqualCells, EvaluationScope, OrderedComparison, RowScan, SymbolSetMatch};
 use crate::compare::collections::functions::interface::{FunctionKind, PredicateMode};
 use crate::compare::concepts::expression_binding::interface::ExpressionBindingServicePort;
 use crate::compare::concepts::row_evaluation::interface::RowEvaluationServicePort;
@@ -12,8 +12,8 @@ use crate::compare::concepts::scalar_worker::interface::ScalarWorkerServicePort;
 use crate::compare::constants::{FALSE, TRUE};
 use crate::compare::schema::{
     AnswerCache, CachedPatternEvaluation, CachedVerdict, CellOrder, DynamicPatternScope,
-    DynamicPatternSlot, DynamicPatternState, FileDecision, MembershipHit, PatternSlotLookup,
-    ScalarCell, SymbolAddress, WordSpelling,
+    DynamicPatternSlot, DynamicPatternState, FileDecision, PatternSlotLookup, ScalarCell,
+    SymbolAddress, WordSpelling,
 };
 use crate::compare::types::{
     AnswerBank, AnswerScope, BoundComparison, BoundPredicate, Comparator, DynamicPatternKey,
@@ -159,25 +159,23 @@ impl<
         Ok(match term {
             Scalar::Column(_, _, kind) => ScalarCell(*kind, file),
             Scalar::Value(kind, w) => ScalarCell(*kind, *w),
-            Scalar::And(left, right) => ScalarCell::from(
-                (PredicateOutcome::from(self.evaluate_file(left, file)?)
-                    == PredicateOutcome::Holds)
-                    && (PredicateOutcome::from(self.evaluate_file(right, file)?)
-                        == PredicateOutcome::Holds),
+            Scalar::And(lhs, rhs) => ScalarCell::from(
+                PredicateOutcome::from(self.evaluate_file(lhs, file)?) == PredicateOutcome::Holds
+                    && PredicateOutcome::from(self.evaluate_file(rhs, file)?)
+                        == PredicateOutcome::Holds,
             ),
-            Scalar::Or(left, right) => ScalarCell::from(
-                (PredicateOutcome::from(self.evaluate_file(left, file)?)
-                    == PredicateOutcome::Holds)
-                    || (PredicateOutcome::from(self.evaluate_file(right, file)?)
-                        == PredicateOutcome::Holds),
+            Scalar::Or(lhs, rhs) => ScalarCell::from(
+                PredicateOutcome::from(self.evaluate_file(lhs, file)?) == PredicateOutcome::Holds
+                    || PredicateOutcome::from(self.evaluate_file(rhs, file)?)
+                        == PredicateOutcome::Holds,
             ),
-            Scalar::Not(value) => ScalarCell::from(
-                PredicateOutcome::from(self.evaluate_file(value, file)?) == PredicateOutcome::Fails,
+            Scalar::Not(val) => ScalarCell::from(
+                PredicateOutcome::from(self.evaluate_file(val, file)?) == PredicateOutcome::Fails,
             ),
-            Scalar::Compare(op, left, right) => {
-                let left_value = self.evaluate_file(left, file)?;
-                let right_value = self.evaluate_file(right, file)?;
-                self.compare_cells(*op, left, right, left_value, right_value)
+            Scalar::Compare(op, lhs, rhs) => {
+                let lv = self.evaluate_file(lhs, file)?;
+                let rv = self.evaluate_file(rhs, file)?;
+                self.compare_cells(*op, lhs, rhs, lv, rv)
             }
             Scalar::Member(left, items, neg) => {
                 let subject = self.evaluate_file(left, file)?;
@@ -339,12 +337,13 @@ impl<
         right_value: ScalarCell,
     ) -> ScalarCell {
         if left_value.0 == right_value.0 && matches!(op, Comparator::Equal | Comparator::NotEqual) {
-            let equal = left_value.1 == right_value.1;
             let present =
                 u64::from(left_value.1) != u64::MAX && u64::from(right_value.1) != u64::MAX;
+            let equal =
+                present && EqualCells::from((self.state.symbols(), left_value, right_value)).0;
             // Column inequality inverts the complete equality test, including absence.
             if let (Scalar::Column(..), Scalar::Column(..)) = (left_term, right_term) {
-                return ScalarCell::from((present && equal) == (op == Comparator::Equal));
+                return ScalarCell::from(equal == (op == Comparator::Equal));
             }
             if left_value.0 != CellKind::File {
                 return ScalarCell::from(present && (equal == (op == Comparator::Equal)));
@@ -364,7 +363,7 @@ impl<
             return ScalarCell::from(membership == Membership::Outside);
         }
         let hit = if subject.0 == set_kind {
-            MembershipHit::from((set, subject.1)) == MembershipHit::Present
+            SymbolSetMatch::from((self.state.symbols(), subject, set)).0
         } else {
             set.words.iter().any(|&word| {
                 self.order_cells(subject, ScalarCell(set_kind, word.0.into()))

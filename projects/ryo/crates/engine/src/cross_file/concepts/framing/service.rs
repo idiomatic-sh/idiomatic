@@ -4,12 +4,11 @@ use super::interface::{
     BoundFactsServicePort, BoundHostsServicePort, FrameEntryServicePort, FramingServicePort,
 };
 use super::schema::{InventoryNumbers, RenumberedHostCell, RulePlan};
-use super::types::BoundHostTables;
-use super::types::RuleRelations;
 use super::types::{
-    BoundRequestFacts, CacheAdmission, CarriedInputNode, FactBindInput, FrameEntryInput,
-    FramedEval, FramedParts, HostBindRequest, LoadIndex, LoadSourceKey, RawWorkEntry, RequestIndex,
-    ShardHostKey, ShardProjectKey, ShardScratch, ShardTableCache, SplitCarried, WorkPlan,
+    BoundHostTables, BoundRequestFacts, CacheAdmission, CarriedInputNode, FactBindInput,
+    FrameEntryInput, FramedEval, FramedParts, HostBindRequest, LoadIndex, LoadSourceKey,
+    RawWorkEntry, RequestIndex, RuleRelations, ShardHostKey, ShardProjectKey, ShardScratch,
+    ShardTableCache, SplitCarried, WorkPlan,
 };
 use crate::cross_file::concepts::joined::interface::{
     JoinedFrontiersServicePort as _, JoinedServicePort, JoinedSessionServicePort as _,
@@ -42,7 +41,9 @@ use ryo_operators::{
     worker_write::interface::WorkerWriteServicePort as _,
 };
 use ryo_plan::partition::types::RuleCut;
-use ryo_programs::load::types::{ProgramBasesView, ProgramCutView, Programs};
+use ryo_programs::load::types::{
+    ProgramAbsentWordView, ProgramBasesView, ProgramCutView, Programs,
+};
 use ryo_relations::{
     catalog::{
         interface::CatalogServicePort as Catalog,
@@ -604,19 +605,21 @@ where
                 && let Some(pop) = input.population
                 && let Some(packed) = pop.tables.get(&rel)
             {
+                let absent = ProgramAbsentWordView::from(input.programs).0;
                 let cache_key = input
                     .population_slot
                     .map(|population_slot| ShardProjectKey {
                         population_slot,
                         relation: rel,
+                        absent,
                     });
-                let mat = if let Some(key) = cache_key
-                    && let Some(cached) = table_cache.project_tables.get(&key)
+                let mat = if let Some(cached) =
+                    cache_key.and_then(|key| table_cache.project_tables.get(&key))
                 {
                     cached.clone()
                 } else {
                     let built = J::Session::<'_, S, _>::from((&owner.joined, &mut *buffers))
-                        .materialize_project_table(rel, pop, packed, shard_paths, words)?;
+                        .materialize_project_table(rel, pop, packed, shard_paths, words, absent)?;
                     let packed = PackTablesServicePort::packed(buffers.as_ref(), packed);
                     let cells = memo::table_cell_count(packed.rows(), packed.width());
                     if let Some(key) = cache_key

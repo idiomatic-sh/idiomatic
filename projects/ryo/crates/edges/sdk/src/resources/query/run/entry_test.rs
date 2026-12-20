@@ -15,11 +15,12 @@ use super::super::types::{self as query_types, DeclaredLanguage};
 use super::super::validate::types::QueryTextSchema;
 use super::errors::{RegistrationError, RunError, SchedulerError};
 use super::types::{
-    BasisPoints, LanguageRegistrations, MemoryBudget, ProviderWiring, RowLimit, RunRequest, Runner,
-    WorkerCount, WorkerPool, Workers,
+    BasisPoints, LanguageRegistrations, MemoryBudget, ProviderWiring, RowLimit, RunReport,
+    RunRequest, Runner, WorkerCount, WorkerPool, Workers,
 };
 use crate::cases::{Case, CaseName, Expect, Word};
-use crate::domain::query::types::RyoQlQuery;
+use crate::domain::query::types::{Cell, CellNumber, RyoQlQuery, Slot};
+use crate::query::{LanguageBundle as _, RelationLookup, RelationName, RelationReading};
 use crate::{cases, factory};
 use core::num::NonZeroUsize;
 use instrumentation::{
@@ -296,6 +297,12 @@ impl ValidateUseCase for ScriptedValidator {
 /// Scenario exercised by one `CASES` row.
 #[derive(Clone, Copy, Debug)]
 enum RunCase {
+    /// Execute a join over one root with two token children.
+    JoinedRows(&'static str),
+    /// Execute multiple join queries in one pack over one root with two token children.
+    JoinedPack(&'static [&'static str]),
+    /// Both registered sources defer the same relation.
+    DoubleElsewhere,
     /// Recorder coverage of the selected root and module grammars.
     Grammar,
     /// `Linter` and `WorkerPool` are `Send + Sync`, `default_with` uses host parallelism,
@@ -334,6 +341,10 @@ enum RunCase {
 /// Structured observation returned by each succeeding scenario.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum RunVerdict {
+    /// The sole row returned the observed count.
+    JoinCount(CellNumber),
+    /// The bundle cannot read the requested relation.
+    Unavailable,
     /// Recorder coverage of the selected root and module grammars.
     Grammar,
     /// Pool sizing, clamping, and empty-batch measurement check.
@@ -420,6 +431,8 @@ enum RunVerdict {
 /// Error kind checked for refusal, failure, and rejection cases.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum RunCaseError {
+    /// Different projected rows collide on the ordered-match key.
+    DuplicateOrder,
     /// Query validation or schema refusal (`RowsError::Query`).
     Query,
     /// Resident memory budget exceeded with exact enforced budget.
@@ -450,6 +463,130 @@ type Failure = RunCaseError;
 /// Rows proving `Runner`, `Linter`, `WorkerPool`, `LintEntryService`, `SdkRefusal`, `SdkHeadings`,
 /// fixed memory budgeting, and `LanguageRegistrations`.
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("group_count_keeps_both_join_matches_when_a_hidden_predicate_is_true"),
+        word: Word::Succeeds,
+        input: || {
+            RunCase::JoinedRows(
+                r#"
+        let roots = select file from "syntax-tree" where kind = "root";
+        let matches = select l.file as file, r.kind as kind from roots as l
+            join "syntax-tree" as r on l.file = r.file where r.text != "";
+        let counts = group-count(from=matches, keys=["file","kind"], count="n");
+        emit counts subject file key(kind);
+    "#,
+            )
+        },
+        expect: Expect::Value(RunVerdict::JoinCount(CellNumber(2))),
+    },
+    Case {
+        name: CaseName("group_count_keeps_both_join_matches_for_a_one_sided_projection"),
+        word: Word::Succeeds,
+        input: || {
+            RunCase::JoinedRows(
+                r#"
+        let roots = select file from "syntax-tree" where kind = "root";
+        let matches = select l.file as file from roots as l
+            join "syntax-tree" as r on l.file = r.file where r.text != "";
+        let counts = group-count(from=matches, keys=["file"], count="n");
+        emit counts subject file key(n);
+    "#,
+            )
+        },
+        expect: Expect::Value(RunVerdict::JoinCount(CellNumber(2))),
+    },
+    Case {
+        name: CaseName("ordered_match_shares_a_hidden_projection_with_group_count"),
+        word: Word::Succeeds,
+        input: || {
+            RunCase::JoinedRows(
+                r#"
+        let roots = select file from "syntax-tree" where kind = "root";
+        let starts = extend(from=roots, values={sequence: 1});
+        let matches = select l.file as file, l.sequence as sequence, r.kind as kind from starts as l
+            join "syntax-tree" as r on l.file = r.file where r.text != "";
+        let counts = group-count(from=matches, keys=["file","kind"], count="n");
+        let paired = ordered-match(left=matches, right=counts, left-on=[file,kind], right-on=[file,kind],
+            left-order="sequence", right-order="n", output={file: [left,file], n: [right,n]});
+        emit paired subject file key(n);
+    "#,
+            )
+        },
+        expect: Expect::Value(RunVerdict::JoinCount(CellNumber(2))),
+    },
+    Case {
+        name: CaseName("ordered_match_shares_a_cross_alias_where_filter_with_group_count"),
+        word: Word::Succeeds,
+        input: || {
+            RunCase::JoinedRows(
+                r#"
+        let roots = select file from "syntax-tree" where kind = "root";
+        let starts = extend(from=roots, values={sequence: 1, wanted: "function"});
+        let matches = select l.file as file, l.sequence as sequence from starts as l
+            join "syntax-tree" as r on l.file = r.file where l.wanted = r.kind;
+        let counts = group-count(from=matches, keys=["file"], count="n");
+        let paired = ordered-match(left=matches, right=counts, left-on=[file], right-on=[file],
+            left-order="sequence", right-order="n", output={file: [left,file], n: [right,n]});
+        emit paired subject file key(n);
+    "#,
+            )
+        },
+        expect: Expect::Value(RunVerdict::JoinCount(CellNumber(2))),
+    },
+    Case {
+        name: CaseName("ordered_match_isolates_where_and_join_on_in_one_pack"),
+        word: Word::Refuses,
+        input: || {
+            RunCase::JoinedPack(&[
+                r#"
+        let roots = select file from "syntax-tree" where kind = "root";
+        let starts = extend(from=roots, values={sequence: 1, wanted: "function"});
+        let matches = select l.file as file, l.sequence as sequence from starts as l
+            join "syntax-tree" as r on l.file = r.file where l.wanted = r.kind;
+        let counts = group-count(from=matches, keys=["file"], count="n");
+        let paired = ordered-match(left=matches, right=counts, left-on=[file], right-on=[file],
+            left-order="sequence", right-order="n", output={file: [left,file], n: [right,n]});
+        emit paired subject file key(n);
+    "#,
+                r#"
+        let roots = select file from "syntax-tree" where kind = "root";
+        let starts = extend(from=roots, values={sequence: 1, wanted: "function"});
+        let matches = select l.file as file, l.sequence as sequence from starts as l
+            join "syntax-tree" as r on l.file = r.file and l.wanted = r.kind;
+        let counts = group-count(from=matches, keys=["file"], count="n");
+        let paired = ordered-match(left=matches, right=counts, left-on=[file], right-on=[file],
+            left-order="sequence", right-order="n", output={file: [left,file], n: [right,n]});
+        emit paired subject file key(n);
+    "#,
+            ])
+        },
+        expect: Expect::Error(RunCaseError::DuplicateOrder),
+    },
+    Case {
+        name: CaseName("ordered_match_rejects_distinct_projected_rows_with_the_same_order"),
+        word: Word::Refuses,
+        input: || {
+            RunCase::JoinedRows(
+                r#"
+        let roots = select file from "syntax-tree" where kind = "root";
+        let starts = extend(from=roots, values={sequence: 1});
+        let matches = select l.file as file, l.sequence as sequence, r.text as token from starts as l
+            join "syntax-tree" as r on l.file = r.file where r.kind != "root";
+        let counts = group-count(from=matches, keys=["file"], count="n");
+        let paired = ordered-match(left=matches, right=counts, left-on=[file], right-on=[file],
+            left-order="sequence", right-order="n", output={file: [left,file], n: [right,n]});
+        emit paired subject file key(n);
+    "#,
+            )
+        },
+        expect: Expect::Error(RunCaseError::DuplicateOrder),
+    },
+    Case {
+        name: CaseName("double_elsewhere_is_unavailable_in_the_bundle_catalog"),
+        word: Word::Succeeds,
+        input: || RunCase::DoubleElsewhere,
+        expect: Expect::Value(RunVerdict::Unavailable),
+    },
     Case {
         name: CaseName("the_command_recorder_reaches_root_and_module_grammar_stages"),
         word: Word::Succeeds,
@@ -1213,6 +1350,9 @@ impl<K: Instruments, Words: InternServicePort<Instruments = K>> Fillers for Mini
     }
 
     fn coverage(&self, relation: Relation) -> Coverage {
+        if relation == Relation::Comment {
+            return Coverage::Elsewhere;
+        }
         if relation == Relation::Function
             || ryo_relations::description::factory::new(self.kit.clone()).provenance_of(relation)
                 == Provenance::Engine
@@ -1534,7 +1674,10 @@ impl_named_stub_walk!(
 struct MiniProjectEngine;
 
 impl LinkedServicePort for MiniProjectEngine {
-    fn coverage(&self, _relation: Relation) -> Coverage {
+    fn coverage(&self, relation: Relation) -> Coverage {
+        if relation == Relation::Comment {
+            return Coverage::Elsewhere;
+        }
         Coverage::Absent(AbsenceCause::NoSuchConstruct)
     }
 
@@ -1876,6 +2019,36 @@ fn check_registration_rejections() -> Result<RunVerdict, RunCaseError> {
 /// Runs one test scenario.
 fn subject(case: RunCase) -> Result<RunVerdict, RunCaseError> {
     match case {
+        RunCase::DoubleElsewhere => {
+            let languages = mini_languages(InstrumentsOff).into_bundle();
+            let comment = languages.describe_relation(&RelationName::from(String::from("comment")));
+            assert!(matches!(comment, RelationLookup::Found(relation)
+                if relation.languages.len() == 1 && matches!(relation.languages[0].reading, RelationReading::DoesNotRead { .. })));
+            Ok(RunVerdict::Unavailable)
+        }
+        RunCase::JoinedRows(source) => {
+            let report = run_two_tokens(&[source]).map_err(|error| {
+                assert!(matches!(&error, RunError::Execution { reason } if reason.as_ref() == "operator fault: duplicate order"), "{error}");
+                RunCaseError::DuplicateOrder
+            })?;
+            assert_eq!(report.rows.len(), 1);
+            let count = report
+                .columns
+                .iter()
+                .position(|column| column.as_ref() == "n")
+                .expect("count heading");
+            let Some(Slot::Value(Cell::Number(value))) = report.rows[0].cells.get(count) else {
+                return Err(RunCaseError::Query);
+            };
+            Ok(RunVerdict::JoinCount(*value))
+        }
+        RunCase::JoinedPack(sources) => {
+            let _report = run_two_tokens(sources).map_err(|error| {
+                assert!(matches!(&error, RunError::Execution { reason } if reason.as_ref() == "operator fault: duplicate order"), "{error}");
+                RunCaseError::DuplicateOrder
+            })?;
+            Ok(RunVerdict::JoinCount(CellNumber(0)))
+        }
         RunCase::Grammar => {
             cases::check_grammar(factory::syntax);
             Ok(RunVerdict::Grammar)
@@ -2060,6 +2233,20 @@ fn check_with_connections_wires_and_validates() {
             assert!(debug_text.contains("ProviderWiring"));
             let cloned = wiring.clone();
             let _kit = cloned.kit();
+            let rebound = cloned.with_kit(InstrumentsOff);
+            let _deps = rebound.project_dependencies();
+            let _svc = rebound.project_service(|| {}, |_: InstrumentsOff| {});
+            let _roles = (
+                rebound.target_roles(),
+                rebound.terms_roles(),
+                rebound.base_roles(),
+                rebound.decoded_roles(),
+                rebound.targets_roles(),
+                rebound.reader_roles(()),
+                rebound.expansion_roles(),
+                rebound.text_roles(),
+                rebound.flow_roles(),
+            );
             let mut batch = Vec::new();
             if false {
                 batch.push(build_connection_from_wiring(
@@ -2138,4 +2325,26 @@ fn check_with_connections_wires_and_validates() {
         bad_batch,
         Err(RegistrationError::EmptyFixedName { place }) if place == FixedWord::from(0_u32)
     ));
+}
+
+fn run_two_tokens(sources: &[&str]) -> Result<RunReport, RunError> {
+    let dir = tempfile::tempdir().expect("tempdir");
+    fs::write(dir.path().join("two.mini"), "alpha beta").expect("write tokens");
+    let queries = sources
+        .iter()
+        .map(|source| RyoQlQuery::try_from(*source).expect("valid query"))
+        .collect();
+    factory::runner_with_memory(
+        mini_languages(InstrumentsOff),
+        WorkerPool::current_thread(InstrumentsOff),
+        MemorySelection::Fixed {
+            budget: Ok(QueryMemoryBytes(u64::MAX)),
+            resident: Ok(QueryMemoryBytes(64)),
+        },
+    )
+    .run(RunRequest {
+        root: dir.path().to_path_buf(),
+        queries,
+        limit: RowLimit::default(),
+    })
 }

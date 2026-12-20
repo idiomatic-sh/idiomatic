@@ -1,16 +1,17 @@
 //! Predicate classification and projection for two-source scans.
 use super::super::types::{
     BandPlacement, BandSlot, BestCandidate, CandidateKind, CandidateScore, CrossEquality,
-    DomainTier, EquijoinKeys, IndexedCandidate, KeyMatchKind, ProbedAccess,
+    DomainTier, IndexedCandidate, KeyMatchKind, ProbedAccess,
 };
 use crate::compare::collections::functions::interface::FunctionKind;
 use crate::compare::types::{Comparator, Scalar};
 use crate::kernels::concepts::band::schema::{
     BandBound, BandDomain, BandEq, BandShape, BandSide, PairPhase, SplitPair,
 };
+use crate::kernels::concepts::flat_eval::schema::EmptySymbols;
 use crate::operator_catalog::collections::operators::select::types::Candidates;
 use crate::operator_catalog::concepts::select_execution::schema::{
-    ColumnPredicate, Conjuncts, ScoredCandidate, SourcePredicate,
+    ColumnPredicate, Conjuncts, EmptyFilter, ScoredCandidate, SourcePredicate,
 };
 use crate::operator_catalog::concepts::select_execution::schema::{
     ColumnWordsMatch, Fallibility, SourceMask,
@@ -174,7 +175,11 @@ fn place_band_compare<'a>(
         {
             continue;
         }
-        if norm_op == Comparator::Equal && scalar_kind(kept_expr) == Some(col_kind) {
+        // Symbol equality needs spelling-aware comparison, including in sorted bands.
+        if norm_op == Comparator::Equal
+            && col_kind != CellKind::Symbol
+            && scalar_kind(kept_expr) == Some(col_kind)
+        {
             eqs.push(BandEq {
                 probed_col: col,
                 kept_expr,
@@ -284,12 +289,19 @@ pub(super) fn classify_band_for_phase(
 
 /// Pick the best indexable single-source candidate (`col = lit` or `col IN [...]`) among `preds`,
 /// returning its index in `preds` alongside the candidate.
-pub(super) fn best_single_candidate(preds: &[&Scalar], side: BandSide) -> Option<IndexedCandidate> {
+pub(super) fn best_single_candidate(
+    preds: &[&Scalar],
+    side: BandSide,
+    empty: EmptySymbols,
+) -> Option<IndexedCandidate> {
     let source_ordinal = side_ordinal(side);
     let mut best: Option<BestCandidate> = None;
     for (idx, pred) in preds.iter().enumerate() {
-        let Some(scored) = Option::<ScoredCandidate>::from(SourcePredicate(pred, source_ordinal))
-        else {
+        let Some(scored) = Option::<ScoredCandidate>::from(SourcePredicate(
+            pred,
+            source_ordinal,
+            EmptyFilter::Words(empty),
+        )) else {
             continue;
         };
         let tier = if scored.priority.0 > 0 {
@@ -368,12 +380,34 @@ pub(super) fn cross_equality(conjunct: &Scalar) -> Option<CrossEquality> {
     None
 }
 
-/// Collect distinct non-`File` cross-source equality column pairs from `cross`.
+/// Prefer an authored exact key. A symbol-only join needs a worker-local index
+/// that can account for empty aliases in the active dictionary.
+pub(super) fn join_key(
+    cross: &[&Scalar],
+    candidates: &Candidates,
+    phase: PairPhase,
+) -> Option<CrossEquality> {
+    let mut symbol = None;
+    for eq in cross.iter().filter_map(|term| cross_equality(term)) {
+        if eq.kind == CellKind::Symbol {
+            symbol = Some(eq);
+            continue;
+        }
+        if (eq.kind != CellKind::File || phase == PairPhase::CrossFile)
+            && matches!(candidates, Candidates::Pair {left, right} if *left == eq.left && *right == eq.right)
+        {
+            return Some(eq);
+        }
+    }
+    symbol
+}
+
+/// Only exact word equalities may participate in composite hash keys.
 pub(super) fn non_file_equalities(cross: &[&Scalar]) -> Vec<CrossEquality> {
     let mut pairs = Vec::new();
     for &conj in cross {
         if let Some(eq) = cross_equality(conj)
-            && eq.kind != CellKind::File
+            && !matches!(eq.kind, CellKind::File | CellKind::Symbol)
             && !pairs
                 .iter()
                 .any(|prior: &CrossEquality| prior.left == eq.left && prior.right == eq.right)
@@ -388,7 +422,7 @@ pub(super) fn non_file_equalities(cross: &[&Scalar]) -> Vec<CrossEquality> {
 /// from `cross`.
 pub(super) fn residual_cross_preds<'a>(
     cross: &[&'a Scalar],
-    keys: EquijoinKeys,
+    keys: CrossEquality,
     key_match: KeyMatchKind,
     phase: PairPhase,
 ) -> Vec<&'a Scalar> {

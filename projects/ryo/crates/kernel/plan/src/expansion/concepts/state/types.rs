@@ -6,7 +6,8 @@ use crate::lower::types::ContextObservation;
 use crate::lower::types::DeclaredShape;
 use crate::partition::types::BaseUse;
 use hashbrown::{DefaultHashBuilder, HashMap, HashTable};
-use ryo_operators::compare::types::PlanConstant;
+use rustc_hash::FxHashSet;
+use ryo_operators::compare::types::{PlanConstant, SourceAlias};
 use ryo_operators::operands::types::ParameterName;
 use ryo_operators::prepare::types::RuleOrdinal;
 use ryo_operators::steps::types::RelationInput;
@@ -17,6 +18,17 @@ use ryo_ryoql::check::types::BoundObservationInput;
 use ryo_ryoql::program::types::FragmentPrograms;
 use ryo_ryoql::query_tokens::types::ObservationName;
 use ryo_table::table::schema::Shape;
+use ryo_table::table::types::ColumnName;
+use ryo_tree::tree_read::types::Presence;
+
+/// A projected column retains its source qualifier even when the output is renamed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ProjectedSourceColumn<'a> {
+    /// Source qualifier as written, or Unwritten.
+    pub alias: &'a SourceAlias,
+    /// Original input column name before output renaming.
+    pub column: &'a ColumnName,
+}
 
 /// Owned fragment module identifier used as a memoization key.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -96,6 +108,15 @@ pub enum StepLookup {
     Vacant(StepHash),
 }
 
+/// Memoized output of inlining one fragment instance.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FragmentOutcome {
+    /// Lowered result step of the fragment.
+    pub step: StepNumber,
+    /// Whether the fragment's result binding comes from a joined `select` with an unprojected `where` filter.
+    pub hidden_filter: Presence,
+}
+
 /// Local scope of a root rule or inlined fragment during expansion.
 #[derive(Default, Debug, PartialEq, Eq)]
 pub struct ProgramScope<'p> {
@@ -103,6 +124,8 @@ pub struct ProgramScope<'p> {
     pub imports: HashMap<FragmentAlias<'p>, ModuleRef<'p>>,
     /// Local step name -> lowered step ordinal.
     pub steps: HashMap<StepBinding<'p>, StepNumber>,
+    /// Local bindings originating from a joined `select` with an unprojected written `where` filter.
+    pub hidden_filter_steps: FxHashSet<StepBinding<'p>>,
     /// Parameter name -> bound constant value.
     pub parameters: HashMap<ParameterName, PlanConstant>,
 }
@@ -145,7 +168,7 @@ pub struct PackExpander<'a> {
     /// Parsed fragments for this pack.
     pub(crate) fragments: &'a FragmentPrograms,
     /// Memoized fragment instantiations.
-    pub(crate) instances: HashMap<FragmentInstance, StepNumber>,
+    pub(crate) instances: HashMap<FragmentInstance, FragmentOutcome>,
     /// Recorded producer observation outputs.
     pub(crate) observed: HashMap<ObservedOutputKey, StepNumber>,
     /// Whether deferred observer pass has opened recorded observations.

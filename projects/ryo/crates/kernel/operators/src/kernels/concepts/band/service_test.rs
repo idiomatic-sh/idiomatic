@@ -11,6 +11,7 @@ use crate::kernels::concepts::band_binding::interface::BandBindingServicePort;
 use crate::kernels::concepts::band_paths::interface::BandPathsServicePort;
 use crate::kernels::concepts::band_paths::types::PairContext;
 use crate::kernels::concepts::flat_eval::interface::FlatCompilerServicePort;
+use crate::kernels::concepts::flat_eval::schema::EmptySymbols;
 use crate::kernels::concepts::flat_eval::service_test as flat_tests;
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort as _;
 use crate::kernels::concepts::selection_worker::interface::SelectionWorkerServicePort;
@@ -597,6 +598,7 @@ fn run_no_rows_of_join(
         bucketed: [None, None],
         phase: PairPhase::CrossFile,
         reaches,
+        empty: EmptySymbols::None,
     };
     let eval = |_term: &Scalar, _rows: &[RowNumber]| -> Result<ScalarCell, OperatorFault> {
         panic!("exact single-column equijoin requires no residual eval")
@@ -747,6 +749,7 @@ fn run_pair_keeps_fallback_distinct_from_invalid_sources_and_callback_errors() {
             bucketed: [None, None],
             phase: PairPhase::CrossFile,
             reaches: [KeyReach::EveryPiece; 2],
+            empty: EmptySymbols::None,
         };
         let pair = &readers.each_ref()[..count];
         open_pair(
@@ -831,6 +834,7 @@ fn retry_uses_the_same_bound_evaluator_and_sink_and_keeps_the_recording_balanced
         bucketed: [None, None],
         phase: PairPhase::CrossFile,
         reaches: [KeyReach::EveryPiece; 2],
+        empty: EmptySymbols::None,
     };
     let mut evaluated = 0_usize;
     let mut observed = Vec::new();
@@ -900,6 +904,7 @@ fn factory_retries_the_failed_row_before_advancing() {
         bucketed: [None, None],
         phase: PairPhase::CrossFile,
         reaches: [KeyReach::EveryPiece; 2],
+        empty: EmptySymbols::None,
     };
     let mut observed = Vec::new();
     check(

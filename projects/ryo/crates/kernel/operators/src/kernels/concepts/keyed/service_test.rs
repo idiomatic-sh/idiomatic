@@ -346,9 +346,10 @@ fn pair_probe_eligibility_reports_missing_nodes_and_skips_oversized_drivers() {
 
 fn bind(condition: Scalar) -> Selection {
     let planner = crate::operator_catalog::concepts::select_execution::factory::new(Off);
+    let symbols = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
     Selection {
         admission: None,
-        candidates: planner.plan_candidates(&condition, 2.into()),
+        candidates: planner.plan_candidates(&condition, 2.into(), &symbols),
         multiplicity: Multiplicity::All,
         condition,
         values: vec![Scalar::Column(0.into(), 0.into(), CellKind::Number)],

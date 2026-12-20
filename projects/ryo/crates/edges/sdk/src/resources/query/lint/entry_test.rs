@@ -3,6 +3,13 @@ use super::errors::LintError;
 use super::types::{Linter, QueryReport, QueryRequest, RuleId, RuleIdSchema};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
+use crate::query::{
+    CacheAdapter, CatalogText, FieldRequirement, FilePath, LanguageBundle as _,
+    LanguageRegistrations, LinterCache, LinterPool, MemoryBudget, OperatorLookup, Recognition,
+    RelationLookup, RelationName, RelationReading, RyoQlQuery, ValidateRequest, WorkerPool,
+    Workers,
+};
+use core::num::NonZeroUsize;
 use instrumentation::Off;
 use ryo_engine::rule_budget::types::BudgetCheck;
 use ryo_plan::lower::schema::RuleId as CoreRuleId;
@@ -214,6 +221,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 }];
 fn subject(input: Input) -> Result<Value, Failure> {
     verify_error_mapping();
+    verify_language_bundle_and_catalog();
     let linter = Linter {
         inner: super::composition::build(NoDispatch, Off),
     };
@@ -226,4 +234,106 @@ fn subject(input: Input) -> Result<Value, Failure> {
 #[test]
 fn succeeds() {
     cases::run(CASES, Word::Succeeds, subject);
+}
+
+fn verify_language_bundle_and_catalog() {
+    let raw_regs = LanguageRegistrations::new();
+    let regs = raw_regs.clone().into_bundle();
+    assert!(regs.skipped().0.is_empty(), "empty bundle skips nothing");
+    assert!(
+        regs.languages().0.is_empty(),
+        "empty bundle links no language"
+    );
+    assert_eq!(
+        regs.reads(&FilePath::from(String::from("sample.rs"))),
+        Recognition::Declines
+    );
+
+    let relations = regs.list_relations().0;
+    assert!(!relations.is_empty(), "catalog lists built-in relations");
+    let func_name = RelationName::from(String::from("function"));
+    let RelationLookup::Found(described_rel) = regs.describe_relation(&func_name) else {
+        panic!("function relation exists");
+    };
+    assert_eq!(described_rel.name, func_name);
+    assert!(!described_rel.columns.is_empty(), "function has columns");
+    assert!(
+        described_rel.languages.is_empty(),
+        "no linked languages registered"
+    );
+    assert_eq!(
+        regs.describe_relation(&RelationName::from(String::from("no-such-relation"))),
+        RelationLookup::Unknown,
+        "unknown relation returns Unknown"
+    );
+
+    let operators = regs.list_operators().0;
+    assert!(!operators.is_empty(), "catalog lists query operators");
+    let OperatorLookup::Found(select_op) = regs.describe_operator(&CatalogText::from("select"))
+    else {
+        panic!("select operator exists");
+    };
+    assert_eq!(select_op.name.as_ref(), "select");
+    assert!(
+        select_op
+            .fields
+            .iter()
+            .any(|field| field.requirement == FieldRequirement::Required),
+        "select has required fields"
+    );
+    assert_eq!(
+        regs.describe_operator(&CatalogText::from("no-such-op")),
+        OperatorLookup::Unknown,
+        "unknown operator returns Unknown"
+    );
+
+    let productions = regs.grammar().0;
+    assert!(!productions.is_empty(), "grammar has productions");
+    assert_eq!(productions[0].name.as_ref(), "program");
+
+    let validator = regs.build_validator();
+    let query = RyoQlQuery::try_from(
+        "let f = select path from \"filesystem.file\";\nemit f subject \"path\" key(\"path\");",
+    )
+    .expect("valid RyoQL");
+    let report = validator
+        .validate(ValidateRequest {
+            observations: Vec::new(),
+            text: query,
+            hosted: Vec::new(),
+            named: Vec::new(),
+        })
+        .expect("query validates");
+    assert!(u64::from(report.steps) >= 1_u64);
+
+    let direct_linter = Linter::with_memory(
+        raw_regs,
+        WorkerPool::current_thread(Off),
+        MemoryBudget::Machine,
+        CacheAdapter::off(),
+    );
+    assert_eq!(direct_linter.lint(Vec::new()), Vec::new());
+
+    let bundle_linter = regs.build_linter(
+        LinterPool::CurrentThread,
+        MemoryBudget::Machine,
+        LinterCache::Off,
+    );
+    assert_eq!(bundle_linter.lint(Vec::new()), Vec::new());
+
+    let _pool_variants = (
+        LinterPool::Workers(Workers(NonZeroUsize::MIN)),
+        LinterPool::Host,
+        LinterPool::Unavailable(CatalogText::from("unavailable")),
+    );
+    let _cache_variants = (
+        LinterCache::Memory,
+        LinterCache::At(PathBuf::from("cache").into()),
+    );
+    let _reading_variants = (
+        RelationReading::Reads,
+        RelationReading::DoesNotRead {
+            reason: CatalogText::from("not-applicable"),
+        },
+    );
 }

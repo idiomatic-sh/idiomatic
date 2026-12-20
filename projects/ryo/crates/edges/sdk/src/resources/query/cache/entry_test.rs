@@ -3,10 +3,11 @@ use super::errors::CacheError;
 use super::interface::CacheEntryServicePort;
 use super::types::{
     CacheAdapter, CacheBuild, CacheFailure, CachePersistence, Kept, KeptEntry, KeptKey, KeptRecord,
-    KeptScope, PackBuild, PackCacheDirectory, PackCacheLocation, PackCachePolicy,
+    KeptScope, PackBuild, PackCacheLocation, PackCachePolicy,
 };
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::cache::types::PackCacheDirectory;
 use instrumentation::Off as InstrumentsOff;
 use ryo_language::author::types::RootPath;
 use ryo_query::inbound::use_cases::query::types::QueryWorkers;

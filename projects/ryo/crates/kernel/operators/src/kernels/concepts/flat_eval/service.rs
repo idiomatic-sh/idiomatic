@@ -3,8 +3,8 @@ use super::interface::{
     FlatCompilerServicePort, FlatEvalServicePort, FlatRowsConstructorServicePort,
 };
 use super::schema::{
-    Check, CompiledChecks, CompiledProjections, FlatCheck, FlatCol, FlatProj, FlatProjection,
-    FlatVerdict, ScanExtent, ScanFilter, SelectScanPlan,
+    Check, CompiledChecks, CompiledProjections, EmptySymbols, FlatCheck, FlatCol, FlatProj,
+    FlatProjection, FlatVerdict, ScanExtent, ScanFilter, SelectScanPlan,
 };
 use crate::compare::schema::MembershipHit;
 use crate::compare::schema::ScalarCell;
@@ -21,6 +21,7 @@ use instrumentation::{Instruments, MeasurementCount};
 use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::{CellKind, CellWord, DirectSlice, RowNumber};
+use ryo_tree::tree_read::types::Presence;
 use std::cmp::Ordering;
 
 /// Reverse an ordering comparator when swapping its operands.
@@ -102,6 +103,71 @@ impl<'a, I: Instruments, C: ColumnRead> From<(&'a FlatEvalService<I, ()>, &'a [S
     }
 }
 
+/// Whether `word` matches either empty-spelling symbol ID in `empty`.
+fn is_empty_word(empty: EmptySymbols, word: CellWord) -> Presence {
+    match empty {
+        EmptySymbols::None => Presence::Absent,
+        EmptySymbols::Single(single) => {
+            if single == word {
+                Presence::Present
+            } else {
+                Presence::Absent
+            }
+        }
+        EmptySymbols::Pair { ordinary, absent } => {
+            if ordinary == word || absent == word {
+                Presence::Present
+            } else {
+                Presence::Absent
+            }
+        }
+    }
+}
+
+/// Whether `expr` compares or tests membership against an empty-spelling symbol literal.
+fn touches_empty_symbol(expr: &Scalar, empty: EmptySymbols) -> Presence {
+    let matched = match expr {
+        Scalar::Compare(Comparator::Equal | Comparator::NotEqual, lhs, rhs) => {
+            matches!(
+                (lhs.as_ref(), rhs.as_ref()),
+                (Scalar::Column(_, _, CellKind::Symbol), Scalar::Value(CellKind::Symbol, word))
+                | (Scalar::Value(CellKind::Symbol, word), Scalar::Column(_, _, CellKind::Symbol))
+                    if is_empty_word(empty, *word) == Presence::Present
+            )
+        }
+        Scalar::MemberSet(left, CellKind::Symbol, set, _) => {
+            matches!(left.as_ref(), Scalar::Column(_, _, CellKind::Symbol))
+                && set
+                    .words
+                    .iter()
+                    .any(|word| is_empty_word(empty, CellWord::from(word.0)) == Presence::Present)
+        }
+        Scalar::Member(left, items, _) => matches!(
+            left.as_ref(),
+            Scalar::Column(_, _, CellKind::Symbol)
+        ) && items.iter().any(
+            |item| matches!(item, Scalar::Value(CellKind::Symbol, word) if is_empty_word(empty, *word) == Presence::Present),
+        ),
+        Scalar::Or(left, right) | Scalar::And(left, right) => {
+            touches_empty_symbol(left, empty) == Presence::Present
+                || touches_empty_symbol(right, empty) == Presence::Present
+        }
+        Scalar::Not(inner) => touches_empty_symbol(inner, empty) == Presence::Present,
+        Scalar::Column(..)
+        | Scalar::Value(..)
+        | Scalar::Compare(..)
+        | Scalar::MemberSet(..)
+        | Scalar::Test(..)
+        | Scalar::RejectedPattern(..)
+        | Scalar::Call(..) => false,
+    };
+    if matched {
+        Presence::Present
+    } else {
+        Presence::Absent
+    }
+}
+
 impl<'a, I: Instruments, C: ColumnRead> FlatEvalService<&'a I, &'a [SourceColumns<C>]> {
     /// Resolve a pre-bound column accessor from `columns[source][col]`, hoisting contiguous slices.
     fn cursor(&self, source: SourceOrdinal, col: ColumnNumber) -> Option<FlatCol<'a, C>> {
@@ -121,6 +187,7 @@ impl<'a, I: Instruments, C: ColumnRead> FlatEvalService<&'a I, &'a [SourceColumn
         op: Comparator,
         left: &'expr Scalar,
         right: &'expr Scalar,
+        empty: EmptySymbols,
     ) -> Option<Check<'expr, C>>
     where
         'a: 'expr,
@@ -129,6 +196,12 @@ impl<'a, I: Instruments, C: ColumnRead> FlatEvalService<&'a I, &'a [SourceColumn
             return None;
         };
         if lk != rk {
+            return None;
+        }
+        if *lk == CellKind::Symbol
+            && matches!(op, Comparator::Equal | Comparator::NotEqual)
+            && matches!(empty, EmptySymbols::Pair { .. })
+        {
             return None;
         }
         let (left_col, right_col) = (self.cursor(*ls, *lc)?, self.cursor(*rs, *rc)?);
@@ -174,6 +247,7 @@ impl<'a, I: Instruments, C: ColumnRead> FlatEvalService<&'a I, &'a [SourceColumn
         op: Comparator,
         left: &'expr Scalar,
         right: &'expr Scalar,
+        empty: EmptySymbols,
     ) -> Option<Check<'expr, C>>
     where
         'a: 'expr,
@@ -185,6 +259,15 @@ impl<'a, I: Instruments, C: ColumnRead> FlatEvalService<&'a I, &'a [SourceColumn
             };
             if ck != vk || u64::from(*val) == u64::MAX {
                 continue;
+            }
+            // Empty symbol (`""`) shares empty bytes with the reserved absent sentinel word;
+            // delegate to the empty-aware fallback so `col = ""` / `col != ""` treat both uniformly.
+            if *ck == CellKind::Symbol
+                && matches!(empty, EmptySymbols::Pair { .. })
+                && is_empty_word(empty, *val) == Presence::Present
+                && matches!(norm_op, Comparator::Equal | Comparator::NotEqual)
+            {
+                return None;
             }
             let Some(bound_col) = self.cursor(*src, *col) else {
                 continue;
@@ -257,12 +340,13 @@ impl<'a, I: Instruments, C: ColumnRead> FlatEvalService<&'a I, &'a [SourceColumn
         left: &'expr Scalar,
         right: &'expr Scalar,
         original: &'expr Scalar,
+        empty: EmptySymbols,
     ) -> Check<'expr, C>
     where
         'a: 'expr,
     {
-        self.compile_col_col(op, left, right)
-            .or_else(|| self.compile_col_val(op, left, right))
+        self.compile_col_col(op, left, right, empty)
+            .or_else(|| self.compile_col_val(op, left, right, empty))
             .unwrap_or(Check::Fallback(original))
     }
 }
@@ -400,6 +484,7 @@ impl<'a, I: Instruments, C: ColumnRead> FlatCompilerServicePort<'a, C>
             condition,
             input_count,
             extent,
+            empty,
         } = filter;
         let is_single = usize::from(input_count) == 1;
         let skip_bucket_index = is_single
@@ -419,6 +504,8 @@ impl<'a, I: Instruments, C: ColumnRead> FlatCompilerServicePort<'a, C>
             if pure
                 && is_single
                 && let ScanExtent::Bucket(b_col) = extent
+                && !(matches!(empty, EmptySymbols::Pair { .. })
+                    && touches_empty_symbol(condition, empty) == Presence::Present)
                 && ColumnWordsMatch::from(ColumnPredicate(condition, 0.into(), b_col))
                     == ColumnWordsMatch::Matched
             {
@@ -429,7 +516,7 @@ impl<'a, I: Instruments, C: ColumnRead> FlatCompilerServicePort<'a, C>
             }
             return SelectScanPlan {
                 candidates,
-                checks: self.compile_checks(&[condition]),
+                checks: self.compile_checks(&[condition], empty),
             };
         }
         let Conjuncts(mut conjuncts) = Conjuncts::from(condition);
@@ -437,19 +524,25 @@ impl<'a, I: Instruments, C: ColumnRead> FlatCompilerServicePort<'a, C>
             && is_single
             && let ScanExtent::Bucket(b_col) = extent
         {
+            let distinct_empty = matches!(empty, EmptySymbols::Pair { .. });
             conjuncts.retain(|conj| {
-                ColumnWordsMatch::from(ColumnPredicate(conj, 0.into(), b_col))
-                    != ColumnWordsMatch::Matched
+                (distinct_empty && touches_empty_symbol(conj, empty) == Presence::Present)
+                    || ColumnWordsMatch::from(ColumnPredicate(conj, 0.into(), b_col))
+                        != ColumnWordsMatch::Matched
             });
         }
         SelectScanPlan {
             candidates,
-            checks: self.compile_checks(&conjuncts),
+            checks: self.compile_checks(&conjuncts, empty),
         }
     }
 
     /// Compile a slice of flattened `Scalar` conjuncts into a `CompiledChecks`, eliding constant true terms.
-    fn compile_checks<'expr>(&self, preds: &[&'expr Scalar]) -> CompiledChecks<'expr, C>
+    fn compile_checks<'expr>(
+        &self,
+        preds: &[&'expr Scalar],
+        empty: EmptySymbols,
+    ) -> CompiledChecks<'expr, C>
     where
         'a: 'expr,
     {
@@ -462,11 +555,18 @@ impl<'a, I: Instruments, C: ColumnRead> FlatCompilerServicePort<'a, C>
                     }
                 }
                 Scalar::Compare(op, left, right) => {
-                    out.push(FlatCheck(self.compile_compare(*op, left, right, pred)));
+                    out.push(FlatCheck(
+                        self.compile_compare(*op, left, right, pred, empty),
+                    ));
                 }
                 Scalar::MemberSet(left, vk, set, membership) => {
                     if let Scalar::Column(src, col, ck) = left.as_ref()
                         && ck == vk
+                        && !(*ck == CellKind::Symbol
+                            && matches!(empty, EmptySymbols::Pair { .. })
+                            && set.words.iter().any(|word| {
+                                is_empty_word(empty, CellWord::from(word.0)) == Presence::Present
+                            }))
                         && let Some(bound_col) = self.cursor(*src, *col)
                     {
                         out.push(FlatCheck(match membership {

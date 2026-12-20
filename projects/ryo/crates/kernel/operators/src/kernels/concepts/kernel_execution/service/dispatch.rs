@@ -295,13 +295,15 @@ where
     ) -> Result<KernelProgress, OperatorFault> {
         let owner = self.0.run.node;
         let condition = &select.condition;
-        let partner = self.0.order.choose_pair_partner(
-            self.0.run.program,
-            node,
-            &self.0.run.buffers.scratch.fills,
-            condition.into(),
-            &args.probe,
-        );
+        let partner = *state.pair_ordinal.get_or_insert_with(|| {
+            self.0.order.choose_pair_partner(
+                self.0.run.program,
+                node,
+                &self.0.run.buffers.scratch.fills,
+                condition.into(),
+                &args.probe,
+            )
+        });
         let kept_ord = self.0.order.kept_ordinal(partner);
         if self.0.run.primary_reader.is_none() {
             let primary_slot = &self.0.run.frame_slots[0];
@@ -716,11 +718,12 @@ where
                 Ok(KernelProgress::Done)
             }
             KernelDispatch::Paired => {
-                let fills = &self.0.run.buffers.scratch.fills;
-                let first = self
-                    .0
-                    .order
-                    .choose_paired_first(self.0.run.program, node, fills);
+                let first = *state.pair_ordinal.get_or_insert_with(|| {
+                    let fills = &self.0.run.buffers.scratch.fills;
+                    self.0
+                        .order
+                        .choose_paired_first(self.0.run.program, node, fills)
+                });
                 let second = self.0.order.kept_ordinal(first);
                 if let PrimaryReadiness::Suspended(done) =
                     self.ensure_nonempty_primary(owner, first, state)?

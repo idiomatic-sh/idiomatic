@@ -61,3 +61,13 @@ pub(crate) fn ancestor_candidates(lexical: &Path) -> Vec<AncestorCandidate<'_>> 
     }
     result
 }
+
+/// Directory hosting on-disk `.ryopack` rule packs.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PackCacheDirectory(pub PathBuf);
+
+impl From<PathBuf> for PackCacheDirectory {
+    fn from(value: PathBuf) -> Self {
+        Self(value)
+    }
+}

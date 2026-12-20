@@ -532,13 +532,16 @@ fn consumer_multiplicity_view(
     let ord = usize::from(ordinal);
     match &consumer.call {
         OperatorCall::Antijoin(_) if ord == 1 => MultiplicityBlindness::Blind,
+        OperatorCall::Select(args) if args.count == CountMark::Distinct => {
+            MultiplicityBlindness::Blind
+        }
         OperatorCall::Union(_) | OperatorCall::Project(_) | OperatorCall::GroupOrdinal(_) => {
             MultiplicityBlindness::BlindDirectDedup
         }
         OperatorCall::GroupCount(args) if matches!(&args.distinct, CountedRows::Distinct(col) if !col.as_ref().is_empty()) => {
             MultiplicityBlindness::BlindDirectDedup
         }
-        OperatorCall::Select(args) if args.count != CountMark::Counted => {
+        OperatorCall::Select(args) if args.count == CountMark::Unmarked => {
             match consumer.profile.multiplicity_blind {
                 MultiplicityBlindness::Observing => MultiplicityBlindness::Observing,
                 MultiplicityBlindness::BlindDirectDedup if consumer.producers.len() <= 1 => {

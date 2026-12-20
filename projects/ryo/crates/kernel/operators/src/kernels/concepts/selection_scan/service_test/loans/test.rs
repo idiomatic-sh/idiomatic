@@ -13,7 +13,7 @@ use crate::kernels::concepts::flat_eval::interface::{
 use crate::kernels::concepts::flat_eval::schema::CompiledChecks;
 use crate::kernels::concepts::flat_eval::schema::CompiledProjections;
 use crate::kernels::concepts::flat_eval::schema::{
-    FlatCheck, FlatProj, FlatVerdict, ScanFilter, SelectScanPlan,
+    EmptySymbols, FlatCheck, FlatProj, FlatVerdict, ScanFilter, SelectScanPlan,
 };
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use crate::observation::interface::ObservationServicePort;
@@ -187,11 +187,15 @@ impl<B: FlatEvalServicePort> FlatEvalServicePort for TracePolicy<B> {
         Self: 'a;
 }
 impl<'a, C, T: FlatCompilerServicePort<'a, C>> FlatCompilerServicePort<'a, C> for Opened<T> {
-    fn compile_checks<'expr>(&self, preds: &[&'expr Scalar]) -> CompiledChecks<'expr, C>
+    fn compile_checks<'expr>(
+        &self,
+        preds: &[&'expr Scalar],
+        empty: EmptySymbols,
+    ) -> CompiledChecks<'expr, C>
     where
         'a: 'expr,
     {
-        self.0.compile_checks(preds)
+        self.0.compile_checks(preds, empty)
     }
     fn compile_projections<'expr>(&self, values: &'expr [Scalar]) -> CompiledProjections<'expr, C>
     where

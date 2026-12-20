@@ -1,9 +1,14 @@
 //! Resolve evaluation scope, pattern cache slots and comparison results.
 use crate::compare::schema::{
-    CellOrder, DynamicPatternScope, DynamicPatternSlot, DynamicPatternState, ScalarCell,
+    CellOrder, DynamicPatternScope, DynamicPatternSlot, DynamicPatternState, MembershipHit,
+    ScalarCell,
 };
-use crate::compare::types::{AnswerBank, Comparator, DynamicPatternKey, Scalar, SourceColumns};
+use crate::compare::types::{
+    AnswerBank, Comparator, DynamicPatternKey, Scalar, SourceColumns, SymbolSet,
+};
 use crate::operands::types::FileDomain;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::{TextBytes, TextCount, TextId};
 use ryo_table::table::types::CellKind;
 
 /// The narrowest input that supplies every column referenced by an expression.
@@ -88,4 +93,57 @@ pub(super) struct RowScan<'a, S, C> {
     pub(super) columns: &'a [SourceColumns<C>],
     /// Shared predicate results for this worker.
     pub(super) answers: &'a mut AnswerBank,
+}
+
+/// Whether two same-kind present cells are equal (handling duplicate empty reserved symbol words).
+pub(super) struct EqualCells(pub(super) bool);
+
+impl From<(&Dictionary, ScalarCell, ScalarCell)> for EqualCells {
+    fn from((dictionary, left, right): (&Dictionary, ScalarCell, ScalarCell)) -> Self {
+        if left.1 == right.1 {
+            return Self(true);
+        }
+        if left.0 != CellKind::Symbol {
+            return Self(false);
+        }
+        let count = u64::from(TextCount::from(dictionary));
+        let equal = match (Option::<TextId>::from(left), Option::<TextId>::from(right)) {
+            (Some(left_id), Some(right_id))
+                if u64::from(u32::from(left_id)) < count
+                    && u64::from(u32::from(right_id)) < count =>
+            {
+                <&[u8]>::from(TextBytes::from(&dictionary[left_id])).is_empty()
+                    && <&[u8]>::from(TextBytes::from(&dictionary[right_id])).is_empty()
+            }
+            _ => false,
+        };
+        Self(equal)
+    }
+}
+
+/// Whether a same-kind cell matches a [`SymbolSet`], including reserved empty symbol equivalents.
+pub(super) struct SymbolSetMatch(pub(super) bool);
+
+impl From<(&Dictionary, ScalarCell, &SymbolSet)> for SymbolSetMatch {
+    fn from((dictionary, subject, set): (&Dictionary, ScalarCell, &SymbolSet)) -> Self {
+        if MembershipHit::from((set, subject.1)) == MembershipHit::Present {
+            return Self(true);
+        }
+        if subject.0 != CellKind::Symbol {
+            return Self(false);
+        }
+        let count = u64::from(TextCount::from(dictionary));
+        let hit = Option::<TextId>::from(subject).is_some_and(|subject_id| {
+            u64::from(u32::from(subject_id)) < count
+                && <&[u8]>::from(TextBytes::from(&dictionary[subject_id])).is_empty()
+                && set.words.iter().any(|&word| {
+                    u32::try_from(word.0).is_ok_and(|raw| {
+                        u64::from(raw) < count
+                            && <&[u8]>::from(TextBytes::from(&dictionary[TextId::from(raw)]))
+                                .is_empty()
+                    })
+                })
+        });
+        Self(hit)
+    }
 }

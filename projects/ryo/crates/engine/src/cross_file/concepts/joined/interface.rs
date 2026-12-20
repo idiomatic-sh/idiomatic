@@ -20,6 +20,7 @@ use ryo_relations::catalog::types::Relation;
 use ryo_relations::cells::types::FileId;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::TextId;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::tree_lookup::interface::TreeLookupServicePort;
 
@@ -101,5 +102,6 @@ pub trait JoinedSessionServicePort<S: Tables> {
         packed: &S::Packed,
         shard_paths: &mut ShardPaths<'_>,
         words: &mut Dictionary,
+        absent: TextId,
     ) -> Result<S::Table, FileRefusal>;
 }

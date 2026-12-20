@@ -4,7 +4,7 @@ use super::schema::{BoundProjection, BoundProjectionFacts};
 use super::types::{KeyUniqueness, ProjectionFacts, RowDelivery};
 use crate::compare::types::{Comparator, Scalar};
 use crate::kernels::concepts::recipe::types::BoundOperation;
-use crate::operands::types::ProbeMark;
+use crate::operands::types::{CountMark, ProbeMark};
 use crate::operator_catalog::concepts::select_execution::schema::Conjuncts;
 use crate::steps::schema::NodeAddress;
 
@@ -565,6 +565,16 @@ impl From<BoundProjectionFacts<'_>> for BoundProjection {
             condition,
             values,
         } = input;
+        if program
+            .as_ref()
+            .nodes
+            .get(NodeAddress::from(node).0)
+            .is_some_and(|bound| {
+                matches!(&bound.call, Call::Select(args) if args.count == CountMark::Distinct)
+            })
+        {
+            return Self(ProjectionFacts::SingleSource(KeyUniqueness::NonUnique));
+        }
         if !values
             .iter()
             .all(|value| matches!(value, Scalar::Column(..)))

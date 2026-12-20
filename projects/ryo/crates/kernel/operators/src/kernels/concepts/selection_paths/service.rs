@@ -11,8 +11,7 @@ use crate::kernels::concepts::band_path_binding::interface::BandPathBindingServi
 use crate::kernels::concepts::band_paths::types::PairContext;
 use crate::kernels::concepts::flat_eval::interface::FlatCompilerServicePort as _;
 use crate::kernels::concepts::flat_eval::interface::FlatEvalServicePort;
-use crate::kernels::concepts::flat_eval::schema::FlatVerdict;
-use crate::kernels::concepts::flat_eval::schema::SelectionFilter;
+use crate::kernels::concepts::flat_eval::schema::{EmptySymbols, FlatVerdict, SelectionFilter};
 use crate::kernels::concepts::flat_rows::interface::FlatRowsServicePort as _;
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
@@ -32,8 +31,9 @@ use crate::run::concepts::group_keys::interface::GroupKeysServicePort as _;
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
 use crate::run::concepts::row_groups::schema::Occurrence;
 use instrumentation::Instruments;
+use ryo_symbols::lookup::types::{TextBytes, TextCount, TextLookup};
 use ryo_table::table::schema::ColumnNumber;
-use ryo_table::table::types::{CellKind, Count, RowHit, RowNumber};
+use ryo_table::table::types::{CellKind, CellWord, Count, RowHit, RowNumber};
 use ryo_table::table_fill::interface::TableFillServicePort;
 use ryo_table::table_read::interface::TableReadServicePort as TableRead;
 use std::cell::OnceCell;
@@ -250,6 +250,27 @@ where
             .collect()
     }
 
+    /// Resolve the active dictionary's ordinary `""` and reserved empty absent-word IDs.
+    fn empty_symbols(&self) -> EmptySymbols {
+        let ordinary = match self.resources.find_word(TextBytes::from(&[][..])) {
+            TextLookup::Found(id) => Some(CellWord::from(u64::from(u32::from(id)))),
+            TextLookup::Missing => None,
+        };
+        let words = self.resources.words();
+        let count = u64::from(TextCount::from(words));
+        let absent_id = self.resources.absent_word();
+        let absent = (u64::from(u32::from(absent_id)) < count
+            && <&[u8]>::from(TextBytes::from(&words[absent_id])).is_empty())
+        .then(|| CellWord::from(u64::from(u32::from(absent_id))));
+        match (ordinary, absent) {
+            (Some(ordinary), Some(absent)) if ordinary != absent => {
+                EmptySymbols::Pair { ordinary, absent }
+            }
+            (Some(word), _) | (None, Some(word)) => EmptySymbols::Single(word),
+            (None, None) => EmptySymbols::None,
+        }
+    }
+
     /// Return single-source distinct columns when `select` does not need multi-source deduplication.
     fn unique_columns_for_select(
         &self,
@@ -326,12 +347,13 @@ where
                 let columns = self.input_columns()?;
                 let width = select.values.len();
                 let (mut projections, mut fields) = (None, Vec::new());
+                let empty = self.empty_symbols();
                 let writer = &mut *self.writer;
                 let mut evaluator = self.owner.evaluation()(self.resources);
                 let distinct = (select.multiplicity == Multiplicity::Distinct)
                     .then(|| self.owner.row_groups());
                 let eval = evaluator.row_evaluator()(&columns, self.scratch.answers);
-                let ctx = PairContext::from((columns.as_slice(), spec));
+                let ctx = PairContext::from((columns.as_slice(), spec, empty));
                 let compiler = Compiler::<B, _>::from((self.policies.flat(), columns.as_slice()));
                 let binding = self.policies.bands();
                 let algorithms = self.policies.pair_paths();
@@ -424,6 +446,7 @@ where
 
         let columns = self.input_columns()?;
         let unique = self.unique_columns_for_select(select, spec.phase)?;
+        let empty = self.empty_symbols();
         let (resources, writer, scratch) =
             (&mut *self.resources, &mut *self.writer, &mut self.scratch);
         let multi_distinct = inputs.len() > 1 && select.multiplicity == Multiplicity::Distinct;
@@ -432,9 +455,9 @@ where
         let (mut projections, mut fields, mut active_dedup_cols) = (None, Vec::new(), None);
         let reset = OnceCell::new();
         let (mut empty_emit, mut last_hit) = (EmptyEmit::NoneYet, RowHit::Miss);
-        let policies = self.policies;
-        let compiler = Compiler::<B, _>::from((policies.flat(), columns.as_slice()));
-        let filter = SelectionFilter::from((select, inputs.len().into(), spec.bucketed[0])).0;
+        let compiler = Compiler::<B, _>::from((self.policies.flat(), columns.as_slice()));
+        let filter =
+            SelectionFilter::from((select, inputs.len().into(), spec.bucketed[0], empty)).0;
         let plan = compiler.plan_select_scan(filter);
         let request = CandidatePlan {
             candidates: plan.candidates,
@@ -444,7 +467,7 @@ where
         };
         let bound =
             <B::Candidates as CandidateCursorServicePort>::Scan::try_from((inputs, request))?;
-        let mut scan = SelectedCursor::<B, _>::from((policies.candidates(), bound));
+        let mut scan = SelectedCursor::<B, _>::from((self.policies.candidates(), bound));
         let mut evaluator = self.owner.evaluation()(resources);
         let groups = self.owner.row_groups();
         let projected = unique

@@ -1,11 +1,15 @@
 //! Scalar expressions, filters, projections, and constant argument lowering.
 use super::interface::SelectConditionsServicePort;
+use crate::expansion::concepts::state::types::{ProgramScope, ProjectedSourceColumn, StepBinding};
 use crate::expansion::constants::POINT_LOWER_SELECT_CONDITION;
 use crate::expansion::constants::{MISSING_ALTERNATIVE, MISSING_NEGATED_CONDITION, TRUTH_WORDS};
+use crate::expansion::types::Steps;
 use crate::lower::errors::PlanLoweringError;
 use crate::lower::errors::WrittenText;
+use crate::lower::types::SchemaResolution;
 use hashbrown::HashMap;
 use instrumentation::Instruments;
+use rustc_hash::FxHashSet;
 use ryo_operators::compare::types::Comparator;
 use ryo_operators::compare::types::ConstantEntry;
 use ryo_operators::compare::types::ConstantEntryKey;
@@ -24,6 +28,8 @@ use ryo_operators::operands::types::ParameterName;
 use ryo_operators::operands::types::RowCondition;
 use ryo_operators::operands::types::SelectItem;
 use ryo_operators::operands::types::SelectedColumns;
+use ryo_operators::operator_catalog::types::ProjectArguments;
+use ryo_operators::steps::types::StepNumber;
 use ryo_ryoql::query_syntax::types::ArgumentValue;
 use ryo_ryoql::query_syntax::types::ColumnReference;
 use ryo_ryoql::query_syntax::types::Columns;
@@ -37,6 +43,7 @@ use ryo_ryoql::query_syntax::types::WrittenApplied;
 use ryo_ryoql::query_syntax::types::WrittenFunction;
 use ryo_ryoql::query_syntax::types::WrittenOperand;
 use ryo_ryoql::query_syntax::types::WrittenTest;
+use ryo_tree::tree_read::types::Presence;
 
 /// Lower join keys and scalar filters into a single row condition.
 #[derive(Debug, Clone)]
@@ -49,6 +56,14 @@ impl<I: Instruments> SelectConditionsService<I> {
     /// Bind this operation to the selected instruments.
     pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
+    }
+}
+
+/// Borrow the input identity without copying its names.
+fn projected_column(reference: &ColumnReference) -> ProjectedSourceColumn<'_> {
+    ProjectedSourceColumn {
+        alias: &reference.alias,
+        column: &reference.column,
     }
 }
 
@@ -250,6 +265,61 @@ fn lookup_param(
 }
 
 impl<I: Instruments> SelectConditionsServicePort for SelectConditionsService<I> {
+    fn has_unprojected_filter(&self, select: &Select) -> Presence {
+        if !matches!(select.join, Joining::Joined(_)) || select.filters.is_empty() {
+            return Presence::Absent;
+        }
+        let Columns::Listed(listed) = &select.columns else {
+            return Presence::Absent;
+        };
+        let projected: FxHashSet<ProjectedSourceColumn<'_>> = listed
+            .iter()
+            .filter_map(|item| match &item.column {
+                SelectedValue::Column(reference) => Some(projected_column(reference)),
+                SelectedValue::Applied(_) | SelectedValue::Constant(_) => None,
+            })
+            .collect();
+        conditions_read_unprojected(&select.filters, &projected)
+    }
+
+    fn arg_has_hidden_filter(&self, scope: &ProgramScope<'_>, value: &ArgumentValue) -> Presence {
+        let binding = match value {
+            ArgumentValue::Word(word) => StepBinding(word.as_ref()),
+            ArgumentValue::Step(name) => StepBinding(name.0.as_ref()),
+            ArgumentValue::Text(_)
+            | ArgumentValue::Number(_)
+            | ArgumentValue::Parameter(_)
+            | ArgumentValue::List(_)
+            | ArgumentValue::Map(_) => return Presence::Absent,
+        };
+        if scope.hidden_filter_steps.contains(&binding) {
+            Presence::Present
+        } else {
+            Presence::Absent
+        }
+    }
+
+    fn ordered_projection(
+        &self,
+        scope: &ProgramScope<'_>,
+        value: &ArgumentValue,
+        steps: &Steps,
+        from: StepNumber,
+    ) -> SchemaResolution<ProjectArguments> {
+        if self.arg_has_hidden_filter(scope, value) == Presence::Absent {
+            return SchemaResolution::Unresolved;
+        }
+        // Keep every projected column so distinct tuples with the same key and order still collide.
+        SchemaResolution::Resolved(ProjectArguments {
+            from,
+            columns: steps[from]
+                .as_ref()
+                .iter()
+                .map(|column| column.name.clone())
+                .collect(),
+        })
+    }
+
     fn lower_selected_columns(
         &self,
         columns: &Columns,
@@ -371,5 +441,58 @@ impl<I: Instruments> SelectConditionsServicePort for SelectConditionsService<I> 
             let filters = lower_conjunction(&select.filters, parameters)?;
             Ok(self.all_conditions(keys.into_iter().chain(filters)))
         })
+    }
+}
+
+/// Report whether any written `where` condition reads a column absent from `projected`.
+fn conditions_read_unprojected(
+    conditions: &[Condition],
+    projected: &FxHashSet<ProjectedSourceColumn<'_>>,
+) -> Presence {
+    if conditions.iter().any(|condition| match condition {
+        Condition::Test(filter) => {
+            operand_reads_unprojected(&filter.left, projected) == Presence::Present
+                || operand_reads_unprojected(&filter.right, projected) == Presence::Present
+        }
+        Condition::Not(inner) => conditions_read_unprojected(inner, projected) == Presence::Present,
+        Condition::Any(branches) => branches
+            .iter()
+            .any(|branch| conditions_read_unprojected(branch, projected) == Presence::Present),
+    }) {
+        Presence::Present
+    } else {
+        Presence::Absent
+    }
+}
+
+/// Report whether a written filter operand references any column absent from `projected`.
+fn operand_reads_unprojected(
+    operand: &WrittenOperand,
+    projected: &FxHashSet<ProjectedSourceColumn<'_>>,
+) -> Presence {
+    match operand {
+        WrittenOperand::Column(reference) => {
+            let is_truth_literal = reference.alias == SourceAlias::Unwritten
+                && TRUTH_WORDS.contains(&reference.column.as_ref());
+            if is_truth_literal || projected.contains(&projected_column(reference)) {
+                Presence::Absent
+            } else {
+                Presence::Present
+            }
+        }
+        WrittenOperand::Function(applied) => {
+            if applied
+                .arguments
+                .iter()
+                .any(|arg| operand_reads_unprojected(arg, projected) == Presence::Present)
+            {
+                Presence::Present
+            } else {
+                Presence::Absent
+            }
+        }
+        WrittenOperand::Parameter(_) | WrittenOperand::Text(_) | WrittenOperand::Number(_) => {
+            Presence::Absent
+        }
     }
 }

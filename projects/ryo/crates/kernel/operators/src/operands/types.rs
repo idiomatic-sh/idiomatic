@@ -84,8 +84,10 @@ pub struct ConstantRow {
 pub enum CountMark {
     /// Made as rows.
     Unmarked,
-    /// Never made: its reader is answered by counts.
+    /// Preserve all matching pairs for a row count and prevent predicate pushdown.
     Counted,
+    /// Explicitly eliminate duplicate projections. A joined filter alone never implies this.
+    Distinct,
 }
 
 /// What a `group-count` counts: every row, or the distinct values of one column.

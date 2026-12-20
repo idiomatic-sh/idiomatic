@@ -1,14 +1,15 @@
 //! Plan candidate access and recognize closure-seeded selections.
 use super::interface::SelectExecutionServicePort;
 use super::schema::{
-    ColumnPredicate, ColumnWordsMatch, Conjuncts, Fallibility, KeyPriority, ProjectionKey,
-    ScoredCandidate, SeedJoin, SeedProjection, SourceMask, SourcePredicate,
+    ColumnPredicate, ColumnWordsMatch, Conjuncts, EmptyFilter, Fallibility, KeyPriority,
+    ProjectionKey, ScoredCandidate, SeedJoin, SeedProjection, SourceMask, SourcePredicate,
 };
 use crate::compare::schema::WorkerFork;
 use crate::compare::types::BuiltScalar;
 use crate::compare::types::{
     BoundComparison, Comparator, Function, LiteralWord, Membership, Scalar,
 };
+use crate::kernels::concepts::flat_eval::schema::EmptySymbols;
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::{CountMark, ProbeMark};
 use crate::operator_catalog::collections::operators::select::types::{
@@ -16,9 +17,35 @@ use crate::operator_catalog::collections::operators::select::types::{
 };
 use crate::steps::types::SourceOrdinal;
 use instrumentation::Instruments;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::{TextBytes, TextCount, TextId};
 use ryo_table::table::schema::ColumnNumber;
-use ryo_table::table::types::{CellKind, Count};
+use ryo_table::table::types::{CellKind, CellWord, Count};
+use ryo_tree::tree_read::types::Presence;
 use std::sync::Arc;
+
+/// Whether `word` addresses an empty-spelling symbol (`""` or reserved absent sentinel) under `filter`.
+fn is_empty_symbol(filter: EmptyFilter<'_>, word: CellWord) -> Presence {
+    let matched = match filter {
+        EmptyFilter::Dictionary(symbols) => {
+            let count = u64::from(TextCount::from(symbols));
+            u32::try_from(u64::from(word)).is_ok_and(|raw| {
+                u64::from(raw) < count
+                    && <&[u8]>::from(TextBytes::from(&symbols[TextId::from(raw)])).is_empty()
+            })
+        }
+        EmptyFilter::Words(EmptySymbols::Pair { ordinary, absent }) => {
+            word == ordinary || word == absent
+        }
+        EmptyFilter::Words(EmptySymbols::Single(single)) => word == single,
+        EmptyFilter::None | EmptyFilter::Words(EmptySymbols::None) => false,
+    };
+    if matched {
+        Presence::Present
+    } else {
+        Presence::Absent
+    }
+}
 
 /// The two sides of one equality against the closure.
 struct SeedEquality {
@@ -33,7 +60,8 @@ fn equality_columns(predicate: &Scalar) -> Option<SeedEquality> {
     if !matches!(predicate, Scalar::Compare(Comparator::Equal, _, _)) {
         return None;
     }
-    match candidates(predicate, 2.into()) {
+    let Conjuncts(conjuncts) = Conjuncts::from(predicate);
+    match pair_candidate(&conjuncts) {
         Candidates::Pair { left, right } => Some(SeedEquality {
             driver: left,
             closure: right,
@@ -129,7 +157,11 @@ fn column_member_words(
 }
 
 /// Extract `(column, kind)` and all allowed literal words from a homogeneous `Scalar::Or` chain.
-fn or_candidate(expr: &Scalar, source_ordinal: SourceOrdinal) -> Option<ScoredCandidate> {
+fn or_candidate(
+    expr: &Scalar,
+    source_ordinal: SourceOrdinal,
+    symbols: EmptyFilter<'_>,
+) -> Option<ScoredCandidate> {
     let mut stack = vec![expr];
     let mut target: Option<(ColumnNumber, CellKind)> = None;
     let mut words = Vec::new();
@@ -149,8 +181,11 @@ fn or_candidate(expr: &Scalar, source_ordinal: SourceOrdinal) -> Option<ScoredCa
             | Scalar::Test(..)
             | Scalar::RejectedPattern(..)
             | Scalar::Call(..)) => {
-                let scored =
-                    Option::<ScoredCandidate>::from(SourcePredicate(leaf, source_ordinal))?;
+                let scored = Option::<ScoredCandidate>::from(SourcePredicate(
+                    leaf,
+                    source_ordinal,
+                    symbols,
+                ))?;
                 let (col, kind) = match leaf {
                     Scalar::Compare(Comparator::Equal, lhs, rhs) => {
                         match (lhs.as_ref(), rhs.as_ref()) {
@@ -238,11 +273,16 @@ impl<I: Instruments> SelectExecutionService<I> {
 }
 
 impl<I: Instruments> SelectExecutionServicePort for SelectExecutionService<I> {
-    fn plan_candidates(&self, condition: &Scalar, sources: Count) -> Candidates {
+    fn plan_candidates(
+        &self,
+        condition: &Scalar,
+        sources: Count,
+        symbols: &Dictionary,
+    ) -> Candidates {
         let kit = &self.kit;
         let point = concat!(module_path!(), stringify!(::plan_candidates)).into();
         let start = kit.enter(point);
-        let answer = candidates(condition, sources);
+        let answer = candidates(condition, sources, symbols);
         let outcome = match &answer {
             Candidates::All => stringify!(All),
             Candidates::Literal { .. } => stringify!(Literal),
@@ -255,16 +295,48 @@ impl<I: Instruments> SelectExecutionServicePort for SelectExecutionService<I> {
     }
 }
 
+/// Choose the highest-priority two-source equijoin pair across top-level conjuncts.
+fn pair_candidate(conjuncts: &[&Scalar]) -> Candidates {
+    let mut best: Option<(KeyPriority, ColumnNumber, ColumnNumber)> = None;
+    for conjunct in conjuncts {
+        let Scalar::Compare(Comparator::Equal, lhs, rhs) = conjunct else {
+            continue;
+        };
+        for (first, second) in [(lhs.as_ref(), rhs.as_ref()), (rhs.as_ref(), lhs.as_ref())] {
+            if let (Scalar::Column(lsrc, left, left_kind), Scalar::Column(rsrc, right, right_kind)) =
+                (first, second)
+                && usize::from(*lsrc) == 0
+                && usize::from(*rsrc) == 1
+                && left_kind == right_kind
+                // A worker can intern an ordinary empty string after binding.
+                // Raw word indexes cannot cover its reserved alias.
+                && *left_kind != CellKind::Symbol
+            {
+                let priority = key_priority(*left_kind);
+                if best.is_none_or(|(prev, _, _)| priority > prev) {
+                    best = Some((priority, *left, *right));
+                }
+            }
+        }
+    }
+    best.map_or(Candidates::All, |(_, left, right)| Candidates::Pair {
+        left,
+        right,
+    })
+}
+
 /// Choose the highest-selectivity row source across ALL top-level `Scalar::And` conjuncts.
-fn candidates(condition: &Scalar, sources: Count) -> Candidates {
+fn candidates(condition: &Scalar, sources: Count, symbols: &Dictionary) -> Candidates {
     let Conjuncts(conjuncts) = Conjuncts::from(condition);
     match usize::from(sources) {
         1 => {
             let mut best: Option<((u8, u8, u8, usize), Candidates)> = None;
             for conjunct in conjuncts {
-                let Some(scored) =
-                    Option::<ScoredCandidate>::from(SourcePredicate(conjunct, 0.into()))
-                else {
+                let Some(scored) = Option::<ScoredCandidate>::from(SourcePredicate(
+                    conjunct,
+                    0.into(),
+                    EmptyFilter::Dictionary(symbols),
+                )) else {
                     continue;
                 };
                 // Prefer non-File keys first, then Literal over Member, then higher CellKind priority, then fewer Member keys.
@@ -286,34 +358,7 @@ fn candidates(condition: &Scalar, sources: Count) -> Candidates {
             }
             best.map_or(Candidates::All, |(_, candidate)| candidate)
         }
-        2 => {
-            let mut best: Option<(KeyPriority, ColumnNumber, ColumnNumber)> = None;
-            for conjunct in conjuncts {
-                let Scalar::Compare(Comparator::Equal, lhs, rhs) = conjunct else {
-                    continue;
-                };
-                for (first, second) in [(lhs.as_ref(), rhs.as_ref()), (rhs.as_ref(), lhs.as_ref())]
-                {
-                    if let (
-                        Scalar::Column(lsrc, left, left_kind),
-                        Scalar::Column(rsrc, right, right_kind),
-                    ) = (first, second)
-                        && usize::from(*lsrc) == 0
-                        && usize::from(*rsrc) == 1
-                        && left_kind == right_kind
-                    {
-                        let priority = key_priority(*left_kind);
-                        if best.is_none_or(|(prev, _, _)| priority > prev) {
-                            best = Some((priority, *left, *right));
-                        }
-                    }
-                }
-            }
-            best.map_or(Candidates::All, |(_, left, right)| Candidates::Pair {
-                left,
-                right,
-            })
-        }
+        2 => pair_candidate(&conjuncts),
         _ => Candidates::All,
     }
 }
@@ -495,9 +540,10 @@ impl From<ColumnPredicate<'_>> for ColumnWordsMatch {
     }
 }
 impl From<SourcePredicate<'_>> for Option<ScoredCandidate> {
-    fn from(SourcePredicate(term, source_ordinal): SourcePredicate<'_>) -> Self {
+    fn from(SourcePredicate(term, source_ordinal, symbols): SourcePredicate<'_>) -> Self {
+        let empty_hit = |word| is_empty_symbol(symbols, word) == Presence::Present;
         match term {
-            Scalar::Or(..) => or_candidate(term, source_ordinal),
+            Scalar::Or(..) => or_candidate(term, source_ordinal, symbols),
             Scalar::Compare(Comparator::Equal, lhs, rhs) => {
                 for (first, second) in [(lhs.as_ref(), rhs.as_ref()), (rhs.as_ref(), lhs.as_ref())]
                 {
@@ -506,6 +552,7 @@ impl From<SourcePredicate<'_>> for Option<ScoredCandidate> {
                         && *src == source_ordinal
                         && col_kind == val_kind
                         && u64::from(*key) != u64::MAX
+                        && !(*col_kind == CellKind::Symbol && empty_hit(*key))
                     {
                         return Some(ScoredCandidate {
                             priority: key_priority(*col_kind),
@@ -522,6 +569,11 @@ impl From<SourcePredicate<'_>> for Option<ScoredCandidate> {
                 if let Scalar::Column(src, column, col_kind) = left.as_ref()
                     && *src == source_ordinal
                     && col_kind == val_kind
+                    && !(*col_kind == CellKind::Symbol
+                        && set
+                            .words
+                            .iter()
+                            .any(|word| empty_hit(CellWord::from(word.0))))
                 {
                     let priority = key_priority(*col_kind);
                     return Some(ScoredCandidate {
@@ -549,7 +601,9 @@ impl From<SourcePredicate<'_>> for Option<ScoredCandidate> {
                         let Scalar::Value(val_kind, key) = item else {
                             return None;
                         };
-                        if val_kind != col_kind {
+                        if val_kind != col_kind
+                            || (*col_kind == CellKind::Symbol && empty_hit(*key))
+                        {
                             return None;
                         }
                         if u64::from(*key) != u64::MAX {

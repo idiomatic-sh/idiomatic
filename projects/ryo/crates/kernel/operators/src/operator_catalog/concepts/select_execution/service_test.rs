@@ -199,8 +199,9 @@ fn check(service: &impl SelectExecutionServicePort) {
         Box::new(Scalar::And(Box::new(filter()), Box::new(file_eq))),
         Box::new(node_eq),
     );
+    let symbols = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
     assert_eq!(
-        service.plan_candidates(&condition, 2.into()),
+        service.plan_candidates(&condition, 2.into(), &symbols),
         Candidates::Pair {
             left: 1.into(),
             right: 2.into()
@@ -224,7 +225,7 @@ fn check(service: &impl SelectExecutionServicePort) {
         Box::new(single_member),
     );
     assert_eq!(
-        service.plan_candidates(&single_cond, 1.into()),
+        service.plan_candidates(&single_cond, 1.into(), &symbols),
         Candidates::Member {
             column: 1.into(),
             keys: [LiteralWord(5), LiteralWord(9)].into()
@@ -232,7 +233,7 @@ fn check(service: &impl SelectExecutionServicePort) {
     );
 
     assert_eq!(
-        service.plan_candidates(&single_cond, 3.into()),
+        service.plan_candidates(&single_cond, 3.into(), &symbols),
         Candidates::All
     );
     let literal = Scalar::Compare(
@@ -241,7 +242,7 @@ fn check(service: &impl SelectExecutionServicePort) {
         Box::new(Scalar::Value(CellKind::Number, 9.into())),
     );
     assert_eq!(
-        service.plan_candidates(&literal, 1.into()),
+        service.plan_candidates(&literal, 1.into(), &symbols),
         Candidates::Literal {
             column: 0.into(),
             key: 9.into()
@@ -316,8 +317,12 @@ fn check_terms(predicate: &Scalar) {
         ColumnWordsMatch::Matched
     ));
     assert!(matches!(
-        Option::<ScoredCandidate>::from(SourcePredicate(terms[1], 0.into()))
-            .map(|scored| scored.candidate),
+        Option::<ScoredCandidate>::from(SourcePredicate(
+            terms[1],
+            0.into(),
+            super::schema::EmptyFilter::None
+        ))
+        .map(|scored| scored.candidate),
         Some(Candidates::Member { .. })
     ));
     assert_eq!(
@@ -342,4 +347,18 @@ fn membership_intersection_only_restricts_the_named_column() {
     };
     let predicate = Scalar::And(Box::new(member([5, 9])), Box::new(member([3, 5])));
     check_terms(&predicate);
+}
+
+#[test]
+fn symbol_equality_cannot_restrict_candidates_by_raw_ids_at_bind_time() {
+    let symbols = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
+    let condition = Scalar::Compare(
+        Comparator::Equal,
+        Box::new(Scalar::Column(0.into(), 0.into(), CellKind::Symbol)),
+        Box::new(Scalar::Column(1.into(), 0.into(), CellKind::Symbol)),
+    );
+    assert_eq!(
+        super::factory::new(Off).plan_candidates(&condition, 2.into(), &symbols),
+        Candidates::All
+    );
 }

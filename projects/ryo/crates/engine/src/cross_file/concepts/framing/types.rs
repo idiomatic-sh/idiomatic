@@ -26,7 +26,10 @@ use ryo_plan::partition::types::RuleCut;
 use ryo_programs::bind::types::BoundEmit;
 use ryo_programs::load::types::Programs;
 use ryo_relations::{catalog::types::Relation, cells::types::FileId};
-use ryo_symbols::{intern::types::Dictionary, lookup::types::FrozenDictionary};
+use ryo_symbols::{
+    intern::types::Dictionary,
+    lookup::types::{FrozenDictionary, TextId},
+};
 use ryo_table::{table::types::Count, worker_tables::interface::WorkerTablesServicePort as Tables};
 use ryo_tree::tree_read::types::Presence;
 use std::collections::{BTreeMap, BTreeSet};
@@ -167,6 +170,8 @@ pub(crate) struct ShardProjectKey {
     pub population_slot: Count,
     /// Catalog project relation materialized into worker tables.
     pub relation: Relation,
+    /// Program reserved absent word ID used for missing symbol cells.
+    pub absent: TextId,
 }
 
 /// Bounded per-shard cache of immutable bound host tables, materialized project tables, and

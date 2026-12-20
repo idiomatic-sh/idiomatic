@@ -5,7 +5,9 @@ use super::interface::{
 use super::types::{CutPresence, LocateCache, ReadinessRequest, ReadinessVerdict};
 use crate::completeness::types::{IncompleteRead, IncompleteScope};
 use crate::cross_file::concepts::framing::types::FileSource;
-use crate::cross_file::concepts::joined::types::{BlockKey, FrontierSlotKey, JoinedHandovers};
+use crate::cross_file::concepts::joined::types::{
+    BlockKey, FrontierSlotKey, JoinedHandovers, ShardPaths,
+};
 use crate::cross_file::concepts::last_reader::interface::LastReaderServicePort;
 use crate::cross_file::concepts::last_reader::types::ReaderTracker;
 use crate::cross_file::constants::{MSG_ABSENT_FILE, MSG_WITHHELD_SKIPPED};
@@ -373,8 +375,12 @@ fn assert_readiness_cases<V>(
         joined,
     };
     // 1. Empty listed files over nonempty inventory with frontier -> Withheld, empty skipped, 2 partials.
+    let mut paths_no_frontiers = ShardPaths::borrowing(&no_frontiers.paths, &no_frontiers.path_ids);
     let v1 = V::Check::from((svc, &empty_retention))
-        .prepare_request_readiness(&request(CutPresence::Split, &[], &no_frontiers))
+        .prepare_request_readiness(
+            &request(CutPresence::Split, &[], &no_frontiers),
+            &mut paths_no_frontiers,
+        )
         .expect("ok");
     assert_withheld(v1, &[], 2_usize);
 
@@ -393,14 +399,21 @@ fn assert_readiness_cases<V>(
         file: FileId::from(0_u32),
         path: SourcePath::from("a.txt"),
     }];
+    let mut paths_joined = ShardPaths::borrowing(&joined.paths, &joined.path_ids);
     let v2 = V::Check::from((svc, &joined_retention))
-        .prepare_request_readiness(&request(CutPresence::Split, &files, &joined))
+        .prepare_request_readiness(
+            &request(CutPresence::Split, &files, &joined),
+            &mut paths_joined,
+        )
         .expect("ok");
     assert_withheld(v2, &[FilePath::from("a.txt".to_owned())], 1_usize);
 
     // 3. Uncut rule reading filesystem.file adds absent-file partial once.
     let v3 = V::Check::from((svc, &joined_retention))
-        .prepare_request_readiness(&request(CutPresence::Uncut, &files, &joined))
+        .prepare_request_readiness(
+            &request(CutPresence::Uncut, &files, &joined),
+            &mut paths_joined,
+        )
         .expect("ok");
     match v3 {
         ReadinessVerdict::Ready { partial, .. } => {
@@ -423,9 +436,13 @@ fn assert_readiness_cases<V>(
         Arc::new(OwnedCutFrontier::Refused(FileRefusal::OverBudget)),
     )]);
     let refused_retention = open_retention(last_reader, &mut refused);
+    let mut paths_refused = ShardPaths::borrowing(&refused.paths, &refused.path_ids);
     assert_eq!(
         V::Check::from((svc, &refused_retention))
-            .prepare_request_readiness(&request(CutPresence::Split, &files, &refused))
+            .prepare_request_readiness(
+                &request(CutPresence::Split, &files, &refused),
+                &mut paths_refused,
+            )
             .unwrap_err(),
         FileRefusal::OverBudget
     );

@@ -1,7 +1,9 @@
 //! Verify flat compiled predicates and projections match exact scalar and null semantics.
 use super::interface::{FlatCompilerServicePort, FlatEvalServicePort};
 use super::schema::SelectScanPlan;
-use super::schema::{Check, FlatCheck, FlatCol, FlatProj, FlatProjection, FlatVerdict};
+use super::schema::{
+    Check, EmptySymbols, FlatCheck, FlatCol, FlatProj, FlatProjection, FlatVerdict,
+};
 use crate::compare::schema::ScalarCell;
 use crate::compare::types::{
     Comparator, LiteralWord, Membership, Scalar, SourceColumns, SymbolSet,
@@ -78,7 +80,7 @@ fn compiled_checks_cover_equalities_and_nulls() {
         Box::new(Scalar::Value(CellKind::Symbol, 20.into())),
     );
 
-    let checks_col_eq = compiler.compile_checks(&[&col_eq_col]);
+    let checks_col_eq = compiler.compile_checks(&[&col_eq_col], EmptySymbols::None);
     assert_eq!(
         compiler.predicate()(&checks_col_eq, &mut never_fallback)
             .evaluate(&[0.into()])
@@ -92,7 +94,7 @@ fn compiled_checks_cover_equalities_and_nulls() {
         FlatVerdict::Fails
     );
 
-    let checks_col_ne = compiler.compile_checks(&[&col_ne_col]);
+    let checks_col_ne = compiler.compile_checks(&[&col_ne_col], EmptySymbols::None);
     assert_eq!(
         compiler.predicate()(&checks_col_ne, &mut never_fallback)
             .evaluate(&[0.into()])
@@ -112,7 +114,7 @@ fn compiled_checks_cover_equalities_and_nulls() {
         FlatVerdict::Holds
     );
 
-    let checks_lit_eq = compiler.compile_checks(&[&eq_literal]);
+    let checks_lit_eq = compiler.compile_checks(&[&eq_literal], EmptySymbols::None);
     assert_eq!(
         compiler.predicate()(&checks_lit_eq, &mut never_fallback)
             .evaluate(&[1.into()])
@@ -126,7 +128,7 @@ fn compiled_checks_cover_equalities_and_nulls() {
         FlatVerdict::Fails
     );
 
-    let checks_lit_ne = compiler.compile_checks(&[&ne_literal]);
+    let checks_lit_ne = compiler.compile_checks(&[&ne_literal], EmptySymbols::None);
     assert_eq!(
         compiler.predicate()(&checks_lit_ne, &mut never_fallback)
             .evaluate(&[0.into()])
@@ -168,14 +170,17 @@ fn compiled_checks_cover_member_sets() {
     );
 
     assert_eq!(
-        compiler.predicate()(&compiler.compile_checks(&[&in_set]), &mut never_fallback)
-            .evaluate(&[0.into()])
-            .expect("in row 0"),
+        compiler.predicate()(
+            &compiler.compile_checks(&[&in_set], EmptySymbols::None),
+            &mut never_fallback
+        )
+        .evaluate(&[0.into()])
+        .expect("in row 0"),
         FlatVerdict::Holds
     );
     assert_eq!(
         compiler.predicate()(
-            &compiler.compile_checks(&[&not_in_set]),
+            &compiler.compile_checks(&[&not_in_set], EmptySymbols::None),
             &mut never_fallback
         )
         .evaluate(&[2.into()])
@@ -184,7 +189,7 @@ fn compiled_checks_cover_member_sets() {
     );
     assert_eq!(
         compiler.predicate()(
-            &compiler.compile_checks(&[&not_eq_set]),
+            &compiler.compile_checks(&[&not_eq_set], EmptySymbols::None),
             &mut never_fallback
         )
         .evaluate(&[2.into()])
@@ -193,7 +198,7 @@ fn compiled_checks_cover_member_sets() {
     );
     assert_eq!(
         compiler.predicate()(
-            &compiler.compile_checks(&[&not_eq_set]),
+            &compiler.compile_checks(&[&not_eq_set], EmptySymbols::None),
             &mut never_fallback
         )
         .evaluate(&[3.into()])
@@ -215,8 +220,12 @@ fn compiled_checks_cover_orderings_and_constants() {
 
     let always_true = Scalar::Value(CellKind::Flag, 1.into());
     let always_false = Scalar::Value(CellKind::Flag, 0.into());
-    assert!(compiler.compile_checks(&[&always_true]).is_empty());
-    let false_checks = compiler.compile_checks(&[&always_false]);
+    assert!(
+        compiler
+            .compile_checks(&[&always_true], EmptySymbols::None)
+            .is_empty()
+    );
+    let false_checks = compiler.compile_checks(&[&always_false], EmptySymbols::None);
     assert!(matches!(
         false_checks.as_slice(),
         [FlatCheck(Check::AlwaysFails)]
@@ -244,7 +253,7 @@ fn compiled_checks_cover_orderings_and_constants() {
         Box::new(Scalar::Value(CellKind::Node, 25.into())),
     );
 
-    let checks_signed = compiler.compile_checks(&[&signed_lt, &signed_neg]);
+    let checks_signed = compiler.compile_checks(&[&signed_lt, &signed_neg], EmptySymbols::None);
     assert_eq!(
         compiler.predicate()(&checks_signed, &mut never_fallback)
             .evaluate(&[3.into()])
@@ -258,7 +267,7 @@ fn compiled_checks_cover_orderings_and_constants() {
         FlatVerdict::Fails
     );
 
-    let checks_unsigned = compiler.compile_checks(&[&unsigned_gt]);
+    let checks_unsigned = compiler.compile_checks(&[&unsigned_gt], EmptySymbols::None);
     assert_eq!(
         compiler.predicate()(&checks_unsigned, &mut never_fallback)
             .evaluate(&[1.into()])
@@ -429,8 +438,8 @@ where
     let columns = &[SourceColumns(vec![DirectCol(&source)])][..];
     let selection = selection();
     let one = 1_usize.into();
-    let full = SelectionFilter::from((&selection, one, None)).0;
-    let bucketed = SelectionFilter::from((&selection, one, Some(0.into()))).0;
+    let full = SelectionFilter::from((&selection, one, None, EmptySymbols::None)).0;
+    let bucketed = SelectionFilter::from((&selection, one, Some(0.into()), EmptySymbols::None)).0;
     let symbols = [10_u64, 20, 10].map(CellWord::from);
     let equality = [ExpectedCheck::Equals(&symbols, 10.into())];
     let direct = ExpectedPlan {
@@ -457,13 +466,13 @@ where
     let rejects = [ExpectedCheck::Reject];
     assert_eq!(
         W::Compiler::from((service, columns))
-            .compile_checks(&[&yes, &no])
+            .compile_checks(&[&yes, &no], EmptySymbols::None)
             .as_slice(),
         rejects
     );
     assert_eq!(
         W::Compiler::from((service, columns))
-            .compile_checks(&[&selection.condition, &yes])
+            .compile_checks(&[&selection.condition, &yes], EmptySymbols::None)
             .as_slice(),
         equality
     );
@@ -495,9 +504,10 @@ fn the_plan_checks_and_projections_borrow_the_original_column() {
     let columns = [SourceColumns(vec![DirectCol(&symbols)])];
     let service = open_compiler(&worker, &columns);
     let selection = selection();
-    let plan =
-        service.plan_select_scan(SelectionFilter::from((&selection, 1_usize.into(), None)).0);
-    let checks = service.compile_checks(&[&selection.condition]);
+    let plan = service.plan_select_scan(
+        SelectionFilter::from((&selection, 1_usize.into(), None, EmptySymbols::None)).0,
+    );
+    let checks = service.compile_checks(&[&selection.condition], EmptySymbols::None);
     let projections = service.compile_projections(&selection.values);
     for compiled in [plan.checks.as_slice(), checks.as_slice()] {
         let [
@@ -547,8 +557,8 @@ fn selection() -> Selection {
 fn check_compiler<'a>(service: &impl FlatCompilerServicePort<'a, DirectCol<'a>>) {
     let selection = selection();
     let one = 1_usize.into();
-    let full = SelectionFilter::from((&selection, one, None)).0;
-    let bucketed = SelectionFilter::from((&selection, one, Some(0.into()))).0;
+    let full = SelectionFilter::from((&selection, one, None, EmptySymbols::None)).0;
+    let bucketed = SelectionFilter::from((&selection, one, Some(0.into()), EmptySymbols::None)).0;
     let symbols = [10_u64, 20, 10].map(CellWord::from);
     let direct = service.plan_select_scan(full);
     let bucket = service.plan_select_scan(bucketed);
@@ -557,7 +567,7 @@ fn check_compiler<'a>(service: &impl FlatCompilerServicePort<'a, DirectCol<'a>>)
         ExpectedCheck::Equals(&symbols, 10.into()),
         ExpectedCheck::Fallback(&residual),
     ];
-    let checks = service.compile_checks(&[&selection.condition, &residual]);
+    let checks = service.compile_checks(&[&selection.condition, &residual], EmptySymbols::None);
     assert_eq!(checks.as_slice(), expected);
     let mut calls = Vec::new();
     let mut fallback = |term: &Scalar, rows: &[RowNumber]| {
@@ -599,7 +609,7 @@ fn check_compiler<'a>(service: &impl FlatCompilerServicePort<'a, DirectCol<'a>>)
         Err(OperatorFault::MissingInput)
     );
     let unknown = [Scalar::Column(4.into(), 0.into(), CellKind::Symbol)];
-    let rejected = service.compile_checks(&[&unknown[0]]);
+    let rejected = service.compile_checks(&[&unknown[0]], EmptySymbols::None);
     let missing = service.compile_projections(&unknown);
     assert_eq!(
         service.predicate()(&rejected, &mut fallback).evaluate(&[1.into()]),
@@ -625,7 +635,13 @@ fn bucket_exemption_does_not_cross_inputs_or_columns() {
     let select = selection();
     for (sources, bucket) in [(1_usize, 1_u32), (2, 0)] {
         let plan = compiler.plan_select_scan(
-            SelectionFilter::from((&select, sources.into(), Some(bucket.into()))).0,
+            SelectionFilter::from((
+                &select,
+                sources.into(),
+                Some(bucket.into()),
+                EmptySymbols::None,
+            ))
+            .0,
         );
         assert_eq!(
             plan.candidates,
@@ -654,7 +670,7 @@ fn bucket_exemption_does_not_cross_inputs_or_columns() {
         Box::new(Scalar::Column(0.into(), 0.into(), CellKind::Symbol)),
         Box::new(Scalar::Column(1.into(), 0.into(), CellKind::Symbol)),
     );
-    let checks = compiler.compile_checks(&[&condition]);
+    let checks = compiler.compile_checks(&[&condition], EmptySymbols::None);
     let values = [Scalar::Column(1.into(), 0.into(), CellKind::Symbol)];
     let projections = compiler.compile_projections(&values);
     let mut check_fallback = never_fallback;

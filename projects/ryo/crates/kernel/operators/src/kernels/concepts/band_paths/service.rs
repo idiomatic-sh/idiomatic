@@ -2,8 +2,8 @@
 use super::interface::BandPathsServicePort;
 use super::types::PairContext;
 use super::types::{
-    BandAttempt, BandInputs, BandKey, BandOutput, ConjunctVerdict, EquijoinKeys, IndexedCandidate,
-    LocalEntry, LocalHashIndex, MatchedPair, RunRange,
+    BandAttempt, BandInputs, BandKey, BandOutput, ConjunctVerdict, IndexedCandidate, LocalEntry,
+    LocalHashIndex, MatchedPair, RunRange,
 };
 use crate::compare::schema::ScalarCell;
 use crate::compare::types::{PredicateOutcome, Scalar};
@@ -243,7 +243,7 @@ where
         if let Some(IndexedCandidate {
             index: cand_idx,
             candidate,
-        }) = predicates::best_single_candidate(preds, side)
+        }) = predicates::best_single_candidate(preds, side, self.read.ctx.empty)
         {
             let skip_index = usize::from(source.rows()) <= SMALL_FILTER_SCAN_LIMIT
                 && (phase == PairPhase::CrossFile
@@ -282,7 +282,10 @@ where
                     .enumerate()
                     .filter_map(|(idx, &pred)| (idx != usize::from(cand_idx)).then_some(pred))
                     .collect::<Vec<_>>();
-                let checks = self.read.compiler.compile_checks(&residual);
+                let checks = self
+                    .read
+                    .compiler
+                    .compile_checks(&residual, self.read.ctx.empty);
                 if checks.is_empty() {
                     return Ok(initial.0);
                 }
@@ -297,7 +300,10 @@ where
                 return Ok(kept);
             }
         }
-        let checks = self.read.compiler.compile_checks(preds);
+        let checks = self
+            .read
+            .compiler
+            .compile_checks(preds, self.read.ctx.empty);
         if checks.is_empty() {
             return Ok(RowNumbers::try_from(source.rows())?.collect());
         }
@@ -358,7 +364,10 @@ where
         } else {
             split.cross.as_slice()
         };
-        let cross_checks = self.read.compiler.compile_checks(cross_slice);
+        let cross_checks = self
+            .read
+            .compiler
+            .compile_checks(cross_slice, self.read.ctx.empty);
         if stop_on_first == Some(PairDirection::Reversed) {
             for &r_row in &right_rows {
                 for &l_row in &left_rows {
@@ -464,7 +473,10 @@ where
                 if index.layout.is_empty() {
                     return Ok(BandHandled::Handled);
                 }
-                let rest_checks = self.read.compiler.compile_checks(&plan.shape.rest);
+                let rest_checks = self
+                    .read
+                    .compiler
+                    .compile_checks(&plan.shape.rest, self.read.ctx.empty);
                 BandAttempt::from((&self.read, &mut self.write)).probe_band_rows(
                     select,
                     &plan,
@@ -506,35 +518,14 @@ where
                     }
                     ProbeMark::Unmarked | ProbeMark::Filtered(_) | ProbeMark::Probed(_) => None,
                 };
-                match &select.candidates {
-                    Candidates::Pair { left, right } => {
-                        let file_only_in_single_file = matches!(
-                            self.read.ctx.phase,
-                            PairPhase::SingleFile | PairPhase::SingleFileClean
-                        ) && split
-                            .cross
-                            .iter()
-                            .filter_map(|conj| predicates::cross_equality(conj))
-                            .all(|eq| eq.kind == CellKind::File);
-                        if file_only_in_single_file {
-                            BandAttempt::from((&self.read, &mut self.write))
-                                .run_cartesian_pushed(&split, stop_on_first)
-                        } else {
-                            BandAttempt::from((&self.read, &mut self.write)).run_equijoin_pushed(
-                                &split,
-                                EquijoinKeys {
-                                    left: *left,
-                                    right: *right,
-                                },
-                                stop_on_first,
-                            )
-                        }
-                    }
-                    Candidates::All | Candidates::Literal { .. } | Candidates::Member { .. } => {
-                        BandAttempt::from((&self.read, &mut self.write))
-                            .run_cartesian_pushed(&split, stop_on_first)
-                    }
-                }?;
+                let attempt = BandAttempt::from((&self.read, &mut self.write));
+                if let Some(keys) =
+                    predicates::join_key(&split.cross, &select.candidates, self.read.ctx.phase)
+                {
+                    attempt.run_equijoin_pushed(&split, keys, stop_on_first)?;
+                } else {
+                    attempt.run_cartesian_pushed(&split, stop_on_first)?;
+                }
                 Ok(BandHandled::Handled)
             })
     }

@@ -22,10 +22,11 @@ use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
 use ryo_tree::tree_read::types::FileColumns;
 
+use ryo_relations::catalog::interface::CatalogServicePort as _;
 use ryo_relations::catalog::types::Relation;
 use ryo_relations::cells::types::FileId;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_symbols::lookup::types::{FrozenDictionary, TextId};
+use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextId};
 use ryo_table::pack_tables::interface::PackTablesServicePort as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 
@@ -278,6 +279,7 @@ where
             &packed,
             &mut paths,
             &mut words,
+            TextId::from(0_u32),
         )
         .expect("map existing and unlisted files");
     let reader = buffers.as_ref().read(&result);
@@ -298,4 +300,94 @@ where
         (&paths).into_iter().collect::<Vec<_>>(),
         vec![&base[0], &extra]
     );
+}
+
+#[test]
+fn materialize_project_table_maps_null_symbol_cells_to_program_absent_word() {
+    let service = super::factory::new(
+        Arc::new(crate::scan::service_test::catalog(Off)),
+        crate::cross_file::service_test::dictionaries(Off),
+        Off,
+    );
+    check_null_symbol(&service);
+}
+
+fn check_null_symbol<J>(service: &J)
+where
+    J: JoinedServicePort,
+{
+    let factory = Store::default();
+    let mut store = factory.worker(WorkerShare(Count::from(1_usize)));
+    let catalog = crate::scan::service_test::catalog(Off);
+    let shape = Shape::from(
+        catalog
+            .columns(Relation::PackageDependency)
+            .iter()
+            .map(|&col| ShapeColumn {
+                name: ColumnName::from(<&str>::from(catalog.column_name(col)).to_owned()),
+                kind: catalog.kind(col),
+            })
+            .collect::<Vec<_>>(),
+    );
+    let prepared = store.prepare(&shape);
+    let mut writer = store.write(&prepared, RowCount::from(1_usize));
+    let width = catalog.columns(Relation::PackageDependency).len();
+    let mut row = vec![CellWord::from(NULL_WORD); width];
+    row[0] = CellWord::from(0_u64);
+    writer.row(&row);
+    let table = writer.finish();
+    let packed = store
+        .pack(
+            &table,
+            CellWord::from(0_u64),
+            std::iter::repeat_with(|| PackedColumn::Original).take(width),
+        )
+        .expect("pack package dependency");
+    store.release(table);
+    let mut buffers = crate::scan::service_test::worker(store);
+    let source_path = FilePath::from("manifest.cfg".to_owned());
+    let collected = CollectedPopulation {
+        tables: BTreeMap::new(),
+        paths: vec![source_path],
+        words: FrozenDictionary::default(),
+        partials: Vec::new(),
+        refused: Vec::new(),
+        consulted: Vec::new(),
+        observed: Vec::new(),
+    };
+    let inverse = FxHashMap::default();
+    let mut paths = ShardPaths::borrowing(&[], &inverse);
+    let dict_svc = crate::cross_file::service_test::dictionaries(Off);
+    let mut words = dict_svc.layer(&FrozenDictionary::default());
+    let _first = dict_svc.intern(&mut words, TextBytes::from(&b"hello"[..]));
+    let absent = dict_svc.reserve(&mut words, TextBytes::from(&b""[..]));
+    let result = J::Session::<'_, TestStore, _>::from((service, &mut buffers))
+        .materialize_project_table(
+            Relation::PackageDependency,
+            &collected,
+            &packed,
+            &mut paths,
+            &mut words,
+            absent,
+        )
+        .expect("materialize package dependency");
+    let reader = buffers.as_ref().read(&result);
+    assert_eq!(reader.rows(), RowCount::from(1_usize));
+    for (col_idx, &kind) in catalog
+        .kinds(Relation::PackageDependency)
+        .iter()
+        .enumerate()
+    {
+        let cell = reader.cell(
+            RowNumber::from(0_u32),
+            ColumnNumber::from(u32::try_from(col_idx).unwrap_or(u32::MAX)),
+        );
+        if kind == CellKind::Symbol {
+            assert_eq!(
+                cell,
+                CellWord::from(u64::from(u32::from(absent))),
+                "null symbol cell at column {col_idx} must map to reserved absent word"
+            );
+        }
+    }
 }

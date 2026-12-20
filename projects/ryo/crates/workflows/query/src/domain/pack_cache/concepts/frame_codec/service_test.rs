@@ -22,7 +22,11 @@ use ryo_programs::program_snapshot::interface::ProgramSnapshotServicePort as _;
 use ryo_symbols::lookup::types::TextCount;
 
 /// Verify the [`FrameCodecServicePort`] contract against any conforming implementation.
-fn check(codec: &impl FrameCodecServicePort) {
+fn check<C>(codec: &C)
+where
+    C: FrameCodecServicePort,
+{
+    assert_eq!(C::VERSION.payload.0, *b"PROG3");
     let loaded = fixtures::empty_loaded_rules();
     let build = PackBuildIdentity::from("frame-test-build");
     let key = PackGroupKey([3_u8; 32]);

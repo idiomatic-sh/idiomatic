@@ -6,6 +6,7 @@ use crate::kernels::concepts::band::schema::{BandHandled, BandRequest, PairPhase
 use crate::kernels::concepts::band_paths::interface::BandPathsServicePort;
 use crate::kernels::concepts::band_paths::types::PairContext;
 use crate::kernels::concepts::flat_eval::interface::FlatCompilerServicePort;
+use crate::kernels::concepts::flat_eval::schema::EmptySymbols;
 use crate::kernels::concepts::flat_eval::service_test as flat_tests;
 use crate::operands::types::ProbeMark;
 use crate::operator_catalog::collections::operators::select::types::{
@@ -70,6 +71,7 @@ fn unsupported_arities_decline_both_attempts_without_evaluation_or_publication()
             bucketed: [None, None],
             phase: PairPhase::CrossFile,
             reaches: [KeyReach::EveryPiece; 2],
+            empty: EmptySymbols::None,
         };
         let compiler = flat_tests::open_compiler(&flat, ctx.columns);
         let mut paths = open(

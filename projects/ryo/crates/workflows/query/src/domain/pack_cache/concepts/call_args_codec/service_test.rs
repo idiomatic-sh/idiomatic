@@ -14,25 +14,31 @@ use ryo_operators::operator_catalog::types::SelectArguments;
 
 /// Verify the [`CallArgsCodecServicePort`] contract against any conforming implementation.
 fn check(codec: &impl CallArgsCodecServicePort, wire: &impl PackWireServicePort) {
-    let args = SelectArguments {
-        sources: Vec::new(),
-        columns: SelectedColumns::All,
-        condition: RowCondition::Every,
-        probe: ProbeMark::Probed(2_usize.into()),
-        count: CountMark::Counted,
-    };
-    for pool in [CallPool::Prepared, CallPool::Catalog] {
-        let mut encoded = WireOwnedBytes::default();
-        codec.enc_select(&mut encoded, pool, &args);
-        assert_eq!(encoded.0, [0, 0, 0, 1, 2, 1]);
-        let mut unread = WireBytes(&encoded.0);
-        assert_eq!(codec.dec_select(&mut unread).expect("selection"), args);
-        assert_eq!(wire.check_exhausted(unread), Ok(()));
+    for (count, tag) in [
+        (CountMark::Unmarked, 0),
+        (CountMark::Counted, 1),
+        (CountMark::Distinct, 2),
+    ] {
+        let args = SelectArguments {
+            sources: Vec::new(),
+            columns: SelectedColumns::All,
+            condition: RowCondition::Every,
+            probe: ProbeMark::Probed(2_usize.into()),
+            count,
+        };
+        for pool in [CallPool::Prepared, CallPool::Catalog] {
+            let mut encoded = WireOwnedBytes::default();
+            codec.enc_select(&mut encoded, pool, &args);
+            assert_eq!(encoded.0, [0, 0, 0, 1, 2, tag]);
+            let mut unread = WireBytes(&encoded.0);
+            assert_eq!(codec.dec_select(&mut unread).expect("selection"), args);
+            assert_eq!(wire.check_exhausted(unread), Ok(()));
+        }
     }
 }
 
 #[test]
-fn writes_probe_ordinal_and_counted_mode_in_both_pools() {
+fn writes_probe_ordinal_and_each_count_mark_in_both_pools() {
     let kit = Off;
     let wire = pack_wire_factory::new(kit);
     let operators = operator_codec_factory::new(wire.clone(), fixtures::shared_catalog(kit), kit);

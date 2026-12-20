@@ -1,15 +1,21 @@
 # idiomatic-sh-ryo-sdk
 
-The Ryo Rust SDK lets applications validate queries, collect findings and retrieve rows. It connects the registered language providers to the query engine so callers can work directly with Rust values. For a custom validation workflow and recorder, add `idiomatic-sh-ryo-validate` and `idiomatic-instrumentation` at versions compatible with the SDK. Pass implementations of `ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase` and `instrumentation::Instruments` to `ryo::factory::new`, then import `ryo::query::ValidateEntryServicePort` to call `validate`. Custom report sinks implement `ryo::query::report::ReportEntryServicePort` and are wrapped via `ryo::query::ReportAdapter::custom`. Findings caches are configured with `ryo::query::CacheAdapter`.
+The Ryo Rust SDK lets applications validate queries, collect findings and retrieve rows. It connects the registered language providers to the query engine so callers can work directly with Rust values. For a custom validation workflow and recorder, add `idiomatic-sh-ryo-validate` and `idiomatic-instrumentation` at versions compatible with the SDK. Pass implementations of `ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase` and `instrumentation::Instruments` to `ryo::factory::new`, then import `ryo::query::ValidateEntryServicePort` to call `validate`. Custom report sinks implement `ryo::query::report::ReportEntryServicePort` and are wrapped via `ryo::query::ReportAdapter::custom`. For persistent storage, pass `LinterCache::At(directory.into())` with a `PathBuf`.
 
 ## Usage example
 
 ```rust
 use ryo::query::{
-    LanguageRegistrations, QueryTextSchema, RyoQlQuery, ValidateRequest, Validator,
+    LanguageBundle as _, LanguageRegistrations, LinterCache, LinterPool, MemoryBudget,
+    QueryTextSchema, RyoQlQuery, ValidateRequest,
 };
 
-let validator = Validator::new(LanguageRegistrations::instrumented(instrumentation::Off));
+let languages = LanguageRegistrations::new().into_bundle();
+let validator = languages.build_validator();
+let linter = languages.build_linter(
+    LinterPool::CurrentThread, MemoryBudget::Machine, LinterCache::Off,
+);
+assert!(linter.lint(Vec::new()).is_empty());
 let source = r#"let files = select path from "filesystem.file";
 emit files subject "path" key("path");"#;
 let request = ValidateRequest {

@@ -150,7 +150,7 @@ fn folds_28_leaf_or_into_one_member_set_and_candidate() {
     ));
     assert_eq!(set.words.len(), 28);
     let cand = crate::operator_catalog::concepts::select_execution::factory::new(Off)
-        .plan_candidates(&bound, 1.into());
+        .plan_candidates(&bound, 1.into(), &symbols);
     let Candidates::Member { column, keys } = cand else {
         panic!("expected Candidates::Member, got {cand:?}");
     };

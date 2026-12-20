@@ -4,7 +4,7 @@ use crate::compare::types::{Comparator, Scalar, SourceColumns};
 use crate::kernels::concepts::band::schema::{
     BandBound, BandDomain, BandShape, BandSide, PairPhase,
 };
-use crate::kernels::concepts::flat_eval::schema::CompiledChecks;
+use crate::kernels::concepts::flat_eval::schema::{CompiledChecks, EmptySymbols};
 use crate::kernels::concepts::selection_scan::types::SelectSpec;
 use crate::operator_catalog::collections::operators::select::types::Candidates;
 use crate::operator_catalog::concepts::select_execution::schema::{KeyPriority, PairDirection};
@@ -131,15 +131,6 @@ pub(super) struct BandSlot<'a> {
     pub(super) domain: BandDomain,
     /// Accumulated bounds on `column`.
     pub(super) bounds: Vec<BandBound<'a>>,
-}
-
-/// Equality join columns for a two-source equijoin.
-#[derive(Clone, Copy)]
-pub(super) struct EquijoinKeys {
-    /// Join column in the left source.
-    pub(super) left: ColumnNumber,
-    /// Join column in the right source.
-    pub(super) right: ColumnNumber,
 }
 
 /// Selected single-source candidate paired with its index in the source predicate slice.
@@ -314,6 +305,8 @@ pub(super) enum PartnerProbe<'a, C> {
         /// Borrow `rows_of` vs piece-routed `matching`/`find`.
         mode: TableProbeMode,
     },
+    /// Single symbol key with reserved and ordinary empty strings in one run.
+    SymbolIndex(LocalHashIndex),
     /// Probe a local single-column or composite hash index built over filtered partner rows.
     LocalIndex {
         /// Driver-side cursors hashed in the same order as the partner index.
@@ -377,6 +370,8 @@ pub(super) struct ChosenPartner<'a, C> {
 
 /// Inputs to `BandAttempt::choose_partner_probe` describing the oriented driver/partner sides.
 pub(super) struct PartnerChoiceInput<'a, 'b> {
+    /// Domain of the driving key.
+    pub(super) kind: CellKind,
     /// Join direction (`Forward` or `Reversed`).
     pub(super) direction: PairDirection,
     /// Driving side.
@@ -527,15 +522,18 @@ pub struct PairContext<'a, C> {
     pub(crate) phase: PairPhase,
     /// Piece-routing reach for each side's primary join key column (`EveryPiece` when non-population).
     pub(crate) reaches: [KeyReach; 2],
+    /// Empty-spelling symbol IDs in the active dictionary.
+    pub(crate) empty: EmptySymbols,
 }
 
-impl<'a, C> From<(&'a [SourceColumns<C>], SelectSpec<'_>)> for PairContext<'a, C> {
-    fn from(parts: (&'a [SourceColumns<C>], SelectSpec<'_>)) -> Self {
+impl<'a, C> From<(&'a [SourceColumns<C>], SelectSpec<'_>, EmptySymbols)> for PairContext<'a, C> {
+    fn from(parts: (&'a [SourceColumns<C>], SelectSpec<'_>, EmptySymbols)) -> Self {
         Self {
             columns: parts.0,
             bucketed: parts.1.bucketed,
             phase: parts.1.phase,
             reaches: parts.1.reaches,
+            empty: parts.2,
         }
     }
 }

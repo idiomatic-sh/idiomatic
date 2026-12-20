@@ -129,7 +129,7 @@ fn partition_select_inputs(
     args: &SelectArguments,
     column: ColumnNumber,
 ) -> Option<PartitionStep> {
-    if args.count == CountMark::Counted || !(1..=2).contains(&node.producers.len()) {
+    if args.count != CountMark::Unmarked || !(1..=2).contains(&node.producers.len()) {
         return None;
     }
     let BoundOperation::Select(selection) = &node.binding.as_deref()?.0.data else {
@@ -449,7 +449,7 @@ impl From<PartitionRoot<'_>> for Option<StaticPartitionEntry> {
         let OperatorCall::Select(entry_args) = &entry_node.call else {
             return None;
         };
-        if entry_args.count == CountMark::Counted || !(1..=2).contains(&entry_node.producers.len())
+        if entry_args.count != CountMark::Unmarked || !(1..=2).contains(&entry_node.producers.len())
         {
             return None;
         }
@@ -642,7 +642,7 @@ fn propagate_probe_reachability(program: &mut PreparedProgram) {
                         .is_some_and(|up| up.profile.probe_reachable == ProbeReachability::HeavyPartition)
             )
         } else if let OperatorCall::Select(args) = &node.call
-            && args.count != CountMark::Counted
+            && args.count == CountMark::Unmarked
             && node.producers.len() == 2
         {
             node.producers.iter().any(|producer| {

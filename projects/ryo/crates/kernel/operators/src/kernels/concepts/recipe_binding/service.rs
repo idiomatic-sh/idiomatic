@@ -29,7 +29,7 @@ use crate::kernels::concepts::selection_access::{
 };
 use crate::kernels::concepts::selection_compiler::interface::SelectionCompilerServicePort;
 use crate::kernels::concepts::selection_compiler::types::{
-    BoundProjectionValues, DeferredAdmission,
+    BoundProjectionValues, DeferredAdmission, SelectionTarget,
 };
 use crate::kernels::types::KernelRun;
 use crate::kernels::types::SelectionPolicies;
@@ -487,16 +487,16 @@ impl<
 {
     fn build_selection(
         &self,
-        program: &PreparedProgram,
-        node: PlanNodeId,
+        target: SelectionTarget<'_>,
         shapes: &[&Shape],
         condition: Scalar,
         values: BoundProjectionValues,
         admission: DeferredAdmission,
+        symbols: &Dictionary,
     ) -> Selection {
         let projection = BoundProjectionFacts {
-            program,
-            node,
+            program: target.program,
+            node: target.node,
             shapes,
             condition: &condition,
             values: &values.0,
@@ -509,7 +509,7 @@ impl<
             RowDelivery::Distinct => Multiplicity::Distinct,
         };
         let SelectionPolicies { planner, access } = &self.select;
-        let candidates = planner.plan_candidates(&condition, shapes.len().into());
+        let candidates = planner.plan_candidates(&condition, shapes.len().into(), symbols);
         let admission = match admission {
             DeferredAdmission::Admitted => None,
             DeferredAdmission::Deferred(fault) => Some(fault),
@@ -571,14 +571,14 @@ where
                     };
                     break Ok(BoundOperation::Select(
                         self.build_selection(
-                            program,
-                            node,
+                            SelectionTarget { program, node },
                             inputs,
                             bound.condition,
                             BoundProjectionValues(values),
                             bound
                                 .admission
                                 .map_or(DeferredAdmission::Admitted, DeferredAdmission::Deferred),
+                            symbols,
                         ),
                     ));
                 }

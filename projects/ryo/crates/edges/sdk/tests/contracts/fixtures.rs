@@ -174,19 +174,15 @@ ryo_language::fills! {
     }
 }
 
-/// Callback invoked per walked file during same-pool reentrancy testing.
-#[derive(Clone)]
-pub(crate) struct WalkHook(pub(crate) Arc<dyn Fn(&str) + Send + Sync>);
-
 /// Test provider bound to the same dictionary service as the query workers.
 #[derive(Clone)]
-pub(crate) struct DemoWorker<K, Words> {
+pub(crate) struct DemoWorker<K, Words, H> {
     /// Registered language settings and kit.
     pub(crate) walk: DemoWalk<K>,
     /// Function relation filler.
     pub(crate) function: DemoFunctionItem<K, Words>,
     /// Optional per-file walk callback for same-pool reentrancy testing.
-    pub(crate) on_walk: Option<WalkHook>,
+    pub(crate) on_walk: Option<Arc<H>>,
 }
 
 macro_rules! all_but_demo_entry {
@@ -202,7 +198,9 @@ macro_rules! all_but_demo {
     };
 }
 
-impl<K: Instruments, Words: InternServicePort<Instruments = K>> Fillers for DemoWorker<K, Words> {
+impl<K: Instruments, Words: InternServicePort<Instruments = K>, H: Fn(&str) + Send + Sync + 'static>
+    Fillers for DemoWorker<K, Words, H>
+{
     type Instruments = K;
     fn instruments(&self) -> &Self::Instruments {
         &self.walk.kit
@@ -302,8 +300,8 @@ impl<T> From<T> for WalkUseCaseImpl<T> {
     }
 }
 
-impl<K: Instruments, Words: InternServicePort<Instruments = K>> WalkProviderServicePort
-    for DemoWorker<K, Words>
+impl<K: Instruments, Words: InternServicePort<Instruments = K>, H: Fn(&str) + Send + Sync + 'static>
+    WalkProviderServicePort for DemoWorker<K, Words, H>
 {
     type Scratch = EmptyScratchReader;
     fn parser_scratch(&self) -> Self::Scratch {
@@ -369,10 +367,11 @@ impl<
     K: Instruments,
     Words: InternServicePort<Instruments = K>,
     Tree: TreeRead,
-    V: ParsedVisitServicePort<DemoWorker<K, Words>>,
+    H: Fn(&str) + Send + Sync + 'static,
+    V: ParsedVisitServicePort<DemoWorker<K, Words, H>>,
 > WalkServicePort
     for WalkUseCaseImpl<(
-        &DemoWorker<K, Words>,
+        &DemoWorker<K, Words, H>,
         &mut Tree,
         &mut EmptyScratchReader,
         &mut V,
@@ -381,7 +380,7 @@ impl<
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let (provider, tree, _, visit) = &mut self.0;
         if let Some(hook) = &provider.on_walk {
-            (hook.0)(request.path.as_ref());
+            hook(request.path.as_ref());
         }
         let raw: &[u8] = request.source.into();
         let end = Offset::from(u32::try_from(raw.len()).unwrap_or(u32::MAX));
@@ -852,13 +851,13 @@ pub(crate) fn demo_registrations<K>(
 where
     K: Instruments,
 {
-    demo_registrations_inner(walk, None)
+    demo_registrations_inner::<_, fn(&str)>(walk, None)
 }
 
-/// Registers `DemoWalk` with a per-file walk hook for same-Rayon-pool reentrancy testing.
-pub(crate) fn demo_registrations_with_hook<K, H>(
+/// Shared registration helper for `DemoWalk` with an optional walk callback.
+pub(crate) fn demo_registrations_inner<K, H>(
     walk: DemoWalk<K>,
-    hook: H,
+    on_walk: Option<Arc<H>>,
 ) -> Result<
     LanguageRegistrations<
         K,
@@ -873,27 +872,6 @@ pub(crate) fn demo_registrations_with_hook<K, H>(
 where
     K: Instruments,
     H: Fn(&str) + Send + Sync + 'static,
-{
-    demo_registrations_inner(walk, Some(WalkHook(Arc::new(hook))))
-}
-
-/// Shared registration helper for `DemoWalk` with an optional walk callback.
-fn demo_registrations_inner<K>(
-    walk: DemoWalk<K>,
-    on_walk: Option<WalkHook>,
-) -> Result<
-    LanguageRegistrations<
-        K,
-        impl InternServicePort<Instruments = K>,
-        impl TreesServicePort,
-        impl SymbolTableServicePort + Clone + Send + Sync + 'static,
-        impl WalkEngineServicePort + 'static,
-        impl LinkedServicePort + 'static,
-    >,
-    String,
->
-where
-    K: Instruments,
 {
     let DemoWalk {
         kit,
@@ -1070,7 +1048,7 @@ where
                         instruments: kit_inner.clone(),
                         dictionaries: words.clone(),
                     },
-                    on_walk: None,
+                    on_walk: None::<Arc<fn(&str)>>,
                 }
             },
             |_| ObservingProjectEngine,
@@ -1123,7 +1101,7 @@ where
                         instruments: kit_inner.clone(),
                         dictionaries: words.clone(),
                     },
-                    on_walk: None,
+                    on_walk: None::<Arc<fn(&str)>>,
                 }
             },
             |_| ModuleIdProjectEngine,
@@ -1157,7 +1135,7 @@ pub(crate) fn multi_language_registrations() -> Result<
                         instruments: Off,
                         dictionaries: words.clone(),
                     },
-                    on_walk: None,
+                    on_walk: None::<Arc<fn(&str)>>,
                 }
             },
             |_| NoopProjectEngine,
@@ -1446,7 +1424,7 @@ where
             instruments: kit.clone(),
             dictionaries: words.clone(),
         },
-        on_walk: None,
+        on_walk: None::<Arc<fn(&str)>>,
     };
     ryo_language::link!(
         name,
