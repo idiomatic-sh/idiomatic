@@ -29,7 +29,8 @@ where
 pub(crate) fn build(
     store: &tastemaker_values::domain::files::types::DirectoryName,
     connections: &super::connections::WorkspaceCheckConnections,
-) -> (impl CheckUseCase + use<>, impl ValidateUseCase + use<>) {
+) -> Result<(impl CheckUseCase + use<>, impl ValidateUseCase + use<>), ryo::query::RegistrationError>
+{
     use tastemaker_core::inbound::use_cases::check::use_case::{CheckPorts, CheckUseCaseImpl};
     use tastemaker_core::inbound::use_cases::validate::use_case::{
         ValidatePorts, ValidateUseCaseImpl,
@@ -39,10 +40,11 @@ pub(crate) fn build(
         validate_store,
     };
 
-    let repository: Arc<dyn repository::interface::RepositoryPort> = Arc::new(
-        repository::factory::disk(crate::languages::skipped(), store.clone()),
-    );
-    // The run's one pool, built once here and injected into every consumer: the scheduler and ryo's engine alike.
+    // Build the linked language bundle once and share it across repository skip discovery and analysis adapters.
+    let (linked, skipped) = crate::languages::for_command()?;
+    let repository: Arc<dyn repository::interface::RepositoryPort> =
+        Arc::new(repository::factory::disk(skipped.clone(), store.clone()));
+    // Ryo uses the scheduler's worker count to size its own linter pool. One worker runs inline.
     let pool = tastemaker_core::outbound::scheduler::factory::pool(connections.workers);
     let scheduler: Arc<dyn tastemaker_core::outbound::scheduler::interface::SchedulerPort> =
         Arc::new(tastemaker_core::outbound::scheduler::factory::rayon(
@@ -52,30 +54,19 @@ pub(crate) fn build(
     let matching: Arc<dyn matching::interface::MatchingPort> =
         Arc::new(matching::factory::globset());
     // The check's lint call keeps its work in the store's directory, unless under `-n/--dry-run`; the lint call that judges
-    // the counts and pairs, and each scenario's, keep nothing, so none rewrites what the check's own call kept.
+    // the counts and pairs, and each scenario's, keep nothing and run inline so none rewrites what the check kept or spawns extra pools.
     let analysis: Arc<dyn analysis::interface::AnalysisPort> =
         Arc::new(analysis::factory::ryo_kept(
-            crate::languages::linked(),
+            linked.clone(),
             analysis::types::AnalysisSettings {
-                pool: pool.clone(),
+                pool,
                 memory: analysis::types::Memory::Machine,
             },
             &connections.store,
         ));
-    let counting: Arc<dyn analysis::interface::AnalysisPort> = Arc::new(analysis::factory::ryo(
-        crate::languages::linked(),
-        analysis::types::AnalysisSettings {
-            pool: pool.clone(),
-            memory: analysis::types::Memory::Machine,
-        },
-    ));
-    let scenarios: Arc<dyn analysis::interface::AnalysisPort> = Arc::new(analysis::factory::ryo(
-        crate::languages::linked(),
-        analysis::types::AnalysisSettings {
-            pool,
-            memory: analysis::types::Memory::Machine,
-        },
-    ));
+    let inline: Arc<dyn analysis::interface::AnalysisPort> = Arc::new(
+        analysis::factory::ryo_inline(linked, analysis::types::Memory::Machine),
+    );
     let reporting = Arc::new(
         tastemaker_core::application::reporting::service::ReportingService::new(
             Arc::clone(&scheduler),
@@ -84,9 +75,8 @@ pub(crate) fn build(
         ),
     );
     // Each scenario's project is written in memory, and the report of its check reads it there.
-    let fixtures: Arc<dyn repository::interface::RepositoryPort> = Arc::new(
-        repository::factory::memory(crate::languages::skipped(), store.clone()),
-    );
+    let fixtures: Arc<dyn repository::interface::RepositoryPort> =
+        Arc::new(repository::factory::memory(skipped, store.clone()));
     let fixture_reporting = Arc::new(
         tastemaker_core::application::reporting::service::ReportingService::new(
             Arc::clone(&scheduler),
@@ -98,7 +88,7 @@ pub(crate) fn build(
     // memory only, and the check reads there what the validation just proved.
     let proofs: Arc<dyn validate_store::interface::ValidateStorePort> =
         Arc::new(validate_store::factory::postcard(&connections.store));
-    compose(WorkspaceCheckParts {
+    Ok(compose(WorkspaceCheckParts {
         validate: ValidateUseCaseImpl::new(ValidatePorts {
             scheduler: Arc::clone(&scheduler),
             reporting: fixture_reporting,
@@ -107,7 +97,7 @@ pub(crate) fn build(
             settings: connections.store.clone(),
             manifest: Arc::new(manifest::factory::toml()),
             packages: Arc::new(packages::factory::path()),
-            analysis: scenarios,
+            analysis: Arc::clone(&inline),
             store: Arc::clone(&proofs),
             digest: Arc::clone(&digest),
             matching: Arc::clone(&matching),
@@ -119,12 +109,12 @@ pub(crate) fn build(
             manifest: Arc::new(manifest::factory::toml()),
             packages: Arc::new(packages::factory::path()),
             analysis,
-            counting,
+            counting: inline,
             store: Arc::new(check_store::factory::postcard(&connections.store)),
             proofs,
             digest,
             matching,
             templates: Arc::new(templates::factory::minijinja()),
         }),
-    })
+    }))
 }

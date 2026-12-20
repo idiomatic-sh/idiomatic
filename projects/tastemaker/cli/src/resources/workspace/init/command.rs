@@ -11,6 +11,7 @@ pub(super) fn answer(
     edge: &crate::edge::Edge,
 ) -> Result<impl crate::output::Encoded, Outcome> {
     super::composition::build(&edge.store)
+        .map_err(|error| crate::output::fail(&error, Outcome::Error))?
         .init(super::schemas::request(edge))
         .map(|report| {
             super::schemas::answer(

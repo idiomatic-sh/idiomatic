@@ -24,6 +24,7 @@ fn listed(name: &str) -> Option<String> {
     let directory = crate::resources::workspace::check::fixtures::workspace();
     let directory_edge = crate::resources::workspace::check::fixtures::edge(&directory);
     let report = crate::resources::workspace::explain::composition::build(&directory_edge.store)
+        .ok()?
         .explain(ExplainRequest {
             start: MachinePath(directory.path().display().to_string().into()),
             asked: Asked::Workspace,
@@ -62,7 +63,7 @@ fn the_walk_does_not_enter_the_directories_the_linked_languages_declare() {
     }
     let root = MachinePath(directory.path().display().to_string().into());
     let found = disk(
-        crate::languages::skipped(),
+        crate::languages::skipped().expect("built-in language registration"),
         crate::resources::workspace::check::fixtures::edge(&directory).store,
     )
     .open(&root)
@@ -92,7 +93,7 @@ fn the_analysis_adapter_runs_queries_over_real_linked_languages() {
     use tastemaker_values::domain::definitions::types::QueryText;
 
     let adapter = factory::ryo(
-        crate::languages::linked(),
+        crate::languages::linked().expect("built-in language registration"),
         AnalysisSettings {
             pool: pool(WorkerCount(1)),
             memory: Memory::Machine,

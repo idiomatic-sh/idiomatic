@@ -1,13 +1,12 @@
 //! The connections of `workspace check`: it opens the stores the edge reads and writes and returns their
 //! clients. This is the only I/O of the edge; the composition takes the clients it returns and only constructs.
 
-/// The clients of the stores `workspace check` reaches, opened once: where the store is, the workers the run's one pool
-/// has. Values only: each adapter opens what it reads itself.
+/// Store settings and worker count for `workspace check`. Each adapter opens its own resources.
 #[derive(Debug)]
 pub(crate) struct WorkspaceCheckConnections {
     /// Where the project's store is, the build that writes it, and whether it is written.
     pub store: tastemaker_values::domain::settings::types::Store,
-    /// How many workers the run's one pool has: one a core of the machine.
+    /// The scheduler's worker count, also used to size workspace lint.
     pub workers: tastemaker_core::outbound::scheduler::types::WorkerCount,
 }
 

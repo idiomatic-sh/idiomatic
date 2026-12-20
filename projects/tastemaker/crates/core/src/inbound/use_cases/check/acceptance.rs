@@ -178,7 +178,7 @@ pub(super) fn real_services(
 ) {
     use tastemaker_core::outbound::{analysis, scheduler};
     let analysis: Arc<dyn analysis::interface::AnalysisPort> = Arc::new(analysis::factory::ryo(
-        ryo::linter::Languages(Vec::new()),
+        ryo::query::LanguageRegistrations::new().into_bundle(),
         analysis::types::AnalysisSettings {
             pool: scheduler::factory::pool(scheduler::types::WorkerCount(1)),
             memory: analysis::types::Memory::Machine,

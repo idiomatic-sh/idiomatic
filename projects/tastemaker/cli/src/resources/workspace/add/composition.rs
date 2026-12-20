@@ -22,19 +22,19 @@ where
 /// Selects the production service.
 pub(crate) fn build(
     store: &tastemaker_values::domain::files::types::DirectoryName,
-) -> impl AddUseCase {
+) -> Result<impl AddUseCase, ryo::query::RegistrationError> {
     use tastemaker_core::inbound::use_cases::add::use_case::AddUseCaseImpl;
     use tastemaker_core::outbound::{manifest, matching, packages, repository};
 
-    compose(WorkspaceAddParts {
+    Ok(compose(WorkspaceAddParts {
         service: AddUseCaseImpl::new(
             Arc::new(repository::factory::disk(
-                crate::languages::skipped(),
+                crate::languages::skipped()?,
                 store.clone(),
             )),
             Arc::new(manifest::factory::toml()),
             Arc::new(packages::factory::path()),
             Arc::new(matching::factory::globset()),
         ),
-    })
+    }))
 }

@@ -33,15 +33,17 @@ pub(super) fn answer(
     edge: &crate::edge::Edge,
 ) -> Result<impl crate::output::Encoded, Outcome> {
     let dry = edge.writing == tastemaker_values::domain::writing::types::Writing::DryRun;
+    let (service, linked) = super::composition::build(&edge.store)
+        .map_err(|error| crate::output::fail(&error, Outcome::Error))?;
     let request = super::schemas::request(
         arguments.definition,
         arguments.package,
         arguments.set,
         edge,
-        &super::composition::reads_scenarios,
+        &|extension| super::composition::reads_scenarios(&linked, extension),
     )
     .map_err(|error| crate::output::fail(&error, Outcome::Error))?;
-    super::composition::build(&edge.store)
+    service
         .create(request)
         .map(|report| super::schemas::answer(&report, dry, &edge.start))
         .map_err(|error| crate::output::fail(&error, Outcome::Error))

@@ -404,10 +404,10 @@ fn names(reason: &str, listing: &str) -> crate::cases::Selection {
 /// Whether the catalog lists `tastemaker.placed` and describes it by its six columns, none a copy of another or the same on every row.
 fn placed_catalogued() -> bool {
     use tastemaker_values::domain::catalog::types::{CatalogName, RelationAnswer};
-    let adapter = AnalysisRyoAdapter::new(
-        ryo::linter::Languages::default(),
+    let adapter = AnalysisRyoAdapter::with_cache(
+        ryo::query::LanguageRegistrations::new().into_bundle(),
         settings(),
-        ryo::linter::Cache::None,
+        ryo::query::LinterCache::Off,
     );
     let listed = adapter.relations().is_ok_and(|entries| {
         entries
@@ -437,10 +437,10 @@ fn subject(row: Input) -> Result<Value, Failure> {
         Row::Judged(scenario) => return judged(scenario).and_then(agrees),
         Row::Counted(counted, Port::Ryo) => {
             return counted_by(
-                &AnalysisRyoAdapter::new(
-                    ryo::linter::Languages::default(),
+                &AnalysisRyoAdapter::with_cache(
+                    ryo::query::LanguageRegistrations::new().into_bundle(),
                     settings(),
-                    ryo::linter::Cache::None,
+                    ryo::query::LinterCache::Off,
                 ),
                 counted,
             )
@@ -454,10 +454,10 @@ fn subject(row: Input) -> Result<Value, Failure> {
             .and_then(agrees);
         }
         Row::Closed(Port::Ryo) => {
-            return closed_by(&AnalysisRyoAdapter::new(
-                ryo::linter::Languages::default(),
+            return closed_by(&AnalysisRyoAdapter::with_cache(
+                ryo::query::LanguageRegistrations::new().into_bundle(),
                 settings(),
-                ryo::linter::Cache::None,
+                ryo::query::LinterCache::Off,
             ))
             .and_then(agrees);
         }
@@ -471,10 +471,10 @@ fn subject(row: Input) -> Result<Value, Failure> {
         Query::PlacedCatalog => return Ok(placed_catalogued()),
         Query::Worked => {
             for (_, worked) in tastemaker_values::domain::catalog::constants::WORKED_QUERIES {
-                let verdict = AnalysisRyoAdapter::new(
-                    ryo::linter::Languages::default(),
+                let verdict = AnalysisRyoAdapter::with_cache(
+                    ryo::query::LanguageRegistrations::new().into_bundle(),
                     settings(),
-                    ryo::linter::Cache::None,
+                    ryo::query::LinterCache::Off,
                 )
                 .validate(&QueryText((*worked).into()))
                 .map_err(|error| error.to_string())?;
@@ -501,10 +501,10 @@ fn subject(row: Input) -> Result<Value, Failure> {
                 Syntax::Prose,
                 Syntax::Literals,
             ] {
-                let verdict = AnalysisRyoAdapter::new(
-                    ryo::linter::Languages::default(),
+                let verdict = AnalysisRyoAdapter::with_cache(
+                    ryo::query::LanguageRegistrations::new().into_bundle(),
                     settings(),
-                    ryo::linter::Cache::None,
+                    ryo::query::LinterCache::Off,
                 )
                 .validate(&QueryText(
                     tastemaker_values::domain::contracts::service::data_query(syntax)
@@ -519,10 +519,10 @@ fn subject(row: Input) -> Result<Value, Failure> {
             return Ok(true);
         }
     };
-    match AnalysisRyoAdapter::new(
-        ryo::linter::Languages::default(),
+    match AnalysisRyoAdapter::with_cache(
+        ryo::query::LanguageRegistrations::new().into_bundle(),
         settings(),
-        ryo::linter::Cache::None,
+        ryo::query::LinterCache::Off,
     )
     .validate(&QueryText(text.into()))
     .map_err(|error| error.to_string())?
@@ -536,10 +536,10 @@ fn subject(row: Input) -> Result<Value, Failure> {
 fn succeeds() {
     let directory = tempfile::tempdir().expect("a temporary directory");
     check(
-        &AnalysisRyoAdapter::new(
-            ryo::linter::Languages::default(),
+        &AnalysisRyoAdapter::with_cache(
+            ryo::query::LanguageRegistrations::new().into_bundle(),
             settings(),
-            ryo::linter::Cache::None,
+            ryo::query::LinterCache::Off,
         ),
         &MachinePath(directory.path().display().to_string().into()),
     );
@@ -720,10 +720,10 @@ fn judged(scenario: Judged) -> Result<String, Failure> {
         &mut rows,
     );
     let directory = tempfile::tempdir().map_err(|error| error.to_string())?;
-    let report = AnalysisRyoAdapter::new(
-        ryo::linter::Languages::default(),
+    let report = AnalysisRyoAdapter::with_cache(
+        ryo::query::LanguageRegistrations::new().into_bundle(),
         settings(),
-        ryo::linter::Cache::None,
+        ryo::query::LinterCache::Off,
     )
     .lint(AnalysisRequest {
         root: MachinePath(directory.path().display().to_string().into()),
@@ -924,7 +924,7 @@ fn waiting_of(
 /// The findings `port`'s count queries give the row's counts and pairs, against the ones the row expects; empty when
 /// they agree.
 fn counted_by(
-    port: &dyn crate::outbound::analysis::interface::AnalysisPort,
+    port: &impl crate::outbound::analysis::interface::AnalysisPort,
     counted: Counted,
 ) -> Result<String, Failure> {
     use crate::outbound::analysis::types::{AnalysisRequest, Corpus};
@@ -1056,7 +1056,7 @@ fn closed_scene() -> tastemaker_values::domain::closing::types::Closings {
 /// the directory's last declared scope; a placed file, a `tastemaker.toml` and a file in a nested instance are no strays. Empty when
 /// they are what the row expects.
 fn closed_by(
-    port: &dyn crate::outbound::analysis::interface::AnalysisPort,
+    port: &impl crate::outbound::analysis::interface::AnalysisPort,
 ) -> Result<String, Failure> {
     use crate::outbound::analysis::types::{AnalysisRequest, Corpus};
     use tastemaker_values::domain::judging::service::{findings, host, judgment_of, rules};

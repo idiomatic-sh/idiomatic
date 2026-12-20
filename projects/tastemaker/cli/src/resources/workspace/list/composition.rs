@@ -22,28 +22,20 @@ where
 /// Selects the production service.
 pub(crate) fn build(
     store: &tastemaker_values::domain::files::types::DirectoryName,
-) -> impl ListUseCase {
+) -> Result<impl ListUseCase, ryo::query::RegistrationError> {
     use tastemaker_core::inbound::use_cases::list::use_case::ListUseCaseImpl;
     use tastemaker_core::outbound::{analysis, manifest, packages, repository};
 
-    compose(WorkspaceListParts {
+    let (linked, skipped) = crate::languages::for_command()?;
+    Ok(compose(WorkspaceListParts {
         service: ListUseCaseImpl::new(
-            Arc::new(repository::factory::disk(
-                crate::languages::skipped(),
-                store.clone(),
-            )),
+            Arc::new(repository::factory::disk(skipped, store.clone())),
             Arc::new(manifest::factory::toml()),
             Arc::new(packages::factory::path()),
-            Arc::new(analysis::factory::ryo(
-                crate::languages::linked(),
-                analysis::types::AnalysisSettings {
-                    // A run of one small lint call at most: it keeps nothing, and reads on a pool of one worker, built here once.
-                    pool: tastemaker_core::outbound::scheduler::factory::pool(
-                        tastemaker_core::outbound::scheduler::types::WorkerCount(1),
-                    ),
-                    memory: analysis::types::Memory::Machine,
-                },
+            Arc::new(analysis::factory::ryo_inline(
+                linked,
+                analysis::types::Memory::Machine,
             )),
         ),
-    })
+    }))
 }

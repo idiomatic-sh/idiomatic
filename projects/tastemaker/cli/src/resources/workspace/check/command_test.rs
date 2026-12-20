@@ -51,13 +51,13 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Value((Vec::new(), Outcome::Failure)),
     },
     Case {
-        name: CaseName("the_lint_store_holds_every_file_read_and_one_edit_keeps_the_rest"),
+        name: CaseName("findings_bin_keeps_an_unchanged_scope_and_records_the_edited_scope"),
         word: Word::Succeeds,
         input: || vec!["lint-store"],
         expect: Expect::Value((Vec::new(), Outcome::Success)),
     },
     Case {
-        name: CaseName("one_edit_reads_one_source_file"),
+        name: CaseName("unchanged_mtimes_reuse_check_store_and_one_stamp_change_rechecks_scope"),
         word: Word::Succeeds,
         input: || vec!["one-edit"],
         expect: Expect::Value((Vec::new(), Outcome::Success)),
@@ -161,33 +161,37 @@ fn probed(wrong: Vec<String>) -> Value {
     (wrong, Outcome::Success)
 }
 
-/// The lint store `check` keeps holds every file its lint call read, though a second lint call judges the counts after
-/// it: that call keeps nothing, so one edit leaves the store of every other file as it was.
+/// Remove `check.store` so the unchanged run exercises Ryo's `findings.bin`, then edit one file while leaving siblings untouched.
 fn lint_store() -> Result<Value, Failure> {
     let directory = workspace();
     proven(&directory)?;
-    let store = directory.path().join(".tastemaker_cache/ryo/lint.store");
-    let read = ["src/a/errors.toml", "src/b/notes.toml"];
-    let holds = || {
-        std::fs::read(&store).is_ok_and(|kept| {
-            read.iter().all(|path| {
-                kept.windows(path.len())
-                    .any(|window| window == path.as_bytes())
-            })
-        })
-    };
-    let mut wrong = Vec::new();
-    drop(found(&directory, &["check", "--fix"])?);
-    if !holds() {
-        wrong.push("a cold check does not keep every file it read".to_owned());
-    }
-    std::fs::write(directory.path().join("src/b/notes.toml"), "b = [1]\n")
-        .map_err(|_error| Outcome::Error)?;
-    drop(found(&directory, &["check", "--fix"])?);
-    if !holds() {
-        wrong.push("a check after one edit does not keep the files it did not re-read".to_owned());
-    }
-    Ok(probed(wrong))
+    let cache = directory.path().join(".tastemaker_cache");
+    let store = cache.join("ryo/findings.bin");
+    let io = |_: std::io::Error| Outcome::Error;
+    let check = || found(&directory, &["check", "--fix"]).map(|report| marked(&report));
+    assert_eq!(check()?, ["src/a/errors.toml"]);
+    let cold = std::fs::read(&store).map_err(io)?;
+    assert!(!cold.is_empty(), "the cold scope must be persisted");
+    stamp(&store, std::time::SystemTime::UNIX_EPOCH)?;
+    std::fs::remove_file(cache.join("check.store")).map_err(io)?;
+    assert_eq!(check()?, ["src/a/errors.toml"]);
+    assert_eq!(std::fs::read(&store).map_err(io)?, cold);
+    assert_eq!(
+        std::fs::metadata(&store)
+            .and_then(|meta| meta.modified())
+            .map_err(io)?,
+        std::time::SystemTime::UNIX_EPOCH,
+        "an unchanged scope must not rewrite findings.bin"
+    );
+    // Leave `src/a/errors.toml` untouched (no mtime/ctime change) and edit only `src/b/notes.toml`.
+    std::fs::write(
+        directory.path().join("src/b/notes.toml"),
+        "# MARKER\nb = []\n",
+    )
+    .map_err(io)?;
+    assert_eq!(check()?, ["src/a/errors.toml", "src/b/notes.toml"]);
+    assert_ne!(std::fs::read(&store).map_err(io)?, cold);
+    Ok(probed(Vec::new()))
 }
 
 /// Moves the file's modification time to `time`, so a change to its bytes leaves no sign in its metadata.
@@ -199,40 +203,38 @@ fn stamp(file: &std::path::Path, time: std::time::SystemTime) -> Result<(), Fail
         .map_err(|_error| Outcome::Error)
 }
 
-/// One edit re-reads exactly one source file. Every file but the edited one is changed behind the store's back with its
-/// size and modification time kept, so a run that read it again would find the marker the change plants: the check's
-/// primary lint call carries parameters, files beside the corpus and the spec's rules that join a hosted relation, and
-/// still reads only the file that moved.
+/// Unchanged mtimes reuse `check.store`; advancing one stamp invalidates and re-lints the scope.
 fn one_edit() -> Result<Value, Failure> {
     let directory = workspace();
     proven(&directory)?;
+    let io = |_: std::io::Error| Outcome::Error;
     let sources = 12;
     let source = |number: usize| directory.path().join(format!("docs/{number}.toml"));
-    let modified = |number: usize| {
-        std::fs::metadata(source(number))
-            .and_then(|meta| meta.modified())
-            .map_err(|_error| Outcome::Error)
+    let modified = |n: usize| {
+        std::fs::metadata(source(n))
+            .and_then(|m| m.modified())
+            .map_err(io)
     };
-    std::fs::create_dir_all(directory.path().join("docs")).map_err(|_error| Outcome::Error)?;
+    std::fs::create_dir_all(directory.path().join("docs")).map_err(io)?;
     for number in 0..sources {
-        std::fs::write(source(number), "# MARKEX\nk = 1\n").map_err(|_error| Outcome::Error)?;
+        std::fs::write(source(number), "# MARKEX\nk = 1\n").map_err(io)?;
     }
-    let mut wrong = Vec::new();
-    if marked(&found(&directory, &["check", "--fix"])?) != ["src/a/errors.toml"] {
-        wrong.push("a cold check does not read every source and find the one marker".to_owned());
-    }
+    let check = || found(&directory, &["check", "--fix"]).map(|report| marked(&report));
+    assert_eq!(check()?, ["src/a/errors.toml"]);
     for number in 1..sources {
         let kept = modified(number)?;
-        std::fs::write(source(number), "# MARKER\nk = 1\n").map_err(|_error| Outcome::Error)?;
+        std::fs::write(source(number), "# MARKER\nk = 1\n").map_err(io)?;
         stamp(&source(number), kept)?;
     }
+    assert_eq!(check()?, ["src/a/errors.toml"]);
     let edited = modified(0)?;
-    std::fs::write(source(0), "# MARKER\nk = 1\n").map_err(|_error| Outcome::Error)?;
+    std::fs::write(source(0), "# MARKER\nk = 1\n").map_err(io)?;
     stamp(&source(0), edited + std::time::Duration::from_secs(5))?;
-    if marked(&found(&directory, &["check", "--fix"])?) != ["docs/0.toml", "src/a/errors.toml"] {
-        wrong.push("a check after one edit does not read the edited file and no other".to_owned());
-    }
-    Ok(probed(wrong))
+    let mut expected: Vec<_> = (0..sources).map(|n| format!("docs/{n}.toml")).collect();
+    expected.push("src/a/errors.toml".to_owned());
+    expected.sort();
+    assert_eq!(check()?, expected);
+    Ok(probed(Vec::new()))
 }
 
 /// A rule entry whose `include` selects nothing applies its rule to nothing, as one whose glob matches no file does: the

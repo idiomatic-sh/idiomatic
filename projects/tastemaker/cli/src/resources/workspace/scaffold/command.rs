@@ -35,6 +35,7 @@ pub(super) fn answer(
     let request = super::schemas::request(arguments.entry, arguments.at, arguments.set, edge)
         .map_err(|error| crate::output::fail(&error, Outcome::Failure))?;
     super::composition::build(&edge.store)
+        .map_err(|error| crate::output::fail(&error, Outcome::Error))?
         .scaffold(request)
         .map(|report| super::schemas::answer(report, dry))
         .map_err(|error| crate::output::fail(&error, Outcome::Error))

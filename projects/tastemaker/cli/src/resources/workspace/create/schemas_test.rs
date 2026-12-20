@@ -95,12 +95,13 @@ fn subject(asked: Input) -> Result<Value, Failure> {
         crate::output::Format::Terminal,
         tastemaker_values::domain::writing::types::Writing::Write,
     );
+    let linked = crate::languages::linked().map_err(|_error| Next::Report)?;
     super::request(
         parsed.arguments.definition,
         parsed.arguments.package,
         parsed.arguments.set,
         &edge,
-        &super::super::composition::reads_scenarios,
+        &|extension| super::super::composition::reads_scenarios(&linked, extension),
     )
     .map(|_| true)
     .map_err(|error| match (&error, error.next()) {

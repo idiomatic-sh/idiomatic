@@ -23,7 +23,7 @@ where
 pub(crate) fn build(
     store: &tastemaker_values::domain::files::types::DirectoryName,
     connections: &super::connections::WorkspaceValidateConnections,
-) -> impl ValidateUseCase + use<> {
+) -> Result<impl ValidateUseCase + use<>, ryo::query::RegistrationError> {
     use tastemaker_core::inbound::use_cases::validate::use_case::{
         ValidatePorts, ValidateUseCaseImpl,
     };
@@ -31,19 +31,16 @@ pub(crate) fn build(
         analysis, digest, manifest, matching, packages, repository, templates, validate_store,
     };
 
-    let repository: Arc<dyn repository::interface::RepositoryPort> = Arc::new(
-        repository::factory::disk(crate::languages::skipped(), store.clone()),
-    );
+    let (linked, skipped) = crate::languages::for_command()?;
+    let repository: Arc<dyn repository::interface::RepositoryPort> =
+        Arc::new(repository::factory::disk(skipped.clone(), store.clone()));
     // Each scenario's project is written in memory, and the report of its check reads it there.
-    let fixtures: Arc<dyn repository::interface::RepositoryPort> = Arc::new(
-        repository::factory::memory(crate::languages::skipped(), store.clone()),
-    );
-    // The run's one pool, built once here and injected into every consumer: the scheduler and ryo's engine alike.
+    let fixtures: Arc<dyn repository::interface::RepositoryPort> =
+        Arc::new(repository::factory::memory(skipped, store.clone()));
+    // The run's scheduler pool runs scenario validations in parallel; each scenario's lint runs inline on its worker.
     let pool = tastemaker_core::outbound::scheduler::factory::pool(connections.workers);
     let scheduler: Arc<dyn tastemaker_core::outbound::scheduler::interface::SchedulerPort> =
-        Arc::new(tastemaker_core::outbound::scheduler::factory::rayon(
-            pool.clone(),
-        ));
+        Arc::new(tastemaker_core::outbound::scheduler::factory::rayon(pool));
     let digest: Arc<dyn digest::interface::DigestPort> = Arc::new(digest::factory::blake3());
     let matching: Arc<dyn matching::interface::MatchingPort> =
         Arc::new(matching::factory::globset());
@@ -54,15 +51,9 @@ pub(crate) fn build(
             Arc::clone(&digest),
         ),
     );
-    // A scenario's lint call keeps nothing.
-    let analysis = analysis::factory::ryo(
-        crate::languages::linked(),
-        analysis::types::AnalysisSettings {
-            pool,
-            memory: analysis::types::Memory::Machine,
-        },
-    );
-    compose(WorkspaceValidateParts {
+    // A scenario's lint call keeps nothing and runs inline on the scheduler worker thread.
+    let analysis = analysis::factory::ryo_inline(linked, analysis::types::Memory::Machine);
+    Ok(compose(WorkspaceValidateParts {
         service: ValidateUseCaseImpl::new(ValidatePorts {
             scheduler,
             reporting,
@@ -77,5 +68,5 @@ pub(crate) fn build(
             matching,
             templates: Arc::new(templates::factory::minijinja()),
         }),
-    })
+    }))
 }
