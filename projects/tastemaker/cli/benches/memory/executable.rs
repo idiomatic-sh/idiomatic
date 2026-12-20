@@ -6,13 +6,11 @@ use std::io::Write as _;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-/// Writes `contents` to `path` through a child `/bin/sh -c 'cat > "$1"'`, then makes it executable
+/// Writes `contents` to `path` through a child shell, which makes it executable
 /// by its owner, its group and others (0o755).
-#[cfg(unix)]
 pub(crate) fn write(path: &Path, contents: &[u8]) -> std::io::Result<()> {
-    use std::os::unix::fs::PermissionsExt as _;
     let mut child = Command::new("/bin/sh")
-        .args(["-c", "cat > \"$1\"", "sh"])
+        .args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"])
         .arg(path)
         .stdin(Stdio::piped())
         .spawn()?;
@@ -29,11 +27,5 @@ pub(crate) fn write(path: &Path, contents: &[u8]) -> std::io::Result<()> {
             path.display()
         )));
     }
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
-}
-
-/// Off POSIX there is no mode to set: the file is written in place.
-#[cfg(not(unix))]
-pub(crate) fn write(path: &Path, contents: &[u8]) -> std::io::Result<()> {
-    std::fs::write(path, contents)
+    Ok(())
 }

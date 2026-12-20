@@ -4,11 +4,13 @@
 from __future__ import annotations
 
 from ci.changes import command, composition
-from ci.changes.use_case_test import FakeBuilds, FakeDiff, FakeManifest
+from ci.changes.use_case_test import FakeBuilds, FakeDiff, FakeGroups, FakeManifest
 
 
 def job(*paths: str) -> composition.UseCase:
-    return composition.compose(composition.Parts(diff=FakeDiff(paths), builds=FakeBuilds(), manifest=FakeManifest()))
+    return composition.compose(composition.Parts(
+        diff=FakeDiff(paths), builds=FakeBuilds(), manifest=FakeManifest(), groups=FakeGroups({"ryo": set(), "tastemaker": set()}),
+    ))
 
 
 def test_a_pull_request_s_products_and_skips_are_printed(capsys, monkeypatch) -> None:
@@ -18,11 +20,19 @@ def test_a_pull_request_s_products_and_skips_are_printed(capsys, monkeypatch) ->
     assert said == ""
     assert printed.splitlines() == [
         "products=[]",
-        "clippy_products=[]",
-        "dylint_products=[]",
+        "lint_products=[]",
+        "workspaces=[]",
         "crates=[]",
         "perf_products=[]",
-        'skips=["check-lint","check-clippy","check-dylint","crate","check-perf"]',
+        'skips=["check-lint","check-dylint","check-cross-os","check-coverage","check-release-gates","check-release-tests","check-msrv","crate","check-perf"]',
+    ]
+
+
+def test_product_prose_reaches_only_the_lint_matrix(capsys, monkeypatch) -> None:
+    monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
+    assert command.run(["--event=pull_request"], job("projects/ryo/docs/guide.md")) == 0
+    assert capsys.readouterr().out.splitlines()[:5] == [
+        "products=[]", 'lint_products=["ryo"]', "workspaces=[]", "crates=[]", "perf_products=[]",
     ]
 
 
@@ -33,11 +43,12 @@ def test_a_ryo_only_pull_request_selects_only_affected_ryo_crates(capsys, monkey
     assert said == ""
     assert printed.splitlines() == [
         'products=["ryo"]',
-        "clippy_products=[]",
-        'dylint_products=["ryo"]',
-        'crates=[{"product":"ryo","crate":"engine"},{"product":"ryo","crate":"cli"}]',
+        'lint_products=["ryo"]',
+        'workspaces=[{"product":"ryo","msrv":"1.97","tests":"linux-check","packages":"idiomatic-sh-ryo-engine,idiomatic-sh-ryo"}]',
+        'crates=[{"product":"ryo","groups":"crate/engine","package":"idiomatic-sh-ryo-engine","macos_groups":"cross-os","first":true,"macos_writer":true},'
+        '{"product":"ryo","groups":"crate/cli","package":"idiomatic-sh-ryo","macos_groups":"cross-os","first":false,"macos_writer":false}]',
         'perf_products=["ryo"]',
-        'skips=["check-clippy"]',
+        'skips=[]',
     ]
 
 
@@ -49,9 +60,10 @@ def test_on_github_actions_they_are_the_step_s_outputs(tmp_path, monkeypatch) ->
     assert output.read_text().splitlines() == [
         "before=1",
         'products=["tastemaker"]',
-        'clippy_products=["tastemaker"]',
-        'dylint_products=["tastemaker"]',
-        'crates=[{"product":"tastemaker","crate":"core"},{"product":"tastemaker","crate":"cli"}]',
+        'lint_products=["tastemaker"]',
+        'workspaces=[{"product":"tastemaker","msrv":"1.97","tests":"linux-check","packages":""}]',
+        'crates=[{"product":"tastemaker","groups":"crate/core","package":"idiomatic-sh-tastemaker-core","macos_groups":"cross-os","first":true,"macos_writer":true},'
+        '{"product":"tastemaker","groups":"crate/cli","package":"idiomatic-sh-tastemaker","macos_groups":"cross-os","first":false,"macos_writer":false}]',
         "perf_products=[]",
         'skips=["check-perf"]',
     ]
@@ -60,10 +72,10 @@ def test_on_github_actions_they_are_the_step_s_outputs(tmp_path, monkeypatch) ->
 def test_a_refused_request_exits_2_and_writes_no_output(tmp_path, capsys, monkeypatch) -> None:
     output = tmp_path / "output"
     monkeypatch.setenv("GITHUB_OUTPUT", str(output))
-    assert command.run(["--event=pull_request"], job("docs/guide.md")) == 2
+    assert command.run(["--event=pull_request"], job("unknown/guide.md")) == 2
     assert capsys.readouterr() == (
         "",
-        "changes: docs/guide.md is neither shared nor the root's alone: name it in SHARED or ROOT_ONLY of ci/changes/use_case.py\n",
+        "changes: unknown/guide.md is neither shared nor the root's alone: name it in SHARED or ROOT_ONLY of ci/changes/use_case.py\n",
     )
     assert not output.exists()
 

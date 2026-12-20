@@ -253,6 +253,10 @@ inherits = "release"
 [profile.gate]
 inherits = "dev"
 
+# Optimize third-party dependencies without raising the default for workspace crates.
+[profile.test.package."*"]
+opt-level = 2
+
 [profile.test.package.sysinfo]
 opt-level = 3
 

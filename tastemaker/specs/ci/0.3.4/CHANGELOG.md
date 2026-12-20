@@ -1,0 +1,24 @@
+## 0.3.4
+
+Require one job per crate on every runner, cancellable PR checks and manual releases from verified commits.
+
+## 0.3.3
+
+Require the package selection runner and its tests.
+
+## 0.3.2
+
+Require the parallel Cargo bench runner and its tests.
+
+## 0.3.1
+
+Require regression tests for PR synchronization, shared Tastemaker routing and releases bound to the products verified by a successful push check on main.
+
+## 0.3.0
+
+- Close the `scripts/{*path}` wildcard loophole: place only the explicit minimal CI-glue scripts (`affected_nextest.py`, `cargo_diagnostics.py`, `commitizen.py`, `component_timings.py`, `dhat_bmf.py`, `junit_run.py`, `sdk_api.py`), `scripts/checks/{check}_test.py`, and `scripts/checks/fixtures/{fixture}.jsonl`.
+- Add `no-crate-auditing-scripts` forbidding CI helper scripts from importing `tree_sitter` / `tree_sitter_rust`, parsing `tastemaker.toml` / `tastemaker.lock`, invoking rustdoc JSON (`--output-format=json`, `--document-private-items`), or scraping `RYO_CONTRACT_RECEIPTS` / `CONTRACT\t` lines from `cargo test` stderr.
+
+## 0.2.0
+
+- Initial release.

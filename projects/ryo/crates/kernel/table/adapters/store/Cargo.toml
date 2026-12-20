@@ -15,7 +15,7 @@ autotests = false
 name = "ryo_store"
 
 [dependencies]
-ryo_table = { package = "idiomatic-sh-ryo-table", path = "../../interface", version = "0.3.2" }
+ryo_table = { package = "idiomatic-sh-ryo-table", path = "../../interface", version = "0.3.3" }
 instrumentation = { package = "idiomatic-instrumentation", path = "../../../../../../../tools/perf/instrumentation/interface", version = "0.1.0" }
 rustc-hash.workspace = true
 

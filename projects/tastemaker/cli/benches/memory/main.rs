@@ -11,6 +11,7 @@
 //! alone. It fails when a proof or the instrument fails, or a run cannot start or prints other
 //! findings, or ends with another exit code, than `ruff/findings.toml` states.
 
+#[cfg(unix)]
 mod executable;
 mod install;
 mod instrument;

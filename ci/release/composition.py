@@ -18,11 +18,13 @@ from ci.release.publish.adapters.pypi.adapter import PypiPublish
 from ci.release.smoke.adapters.npm.adapter import NpmSmoke
 from ci.release.smoke.adapters.pypi.adapter import PypiSmoke
 from ci.release.use_case import Registry, UseCase
+from ci.release.verification.adapters.github.adapter import GithubVerification
 
 if typing.TYPE_CHECKING:
     from collections.abc import Mapping
 
     from ci.release.manifest.interface import Manifest
+    from ci.release.verification.interface import Verification
 
 # The repository this job's file sits in.
 ROOT = Path(__file__).resolve().parents[2]
@@ -34,6 +36,7 @@ class Parts:
     they run (crates.io first), its build, its smoke when it has one, and its publish when it has one."""
 
     manifest: Manifest
+    verification: Verification
     registries: Mapping[str, Registry]
 
 
@@ -42,6 +45,7 @@ def build(dist: Path) -> UseCase:
     return compose(
         Parts(
             manifest=CargoManifest(ROOT),
+            verification=GithubVerification(ROOT),
             registries={
                 "cargo": Registry(CargoBuild(ROOT), None, CargoPublish()),
                 "npm": Registry(NpmBuild(ROOT, dist), NpmSmoke(ROOT), NpmPublish()),
@@ -55,4 +59,4 @@ def build(dist: Path) -> UseCase:
 
 def compose(parts: Parts) -> UseCase:
     """The job wired from supplied parts: the seam its intent test fakes every port through."""
-    return UseCase(parts.manifest, parts.registries)
+    return UseCase(parts.verification, parts.manifest, parts.registries)

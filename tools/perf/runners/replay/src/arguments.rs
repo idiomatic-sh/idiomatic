@@ -84,9 +84,20 @@ pub(crate) fn apply_env_format(
     }
 }
 
+/// Remove harness mode flags so explicit test mode runs the same workloads as Cargo without flags.
+pub fn bench_args<T>(args: impl IntoIterator<Item = T>) -> impl Iterator<Item = T>
+where
+    T: AsRef<OsStr>,
+{
+    args.into_iter().filter(|arg| {
+        let flag = arg.as_ref();
+        flag != "--bench" && flag != "--test"
+    })
+}
+
 /// Decode the arguments passed to the Cargo bench binary.
 pub(crate) fn parse(args: impl IntoIterator<Item = String>) -> Result<ReplayOptions, ReplayError> {
-    let mut args = args.into_iter().filter(|argument| argument != "--bench");
+    let mut args = bench_args(args);
     let mut options = ReplayOptions {
         selected: CaseSelection::All,
         samples: NonZeroUsize::MIN.saturating_add(2),

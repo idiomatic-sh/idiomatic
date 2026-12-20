@@ -9,9 +9,7 @@ It runs the same on a laptop and in CI: `uv run ci/changes/command.py --help`.
     uv run ci/changes/command.py --event=pull_request --product= --base=main
     uv run ci/changes/command.py --event=workflow_dispatch --product=tastemaker
 
-It prints, one per line as `<name>=<JSON>`, what the run checks: `products` for `check-lint`, `clippy_products` for
-`check-clippy`, `dylint_products` for `check-dylint`, `crates` (ordered `{"product", "crate"}` pairs) for the per-crate
-`crate` fan-out, `perf_products` for project-level `check-perf`, and `skips`, the decided jobs left with nothing to run.
+It emits JSON for the product, workspace, crate shard and performance matrices and allowed skips.
 On GitHub Actions it writes the same lines as the step's outputs.
 """
 
@@ -35,12 +33,12 @@ from ci.changes.use_case import Refused, Request, UseCase  # noqa: E402
 def parse(argv: list[str]) -> Request:
     """The request the command line asks for: the event that started the run, a hand run's product (empty otherwise), and the PR's base branch."""
     parser = argparse.ArgumentParser(prog="ci/changes/command.py", description=__doc__.splitlines()[0])
-    parser.add_argument("--event", required=True, help="the event that started the run: pull_request, push or workflow_dispatch")
+    parser.add_argument("--event", required=True, help="the event that started the run: pull_request or workflow_dispatch")
     parser.add_argument("--product", default="", help="a hand run's product, a directory under projects/")
     parser.add_argument(
         "--base",
         default="",
-        help="the pull request's base branch (falls back to GITHUB_BASE_REF, then main)",
+        help="the pull request's base branch",
     )
     arguments = parser.parse_args(argv)
     base = arguments.base or os.environ.get("GITHUB_BASE_REF", "")
@@ -56,9 +54,9 @@ def run(argv: list[str], job: UseCase) -> int:
         return 2
     entries = (
         ("products", list(plan.products)),
-        ("clippy_products", list(plan.clippy_products)),
-        ("dylint_products", list(plan.dylint_products)),
-        ("crates", [{"product": item.product, "crate": item.crate} for item in plan.crates]),
+        ("lint_products", list(plan.lint_products)),
+        ("workspaces", job.workspace_rows(plan)),
+        ("crates", job.crate_rows(plan)),
         ("perf_products", list(plan.perf_products)),
         ("skips", list(plan.skips)),
     )

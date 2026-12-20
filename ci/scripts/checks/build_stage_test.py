@@ -1,5 +1,7 @@
 """Build artifacts and mandatory quality remain independent CI verdicts."""
+import os
 import subprocess
+import sys
 import tomllib
 from pathlib import Path
 
@@ -41,12 +43,10 @@ def test_style_failure_has_its_own_mandatory_quality_group(product):
     assert "pr" in pr_quality["groups"]
     assert "cargo clippy" in " ".join(pr_quality["run"])
     workflow = (ROOT / ".github/workflows/check.yml").read_text()
-    # Pull requests select checks at crate granularity (`crate`) plus project-level lint, clippy (where workspace SARIF
-    # locks exist), and perf gates. Main and manual runs fan out across all crates and full project groups.
-    assert "BASE_REF: ${{ github.base_ref }}" in workflow
-    assert "'pr-clippy --diff \"origin/${BASE_REF:-main}\"' || 'clippy'" in workflow
-    assert '--groups "crate/$CRATE"' in workflow
-    assert "'pr-perf --diff \"origin/${BASE_REF:-main}\"' || 'pr-perf-main'" in workflow
+    assert "--groups clippy,release-clippy,release-hack,release-resolution" in workflow
+    assert 'CHECK_GROUPS: ${{ matrix.groups }}' in workflow
+    assert '--groups "$CHECK_GROUPS"' in workflow
+    assert "'pr-perf --diff \"origin/$BASE_REF\"' || 'pr-perf-main'" in workflow
     for line in workflow.splitlines():
         if line.lstrip().startswith("run:"):
             assert "github.base_ref" not in line, line
@@ -80,13 +80,24 @@ def test_ci_tests_runs_the_workspace_templates_pytest_line():
 
 
 @pytest.mark.parametrize("status", [0, 101])
-def test_failed_tool_stdout_is_retained_without_changing_the_command(tmp_path, status):
+def test_bdd_retains_both_streams_and_exit_status(tmp_path, status, monkeypatch):
     data = tomllib.loads((ROOT / "projects/ryo/asymptote.toml").read_text())
     expected = ["cargo", "test", "--workspace", "--locked", "--all-features", "--test", "bdd"]
     output = tmp_path / "target/checks/bdd"
     command = next(item for item in data["tools"] if item["id"] == "test-bdd")["run"]
-    fake = f'{expected[0]}() {{ printf "%s\\0" "$@" > child-arguments; printf "underlying failed scenario\\n"; printf "child stderr\\n" >&2; return {status}; }}; '
-    result = subprocess.run([*command[:2], fake + command[2]], cwd=tmp_path, capture_output=True, text=True, check=False)
+    cargo = tmp_path / "cargo"
+    cargo.write_text(
+        "#!/bin/sh\n"
+        'printf "%s\\0" "$@" > child-arguments\n'
+        'echo "underlying failed scenario"\n'
+        'echo "child stderr" >&2\n'
+        f"exit {status}\n"
+    )
+    cargo.chmod(0o755)
+    monkeypatch.delenv("CI_PACKAGES", raising=False)
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+    script = (ROOT / "projects/ryo" / command[1]).resolve()
+    result = subprocess.run([sys.executable, script, *command[2:]], cwd=tmp_path, capture_output=True, text=True)
     assert result.returncode == status
     assert (tmp_path / "child-arguments").read_bytes().split(b"\0")[:-1] == [arg.encode() for arg in expected[1:]]
     assert (output / "stdout.log").read_text() == result.stdout == "underlying failed scenario\n"

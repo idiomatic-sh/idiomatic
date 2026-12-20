@@ -1,12 +1,6 @@
-"""The `changes` job's use case: product- and crate-scoped PR selection.
+"""Select changed products, their local readers and affected crates for the merge gate.
 
-A pull request checks ONLY the products and crates its diff touches (closing over Cargo's reverse-dependency graph within each
-product workspace, plus any product that locally builds against or targets a touched product). Editing `projects/ryo/crates/engine/...`
-checks ONLY `ryo` and ONLY the affected crates (`engine`, `query`, `sdk`, `cli`); editing `README.md`, skills, or other `ROOT_ONLY`
-files checks ZERO products (`products = ()`, `clippy_products = ()`, `crates = ()`, `perf_products = ()`, `skips = DECIDED`).
-Editing a `SHARED` path (workflows, `ci/`, general `tools/`, `.cargo/`, `rust-toolchain.toml`, `tastemaker/`, `tastemaker.toml`,
-`tastemaker.lock`, `asymptote.toml`, etc.) fans out to all products and all crates.
-A push to `main` checks every product and every crate; a `workflow_dispatch` checks the single named product and all its crates.
+Shared definitions lint every product and run Tastemaker's full suite.
 """
 
 from __future__ import annotations
@@ -21,8 +15,9 @@ if typing.TYPE_CHECKING:
     from ci.changes.builds.interface import Builds
     from ci.changes.diff.interface import Diff
     from ci.changes.manifest.interface import Manifest
+    from ci.groups.manifest.interface import Manifest as Groups
 
-# What every product's check reads outside `projects/`, each a top-level file or directory: a change to one checks every product.
+# Top-level inputs read by every product. Shared Tastemaker definitions have a narrower build scope.
 SHARED = (
     ".github",
     "ci",
@@ -40,7 +35,7 @@ SHARED = (
     ".gitattributes",
     ".gitignore",
 )
-# What no product's PR check reads: the root's skill directory, documents, and repository-only linter configs.
+# Root checks own repository documents and repository-only linter configs.
 # Every pull request runs `root` and `pull-request`, which check these without triggering product Rust builds.
 ROOT_ONLY = (
     "AGENTS.md",
@@ -59,16 +54,12 @@ ROOT_ONLY = (
 )
 
 # Root-only directories: any file nested beneath one of these routes cleanly to root-only checks without product fan-out.
-ROOT_ONLY_DIRS = (".agents",)
+ROOT_ONLY_DIRS = (".agents", "docs")
 # Product-owned prefixes outside `projects/<product>/`: these route strictly to their owning product instead of `SHARED`.
 # General `tools/` paths (`tools/install.py`, `tools/lints/`, `tools/perf/instrumentation/`, `tools/perf/runners/`) remain `SHARED`.
 PRODUCT_SCOPED_PREFIXES = (("tools/perf/e2e-gate/", "ryo"),)
-# Every job in check.yml decided by the changed products and crates.
-DECIDED = ("check-lint", "check-clippy", "check-dylint", "crate", "check-perf")
-# Products whose clippy stays at project level due to workspace SARIF ratchet locks (`ryo` runs `<crate>/clippy` per crate).
-CLIPPY_PRODUCTS = ("tastemaker", "asymptote")
-# Products gated by `check.yml`'s `check-dylint` (every workspace product).
-DYLINT_PRODUCTS = ("ryo", "tastemaker", "asymptote")
+BUILD_JOBS = ("check-dylint", "check-cross-os", "check-coverage", "check-release-gates", "check-release-tests", "check-msrv")
+DECIDED = ("check-lint", *BUILD_JOBS, "crate", "check-perf")
 # Products that declare a dedicated project-level `pr-perf` / `pr-perf-main` suite for `check-perf`.
 PERF_PRODUCTS = ("ryo",)
 # Workspace-root non-code filenames that never affect Rust crate builds or tests.
@@ -98,15 +89,34 @@ class CrateTarget:
 
 @dataclasses.dataclass(frozen=True)
 class Plan:
-    """What the run checks: products for lint, products for workspace clippy, products for dylint, affected crates for per-crate
-    checks, products for project-level perf, and the decided jobs left with nothing to run."""
+    """The affected inputs and the only jobs allowed to skip."""
 
     products: tuple[str, ...]
-    clippy_products: tuple[str, ...]
-    dylint_products: tuple[str, ...]
     crates: tuple[CrateTarget, ...]
     perf_products: tuple[str, ...]
     skips: tuple[str, ...]
+    lint_only: tuple[str, ...] = ()
+    # Ratchet locks select only their owners for crate shards, but require workspace checks.
+    lock_products: frozenset[str] = frozenset()
+
+    @property
+    def lint_products(self) -> tuple[str, ...]:
+        """Include lint-only consumers without adding them to the verified products."""
+        return self.products + self.lint_only
+
+    def shards(self) -> list[dict[str, str]]:
+        """One independent Linux job per affected crate."""
+        return [{"product": item.product, "groups": f"crate/{item.crate}"} for item in self.crates]
+
+
+def documentation(path: str) -> bool:
+    """Exclude prose only. Product READMEs, sample inputs and fixtures have executable proofs."""
+    parts = path.split("/")
+    if parts[0] == "tastemaker":
+        return parts[-1] == "CHANGELOG.md"
+    if parts[0] == "projects" and len(parts) >= 3 and parts[1] in PRODUCTS:
+        return "/".join(parts[2:]) in NON_CODE_FILENAMES or (parts[2] == "docs" and path.endswith(".md"))
+    return path.startswith("tools/perf/e2e-gate/") and path.endswith(".md")
 
 
 def owned_product(path: str) -> str | None:
@@ -160,59 +170,119 @@ def _match_prefix(path: str, candidates: list[tuple[str, tuple[str, ...]]]) -> t
 class UseCase:
     """The job, over the ports its composition supplies."""
 
-    def __init__(self, diff: Diff, builds: Builds, manifest: Manifest) -> None:
+    def __init__(self, diff: Diff, builds: Builds, manifest: Manifest, groups: Groups) -> None:
         self.diff = diff
         self.builds = builds
         self.manifest = manifest
+        self.groups = groups
 
     def run(self, request: Request) -> Plan:
         """What the run `request` describes checks."""
         paths: tuple[str, ...] = ()
-        is_shared = False
+        lint: set[str] = set()
+        full_checks: set[str] = set()
         directly_touched: set[str] = set()
+        lock_products: set[str] = set()
+        reads = {product: self.builds.built_on(product) | self.manifest.named(product) for product in PRODUCTS}
         if request.event == "pull_request":
-            paths = self.diff.paths(request.base)
-            places = [place(path) for path in paths]
-            is_shared = any(shared(path) for path in paths)
-            if is_shared:
-                touched = set(PRODUCTS)
-            else:
-                directly_touched = {each for each in places if each is not None}
-                touched = self.readers(directly_touched)
+            code = []
+            for path in self.diff.paths(request.base):
+                owner = place(path)
+                if documentation(path):
+                    if owner and path.startswith("projects/"):
+                        lint.add(owner)
+                    continue
+                code.append(path)
+                if owner:
+                    directly_touched.add(owner)
+                    if path.endswith(".lock"):
+                        lock_products.add(owner)
+                elif path.startswith("tastemaker/"):
+                    # Every product runs tm check. Only Tastemaker executes scaffold replays and the memory benchmark.
+                    lint.update(PRODUCTS)
+                    full_checks.add("tastemaker")
+                elif shared(path):
+                    full_checks.update(PRODUCTS)
+            paths = tuple(code)
+            touched = full_checks | self.readers(directly_touched, reads)
             products = tuple(product for product in PRODUCTS if product in touched)
-        elif request.event == "push":
-            products = PRODUCTS
-            is_shared = True
         elif request.event == "workflow_dispatch":
             if request.product not in PRODUCTS:
                 raise Refused(f"{request.product!r} is not a product: {', '.join(PRODUCTS)}")
             products = (request.product,)
-            is_shared = True
         else:
             raise Refused(f"{request.event} starts no check")
 
         crates: list[CrateTarget] = []
-        reads = {product: self.builds.built_on(product) | self.manifest.named(product) for product in PRODUCTS}
         selected_products = set(products)
         for product in products:
             pulled_by_reader = bool(reads[product] & selected_products)
-            if is_shared or product not in directly_touched or pulled_by_reader:
+            if product in full_checks or product not in directly_touched or pulled_by_reader:
                 crates.extend(CrateTarget(product, short) for short, _ in self.manifest.crates(product))
             else:
                 crates.extend(self.affected_crates(product, paths))
 
-        clippy_products = tuple(product for product in products if product in CLIPPY_PRODUCTS)
-        dylint_products = tuple(product for product in products if product in DYLINT_PRODUCTS)
         perf_products = tuple(product for product in products if product in PERF_PRODUCTS)
-        empty = {
-            "check-lint": not products,
-            "check-clippy": not clippy_products,
-            "check-dylint": not dylint_products,
-            "crate": not crates,
-            "check-perf": not perf_products,
-        }
-        skips = tuple(job for job in DECIDED if empty[job])
-        return Plan(products, clippy_products, dylint_products, tuple(crates), perf_products, skips)
+        lint_only = tuple(product for product in PRODUCTS if product in lint and product not in selected_products)
+        skips = [] if products or lint_only else ["check-lint"]
+        if not products:
+            skips.extend(BUILD_JOBS)
+        elif not crates:
+            skips.append("check-cross-os")
+        if not crates:
+            skips.append("crate")
+        if not perf_products:
+            skips.append("check-perf")
+        return Plan(products, tuple(crates), perf_products, tuple(skips), lint_only, frozenset(lock_products))
+
+    def crate_rows(self, plan: Plan) -> list[dict[str, str | bool]]:
+        """Both matrices use the same crates. Choose one cache writer per product and macOS tool profile."""
+        packages = {product: dict(self.manifest.crates(product)) for product in plan.products}
+        api = {product: self.groups.api_package(product) for product in plan.products}
+        seen_products = set()
+        seen_profiles = set()
+        rows = []
+        for item, shard in zip(plan.crates, plan.shards(), strict=True):
+            package = packages[item.product][item.crate]
+            macos = "cross-os,api" if package == api[item.product] else "cross-os"
+            profile = (item.product, macos)
+            rows.append({
+                **shard,
+                "package": package,
+                "macos_groups": macos,
+                "first": item.product not in seen_products,
+                "macos_writer": profile not in seen_profiles,
+            })
+            seen_products.add(item.product)
+            seen_profiles.add(profile)
+        return rows
+
+    def workspace_rows(self, plan: Plan) -> list[dict[str, str]]:
+        """Scope Cargo to a strict subset, select applicable groups and avoid repeating DHAT on Linux."""
+        rows = []
+        for product in plan.products:
+            declared = dict(self.manifest.crates(product))
+            affected = [item.crate for item in plan.crates if item.product == product]
+            packages = []
+            if product not in plan.lock_products and len(affected) < len(declared):
+                packages = [declared[crate] for crate in affected]
+            groups = ["linux-check"]
+            memory = set(self.groups.tools(product, "memory"))
+            for crate in affected:
+                if not memory:
+                    break
+                memory.difference_update(self.groups.tools(product, f"crate/{crate}"))
+            if memory:
+                groups.append("memory")
+            if self.groups.tools(product, "python-release"):
+                groups.append("python-release")
+            rows.append({
+                "product": product,
+                "msrv": self.builds.msrv(product),
+                "tests": ",".join(groups),
+                "packages": ",".join(packages),
+            })
+        return rows
 
     def affected_crates(self, product: str, paths: tuple[str, ...]) -> tuple[CrateTarget, ...]:
         """The crates of `product` affected by `paths`, closed over Cargo's reverse-dependency graph."""
@@ -239,17 +309,15 @@ class UseCase:
             rel = path.removeprefix(prefix)
             if rel.startswith(".asymptote/operations/") and rel.endswith(".lock"):
                 extra_shorts.update(self.manifest.lock_crates(product))
-            elif rel in NON_CODE_FILENAMES:
-                continue
             else:
                 return tuple(CrateTarget(product, short) for short, _ in declared)
 
         closure = _reverse_closure(direct_pkgs, graph.rdeps)
         return tuple(CrateTarget(product, short) for short, pkg in declared if pkg in closure or short in extra_shorts)
 
-    def readers(self, changed: set[str]) -> set[str]:
+    @staticmethod
+    def readers(changed: set[str], reads: dict[str, frozenset[str]]) -> set[str]:
         """The products `changed` and every product that locally reads one of them, directly or through another."""
-        reads = {product: self.builds.built_on(product) | self.manifest.named(product) for product in PRODUCTS}
         checked = set(changed)
         while grown := {product for product in PRODUCTS if product not in checked and reads[product] & checked}:
             checked |= grown

@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import os
 import subprocess
-from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
 from ci.dispatch.workflows.interface import Workflows
@@ -15,7 +14,7 @@ if TYPE_CHECKING:
 
 
 class GithubWorkflows(Workflows):
-    """`workflows` through `gh`: dispatches, locates and watches workflow_dispatch runs."""
+    """`workflows` through `gh`: dispatches and watches workflow_dispatch runs."""
 
     def __init__(self, repository: str | None = None) -> None:
         self.repository = repository
@@ -28,43 +27,18 @@ class GithubWorkflows(Workflows):
 
     def dispatch(self, workflow: str, ref: str, inputs: Mapping[str, str]) -> str:
         repo = self._repo()
-        since = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        argv = ["gh", "workflow", "run", workflow, "--repo", repo, "--ref", ref]
-        for key, value in inputs.items():
-            argv += ["-f", f"{key}={value}"]
-        subprocess.run(argv, check=True)
-        return since
-
-    def find_run(self, workflow: str, ref: str, since: str) -> str | None:
-        repo = self._repo()
-        said = subprocess.run(
+        result = subprocess.run(
             [
-                "gh",
-                "run",
-                "list",
-                "--repo",
-                repo,
-                "--workflow",
-                workflow,
-                "--event",
-                "workflow_dispatch",
-                "--branch",
-                ref,
-                "--json",
-                "databaseId,headBranch,createdAt",
+                "gh", "api", "--method", "POST", f"repos/{repo}/actions/workflows/{workflow}/dispatches",
+                "-H", "X-GitHub-Api-Version: 2026-03-10", "--input", "-",
             ],
-            check=True,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-        ).stdout
-        runs = json.loads(said) if said.strip() else []
-        for entry in runs:
-            if entry.get("headBranch") == ref and str(entry.get("createdAt", "")) >= since:
-                database_id = entry.get("databaseId")
-                if database_id is not None:
-                    return str(database_id)
-        return None
+            input=json.dumps({"ref": ref, "inputs": dict(inputs), "return_run_details": True}),
+            check=True, capture_output=True, text=True, encoding="utf-8",
+        )
+        run_id = json.loads(result.stdout).get("workflow_run_id")
+        if type(run_id) is not int or run_id <= 0:
+            raise RuntimeError(f"missing workflow run ID for {ref}")
+        return str(run_id)
 
     def watch(self, run_id: str, interval: int) -> None:
         repo = self._repo()

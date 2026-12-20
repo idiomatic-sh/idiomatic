@@ -36,7 +36,7 @@ pub mod verify;
 mod verify_test;
 
 pub use allocations::run_allocations;
-pub use arguments::{list_conformance, selected_from_args};
+pub use arguments::{bench_args, list_conformance, selected_from_args};
 pub use artifacts::CorpusManifest;
 pub use audit::Counterexample;
 pub use capture::{Capture, standard_corpora};

@@ -6,8 +6,7 @@ and the product's changelog. A product with nothing unreleased opens none, and t
 `tastemaker.toml` places its `Cargo.toml` with the version as a parameter, which the release raises too: the `placement` step
 writes the new version there on the pull request's branch. Last, the `check` step starts the check workflow on that branch for
 the product, since a pull request a workflow opens starts no workflow itself: its `gate` is the check the branch's head commit
-needs to merge. Merging the pull request is the release: the release workflow tags and publishes each version a push to main
-changes.
+needs to merge. After merge, the maintainer dispatches release.yml on main to tag and release the product.
 """
 
 from __future__ import annotations

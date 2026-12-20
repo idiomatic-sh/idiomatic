@@ -10,14 +10,22 @@ from ci.release.build.interface import Build
 from ci.release.manifest.interface import Manifest
 from ci.release.publish.interface import Publish
 from ci.release.smoke.interface import Smoke
-from ci.release.use_case import SHARED, Artifact, Product, Refused, Registry, Request, UseCase
+from ci.release.use_case import (
+    SHARED,
+    Artifact,
+    Product,
+    Refused,
+    Registry,
+    Request,
+    UseCase,
+)
 
 HOST = "aarch64-unknown-linux-gnu"
 TARGETS = ("aarch64-apple-darwin", HOST, "x86_64-unknown-linux-gnu")
 
 
 def make_product(name: str) -> Product:
-    return Product(name, f"{name}-cli", "0.1.0", "MIT", "https://example.invalid/repo", False, name, TARGETS)
+    return Product(name, f"idiomatic-sh-{name}", "0.1.0", "MIT", "https://example.invalid/repo", False, name, TARGETS)
 
 
 class FakeManifest(Manifest):
@@ -33,6 +41,12 @@ class FakeManifest(Manifest):
 
     def host(self) -> str:
         return self.machine
+
+
+class FakeVerification:
+    def products(self, revision, *, require_tip=False):
+        assert revision == "HEAD" and not require_tip
+        return frozenset({"alpha"})
 
 
 class Journal:
@@ -89,12 +103,12 @@ def registries(journal: Journal, failing: str = "") -> dict[str, Registry]:
 
 
 def request(dry_run: bool = True, products: tuple[str, ...] = ()) -> Request:
-    return Request(products, dry_run, Path("/scratch"))
+    return Request(products, dry_run, Path("/scratch"), "refs/tags/idiomatic-sh-alpha-v0.1.0")
 
 
 def test_a_dry_run_builds_smokes_and_dry_publishes_every_registry_of_every_product_for_every_target() -> None:
     journal = Journal()
-    assert UseCase(FakeManifest(), registries(journal)).run(request()) == 0
+    assert UseCase(FakeVerification(), FakeManifest(), registries(journal)).run(request()) == 0
     built = [call for call in journal.calls if call[0] == "build"]
     assert built == [
         ("build", registry, name, scope)
@@ -109,14 +123,14 @@ def test_a_dry_run_builds_smokes_and_dry_publishes_every_registry_of_every_produ
 
 def test_only_what_this_machine_can_run_is_smoked() -> None:
     journal = Journal()
-    UseCase(FakeManifest(("alpha",)), registries(journal)).run(request())
+    UseCase(FakeVerification(), FakeManifest(("alpha",)), registries(journal)).run(request())
     smoked = [call for call in journal.calls if call[0] == "smoke"]
     assert smoked == [("smoke", "npm", "alpha", 2), ("smoke", "pypi", "alpha", 2)], "the host's package and what every target shares"
 
 
 def test_each_registry_builds_then_smokes_before_anything_is_published() -> None:
     journal = Journal()
-    UseCase(FakeManifest(("alpha",)), registries(journal)).run(request())
+    UseCase(FakeVerification(), FakeManifest(("alpha",)), registries(journal)).run(request())
     kinds = [call[0] for call in journal.calls]
     assert "publish" not in kinds[: kinds.index("smoke")]
     assert kinds.index("publish") > max(index for index, kind in enumerate(kinds) if kind in ("build", "smoke"))
@@ -124,7 +138,7 @@ def test_each_registry_builds_then_smokes_before_anything_is_published() -> None
 
 def test_a_publish_dry_runs_everything_first_then_uploads_crates_io_before_npm_and_pypi() -> None:
     journal = Journal()
-    UseCase(FakeManifest(("alpha",)), registries(journal)).run(request(dry_run=False))
+    UseCase(FakeVerification(), FakeManifest(("alpha",)), registries(journal)).run(request(dry_run=False))
     published = [call for call in journal.calls if call[0] == "publish"]
     each = len(TARGETS) + 1
     assert [call[4] for call in published[: 3 * each]] == [True] * (3 * each), "the dry run passes for everything first"
@@ -135,19 +149,19 @@ def test_a_publish_dry_runs_everything_first_then_uploads_crates_io_before_npm_a
 def test_a_failing_smoke_publishes_nothing() -> None:
     journal = Journal()
     with pytest.raises(RuntimeError):
-        UseCase(FakeManifest(("alpha",)), registries(journal, failing="pypi")).run(request(dry_run=False))
+        UseCase(FakeVerification(), FakeManifest(("alpha",)), registries(journal, failing="pypi")).run(request(dry_run=False))
     assert not [call for call in journal.calls if call[0] == "publish"]
 
 
 def test_only_the_named_products_are_released() -> None:
     journal = Journal()
-    UseCase(FakeManifest(), registries(journal)).run(request(products=("beta",)))
+    UseCase(FakeVerification(), FakeManifest(), registries(journal)).run(request(products=("beta",)))
     assert {call[2] for call in journal.calls} == {"beta"}
 
 
 def test_nothing_shipped_is_refused() -> None:
     with pytest.raises(Refused, match="no product ships"):
-        UseCase(FakeManifest(()), registries(Journal())).run(request())
+        UseCase(FakeVerification(), FakeManifest(()), registries(Journal())).run(request())
 
 
 class EmptyBuild(Build):
@@ -161,5 +175,23 @@ def test_a_product_with_nothing_to_install_is_not_smoked() -> None:
     journal = Journal()
     nothing = registries(journal)
     nothing["npm"] = Registry(EmptyBuild(), FakeSmoke("npm", journal), FakePublish("npm", journal))
-    UseCase(FakeManifest(("alpha",)), nothing).run(request())
+    UseCase(FakeVerification(), FakeManifest(("alpha",)), nothing).run(request())
     assert not [call for call in journal.calls if call[:2] == ("smoke", "npm")]
+
+
+def test_a_tag_cannot_publish_multiple_products():
+    journal = Journal()
+    with pytest.raises(Refused, match="one verified product"):
+        UseCase(FakeVerification(), FakeManifest(), registries(journal)).run(request(dry_run=False))
+    assert journal.calls == []
+
+
+def test_malformed_gate_evidence_stops_before_any_registry_call():
+    class Malformed:
+        def products(self, revision):
+            raise ValueError("invalid verified product list")
+
+    journal = Journal()
+    with pytest.raises(Refused, match="invalid verification evidence"):
+        UseCase(Malformed(), FakeManifest(("alpha",)), registries(journal)).run(request(dry_run=False))
+    assert journal.calls == []

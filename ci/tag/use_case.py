@@ -1,9 +1,4 @@
-"""The `tag` job's use case: the order of its steps over their ports, and nothing else.
-
-A product is released by the first green commit whose workspace version has no tag yet, `idiomatic-sh-<product>-v<version>`: the commit
-that changes it, or, when that commit's check was red, the next green one (a rerun finds the tag made). A product whose manifest declares no workspace version at the commit is refused before any tag is created. Asked to, the job creates each such
-product's tag at the commit; the release then builds and publishes those products alone.
-"""
+"""Create the requested product's missing version tag at a verified main commit."""
 
 from __future__ import annotations
 
@@ -11,6 +6,7 @@ import dataclasses
 import typing
 
 if typing.TYPE_CHECKING:
+    from ci.release.verification.interface import Verification
     from ci.tag.manifest.interface import Manifest
     from ci.tag.tags.interface import Tags
 
@@ -29,29 +25,38 @@ class Refused(Exception):
 
 @dataclasses.dataclass(frozen=True)
 class Request:
-    """What one run of the job is asked to do: the commit to judge, and whether to create the tags."""
+    """One product at a single revision."""
 
     revision: str
+    product: str
     push: bool
 
 
 class UseCase:
     """The job, over the ports its composition supplies."""
 
-    def __init__(self, manifest: Manifest, tags: Tags) -> None:
+    def __init__(self, verification: Verification, manifest: Manifest, tags: Tags) -> None:
+        self.verification = verification
         self.manifest = manifest
         self.tags = tags
 
-    def run(self, request: Request) -> tuple[str, ...]:
-        """The products `request.revision` releases, in `PRODUCTS`' order, each one's tag created when `request.push` asks."""
-        released = []
-        for product in PRODUCTS:
-            version = self.manifest.version(product, request.revision)
-            if version is None:
-                raise Refused(f"projects/{product}/Cargo.toml declares no workspace version at {request.revision}")
-            if not self.tags.exists(tag(product, version)):
-                released.append((product, version))
+    def run(self, request: Request) -> str:
+        """Return the proposed tag, creating it only after the product's gate succeeds."""
+        product = request.product
+        if product not in PRODUCTS:
+            raise Refused(f"unknown product {product!r}")
+        version = self.manifest.version(product, request.revision)
+        if not version:
+            raise Refused(f"projects/{product}/Cargo.toml declares no workspace version at {request.revision}")
+        name = tag(product, version)
+        if self.tags.exists(name):
+            raise Refused(f"{name} already exists. Dispatch release.yml on that tag to retry.")
         if request.push:
-            for product, version in released:
-                self.tags.create(tag(product, version), request.revision)
-        return tuple(product for product, _ in released)
+            try:
+                verified = self.verification.products(request.revision, require_tip=True)
+            except ValueError as error:
+                raise Refused(f"invalid verification evidence: {error}") from error
+            if product not in verified:
+                raise Refused(f"no successful check.yml gate verified {product} at the main tip")
+            self.tags.create(name, request.revision)
+        return name

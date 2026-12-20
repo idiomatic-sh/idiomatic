@@ -1,19 +1,9 @@
-# Fast, crate-scoped, parallel PR gate on GitHub Actions (thin edge over the pinned Asymptote CLI).
-# `ci/changes/command.py` selects ONLY the products and crates touched by a PR (closing over Cargo's workspace reverse-dependency
-# graph plus `SHARED` fan-out). Job granularity is at the crate unless obligated to run at the project level:
-# - `check-lint` (`lint`: workspace `cargo-fmt`, cross-crate `tastemaker`, workspace `cargo-deny`; no Rust build/mold/Node/Go)
-# - `check-clippy` (`pr-clippy`/`clippy` for products holding workspace SARIF clippy locks: `tastemaker`, `asymptote`)
-# - `check-dylint` (`release-dylint`: cached custom `tools/lints` boundary/construction lints per touched `DYLINT_PRODUCTS` product)
-# - `crate` (one runner per affected crate running `--groups "crate/$CRATE"`, colocating `<crate>/clippy`, `<crate>/test`,
-#   `<crate>/doc`, `<crate>/replay`, `operator-baseline`, and `memory-allocation` on one warm target dir per crate)
-# - `check-perf` (project-level `check-e2e-gate` on PR and `check-e2e-gate` + `component-timings` on main for `ryo`).
-# Slow, cross-OS, coverage, full bench, and release checks run in `nightly.yml` and `release.yml`. `gate` is the single required verdict.
+# Only changes decides which products and crates run. Every matrix starts
+# immediately after selection. The gate is the release workflow's upstream verdict.
 name: check
 on:
   pull_request:
     types: [opened, synchronize, reopened, edited, ready_for_review]
-  push:
-    branches: [main]
   workflow_dispatch:
     inputs:
       product:
@@ -26,16 +16,16 @@ permissions:
 env:
   NEXTEST_PROFILE: ci
 concurrency:
-  group: check-${{ github.event.pull_request.number || (github.event_name == 'push' && github.sha) || github.ref }}-${{ inputs.product }}
-  cancel-in-progress: ${{ github.event_name != 'push' }}
+  group: check-${{ github.event.pull_request.number || github.ref }}-${{ inputs.product }}
+  cancel-in-progress: true
 jobs:
   changes:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-26.04
     outputs:
       products: ${{ steps.changes.outputs.products }}
-      clippy_products: ${{ steps.changes.outputs.clippy_products }}
-      dylint_products: ${{ steps.changes.outputs.dylint_products }}
+      lint_products: ${{ steps.changes.outputs.lint_products }}
+      workspaces: ${{ steps.changes.outputs.workspaces }}
       crates: ${{ steps.changes.outputs.crates }}
       perf_products: ${{ steps.changes.outputs.perf_products }}
       skips: ${{ steps.changes.outputs.skips }}
@@ -63,6 +53,7 @@ jobs:
       - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
         with:
           version: "0.13.8"
+          enable-cache: false
       - id: cargo_bin_cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -71,13 +62,16 @@ jobs:
       - run: uv run --script tools/install.py --profile pull-request --no-build
         env:
           GH_TOKEN: ${{ github.token }}
-      - if: github.ref == 'refs/heads/main' && steps.cargo_bin_cache.outputs.cache-hit != 'true'
+      - if: steps.cargo_bin_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cargo/bin
           key: cargo-bin-pull-request-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml') }}
       - run: asymptote check --format github --root . --groups pull-request
   root:
+    env:
+      RUSTC_WRAPPER: ""
+      CARGO_BUILD_RUSTC_WRAPPER: ""
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-26.04
     steps:
@@ -91,6 +85,7 @@ jobs:
       - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
         with:
           version: "0.13.8"
+          enable-cache: false
       - id: cargo_bin_cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -99,7 +94,7 @@ jobs:
       - run: uv run --script tools/install.py --profile root --no-build
         env:
           GH_TOKEN: ${{ github.token }}
-      - if: github.ref == 'refs/heads/main' && steps.cargo_bin_cache.outputs.cache-hit != 'true'
+      - if: steps.cargo_bin_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cargo/bin
@@ -112,7 +107,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        product: ${{ fromJSON(needs.changes.outputs.products) }}
+        product: ${{ fromJSON(needs.changes.outputs.lint_products) }}
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -124,6 +119,7 @@ jobs:
       - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
         with:
           version: "0.13.8"
+          enable-cache: false
       - run: rustup toolchain install
       - id: cargo_bin_cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -136,7 +132,7 @@ jobs:
       - run: uv run --script tools/install.py --profile pr-lint --no-build
         env:
           GH_TOKEN: ${{ github.token }}
-      - if: github.ref == 'refs/heads/main' && steps.cargo_bin_cache.outputs.cache-hit != 'true'
+      - if: matrix.product == fromJSON(needs.changes.outputs.lint_products)[0] && steps.cargo_bin_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -144,63 +140,15 @@ jobs:
             ~/.cargo/.crates.toml
             ~/.cargo/.crates2.json
           key: cargo-bin-pr-lint-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml', 'tastemaker.toml') }}
+      # Tastemaker validates source digests on restore. Seed each commit from the latest compatible check.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: projects/${{ matrix.product }}/.tastemaker_cache
+          key: tm-${{ runner.os }}-${{ runner.arch }}-${{ matrix.product }}-${{ hashFiles('tastemaker.toml', format('projects/{0}/tastemaker.lock', matrix.product)) }}-${{ github.sha }}
+          restore-keys: tm-${{ runner.os }}-${{ runner.arch }}-${{ matrix.product }}-${{ hashFiles('tastemaker.toml', format('projects/{0}/tastemaker.lock', matrix.product)) }}-
       - env:
           PRODUCT: ${{ matrix.product }}
         run: asymptote check --format github --timings=tree --root "projects/$PRODUCT" --groups lint
-  check-clippy:
-    name: check-clippy (${{ matrix.product }})
-    needs: changes
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !contains(fromJSON(needs.changes.outputs.skips), 'check-clippy')
-    strategy:
-      fail-fast: false
-      matrix:
-        product: ${{ fromJSON(needs.changes.outputs.clippy_products) }}
-    runs-on: ubuntu-26.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: rui314/setup-mold@10ca16bf91dc22e05ebdc935cad9c75ea248f621 # v1
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
-        with:
-          python-version: "3.12.16"
-      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
-        with:
-          version: "0.13.8"
-      - run: rustup toolchain install
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          cache-bin: false
-          cache-workspace-crates: true
-          shared-key: ${{ runner.os }}-${{ runner.arch }}-clippy-${{ matrix.product }}
-          add-job-id-key: false
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-          cache-on-failure: true
-          workspaces: projects/${{ matrix.product }} -> ../../target
-      - id: cargo_bin_cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/bin
-            ~/.cargo/.crates.toml
-            ~/.cargo/.crates2.json
-          key: cargo-bin-pr-rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml', 'tastemaker.toml') }}
-      - run: uv run --script tools/install.py --profile pr-rust --no-build
-        env:
-          GH_TOKEN: ${{ github.token }}
-      - if: github.ref == 'refs/heads/main' && steps.cargo_bin_cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/bin
-            ~/.cargo/.crates.toml
-            ~/.cargo/.crates2.json
-          key: cargo-bin-pr-rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml', 'tastemaker.toml') }}
-      - env:
-          BASE_REF: ${{ github.base_ref }}
-          PRODUCT: ${{ matrix.product }}
-        run: asymptote check --format github --timings=tree --root "projects/$PRODUCT" --groups ${{ github.event_name == 'pull_request' && 'pr-clippy --diff "origin/${BASE_REF:-main}"' || 'clippy' }}
   check-dylint:
     name: check-dylint (${{ matrix.product }})
     needs: changes
@@ -208,7 +156,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        product: ${{ fromJSON(needs.changes.outputs.dylint_products) }}
+        product: ${{ fromJSON(needs.changes.outputs.products) }}
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -221,6 +169,7 @@ jobs:
       - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
         with:
           version: "0.13.8"
+          enable-cache: false
       - run: rustup toolchain install
       - id: cargo_bin_cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -233,7 +182,7 @@ jobs:
       - run: uv run --script tools/install.py --profile pr-dylint --no-build
         env:
           GH_TOKEN: ${{ github.token }}
-      - if: github.ref == 'refs/heads/main' && matrix.product == 'asymptote' && steps.cargo_bin_cache.outputs.cache-hit != 'true'
+      - if: matrix.product == fromJSON(needs.changes.outputs.products)[0] && steps.cargo_bin_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -241,8 +190,8 @@ jobs:
             ~/.cargo/.crates.toml
             ~/.cargo/.crates2.json
           key: cargo-bin-pr-dylint-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml', 'tools/lints/Cargo.toml') }}
-      - name: Cache dylint driver and lint library (main)
-        if: github.ref == 'refs/heads/main' && matrix.product == 'asymptote'
+      - name: Cache dylint driver and lint library
+        if: matrix.product == fromJSON(needs.changes.outputs.products)[0]
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -254,7 +203,7 @@ jobs:
           restore-keys: |
             dylint-lib-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/lints/rust-toolchain.toml') }}-
       - name: Restore dylint driver and lint library cache
-        if: github.ref != 'refs/heads/main' || matrix.product != 'asymptote'
+        if: matrix.product != fromJSON(needs.changes.outputs.products)[0]
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -265,20 +214,8 @@ jobs:
           key: dylint-lib-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/lints/rust-toolchain.toml') }}-${{ hashFiles('tools/lints/Cargo.lock', 'tools/lints/Cargo.toml', 'tools/lints/src/**', 'tools/lints/.cargo/config.toml', '.cargo/config.toml') }}
           restore-keys: |
             dylint-lib-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/lints/rust-toolchain.toml') }}-
-      - name: Cache dylint target (main)
-        if: github.ref == 'refs/heads/main'
+      - name: Cache dylint target
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            target/dylint/target
-          key: dylint-target-${{ runner.os }}-${{ runner.arch }}-${{ matrix.product }}-${{ hashFiles('tools/lints/rust-toolchain.toml') }}-${{ hashFiles(format('projects/{0}/Cargo.lock', matrix.product), 'tools/lints/Cargo.lock', 'tools/lints/Cargo.toml', 'tools/lints/src/**', '.cargo/config.toml') }}
-          restore-keys: |
-            dylint-target-${{ runner.os }}-${{ runner.arch }}-${{ matrix.product }}-${{ hashFiles('tools/lints/rust-toolchain.toml') }}-
-      - name: Restore dylint target cache
-        if: github.ref != 'refs/heads/main'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry/index
@@ -290,8 +227,319 @@ jobs:
       - env:
           PRODUCT: ${{ matrix.product }}
         run: asymptote check --format github --timings=tree --root "projects/$PRODUCT" --groups release-dylint
+  check-cross-os:
+    name: check-cross-os (${{ matrix.crate.package }}, ${{ matrix.runner }})
+    needs: changes
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !contains(fromJSON(needs.changes.outputs.skips), 'check-cross-os')
+    strategy:
+      fail-fast: false
+      matrix:
+        crate: ${{ fromJSON(needs.changes.outputs.crates) }}
+        runner: [ubuntu-26.04-arm, macos-26, windows-2025]
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: rui314/setup-mold@10ca16bf91dc22e05ebdc935cad9c75ea248f621 # v1
+        if: runner.os == 'Linux'
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        if: matrix.crate.product == 'tastemaker' && matrix.crate.groups == 'crate/cli'
+        with:
+          node-version: "24.22.2"
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        if: matrix.crate.product == 'tastemaker' && matrix.crate.groups == 'crate/cli'
+        with:
+          go-version: "1.26.5"
+          cache: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: ${{ runner.os == 'Linux' && '3.12.16' || '3.12.10' }}
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        with:
+          version: "0.13.8"
+          enable-cache: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        env:
+          RUSTC_WRAPPER: ""  # Cargo metadata runs before the tool installer.
+        with:
+          cache-bin: false
+          cache-workspace-crates: true
+          shared-key: ${{ runner.os }}-${{ runner.arch }}-${{ matrix.crate.product }}
+          add-job-id-key: false
+          save-if: ${{ matrix.crate.first }}
+          workspaces: projects/${{ matrix.crate.product }} -> ../../target
+      - id: cargo_bin_cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/bin
+            ~/.cargo/.crates.toml
+            ~/.cargo/.crates2.json
+          key: cargo-bin-pr-cross-${{ matrix.crate.product }}-${{ matrix.runner == 'macos-26' && contains(matrix.crate.macos_groups, ',api') }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml', 'tastemaker.toml') }}
+      - run: uv run --script tools/install.py --profile pr-cross --no-build
+        env:
+          API: ${{ matrix.runner == 'macos-26' && contains(matrix.crate.macos_groups, ',api') }}
+          GH_TOKEN: ${{ github.token }}
+      - if: ((matrix.runner == 'macos-26' && matrix.crate.macos_writer) || (matrix.runner != 'macos-26' && matrix.crate.first)) && steps.cargo_bin_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/bin
+            ~/.cargo/.crates.toml
+            ~/.cargo/.crates2.json
+          key: cargo-bin-pr-cross-${{ matrix.crate.product }}-${{ matrix.runner == 'macos-26' && contains(matrix.crate.macos_groups, ',api') }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml', 'tastemaker.toml') }}
+      - env:
+          PRODUCT: ${{ matrix.crate.product }}
+          CI_PACKAGES: ${{ matrix.crate.package }}
+          CHECK_GROUPS: ${{ matrix.runner == 'macos-26' && matrix.crate.macos_groups || 'cross-os' }}
+        run: asymptote check --format github --timings=tree --root "projects/$PRODUCT" --groups "$CHECK_GROUPS"
+  check-coverage:
+    name: check-coverage (${{ matrix.product }})
+    needs: changes
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !contains(fromJSON(needs.changes.outputs.skips), 'check-coverage')
+    strategy:
+      fail-fast: false
+      matrix:
+        product: ${{ fromJSON(needs.changes.outputs.products) }}
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: rui314/setup-mold@10ca16bf91dc22e05ebdc935cad9c75ea248f621 # v1
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        if: matrix.product == 'tastemaker'
+        with:
+          node-version: "24.22.2"
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        if: matrix.product == 'tastemaker'
+        with:
+          go-version: "1.26.5"
+          cache: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12.16"
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        with:
+          version: "0.13.8"
+          enable-cache: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        env:
+          RUSTC_WRAPPER: ""  # Cargo metadata runs before the tool installer.
+        with:
+          cache-bin: false
+          cache-workspace-crates: true
+          shared-key: ${{ runner.os }}-${{ runner.arch }}-llvm-cov-${{ matrix.product }}
+          add-job-id-key: false
+          save-if: true
+          workspaces: projects/${{ matrix.product }} -> ../../target/llvm-cov-target
+      - id: cargo_bin_cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/bin
+            ~/.cargo/.crates.toml
+            ~/.cargo/.crates2.json
+          key: cargo-bin-pr-coverage-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml', 'tastemaker.toml') }}
+      - run: uv run --script tools/install.py --profile pr-coverage --no-build
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - if: matrix.product == fromJSON(needs.changes.outputs.products)[0] && steps.cargo_bin_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/bin
+            ~/.cargo/.crates.toml
+            ~/.cargo/.crates2.json
+          key: cargo-bin-pr-coverage-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml', 'tastemaker.toml') }}
+      - env:
+          PRODUCT: ${{ matrix.product }}
+        run: asymptote check --format github --timings=tree --root "projects/$PRODUCT" --groups release-coverage
+  check-release-gates:
+    name: check-release-gates (${{ matrix.product }})
+    needs: changes
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !contains(fromJSON(needs.changes.outputs.skips), 'check-release-gates')
+    strategy:
+      fail-fast: false
+      matrix:
+        product: ${{ fromJSON(needs.changes.outputs.products) }}
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: rui314/setup-mold@10ca16bf91dc22e05ebdc935cad9c75ea248f621 # v1
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12.16"
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        with:
+          version: "0.13.8"
+          enable-cache: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        env:
+          RUSTC_WRAPPER: ""  # Cargo metadata runs before the tool installer.
+        with:
+          cache-bin: false
+          cache-workspace-crates: true
+          shared-key: ${{ runner.os }}-${{ runner.arch }}-release-gates-${{ matrix.product }}
+          add-job-id-key: false
+          save-if: true
+          workspaces: projects/${{ matrix.product }} -> ../../target
+      - id: cargo_bin_cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/bin
+            ~/.cargo/.crates.toml
+            ~/.cargo/.crates2.json
+          key: cargo-bin-pr-release-gates-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml', 'tastemaker.toml') }}
+      - run: uv run --script tools/install.py --profile pr-release-gates --no-build
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - if: matrix.product == fromJSON(needs.changes.outputs.products)[0] && steps.cargo_bin_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/bin
+            ~/.cargo/.crates.toml
+            ~/.cargo/.crates2.json
+          key: cargo-bin-pr-release-gates-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml', 'tastemaker.toml') }}
+      - env:
+          PRODUCT: ${{ matrix.product }}
+        run: asymptote check --format github --timings=tree --root "projects/$PRODUCT" --groups clippy,release-clippy,release-hack,release-resolution
+  check-release-tests:
+    name: check-release-tests (${{ matrix.workspace.product }}, ${{ matrix.suite }})
+    needs: changes
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !contains(fromJSON(needs.changes.outputs.skips), 'check-release-tests')
+    strategy:
+      fail-fast: false
+      matrix:
+        workspace: ${{ fromJSON(needs.changes.outputs.workspaces) }}
+        suite: [linux-check, default-tests, test-benches, smoke]
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: rui314/setup-mold@10ca16bf91dc22e05ebdc935cad9c75ea248f621 # v1
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        if: matrix.workspace.product != 'ryo'
+        with:
+          node-version: "24.22.2"
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        if: matrix.workspace.product == 'tastemaker'
+        with:
+          go-version: "1.26.5"
+          cache: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12.16"
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        with:
+          version: "0.13.8"
+          enable-cache: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        env:
+          RUSTC_WRAPPER: ""  # Cargo metadata runs before the tool installer.
+        with:
+          cache-bin: false
+          cache-workspace-crates: true
+          shared-key: ${{ runner.os }}-${{ runner.arch }}-release-tests-${{ matrix.suite }}-${{ matrix.workspace.product }}
+          add-job-id-key: false
+          save-if: true
+          workspaces: projects/${{ matrix.workspace.product }} -> ../../target
+      - id: cargo_bin_cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/bin
+            ~/.cargo/.crates.toml
+            ~/.cargo/.crates2.json
+          key: cargo-bin-pr-release-tests-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml', 'tastemaker.toml') }}
+      - run: uv run --script tools/install.py --profile pr-release-tests --no-build
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - if: matrix.suite == 'linux-check' && matrix.workspace.product == fromJSON(needs.changes.outputs.workspaces)[0].product && steps.cargo_bin_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/bin
+            ~/.cargo/.crates.toml
+            ~/.cargo/.crates2.json
+          key: cargo-bin-pr-release-tests-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml', 'tastemaker.toml') }}
+      - env:
+          PRODUCT: ${{ matrix.workspace.product }}
+          CI_PACKAGES: ${{ matrix.workspace.packages }}
+          CHECK_GROUPS: ${{ matrix.suite == 'linux-check' && matrix.workspace.tests || matrix.suite }}
+        run: asymptote check --format github --timings=tree --root "projects/$PRODUCT" --groups "$CHECK_GROUPS"
+  check-msrv:
+    name: check-msrv (${{ matrix.product }})
+    needs: changes
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !contains(fromJSON(needs.changes.outputs.skips), 'check-msrv')
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.changes.outputs.workspaces) }}
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: rui314/setup-mold@10ca16bf91dc22e05ebdc935cad9c75ea248f621 # v1
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12.16"
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        with:
+          version: "0.13.8"
+          enable-cache: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        env:
+          RUSTC_WRAPPER: ""  # Cargo metadata runs before the tool installer.
+        with:
+          cache-bin: false
+          cache-workspace-crates: true
+          shared-key: ${{ runner.os }}-${{ runner.arch }}-msrv-${{ matrix.msrv }}-${{ matrix.product }}
+          add-job-id-key: false
+          save-if: true
+          workspaces: projects/${{ matrix.product }} -> ../../target
+      - id: cargo_bin_cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/bin
+            ~/.cargo/.crates.toml
+            ~/.cargo/.crates2.json
+          key: cargo-bin-pr-msrv-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml', 'tastemaker.toml') }}
+      - run: uv run --script tools/install.py --profile pr-msrv --no-build
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - if: matrix.product == fromJSON(needs.changes.outputs.workspaces)[0].product && steps.cargo_bin_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/bin
+            ~/.cargo/.crates.toml
+            ~/.cargo/.crates2.json
+          key: cargo-bin-pr-msrv-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml', 'tastemaker.toml') }}
+      - env:
+          PRODUCT: ${{ matrix.product }}
+        run: asymptote check --format github --timings=tree --root "projects/$PRODUCT" --groups release-msrv
   crate:
-    name: crate (${{ matrix.product }}/${{ matrix.crate }})
+    name: crate (${{ matrix.product }}, ${{ matrix.groups }})
     needs: changes
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !contains(fromJSON(needs.changes.outputs.skips), 'crate')
     strategy:
@@ -306,11 +554,11 @@ jobs:
           persist-credentials: false
       - uses: rui314/setup-mold@10ca16bf91dc22e05ebdc935cad9c75ea248f621 # v1
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        if: matrix.product == 'tastemaker' && matrix.crate == 'cli'
+        if: matrix.product == 'tastemaker' && matrix.groups == 'crate/cli'
         with:
           node-version: "24.22.2"
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        if: matrix.product == 'tastemaker' && matrix.crate == 'cli'
+        if: matrix.product == 'tastemaker' && matrix.groups == 'crate/cli'
         with:
           go-version: "1.26.5"
           cache: false
@@ -320,14 +568,17 @@ jobs:
       - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
         with:
           version: "0.13.8"
+          enable-cache: false
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        env:
+          RUSTC_WRAPPER: ""  # Cargo metadata runs before the tool installer.
         with:
           cache-bin: false
           cache-workspace-crates: true
           shared-key: ${{ runner.os }}-${{ runner.arch }}-${{ matrix.product }}
           add-job-id-key: false
-          save-if: ${{ github.ref == 'refs/heads/main' && matrix.crate == 'cli' }}
+          save-if: ${{ matrix.first }}
           cache-on-failure: true
           workspaces: projects/${{ matrix.product }} -> ../../target
       - id: cargo_bin_cache
@@ -337,23 +588,23 @@ jobs:
             ~/.cargo/bin
             ~/.cargo/.crates.toml
             ~/.cargo/.crates2.json
-          key: cargo-bin-pr-rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml', 'tastemaker.toml') }}
-      - run: uv run --script tools/install.py --profile pr-rust --no-build
+          key: cargo-bin-pr-crate-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml', 'tastemaker.toml') }}
+      - run: uv run --script tools/install.py --profile pr-crate --no-build
         env:
           PRODUCT: ${{ matrix.product }}
           GH_TOKEN: ${{ github.token }}
-      - if: github.ref == 'refs/heads/main' && matrix.crate == 'cli' && steps.cargo_bin_cache.outputs.cache-hit != 'true'
+      - if: strategy.job-index == 0 && steps.cargo_bin_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/bin
             ~/.cargo/.crates.toml
             ~/.cargo/.crates2.json
-          key: cargo-bin-pr-rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml', 'tastemaker.toml') }}
+          key: cargo-bin-pr-crate-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml', 'tastemaker.toml') }}
       - env:
           PRODUCT: ${{ matrix.product }}
-          CRATE: ${{ matrix.crate }}
-        run: asymptote check --format github --timings=tree --root "projects/$PRODUCT" --groups "crate/$CRATE"
+          CHECK_GROUPS: ${{ matrix.groups }}
+        run: asymptote check --format github --timings=tree --root "projects/$PRODUCT" --groups "$CHECK_GROUPS"
   check-perf:
     name: check-perf (${{ matrix.product }})
     needs: changes
@@ -375,14 +626,17 @@ jobs:
       - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
         with:
           version: "0.13.8"
+          enable-cache: false
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        env:
+          RUSTC_WRAPPER: ""  # Cargo metadata runs before the tool installer.
         with:
           cache-bin: false
           cache-workspace-crates: true
           shared-key: ${{ runner.os }}-${{ runner.arch }}-perf-${{ matrix.product }}
           add-job-id-key: false
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: true
           cache-on-failure: true
           workspaces: projects/${{ matrix.product }} -> ../../target
       - id: cargo_bin_cache
@@ -392,33 +646,31 @@ jobs:
             ~/.cargo/bin
             ~/.cargo/.crates.toml
             ~/.cargo/.crates2.json
-          key: cargo-bin-pr-rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml', 'tastemaker.toml') }}
-      - run: uv run --script tools/install.py --profile pr-rust --no-build
+          key: cargo-bin-pr-perf-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml', 'tastemaker.toml') }}
+      - run: uv run --script tools/install.py --profile pr-perf --no-build
         env:
           GH_TOKEN: ${{ github.token }}
-      - if: github.ref == 'refs/heads/main' && steps.cargo_bin_cache.outputs.cache-hit != 'true'
+      - if: matrix.product == fromJSON(needs.changes.outputs.perf_products)[0] && steps.cargo_bin_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/bin
             ~/.cargo/.crates.toml
             ~/.cargo/.crates2.json
-          key: cargo-bin-pr-rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml', 'tastemaker.toml') }}
+          key: cargo-bin-pr-perf-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml', 'tastemaker.toml') }}
       - env:
           BASE_REF: ${{ github.base_ref }}
           PRODUCT: ${{ matrix.product }}
-        run: asymptote check --format github --timings=tree --root "projects/$PRODUCT" --groups ${{ github.event_name == 'pull_request' && 'pr-perf --diff "origin/${BASE_REF:-main}"' || 'pr-perf-main' }}
+        run: asymptote check --format github --timings=tree --root "projects/$PRODUCT" --groups ${{ github.event_name == 'pull_request' && 'pr-perf --diff "origin/$BASE_REF"' || 'pr-perf-main' }}
   gate:
-    needs: [changes, pull-request, root, check-lint, check-clippy, check-dylint, crate, check-perf]
+    needs: [changes, pull-request, root, check-lint, check-dylint, check-cross-os, check-coverage, check-release-gates, check-release-tests, check-msrv, crate, check-perf]
     if: always()
     runs-on: ubuntu-26.04
     steps:
-      - name: A draft pull request has no verdict
-        if: github.event_name == 'pull_request' && github.event.pull_request.draft
-        run: |
-          echo "::error title=Draft pull request::A draft pull request runs no check, so it has no verdict: mark it ready for review, which runs the checks."
-          exit 1
-      - uses: re-actors/alls-green@b5b5b37504aa4183270bd3d855c52a67f212be35 # v1.3.0
+      # A draft skips required dependencies including changes, so the gate fails with no allowed skips.
+      # Release reads this successful step through the workflow jobs API. Exclude lint-only products.
+      - name: Verified products ${{ needs.changes.outputs.products }}
+        uses: re-actors/alls-green@b5b5b37504aa4183270bd3d855c52a67f212be35 # v1.3.0
         with:
           jobs: ${{ toJSON(needs) }}
           allowed-skips: ${{ needs.changes.outputs.skips }}

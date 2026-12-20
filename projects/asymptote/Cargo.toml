@@ -259,3 +259,7 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 opt-level = 1
+
+# Optimize third-party dependencies without raising the default for workspace crates.
+[profile.test.package."*"]
+opt-level = 2

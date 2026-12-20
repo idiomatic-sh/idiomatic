@@ -96,10 +96,7 @@ fn replay() -> Result<(), ReplayError> {
 }
 
 fn main() -> IoResult<()> {
-    let args: Vec<_> = std::env::args()
-        .skip(1)
-        .filter(|arg| arg != "--bench")
-        .collect();
+    let args: Vec<_> = ryo_replay::bench_args(std::env::args().skip(1)).collect();
     match args.as_slice() {
         [flag, count] if flag == "--divan-samples" => {
             Divan::default()

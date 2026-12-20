@@ -7,6 +7,9 @@ from __future__ import annotations
 import dataclasses
 import json
 import subprocess
+import urllib.error
+import urllib.request
+from contextlib import nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -153,9 +156,12 @@ class Cargo:
 
 @pytest.fixture
 def cargo(monkeypatch: pytest.MonkeyPatch) -> Cargo:
+    def unpublished(request, timeout):
+        raise urllib.error.HTTPError(request.full_url, 404, "Not Found", {}, None)
+
     recorded = Cargo()
     monkeypatch.setattr(subprocess, "run", recorded)
-    monkeypatch.setattr(adapter, "on_crates_io", lambda name, version: False)
+    monkeypatch.setattr(urllib.request, "urlopen", unpublished)
     monkeypatch.delenv("CARGO_REGISTRY_TOKEN", raising=False)
     return recorded
 
@@ -221,8 +227,13 @@ def test_another_product_s_crate_is_patched_in_but_never_published(tmp_path, car
 
 
 def test_a_crate_version_already_on_crates_io_is_not_uploaded_again(tmp_path, cargo, monkeypatch, capsys) -> None:
+    def lookup(request, timeout):
+        if request.full_url in {"https://crates.io/api/v1/crates/base/1.0.0", "https://crates.io/api/v1/crates/core/1.0.0"}:
+            return nullcontext()
+        raise urllib.error.HTTPError(request.full_url, 404, "Not Found", {}, None)
+
     monkeypatch.setenv("CARGO_REGISTRY_TOKEN", "from-the-release-environment")
-    monkeypatch.setattr(adapter, "on_crates_io", lambda name, version: name in {"base", "core"})
+    monkeypatch.setattr(urllib.request, "urlopen", lookup)
     CargoPublish().publish(PRODUCT, Artifact("cargo", tmp_path, "shared"), False)
     assert cargo.published() == ["language", "cli"]
     assert "base 1.0.0: already on crates.io" in capsys.readouterr().out
@@ -280,11 +291,17 @@ def cli_manifest(product: str) -> Path:
     return ROOT / "projects" / product / "cli" / "Cargo.toml"
 
 
+@pytest.fixture
+def metadata(product: str, monkeypatch: pytest.MonkeyPatch) -> dict:
+    # Match the release job, which queries Cargo without the repository build tools.
+    monkeypatch.setenv("RUSTC_WRAPPER", "")
+    return cargo_metadata(cli_manifest(product))
+
+
 @pytest.mark.parametrize(("product", "package"), COMMAND_LINES.items())
-def test_each_products_real_order_puts_every_dependency_before_its_dependent(product: str, package: str) -> None:
+def test_each_products_real_order_puts_every_dependency_before_its_dependent(package: str, metadata: dict) -> None:
     """Over this repository's own Cargo metadata, not a list: every crate the command line
     needs is before the crate that needs it, and the command line is last."""
-    metadata = cargo_metadata(cli_manifest(product))
     order = publication_order(metadata, package)
     position = {each["name"]: index for index, each in enumerate(order)}
     assert names(order)[-1] == package
@@ -298,11 +315,10 @@ def test_each_products_real_order_puts_every_dependency_before_its_dependent(pro
 
 
 @pytest.mark.parametrize(("product", "package"), COMMAND_LINES.items())
-def test_each_products_real_order_holds_every_crate_of_this_checkout_the_command_line_links(product: str, package: str) -> None:
+def test_each_products_real_order_holds_every_crate_of_this_checkout_the_command_line_links(package: str, metadata: dict) -> None:
     """Completeness, from Cargo's resolved graph and not from the dependency lists the order
     is built from: every crate of this checkout that the command line's normal and build
     dependencies reach, renamed ones included, is published."""
-    metadata = cargo_metadata(cli_manifest(product))
     local = {each["id"]: each["name"] for each in metadata["packages"] if each["source"] is None}
     nodes = {node["id"]: node for node in metadata["resolve"]["nodes"]}
     root = next(identity for identity, name in local.items() if name == package)
@@ -322,11 +338,10 @@ def test_each_products_real_order_holds_every_crate_of_this_checkout_the_command
 
 
 @pytest.mark.parametrize(("product", "package"), COMMAND_LINES.items())
-def test_each_product_publishes_only_its_own_crates(product: str, package: str) -> None:
+def test_each_product_publishes_only_its_own_crates(product: str, package: str, metadata: dict) -> None:
     """Each product is released on its own: of the crates its command line needs, it publishes those of its own workspace, all
     named for it (ryo's every `idiomatic-sh-ryo-*`, tastemaker's and asymptote's their command line and core), and none of another
     product's (tastemaker's ryo crates come from ryo's release)."""
-    metadata = cargo_metadata(cli_manifest(product))
     order = publication_order(metadata, package)
     own = {each["name"] for each in order if owned(metadata, each)}
     assert own and all(name == package or name.startswith(f"{package}-") for name in own)

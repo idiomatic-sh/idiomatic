@@ -20,7 +20,7 @@ timeout-seconds = 1800
 [[tools]]
 id = "cargo-clippy"
 groups = ["clippy"]
-# Workspace-wide SARIF clippy for nightly/release; PR and main CI check every crate directly via `<crate>/clippy`.
+# The merge gate and nightly ratchet workspace diagnostics. Affected crates also run their strict no-deps checks.
 run = ["bash", "-c", "set -o pipefail; clippy-sarif --version </dev/null >&2 && CARGO_BUILD_JOBS=6 cargo clippy --workspace --all-targets --all-features --locked --message-format=json -- --cap-lints warn | python3 ../../ci/scripts/checks/cargo_diagnostics.py | clippy-sarif"]
 output = "sarif"
 timeout-seconds = 3600
@@ -630,27 +630,31 @@ groups = ["pr-perf-main", "bench"]
 run = ["python3", "../../ci/scripts/checks/component_timings.py"]
 timeout-seconds = 7200
 [[tools]]
+id = "check-all-targets"
+groups = ["check", "linux-check", "cross-os"]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "check-all-targets"]
+timeout-seconds = 3600
+[[tools]]
+id = "test-benches"
+groups = ["check", "test-benches"]
+run = ["python3", "../../ci/scripts/checks/test_benches.py"]
+timeout-seconds = 3600
+[[tools]]
 id = "test-bdd"
-groups = ["check"]
+groups = ["check", "linux-check", "cross-os"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
-run = ["bash", "-c", "mkdir -p target/checks/bdd; set +e; cargo test --workspace --locked --all-features --test bdd > target/checks/bdd/stdout.log 2> target/checks/bdd/stderr.log; tool_status=$?; cat target/checks/bdd/stdout.log; cat target/checks/bdd/stderr.log >&2; printf '%s\\n' \"$tool_status\" > target/checks/bdd/status; exit \"$tool_status\""]
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-bdd"]
 timeout-seconds = 3600
 [[tools]]
 id = "test-operators-doc"
-groups = ["check"]
+groups = ["check", "linux-check"]
 run = ["bash", "-c", "set -euo pipefail; nightly=$(python3 -c 'import tomllib; print(tomllib.load(open(\"Cargo.toml\", \"rb\"))[\"workspace\"][\"metadata\"][\"api\"][\"nightly\"])'); listing=$(cargo \"+$nightly\" test --locked --all-features -p idiomatic-sh-ryo-operators --doc -- --list); grep -Eq ': test$' <<< \"$listing\""]
 timeout-seconds = 3600
 [[tools]]
 id = "cargo-doc"
-groups = ["check"]
+groups = ["check", "linux-check"]
 # The rustdoc lints of `[workspace.lints.rustdoc]`: only a documentation build reports them.
 run = ["cargo", "doc", "--workspace", "--no-deps", "--all-features", "--locked"]
-timeout-seconds = 3600
-[[tools]]
-id = "test-benches"
-groups = ["check"]
-# Every bench target in test mode, with the default features.
-run = ["cargo", "test", "--workspace", "--locked", "--benches"]
 timeout-seconds = 3600
 [[tools]]
 id = "cargo-clippy-default"
@@ -661,10 +665,9 @@ output = "sarif"
 timeout-seconds = 3600
 [[tools]]
 id = "test-default"
-groups = ["release-tests"]
-# Tests are strictly pass or fail: no lock holds a failing test. nextest runs every libtest target; the BDD runners and the
-# doctests, which it cannot list, run in `test-bdd` and `<crate>/doc`.
-run = ["cargo", "nextest", "run", "--workspace", "--locked"]
+groups = ["release-tests", "default-tests", "cross-os"]
+# Nextest runs libtest targets. BDD and doctests run in `test-bdd` and `<crate>/doc`.
+run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-default"]
 timeout-seconds = 3600
 [[tools]]
 id = "cargo-hack"
@@ -681,7 +684,7 @@ timeout-seconds = 3600
 id = "coverage"
 groups = ["release-coverage"]
 # Line coverage, a report with no threshold: the run fails only when a test does.
-run = ["cargo", "llvm-cov", "--workspace", "--all-features", "--locked"]
+run = ["cargo", "llvm-cov", "nextest", "--workspace", "--all-features", "--locked"]
 timeout-seconds = 3600
 [[tools]]
 id = "cargo-msrv"
@@ -691,16 +694,14 @@ run = ["cargo", "msrv", "verify", "--path", "crates/edges/cli", "--output-format
 timeout-seconds = 3600
 [[tools]]
 id = "smoke"
-groups = ["release-tests"]
-# The crates.io package (the command line crate's `smoke` test) and, where `distribution/` holds them, the npm and PyPI
-# packages (the distribution crate's `npm` and `pypi` tests): each built, installed in a scratch directory and run.
+groups = ["release-tests", "smoke"]
+# Build, install and run the CLI package and any npm and PyPI distributions in scratch directories.
 run = ["bash", "-c", "set -e; cargo test --locked --workspace --test smoke; if [ -f distribution/Cargo.toml ]; then cargo test --locked --manifest-path distribution/Cargo.toml --test npm --test pypi; fi"]
 timeout-seconds = 7200
 [[tools]]
 id = "fresh-resolution"
 groups = ["release-resolution"]
-# Each published crate packaged without the workspace's Cargo.lock and built from its package: its dependencies resolve
-# fresh, as a user's `cargo install` or `cargo add` resolves them, so a crate that builds only against our lock is caught.
+# Build each published package with freshly resolved dependencies to catch reliance on the workspace lock.
 run = ["bash", "-c", "set -o pipefail; cargo metadata --no-deps --locked --format-version 1 | jq -r '.packages[] | select(.publish != []) | \"--package=\" + .name' | xargs cargo package --exclude-lockfile"]
 timeout-seconds = 7200
 [[tools]]

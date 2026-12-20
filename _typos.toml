@@ -39,13 +39,13 @@ unparseable = "unparseable"
 # their digits; `7ba46a81...` read as `ba`.
 [default]
 # The catch-all-names rule names its result `catch-alls`, a plural typos reads as a
-# misspelling of "all".
+# misspelling of "all". The same plural appears in the required GitHub gate action's name.
 # A hash written straight after a word (`source6bf638e1f...`) has no word
 # boundary before it.
 # A Python test source's `café`, escaped in a recorded JSON or Rust byte/UTF-8 string (`caf\u00e9`, `caf\xc3\xa9`, `caf\xe9`,
 # `caf\u{FFFD}`), reads as the word `caf`. A review verdict's plural (`ALLOWs`) splits into `ALLO` and `Ws`. A perf diagnosis says
 # a predicate is `ANDed` across a Union, which splits into `AN` and `Ded`.
-extend-ignore-re = ['\b[0-9a-f]{7,40}\b', '[0-9a-f]{10,}', '\bcatch-alls\b', 'caf\\(u00e9|xc3\\xa9|xe9|u\{FFFD\})', '\bALLOWs\b', '\bANDed\b']
+extend-ignore-re = ['\b[0-9a-f]{7,40}\b', '[0-9a-f]{10,}', '\bcatch-alls\b', '\bre-actors/alls-green@', 'caf\\(u00e9|xc3\\xa9|xe9|u\{FFFD\})', '\bALLOWs\b', '\bANDed\b']
 
 # RyoQL tests misspell a field ("colums") and an operation ("projct", "selekt") on
 # purpose, to prove the reader refuses an unknown one; typos rewrote them, which made each

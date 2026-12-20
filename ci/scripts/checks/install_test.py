@@ -3,12 +3,18 @@
 from __future__ import annotations
 
 import importlib.util
+import shlex
 import subprocess
 import sys
 import tomllib
 from pathlib import Path
 
 import pytest
+import yaml
+
+from ci.changes import composition
+from ci.changes.use_case import PERF_PRODUCTS, Request
+from ci.tag.use_case import PRODUCTS
 
 ROOT = Path(__file__).resolve().parents[3]
 SPEC = importlib.util.spec_from_file_location("install", ROOT / "tools/install.py")
@@ -177,6 +183,62 @@ def test_every_machine_the_checks_run_on_has_a_recorded_archive() -> None:
         assert len(install.BINSTALL["sha256"][install.binstall_asset(host)]) == 64
         for tool in install.ARCHIVES.values():
             assert len(tool["assets"][host][1]) == 64
+
+
+@pytest.mark.parametrize(("host", "digest"), [
+    ("x86_64-unknown-linux-gnu", "4b3f16ecc0fb2062961848ec79443fe1a925be80b9d1f9a6985a4fbd839e357c"),
+    ("aarch64-unknown-linux-gnu", "cacd62d3ca19167f6ab9a0aeb571bef7b1da368ef008817f3f40074ffa5aceb0"),
+    ("x86_64-apple-darwin", "7120b3b0e8e61736a561d72049f2590baa6c19fddabea7b6f99325a008e48a98"),
+    ("aarch64-apple-darwin", "6dc66b4708994e0fae454f290ec010cb54eb3e1d409580c1c4bd5e99aad0d2ab"),
+    ("x86_64-pc-windows-msvc", "4a66f4175d9492f1b8912113713a4656521f90b9b3cd0189e2ce0f5ccd16ce7d"),
+    ("aarch64-pc-windows-msvc", "04b9c9eb406089d13deebc0135dcb9f29acba52c201b78f8a4d11c93486d1e9d"),
+])
+def test_sccache_installs_the_pinned_nested_release_binary(host, digest, tmp_path, monkeypatch):
+    import io
+    import tarfile
+    import zipfile
+
+    windows = host.endswith("-windows-msvc")
+    name = "sccache.exe" if windows else "sccache"
+    directory = "sccache-v0.22.0-" + host.replace("-linux-gnu", "-linux-musl")
+    asset = directory + (".zip" if windows else ".tar.gz")
+    member = f"{directory}/{name}"
+    packed = io.BytesIO()
+    if windows:
+        with zipfile.ZipFile(packed, "w") as archive:
+            archive.writestr(member, b"cache")
+    else:
+        with tarfile.open(fileobj=packed, mode="w:gz") as archive:
+            info = tarfile.TarInfo(member)
+            info.size = len(b"cache")
+            archive.addfile(info, io.BytesIO(b"cache"))
+
+    def fetch(url, sha256):
+        assert url == f"https://github.com/mozilla/sccache/releases/download/v0.22.0/{asset}"
+        assert sha256 == digest
+        return packed.getvalue()
+
+    monkeypatch.setattr(install, "fetched", fetch)
+    assert install.install_archive("sccache", host, tmp_path) == "prebuilt archive"
+    binary = tmp_path / name
+    assert binary.read_bytes() == b"cache"
+    assert binary.stat().st_mode & 0o111
+    monkeypatch.setattr(install, "run", lambda argv, **kw: subprocess.CompletedProcess(argv, 0, "sccache 0.22.0\n"))
+    assert install.install_archive("sccache", host, tmp_path) == "installed"
+
+
+def test_local_install_bootstraps_sccache_before_building_unreleased_tools(tmp_path, monkeypatch):
+    monkeypatch.setenv("CARGO_HOME", str(tmp_path))
+    monkeypatch.setenv("PATH", "")
+    monkeypatch.delenv("GITHUB_PATH", raising=False)
+    monkeypatch.setattr(install, "host_target", lambda: "x86_64-unknown-linux-gnu")
+    monkeypatch.setattr(install, "tree_crates", lambda: {})
+    monkeypatch.setattr(install, "unreleased", lambda crate, tree: tmp_path)
+    calls = []
+    monkeypatch.setattr(install, "install_archive", lambda command, host, directory: calls.append(command))
+    monkeypatch.setattr(install, "install_from_tree", lambda crate, directory: calls.append(crate.name))
+    assert install.main(["--profile", "pr-perf"]) == 0
+    assert calls == ["sccache", "idiomatic-sh-asymptote"]
 
 
 def test_an_archive_s_executable_is_its_member_of_that_name_or_the_whole_of_a_gzip() -> None:
@@ -350,24 +412,30 @@ def test_profiles_install_only_their_declared_subsets() -> None:
 
     pr_lint = install.PROFILES["pr-lint"]
     assert pr_lint.crates == frozenset({"idiomatic-sh-asymptote", "idiomatic-sh-tastemaker", "cargo-deny"})
-    assert not pr_lint.archives and not pr_lint.python_tools and not pr_lint.node_tools and not pr_lint.gh_extensions and not pr_lint.nightly
+    assert pr_lint.archives == {"sccache"}
+    assert not pr_lint.python_tools and not pr_lint.node_tools and not pr_lint.gh_extensions and not pr_lint.nightly
 
     pr_dylint = install.PROFILES["pr-dylint"]
     assert pr_dylint.crates == frozenset({"idiomatic-sh-asymptote", "cargo-dylint", "dylint-link"})
-    assert not pr_dylint.archives and not pr_dylint.python_tools and not pr_dylint.node_tools and not pr_dylint.gh_extensions and not pr_dylint.nightly
+    assert pr_dylint.archives == {"sccache"}
+    assert not pr_dylint.python_tools and not pr_dylint.node_tools and not pr_dylint.gh_extensions and not pr_dylint.nightly
     assert {c.name for c in install.selected_crates(pr_dylint)} == {"idiomatic-sh-asymptote", "cargo-dylint", "dylint-link"}
 
     pr_rust = install.PROFILES["pr-rust"]
     assert pr_rust.crates == frozenset(
         {"idiomatic-sh-asymptote", "idiomatic-sh-tastemaker", "cargo-nextest", "cargo-deny", "clippy-sarif"}
     )
-    assert not pr_rust.archives and not pr_rust.python_tools and not pr_rust.node_tools and not pr_rust.gh_extensions and not pr_rust.nightly
+    assert pr_rust.archives == {"sccache"}
+    assert not pr_rust.python_tools and not pr_rust.node_tools and not pr_rust.gh_extensions and not pr_rust.nightly
+    assert not install.PROFILES["release-pr"].archives
+    assert install.PROFILES["full"].archives is None
     assert install.PROFILES["full"].nightly
 
 
 @pytest.mark.parametrize("product, installed", [("ryo", False), ("ryo", True), ("tastemaker", False), ("asymptote", False), ("", False)])
-def test_pr_rust_installs_the_pinned_nightly_only_for_ryo(product, installed, tmp_path, monkeypatch) -> None:
+def test_pr_crate_installs_the_pinned_nightly_only_for_ryo(product, installed, tmp_path, monkeypatch) -> None:
     pin = tomllib.loads((ROOT / "projects/ryo/Cargo.toml").read_text())["workspace"]["metadata"]["api"]["nightly"]
+    monkeypatch.setattr(install, "install_archive", lambda command, host, directory: "installed")
     monkeypatch.setenv("PRODUCT", product)
     monkeypatch.setenv("PATH", str(tmp_path))
     monkeypatch.setenv("CARGO_HOME", str(tmp_path))
@@ -382,7 +450,7 @@ def test_pr_rust_installs_the_pinned_nightly_only_for_ryo(product, installed, tm
         return subprocess.CompletedProcess(argv, 0, listing, "")
 
     monkeypatch.setattr(install, "run", run)
-    assert install.main(["--profile", "pr-rust", "--no-build"]) == 0
+    assert install.main(["--profile", "pr-crate", "--no-build"]) == 0
     expected = [["rustup", "toolchain", "list"]] if product == "ryo" else []
     if product == "ryo" and not installed:
         expected.append(["rustup", "toolchain", "install", pin, "--profile", "minimal"])
@@ -473,3 +541,145 @@ def test_isolated_instrumentation_check_refuses_cargo_install_without_nightly_fl
     source = (ROOT / "tools/perf/instrumentation/interface/checks/isolated.py").read_text(encoding="utf-8")
     assert "--allow-nightly-build" in source
     assert "if not args.allow_nightly_build:" in source
+
+
+@pytest.mark.parametrize(("profile", "tools", "nightly"), [
+    ("pr-crate", {"cargo-nextest"}, False),
+    ("pr-cross", {"cargo-nextest"}, True),
+    ("pr-cross-api", {"cargo-nextest", "cargo-semver-checks", "cargo-public-api"}, True),
+    ("pr-release-tests", {"cargo-nextest", "hyperfine"}, True),
+    ("pr-coverage", {"cargo-nextest", "cargo-llvm-cov"}, False),
+    ("pr-release-gates", {"cargo-hack", "clippy-sarif"}, False),
+    ("pr-msrv", {"cargo-msrv"}, False),
+    ("pr-perf", set(), False),
+])
+def test_merge_gate_installs_only_the_selected_tools(profile, tools, nightly):
+    selected = install.PROFILES[profile]
+    assert {crate.name for crate in install.selected_crates(selected)} == {"idiomatic-sh-asymptote"} | tools
+    assert selected.nightly is nightly
+    assert selected.archives == {"sccache"}
+    assert not selected.python_tools
+    assert not selected.node_tools and not selected.gh_extensions
+
+
+@pytest.mark.parametrize(("api", "expected"), [("false", "pr-cross"), ("true", "pr-cross-api")])
+def test_cross_installer_adds_api_tools_only_when_requested(api, expected, tmp_path, monkeypatch):
+    selected = []
+    monkeypatch.setattr(install, "install_archive", lambda command, host, directory: "installed")
+    monkeypatch.setenv("API", api)
+    monkeypatch.setenv("CARGO_HOME", str(tmp_path))
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.delenv("GITHUB_PATH", raising=False)
+    monkeypatch.setattr(install, "host_target", lambda: "aarch64-apple-darwin")
+
+    def crates(profile):
+        selected.append(profile)
+        return []
+
+    def run(argv, capture=False):
+        assert argv == ["rustup", "toolchain", "list"]
+        return subprocess.CompletedProcess(argv, 0, install.nightly(), "")
+
+    monkeypatch.setattr(install, "selected_crates", crates)
+    monkeypatch.setattr(install, "run", run)
+    assert install.main(["--profile", "pr-cross", "--no-build"]) == 0
+    assert selected == [install.PROFILES[expected]]
+
+
+# Indirect executables used by wrappers, Cargo plugins and benches. Require an
+# explicit dependency review for every new shell or Python wrapper.
+WRAPPERS = {
+    "merge-conflict": {"git"},
+    "snapshot-machine-paths": {"git"},
+    "shellcheck": {"git", "shellcheck"},
+    "commitizen": {"uv", "git", "cz"},
+    "gitleaks-history": {"git", "gitleaks"},
+    "ci-tests": {"pytest", "cz", "git", "cargo"},
+    "cargo-clippy": {"cargo", "python3", "clippy-sarif"},
+    "cargo-clippy-default": {"cargo", "python3", "clippy-sarif"},
+    "sdk-api": {"cargo", "git", "cargo-public-api", "cargo-semver-checks"},
+    "memory-allocation": {"cargo", "python3"},
+    "check-e2e-gate": {"cargo"},
+    "component-timings": {"git", "cargo"},
+    "check-all-targets": {"cargo"},
+    "test-default": {"cargo", "cargo-nextest"},
+    "test-bdd": {"cargo"},
+    "test-benches": {"cargo"},
+    "test-doc": {"cargo", "python3"},
+    "test-operators-doc": {"cargo", "python3"},
+    "cargo-dylint": {"cargo", "jq", "cargo-dylint", "dylint-link"},
+    "smoke": {"cargo", "uv"},
+    "fresh-resolution": {"cargo", "jq"},
+}
+
+
+def required_binaries(tool: dict) -> set[str]:
+    command, *args = tool["run"]
+    required = {command}
+    if command in {"bash", "python3", "uv"}:
+        required.update(WRAPPERS[tool["id"]])
+    if command == "cargo":
+        if args[0].startswith("+"):
+            args = args[1:]
+        if args[0] not in {"test", "bench", "clippy", "fmt", "run", "doc", "check"}:
+            required.add(f"cargo-{args[0]}")
+        if args[:2] == ["llvm-cov", "nextest"]:
+            required.add("cargo-nextest")
+        if args[0] == "bench" and "--bench" in args and args[args.index("--bench") + 1] == "memory":
+            required.update({"hyperfine", "taskset", "python3", "git", "sh"})
+    return required
+
+
+def check_selections(planner, name, product, profile, groups):
+    if name == "check-cross-os":
+        # Exercise the API-enabled macOS row even before a workspace opts in.
+        return [(profile, "cross-os"), (profile + "-api", "cross-os,api")]
+    if name == "check-perf":
+        return [(profile, "pr-perf"), (profile, "pr-perf-main")]
+    if name in {"check-release-tests", "crate"}:
+        plan = planner.run(Request("workflow_dispatch", product))
+        if name == "crate":
+            return [(profile, row["groups"]) for row in plan.shards()]
+        return [(profile, planner.workspace_rows(plan)[0]["tests"]), (profile, "default-tests"), (profile, "test-benches"), (profile, "smoke")]
+    return [(profile, groups)]
+
+
+def provided_binaries(profile: str) -> set[str]:
+    config = install.PROFILES[profile]
+    targets = {
+        "pr-cross": {"aarch64-unknown-linux-gnu", "aarch64-apple-darwin", "x86_64-pc-windows-msvc"},
+        "pr-cross-api": {"aarch64-apple-darwin"},
+    }.get(profile, {"x86_64-unknown-linux-gnu"})
+    return SYSTEM | config.archives | config.python_tools | {
+        binary
+        for crate in install.selected_crates(config)
+        if targets.isdisjoint(crate.unavailable)
+        for binary in (crate.bins or (crate.name,))
+    }
+
+
+def test_check_profiles_provide_every_binary_in_their_asymptote_groups() -> None:
+    jobs = yaml.safe_load((ROOT / ".github/workflows/check.yml").read_text())["jobs"]
+    planner = composition.build()
+    for name, job in jobs.items():
+        checks = [step["run"] for step in job["steps"] if step.get("run", "").startswith("asymptote check ")]
+        if not checks:
+            continue
+        check, = checks
+        script, = [step["run"] for step in job["steps"] if "tools/install.py" in step.get("run", "")]
+        args = shlex.split(script)
+        profile = args[args.index("--profile") + 1]
+        groups = check.split("--groups ")[1]
+        owners = ("",) if "--root . " in check else PERF_PRODUCTS if name == "check-perf" else PRODUCTS
+        for product in owners:
+            directory = ROOT / "projects" / product if product else ROOT
+            tools = tomllib.loads((directory / "asymptote.toml").read_text())["tools"]
+            for selected, group_list in check_selections(planner, name, product, profile, groups):
+                provided = provided_binaries(selected)
+                assert "asymptote" in provided
+                for group in group_list.split(","):
+                    members = [tool for tool in tools if group in tool["groups"]]
+                    assert members, (name, product, group)
+                    for tool in members:
+                        missing = required_binaries(tool) - provided
+                        assert not missing, (name, selected, product, group, tool["id"], missing)
