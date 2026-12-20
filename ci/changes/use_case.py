@@ -67,8 +67,8 @@ PRODUCT_SCOPED_PREFIXES = (("tools/perf/e2e-gate/", "ryo"),)
 DECIDED = ("check-lint", "check-clippy", "check-dylint", "crate", "check-perf")
 # Products whose clippy stays at project level due to workspace SARIF ratchet locks (`ryo` runs `<crate>/clippy` per crate).
 CLIPPY_PRODUCTS = ("tastemaker", "asymptote")
-# Products currently gated by `check.yml`'s `check-dylint` (`ryo` will be added once its post-#1201 zero-dyn DI boundary lints are resolved).
-DYLINT_PRODUCTS = ("tastemaker", "asymptote")
+# Products gated by `check.yml`'s `check-dylint` (every workspace product).
+DYLINT_PRODUCTS = ("ryo", "tastemaker", "asymptote")
 # Products that declare a dedicated project-level `pr-perf` / `pr-perf-main` suite for `check-perf`.
 PERF_PRODUCTS = ("ryo",)
 # Workspace-root non-code filenames that never affect Rust crate builds or tests.

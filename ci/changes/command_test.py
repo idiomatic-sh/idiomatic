@@ -34,10 +34,10 @@ def test_a_ryo_only_pull_request_selects_only_affected_ryo_crates(capsys, monkey
     assert printed.splitlines() == [
         'products=["ryo"]',
         "clippy_products=[]",
-        "dylint_products=[]",
+        'dylint_products=["ryo"]',
         'crates=[{"product":"ryo","crate":"engine"},{"product":"ryo","crate":"cli"}]',
         'perf_products=["ryo"]',
-        'skips=["check-clippy","check-dylint"]',
+        'skips=["check-clippy"]',
     ]
 
 

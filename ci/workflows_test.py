@@ -600,10 +600,10 @@ def test_product_scoped_pr_selection() -> None:
     assert ryo_cli == ChangesPlan(
         products=("ryo",),
         clippy_products=(),
-        dylint_products=(),
+        dylint_products=("ryo",),
         crates=(ChangesCrateTarget("ryo", "cli"),),
         perf_products=("ryo",),
-        skips=("check-clippy", "check-dylint"),
+        skips=("check-clippy",),
     )
     # Product README edits fail closed so executable README tests (`tests/readme.rs`, `schemas_test.rs`) always run.
     assert changed("projects/ryo/README.md").crates == all_ryo
@@ -614,12 +614,12 @@ def test_product_scoped_pr_selection() -> None:
     # Ryo CSS PR closes over css -> cli (2 crates, not 28!).
     ryo_css = changed("projects/ryo/crates/languages/adapters/css/src/lib.rs")
     assert [c.crate for c in ryo_css.crates] == ["cli", "css"]
-    # E2E-gate-only PR runs ONLY ryo lint + check-perf (skips crate, check-clippy, and check-dylint).
+    # E2E-gate-only PR runs ONLY ryo lint + check-dylint + check-perf (skips crate and check-clippy).
     assert changed("tools/perf/e2e-gate/runner/src/gate.rs") == ChangesPlan(
-        products=("ryo",), clippy_products=(), dylint_products=(), crates=(), perf_products=("ryo",), skips=("check-clippy", "check-dylint", "crate")
+        products=("ryo",), clippy_products=(), dylint_products=("ryo",), crates=(), perf_products=("ryo",), skips=("check-clippy", "crate")
     )
     assert changed("tools/perf/e2e-gate/runner/src/main.rs") == ChangesPlan(
-        products=("ryo",), clippy_products=(), dylint_products=(), crates=(), perf_products=("ryo",), skips=("check-clippy", "check-dylint", "crate")
+        products=("ryo",), clippy_products=(), dylint_products=("ryo",), crates=(), perf_products=("ryo",), skips=("check-clippy", "crate")
     )
     # README-only or skill-only PR runs ZERO products and skips every decided job.
     assert changed("README.md", "LICENSE") == ChangesPlan(
@@ -684,10 +684,10 @@ def test_product_scoped_pr_selection() -> None:
     assert changed(event="workflow_dispatch", product="ryo") == ChangesPlan(
         products=("ryo",),
         clippy_products=(),
-        dylint_products=(),
+        dylint_products=("ryo",),
         crates=all_ryo,
         perf_products=("ryo",),
-        skips=("check-clippy", "check-dylint"),
+        skips=("check-clippy",),
     )
 
 
