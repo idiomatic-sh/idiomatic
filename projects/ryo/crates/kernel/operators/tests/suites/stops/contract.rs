@@ -84,14 +84,15 @@ impl SetsBindingServicePort for Absent {
     fn probe_policy(&self) -> &Self {
         self
     }
-    type Probe<'a, S, P>
+    type Probe<'a, S, P, F>
         = Self
     where
         S: WorkerTablesServicePort + 'a,
+        F: ScalarSelectionServicePort + 'a,
         P: PlanInputsServicePort<S> + 'a;
 }
-impl<S: WorkerTablesServicePort, P> From<(&Self, &FileBuffers<S>, &P)> for Absent {
-    fn from((policy, _, _): (&Self, &FileBuffers<S>, &P)) -> Self {
+impl<S: WorkerTablesServicePort, P, F> From<(&Self, &F, &FileBuffers<S>, &P)> for Absent {
+    fn from((policy, _, _, _): (&Self, &F, &FileBuffers<S>, &P)) -> Self {
         policy.clone()
     }
 }

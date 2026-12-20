@@ -206,11 +206,7 @@ impl<
             }
             if EvaluationScope::from((term, file_domain)) == EvaluationScope::Row {
                 // A later rejection cannot suppress an earlier row-dependent fault.
-                let classify = |function| {
-                    self.scalar_function(function)
-                        .map_or(Fallibility::Fallible, Fallibility::from)
-                };
-                if Fallibility::from((term, classify)) == Fallibility::Fallible {
+                if Fallibility::from((term, self.items)) == Fallibility::Fallible {
                     break;
                 }
                 continue;

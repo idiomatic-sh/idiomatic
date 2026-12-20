@@ -24,6 +24,7 @@ use crate::run::types::{
     EmptyRelationMask, KnownStop, NodeTable, OverflowEpoch, RunPhase, StopEpoch,
 };
 use crate::scalar_bindings::interface::ScalarBindingsServicePort;
+use crate::scalar_selection::interface::ScalarSelectionServicePort;
 use crate::steps::schema::NodeAddress;
 use crate::steps::types::PlanNodeId;
 use crate::stop_file::interface::StopFileServicePort;
@@ -85,7 +86,10 @@ impl<I: Instruments, E, B> ObservationServicePort for DecisionService<DecisionPo
 }
 impl<
     I: Instruments,
-    E: EvaluationBindingServicePort + ScalarBindingsServicePort + Send + Sync,
+    E: EvaluationBindingServicePort
+        + ScalarBindingsServicePort<Selection: ScalarSelectionServicePort>
+        + Send
+        + Sync,
     B: SetsBindingServicePort,
 > DecisionServicePort for DecisionService<DecisionPolicy<I, E, B>>
 {
@@ -138,7 +142,7 @@ impl<'a, Prefix, I: Instruments, E, B, S: Tables, P, R>
 impl<
     I: Instruments,
     Prefix: PrefixServicePort,
-    E: EvaluationBindingServicePort,
+    E: EvaluationBindingServicePort + ScalarBindingsServicePort<Selection: ScalarSelectionServicePort>,
     B: SetsBindingServicePort,
     S: Tables,
     P: PlanInputsServicePort<S>,
@@ -269,6 +273,7 @@ impl<
             && select.is_some_and(|test| {
                 B::Probe::from((
                     self.0.policy.sets.probe_policy(),
+                    self.0.policy.evaluation.selected_functions(),
                     &*self.0.buffers,
                     self.0.inputs,
                 ))
@@ -297,6 +302,7 @@ impl<
                 };
                 B::Probe::from((
                     self.0.policy.sets.probe_policy(),
+                    self.0.policy.evaluation.selected_functions(),
                     &*self.0.buffers,
                     self.0.inputs,
                 ))
@@ -381,7 +387,7 @@ impl<
 impl<
     I: Instruments,
     Prefix: PrefixServicePort,
-    E: EvaluationBindingServicePort + ScalarBindingsServicePort,
+    E: EvaluationBindingServicePort + ScalarBindingsServicePort<Selection: ScalarSelectionServicePort>,
     B: SetsBindingServicePort,
     S: Tables,
     P: PlanInputsServicePort<S>,

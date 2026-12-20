@@ -84,6 +84,16 @@ pub(crate) struct ScoredCandidate {
     pub candidate: Candidates,
 }
 
+/// The left-to-right prefix eligible for index lookup under the worker's scalar mapping.
+#[derive(Debug)]
+pub struct CandidateTerms<'a>(pub(crate) Vec<&'a Scalar>);
+
+impl<'a> AsRef<[&'a Scalar]> for CandidateTerms<'a> {
+    fn as_ref(&self) -> &[&'a Scalar] {
+        &self.0
+    }
+}
+
 /// Top-level conjunction leaves in evaluation order.
 pub(crate) struct Conjuncts<'a>(pub Vec<&'a Scalar>);
 

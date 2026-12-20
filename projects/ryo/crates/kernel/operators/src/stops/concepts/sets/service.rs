@@ -13,6 +13,7 @@ use crate::prepare::types::{BoundSource, Producer};
 use crate::run::concepts::input_store::interface::InputStoreServicePort as _;
 use crate::run::concepts::native_keyed::schema::TreeSource;
 use crate::run::types::{FileBuffers, NativeExtent, TraversalFieldWords};
+use crate::scalar_selection::interface::ScalarSelectionServicePort;
 use crate::steps::types::SourceOrdinal;
 use crate::stops::concepts::sets_binding::interface::SetsBindingServicePort;
 use crate::stops::types::{FactPredicate, StopAnswer};
@@ -71,7 +72,9 @@ struct FactProbe<'a> {
 }
 
 /// Read-only stop-set probe borrowing the active file frame and inputs.
-pub(super) struct SetsProbe<'a, I, B, P> {
+pub(super) struct SetsProbe<'a, I, B, P, F> {
+    /// Scalar implementations used by this worker's row evaluator.
+    functions: &'a F,
     /// Observer shared across probes.
     instruments: &'a I,
     /// Existing relation fills and tables while inspecting an active file.
@@ -94,26 +97,31 @@ impl<I: Instruments> SetsBindingServicePort for SetsService<I> {
     fn probe_policy(&self) -> &I {
         &self.0
     }
-    type Probe<'a, S, P>
-        = SetsService<SetsProbe<'a, I, FileBuffers<S>, P>>
+    type Probe<'a, S, P, F>
+        = SetsService<SetsProbe<'a, I, FileBuffers<S>, P, F>>
     where
         Self: 'a,
+        F: ScalarSelectionServicePort + 'a,
         S: Tables + 'a,
         P: PlanInputsServicePort<S> + 'a;
 }
-impl<'a, I: Instruments, S: Tables, P: PlanInputsServicePort<S>>
-    From<(&'a I, &'a FileBuffers<S>, &'a P)> for SetsService<SetsProbe<'a, I, FileBuffers<S>, P>>
+impl<'a, I: Instruments, S: Tables, P: PlanInputsServicePort<S>, F>
+    From<(&'a I, &'a F, &'a FileBuffers<S>, &'a P)>
+    for SetsService<SetsProbe<'a, I, FileBuffers<S>, P, F>>
 {
-    fn from((instruments, buffers, inputs): (&'a I, &'a FileBuffers<S>, &'a P)) -> Self {
+    fn from(
+        (instruments, functions, buffers, inputs): (&'a I, &'a F, &'a FileBuffers<S>, &'a P),
+    ) -> Self {
         Self(SetsProbe {
+            functions,
             instruments,
             buffers,
             inputs,
         })
     }
 }
-impl<I: Instruments, S: Tables, P: PlanInputsServicePort<S>>
-    SetsService<SetsProbe<'_, I, FileBuffers<S>, P>>
+impl<I: Instruments, S: Tables, P: PlanInputsServicePort<S>, F: ScalarSelectionServicePort>
+    SetsService<SetsProbe<'_, I, FileBuffers<S>, P, F>>
 {
     /// Check whether a single `TreeForm::Elements` kind word is absent from the open file's tree.
     fn absent_kind(
@@ -320,13 +328,16 @@ impl<I: Instruments, S: Tables, P: PlanInputsServicePort<S>>
         if let Scalar::Or(left, right) = test {
             return match self.evidence(program, bound, left, vocabulary) {
                 Evidence::Empty => self.evidence(program, bound, right, vocabulary),
-                Evidence::Unknown if Fallibility::from(right.as_ref()) == Fallibility::Pure => {
+                Evidence::Unknown
+                    if Fallibility::from((right.as_ref(), self.0.functions))
+                        == Fallibility::Pure =>
+                {
                     Evidence::Unknown
                 }
                 Evidence::Unknown | Evidence::MayFail => Evidence::MayFail,
             };
         }
-        if Fallibility::from(test) == Fallibility::Fallible {
+        if Fallibility::from((test, self.0.functions)) == Fallibility::Fallible {
             return Evidence::MayFail;
         }
         let answer = match vocabulary {
@@ -628,8 +639,8 @@ impl<I: Instruments, S: Tables, P: PlanInputsServicePort<S>>
         }
     }
 }
-impl<I: Instruments, S: Tables, P: PlanInputsServicePort<S>> SetsServicePort
-    for SetsService<SetsProbe<'_, I, FileBuffers<S>, P>>
+impl<I: Instruments, S: Tables, P: PlanInputsServicePort<S>, F: ScalarSelectionServicePort>
+    SetsServicePort for SetsService<SetsProbe<'_, I, FileBuffers<S>, P, F>>
 {
     fn excludes_kinds(
         &self,

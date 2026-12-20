@@ -8,7 +8,7 @@ use super::concepts::evaluation_binding::interface::{
 };
 use super::concepts::glob_pattern::types::TextGlobProgram;
 use super::concepts::scalar_words::interface::ScalarWordsServicePort;
-use crate::compare::schema::WorkerFork;
+use crate::compare::schema::{SelectedFunction, WorkerFork};
 use crate::compare::types::{
     BuiltScalar, Comparator, FoldChain, Membership, MembershipList, PredicateChain,
 };
@@ -145,18 +145,8 @@ where
     }
     /// Check the selected function against the authored calling convention.
     fn scalar_function(&self, function: Function) -> Result<Function, OperatorFault> {
-        let item = self.selected_functions().select(function);
-        // GlobAny accepts a list. Binding, stopping and row evaluation must agree
-        // on that calling convention even when both functions yield predicates.
-        if PredicateMode::from(function) == PredicateMode::Patterns
-            && PredicateMode::from(item) != PredicateMode::Patterns
-        {
-            return Err(OperatorFault::WrongBinding);
-        }
-        if FunctionKind::from(function) != FunctionKind::from(item) {
-            return Err(OperatorFault::WrongBinding);
-        }
-        Ok(item)
+        SelectedFunction::try_from((function, self.selected_functions().select(function)))
+            .map(|selected| selected.0)
     }
     /// Compile a scalar comparison with a right operand already resolved to bytes.
     fn bind_literal(

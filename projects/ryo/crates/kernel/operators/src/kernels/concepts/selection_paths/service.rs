@@ -1,6 +1,5 @@
 //! Evaluate pair and general SELECT plans over the same opened writer and projection state.
 use super::interface::SelectionPathsServicePort;
-use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
 use crate::compare::concepts::scalar_vm::interface::{
     RegisterMachineServicePort, ScalarVmServicePort as _,
 };
@@ -14,11 +13,11 @@ use crate::kernels::concepts::band_paths::types::PairContext;
 use crate::kernels::concepts::flat_eval::interface::FlatCompilerServicePort as _;
 use crate::kernels::concepts::flat_eval::interface::FlatEvalServicePort;
 use crate::kernels::concepts::flat_eval::schema::{EmptySymbols, SelectionFilter};
-use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use crate::kernels::concepts::selection_paths_binding::interface::SelectionPathsBindingServicePort;
 use crate::kernels::concepts::selection_scan::types::{ScanReadiness, SelectSpec};
+use crate::kernels::concepts::selection_worker::interface::SelectionWorkerServicePort;
 use crate::kernels::types::SelectScratch;
 use crate::operands::types::FileDomain;
 use crate::operator_catalog::collections::operators::select::types::{Multiplicity, Selection};
@@ -166,7 +165,7 @@ impl<I: Instruments> SelectionPathsBindingServicePort for SelectionPathsService<
         SelectionPathsService<&'a I, &'a O, &'a B, &'a [S], &'a mut W, &'a mut R, SelectScratch<'a>>
     where
         Self: 'a,
-        O: EvaluationBindingServicePort + GroupWorkerServicePort + 'a,
+        O: SelectionWorkerServicePort + 'a,
         B: SelectionBindingServicePort + 'a,
         S: TableRead + 'a,
         W: ProjectionWriterServicePort + 'a,
@@ -185,7 +184,7 @@ impl<'a, I: Instruments, T: SelectionPathsBindingServicePort<Kit = I>, O, B, S, 
     )>
     for SelectionPathsService<&'a I, &'a O, &'a B, &'a [S], &'a mut W, &'a mut R, SelectScratch<'a>>
 where
-    O: EvaluationBindingServicePort + GroupWorkerServicePort + 'a,
+    O: SelectionWorkerServicePort + 'a,
     B: SelectionBindingServicePort + 'a,
     S: TableRead + 'a,
     W: ProjectionWriterServicePort + 'a,
@@ -225,7 +224,7 @@ impl<'scan, I: Instruments, O, B, S, W, R>
         SelectScratch<'scan>,
     >
 where
-    O: EvaluationBindingServicePort + GroupWorkerServicePort,
+    O: SelectionWorkerServicePort,
     B: SelectionBindingServicePort,
     S: TableRead,
     W: ProjectionWriterServicePort,
@@ -236,7 +235,8 @@ where
         let [left, right] = self.inputs else {
             return None;
         };
-        (Fallibility::from(condition) == Fallibility::Pure).then_some([left, right])
+        (Fallibility::from((condition, self.owner.selected_functions())) == Fallibility::Pure)
+            .then_some([left, right])
     }
 
     /// Open each source's cursors in the same order for both selection paths.
@@ -322,7 +322,7 @@ impl<'scan, I: Instruments, O, B, S, W, R> SelectionPathsServicePort
         SelectScratch<'scan>,
     >
 where
-    O: EvaluationBindingServicePort + GroupWorkerServicePort,
+    O: SelectionWorkerServicePort,
     B: SelectionBindingServicePort,
     S: TableRead,
     W: ProjectionWriterServicePort,

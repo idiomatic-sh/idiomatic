@@ -1,7 +1,8 @@
 //! Data contracts for prepared scalar cells and borrowed spellings.
 use super::types::{AnswerBank, BlockIndex, DynamicPatternKey, PageSlab, SymbolSet};
+use crate::compare::collections::functions::interface::{FunctionKind, PredicateMode};
 use crate::compare::concepts::glob_pattern::types::TextGlobProgram;
-use crate::compare::types::{LiteralText, PredicateOutcome, Scalar};
+use crate::compare::types::{Function, LiteralText, PredicateOutcome, Scalar};
 use crate::operator_catalog::errors::OperatorFault;
 use regex::bytes::Regex;
 use rustc_hash::FxHashMap;
@@ -9,6 +10,24 @@ use ryo_symbols::lookup::types::TextId;
 use ryo_table::table::types::{CellKind, CellWord};
 use std::borrow::{Borrow, Cow};
 use std::cmp::Ordering;
+
+/// A selected implementation compatible with the authored result kind and glob arguments.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SelectedFunction(pub Function);
+
+impl TryFrom<(Function, Function)> for SelectedFunction {
+    type Error = OperatorFault;
+    #[inline]
+    fn try_from((function, item): (Function, Function)) -> Result<Self, Self::Error> {
+        if FunctionKind::from(function) != FunctionKind::from(item)
+            || (PredicateMode::from(function) == PredicateMode::Patterns
+                && PredicateMode::from(item) != PredicateMode::Patterns)
+        {
+            return Err(OperatorFault::WrongBinding);
+        }
+        Ok(Self(item))
+    }
+}
 
 /// A typed word read from a row or produced by a scalar call.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
