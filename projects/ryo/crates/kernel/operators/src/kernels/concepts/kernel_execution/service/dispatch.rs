@@ -1,5 +1,6 @@
 //! Advance the active operator or roll back its incomplete work.
 use super::{ExecutionRun, GraphReads, KernelExecutionService, Keyed, Restr, Seeded, Std};
+use crate::compare::types::FunctionMapping;
 use crate::kernels::concepts::{
     base_kernel::interface::BaseKernelServicePort as _,
     execute::{
@@ -382,7 +383,7 @@ where
         }
         // Native probes check authored calls. A remapping may introduce a fault
         // before the kind or join key, requiring the general read path.
-        let native = O::Selection::IDENTITY
+        let native = matches!(O::Selection::MAPPING, FunctionMapping::Identity)
             || Fallibility::from((&select.condition, self.0.owner.selected_functions()))
                 == Fallibility::Pure;
         if native && node.source_shapes.len() == 2 {
