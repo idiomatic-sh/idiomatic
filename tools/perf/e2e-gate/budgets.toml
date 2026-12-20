@@ -6,8 +6,11 @@
 # fails immediately with a non-zero exit code.
 #
 # sha256_unsorted pins the SDK publication order, including duplicates and JSONL
-# newlines. An optional unsorted_oracle_rel supplies the full stream under the
-# evidence root. Worker parity runs even when neither pin has been recorded.
+# newlines, as 64 lowercase hex characters. Both sorted and unsorted streams
+# mask the upper 32 bits of each node subject ID (the run-local file ID).
+# The lower 32 bits (node position) and the reported file path are preserved.
+# An optional unsorted_oracle_rel supplies the full stream under the evidence
+# root. Worker parity runs independently of pins and sorted oracle tolerances.
 
 [defaults]
 workers = 10
@@ -59,6 +62,7 @@ repo_rel = "corpora/django/root/django-36b5f39d9372147f0e758f590e35ee2b2bc317dd"
 files_rel = "redo-int/runs/g59latest63-django.files"
 request_rel = "corpora/django/runs/django-request.json"
 oracle_rel = "redo-int/runs/g59latest63-django.findings.jsonl"
+sha256_unsorted = "2b915d017c1dcd57e13dfba001ab4f9e54f9276e58c80be2c302f0041ecca39e"
 use_python_pack = true
 expected_rules = 418
 archived_findings = 8659
@@ -205,6 +209,7 @@ max_cold_1w_rss_mb = 220.0
 lang = "TypeScript (oxlint 96)"
 mode = "typescript"
 repo_rel = "corpora/vscode"
+sha256_unsorted = "25dfdc89f71e3adfe76db7f22e143468053e9b6fb99118048c6221ca3ab7d166"
 subdir = "src"
 use_typescript_pack = true
 expected_rules = 96

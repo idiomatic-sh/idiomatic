@@ -1384,6 +1384,11 @@ fn summarize_report(
             Ok(report) => {
                 rows_emitted += report.rows.len();
                 for mut row in report.rows {
+                    // File IDs depend on scheduling. Retain the path and node position
+                    // in the single encoding shared by all three streams.
+                    if let Slot::Value(Cell::Node(node)) = &mut row.subject {
+                        node.id = (u64::from(node.id) & u64::from(u32::MAX)).into();
+                    }
                     let file = match &row.subject {
                         Slot::Value(Cell::File(fp)) => fp.as_ref().to_owned(),
                         other => format!("{other:?}"),
@@ -1399,24 +1404,14 @@ fn summarize_report(
                         }
                         _ => (0, 0),
                     };
-                    let mut finding = CanonicalFinding {
+                    let finding = CanonicalFinding {
                         rule: row.rule.to_string(),
                         file,
                         start,
                         end,
                     };
                     let line = serde_json::to_vec(&finding).map_err(|e| e.to_string())?;
-                    // Visit every published row, including repeated candidates. Only a
-                    // node subject exposes a packed NodeId in the tuple's file field.
-                    if let Slot::Value(Cell::Node(node)) = &mut row.subject {
-                        node.id = (u64::from(node.id) & u64::from(u32::MAX)).into();
-                        finding.file = format!("{:?}", row.subject);
-                        publication
-                            .push(&serde_json::to_vec(&finding).map_err(|e| e.to_string())?)?;
-                    } else {
-                        publication.push(&line)?;
-                    }
-                    // Preserve the historical sorted oracle encoding even for node subjects.
+                    publication.push(&line)?;
                     canonical_lines.push(line);
                 }
                 unknowns += report.unknowns.len();
@@ -2472,7 +2467,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 mod tests {
     use super::*;
     use instrumentation::recording::{Recorder, ThreadSnapshot};
-    use ryo::query::{ByteSpan, CellNode, EmittedColumn, EmittedRow, NodeFile, Place, RowKey};
+    use ryo::query::{
+        ByteSpan, CellNode, EmittedColumn, EmittedRow, MemoryBudget, NodeFile, Place, RowKey,
+        RowLimit, RunRequest, Runner,
+    };
 
     /// Single test-only `Instruments` enum so unit tests exercise both silent (`Off`) and
     /// `Recorder` instrumentation without duplicating full 9-language debuginfo instantiations.
@@ -2581,6 +2579,90 @@ mod tests {
     }
 
     #[test]
+    fn every_row_preserves_cross_file_node_publication_order() {
+        let root = tempfile::tempdir().expect("JSON corpus");
+        for path in ["c.json", "a.json", "b.json"] {
+            fs::write(root.path().join(path), "[1]").expect("write JSON");
+        }
+        // Read both sides of the join so it cannot become an existence check.
+        // Each file has one number at the same span, so all three matches for
+        // each left-hand node are identical, including the right-hand span.
+        let query = r#"let numbers = select id, kind, span from "syntax-tree" where kind = "number";
+let matches = select l.id as id, r.span as span from numbers as l join numbers as r on l.kind = r.kind;
+emit matches subject "id" key("id");"#;
+        let run = |workers| {
+            let recorder = Recorder::default();
+            let kit = TestKit::Record(recorder.clone());
+            let runner = Runner::instrumented(
+                build_registrations("3.10", kit.clone()).expect("registrations"),
+                build_worker_pool(workers, kit).expect("pool"),
+                MemoryBudget::Unbounded,
+            );
+            let report = runner
+                .run(RunRequest {
+                    root: root.path().to_owned(),
+                    queries: vec![RyoQlQuery::try_from(query).expect("query")],
+                    limit: RowLimit::from(100_usize),
+                })
+                .expect("run");
+            // Cross-file publication uses NodeOrigin::InCell. Lint would keep only
+            // one of the three rows per key, whereas Runner::run keeps every row.
+            assert!(recorded_count(&recorder, "cross_file.evaluate.publish") > 0);
+            assert!(report.unread.is_empty());
+            assert_eq!(report.rows.len(), 9);
+            let paths = ["a.json", "b.json", "c.json"];
+            let mut file_ids = BTreeSet::new();
+            let mut findings = Vec::new();
+            for (path, copies) in paths.iter().zip(report.rows.as_chunks::<3>().0) {
+                assert_eq!(copies[0], copies[1]);
+                assert_eq!(copies[1], copies[2]);
+                for row in copies {
+                    let [
+                        Slot::Value(Cell::Node(node)),
+                        span @ Slot::Value(Cell::Span(_)),
+                        ..,
+                    ] = row.cells.as_slice()
+                    else {
+                        panic!("expected node and span in {row:?}");
+                    };
+                    assert_eq!(
+                        node.file,
+                        NodeFile::Known(FilePath::from((*path).to_owned()))
+                    );
+                    file_ids.insert(u64::from(node.id) >> 32);
+                    findings.push(EmittedRow {
+                        rule: rule_id("numbers").unwrap(),
+                        subject: row.cells[0].clone(),
+                        key: RowKey(vec![row.cells[0].clone()]),
+                        place: Place::Missing,
+                        columns: vec![EmittedColumn {
+                            name: ColumnName::from("span".to_owned()),
+                            value: span.clone(),
+                        }],
+                    });
+                }
+            }
+            assert_eq!(file_ids.len(), 3);
+            let dumps = tempfile::tempdir().unwrap();
+            let summary = summarize_rows(vec![findings], dumps.path());
+            assert_eq!(summary.canonical_findings, 9);
+            assert_eq!(summary.canonical_dedup_findings, 3);
+            let publication = fs::read_to_string(dumps.path().join("publication")).unwrap();
+            // Identical trees give the number the same local position in each file.
+            for (i, line) in publication.lines().enumerate() {
+                let finding: serde_json::Value = serde_json::from_str(line).unwrap();
+                let subject = Slot::Value(Cell::Node(CellNode {
+                    id: 3_u64.into(),
+                    file: NodeFile::Known(FilePath::from(paths[i / 3].to_owned())),
+                }));
+                assert_eq!(finding["file"], format!("{subject:?}"));
+            }
+            (publication, summary.sha256_unsorted, summary.sha256_all)
+        };
+        assert_eq!(run(1), run(10));
+    }
+
+    #[test]
     fn publication_masks_only_node_file_id_bits() {
         let tmp = tempfile::tempdir().expect("tempdir");
         let digest = |id: u64, path: &str| {
@@ -2588,7 +2670,9 @@ mod tests {
                 id: id.into(),
                 file: NodeFile::Known(FilePath::from(path.to_owned())),
             });
-            summarize_rows(vec![vec![emitted_row("a", node)]], tmp.path()).sha256_unsorted
+            let summary = summarize_rows(vec![vec![emitted_row("a", node)]], tmp.path());
+            assert_eq!(summary.sha256_unsorted, summary.sha256_all);
+            summary.sha256_unsorted
         };
         let original = digest(0x1234_5678_ffff_0001, "lib.rs");
         assert_eq!(original, digest(0xabcd_ef01_ffff_0001, "lib.rs"));
