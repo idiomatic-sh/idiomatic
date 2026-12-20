@@ -20,10 +20,15 @@ let local-paths = union(left=in-blocks, right=in-module);
 let super-paths = select id, file, target from paths where glob_any(target, "super::*");
 let origins = axis(from=super-paths, relation="syntax-child", direction=nearest-ancestor, domain=module-scopes);
 let parents = axis(from=module-scopes, relation="syntax-child", direction=nearest-ancestor, domain=module-scopes);
+let super-globs = select related as child from bindings where target = "super::*";
+let glob-edges = select p.related as parent, g.child as child from super-globs as g join parents as p on g.child = p.id;
+let glob-reach = closure(edges=glob-edges, source="parent", destination="child");
+let glob-bindings = select b.id as id, b.file as file, b.binding as binding, b.target as target, g.child as related from bindings as b join glob-reach as g on b.related = g.parent;
+let all-bindings = union(left=bindings, right=glob-bindings);
 let parent-paths = select p.id as id, p.file as file, p.target as target, m.related as related from origins as p join parents as m on p.related = m.id;
 let scoped = union(left=local-paths, right=parent-paths);
 let names = replace(from=scoped, text="target", pattern="^super::|::.*$", replacement="", output="head");
-let bound = select b.id as src, p.id as dst, p.file as file, p.target as target from names as p join bindings as b on p.related = b.related and p.head = b.binding;
+let bound = select b.id as src, p.id as dst, p.file as file, p.target as target from names as p join all-bindings as b on p.related = b.related and p.head = b.binding;
 let members = replace(from=bound, text="target", pattern="^(super::)?[^:]+", replacement="", output="suffix");
 let edges = select m.src as src, m.dst as dst, m.suffix as suffix from members as m join all-imports as i on m.dst = i.id;
 let bare-edges = select src, dst from edges where suffix = "";
@@ -148,12 +153,14 @@ given.files.'crates/languages/adapters/typescript/src/inner.rs' = "use std::thre
 given.files.'crates/languages/adapters/typescript/src/chain.rs' = "mod a { use std::thread as t; use t as worker; fn f() { worker::scope(run); } }"
 given.files.'crates/languages/adapters/typescript/src/parent.rs' = "use std as s; mod inner { use super::s::sync as bus; fn f() { bus::mpsc::channel(); } }"
 given.files.'crates/languages/adapters/typescript/src/blocks.rs' = "fn f() { use std::thread as t; { t::scope(run); } }"
+given.files.'crates/languages/adapters/typescript/src/glob.rs' = "use std::thread as t; mod inner { use super::*; fn f() { t::scope(run); } }"
 then.findings = [
   { path = "crates/languages/adapters/typescript/src/walk.rs" },
   { path = "crates/languages/adapters/typescript/src/inner.rs" },
   { path = "crates/languages/adapters/typescript/src/chain.rs" },
   { path = "crates/languages/adapters/typescript/src/parent.rs" },
   { path = "crates/languages/adapters/typescript/src/blocks.rs" },
+  { path = "crates/languages/adapters/typescript/src/glob.rs" },
 ]
 
 [[scenarios]]
