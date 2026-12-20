@@ -3,9 +3,7 @@ use crate::compare::schema::{
     CellOrder, DynamicPatternScope, DynamicPatternSlot, DynamicPatternState, MembershipHit,
     ScalarCell,
 };
-use crate::compare::types::{
-    AnswerBank, Comparator, DynamicPatternKey, Scalar, SourceColumns, SymbolSet,
-};
+use crate::compare::types::{AnswerBank, Comparator, DynamicPatternKey, Scalar, SymbolSet};
 use crate::operands::types::FileDomain;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::{TextBytes, TextCount, TextId};
@@ -83,16 +81,6 @@ impl From<OrderedComparison> for OrderedScalar {
             },
         }))
     }
-}
-
-/// Retain the open readers and cache for all expressions on a scan.
-pub(super) struct RowScan<'a, S, C> {
-    /// Worker holding the file dictionary and scalar choices.
-    pub(super) scan: &'a mut S,
-    /// Source cursors in plan order.
-    pub(super) columns: &'a [SourceColumns<C>],
-    /// Shared predicate results for this worker.
-    pub(super) answers: &'a mut AnswerBank,
 }
 
 /// Whether two same-kind present cells are equal (handling duplicate empty reserved symbol words).

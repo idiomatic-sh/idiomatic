@@ -11,13 +11,15 @@ use ops::compare::concepts::evaluation_binding::interface::{
 };
 use ops::compare::concepts::glob_compiler::interface::GlobCompilerServicePort;
 use ops::compare::concepts::glob_matching::interface::GlobMatchingServicePort;
-use ops::compare::concepts::scalar_evaluation::interface::{
-    RowConstructorServicePort, ScalarEvaluationServicePort,
+use ops::compare::concepts::scalar_vm::interface::{
+    RegisterMachineServicePort, ScalarVmServicePort,
 };
 use ops::compare::concepts::scalar_words::interface::ScalarWordsServicePort;
 use ops::compare::schema::FileDecision;
 use ops::compare::schema::ScalarCell;
+use ops::compare::types::AnswerBank;
 use ops::compare::types::{BoundComparison, PredicateOutcome, Scalar};
+use ops::kernels::concepts::flat_eval::schema::ScalarProgram;
 use ops::match_binding::interface::MatchBindingServicePort as _;
 use ops::operands::types::FileDomain;
 use ops::scalar_bindings::interface::ScalarBindingsServicePort;
@@ -219,7 +221,7 @@ fn observe_render(kit: &impl Instruments, tables: Vec<TestTable>) {
 fn observe_compare(kit: &impl Instruments) {
     let compare = ryo_operators::compare::factory::new(
         ryo_operators::compare::concepts::evaluation_binding::factory::new(
-            ryo_operators::compare::concepts::scalar_evaluation::factory::new(
+            ryo_operators::compare::concepts::scalar_vm::factory::new(
                 kit.clone(),
                 scalar_selection::factory::new(kit.clone()),
             ),
@@ -941,7 +943,7 @@ fn glob_list_binding_cannot_be_replaced_by_a_scalar_pattern() {
     ));
 }
 
-/// Leave the function mapping intact while replacing the scoped interpreter.
+/// Leave the function mapping intact while replacing the bound machine.
 #[derive(Clone)]
 struct AcceptPredicates<E>(E);
 impl<E: ScalarBindingsServicePort> ScalarBindingsServicePort for AcceptPredicates<E> {
@@ -968,30 +970,29 @@ impl<E> ScalarMatchServicePort for AcceptPredicates<E> {
         PredicateOutcome::Holds
     }
 }
-impl<E: ScalarEvaluationServicePort> ScalarEvaluationServicePort for AcceptPredicates<E> {
-    fn row_evaluator<'a, C>(&'a mut self) -> impl RowConstructorServicePort<'a, C>
-    where
-        C: ColumnReadServicePort + 'a,
-    {
-        move |columns, answers| {
-            let mut evaluate = self.0.row_evaluator()(columns, answers);
-            move |term: &Scalar, rows: &[RowNumber]| {
-                if matches!(term, Scalar::Call(Function::StartsWith, _)) {
-                    return Ok(ScalarCell::from(true));
-                }
-                evaluate(term, rows)
-            }
-        }
-    }
-    fn evaluate_file(
+impl RegisterMachineServicePort for AcceptPredicates<()> {
+    fn execute_program<C>(
         &mut self,
-        term: &Scalar,
-        file: CellWord,
-    ) -> Result<ScalarCell, OperatorFault> {
-        if matches!(term, Scalar::Call(Function::StartsWith, _)) {
-            return Ok(ScalarCell::from(true));
-        }
-        self.0.evaluate_file(term, file)
+        _code: &ScalarProgram<'_, C>,
+        _rows: &[RowNumber],
+    ) -> Result<ScalarCell, OperatorFault>
+    where
+        C: ColumnReadServicePort,
+    {
+        Ok(ScalarCell::from(true))
+    }
+}
+impl<E: ScalarVmServicePort> ScalarVmServicePort for AcceptPredicates<E> {
+    type Machine<'a>
+        = AcceptPredicates<()>
+    where
+        Self: 'a;
+
+    fn row_machine<'a>(&'a mut self, _answers: &'a mut AnswerBank) -> Self::Machine<'a> {
+        AcceptPredicates(())
+    }
+    fn run_file(&mut self, term: &Scalar, file: CellWord) -> Result<ScalarCell, OperatorFault> {
+        self.0.run_file(term, file)
     }
     fn file_rejection<'a>(
         &mut self,

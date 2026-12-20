@@ -301,7 +301,7 @@ path = "tastemaker"
 dependencies = ["idiomatic.arch", "idiomatic.ryo.engine", "idiomatic.ryo.kernel", "idiomatic.ryo.language"]
 
 [packages."idiomatic.ryo".specs]
-workspace = "0.4.0"
+workspace = "0.4.1"
 
 [packages."idiomatic.ryo.engine"]
 path = "crates/engine/tastemaker"

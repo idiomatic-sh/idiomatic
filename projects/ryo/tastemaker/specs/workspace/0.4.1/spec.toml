@@ -35,6 +35,7 @@ templates = [
   { alias = "workspace-scripts", template = "idiomatic.arch/unchecked@0.1.0", file = "scripts/{script}.sh", count = { min = 0 }, description = "Workspace operational and benchmark shell scripts." },
 ]
 rules = [
+  { rule = "retired-scalar-evaluation", include = ["crates/**/*.rs"], description = "Run scalar expressions through the register VM in every crate." },
   { rule = "provider-registration", include = ["crates/edges/sdk/src/lib.rs", "crates/edges/sdk/src/factory.rs"], description = "Register caller-selected connections through the SDK factory." },
   { rule = "idiomatic.ryo.kernel/hot-operator-replays@0.1.1", include = ["crates/kernel/operators/Cargo.toml", "crates/kernel/operators/benches/performance.rs", "crates/kernel/operators/benches/suites/*.rs", "crates/kernel/operators/tests/fixtures/*/*/case.toml"], description = "Match each standalone captured operator to a registered replay and each replay to a capture." },
   { rule = "idiomatic.arch/no-adapter-dependencies@0.1.1", include = ["crates/**/Cargo.toml"], exclude = ["crates/edges/*/Cargo.toml", "**/tests/fixtures/**"], params = { adapter-packages = [] }, description = "Discover concrete adapter package names from local manifests so a registry or Git alias cannot bypass the dependency boundary." },
@@ -1098,3 +1099,14 @@ sdk = { package = "idiomatic-sh-ryo-sdk", path = "../../crates/edges/sdk" }
 '''
 then.only = ["idiomatic.arch/layer-order"]
 then.findings = [{ rule = "idiomatic.arch/layer-order", path = "tools/provider-fixtures/Cargo.toml", line = 1 }]
+
+[[scenarios]]
+id = "retired-scalar-evaluation"
+scenario = "The workspace checks both declaration paths, including code in another crate."
+given.files."crates/kernel/operators/src/schema.rs" = "pub enum FlatProjection { Fallback(Scalar) }"
+given.files."crates/engine/src/service.rs" = "pub struct ScalarEvaluationService;"
+then.only = ["retired-scalar-evaluation"]
+then.findings = [
+  { rule = "retired-scalar-evaluation", path = "crates/engine/src/service.rs", line = 1 },
+  { rule = "retired-scalar-evaluation", path = "crates/kernel/operators/src/schema.rs", line = 1 },
+]

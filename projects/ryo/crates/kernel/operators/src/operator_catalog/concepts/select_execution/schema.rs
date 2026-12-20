@@ -54,12 +54,12 @@ pub struct SeedProjection<'selection> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct SourceMask(pub u64);
 
-/// Whether a scalar expression contains a fallible pattern term whose lazy error order must hold.
+/// Whether scalar execution can raise a lazy binding or pattern fault.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Fallibility {
-    /// No fallible pattern terms occur in the expression.
+    /// No unresolved calls or rejected patterns occur in the expression.
     Pure,
-    /// Expression contains at least one fallible pattern term.
+    /// The first reached fault must remain in authored order.
     Fallible,
 }
 

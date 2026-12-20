@@ -1,3 +1,7 @@
+## 0.4.1
+
+Reject the retired scalar evaluator and projection callback variant across Ryo crates.
+
 ## 0.4.0
 
 Use the SDK as the sole edge. Require caller-selected provider registration and keep adapters out of the SDK.
