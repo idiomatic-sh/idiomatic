@@ -1,8 +1,9 @@
 //! The `demand` contract.
+use super::types::GateReader;
+use crate::operator_catalog::collections::operators::ordered_match::types::FileScope;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::types::{BoundNode, PreparedProgram, StepScope};
 use crate::steps::types::PlanNodeId;
-use ryo_table::table::types::CellWord;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 use std::cell::OnceCell;
 
@@ -13,14 +14,14 @@ pub(in crate::run_driver) trait DemandServicePort<Store: WorkerTablesServicePort
         &mut self,
         program: &PreparedProgram,
         node: PlanNodeId,
-        excluded: Option<&[CellWord]>,
+        excluded: FileScope<'_>,
     ) -> Result<(), OperatorFault>;
     /// Resolve a node that was absent from the frame.
     fn compute(
         &mut self,
         program: &PreparedProgram,
         node: PlanNodeId,
-        excluded: Option<&[CellWord]>,
+        excluded: FileScope<'_>,
     ) -> Result<(), OperatorFault>;
     /// Open the input that determines whether a physical step is needed.
     fn gate<'t>(
@@ -28,7 +29,7 @@ pub(in crate::run_driver) trait DemandServicePort<Store: WorkerTablesServicePort
         program: &PreparedProgram,
         producer: PlanNodeId,
         slot: &'t OnceCell<Store::Table>,
-    ) -> Result<Option<Store::Reader<'t>>, OperatorFault>
+    ) -> Result<GateReader<Store::Reader<'t>>, OperatorFault>
     where
         Store: 't;
     /// Execute one admitted physical step.
@@ -38,7 +39,7 @@ pub(in crate::run_driver) trait DemandServicePort<Store: WorkerTablesServicePort
         node: PlanNodeId,
         bound: &BoundNode,
         lifetime: StepScope,
-        excluded: Option<&[CellWord]>,
+        excluded: FileScope<'_>,
     ) -> Result<(), OperatorFault>;
     /// Release unprotected producer rows after the final reader has dropped.
     fn release_single_consumers(&mut self, program: &PreparedProgram, node: PlanNodeId);

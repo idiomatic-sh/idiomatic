@@ -1,5 +1,6 @@
 //! Evaluate demanded producers in dependency order.
 use super::concepts::demand::interface::DemandServicePort;
+use super::concepts::demand::types::GateReader;
 use super::interface::RunDriverServicePort;
 use crate::active_kernel::interface::ActiveKernelSessionServicePort as _;
 use crate::fact_reader::interface::FactReaderServicePort as _;
@@ -10,6 +11,7 @@ use crate::frame_owner::types::FrameLoan;
 use crate::kernels::interface::KernelsServicePort;
 use crate::kernels::types::KernelRun;
 use crate::observation::interface::ObservationServicePort;
+use crate::operator_catalog::collections::operators::ordered_match::types::FileScope;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::plan_inputs::interface::PlanInputsServicePort;
@@ -210,7 +212,7 @@ where
 {
     type Table = Store::Table;
     fn run(&mut self, program: &PreparedProgram, node: PlanNodeId) -> Result<(), OperatorFault> {
-        self.demand(program, node, None)
+        self.demand(program, node, FileScope::All)
     }
     fn as_of_excluding(
         &mut self,
@@ -227,7 +229,7 @@ where
         ) {
             return Err(OperatorFault::WrongOperation);
         }
-        self.demand(program, node, Some(excluded_files))
+        self.demand(program, node, FileScope::Excluding(excluded_files))
     }
     fn stopped(&mut self, program: &PreparedProgram, node: PlanNodeId) -> StopAnswer {
         T::File::from((
@@ -280,11 +282,12 @@ where
         &mut self,
         program: &PreparedProgram,
         node: PlanNodeId,
-        excluded: Option<&[CellWord]>,
+        excluded: FileScope<'_>,
     ) -> Result<(), OperatorFault> {
         let start = self.instruments.enter(crate::run::constants::RUN.into());
         let mark = Count::from(self.frame.0.scratch.temporaries.len());
-        let cached = excluded.is_none()
+        let unfiltered = matches!(excluded, FileScope::All);
+        let cached = unfiltered
             && !matches!(
                 StorageTable::from((&self.frame.0.scratch, node)).0,
                 NodeTable::Absent
@@ -299,7 +302,7 @@ where
             FrameLoan::from(&mut self.frame),
         ))
         .release_temporaries(mark);
-        if !cached && excluded.is_none() && outcome.is_ok() {
+        if !cached && unfiltered && outcome.is_ok() {
             self.release_single_consumers(program, node);
         }
         let count = match (outcome.is_ok(), NodeRows::from((&*self.frame.0, node))) {
@@ -314,7 +317,7 @@ where
         &mut self,
         program: &PreparedProgram,
         node: PlanNodeId,
-        excluded: Option<&[CellWord]>,
+        excluded: FileScope<'_>,
     ) -> Result<(), OperatorFault> {
         let bound = ProgramNode::try_from((program, NodeAddress::from(node)))
             .map(|bound| bound.0)
@@ -331,7 +334,7 @@ where
             );
             return Ok(());
         }
-        if excluded.is_none()
+        if matches!(excluded, FileScope::All)
             && let PrefixResolution::Ready(output) = self.try_materialize(program, node)?
         {
             let output = match output {
@@ -358,7 +361,7 @@ where
         program: &PreparedProgram,
         producer: PlanNodeId,
         slot: &'t OnceCell<Store::Table>,
-    ) -> Result<Option<Store::Reader<'t>>, OperatorFault>
+    ) -> Result<GateReader<Store::Reader<'t>>, OperatorFault>
     where
         Store: 't,
     {
@@ -378,13 +381,17 @@ where
         } else {
             self.run(program, producer)?;
             match NodeTable::from((&*self.frame.0, producer)) {
-                NodeTable::Empty => return Ok(None),
+                NodeTable::Empty => return Ok(GateReader::Empty),
                 NodeTable::Absent => return Err(OperatorFault::NotRun),
                 NodeTable::Materialized(tbl) => self.frame.0.store.read_held(slot, tbl)?,
             }
         };
 
-        Ok((usize::from(reader.rows()) != 0).then_some(reader))
+        if usize::from(reader.rows()) != 0 {
+            Ok(GateReader::Open(reader))
+        } else {
+            Ok(GateReader::Empty)
+        }
     }
     /// Execute the physical step only if its gating input has rows.
     fn execute_bound_node(
@@ -393,13 +400,13 @@ where
         node: PlanNodeId,
         bound: &BoundNode,
         lifetime: StepScope,
-        excluded: Option<&[CellWord]>,
+        excluded: FileScope<'_>,
     ) -> Result<(), OperatorFault> {
         let frame_slots = [const { OnceCell::new() }; 2];
         let primary_reader = if let Some(&Producer::Node(producer)) =
             Option::<&Producer>::from(FrameGate(program, bound))
         {
-            let Some(reader) = self.gate(program, producer, &frame_slots[0])? else {
+            let GateReader::Open(reader) = self.gate(program, producer, &frame_slots[0])? else {
                 E::Session::from((&self.driver.evaluator, FrameLoan::from(&mut self.frame)))
                     .install(node, Publication(NodeTable::Empty), lifetime);
                 self.count_run(node);
@@ -432,7 +439,10 @@ where
         let run = KernelRun {
             program,
             node,
-            excluded,
+            excluded: match excluded {
+                FileScope::All => None,
+                FileScope::Excluding(files) => Some(files),
+            },
             frame_slots: &frame_slots,
             rows_in: 0_u64.into(),
             output: NodeTable::Absent,

@@ -56,7 +56,7 @@ fn direct_projection_and_extension_recover_on_the_same_writer() {
             UnaryScratch {
                 graph: &mut GraphScratch::default(),
                 projected: &mut DistinctRows::default(),
-                numbers: &mut Vec::new(),
+                numbers: &mut ryo_table::table::types::RowBuffer::default(),
             },
         ),
         &shape,

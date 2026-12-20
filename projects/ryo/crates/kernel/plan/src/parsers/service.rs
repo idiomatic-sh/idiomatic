@@ -1,6 +1,7 @@
 //! Decode structured operator arguments from primitive values.
 
 use super::constants::POINT_TAKE_CONSTANT_ROWS;
+use super::types::{ConstantRows, ExtendedValues, OrderComparisons, OutputColumns};
 use crate::arguments::constants::{
     ARG_BOUND, ARG_BY, ARG_CAPTURE_TEXTS, ARG_DESTINATION, ARG_DIRECTION, ARG_EDGES, ARG_FROM,
     ARG_KEYS, ARG_LEFT, ARG_ORDER, ARG_OUTPUT, ARG_RIGHT, ARG_SOURCE, ARG_VALUES, BOUND_AFTER,
@@ -11,6 +12,7 @@ use crate::arguments::constants::{
 use crate::arguments::interface::ArgumentsServicePort;
 use crate::arguments::types::{ArgKeyRef, GivenArgPresence, GivenArgs};
 use crate::captures::interface::CapturesServicePort;
+use crate::captures::types::CapturedTexts;
 use crate::lower::errors::PlanLoweringError;
 use crate::parsers::interface::ParsersServicePort;
 use instrumentation::Instruments;
@@ -78,7 +80,7 @@ impl<A: ArgumentsServicePort, I: Instruments> ParsersServicePort for ParsersServ
     fn take_output_columns(
         &self,
         given: &mut GivenArgs<'_>,
-    ) -> Result<Vec<OutputColumn>, PlanLoweringError> {
+    ) -> Result<OutputColumns, PlanLoweringError> {
         let PlanConstant::Map(entries) =
             self.arguments.take_constant(given, ArgKeyRef(ARG_OUTPUT))?
         else {
@@ -103,12 +105,12 @@ impl<A: ArgumentsServicePort, I: Instruments> ParsersServicePort for ParsersServ
                 column: ColumnName::from(col.as_ref().to_owned()),
             });
         }
-        Ok(out)
+        Ok(OutputColumns(out))
     }
     fn take_extended_values(
         &self,
         given: &mut GivenArgs<'_>,
-    ) -> Result<Vec<ExtendedValue>, PlanLoweringError> {
+    ) -> Result<ExtendedValues, PlanLoweringError> {
         let PlanConstant::Map(entries) =
             self.arguments.take_constant(given, ArgKeyRef(ARG_VALUES))?
         else {
@@ -126,7 +128,7 @@ impl<A: ArgumentsServicePort, I: Instruments> ParsersServicePort for ParsersServ
         &self,
         given: &mut GivenArgs<'_>,
         columns: &[ColumnName],
-    ) -> Result<Vec<ConstantRow>, PlanLoweringError> {
+    ) -> Result<ConstantRows, PlanLoweringError> {
         // Retain the clock recorded with existing captures across the source move.
         let point = POINT_TAKE_CONSTANT_ROWS.into();
         self.instruments.measure(point, || {
@@ -170,7 +172,7 @@ impl<A: ArgumentsServicePort, I: Instruments> ParsersServicePort for ParsersServ
                 };
                 table.push(ConstantRow { cells });
             }
-            Ok(table)
+            Ok(ConstantRows(table))
         })
     }
     fn take_edges(&self, given: &mut GivenArgs<'_>) -> Result<EdgeArguments, PlanLoweringError> {
@@ -181,9 +183,11 @@ impl<A: ArgumentsServicePort, I: Instruments> ParsersServicePort for ParsersServ
                 .arguments
                 .take_column(given, ArgKeyRef(ARG_DESTINATION))?,
             keys: match self.arguments.has_arg(given, ArgKeyRef(ARG_KEYS)) {
-                GivenArgPresence::Present => {
-                    EdgeKeys::Written(self.arguments.take_columns(given, ArgKeyRef(ARG_KEYS))?)
-                }
+                GivenArgPresence::Present => EdgeKeys::Written(
+                    self.arguments
+                        .take_columns(given, ArgKeyRef(ARG_KEYS))?
+                        .into(),
+                ),
                 GivenArgPresence::Absent => EdgeKeys::Unwritten,
             },
         })
@@ -194,14 +198,17 @@ impl<A: ArgumentsServicePort, I: Instruments> ParsersServicePort for ParsersServ
     ) -> Result<GroupOrderArguments, PlanLoweringError> {
         Ok(GroupOrderArguments {
             from: self.arguments.take_step(given, ArgKeyRef(ARG_FROM))?,
-            keys: self.arguments.take_columns(given, ArgKeyRef(ARG_KEYS))?,
+            keys: self
+                .arguments
+                .take_columns(given, ArgKeyRef(ARG_KEYS))?
+                .into(),
             order: self.arguments.take_column(given, ArgKeyRef(ARG_ORDER))?,
         })
     }
     fn take_order_by(
         &self,
         given: &mut GivenArgs<'_>,
-    ) -> Result<Vec<OrderComparison>, PlanLoweringError> {
+    ) -> Result<OrderComparisons, PlanLoweringError> {
         let PlanConstant::List(items) = self.arguments.take_constant(given, ArgKeyRef(ARG_BY))?
         else {
             return Err(self.arguments.arg_err(given, ArgKeyRef(ARG_BY)));
@@ -244,7 +251,7 @@ impl<A: ArgumentsServicePort, I: Instruments> ParsersServicePort for ParsersServ
                 direction,
             });
         }
-        Ok(out)
+        Ok(OrderComparisons(out))
     }
 }
 
@@ -252,9 +259,9 @@ impl<A: ArgumentsServicePort, I: Instruments> CapturesServicePort for ParsersSer
     fn take_capture_texts(
         &self,
         given: &mut GivenArgs<'_>,
-    ) -> Result<Vec<CapturedText>, PlanLoweringError> {
+    ) -> Result<CapturedTexts, PlanLoweringError> {
         if self.arguments.has_arg(given, ArgKeyRef(ARG_CAPTURE_TEXTS)) == GivenArgPresence::Absent {
-            return Ok(Vec::new());
+            return Ok(CapturedTexts::default());
         }
         let PlanConstant::Map(entries) = self
             .arguments
@@ -272,6 +279,6 @@ impl<A: ArgumentsServicePort, I: Instruments> CapturesServicePort for ParsersSer
                 output: ColumnName::from(String::from(output)),
             });
         }
-        Ok(out)
+        Ok(CapturedTexts(out))
     }
 }

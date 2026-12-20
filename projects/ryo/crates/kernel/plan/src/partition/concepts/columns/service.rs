@@ -6,7 +6,8 @@ use crate::lower::types::SchemaResolution;
 use crate::expansion::types::RuleEmit;
 use crate::expansion::types::Steps;
 use crate::partition::concepts::columns::types::{
-    Constantness, EqualityPair, Locality, ResolvedColumn, ShapeMatch, StepReach, SubjectUse,
+    Constantness, EqualityPair, FlattenedCondition, Locality, ResolvedColumn, ShapeMatch,
+    StepReach, StepSet, SubjectUse, SubjectUses,
 };
 use crate::partition::types::{CrossingKey, KeyBytes};
 use instrumentation::Instruments;
@@ -28,7 +29,6 @@ use ryo_table::table::types::CellKind;
 use ryo_table::table::types::Count;
 use ryo_table::table::types::NameText;
 use ryo_table::table::types::ShapeColumn;
-use std::collections::BTreeSet;
 
 /// Merge one downstream observation into the subject-use lattice.
 fn observe_subject(state: &mut SubjectUse, column: Option<ColumnNumber>) {
@@ -80,8 +80,8 @@ impl<I: Instruments> ColumnsServicePort for ColumnsService<I> {
     fn constant_at(&self, literal: &[Constantness], step: StepNumber) -> Constantness {
         constant_at(literal, step)
     }
-    fn flattened_condition<'v>(&self, condition: &'v RowCondition) -> Vec<&'v PlanExpression> {
-        flattened_condition(condition)
+    fn flattened_condition<'v>(&self, condition: &'v RowCondition) -> FlattenedCondition<'v> {
+        FlattenedCondition(flattened_condition(condition))
     }
     fn equality_columns(
         &self,
@@ -139,8 +139,8 @@ impl<I: Instruments> ColumnsServicePort for ColumnsService<I> {
         &self,
         steps: &Steps,
         rule: RuleOrdinal,
-        cut: &BTreeSet<StepNumber>,
-    ) -> Vec<SubjectUse> {
+        cut: &StepSet,
+    ) -> SubjectUses {
         self.instruments.measure(
             concat!(module_path!(), stringify!(::compute_subject_scopes)).into(),
             || {
@@ -183,7 +183,7 @@ impl<I: Instruments> ColumnsServicePort for ColumnsService<I> {
                         }
                     }
                 }
-                uses
+                SubjectUses(uses)
             },
         )
     }

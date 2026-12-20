@@ -132,6 +132,82 @@ pub struct FragmentProgram {
     pub result: FragmentReturn,
 }
 
+/// Parsed fragment programs keyed by their logical module source ids.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FragmentPrograms(pub BTreeMap<QuerySourceId, FragmentProgram>);
+
+impl core::ops::Deref for FragmentPrograms {
+    type Target = BTreeMap<QuerySourceId, FragmentProgram>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl core::ops::DerefMut for FragmentPrograms {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl From<BTreeMap<QuerySourceId, FragmentProgram>> for FragmentPrograms {
+    fn from(value: BTreeMap<QuerySourceId, FragmentProgram>) -> Self {
+        Self(value)
+    }
+}
+
+impl From<FragmentPrograms> for BTreeMap<QuerySourceId, FragmentProgram> {
+    fn from(value: FragmentPrograms) -> Self {
+        value.0
+    }
+}
+
+impl IntoIterator for FragmentPrograms {
+    type Item = (QuerySourceId, FragmentProgram);
+    type IntoIter = std::collections::btree_map::IntoIter<QuerySourceId, FragmentProgram>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a FragmentPrograms {
+    type Item = (&'a QuerySourceId, &'a FragmentProgram);
+    type IntoIter = std::collections::btree_map::Iter<'a, QuerySourceId, FragmentProgram>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a mut FragmentPrograms {
+    type Item = (&'a QuerySourceId, &'a mut FragmentProgram);
+    type IntoIter = std::collections::btree_map::IterMut<'a, QuerySourceId, FragmentProgram>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter_mut()
+    }
+}
+
+impl FromIterator<(QuerySourceId, FragmentProgram)> for FragmentPrograms {
+    fn from_iter<T>(iter: T) -> Self
+    where
+        T: IntoIterator<Item = (QuerySourceId, FragmentProgram)>,
+    {
+        Self(iter.into_iter().collect())
+    }
+}
+
+impl Extend<(QuerySourceId, FragmentProgram)> for FragmentPrograms {
+    fn extend<T>(&mut self, iter: T)
+    where
+        T: IntoIterator<Item = (QuerySourceId, FragmentProgram)>,
+    {
+        self.0.extend(iter);
+    }
+}
+
 /// Parsed root and module syntax before query-language linking runs.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ParsedQueryBundle {

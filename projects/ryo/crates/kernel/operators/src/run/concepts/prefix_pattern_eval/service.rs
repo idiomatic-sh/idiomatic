@@ -36,7 +36,7 @@ struct HopExecState<'a> {
     /// Hit tuples shared with the active pattern.
     hit_positions: &'a mut Vec<Position>,
     /// Stack for nested descendants.
-    desc_stack: &'a mut Vec<Position>,
+    desc_stack: &'a mut crate::prefix::types::PositionStack,
     /// Span validation for each kind and extent.
     span_epochs: &'a mut SpanEpochs,
 }

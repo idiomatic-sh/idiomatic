@@ -369,7 +369,10 @@ impl<S, P, I: Instruments> PrefixSnapshotService<S, P, I> {
 impl<S: StepSnapshotServicePort, P: PrefixPatternSnapshotServicePort, I: Instruments>
     PrefixSnapshotServicePort for PrefixSnapshotService<S, P, I>
 {
-    fn snap_matchers(&self, matchers: &[PrefixMatcher]) -> Vec<PrefixMatcherSnapshot> {
+    fn snap_matchers(
+        &self,
+        matchers: &[PrefixMatcher],
+    ) -> crate::snapshot::schema::PrefixMatcherSnapshots {
         matchers
             .iter()
             .map(|matcher| PrefixMatcherSnapshot {
@@ -504,7 +507,7 @@ impl<S: StepSnapshotServicePort, P: PrefixPatternSnapshotServicePort, I: Instrum
                         .collect(),
                     byte_predicates,
                     const_texts,
-                    matchers,
+                    matchers: matchers.0,
                     node_bindings,
                     node_matchers,
                 }

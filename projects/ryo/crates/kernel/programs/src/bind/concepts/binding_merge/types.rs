@@ -1,4 +1,5 @@
 //! Merge slots, step-phase classification tags, and merged preparation results.
+use crate::bind::concepts::classification::types::PreparedAttempt;
 use crate::bind::types::{BindEntry, FilledRead, TreeNeed};
 use crate::load::errors::RuleRefusal;
 use crate::load::types::LoadedRuleBinding;
@@ -146,6 +147,261 @@ pub struct PublishedEntry {
     pub entry: BindEntry,
     /// Present only when this binding has at least one deferred tail-only filled relation or tree need.
     pub tail_split: PublishedReads,
+}
+
+/// Ordered binding slots prior to merged preparation.
+#[repr(transparent)]
+#[derive(Debug, Default)]
+pub struct BindingSlots(pub Vec<BindingSlot>);
+
+impl core::ops::Deref for BindingSlots {
+    type Target = Vec<BindingSlot>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl core::ops::DerefMut for BindingSlots {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl From<Vec<BindingSlot>> for BindingSlots {
+    fn from(value: Vec<BindingSlot>) -> Self {
+        Self(value)
+    }
+}
+
+impl From<BindingSlots> for Vec<BindingSlot> {
+    fn from(value: BindingSlots) -> Self {
+        value.0
+    }
+}
+
+impl AsRef<[BindingSlot]> for BindingSlots {
+    fn as_ref(&self) -> &[BindingSlot] {
+        &self.0
+    }
+}
+
+impl IntoIterator for BindingSlots {
+    type Item = BindingSlot;
+    type IntoIter = std::vec::IntoIter<BindingSlot>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a BindingSlots {
+    type Item = &'a BindingSlot;
+    type IntoIter = std::slice::Iter<'a, BindingSlot>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a mut BindingSlots {
+    type Item = &'a mut BindingSlot;
+    type IntoIter = std::slice::IterMut<'a, BindingSlot>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter_mut()
+    }
+}
+
+impl FromIterator<BindingSlot> for BindingSlots {
+    fn from_iter<T>(iter: T) -> Self
+    where
+        T: IntoIterator<Item = BindingSlot>,
+    {
+        Self(iter.into_iter().collect())
+    }
+}
+
+impl Extend<BindingSlot> for BindingSlots {
+    fn extend<T>(&mut self, iter: T)
+    where
+        T: IntoIterator<Item = BindingSlot>,
+    {
+        self.0.extend(iter);
+    }
+}
+
+/// Surviving binding attempts submitted for merged preparation.
+#[repr(transparent)]
+#[derive(Debug, Default)]
+pub struct PreparedAttempts(pub Vec<PreparedAttempt>);
+
+impl core::ops::Deref for PreparedAttempts {
+    type Target = Vec<PreparedAttempt>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl core::ops::DerefMut for PreparedAttempts {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl From<Vec<PreparedAttempt>> for PreparedAttempts {
+    fn from(value: Vec<PreparedAttempt>) -> Self {
+        Self(value)
+    }
+}
+
+impl From<PreparedAttempts> for Vec<PreparedAttempt> {
+    fn from(value: PreparedAttempts) -> Self {
+        value.0
+    }
+}
+
+impl AsRef<[PreparedAttempt]> for PreparedAttempts {
+    fn as_ref(&self) -> &[PreparedAttempt] {
+        &self.0
+    }
+}
+
+impl IntoIterator for PreparedAttempts {
+    type Item = PreparedAttempt;
+    type IntoIter = std::vec::IntoIter<PreparedAttempt>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a PreparedAttempts {
+    type Item = &'a PreparedAttempt;
+    type IntoIter = std::slice::Iter<'a, PreparedAttempt>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a mut PreparedAttempts {
+    type Item = &'a mut PreparedAttempt;
+    type IntoIter = std::slice::IterMut<'a, PreparedAttempt>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter_mut()
+    }
+}
+
+impl FromIterator<PreparedAttempt> for PreparedAttempts {
+    fn from_iter<T>(iter: T) -> Self
+    where
+        T: IntoIterator<Item = PreparedAttempt>,
+    {
+        Self(iter.into_iter().collect())
+    }
+}
+
+impl Extend<PreparedAttempt> for PreparedAttempts {
+    fn extend<T>(&mut self, iter: T)
+    where
+        T: IntoIterator<Item = PreparedAttempt>,
+    {
+        self.0.extend(iter);
+    }
+}
+
+/// Published binding entries reconciled in original request order.
+#[repr(transparent)]
+#[derive(Debug, Default)]
+pub struct PublishedEntries(pub Vec<PublishedEntry>);
+
+impl core::ops::Deref for PublishedEntries {
+    type Target = Vec<PublishedEntry>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl core::ops::DerefMut for PublishedEntries {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl From<Vec<PublishedEntry>> for PublishedEntries {
+    fn from(value: Vec<PublishedEntry>) -> Self {
+        Self(value)
+    }
+}
+
+impl From<PublishedEntries> for Vec<PublishedEntry> {
+    fn from(value: PublishedEntries) -> Self {
+        value.0
+    }
+}
+
+impl AsRef<[PublishedEntry]> for PublishedEntries {
+    fn as_ref(&self) -> &[PublishedEntry] {
+        &self.0
+    }
+}
+
+impl<T, const N: usize> PartialEq<[T; N]> for PublishedEntries
+where
+    PublishedEntry: PartialEq<T>,
+{
+    fn eq(&self, other: &[T; N]) -> bool {
+        self.0.as_slice() == other.as_slice()
+    }
+}
+
+impl IntoIterator for PublishedEntries {
+    type Item = PublishedEntry;
+    type IntoIter = std::vec::IntoIter<PublishedEntry>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a PublishedEntries {
+    type Item = &'a PublishedEntry;
+    type IntoIter = std::slice::Iter<'a, PublishedEntry>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a mut PublishedEntries {
+    type Item = &'a mut PublishedEntry;
+    type IntoIter = std::slice::IterMut<'a, PublishedEntry>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter_mut()
+    }
+}
+
+impl FromIterator<PublishedEntry> for PublishedEntries {
+    fn from_iter<T>(iter: T) -> Self
+    where
+        T: IntoIterator<Item = PublishedEntry>,
+    {
+        Self(iter.into_iter().collect())
+    }
+}
+
+impl Extend<PublishedEntry> for PublishedEntries {
+    fn extend<T>(&mut self, iter: T)
+    where
+        T: IntoIterator<Item = PublishedEntry>,
+    {
+        self.0.extend(iter);
+    }
 }
 
 /// Cut after selecting the complete or file-only slice.

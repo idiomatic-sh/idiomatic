@@ -3,7 +3,9 @@ use super::interface::{FlatCompilerServicePort, FlatEvalServicePort};
 use super::schema::SelectScanPlan;
 use super::schema::{Check, FlatCheck, FlatCol, FlatProj, FlatProjection, FlatVerdict};
 use crate::compare::schema::ScalarCell;
-use crate::compare::types::{Comparator, LiteralWord, Membership, Scalar, SymbolSet};
+use crate::compare::types::{
+    Comparator, LiteralWord, Membership, Scalar, SourceColumns, SymbolSet,
+};
 use crate::kernels::concepts::flat_eval::schema::SelectionFilter;
 use crate::kernels::concepts::flat_rows::interface::FlatRowsServicePort as _;
 use crate::operator_catalog::collections::operators::select::types::{
@@ -30,7 +32,10 @@ impl ColumnRead for SliceCol<'_> {
 }
 
 /// Use the same compiler loan as the production selection worker.
-pub(crate) fn open_compiler<'a, W, C>(worker: &'a W, columns: &'a [Vec<C>]) -> W::Compiler<'a, C>
+pub(crate) fn open_compiler<'a, W, C>(
+    worker: &'a W,
+    columns: &'a [SourceColumns<C>],
+) -> W::Compiler<'a, C>
 where
     W: FlatEvalServicePort,
     C: ColumnRead,
@@ -46,7 +51,10 @@ fn compiled_checks_cover_equalities_and_nulls() {
     let worker = super::factory::new(Off);
     let left_vals = [10_u64, 20, u64::MAX, (-5_i64).cast_unsigned()];
     let right_vals = [10_u64, 30, u64::MAX, 5];
-    let columns = [vec![SliceCol(&left_vals), SliceCol(&right_vals)]];
+    let columns = [SourceColumns(vec![
+        SliceCol(&left_vals),
+        SliceCol(&right_vals),
+    ])];
     let compiler = open_compiler(&worker, &columns);
 
     let col_eq_col = Scalar::Compare(
@@ -137,7 +145,7 @@ fn compiled_checks_cover_equalities_and_nulls() {
 fn compiled_checks_cover_member_sets() {
     let worker = super::factory::new(Off);
     let left_vals = [10_u64, 20, u64::MAX, 30];
-    let columns = [vec![SliceCol(&left_vals)]];
+    let columns = [SourceColumns(vec![SliceCol(&left_vals)])];
     let compiler = open_compiler(&worker, &columns);
     let set = [10, 20].into_iter().map(LiteralWord).collect::<SymbolSet>();
     let in_set = Scalar::MemberSet(
@@ -199,7 +207,10 @@ fn compiled_checks_cover_orderings_and_constants() {
     let worker = super::factory::new(Off);
     let left_vals = [10_u64, 20, u64::MAX, (-5_i64).cast_unsigned()];
     let right_vals = [10_u64, 30, u64::MAX, 5];
-    let columns = [vec![SliceCol(&left_vals), SliceCol(&right_vals)]];
+    let columns = [SourceColumns(vec![
+        SliceCol(&left_vals),
+        SliceCol(&right_vals),
+    ])];
     let compiler = open_compiler(&worker, &columns);
 
     let always_true = Scalar::Value(CellKind::Flag, 1.into());
@@ -264,7 +275,7 @@ fn compiled_checks_cover_orderings_and_constants() {
 
 #[test]
 fn compiled_projections_preserve_values_and_propagate_faults() {
-    let columns = [vec![SliceCol(&[10, 20])]];
+    let columns = [SourceColumns(vec![SliceCol(&[10, 20])])];
     let proj_exprs = vec![
         Scalar::Column(0.into(), 0.into(), CellKind::Node),
         Scalar::Value(CellKind::Number, 42.into()),
@@ -405,7 +416,7 @@ struct ExpectedPlan<'a> {
 }
 impl PartialEq<ExpectedPlan<'_>> for SelectScanPlan<'_, DirectCol<'_>> {
     fn eq(&self, other: &ExpectedPlan<'_>) -> bool {
-        self.candidates == &other.candidates && self.checks == other.checks
+        self.candidates == &other.candidates && self.checks.as_slice() == other.checks
     }
 }
 
@@ -415,7 +426,7 @@ where
 {
     assert_eq!(service.observer().scope, "flat compiler");
     let source = [10_u64, 20, 10].map(CellWord::from);
-    let columns = &[vec![DirectCol(&source)]][..];
+    let columns = &[SourceColumns(vec![DirectCol(&source)])][..];
     let selection = selection();
     let one = 1_usize.into();
     let full = SelectionFilter::from((&selection, one, None)).0;
@@ -445,11 +456,15 @@ where
     let no = Scalar::Value(CellKind::Flag, 0.into());
     let rejects = [ExpectedCheck::Reject];
     assert_eq!(
-        W::Compiler::from((service, columns)).compile_checks(&[&yes, &no]),
+        W::Compiler::from((service, columns))
+            .compile_checks(&[&yes, &no])
+            .as_slice(),
         rejects
     );
     assert_eq!(
-        W::Compiler::from((service, columns)).compile_checks(&[&selection.condition, &yes]),
+        W::Compiler::from((service, columns))
+            .compile_checks(&[&selection.condition, &yes])
+            .as_slice(),
         equality
     );
     let outputs = [
@@ -457,13 +472,17 @@ where
         ExpectedProjection::Fallback(&selection.values[1]),
     ];
     assert_eq!(
-        W::Compiler::from((service, columns)).compile_projections(&selection.values),
+        W::Compiler::from((service, columns))
+            .compile_projections(&selection.values)
+            .as_slice(),
         outputs
     );
     let values = [Scalar::Value(CellKind::Number, 43.into())];
     let constant = [ExpectedProjection::Literal(43.into())];
     assert_eq!(
-        W::Compiler::from((service, columns)).compile_projections(&values),
+        W::Compiler::from((service, columns))
+            .compile_projections(&values)
+            .as_slice(),
         constant
     );
     check_compiler(&W::Compiler::from((service, columns)));
@@ -473,7 +492,7 @@ where
 fn the_plan_checks_and_projections_borrow_the_original_column() {
     let worker = super::factory::new(Off);
     let symbols = [10_u64, 20, 10].map(CellWord::from);
-    let columns = [vec![DirectCol(&symbols)]];
+    let columns = [SourceColumns(vec![DirectCol(&symbols)])];
     let service = open_compiler(&worker, &columns);
     let selection = selection();
     let plan =
@@ -539,7 +558,7 @@ fn check_compiler<'a>(service: &impl FlatCompilerServicePort<'a, DirectCol<'a>>)
         ExpectedCheck::Fallback(&residual),
     ];
     let checks = service.compile_checks(&[&selection.condition, &residual]);
-    assert_eq!(checks, expected);
+    assert_eq!(checks.as_slice(), expected);
     let mut calls = Vec::new();
     let mut fallback = |term: &Scalar, rows: &[RowNumber]| {
         calls.push(u32::from(rows[0]));
@@ -597,7 +616,10 @@ fn check_compiler<'a>(service: &impl FlatCompilerServicePort<'a, DirectCol<'a>>)
 fn bucket_exemption_does_not_cross_inputs_or_columns() {
     let left = [10_u64, 20].map(CellWord::from);
     let right = [20_u64, 30].map(CellWord::from);
-    let columns = [vec![DirectCol(&left)], vec![DirectCol(&right)]];
+    let columns = [
+        SourceColumns(vec![DirectCol(&left)]),
+        SourceColumns(vec![DirectCol(&right)]),
+    ];
     let worker = super::factory::new(Off);
     let compiler = open_compiler(&worker, &columns);
     let select = selection();
@@ -612,7 +634,10 @@ fn bucket_exemption_does_not_cross_inputs_or_columns() {
                 key: 10.into()
             }
         );
-        assert_eq!(plan.checks, [ExpectedCheck::Equals(&left, 10.into())]);
+        assert_eq!(
+            plan.checks.as_slice(),
+            [ExpectedCheck::Equals(&left, 10.into())]
+        );
         let mut fallback = never_fallback;
         let mut predicate = compiler.predicate()(&plan.checks, &mut fallback);
         assert_eq!(

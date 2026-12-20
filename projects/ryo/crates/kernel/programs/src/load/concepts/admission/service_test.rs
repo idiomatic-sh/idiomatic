@@ -6,7 +6,7 @@ use crate::cases::base;
 use crate::cases::catalog_rel;
 use crate::cases::file_span_shape;
 use crate::cases::plan_rel;
-use crate::load::concepts::catalog_parse::types::RuleOrderEntry;
+use crate::load::concepts::catalog_parse::types::{PreRefusedRules, RuleOrderEntry};
 use crate::load::errors::RuleRefusal;
 use crate::load::types::Admission;
 use crate::load::types::CompactCatalog;
@@ -232,7 +232,7 @@ fn check(service: &impl AdmissionServicePort) {
         vec![cases::simple_rule(ordinal, 0, RuleCut::FileLocal)],
         Vec::new(),
     );
-    let refused = HashMap::new();
+    let refused = PreRefusedRules::default();
     let observed = [RuleOrderEntry {
         ordinal,
         role: RuleRole::Observed,
@@ -465,7 +465,7 @@ fn classify_load_candidates_preserves_early_refusals_and_dense_worker_order() {
                 RuleRole::Emits
             },
         });
-    let refused = HashMap::from([(ids[5], RuleRefusal::NoEngineSchema)]);
+    let refused = PreRefusedRules(HashMap::from([(ids[5], RuleRefusal::NoEngineSchema)]));
     let classified = service.classify_load_candidates(&plan, &order, &refused);
     let [first_worker, second_worker] = classified.workers.as_slice() else {
         panic!("expected two accepted workers");

@@ -80,7 +80,9 @@ impl<
         symbols: &mut Dictionary,
     ) -> Result<PreparedProgram, OperatorFault> {
         let mut graph = self.binding.build_graph(logical, symbols)?;
-        let admission_faults = self.bind_steps(&mut graph, kind_words, symbols)?;
+        let admission_faults = crate::prepare::types::AdmissionFaults(
+            self.bind_steps(&mut graph, kind_words, symbols)?,
+        );
         self.binding
             .demands()
             .collect_demands(&mut graph, logical, &admission_faults)?;

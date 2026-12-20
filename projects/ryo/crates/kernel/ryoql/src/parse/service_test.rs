@@ -4,6 +4,7 @@ use crate::cases_test::FRAGMENT;
 use crate::cases_test::ROOT;
 use crate::parse::interface::ParseServicePort;
 use crate::parse::types::RuleProgram;
+use crate::parse::types::RulePrograms;
 use crate::parse::types::RuleText;
 use crate::parse::types::UnreadFragment;
 use crate::query_tokens::types::QueryOrigin;
@@ -81,7 +82,7 @@ enum RuleAnswer {
     Missing,
 }
 
-impl PartialEq<RuleAnswer> for Vec<RuleProgram> {
+impl PartialEq<RuleAnswer> for RulePrograms {
     fn eq(&self, other: &RuleAnswer) -> bool {
         match (self.as_slice(), other) {
             ([RuleProgram::Parsed(root)], RuleAnswer::Hits) => {

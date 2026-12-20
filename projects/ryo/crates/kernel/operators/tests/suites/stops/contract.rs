@@ -199,7 +199,7 @@ impl<'a, F, Prefix, S: WorkerTablesServicePort, P, R>
         }
     }
 }
-impl<F> StopFileServicePort for SelectedNode<'_, F> {
+impl<F: ScalarSelectionServicePort> StopFileServicePort for SelectedNode<'_, F> {
     type Selection = F;
     fn stopped(&mut self, _: &PreparedProgram, node: PlanNodeId) -> StopAnswer {
         if node == self.node {

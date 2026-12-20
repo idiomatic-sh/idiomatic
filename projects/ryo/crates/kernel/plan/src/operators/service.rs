@@ -10,7 +10,7 @@ use crate::arguments::constants::{
 };
 use crate::arguments::interface::ArgumentsServicePort;
 use crate::arguments::types::{
-    ArgKeyRef, GivenArgPresence, GivenArgs, LoweredArg, OperatorSpelling,
+    ArgKeyRef, GivenArgPresence, GivenArgs, LoweredArgs, OperatorSpelling,
 };
 use crate::lower::errors::PlanLoweringError;
 use crate::lower::errors::WrittenText;
@@ -44,7 +44,6 @@ use ryo_operators::operator_catalog::types::SharedRows;
 use ryo_operators::operator_catalog::types::UnionArguments;
 use ryo_operators::operator_catalog::types::WordsArguments;
 use ryo_operators::operator_catalog::types::WorklistArguments;
-use ryo_operators::steps::types::StepNumber;
 
 /// Build typed operator calls and reject unconsumed arguments.
 #[derive(Debug)]
@@ -82,7 +81,7 @@ impl<A: ArgumentsServicePort, P: ParsersServicePort, T: TextOpsServicePort, I: I
         Ok(match op_name {
             OperatorName::GroupCount => OperatorCall::GroupCount(GroupCountArguments {
                 from: self.arguments.take_step(given, ArgKeyRef(ARG_FROM))?,
-                keys: self.arguments.take_columns(given, ArgKeyRef(ARG_KEYS))?,
+                keys: self.arguments.take_columns(given, ArgKeyRef(ARG_KEYS))?.0,
                 count: self.arguments.take_column(given, ArgKeyRef(ARG_COUNT))?,
                 distinct: match self
                     .arguments
@@ -94,7 +93,7 @@ impl<A: ArgumentsServicePort, P: ParsersServicePort, T: TextOpsServicePort, I: I
             }),
             OperatorName::GroupDigest => OperatorCall::GroupDigest(GroupDigestArguments {
                 from: self.arguments.take_step(given, ArgKeyRef(ARG_FROM))?,
-                keys: self.arguments.take_columns(given, ArgKeyRef(ARG_KEYS))?,
+                keys: self.arguments.take_columns(given, ArgKeyRef(ARG_KEYS))?.0,
                 distinct: self.arguments.take_column(given, ArgKeyRef(ARG_DISTINCT))?,
                 digest: self.arguments.take_column(given, ArgKeyRef(ARG_DIGEST))?,
                 count: self.arguments.take_column(given, ArgKeyRef(ARG_COUNT))?,
@@ -103,30 +102,36 @@ impl<A: ArgumentsServicePort, P: ParsersServicePort, T: TextOpsServicePort, I: I
             OperatorName::GroupMax => OperatorCall::GroupMax(self.parsers.take_group_order(given)?),
             OperatorName::GroupOrdinal => OperatorCall::GroupOrdinal(GroupOrdinalArguments {
                 from: self.arguments.take_step(given, ArgKeyRef(ARG_FROM))?,
-                keys: self.arguments.take_columns(given, ArgKeyRef(ARG_KEYS))?,
+                keys: self.arguments.take_columns(given, ArgKeyRef(ARG_KEYS))?.0,
                 order: self.arguments.take_column(given, ArgKeyRef(ARG_ORDER))?,
                 output: self.arguments.take_column(given, ArgKeyRef(ARG_OUTPUT))?,
             }),
             OperatorName::Order => OperatorCall::Order(OrderArguments {
                 from: self.arguments.take_step(given, ArgKeyRef(ARG_FROM))?,
-                keys: self.arguments.take_columns(given, ArgKeyRef(ARG_KEYS))?,
-                by: self.parsers.take_order_by(given)?,
+                keys: self.arguments.take_columns(given, ArgKeyRef(ARG_KEYS))?.0,
+                by: self.parsers.take_order_by(given)?.0,
                 position: self.arguments.take_column(given, ArgKeyRef(ARG_POSITION))?,
                 rank: self.arguments.take_column(given, ArgKeyRef(ARG_RANK))?,
                 step: self.arguments.take_column(given, ArgKeyRef(ARG_STEP))?,
             }),
             OperatorName::Project => OperatorCall::Project(ProjectArguments {
                 from: self.arguments.take_step(given, ArgKeyRef(ARG_FROM))?,
-                columns: self.arguments.take_columns(given, ArgKeyRef(ARG_COLUMNS))?,
+                columns: self
+                    .arguments
+                    .take_columns(given, ArgKeyRef(ARG_COLUMNS))?
+                    .0,
             }),
             OperatorName::Extend => OperatorCall::Extend(ExtendArguments {
                 from: self.arguments.take_step(given, ArgKeyRef(ARG_FROM))?,
-                values: self.parsers.take_extended_values(given)?,
+                values: self.parsers.take_extended_values(given)?.0,
             }),
             OperatorName::Rows => {
                 let columns = self.arguments.take_columns(given, ArgKeyRef(ARG_COLUMNS))?;
                 let rows = self.parsers.take_constant_rows(given, &columns)?;
-                OperatorCall::Rows(SharedRows::from(RowsArguments { rows, columns }))
+                OperatorCall::Rows(SharedRows::from(RowsArguments {
+                    rows: rows.0,
+                    columns: columns.0,
+                }))
             }
             OperatorName::Rank => OperatorCall::Rank(RankArguments {
                 from: self.arguments.take_step(given, ArgKeyRef(ARG_FROM))?,
@@ -170,10 +175,14 @@ impl<A: ArgumentsServicePort, P: ParsersServicePort, T: TextOpsServicePort, I: I
         Ok(OperatorCall::AsOf(AsOfArguments {
             left: self.arguments.take_step(given, ArgKeyRef(ARG_LEFT))?,
             right: self.arguments.take_step(given, ArgKeyRef(ARG_RIGHT))?,
-            left_on: self.arguments.take_columns(given, ArgKeyRef(ARG_LEFT_ON))?,
+            left_on: self
+                .arguments
+                .take_columns(given, ArgKeyRef(ARG_LEFT_ON))?
+                .into(),
             right_on: self
                 .arguments
-                .take_columns(given, ArgKeyRef(ARG_RIGHT_ON))?,
+                .take_columns(given, ArgKeyRef(ARG_RIGHT_ON))?
+                .into(),
             left_order: self
                 .arguments
                 .take_column(given, ArgKeyRef(ARG_LEFT_ORDER))?,
@@ -181,7 +190,7 @@ impl<A: ArgumentsServicePort, P: ParsersServicePort, T: TextOpsServicePort, I: I
                 .arguments
                 .take_column(given, ArgKeyRef(ARG_RIGHT_ORDER))?,
             bound: self.parsers.take_bound(given)?,
-            output: self.parsers.take_output_columns(given)?,
+            output: self.parsers.take_output_columns(given)?.into(),
         }))
     }
 
@@ -193,17 +202,21 @@ impl<A: ArgumentsServicePort, P: ParsersServicePort, T: TextOpsServicePort, I: I
         Ok(OperatorCall::OrderedMatch(OrderedMatchArguments {
             left: self.arguments.take_step(given, ArgKeyRef(ARG_LEFT))?,
             right: self.arguments.take_step(given, ArgKeyRef(ARG_RIGHT))?,
-            left_on: self.arguments.take_columns(given, ArgKeyRef(ARG_LEFT_ON))?,
+            left_on: self
+                .arguments
+                .take_columns(given, ArgKeyRef(ARG_LEFT_ON))?
+                .into(),
             right_on: self
                 .arguments
-                .take_columns(given, ArgKeyRef(ARG_RIGHT_ON))?,
+                .take_columns(given, ArgKeyRef(ARG_RIGHT_ON))?
+                .into(),
             left_order: self
                 .arguments
                 .take_column(given, ArgKeyRef(ARG_LEFT_ORDER))?,
             right_order: self
                 .arguments
                 .take_column(given, ArgKeyRef(ARG_RIGHT_ORDER))?,
-            output: self.parsers.take_output_columns(given)?,
+            output: self.parsers.take_output_columns(given)?.into(),
         }))
     }
 
@@ -222,15 +235,21 @@ impl<A: ArgumentsServicePort, P: ParsersServicePort, T: TextOpsServicePort, I: I
                 .take_column(given, ArgKeyRef(ARG_DESTINATION))?,
             order: self.arguments.take_column(given, ArgKeyRef(ARG_ORDER))?,
             edge: self.arguments.take_column(given, ArgKeyRef(ARG_EDGE))?,
-            keys: self.arguments.take_columns(given, ArgKeyRef(ARG_KEYS))?,
+            keys: self
+                .arguments
+                .take_columns(given, ArgKeyRef(ARG_KEYS))?
+                .into(),
             output: self.arguments.take_column(given, ArgKeyRef(ARG_OUTPUT))?,
         }))
     }
 
     /// Build `worklist` operator call from consumed arguments.
     fn build_worklist(&self, given: &mut GivenArgs<'_>) -> Result<OperatorCall, PlanLoweringError> {
-        let keys = match self.arguments.has_arg(given, ArgKeyRef(ARG_KEYS)) {
-            GivenArgPresence::Present => self.arguments.take_columns(given, ArgKeyRef(ARG_KEYS))?,
+        let keys: Vec<_> = match self.arguments.has_arg(given, ArgKeyRef(ARG_KEYS)) {
+            GivenArgPresence::Present => self
+                .arguments
+                .take_columns(given, ArgKeyRef(ARG_KEYS))?
+                .into(),
             GivenArgPresence::Absent => Vec::new(),
         };
         Ok(OperatorCall::Worklist(WorklistArguments {
@@ -263,16 +282,16 @@ impl<A: ArgumentsServicePort, P: ParsersServicePort, T: TextOpsServicePort, I: I
         &self,
         lookup: OperatorLookup,
         operator: OperatorSpelling<'_>,
-        arguments: Vec<LoweredArg>,
-        written_inputs: Vec<StepNumber>,
+        arguments: LoweredArgs,
+        written_inputs: StepInputs,
     ) -> Result<OperatorCall, PlanLoweringError> {
         // Retain the clock recorded with existing captures across the source move.
         let point = POINT_BUILD_OPERATOR_CALL.into();
         self.instruments.measure(point, || {
             let mut given = GivenArgs {
                 operator,
-                arguments,
-                written_inputs,
+                arguments: arguments.into(),
+                written_inputs: written_inputs.0,
             };
             let OperatorLookup::Named(op_name) = lookup else {
                 return Err(unknown_operator(operator));
@@ -298,10 +317,12 @@ impl<A: ArgumentsServicePort, P: ParsersServicePort, T: TextOpsServicePort, I: I
                     right: self.arguments.take_step(&mut given, ArgKeyRef(ARG_RIGHT))?,
                     left_on: self
                         .arguments
-                        .take_columns(&mut given, ArgKeyRef(ARG_LEFT_ON))?,
+                        .take_columns(&mut given, ArgKeyRef(ARG_LEFT_ON))?
+                        .into(),
                     right_on: self
                         .arguments
-                        .take_columns(&mut given, ArgKeyRef(ARG_RIGHT_ON))?,
+                        .take_columns(&mut given, ArgKeyRef(ARG_RIGHT_ON))?
+                        .into(),
                 }),
                 OperatorName::AsOf => self.build_as_of(&mut given)?,
                 OperatorName::OrderedMatch => self.build_ordered_match(&mut given)?,

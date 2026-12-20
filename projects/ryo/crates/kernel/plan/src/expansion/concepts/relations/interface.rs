@@ -1,5 +1,7 @@
 //! Relation lowering: context table calls, declared/bound descriptions, and interning.
-use crate::expansion::concepts::state::types::{PackExpander, RelationKeyRef, ResolvedRelation};
+use crate::expansion::concepts::state::types::{
+    PackExpander, ProducerSteps, RelationKeyRef, ResolvedRelation,
+};
 use crate::expansion::concepts::state::types::{StepBinding, UnboundStepKind};
 use crate::expansion::types::ExpandedFailure;
 use crate::lower::types::ContextObservation;
@@ -24,7 +26,7 @@ pub trait RelationsServicePort: Send + Sync {
         &self,
         expander: &PackExpander<'_>,
         seen: &ContextObservation,
-    ) -> Vec<StepNumber>;
+    ) -> ProducerSteps;
     /// Build the constant [`OperatorCall::Rows`] step for a [`ContextTable`].
     fn context_table_call(&self, table: &ContextTable) -> OperatorCall;
     /// Build the projection `Select` keeping an observation's declared columns from one producer output.

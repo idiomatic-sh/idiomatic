@@ -8,7 +8,7 @@ use crate::kernels::concepts::union_kernel::interface::UnionKernelServicePort as
 use crate::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::collections::operators::union::types::{UnionColumns, UnionSource};
 use crate::operator_catalog::concepts::output_binding::interface::{
-    BaseOutput, OutputBindingServicePort, RowsOutput, UnionOutput,
+    BaseOutputServicePort, OutputBindingServicePort, RowsOutputServicePort, UnionOutputServicePort,
 };
 use crate::run::service_test::{Calls, ScanRecorder};
 use crate::run::types::{NodeTable, TableHandle};
@@ -54,7 +54,7 @@ where
         kind: CellKind::Symbol,
     }]);
     let mut rows_out = TestWriter::new(&sym_shape);
-    <O::Rows as RowsOutput<_>>::Writer::from((service.output_policy(), &mut rows_out))
+    <O::Rows as RowsOutputServicePort<_>>::Writer::from((service.output_policy(), &mut rows_out))
         .write_rows(&[Box::new([11_u32.into()]), Box::new([22_u32.into()])]);
     assert_eq!(rows_out.finish().rows_as_words(), [[11], [22]]);
 
@@ -69,10 +69,12 @@ where
         crate::write_policy::factory::new,
     );
     let slot = OnceCell::from(base_table);
-    let published =
-        <O::Base as BaseOutput<_>>::Writer::from((service.output_policy(), frame.lend()))
-            .finish_base(slot, RowCount::from(1_usize), Count::from(0_usize))
-            .expect("finish base");
+    let published = <O::Base as BaseOutputServicePort<_>>::Writer::from((
+        service.output_policy(),
+        frame.lend(),
+    ))
+    .finish_base(slot, RowCount::from(1_usize), Count::from(0_usize))
+    .expect("finish base");
     assert!(matches!(
         published.0,
         NodeTable::Materialized(TableHandle::Lent(_))
@@ -92,8 +94,8 @@ where
     ];
     let mut store = Store::<false>::default();
     let prepared = store.prepare(&node_shape);
-    let mut numbers = Vec::new();
-    let merged = <O::Union as UnionOutput<_>>::Writer::from((
+    let mut numbers = ryo_table::table::types::RowBuffer::default();
+    let merged = <O::Union as UnionOutputServicePort<_>>::Writer::from((
         service.output_policy(),
         &mut store,
         sources.as_slice(),

@@ -36,7 +36,7 @@ fn direct_transform_recovers_after_a_non_transform_call() {
             UnaryScratch {
                 graph: &mut GraphScratch::default(),
                 projected: &mut DistinctRows::default(),
-                numbers: &mut Vec::new(),
+                numbers: &mut ryo_table::table::types::RowBuffer::default(),
             },
         ),
         &node.source_shapes[0],

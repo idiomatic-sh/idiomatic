@@ -1,6 +1,7 @@
 //! Probe ordering and null handling must agree with the caller's join policy.
 use super::interface::WriterStoreServicePort as _;
 use crate::operands::types::NullKeyPolicy;
+use crate::run::concepts::worker_output::types::WrittenTable;
 use crate::run::concepts::writers::{
     factory, interface::WriterGatherServicePort as _, service_test,
 };
@@ -14,19 +15,23 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 fn publication_recycles_only_opened_empty_outputs() {
     let mut store = Store::<true>::default();
     let shape = test_dispatch::numeric_shape(1);
-    assert!(matches!(store.publish_output(None), NodeTable::Empty));
+    assert!(matches!(
+        store.publish_output(WrittenTable::Empty),
+        NodeTable::Empty
+    ));
     assert_eq!(store.pooled_tables(), 0);
 
     let empty = TestTable::from_rows(&shape, &[]);
     assert!(matches!(
-        store.publish_output(Some(empty)),
+        store.publish_output(WrittenTable::Materialized(empty)),
         NodeTable::Empty
     ));
     assert_eq!(store.pooled_tables(), 1);
 
     let empty_address = store.pooled_addresses().next().unwrap();
     let rows = TestTable::from_rows(&shape, &[&[23], &[41]]);
-    let NodeTable::Materialized(TableHandle::Owned(output)) = store.publish_output(Some(rows))
+    let NodeTable::Materialized(TableHandle::Owned(output)) =
+        store.publish_output(WrittenTable::Materialized(rows))
     else {
         panic!("a populated output must remain available");
     };

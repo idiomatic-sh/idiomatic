@@ -160,7 +160,7 @@ fn check(parser: &(impl ParsersServicePort + CapturesServicePort)) {
         side: Side::Right,
         column: column("node"),
     }];
-    assert_eq!(parser.take_output_columns(&mut output), Ok(columns));
+    assert_eq!(parser.take_output_columns(&mut output), Ok(columns.into()));
     assert_eq!(
         parser.take_output_columns(&mut output),
         Err(refusal("output"))
@@ -170,7 +170,10 @@ fn check(parser: &(impl ParsersServicePort + CapturesServicePort)) {
         name: column("id"),
         value: text("name"),
     }];
-    assert_eq!(parser.take_extended_values(&mut values), Ok(extended));
+    assert_eq!(
+        parser.take_extended_values(&mut values),
+        Ok(extended.into())
+    );
     assert_eq!(
         parser.take_extended_values(&mut values),
         Err(refusal("values"))
@@ -180,7 +183,10 @@ fn check(parser: &(impl ParsersServicePort + CapturesServicePort)) {
         cells: vec![literal("x")],
     }];
     let header = [column("id")];
-    assert_eq!(parser.take_constant_rows(&mut rows, &header), Ok(expected));
+    assert_eq!(
+        parser.take_constant_rows(&mut rows, &header),
+        Ok(expected.into())
+    );
     assert_eq!(
         parser.take_constant_rows(&mut rows, &header),
         Err(refusal("from"))
@@ -216,14 +222,14 @@ fn check(parser: &(impl ParsersServicePort + CapturesServicePort)) {
         kind: OrderKind::Text,
         direction: SortDirection::Ascending,
     }];
-    assert_eq!(parser.take_order_by(&mut by), Ok(comparisons));
+    assert_eq!(parser.take_order_by(&mut by), Ok(comparisons.into()));
     assert_eq!(parser.take_order_by(&mut by), Err(refusal("by")));
     let mut captures = one("capture-texts", mapped(text("node")));
     let mapping = vec![CapturedText {
         group: column("id"),
         output: column("node"),
     }];
-    assert_eq!(parser.take_capture_texts(&mut captures), Ok(mapping));
+    assert_eq!(parser.take_capture_texts(&mut captures), Ok(mapping.into()));
     let mut invalid = one("capture-texts", text("bad"));
     assert_eq!(
         parser.take_capture_texts(&mut invalid),

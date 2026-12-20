@@ -498,6 +498,97 @@ pub(crate) struct ScalarText<'a>(pub &'a str);
 #[derive(Debug, Default)]
 #[cfg_attr(test, derive(PartialEq, Eq))]
 pub struct MadeText(pub Vec<u8>);
+
+/// Pre-opened column readers for one input source in plan order.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SourceColumns<C>(pub Vec<C>);
+
+impl<C> core::ops::Deref for SourceColumns<C> {
+    type Target = Vec<C>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl<C> core::ops::DerefMut for SourceColumns<C> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl<C> From<Vec<C>> for SourceColumns<C> {
+    fn from(value: Vec<C>) -> Self {
+        Self(value)
+    }
+}
+
+impl<C> From<Box<[C]>> for SourceColumns<C> {
+    fn from(value: Box<[C]>) -> Self {
+        Self(Vec::from(value))
+    }
+}
+
+impl<C> From<SourceColumns<C>> for Vec<C> {
+    fn from(value: SourceColumns<C>) -> Self {
+        value.0
+    }
+}
+
+impl<C> AsRef<[C]> for SourceColumns<C> {
+    fn as_ref(&self) -> &[C] {
+        &self.0
+    }
+}
+
+impl<C> AsMut<[C]> for SourceColumns<C> {
+    fn as_mut(&mut self) -> &mut [C] {
+        &mut self.0
+    }
+}
+
+impl<C> IntoIterator for SourceColumns<C> {
+    type Item = C;
+    type IntoIter = std::vec::IntoIter<C>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl<'a, C> IntoIterator for &'a SourceColumns<C> {
+    type Item = &'a C;
+    type IntoIter = std::slice::Iter<'a, C>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
+impl<'a, C> IntoIterator for &'a mut SourceColumns<C> {
+    type Item = &'a mut C;
+    type IntoIter = std::slice::IterMut<'a, C>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter_mut()
+    }
+}
+
+impl<C> FromIterator<C> for SourceColumns<C> {
+    fn from_iter<T>(iter: T) -> Self
+    where
+        T: IntoIterator<Item = C>,
+    {
+        Self(iter.into_iter().collect())
+    }
+}
+
+impl<C, const N: usize> From<[C; N]> for SourceColumns<C> {
+    fn from(value: [C; N]) -> Self {
+        Self(Vec::from(value))
+    }
+}
 /// The binary64 numeric domain of build 139.
 #[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
 pub(crate) struct NumericValue(pub f64);

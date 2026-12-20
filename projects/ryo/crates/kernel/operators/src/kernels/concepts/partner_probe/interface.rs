@@ -1,12 +1,13 @@
 //! Resolve a partner while retaining suspended probes.
 use crate::kernels::concepts::execute::schema::{
-    KernelState, PairPartner, PairProbeOutcome, PairProbeState, SubgraphDescent,
+    KernelState, NodeDemand, PairPartner, PairProbeOutcome, PairProbeState, RestrictedTable,
+    SubgraphDescent,
 };
 use crate::kernels::concepts::partition_binding::schema::PartitionEntry;
 use crate::operator_catalog::collections::operators::select::types::Selection;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::types::BoundNode;
-use crate::steps::types::{PlanNodeId, SourceOrdinal};
+use crate::steps::types::SourceOrdinal;
 use instrumentation::Instruments;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
@@ -17,14 +18,14 @@ pub(in crate::kernels) trait PartnerProbeServicePort<'r, Store: Tables + 'r, I: 
         &mut self,
         entry: &PartitionEntry<'_>,
         filtered_source: &Store::Table,
-    ) -> Result<Option<Store::Table>, OperatorFault>;
+    ) -> Result<RestrictedTable<Store::Table>, OperatorFault>;
     /// Restrict and install the boundary `Select` entry of a closed partition-keyed subgraph.
     fn descend_partition_subgraph(
         &mut self,
         probe: &mut PairProbeState<'r, Store>,
         descent: SubgraphDescent<Store>,
         entry: PartitionEntry<'r>,
-    ) -> Result<Option<PlanNodeId>, OperatorFault>;
+    ) -> Result<NodeDemand, OperatorFault>;
     /// Advance iterative keyed partner restriction for a two-source `Call::Select`.
     fn advance_pair_probe(
         &mut self,
@@ -37,7 +38,7 @@ pub(in crate::kernels) trait PartnerProbeServicePort<'r, Store: Tables + 'r, I: 
         select: &Selection,
         partner: SourceOrdinal,
         kept_ord: SourceOrdinal,
-        state: &mut KernelState<'r, Store, I::Start>,
+        state: &mut KernelState<'r, Store, I>,
     ) -> Result<PairProbeOutcome<Store::Table>, OperatorFault>;
     /// Resolve the non-native pair partner reader via bucket scan, heavy partition probe, or pull.
     fn resolve_pair_partner(
@@ -45,6 +46,6 @@ pub(in crate::kernels) trait PartnerProbeServicePort<'r, Store: Tables + 'r, I: 
         node: &'r BoundNode,
         select: &Selection,
         partner: SourceOrdinal,
-        state: &mut KernelState<'r, Store, I::Start>,
+        state: &mut KernelState<'r, Store, I>,
     ) -> Result<PairPartner<'r, Store>, OperatorFault>;
 }

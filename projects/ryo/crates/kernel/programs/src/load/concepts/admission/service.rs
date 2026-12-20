@@ -3,7 +3,7 @@ use super::interface::AdmissionServicePort;
 use super::types::PathMark;
 use super::types::Reachability;
 use super::types::{CandidateSlot, ClassifiedCandidates};
-use crate::load::concepts::catalog_parse::types::RuleOrderEntry;
+use crate::load::concepts::catalog_parse::types::{PreRefusedRules, RuleOrderEntry};
 use crate::load::constants::{ADMISSION_POINT, COVERAGE_POINT};
 use crate::load::errors::RuleRefusal;
 use crate::load::types::Admission;
@@ -371,7 +371,7 @@ impl<C: Catalog + Send + Sync, I: Instruments> AdmissionServicePort for Admissio
         &self,
         plan: &Plan,
         order: &[RuleOrderEntry],
-        pre_refused: &HashMap<RuleOrdinal, RuleRefusal>,
+        pre_refused: &PreRefusedRules,
     ) -> ClassifiedCandidates {
         self.instruments.measure(
             concat!(module_path!(), stringify!(::classify_load_candidates)).into(),

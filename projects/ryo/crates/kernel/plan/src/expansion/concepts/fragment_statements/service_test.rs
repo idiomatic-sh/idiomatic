@@ -141,7 +141,7 @@ fn check(service: &impl FragmentStatementsServicePort) {
     let caller = ProgramScope::default();
     assert_eq!(
         service.lower_fragment_parameters(fragment, &[], &caller),
-        Ok(vec![PlanConstant::Absent])
+        Ok(vec![PlanConstant::Absent].into())
     );
     let pack = lower_fixture::single_pack(
         "missing",

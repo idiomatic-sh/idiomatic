@@ -6,8 +6,9 @@ use crate::frame_owner::types::FrameLoan;
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
 use crate::kernels::concepts::band::schema::PairPhase;
 use crate::kernels::concepts::execute::schema::{
-    KernelProgress, KernelState, PairDescent, PairPartner, PairProbeOutcome, PairProbeState,
-    RestrictedSelectFrame, SubgraphDescent,
+    KernelProgress, KernelState, NodeDemand, PairDescent, PairPartner, PairProbeOutcome,
+    PairProbeState, PairUnwindStep, PartnerTableRef, RestrictedSelectFrame, RestrictedTable,
+    SubgraphDescent,
 };
 use crate::kernels::concepts::kernel_inputs::interface::KernelInputsServicePort as _;
 use crate::kernels::concepts::partner_descent::interface::PartnerDescentServicePort as _;
@@ -66,7 +67,7 @@ use crate::run::concepts::publication_session::interface::PublicationSessionServ
 use crate::run::concepts::worker_output::interface::WorkerOutputServicePort as _;
 use crate::run::concepts::writers::interface::{WriterSessionServicePort as _, WritersServicePort};
 use crate::run::types::{NodeRows, NodeTable, TableHandle, WriterSlot};
-use crate::steps::types::{PlanNodeId, SourceOrdinal};
+use crate::steps::types::SourceOrdinal;
 use instrumentation::Instruments;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::types::{KeyReach, RowCount};
@@ -99,7 +100,7 @@ where
         &mut self,
         entry: &PartitionEntry<'_>,
         filtered_source: &Store::Table,
-    ) -> Result<Option<Store::Table>, OperatorFault> {
+    ) -> Result<RestrictedTable<Store::Table>, OperatorFault> {
         let step = {
             let mut recipes = <Eval::Recipes as WorkerRecipeServicePort>::Session::from((
                 self.0.evaluator.recipes(),
@@ -139,8 +140,13 @@ where
                 args: entry.entry_args,
                 other_source,
             };
-            self.run_restricted_pair_table(frame, spec, filtered_source, None)
-                .map(Some)
+            self.run_restricted_pair_table(
+                frame,
+                spec,
+                filtered_source,
+                PartnerTableRef::FullSource,
+            )
+            .map(RestrictedTable::Present)
         } else {
             let writers = self.0.owner.policies().writers();
             let slot = <O::Writers as WritersServicePort>::Session::from((
@@ -172,7 +178,10 @@ where
                 scratch));
             let outcome = <O::Binding as SelectionBindingServicePort>::Scan::from((policy, paths))
                 .select_rows(spec);
-            out.finish_lazy(outcome).map(Into::into)
+            out.finish_lazy(outcome).map(|result| {
+                Option::<Store::Table>::from(result)
+                    .map_or(RestrictedTable::Absent, RestrictedTable::Present)
+            })
         }
     }
 
@@ -182,7 +191,7 @@ where
         probe: &mut PairProbeState<'r, Store>,
         descent: SubgraphDescent<Store>,
         entry: PartitionEntry<'r>,
-    ) -> Result<Option<PlanNodeId>, OperatorFault> {
+    ) -> Result<NodeDemand, OperatorFault> {
         let SubgraphDescent {
             target_id,
             target_col,
@@ -200,7 +209,7 @@ where
                     keys,
                     policy,
                 });
-                return Ok(Some(*ext_id));
+                return Ok(NodeDemand::NeedNode(*ext_id));
             }
         }
         if <Partitions<O> as PartitionBindingServicePort>::Probe::from((
@@ -211,7 +220,7 @@ where
             != SlotAvailability::Vacant
         {
             probe.phase = Some(PairProbePhase::Unwind { current: None });
-            return Ok(None);
+            return Ok(NodeDemand::Ready);
         }
         let keyed_slot = OnceCell::new();
         let keyed_reader = self.pull_ready(entry.entry_id, entry.keyed_source, &keyed_slot)?;
@@ -226,7 +235,7 @@ where
         let filtered_source = match filtered {
             NodeTable::Absent => {
                 probe.phase = Some(PairProbePhase::Unwind { current: None });
-                return Ok(None);
+                return Ok(NodeDemand::Ready);
             }
             NodeTable::Materialized(table) => table,
             NodeTable::Empty => {
@@ -241,14 +250,14 @@ where
                     target_id,
                     subgraph_nodes: entry.subgraph_nodes,
                 });
-                return Ok(Some(target_id));
+                return Ok(NodeDemand::NeedNode(target_id));
             }
         };
         let built_table = self.run_partition_entry_select(&entry, &filtered_source);
         self.0.run.buffers.store.release(filtered_source);
         let installed = match built_table? {
-            None => NodeTable::Empty,
-            Some(table) => {
+            RestrictedTable::Absent => NodeTable::Empty,
+            RestrictedTable::Present(table) => {
                 if usize::from(self.0.run.buffers.store.read(&table).rows()) == 0 {
                     self.0.run.buffers.store.release(table);
                     NodeTable::Empty
@@ -267,7 +276,7 @@ where
             target_id,
             subgraph_nodes: entry.subgraph_nodes,
         });
-        Ok(Some(target_id))
+        Ok(NodeDemand::NeedNode(target_id))
     }
 
     /// Advance iterative keyed partner restriction for a two-source `Call::Select`.
@@ -313,7 +322,7 @@ where
                                 keys,
                                 policy,
                             };
-                            if let Some(missing) =
+                            if let NodeDemand::NeedNode(missing) =
                                 self.descend_partition_subgraph(probe, sub, entry)?
                             {
                                 return Ok(PairProbeOutcome::NeedNode(missing));
@@ -339,10 +348,10 @@ where
                         }
                         Form::Union(_) => {
                             probe.phase = Some(PairProbePhase::Unwind { current: None });
-                            None
+                            NodeDemand::Ready
                         }
                     };
-                    if let Some(missing) = suspended {
+                    if let NodeDemand::NeedNode(missing) = suspended {
                         return Ok(PairProbeOutcome::NeedNode(missing));
                     }
                 }
@@ -367,7 +376,10 @@ where
                     probe.phase = Some(PairProbePhase::Unwind { current: owned });
                 }
                 Some(PairProbePhase::Unwind { current }) => {
-                    if let Some(outcome) = self.unwind_one_pair_frame(probe, current)? {
+                    let current = current.map_or(RestrictedTable::Absent, RestrictedTable::Present);
+                    if let PairUnwindStep::Resolved(outcome) =
+                        self.unwind_one_pair_frame(probe, current)?
+                    {
                         return Ok(outcome);
                     }
                 }
@@ -385,7 +397,7 @@ where
         select: &Selection,
         partner: SourceOrdinal,
         kept_ord: SourceOrdinal,
-        state: &mut KernelState<'r, Store, I::Start>,
+        state: &mut KernelState<'r, Store, I>,
     ) -> Result<PairProbeOutcome<Store::Table>, OperatorFault> {
         if let Some(probe) = state.pair_probe.as_deref_mut() {
             let outcome = self.advance_pair_probe(probe)?;
@@ -453,7 +465,7 @@ where
         node: &'r BoundNode,
         select: &Selection,
         partner: SourceOrdinal,
-        state: &mut KernelState<'r, Store, I::Start>,
+        state: &mut KernelState<'r, Store, I>,
     ) -> Result<PairPartner<'r, Store>, OperatorFault> {
         let kept_ord = self.0.order.kept_ordinal(partner);
         let owner = self.0.run.node;

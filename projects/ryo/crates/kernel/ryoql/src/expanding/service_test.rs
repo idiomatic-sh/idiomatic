@@ -9,6 +9,7 @@ use crate::checking::types::ImportGraph;
 use crate::linking::errors::LinkingError;
 use crate::linking::interface::LinkingServicePort as _;
 use crate::program::types::FragmentProgram;
+use crate::program::types::FragmentPrograms;
 use crate::program::types::FragmentReturn;
 use crate::program::types::RelationSignature;
 use crate::query_tokens::types::Linking;
@@ -150,7 +151,7 @@ fn root_imports_preserve_the_alias_and_reserve_the_first_unused_identity() {
     let checks = crate::checking::factory::new(Off).fragments_checked(
         &bundle,
         &root,
-        &BTreeMap::default(),
+        &FragmentPrograms::default(),
         graph,
     );
     let prepared = cases::expansion(Off)
@@ -173,8 +174,12 @@ fn expansion_refuses_an_unassigned_root_before_reserving_fragment_identities() {
     root.steps[1].name.1 = StepIdentified::Unassigned;
     let checking = crate::checking::factory::new(Off);
     let expansion = cases::expansion(Off);
-    let checks =
-        checking.fragments_checked(&bundle, &root, &BTreeMap::default(), ImportGraph::default());
+    let checks = checking.fragments_checked(
+        &bundle,
+        &root,
+        &FragmentPrograms::default(),
+        ImportGraph::default(),
+    );
     let error = expansion
         .prepare_root_link(&bundle, &root, checks)
         .expect_err("second step has no identity");
@@ -182,8 +187,12 @@ fn expansion_refuses_an_unassigned_root_before_reserving_fragment_identities() {
     let LinkingError::Located { origin, .. } = error;
     assert_eq!(origin.span, root.steps[1].span);
     crate::rooting::factory::new(cases::operators(Off), Off).assign_root_identities(&mut root);
-    let rooted_checks =
-        checking.fragments_checked(&bundle, &root, &BTreeMap::default(), ImportGraph::default());
+    let rooted_checks = checking.fragments_checked(
+        &bundle,
+        &root,
+        &FragmentPrograms::default(),
+        ImportGraph::default(),
+    );
     let prepared = expansion
         .prepare_root_link(&bundle, &root, rooted_checks)
         .expect("identified steps");
@@ -198,7 +207,7 @@ fn root_identity_exhaustion_is_located_at_the_offending_step() {
     let checks = crate::checking::factory::new(Off).fragments_checked(
         &bundle,
         &root,
-        &BTreeMap::default(),
+        &FragmentPrograms::default(),
         ImportGraph::default(),
     );
     let error = cases::expansion(Off)

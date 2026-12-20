@@ -30,13 +30,8 @@ use ryo_operators::compare::types::PlanConstant;
 use ryo_operators::compare::types::WholeNumber;
 use ryo_operators::operands::types::AsOfBound;
 use ryo_operators::operands::types::CaptureSeparator;
-use ryo_operators::operands::types::CapturedText;
-use ryo_operators::operands::types::ConstantRow;
 use ryo_operators::operands::types::Direction;
-use ryo_operators::operands::types::ExtendedValue;
 use ryo_operators::operands::types::OptionalColumn;
-use ryo_operators::operands::types::OrderComparison;
-use ryo_operators::operands::types::OutputColumn;
 use ryo_operators::operands::types::ParameterName;
 use ryo_operators::operator_catalog::types::EdgeArguments;
 use ryo_operators::operator_catalog::types::GroupOrderArguments;
@@ -433,14 +428,14 @@ impl<T: ArgumentsServicePort> ArgumentsServicePort for Observed<T> {
         &self,
         given: &mut GivenArgs<'_>,
         name: ArgKeyRef<'_>,
-    ) -> Result<Vec<LiteralText>, PlanLoweringError> {
+    ) -> Result<crate::arguments::types::LiteralTexts, PlanLoweringError> {
         self.inner.take_texts(given, name)
     }
     fn take_columns(
         &self,
         given: &mut GivenArgs<'_>,
         name: ArgKeyRef<'_>,
-    ) -> Result<Vec<ColumnName>, PlanLoweringError> {
+    ) -> Result<crate::arguments::types::ColumnNames, PlanLoweringError> {
         self.log.measure("fixture.take_columns".into(), || {
             self.inner.take_columns(given, name)
         })
@@ -464,20 +459,20 @@ impl<T: ParsersServicePort> ParsersServicePort for Observed<T> {
     fn take_output_columns(
         &self,
         given: &mut GivenArgs<'_>,
-    ) -> Result<Vec<OutputColumn>, PlanLoweringError> {
+    ) -> Result<crate::parsers::types::OutputColumns, PlanLoweringError> {
         self.inner.take_output_columns(given)
     }
     fn take_extended_values(
         &self,
         given: &mut GivenArgs<'_>,
-    ) -> Result<Vec<ExtendedValue>, PlanLoweringError> {
+    ) -> Result<crate::parsers::types::ExtendedValues, PlanLoweringError> {
         self.inner.take_extended_values(given)
     }
     fn take_constant_rows(
         &self,
         given: &mut GivenArgs<'_>,
         columns: &[ColumnName],
-    ) -> Result<Vec<ConstantRow>, PlanLoweringError> {
+    ) -> Result<crate::parsers::types::ConstantRows, PlanLoweringError> {
         self.log.measure("fixture.take_constant_rows".into(), || {
             self.inner.take_constant_rows(given, columns)
         })
@@ -494,7 +489,7 @@ impl<T: ParsersServicePort> ParsersServicePort for Observed<T> {
     fn take_order_by(
         &self,
         given: &mut GivenArgs<'_>,
-    ) -> Result<Vec<OrderComparison>, PlanLoweringError> {
+    ) -> Result<crate::parsers::types::OrderComparisons, PlanLoweringError> {
         self.inner.take_order_by(given)
     }
 }
@@ -503,7 +498,7 @@ impl<T: CapturesServicePort> CapturesServicePort for Observed<T> {
     fn take_capture_texts(
         &self,
         given: &mut GivenArgs<'_>,
-    ) -> Result<Vec<CapturedText>, PlanLoweringError> {
+    ) -> Result<crate::captures::types::CapturedTexts, PlanLoweringError> {
         self.log.measure("fixture.take_capture_texts".into(), || {
             self.inner.take_capture_texts(given)
         })

@@ -3,7 +3,7 @@ use super::types::RestrictedSession;
 use crate::frame_owner::types::FrameLoan;
 use crate::kernels::concepts::antijoin_kernel::interface::AntijoinKernelServicePort as _;
 use crate::kernels::concepts::execute::schema::AntiPhase;
-use crate::kernels::concepts::keyed::schema::{PendingAnti, RestrictedTarget};
+use crate::kernels::concepts::keyed::schema::{PendingAnti, PendingAntiStack, RestrictedTarget};
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
 use crate::kernels::concepts::physical_bindings::interface::PhysicalBindingsServicePort as _;
 use crate::kernels::concepts::restricted::interface::RestrictedServicePort;
@@ -16,7 +16,7 @@ use crate::operands::types::FileDomain;
 use crate::operator_catalog::collections::operators::antijoin::types::AntijoinShapes;
 use crate::operator_catalog::collections::operators::union::types::{UnionColumns, UnionSource};
 use crate::operator_catalog::concepts::output_binding::interface::OutputBindingServicePort;
-use crate::operator_catalog::concepts::output_binding::interface::UnionOutput;
+use crate::operator_catalog::concepts::output_binding::interface::UnionOutputServicePort;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::AntijoinArguments;
@@ -62,7 +62,7 @@ impl<
         &mut self,
         target: RestrictedTarget<'r, S>,
         inner_args: &'r AntijoinArguments,
-        stack: &mut Vec<PendingAnti<'r, S>>,
+        stack: &mut PendingAntiStack<'r, S>,
     ) -> Result<AntiPhase<'r, S>, OperatorFault> {
         let RestrictedTarget {
             id,
@@ -195,7 +195,7 @@ impl<
                                 reader: self.session.buffers.store.read(&right),
                             },
                         ];
-                        <O::Union as UnionOutput<_>>::Writer::from((
+                        <O::Union as UnionOutputServicePort<_>>::Writer::from((
                             self.session.owner.output_policy(),
                             &mut self.session.buffers.store,
                             sources.as_slice(),

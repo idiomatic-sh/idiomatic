@@ -67,6 +67,7 @@ pub(super) struct ProgramSnapshotService<P, I, D> {
     /// Recorder selected by the root.
     instruments: I,
 }
+impl<P, I, D> crate::selection::interface::SelectedServicePort for ProgramSnapshotService<P, I, D> {}
 impl<P: PlanSnapshots, I: Instruments, D: InternServicePort> ProgramSnapshotService<P, I, D> {
     /// Install the plan format shared by both cache directions.
     #[must_use = "keep this service to transform program snapshots"]

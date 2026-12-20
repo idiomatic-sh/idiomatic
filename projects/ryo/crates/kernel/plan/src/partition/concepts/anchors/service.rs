@@ -6,7 +6,8 @@ use super::interface::AnchorsServicePort;
 use crate::expansion::types::BaseUses;
 use crate::expansion::types::Steps;
 use crate::partition::concepts::anchors::types::{
-    AnchorMode, AnchorStatus, BaseScope, HostedFileColumns, ScopeOnly, UnslicedHost,
+    AnchorMode, AnchorStatus, BaseScope, HostedFileColumns, ProjectRelations, ScopeOnly,
+    UnslicedHost,
 };
 
 use crate::partition::concepts::columns::types::Locality;
@@ -122,7 +123,7 @@ impl<ColumnsOps: ColumnsServicePort, I: Instruments> AnchorsServicePort
     }
 
     /// Collect distinct project-scoped catalog relations in step encounter order.
-    fn project_catalog_relations(&self, steps: &Steps) -> Vec<Relation> {
+    fn project_catalog_relations(&self, steps: &Steps) -> ProjectRelations {
         self.instruments.measure(
             concat!(module_path!(), stringify!(::project_catalog_relations)).into(),
             || {
@@ -140,7 +141,7 @@ impl<ColumnsOps: ColumnsServicePort, I: Instruments> AnchorsServicePort
                         }
                     }
                 }
-                relations
+                ProjectRelations(relations)
             },
         )
     }

@@ -99,7 +99,7 @@ fn check(service: &(impl StateServicePort + Clone)) {
             call.clone(),
             StepInputs(Vec::new()),
             Shape::from(Vec::new()),
-            Vec::new()
+            Vec::new().into()
         ),
         StepNumber::from(0_usize)
     );

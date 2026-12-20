@@ -7,7 +7,7 @@ use instrumentation::Off;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_ryoql::check::types::QueryRequest;
 use ryo_ryoql::parse::interface::ParseServicePort;
-use ryo_ryoql::parse::types::{ParsedModules, RuleProgram, RuleText, UnreadFragment};
+use ryo_ryoql::parse::types::{ParsedModules, RuleProgram, RulePrograms, RuleText, UnreadFragment};
 use ryo_ryoql::query_tokens::types::{QuerySourceId, QueryView};
 use ryo_ryoql::ryo_ql_syntax::schema::QueryModuleCatalog;
 use std::hint;
@@ -124,7 +124,7 @@ impl<K: Instruments, P: ParseServicePort + 'static> ReplayCase<K, P> for RulesRe
     type Prepared = RulesInput<P>;
     type Expected = (Vec<String>, Vec<String>);
     type Output<'a>
-        = (&'a [QuerySourceId; 2], Vec<RuleProgram>)
+        = (&'a [QuerySourceId; 2], RulePrograms)
     where
         Self::Prepared: 'a;
     fn prepare(

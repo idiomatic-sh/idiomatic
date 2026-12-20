@@ -1,6 +1,7 @@
 //! Open inputs and synchronize the primary row count.
-use crate::kernels::concepts::execute::schema::KernelProgress;
-use crate::kernels::concepts::execute::schema::KernelState;
+use crate::kernels::concepts::execute::schema::{
+    KernelState, NodeDemand, PrimaryReadiness, PulledReaders,
+};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::steps::types::PlanNodeId;
 use crate::steps::types::SourceOrdinal;
@@ -27,7 +28,7 @@ pub(in crate::kernels) trait KernelInputsServicePort<'frame, Store: Tables + 'fr
         &mut self,
         owner: PlanNodeId,
         handles: &'t [OnceCell<Store::Table>],
-    ) -> Result<Vec<Store::Reader<'t>>, OperatorFault>
+    ) -> Result<PulledReaders<Store::Reader<'t>>, OperatorFault>
     where
         Store: 't;
     /// Ensure `run.primary_reader` is open and counted for `(owner, ordinal)`, or request its node.
@@ -35,15 +36,15 @@ pub(in crate::kernels) trait KernelInputsServicePort<'frame, Store: Tables + 'fr
         &mut self,
         owner: PlanNodeId,
         ordinal: SourceOrdinal,
-        state: &mut KernelState<'_, Store, I::Start>,
-    ) -> Result<Option<PlanNodeId>, OperatorFault>;
-    /// Ensure a non-empty primary input, returning `Some(NeedNode | Done)` if suspended or empty.
+        state: &mut KernelState<'_, Store, I>,
+    ) -> Result<NodeDemand, OperatorFault>;
+    /// Ensure a non-empty primary input, returning `Suspended(NeedNode | Done)` if suspended or empty.
     fn ensure_nonempty_primary(
         &mut self,
         owner: PlanNodeId,
         ordinal: SourceOrdinal,
-        state: &mut KernelState<'_, Store, I::Start>,
-    ) -> Result<Option<KernelProgress>, OperatorFault>;
+        state: &mut KernelState<'_, Store, I>,
+    ) -> Result<PrimaryReadiness, OperatorFault>;
     /// Close any open antijoin probe span stored in `state`.
-    fn leave_probe(&mut self, state: &mut KernelState<'_, Store, I::Start>);
+    fn leave_probe(&mut self, state: &mut KernelState<'_, Store, I>);
 }

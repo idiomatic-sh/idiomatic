@@ -642,7 +642,12 @@ where
         }
         let op_call = self
             .calls
-            .build_operator_call(op_lookup, operator, lowered_args, written_inputs)
+            .build_operator_call(
+                op_lookup,
+                operator,
+                lowered_args.into(),
+                ryo_operators::operands::types::StepInputs(written_inputs),
+            )
             .map_err(ExpandedFailure::Lowering)?;
         self.push_step(expander, op_call, None, None, origin, call.span)
     }
@@ -719,7 +724,7 @@ where
         let instance = FragmentInstance {
             fragment: ModuleId(invocation.name.0.to_owned()),
             inputs,
-            values,
+            values: values.into(),
         };
         if shareable && let Some(&cached) = expander.instances.get(&instance) {
             return Ok(cached);

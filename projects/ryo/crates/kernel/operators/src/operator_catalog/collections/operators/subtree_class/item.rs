@@ -3,6 +3,9 @@ use crate::kernels::concepts::subtree_class_kernel::interface::SubtreeClassKerne
 use crate::kernels::concepts::subtree_signatures::interface::{
     SignatureFields, SubtreeSignaturesServicePort,
 };
+use crate::kernels::concepts::subtree_signatures::types::{
+    NodeClass, NodeClasses, SignatureStream, SubtreeMembers,
+};
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::paired_columns::interface::PairedColumnsServicePort;
@@ -16,7 +19,7 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::SubtreeClassArguments;
 use hashbrown::HashTable;
 use instrumentation::Instruments as _;
-use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
+use rustc_hash::{FxHashSet, FxHasher};
 use ryo_relations::cells::types::NodeId;
 use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
@@ -92,24 +95,28 @@ impl<C: ColumnRead> SubtreeSignaturesServicePort for C {
         &'a self,
         fields: &'a SignatureFields<'_, Self>,
         member: &'a Member,
-        classes: &'a FxHashMap<NodeId, Option<CellWord>>,
-    ) -> Option<impl Iterator<Item = Option<CellWord>> + Clone + 'a> {
+        classes: &'a NodeClasses,
+    ) -> SignatureStream<impl Iterator<Item = NodeClass> + Clone + 'a> {
         let (family, labels, at, children) = match member {
             Member::Inner(at, rows) => (0_u64, fields.node, *at, rows.as_slice()),
             Member::Leaf(at) => (1_u64, fields.leaf, *at, &[][..]),
-            Member::Unknown => return None,
+            Member::Unknown => return SignatureStream::Incomplete,
         };
-        let label = labels.iter().map(move |cursor| Some(cursor.at(at)));
+        let label = labels
+            .iter()
+            .map(move |cursor| NodeClass::Assigned(cursor.at(at)));
         let edges = children.iter().flat_map(move |&row| {
             let id = NodeId::from(u64::from(self.at(row)));
             fields
                 .steps
                 .iter()
-                .map(move |column| Some(column.at(row)))
-                .chain(std::iter::once(classes.get(&id).copied().flatten()))
+                .map(move |column| NodeClass::Assigned(column.at(row)))
+                .chain(std::iter::once(
+                    classes.get(&id).copied().unwrap_or(NodeClass::Unresolved),
+                ))
         });
-        Some(
-            std::iter::once(Some(family.into()))
+        SignatureStream::Ready(
+            std::iter::once(NodeClass::Assigned(family.into()))
                 .chain(label)
                 .chain(edges),
         )
@@ -121,16 +128,16 @@ impl<C: ColumnRead> SubtreeSignaturesServicePort for C {
         &self,
         fields: &SignatureFields<'_, Self>,
         member: &'a Member,
-        classes: &FxHashMap<NodeId, Option<CellWord>>,
+        classes: &NodeClasses,
         index: &mut HashTable<Representative<'a>>,
-    ) -> Result<Option<CellWord>, OperatorFault> {
-        let Some(words) = self.signature(fields, member, classes) else {
-            return Ok(None);
+    ) -> Result<NodeClass, OperatorFault> {
+        let SignatureStream::Ready(words) = self.signature(fields, member, classes) else {
+            return Ok(NodeClass::Unresolved);
         };
         let mut hash = FxHasher::default();
         for word in words.clone() {
-            let Some(word) = word else {
-                return Ok(None);
+            let NodeClass::Assigned(word) = word else {
+                return Ok(NodeClass::Unresolved);
             };
             hash.write_u64(u64::from(word));
         }
@@ -143,9 +150,10 @@ impl<C: ColumnRead> SubtreeSignaturesServicePort for C {
                 hash.0,
                 |known| {
                     known.hash == hash
-                        && self
-                            .signature(fields, known.member, classes)
-                            .is_some_and(|candidate| candidate.eq(words.clone()))
+                        && match self.signature(fields, known.member, classes) {
+                            SignatureStream::Ready(candidate) => candidate.eq(words.clone()),
+                            SignatureStream::Incomplete => false,
+                        }
                 },
                 |known| known.hash.0,
             )
@@ -156,7 +164,7 @@ impl<C: ColumnRead> SubtreeSignaturesServicePort for C {
             })
             .get()
             .class;
-        Ok(Some(class))
+        Ok(NodeClass::Assigned(class))
     }
 
     /// Assign classes bottom-up. A class key contains every label and edge field, so an
@@ -165,10 +173,10 @@ impl<C: ColumnRead> SubtreeSignaturesServicePort for C {
         &self,
         fields: &SignatureFields<'_, Self>,
         order: &[NodeId],
-        members: &FxHashMap<NodeId, Member>,
-    ) -> Result<FxHashMap<NodeId, Option<CellWord>>, OperatorFault> {
+        members: &SubtreeMembers<Member>,
+    ) -> Result<NodeClasses, OperatorFault> {
         let mut index = HashTable::new();
-        let mut classes = FxHashMap::default();
+        let mut classes = NodeClasses::default();
         let mut visiting = FxHashSet::default();
         let mut stack = Vec::new();
         for &root in order {
@@ -187,14 +195,14 @@ impl<C: ColumnRead> SubtreeSignaturesServicePort for C {
                     Member::Inner(_, rows) => rows.as_slice(),
                     Member::Leaf(_) => &[],
                     Member::Unknown => {
-                        let _previous = classes.insert(node, None);
+                        let _previous = classes.insert(node, NodeClass::Unresolved);
                         continue;
                     }
                 };
                 match frame {
                     Visit::Open(_) => {
                         if !visiting.insert(node) {
-                            let _previous = classes.insert(node, None);
+                            let _previous = classes.insert(node, NodeClass::Unresolved);
                             continue;
                         }
                         stack.push(Visit::Children(node, children));
@@ -276,7 +284,7 @@ where
                 for at in RowNumbers::try_from(input.rows())? {
                     frontier.push(NodeId::from(u64::from(id.at(at))));
                 }
-                let mut members = FxHashMap::default();
+                let mut members = SubtreeMembers::default();
                 let mut order = Vec::new();
                 let mut next = Vec::new();
                 while !frontier.is_empty() {
@@ -322,7 +330,9 @@ where
 
                 let output_columns = input.all_columns()?;
                 for at in RowNumbers::try_from(input.rows())? {
-                    if let Some(Some(class)) = classes.get(&NodeId::from(u64::from(id.at(at)))) {
+                    if let Some(NodeClass::Assigned(class)) =
+                        classes.get(&NodeId::from(u64::from(id.at(at))))
+                    {
                         RowWriteServicePort::project_row(
                             out,
                             InternalRow::from((&output_columns, at, CellKind::Number, *class)).0,

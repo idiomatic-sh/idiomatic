@@ -68,7 +68,7 @@ fn single_column_distinct_bijection_distinguishes_upper_32_bits() {
         kernels.first(&mut keys, RowNumber::from(2)),
         Occurrence::Repeated
     );
-    let mut out = Vec::new();
+    let mut out = ryo_table::table::types::RowBuffer::default();
 
     let first_rows = kernels.first_rows(
         &mut keys,
@@ -190,7 +190,7 @@ where
         service.first_output_fields(&mut keys, &fields, &active, two),
         Occurrence::Repeated
     );
-    let mut output = Vec::new();
+    let mut output = ryo_table::table::types::RowBuffer::default();
     let reverse = [two, one, zero].into_iter();
     assert_eq!(
         W::Keys::from((service, columns)).first_rows(&mut keys, reverse, &mut output),
@@ -290,7 +290,7 @@ struct TracedProjection<'a, Worker, Source, Writer>(
     &'a Source,
     &'a mut Writer,
     &'a mut DistinctRows,
-    &'a mut Vec<RowNumber>,
+    &'a mut ryo_table::table::types::RowBuffer,
 );
 impl<'a, Worker, Source, Writer>
     From<(
@@ -298,7 +298,7 @@ impl<'a, Worker, Source, Writer>
         &'a Source,
         &'a mut Writer,
         &'a mut DistinctRows,
-        &'a mut Vec<RowNumber>,
+        &'a mut ryo_table::table::types::RowBuffer,
     )> for TracedProjection<'a, Worker, Source, Writer>
 {
     fn from(
@@ -307,7 +307,7 @@ impl<'a, Worker, Source, Writer>
             &'a Source,
             &'a mut Writer,
             &'a mut DistinctRows,
-            &'a mut Vec<RowNumber>,
+            &'a mut ryo_table::table::types::RowBuffer,
         ),
     ) -> Self {
         Self(owner, source, writer, seen, kept)
@@ -391,7 +391,7 @@ impl<K: GroupKeysServicePort> GroupKeysServicePort for TracedKeys<'_, K> {
         &self,
         keys: &mut DistinctRows,
         input: impl Iterator<Item = RowNumber>,
-        output: &'out mut Vec<RowNumber>,
+        output: &'out mut ryo_table::table::types::RowBuffer,
     ) -> &'out [RowNumber] {
         let _prior = self.policy.calls.first_rows.fetch_add(1, Ordering::Relaxed);
         let rows = self.inner.first_rows(keys, input, output);
@@ -549,7 +549,7 @@ fn check_keys(service: &impl GroupKeysServicePort) {
     let two = RowNumber::from(2);
     let mut groups = Groups::<()>::default();
     let mut keys = DistinctRows::default();
-    let mut rows = Vec::new();
+    let mut rows = ryo_table::table::types::RowBuffer::default();
     assert_eq!(service.row_hash(zero), GroupHash(0));
     assert_eq!(service.position(&mut groups, zero), GroupIndex(0));
     assert_eq!(

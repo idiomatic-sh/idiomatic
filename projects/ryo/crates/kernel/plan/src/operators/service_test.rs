@@ -45,8 +45,8 @@ fn check(owner: &impl OperatorsServicePort, log: &TestEventLog) {
         owner.build_operator_call(
             OperatorLookup::Named(OperatorName::Union),
             OperatorSpelling("union"),
-            request,
-            inputs
+            request.into(),
+            ryo_operators::operands::types::StepInputs(inputs)
         ),
         Ok(expected)
     );
@@ -58,8 +58,8 @@ fn check(owner: &impl OperatorsServicePort, log: &TestEventLog) {
         owner.build_operator_call(
             OperatorLookup::Unknown,
             OperatorSpelling("bogus"),
-            Vec::new(),
-            Vec::new()
+            Vec::new().into(),
+            ryo_operators::operands::types::StepInputs(Vec::new())
         ),
         Err(missing)
     );
@@ -76,7 +76,7 @@ fn project_requires_a_list_of_column_names() {
         value: LoweredArgValue::Step(StepNumber::from(2_usize)),
     }];
     assert!(
-        matches!(owner.build_operator_call(OperatorLookup::Named(OperatorName::Project),OperatorSpelling("project"),args,Vec::new()),Err(PlanLoweringError::OperatorArgument{operator,argument}) if operator.as_ref()=="project" && argument.as_ref()=="columns")
+        matches!(owner.build_operator_call(OperatorLookup::Named(OperatorName::Project),OperatorSpelling("project"),args.into(),ryo_operators::operands::types::StepInputs(Vec::new())),Err(PlanLoweringError::OperatorArgument{operator,argument}) if operator.as_ref()=="project" && argument.as_ref()=="columns")
     );
     let point = "ryo_plan::expansion::concepts::operators::service::build_operator_call";
     assert_eq!(count_enters(&log.events(), point), 1);

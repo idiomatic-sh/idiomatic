@@ -9,7 +9,7 @@ use crate::expansion::types::Steps;
 use crate::partition::concepts::anchors::types::{ScopeOnly, UnslicedHost};
 use crate::partition::concepts::columns::interface::ColumnsServicePort;
 
-use crate::partition::concepts::columns::types::{Locality, StepReach, SubjectUse};
+use crate::partition::concepts::columns::types::{Locality, StepReach, StepSet, SubjectUse};
 use crate::partition::concepts::filters::interface::FiltersServicePort;
 use crate::partition::concepts::partition_demand::interface::PartitionDemandServicePort;
 
@@ -19,7 +19,6 @@ use ryo_operators::prepare::types::RuleOrdinal;
 use ryo_operators::prepare::types::StepScope;
 use ryo_operators::prepare::types::SubjectScope;
 use ryo_operators::steps::types::StepNumber;
-use std::collections::BTreeSet;
 
 /// Determine the cut and the dependencies that cross the file boundary.
 #[derive(Debug)]
@@ -68,8 +67,8 @@ impl<
         local: &[Locality],
         reached: &[StepReach],
         emit_step: StepNumber,
-    ) -> BTreeSet<StepNumber> {
-        let mut input_set = BTreeSet::new();
+    ) -> StepSet {
+        let mut input_set = StepSet::default();
         for place in 0..steps[..].len() {
             let step_num = StepNumber::from(place);
             if self.subjects.reach_at(reached, step_num) == StepReach::Reached

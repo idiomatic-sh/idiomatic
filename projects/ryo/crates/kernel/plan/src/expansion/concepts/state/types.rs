@@ -14,11 +14,9 @@ use ryo_operators::steps::types::StepNumber;
 use ryo_relations::description::types::HostedRelation;
 use ryo_relations::description::types::RelationName;
 use ryo_ryoql::check::types::BoundObservationInput;
-use ryo_ryoql::program::types::FragmentProgram;
+use ryo_ryoql::program::types::FragmentPrograms;
 use ryo_ryoql::query_tokens::types::ObservationName;
-use ryo_ryoql::query_tokens::types::QuerySourceId;
 use ryo_table::table::schema::Shape;
-use std::collections::BTreeMap;
 
 /// Owned fragment module identifier used as a memoization key.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -145,7 +143,7 @@ pub struct PackExpander<'a> {
     /// Relation lookup index by name.
     pub(crate) relation_index: HashMap<RelationName, RelationInput>,
     /// Parsed fragments for this pack.
-    pub(crate) fragments: &'a BTreeMap<QuerySourceId, FragmentProgram>,
+    pub(crate) fragments: &'a FragmentPrograms,
     /// Memoized fragment instantiations.
     pub(crate) instances: HashMap<FragmentInstance, StepNumber>,
     /// Recorded producer observation outputs.
@@ -178,6 +176,194 @@ pub struct RollbackMark {
     pub step_count: StepLen,
     /// Number of relations present before the tentative rule began.
     pub relation_count: RelationLen,
+}
+
+/// Ordered base relation uses recorded for an admitted step.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BaseUses(pub Vec<BaseUse>);
+
+impl core::ops::Deref for BaseUses {
+    type Target = Vec<BaseUse>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl core::ops::DerefMut for BaseUses {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl From<Vec<BaseUse>> for BaseUses {
+    fn from(value: Vec<BaseUse>) -> Self {
+        Self(value)
+    }
+}
+
+impl From<BaseUses> for Vec<BaseUse> {
+    fn from(value: BaseUses) -> Self {
+        value.0
+    }
+}
+
+impl AsRef<[BaseUse]> for BaseUses {
+    fn as_ref(&self) -> &[BaseUse] {
+        &self.0
+    }
+}
+
+impl PartialEq<Vec<BaseUse>> for BaseUses {
+    fn eq(&self, other: &Vec<BaseUse>) -> bool {
+        self.0 == *other
+    }
+}
+
+impl<const N: usize> PartialEq<[BaseUse; N]> for BaseUses {
+    fn eq(&self, other: &[BaseUse; N]) -> bool {
+        self.0.as_slice() == other.as_slice()
+    }
+}
+
+impl IntoIterator for BaseUses {
+    type Item = BaseUse;
+    type IntoIter = std::vec::IntoIter<BaseUse>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a BaseUses {
+    type Item = &'a BaseUse;
+    type IntoIter = std::slice::Iter<'a, BaseUse>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a mut BaseUses {
+    type Item = &'a mut BaseUse;
+    type IntoIter = std::slice::IterMut<'a, BaseUse>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter_mut()
+    }
+}
+
+impl FromIterator<BaseUse> for BaseUses {
+    fn from_iter<T>(iter: T) -> Self
+    where
+        T: IntoIterator<Item = BaseUse>,
+    {
+        Self(iter.into_iter().collect())
+    }
+}
+
+impl Extend<BaseUse> for BaseUses {
+    fn extend<T>(&mut self, iter: T)
+    where
+        T: IntoIterator<Item = BaseUse>,
+    {
+        self.0.extend(iter);
+    }
+}
+
+/// Recorded producer output steps for an observation.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ProducerSteps(pub Vec<StepNumber>);
+
+impl core::ops::Deref for ProducerSteps {
+    type Target = Vec<StepNumber>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl core::ops::DerefMut for ProducerSteps {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl From<Vec<StepNumber>> for ProducerSteps {
+    fn from(value: Vec<StepNumber>) -> Self {
+        Self(value)
+    }
+}
+
+impl From<ProducerSteps> for Vec<StepNumber> {
+    fn from(value: ProducerSteps) -> Self {
+        value.0
+    }
+}
+
+impl AsRef<[StepNumber]> for ProducerSteps {
+    fn as_ref(&self) -> &[StepNumber] {
+        &self.0
+    }
+}
+
+impl PartialEq<Vec<StepNumber>> for ProducerSteps {
+    fn eq(&self, other: &Vec<StepNumber>) -> bool {
+        self.0 == *other
+    }
+}
+
+impl<const N: usize> PartialEq<[StepNumber; N]> for ProducerSteps {
+    fn eq(&self, other: &[StepNumber; N]) -> bool {
+        self.0.as_slice() == other.as_slice()
+    }
+}
+
+impl IntoIterator for ProducerSteps {
+    type Item = StepNumber;
+    type IntoIter = std::vec::IntoIter<StepNumber>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a ProducerSteps {
+    type Item = &'a StepNumber;
+    type IntoIter = std::slice::Iter<'a, StepNumber>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a mut ProducerSteps {
+    type Item = &'a mut StepNumber;
+    type IntoIter = std::slice::IterMut<'a, StepNumber>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter_mut()
+    }
+}
+
+impl FromIterator<StepNumber> for ProducerSteps {
+    fn from_iter<T>(iter: T) -> Self
+    where
+        T: IntoIterator<Item = StepNumber>,
+    {
+        Self(iter.into_iter().collect())
+    }
+}
+
+impl Extend<StepNumber> for ProducerSteps {
+    fn extend<T>(&mut self, iter: T)
+    where
+        T: IntoIterator<Item = StepNumber>,
+    {
+        self.0.extend(iter);
+    }
 }
 
 /// Ordinal mapping for a shape-preserving call rewrite.

@@ -2,7 +2,7 @@
 use crate::run::concepts::row_groups::schema::{
     DistinctRows, GroupHash, GroupIndex, Groups, Occurrence,
 };
-use ryo_table::table::types::{CellWord, RowHit, RowNumber};
+use ryo_table::table::types::{CellWord, RowBuffer, RowHit, RowNumber};
 
 /// Hash and compare rows using the cursor order fixed when this projection was opened.
 pub trait GroupKeysServicePort {
@@ -11,7 +11,7 @@ pub trait GroupKeysServicePort {
         &self,
         keys: &mut DistinctRows,
         input: impl Iterator<Item = RowNumber>,
-        output: &'out mut Vec<RowNumber>,
+        output: &'out mut RowBuffer,
     ) -> &'out [RowNumber];
     /// Hash each column exactly once, then compare collisions against the original first rows.
     fn position<T>(&self, groups: &mut Groups<T>, row: RowNumber) -> GroupIndex

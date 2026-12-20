@@ -4,7 +4,7 @@ use super::interface::BandPathsServicePort;
 use super::service;
 use super::types::PairContext;
 use crate::compare::schema::ScalarCell;
-use crate::compare::types::{Comparator, Scalar};
+use crate::compare::types::{Comparator, Scalar, SourceColumns};
 use crate::kernels::concepts::band::schema::BandSide;
 use crate::kernels::concepts::band::schema::{BandHandled, BandRequest, PairPhase};
 use crate::kernels::concepts::band_path_binding::interface::BandPathBindingServicePort;
@@ -107,7 +107,7 @@ fn check(policy: &impl BandPathBindingServicePort<Kit = Recorder>) {
     let readers = [left.reader(), right.reader()];
     let columns = readers
         .each_ref()
-        .map(|reader| vec![reader.column(0.into())]);
+        .map(|reader| SourceColumns(vec![reader.column(0.into())]));
     let ctx = PairContext {
         columns: &columns,
         bucketed: [None, None],
@@ -164,7 +164,10 @@ fn a_false_constant_stops_both_paths_before_the_next_operand_or_publication() {
     .into();
     let table = TestTable::from_rows(&shape, &[&[1]]);
     let reader = table.reader();
-    let columns = [vec![reader.column(0.into())], vec![reader.column(0.into())]];
+    let columns = [
+        SourceColumns(vec![reader.column(0.into())]),
+        SourceColumns(vec![reader.column(0.into())]),
+    ];
     let ctx = PairContext {
         columns: &columns,
         bucketed: [None, None],
@@ -239,7 +242,7 @@ fn reversed_equijoin_retries_after_second_publication_without_resetting_evaluati
     let readers = [left.reader(), right.reader()];
     let columns = readers
         .each_ref()
-        .map(|reader| vec![reader.column(0.into())]);
+        .map(|reader| SourceColumns(vec![reader.column(0.into())]));
     let ctx = PairContext {
         columns: &columns,
         bucketed: [None, None],

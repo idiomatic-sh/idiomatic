@@ -1,6 +1,7 @@
 //! Small antijoin inputs fall back to an unrestricted unwind.
 use crate::kernels::concepts::execute::schema::{
-    AntiPhase, PairDescent, PairProbeOutcome, PairProbeState,
+    AntiPhase, NodeDemand, PairDescent, PairProbeOutcome, PairProbeState, PairUnwindStep,
+    RestrictedTable,
 };
 use crate::kernels::concepts::kernel_dispatch::interface::KernelDispatchServicePort;
 use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
@@ -69,7 +70,10 @@ fn check<'scope, 'r>(
     );
     assert!(probe.phase.is_none());
     assert_eq!(service.frame().rows_in, 0_u64.into());
-    assert_eq!(service.descend_pair_anti(&mut probe, valid, args), Ok(None));
+    assert_eq!(
+        service.descend_pair_anti(&mut probe, valid, args),
+        Ok(NodeDemand::Ready)
+    );
     assert_unrestricted_unwind(&probe);
     let mut state = super::super::pending();
     assert_eq!(
@@ -80,7 +84,7 @@ fn check<'scope, 'r>(
     assert!(state.probe_span.is_none());
     assert_eq!(
         service.probe_one_anti(owner, args, left, &mut state),
-        Ok(None)
+        Ok(NodeDemand::Ready)
     );
     assert!(matches!(
         state.anti_phase,
@@ -88,21 +92,47 @@ fn check<'scope, 'r>(
     ));
 
     // An invalid owner cannot provide the fallback right input.
+    check_unwind(service, owner, node, args, &mut probe);
+}
+
+fn check_unwind<'scope, 'r>(
+    service: &mut (
+             impl KernelExecutionServicePort<'scope, 'r, Store = Store>
+             + PartnerDescentServicePort<'r, Store>
+             + PartnerProbeServicePort<'r, Store, Off>
+         ),
+    owner: crate::steps::types::PlanNodeId,
+    node: &'r crate::prepare::types::BoundNode,
+    args: &'r crate::operator_catalog::types::AntijoinArguments,
+    probe: &mut PairProbeState<'r, Store>,
+) {
     let [first, second, third] = [3, 7, 8].map(|key| [key, 0, 1, key, 0, 0, 7, 0, 0, key]);
     let filtered = || TestTable::from_rows(&node.source_shapes[0], &[&first, &second, &third]);
     let right = || TestTable::from_rows(&node.source_shapes[1], &[&second]);
     let shape = crate::test_operations::schema();
     let expected = || TestTable::from_rows(&shape, &[&first, &third]);
     assert_eq!(
-        service.unwind_pair_anti(u32::MAX.into(), node, args, filtered(), None),
+        service.unwind_pair_anti(
+            u32::MAX.into(),
+            node,
+            args,
+            filtered(),
+            RestrictedTable::Absent
+        ),
         Err(OperatorFault::NotRun)
     );
     assert_eq!(
-        service.unwind_pair_anti(owner, node, args, filtered(), None),
+        service.unwind_pair_anti(owner, node, args, filtered(), RestrictedTable::Absent),
         Ok(TestTable::from_rows(&shape, &[&first, &second]))
     );
     assert_eq!(
-        service.unwind_pair_anti(owner, node, args, filtered(), Some(right())),
+        service.unwind_pair_anti(
+            owner,
+            node,
+            args,
+            filtered(),
+            RestrictedTable::Present(right())
+        ),
         Ok(expected())
     );
     let entry = |id| PendingPairFrame::Anti {
@@ -113,29 +143,29 @@ fn check<'scope, 'r>(
     };
     probe.stack.push(entry(u32::MAX.into()));
     assert_eq!(
-        service.unwind_one_pair_frame(&mut probe, None),
+        service.unwind_one_pair_frame(probe, RestrictedTable::Absent),
         Err(OperatorFault::NotRun)
     );
     assert_eq!(probe.stack.len(), 1);
     assert_eq!(
-        service.advance_pair_probe(&mut probe),
+        service.advance_pair_probe(probe),
         Err(OperatorFault::NotRun)
     );
     assert_eq!(probe.stack.len(), 1);
     probe.stack.clear();
     probe.stack.push(entry(owner));
     assert_eq!(
-        service.unwind_one_pair_frame(&mut probe, Some(right())),
-        Ok(None)
+        service.unwind_one_pair_frame(probe, RestrictedTable::Present(right())),
+        Ok(PairUnwindStep::Continue)
     );
     assert!(probe.stack.is_empty());
     assert_eq!(
-        service.advance_pair_probe(&mut probe),
+        service.advance_pair_probe(probe),
         Ok(PairProbeOutcome::Restricted(expected()))
     );
     assert!(probe.phase.is_none());
     assert_eq!(
-        service.advance_pair_probe(&mut probe),
+        service.advance_pair_probe(probe),
         Ok(PairProbeOutcome::Fallback)
     );
 }

@@ -32,7 +32,9 @@ use ryo_table::fill_writer::interface::FillWriterServicePort as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::interface::TableServicePort;
 use ryo_table::table::schema::{ColumnNumber, Shape};
-use ryo_table::table::types::{CellKind, RowNumber, ShapeColumn, WordMap, WordRenumbering};
+use ryo_table::table::types::{
+    CellKind, RowBuffer, RowNumber, ShapeColumn, WordMap, WordRenumbering,
+};
 use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
 use ryo_table::table_write::interface::TableWriteServicePort as TableWrite;
@@ -378,7 +380,7 @@ struct ProjectOutputState<G> {
     /// Retained distinct-row scratch.
     seen: DistinctRows,
     /// Retained surviving-row buffer.
-    kept: Vec<RowNumber>,
+    kept: RowBuffer,
 }
 
 /// Replay `ProjectOutputService` directly against each captured corpus projection.
@@ -439,7 +441,7 @@ where
                 output_shape: Shape::from(output_columns),
                 columns,
                 seen: DistinctRows::default(),
-                kept: Vec::new(),
+                kept: RowBuffer::default(),
             },
             expected: data.oracle,
         })

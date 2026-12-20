@@ -1,6 +1,6 @@
 //! Resolve repeated arguments and consume typed values by name.
 
-use crate::arguments::types::{ArgKeyRef, GivenArgPresence, GivenArgs};
+use crate::arguments::types::{ArgKeyRef, ColumnNames, GivenArgPresence, GivenArgs, LiteralTexts};
 use crate::lower::errors::PlanLoweringError;
 use ryo_operators::compare::types::LiteralText;
 use ryo_operators::compare::types::PlanConstant;
@@ -96,7 +96,7 @@ pub trait ArgumentsServicePort: Send + Sync {
         &self,
         given: &mut GivenArgs<'_>,
         name: ArgKeyRef<'_>,
-    ) -> Result<Vec<LiteralText>, PlanLoweringError>;
+    ) -> Result<LiteralTexts, PlanLoweringError>;
     /// Take a required list of column names.
     ///
     /// # Errors
@@ -106,7 +106,7 @@ pub trait ArgumentsServicePort: Send + Sync {
         &self,
         given: &mut GivenArgs<'_>,
         name: ArgKeyRef<'_>,
-    ) -> Result<Vec<ColumnName>, PlanLoweringError>;
+    ) -> Result<ColumnNames, PlanLoweringError>;
     /// Take a required whole number argument.
     ///
     /// # Errors

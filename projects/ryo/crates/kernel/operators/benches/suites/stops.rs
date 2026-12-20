@@ -523,7 +523,9 @@ impl<C: CompareServicePort + EvaluationBindingServicePort + 'static, W: InternSe
                 crate::fixtures::source(&[vec![word]], &["text".into()], &["Symbol".into()], 1)?;
             let reader = table.reader();
             let value = service.evaluation()(&mut context).row_evaluator()(
-                &[vec![reader.column(0.into())]],
+                &[ryo_operators::compare::types::SourceColumns(vec![
+                    reader.column(0.into()),
+                ])],
                 &mut AnswerBank::default(),
             )(&row, &[0.into()])
             .map_err(crate::fixtures::err)?;

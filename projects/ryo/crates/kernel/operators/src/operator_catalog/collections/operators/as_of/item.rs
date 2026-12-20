@@ -10,7 +10,6 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::AsOfArguments;
 use instrumentation::Instruments as _;
 use ryo_table::table::schema::Shape;
-use ryo_table::table::types::CellWord;
 
 /// The input steps read by this call, in written order.
 fn inputs(arguments: &AsOfArguments) -> StepInputs {
@@ -44,7 +43,7 @@ where
         arguments: &AsOfArguments,
         left_shape: &Shape,
         right_shape: &Shape,
-        excluded: Option<&[CellWord]>,
+        excluded: FileScope<'_>,
     ) -> Result<(), OperatorFault> {
         self.recorder()
             .measure(concat!(module_path!(), stringify!(::run)).into(), || {
@@ -65,7 +64,7 @@ where
                     },
                     &arguments.output,
                     Pairing::Nearest(arguments.bound),
-                    excluded.map_or(FileScope::All, FileScope::Excluding),
+                    excluded,
                 )
             })
     }

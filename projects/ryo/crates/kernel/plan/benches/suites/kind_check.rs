@@ -409,7 +409,7 @@ pub(crate) fn control_programs(
             text(capture, path).map(|source| RuleText::Written(QueryText::from(source.to_owned())))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(parser.rules(&roots.iter().collect::<Vec<_>>()))
+    Ok(parser.rules(&roots.iter().collect::<Vec<_>>()).into())
 }
 
 /// Replace the captured roots in order, keeping the corpus fragments and vocabulary.

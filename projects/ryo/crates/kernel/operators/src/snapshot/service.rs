@@ -94,7 +94,7 @@ impl<S: StepSnapshotServicePort, P: PrefixSnapshotServicePort, I: Instruments> S
                     globs: pools.globs,
                     calls: pools.calls,
                     symbol_sets: pools.symbol_sets,
-                    nodes,
+                    nodes: nodes.0,
                     demands: graph.demands.clone(),
                     rule_demands,
                     refused: graph.refused.clone(),
@@ -153,7 +153,7 @@ impl<S: StepSnapshotServicePort, P: PrefixSnapshotServicePort, I: Instruments> S
                     node_count,
                 };
 
-                let nodes = self.steps.restore_nodes(snapshot.nodes, &pools)?;
+                let nodes = self.steps.restore_nodes(snapshot.nodes.into(), &pools)?;
                 let mut rule_demands =
                     FxHashMap::with_capacity_and_hasher(snapshot.rule_demands.len(), FxBuildHasher);
                 for entry in snapshot.rule_demands {
@@ -173,7 +173,7 @@ impl<S: StepSnapshotServicePort, P: PrefixSnapshotServicePort, I: Instruments> S
                 )?;
 
                 let graph = BoundGraph {
-                    nodes,
+                    nodes: nodes.0,
                     demands: snapshot.demands,
                     rule_demands,
                     refused: snapshot.refused,

@@ -1,6 +1,6 @@
 //! Parse compatible catalogs and rule texts at most once per load.
 use super::interface::CatalogParseServicePort;
-use super::types::{ParsedLoad, RuleOrderEntry};
+use super::types::{ParsedLoad, PreRefusedRules, RuleOrderEntry};
 use crate::load::constants::MISSING_QUERY_MESSAGE;
 use crate::load::errors::RuleRefusal;
 use crate::load::types::LoadRequest;
@@ -19,6 +19,7 @@ use ryo_plan::lower::types::PackRule;
 use ryo_plan::lower::types::RuleContext;
 use ryo_ryoql::parse::interface::ParseServicePort;
 use ryo_ryoql::parse::types::RuleProgram;
+use ryo_ryoql::parse::types::RulePrograms;
 use ryo_ryoql::parse::types::RuleText;
 use ryo_ryoql::parse::types::UnreadFragment;
 use ryo_ryoql::parse::types::UnreadQuery;
@@ -159,7 +160,7 @@ fn partition_pack_rules<'a>(
 /// Record parsed and unread rule programs returned by `ParseServicePort::rules` into `target` and `pre_refused`.
 fn record_parsed_rules(
     rules: &[RuleSource<'_>],
-    programs: Vec<RuleProgram>,
+    programs: RulePrograms,
     producers: &ProducerIndex<'_>,
     target: &mut PackPrograms,
     pre_refused: &mut HashMap<RuleOrdinal, RuleRefusal>,
@@ -284,7 +285,7 @@ impl<P: ParseServicePort, I: Instruments> CatalogParseServicePort for CatalogPar
         );
         ParsedLoad {
             packs,
-            pre_refused,
+            pre_refused: PreRefusedRules(pre_refused),
             order,
         }
     }

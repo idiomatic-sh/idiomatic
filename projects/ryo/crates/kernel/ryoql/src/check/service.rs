@@ -25,6 +25,7 @@ use crate::linking::types::LinkedCall;
 use crate::linking::types::{LinkFailure, LinkRefusal};
 use crate::observation_inputs::errors::ObservationInputsError;
 use crate::observation_inputs::interface::ObservationInputsServicePort;
+use crate::observation_inputs::types::SeenObservationBindings;
 use crate::operation_shapes::constants as operation_shapes;
 use crate::operation_shapes::interface::OperationShapesServicePort;
 use crate::operation_shapes::types::ArgumentRole;
@@ -32,7 +33,7 @@ use crate::operation_shapes::types::OperationShape;
 use crate::parse::types::ParsedModules;
 use crate::parse::types::RyoqlOutcome;
 use crate::parse::types::RyoqlPoint;
-use crate::program::types::FragmentProgram;
+use crate::program::types::FragmentPrograms;
 use crate::program::types::ImportDeclaration;
 use crate::program::types::LetStep;
 use crate::program::types::WrittenProgram;
@@ -66,8 +67,6 @@ use ryo_relations::catalog::interface::CatalogServicePort;
 use ryo_relations::catalog::types::RelationLookup;
 use ryo_relations::description::types::HostedRelation;
 use ryo_relations::description::types::RelationName;
-use std::collections::BTreeMap;
-use std::collections::BTreeSet;
 use std::sync::Arc;
 
 /// Retains the dependencies selected by the caller.
@@ -239,7 +238,7 @@ impl<
         hosted: &[HostedRelation],
         inputs: &[BoundObservationInput],
     ) -> Result<(), ObservationInputsError> {
-        let mut seen_bindings = BTreeSet::new();
+        let mut seen_bindings = SeenObservationBindings::default();
         for input in inputs {
             let name = input.name.as_ref();
             if matches!(
@@ -357,7 +356,7 @@ impl<
         &self,
         bundle: &RyoQlQuery,
         mut root: WrittenProgram,
-        fragments: &BTreeMap<QuerySourceId, FragmentProgram>,
+        fragments: &FragmentPrograms,
         observations: &[BoundObservationInput],
     ) -> Result<WrittenProgram, LinkingError> {
         self.rooting.assign_root_identities(&mut root);
@@ -579,7 +578,7 @@ impl<
         inputs.map_err(|why| CheckError::ObservationInputs {
             message: why.to_string().into(),
         })?;
-        let parameters = self.validation.validate(&linked, &request)?;
+        let parameters = self.validation.validate(&linked, &request)?.into();
         Ok(CheckedQuery {
             source: request.text.root.id.clone(),
             root,
@@ -678,7 +677,7 @@ impl<
             .enter(PointName::from(RyoqlPoint::CheckSummary));
         let result = QuerySummary {
             relations: self.relations_read(&query.named, &query.linked),
-            operators: self.operation_shapes.operators_used(&query.linked),
+            operators: self.operation_shapes.operators_used(&query.linked).into(),
         };
         self.instruments.leave(start, &[]);
         result

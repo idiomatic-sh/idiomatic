@@ -292,8 +292,12 @@ fn paired_worker_observes_the_selected_matching_policy_on_the_same_readers() {
     };
     let mut later = TestWriter::new(&output);
     assert_eq!(
-        open(&worker, &left.reader(), &right.reader(), [], &mut later)
-            .write_as_of(&args, &shape, &shape, None),
+        open(&worker, &left.reader(), &right.reader(), [], &mut later).write_as_of(
+            &args,
+            &shape,
+            &shape,
+            FileScope::All
+        ),
         Ok(())
     );
     assert_eq!(later.finish().rows_as_words(), [vec![8]]);
@@ -319,7 +323,7 @@ fn paired_worker_observes_the_selected_matching_policy_on_the_same_readers() {
             [],
             &mut earlier
         )
-        .write_as_of(&args, &shape, &shape, None),
+        .write_as_of(&args, &shape, &shape, FileScope::All),
         Ok(())
     );
     assert_eq!(earlier.finish().rows_as_words(), [vec![2]]);

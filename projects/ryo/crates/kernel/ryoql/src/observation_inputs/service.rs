@@ -1,9 +1,9 @@
 //! Bound input names inhabit the same explicit source namespace as catalog and hosted inputs.
 use super::errors::ObservationInputsError;
 use super::interface::ObservationInputsServicePort;
+use super::types::SeenObservationBindings;
 use crate::check::types::BoundObservationInput;
 use crate::check::types::NamedRelationSchema;
-use crate::check::types::ObservationBindingName;
 use instrumentation::Instruments;
 use ryo_relations::description::types::HostedRelation;
 use std::collections::BTreeSet;
@@ -38,7 +38,7 @@ impl<I: Instruments> ObservationInputsService<I> {
 impl<I: Instruments> ObservationInputsServicePort for ObservationInputsService<I> {
     fn validate_local_input<'a>(
         &self,
-        seen_bindings: &mut BTreeSet<&'a ObservationBindingName>,
+        seen_bindings: &mut SeenObservationBindings<'a>,
         named: &[NamedRelationSchema],
         hosted: &[HostedRelation],
         input: &'a BoundObservationInput,

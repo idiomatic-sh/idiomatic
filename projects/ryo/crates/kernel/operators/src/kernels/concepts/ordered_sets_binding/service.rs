@@ -19,10 +19,11 @@ use crate::observation::interface::ObservationServicePort;
 use crate::operands::types::FileDomain;
 use crate::operator_catalog::collections::operators::antijoin::types::AntijoinContext;
 use crate::operator_catalog::collections::operators::antijoin::types::AntijoinShapes;
+use crate::operator_catalog::collections::operators::ordered_match::types::FileScope;
 use crate::operator_catalog::collections::operators::union::types::{UnionColumns, UnionSource};
 use crate::operator_catalog::concepts::output_binding::interface::OutputBindingServicePort;
-use crate::operator_catalog::concepts::output_binding::interface::RowsOutput;
-use crate::operator_catalog::concepts::output_binding::interface::UnionOutput;
+use crate::operator_catalog::concepts::output_binding::interface::RowsOutputServicePort;
+use crate::operator_catalog::concepts::output_binding::interface::UnionOutputServicePort;
 use crate::operator_catalog::concepts::paired_columns::schema::DeclaredFieldIndices;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::AntijoinArguments;
@@ -228,11 +229,13 @@ where
             };
             let mut out = W::Session::from((&self.policy.writers, FrameLoan(&mut *run.buffers)))
                 .writer(run.node, rows.len().into())?;
-            <O::Rows as RowsOutput<_>>::Writer::from((worker.output_policy(), &mut out))
+            <O::Rows as RowsOutputServicePort<_>>::Writer::from((worker.output_policy(), &mut out))
                 .write_rows(rows);
             out.finish()
         };
-        run.output = run.buffers.store.publish_output(Some(result));
+        run.output = run.buffers.store.publish_output(
+            crate::run::concepts::worker_output::types::WrittenTable::Materialized(result),
+        );
         Ok(())
     }
 }
@@ -327,9 +330,9 @@ where
                         arguments,
                         left_shape,
                         right_shape,
-                        run.excluded,
+                        run.excluded.map_or(FileScope::All, FileScope::Excluding),
                     );
-                    out.finish_lazy(outcome)?.into()
+                    out.finish_lazy(outcome)?
                 };
                 run.output = run.buffers.store.publish_output(result);
                 Ok(())
@@ -365,7 +368,7 @@ where
                         right_shape,
                         run.resources.symbols(),
                     );
-            out.finish_lazy(outcome)?.into()
+            out.finish_lazy(outcome)?
         };
         run.output = run.buffers.store.publish_output(result);
         Ok(())
@@ -414,7 +417,7 @@ where
                     RowHit::Hit => pair.intersection(order),
                 }
             };
-            out.finish_lazy(outcome)?.into()
+            out.finish_lazy(outcome)?
         };
         run.output = run.buffers.store.publish_output(result);
         Ok(())
@@ -478,7 +481,7 @@ where
                     right_reaches: &right_reaches,
                 },
             );
-        let result = out.finish_lazy(answer)?.into();
+        let result = out.finish_lazy(answer)?;
         run.output = run.buffers.store.publish_output(result);
         Ok(())
     }
@@ -541,7 +544,7 @@ impl<I, B, W, O: OutputBindingServicePort, D, S: Tables, P, R> OrderedUnionServi
         let Some(prepared) = state.prepared_shapes.get(slot.0) else {
             return Err(OperatorFault::NotRun);
         };
-        let result = <O::Union as UnionOutput<_>>::Writer::from((
+        let result = <O::Union as UnionOutputServicePort<_>>::Writer::from((
             worker.output_policy(),
             &mut run.buffers.store,
             sources,
@@ -551,7 +554,9 @@ impl<I, B, W, O: OutputBindingServicePort, D, S: Tables, P, R> OrderedUnionServi
             UnionColumns::Authored { width, columns },
             &mut state.numbers,
         )?;
-        run.output = run.buffers.store.publish_output(Some(result));
+        run.output = run.buffers.store.publish_output(
+            crate::run::concepts::worker_output::types::WrittenTable::Materialized(result),
+        );
         Ok(())
     }
 }

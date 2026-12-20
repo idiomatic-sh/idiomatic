@@ -334,9 +334,9 @@ impl<S: Tables> WriterGatherServicePort<S>
 impl<S: Tables> WriterStoreServicePort for S {
     fn publish_output(
         &mut self,
-        value: Option<Self::Table>,
+        value: WrittenTable<Self::Table>,
     ) -> NodeTable<TableHandle<Self::Table>> {
-        let Some(table) = value else {
+        let WrittenTable::Materialized(table) = value else {
             return NodeTable::Empty;
         };
         if usize::from(self.read(&table).rows()) == 0 {

@@ -13,7 +13,7 @@ use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
 use crate::run::concepts::row_groups::schema::DistinctRows;
 use instrumentation::Instruments;
 use ryo_table::table::schema::ColumnNumber;
-use ryo_table::table::types::RowNumber;
+use ryo_table::table::types::RowBuffer;
 use ryo_table::table_columns::interface::TableColumnsServicePort;
 
 /// Built-in projection policy retaining the worker recorder or active projection loan.
@@ -52,7 +52,7 @@ impl<I: Instruments> ProjectionOutput for ProjectOutputService<I> {
             &'a Source,
             &'a mut Writer,
             &'a mut DistinctRows,
-            &'a mut Vec<RowNumber>,
+            &'a mut RowBuffer,
         ),
     >
     where
@@ -68,7 +68,7 @@ impl<'a, I, Worker, Source, Writer>
         &'a Source,
         &'a mut Writer,
         &'a mut DistinctRows,
-        &'a mut Vec<RowNumber>,
+        &'a mut RowBuffer,
     )>
     for ProjectOutputService<
         &'a I,
@@ -77,7 +77,7 @@ impl<'a, I, Worker, Source, Writer>
             &'a Source,
             &'a mut Writer,
             &'a mut DistinctRows,
-            &'a mut Vec<RowNumber>,
+            &'a mut RowBuffer,
         ),
     >
 where
@@ -92,7 +92,7 @@ where
             &'a Source,
             &'a mut Writer,
             &'a mut DistinctRows,
-            &'a mut Vec<RowNumber>,
+            &'a mut RowBuffer,
         ),
     ) -> Self {
         let instruments = &state.0.row_groups().as_ref().instruments;
@@ -108,7 +108,7 @@ impl<I, Owner, Source, Writer> ProjectKernelServicePort
             &Source,
             &mut Writer,
             &mut DistinctRows,
-            &mut Vec<RowNumber>,
+            &mut RowBuffer,
         ),
     >
 where

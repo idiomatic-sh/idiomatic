@@ -14,7 +14,7 @@ use crate::lower::concepts::judge::types::JudgePack;
 use crate::lower::concepts::merge::interface::MergeServicePort;
 use crate::lower::concepts::split::interface::SplitServicePort;
 use crate::lower::concepts::step_intern::interface::StepInternServicePort;
-use crate::lower::concepts::step_intern::types::RelationKey;
+use crate::lower::concepts::step_intern::types::{PlanRelations, RelationIndexMap};
 use crate::lower::constants::PlanCount;
 use crate::lower::constants::PlanOutcome;
 use crate::lower::constants::PlanPoint;
@@ -45,7 +45,6 @@ use crate::passes::interface::PassesServicePort;
 use crate::typing::interface::TypingServicePort;
 use instrumentation::Instruments;
 use instrumentation::MeasurementCount;
-use rustc_hash::FxHashMap;
 use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort;
 use ryo_operators::prepare::types::LogicalCapacity;
 use ryo_operators::prepare::types::LogicalNode;
@@ -54,7 +53,6 @@ use ryo_operators::prepare::types::PlanInput;
 use ryo_operators::prepare::types::PlanInputList;
 use ryo_operators::prepare::types::RuleOrdinal;
 use ryo_operators::steps::types::PlanNodeId;
-use ryo_operators::steps::types::RelationInput;
 use ryo_operators::steps::types::StepNumber;
 use ryo_relations::description::types::KindVocabularies;
 use ryo_ryoql::check::errors::CheckError;
@@ -301,7 +299,7 @@ where
             unplanned: Vec::new(),
             indices: HashMap::new(),
         };
-        let mut relation_map: FxHashMap<RelationKey, RelationInput> = FxHashMap::default();
+        let mut relation_map = RelationIndexMap::default();
         let mut shared_data = SharedPlanData::default();
         let mut total_emitting = 0_usize;
         let merge = &self.parts.merge;
@@ -321,11 +319,13 @@ where
                 declared: request.declared,
                 bound_observations: &[],
             });
+            let mut plan_relations = PlanRelations(std::mem::take(&mut plan.relations));
             self.stages.interner.remap_pack_relations(
                 &mut expanded,
-                &mut plan.relations,
+                &mut plan_relations,
                 &mut relation_map,
             );
+            plan.relations = plan_relations.0;
             self.parts.passes.mark(&mut expanded.steps);
             let unique_keys = merge.normalize_pack(&mut expanded.steps, &plan, &mut shared_data);
             compact_pack_storage(&mut expanded.steps, Count::from(emitting_in_pack));

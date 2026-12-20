@@ -10,7 +10,7 @@ use crate::scalar_selection::interface::ScalarSelectionServicePort;
 use crate::compare::concepts::glob_compiler::interface::GlobCompilerServicePort;
 use crate::compare::concepts::scalar_dispatch::interface::ScalarDispatchServicePort as _;
 use crate::compare::concepts::scalar_words::interface::ScalarWordsServicePort;
-use crate::compare::schema::ScalarCell;
+use crate::compare::schema::{AnswerCache, CellOrder, ScalarCell};
 use crate::compare::types::Membership;
 use crate::compare::types::{AnswerBank, Function, PredicateOutcome, Scalar};
 use crate::file_resources::interface::FileResourcesServicePort;
@@ -150,7 +150,8 @@ where
                 let mut hit = false;
                 for entry in items {
                     let alternative = self.evaluate_row_pure(entry, columns, rows, res)?;
-                    if res.order_cells(subject, alternative) == Some(Ordering::Equal) {
+                    if res.order_cells(subject, alternative) == CellOrder::Ordered(Ordering::Equal)
+                    {
                         hit = true;
                         break;
                     }
@@ -163,7 +164,7 @@ where
             }
             Scalar::Test(test, left, scope) => {
                 let value = self.evaluate_row_pure(left, columns, rows, res)?;
-                res.test_scalar(test, value, *scope, None)
+                res.test_scalar(test, value, *scope, AnswerCache::Disabled)
             }
             Scalar::RejectedPattern(pattern, reason, arguments) => {
                 for argument in arguments {

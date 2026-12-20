@@ -398,21 +398,35 @@ impl<W: FlatEvalServicePort> FlatEvalServicePort for Reversed<W> {
 }
 
 impl<'a, W: FlatEvalServicePort, C: ColumnReadServicePort + 'a>
-    From<(&'a Reversed<W>, &'a [Vec<C>])> for Reversed<W::Compiler<'a, C>>
+    From<(
+        &'a Reversed<W>,
+        &'a [crate::compare::types::SourceColumns<C>],
+    )> for Reversed<W::Compiler<'a, C>>
 {
-    fn from((worker, columns): (&'a Reversed<W>, &'a [Vec<C>])) -> Self {
+    fn from(
+        (worker, columns): (
+            &'a Reversed<W>,
+            &'a [crate::compare::types::SourceColumns<C>],
+        ),
+    ) -> Self {
         Self(W::Compiler::from((&worker.0, columns)))
     }
 }
 
 impl<'a, C, T: FlatCompilerServicePort<'a, C>> FlatCompilerServicePort<'a, C> for Reversed<T> {
-    fn compile_checks<'expr>(&self, preds: &[&'expr Scalar]) -> Vec<FlatCheck<'expr, C>>
+    fn compile_checks<'expr>(
+        &self,
+        preds: &[&'expr Scalar],
+    ) -> flat_eval::schema::CompiledChecks<'expr, C>
     where
         'a: 'expr,
     {
         self.0.compile_checks(preds)
     }
-    fn compile_projections<'expr>(&self, values: &'expr [Scalar]) -> Vec<FlatProj<'expr, C>>
+    fn compile_projections<'expr>(
+        &self,
+        values: &'expr [Scalar],
+    ) -> flat_eval::schema::CompiledProjections<'expr, C>
     where
         'a: 'expr,
     {

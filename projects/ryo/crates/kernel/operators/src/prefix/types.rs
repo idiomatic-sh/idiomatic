@@ -116,7 +116,7 @@ pub struct PrefixScratch {
     /// Reuse the bounds checks for each extent and grammar kind.
     pub(crate) span_epochs: SpanEpochs,
     /// Reusable stack for `Axis(Descendant)` walks inside multi-hop patterns (shrunk in `ended`).
-    pub(crate) desc_stack: Vec<Position>,
+    pub(crate) desc_stack: PositionStack,
     /// Cached CSR dispatch index built once per worker when `prepare` had empty `kind_words`.
     pub(crate) dispatch_cache: PrefixKindDispatch,
     /// Fingerprint of the program cached inside `root_matchers`.
@@ -127,6 +127,37 @@ pub struct PrefixScratch {
     pub(crate) walk_stack: Vec<PlanNodeId>,
     /// Reusable visited set for lazy root-matcher discovery.
     pub(crate) walk_visited: FxHashSet<PlanNodeId>,
+}
+
+/// Reusable traversal stack of tree positions for descendant axis walks.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PositionStack(pub Vec<Position>);
+
+impl core::ops::Deref for PositionStack {
+    type Target = Vec<Position>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl core::ops::DerefMut for PositionStack {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl From<Vec<Position>> for PositionStack {
+    fn from(value: Vec<Position>) -> Self {
+        Self(value)
+    }
+}
+
+impl<const N: usize> PartialEq<[Position; N]> for PositionStack {
+    fn eq(&self, other: &[Position; N]) -> bool {
+        self.0.as_slice() == other.as_slice()
+    }
 }
 
 /// Validity epochs of the text spans observed at each syntax extent.

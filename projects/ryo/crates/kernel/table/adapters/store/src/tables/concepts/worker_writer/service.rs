@@ -480,7 +480,7 @@ impl<C: WorkerTableServicePort> TableWriteServicePort for WorkerWriter<C> {
                 match self.retention {
                     RetentionMode::Retained => drop(oversized),
                     RetentionMode::Pooled => {
-                        self.context().return_fill_columns(PoolColumns(oversized))
+                        self.context().return_fill_columns(PoolColumns(oversized));
                     }
                 }
             }

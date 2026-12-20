@@ -143,18 +143,18 @@ fn check(service: &impl PrefixExpandServicePort) {
     let (args, invalid) = constants();
     assert_eq!(
         service.compile_extend_values(&args, &dictionary, &mut compiler),
-        Lowering::Compiled(vec![
-            PrefixOutCol::Const(CellKind::Number, CellWord::from(7_u64)),
-            PrefixOutCol::Const(CellKind::Flag, CellWord::from(1_u64)),
-            PrefixOutCol::ConstText(PrefixTextId(0)),
-        ])
+        Lowering::Compiled(
+            crate::prepare::concepts::prefix::types::PrefixOutputColumns(vec![
+                PrefixOutCol::Const(CellKind::Number, CellWord::from(7_u64)),
+                PrefixOutCol::Const(CellKind::Flag, CellWord::from(1_u64)),
+                PrefixOutCol::ConstText(PrefixTextId(0)),
+            ])
+        )
     );
     assert_eq!(
-        Option::<Vec<PrefixOutCol>>::from(service.compile_extend_values(
-            &args,
-            &dictionary,
-            &mut compiler
-        ))
+        Option::<crate::prepare::concepts::prefix::types::PrefixOutputColumns>::from(
+            service.compile_extend_values(&args, &dictionary, &mut compiler),
+        )
         .expect("repeated constants")[2],
         PrefixOutCol::ConstText(PrefixTextId(0))
     );

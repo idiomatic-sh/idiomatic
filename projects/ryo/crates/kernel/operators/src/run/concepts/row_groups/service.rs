@@ -393,7 +393,7 @@ impl<I: Instruments, C: ColumnRead> GroupKeysServicePort for RowGroupsService<&I
         &self,
         keys: &mut DistinctRows,
         input: impl Iterator<Item = RowNumber>,
-        output: &'out mut Vec<RowNumber>,
+        output: &'out mut ryo_table::table::types::RowBuffer,
     ) -> &'out [RowNumber] {
         let kit = self.instruments;
         let point = concat!(module_path!(), stringify!(::first_rows)).into();

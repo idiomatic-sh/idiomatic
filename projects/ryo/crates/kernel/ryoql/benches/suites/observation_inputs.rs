@@ -12,9 +12,9 @@ use ryo_ryoql::check::types::{
 };
 use ryo_ryoql::observation_inputs::errors::ObservationInputsError;
 use ryo_ryoql::observation_inputs::interface::ObservationInputsServicePort;
+use ryo_ryoql::observation_inputs::types::SeenObservationBindings;
 use ryo_ryoql::query_tokens::types::QuerySourceId;
 use ryo_table::table::types::CellKind;
-use std::collections::BTreeSet;
 
 /// Replay the authenticated reject shadowed observation source expectation.
 pub(crate) struct ObservationInputsReplay;
@@ -156,7 +156,12 @@ impl<K: Instruments, I: ObservationInputsServicePort + 'static> ReplayCase<K, I>
         })
     }
     fn run((admission, request, input): &mut Self::Prepared) -> Self::Output<'_> {
-        admission.validate_local_input(&mut BTreeSet::new(), &request.named, &request.hosted, input)
+        admission.validate_local_input(
+            &mut SeenObservationBindings::default(),
+            &request.named,
+            &request.hosted,
+            input,
+        )
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where

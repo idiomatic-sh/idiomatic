@@ -42,7 +42,7 @@ fn check(service: &impl ClassifyServicePort) {
         declared: &[],
         bound_observations: &[],
     });
-    let excluded = BTreeSet::new();
+    let excluded = crate::partition::concepts::columns::types::StepSet::default();
     assert_eq!(
         service.classify(
             &expanded.steps,
@@ -62,7 +62,9 @@ fn check(service: &impl ClassifyServicePort) {
             &expanded.steps,
             AnchorMode::Ordinary,
             &[],
-            &BTreeSet::from([StepNumber::from(0_usize)]),
+            &crate::partition::concepts::columns::types::StepSet(BTreeSet::from([
+                StepNumber::from(0_usize),
+            ])),
             LocalClassCandidate::Absent
         )[0],
         Locality::Wide

@@ -3,6 +3,7 @@ use super::errors::MissingRule;
 use super::interface::ParseServicePort;
 use crate::parse::types::ParsedModules;
 use crate::parse::types::RuleProgram;
+use crate::parse::types::RulePrograms;
 use crate::parse::types::RuleText;
 use crate::parse::types::RyoqlCount;
 use crate::parse::types::RyoqlOutcome;
@@ -10,6 +11,7 @@ use crate::parse::types::RyoqlPoint;
 use crate::parse::types::SharedProgram;
 use crate::parse::types::UnreadFragment;
 use crate::program::types::FragmentProgram;
+use crate::program::types::FragmentPrograms;
 use crate::program::types::WrittenProgram;
 use crate::query_tokens::types::QuerySourceId;
 use crate::ryo_ql_syntax::schema::CatalogSources;
@@ -172,7 +174,7 @@ impl<S: RyoQlSyntaxServicePort, I: Instruments> ParseServicePort for ParseServic
         );
         result.map(Into::into)
     }
-    fn rules(&self, rules: &[&RuleText]) -> Vec<RuleProgram> {
+    fn rules(&self, rules: &[&RuleText]) -> RulePrograms {
         let point = PointName::from(RyoqlPoint::ParseRules);
         let start = self.instruments.enter(point);
         let mut parsed = 0_u64;
@@ -205,7 +207,7 @@ impl<S: RyoQlSyntaxServicePort, I: Instruments> ParseServicePort for ParseServic
                 parsed.into(),
             ),
         );
-        results
+        RulePrograms(results)
     }
 }
 
@@ -223,6 +225,6 @@ impl From<WrittenProgram> for SharedProgram {
 
 impl From<BTreeMap<QuerySourceId, FragmentProgram>> for ParsedModules {
     fn from(value: BTreeMap<QuerySourceId, FragmentProgram>) -> Self {
-        Self(Arc::new(value))
+        Self(Arc::new(FragmentPrograms(value)))
     }
 }

@@ -55,7 +55,7 @@ fn source_not_text_before_rows() {
         UnaryScratch {
             graph: &mut GraphScratch::default(),
             projected: &mut DistinctRows::default(),
-            numbers: &mut Vec::new(),
+            numbers: &mut ryo_table::table::types::RowBuffer::default(),
         },
     )
     .fits_rendered(&arguments, &shape);

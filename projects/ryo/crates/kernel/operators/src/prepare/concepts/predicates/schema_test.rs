@@ -41,7 +41,7 @@ fn extracts_literal_glob_and_prefix_tests_from_select() {
         ],
     });
     let mut symbols = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
-    let mut out = Vec::new();
+    let mut out = crate::prepare::types::StepTests::default();
     binder.tests(&select, &[&shape], &expr, &mut symbols, &mut out);
     assert_eq!(out.len(), 1);
     assert_eq!(out[0].input, 0.into());

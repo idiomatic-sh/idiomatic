@@ -397,7 +397,10 @@ impl<'a> IntoIterator for &'a mut RowBuffer {
 }
 
 impl FromIterator<RowNumber> for RowBuffer {
-    fn from_iter<T: IntoIterator<Item = RowNumber>>(iter: T) -> Self {
+    fn from_iter<T>(iter: T) -> Self
+    where
+        T: IntoIterator<Item = RowNumber>,
+    {
         Self(iter.into_iter().collect())
     }
 }
@@ -491,7 +494,10 @@ impl<'a> IntoIterator for &'a mut CellColumn {
 }
 
 impl FromIterator<CellWord> for CellColumn {
-    fn from_iter<T: IntoIterator<Item = CellWord>>(iter: T) -> Self {
+    fn from_iter<T>(iter: T) -> Self
+    where
+        T: IntoIterator<Item = CellWord>,
+    {
         Self(iter.into_iter().collect())
     }
 }

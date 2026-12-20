@@ -1,5 +1,5 @@
 //! Data contracts for prepared scalar cells and borrowed spellings.
-use super::types::{BlockIndex, DynamicPatternKey, PageSlab, SymbolSet};
+use super::types::{AnswerBank, BlockIndex, DynamicPatternKey, PageSlab, SymbolSet};
 use crate::compare::concepts::glob_pattern::types::TextGlobProgram;
 use crate::compare::types::{LiteralText, PredicateOutcome, Scalar};
 use crate::operator_catalog::errors::OperatorFault;
@@ -8,6 +8,7 @@ use rustc_hash::FxHashMap;
 use ryo_symbols::lookup::types::TextId;
 use ryo_table::table::types::{CellKind, CellWord};
 use std::borrow::{Borrow, Cow};
+use std::cmp::Ordering;
 
 /// A typed word read from a row or produced by a scalar call.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -89,6 +90,41 @@ pub(crate) struct DynamicPatternSlot {
     pub scope: DynamicPatternScope,
     /// Whether the compiled matcher is already present in `answers`.
     pub state: DynamicPatternState,
+}
+
+/// Whether per-worker answer caching is enabled for a scalar test evaluation.
+pub(crate) enum AnswerCache<'a> {
+    /// Evaluate directly without consulting or updating a worker answer bank.
+    Disabled,
+    /// Reuse and populate cached verdicts in the active worker's answer bank.
+    Enabled(&'a mut AnswerBank),
+}
+
+/// Outcome of resolving a dynamic-pattern cache slot for a right-hand cell.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PatternSlotLookup {
+    /// The cell does not carry a cacheable dictionary symbol.
+    Uncacheable,
+    /// A cache slot in the base or local dynamic-pattern map was resolved.
+    Resolved(DynamicPatternSlot),
+}
+
+/// Outcome of evaluating a cell against a cached dynamic pattern.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CachedPatternEvaluation {
+    /// No compiled pattern was found at the requested cache slot.
+    Miss,
+    /// Evaluation succeeded against the cached compiled pattern.
+    Evaluated(ScalarCell),
+}
+
+/// Ordering result when comparing two scalar cells.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CellOrder {
+    /// At least one operand was absent or lacked a comparable spelling.
+    Incomparable,
+    /// Both operands were comparable and ordered as reported.
+    Ordered(Ordering),
 }
 
 /// Whether a queried word was found in a [`super::types::SymbolSet`].

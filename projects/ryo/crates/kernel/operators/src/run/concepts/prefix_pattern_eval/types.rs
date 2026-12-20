@@ -29,7 +29,7 @@ pub struct PatternState<'a> {
     /// Validation epochs of the current kind buckets.
     pub span_epochs: &'a mut SpanEpochs,
     /// Traversal stack reused across nested axis hops.
-    pub desc_stack: &'a mut Vec<Position>,
+    pub desc_stack: &'a mut crate::prefix::types::PositionStack,
     /// Dispatch for the active kind dictionary.
     pub dispatch_cache: &'a mut PrefixKindDispatch,
 }

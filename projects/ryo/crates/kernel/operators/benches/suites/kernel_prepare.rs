@@ -56,10 +56,9 @@ use ops::prepare::concepts::logical_program::interface::LogicalProgramServicePor
 use ops::prepare::concepts::stop_meta::interface::StopMetaServicePort;
 use ops::prepare::concepts::subgraph::interface::SubgraphServicePort;
 use ops::prepare::interface::PrepareServicePort;
+use ops::prepare::types::StepSummary;
 use ops::prepare::types::{LogicalProgram, PreparedProgram, StepScope};
-use ops::prepare::types::{StepSummary, StepTest};
 use ops::steps::types::PlanNodeId;
-use rustc_hash::FxHashMap;
 use ryo_operators as ops;
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
 use ryo_operators::{
@@ -210,7 +209,7 @@ impl<T: DemandsServicePort> DemandsServicePort for Stage<T> {
         &self,
         graph: &mut PreparedProgram,
         logical: &LogicalProgram<'_>,
-        admission_faults: &FxHashMap<PlanNodeId, OperatorFault>,
+        admission_faults: &ops::prepare::types::AdmissionFaults,
     ) -> Result<(), OperatorFault> {
         self.1
             .measure_result("operators.plan.collect_demands".into(), || {
@@ -224,7 +223,7 @@ impl<T: DemandsServicePort> DemandsServicePort for Stage<T> {
         shapes: &[&Shape],
         expr: &PlanExpression,
         symbols: &mut Dictionary,
-        output: &mut Vec<StepTest>,
+        output: &mut ops::prepare::types::StepTests,
     ) {
         self.0.tests(select, shapes, expr, symbols, output);
     }
@@ -414,7 +413,7 @@ impl<S: PrefixExpandServicePort> PrefixExpandServicePort for Observed<'_, S> {
         args: &ExtendArguments,
         symbols: &Dictionary,
         compiler: &mut PrefixCompiler,
-    ) -> Lowering<Vec<PrefixOutCol>> {
+    ) -> Lowering<ryo_operators::prepare::concepts::prefix::types::PrefixOutputColumns> {
         self.inner.compile_extend_values(args, symbols, compiler)
     }
     fn compile_unary_step(

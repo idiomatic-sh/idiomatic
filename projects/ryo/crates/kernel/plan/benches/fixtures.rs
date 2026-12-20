@@ -492,8 +492,8 @@ where
         let project = self.selected.calls.build_operator_call(
             OperatorLookup::Named(OperatorName::Project),
             query.operator,
-            query.arguments,
-            query.written_inputs,
+            query.arguments.into(),
+            ryo_operators::operands::types::StepInputs(query.written_inputs),
         )?;
         let mut args = given(
             "span-bounds",

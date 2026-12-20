@@ -173,7 +173,7 @@ where
             .map_or_else(|| usize::from(driver.rows()), Vec::len);
         let non_file_pairs = predicates::non_file_equalities(&split.cross);
         let driver_checks = if driver_prefiltered.is_some() {
-            Vec::new()
+            crate::kernels::concepts::flat_eval::schema::CompiledChecks::default()
         } else {
             self.read.compiler.compile_checks(&driver_preds)
         };

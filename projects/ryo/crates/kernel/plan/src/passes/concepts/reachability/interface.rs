@@ -1,5 +1,7 @@
 //! Analyze row multiplicity and semijoin candidates.
-use super::types::{JoinTestPolicy, KeptSource, MultiplicityView, ProbePatch, RowBehavior, Worked};
+use super::types::{
+    JoinTestPolicy, KeptSource, MultiplicityView, ProbePatches, RowBehavior, Worked,
+};
 use crate::expansion::types::Steps;
 use crate::lower::types::SchemaResolution;
 use ryo_operators::operator_catalog::types::OperatorCall;
@@ -26,5 +28,5 @@ pub trait ReachabilityServicePort: Send + Sync {
         policy: JoinTestPolicy,
     ) -> SchemaResolution<KeptSource>;
     /// Follow readers once per pack and return only eligible probe sides.
-    fn find_probes(&self, steps: &Steps) -> Vec<ProbePatch>;
+    fn find_probes(&self, steps: &Steps) -> ProbePatches;
 }

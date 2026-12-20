@@ -352,8 +352,10 @@ impl<
         if prev.mode != PrefixMaterializeMode::Direct {
             return None;
         }
-        let added: Vec<PrefixOutCol> =
-            Option::from(self.compile_extend_values(args, symbols, compiler))?;
+        let added = Option::<crate::prepare::concepts::prefix::types::PrefixOutputColumns>::from(
+            self.compile_extend_values(args, symbols, compiler),
+        )?
+        .0;
         let mut next = prev.clone();
         let mut output_cols = Vec::with_capacity(prev.output_cols.len() + added.len());
         output_cols.extend_from_slice(&prev.output_cols);
@@ -370,8 +372,10 @@ impl<
         symbols: &Dictionary,
         compiler: &mut PrefixCompiler,
     ) -> Option<Vec<ChainState>> {
-        let added: Vec<PrefixOutCol> =
-            Option::from(self.compile_extend_values(args, symbols, compiler))?;
+        let added = Option::<crate::prepare::concepts::prefix::types::PrefixOutputColumns>::from(
+            self.compile_extend_values(args, symbols, compiler),
+        )?
+        .0;
         let mut out = Vec::with_capacity(branches.len());
         for branch in branches {
             if branch.mode != PrefixMaterializeMode::Direct {
@@ -544,7 +548,7 @@ impl<
         args: &ExtendArguments,
         symbols: &Dictionary,
         compiler: &mut PrefixCompiler,
-    ) -> Lowering<Vec<PrefixOutCol>> {
+    ) -> Lowering<crate::prepare::concepts::prefix::types::PrefixOutputColumns> {
         let result = (|| {
             let mut added = Vec::with_capacity(args.values.len());
             for entry in &args.values {
@@ -581,7 +585,7 @@ impl<
                     | PlanConstant::Absent => return None,
                 }
             }
-            Some(added)
+            Some(crate::prepare::concepts::prefix::types::PrefixOutputColumns(added))
         })();
         result.map_or(Lowering::Declined, Lowering::Compiled)
     }

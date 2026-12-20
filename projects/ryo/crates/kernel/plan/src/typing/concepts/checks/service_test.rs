@@ -93,7 +93,7 @@ fn check(service: &impl ChecksServicePort) {
     };
     assert_eq!(
         service.output_headings(&fields, &file, std::slice::from_ref(&id), span),
-        Ok(vec![file.clone(), id.clone()])
+        Ok(vec![file.clone(), id.clone()].into())
     );
     assert_eq!(
         service.output_headings(&fields[..1], &file, &[id], span),

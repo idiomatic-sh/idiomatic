@@ -5,7 +5,7 @@ use instrumentation::Off;
 use ryo_operators::prepare::types::StepScope;
 use ryo_ryoql::check::types::BoundObservationInput;
 use ryo_ryoql::observation_inputs::interface::ObservationInputsServicePort as _;
-use std::collections::BTreeSet;
+use ryo_ryoql::observation_inputs::types::SeenObservationBindings;
 
 #[test]
 fn allocation_budget() {
@@ -18,7 +18,7 @@ fn allocation_budget() {
         columns: vec![],
         scope: StepScope::PerFile,
     };
-    let mut seen = BTreeSet::new();
+    let mut seen = SeenObservationBindings::default();
     let _profiler = Profiler::builder().testing().build();
     let before = HeapStats::get();
     {

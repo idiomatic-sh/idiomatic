@@ -62,7 +62,7 @@ impl Default for PrefixScratch {
             pattern_active: Vec::default(),
             union_active: Vec::default(),
             span_epochs: SpanEpochs::default(),
-            desc_stack: Vec::default(),
+            desc_stack: super::types::PositionStack::default(),
             dispatch_cache: PrefixKindDispatch::default(),
             root_cache_fp: PrefixFingerprint::default(),
             root_matchers: FxHashMap::default(),

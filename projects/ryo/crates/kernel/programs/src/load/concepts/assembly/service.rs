@@ -3,7 +3,7 @@ use super::interface::AssemblyServicePort;
 use super::types::{AssembledEntry, AssembledLoad, PreparedRuleAdmission, SharedPlanBuild};
 use crate::load::concepts::admission::interface::AdmissionServicePort;
 use crate::load::concepts::admission::types::{CandidateSlot, ClassifiedCandidates};
-use crate::load::concepts::catalog_parse::types::{ParsedLoad, RuleOrderEntry};
+use crate::load::concepts::catalog_parse::types::{ParsedLoad, PreRefusedRules, RuleOrderEntry};
 use crate::load::constants::{EMPTY_BYTES, LINK_WORDS};
 use crate::load::errors::RuleRefusal;
 use crate::load::types::AdmittedRecord;
@@ -338,7 +338,7 @@ impl<
         &self,
         plan: Plan,
         order: &[RuleOrderEntry],
-        pre_refused: &HashMap<RuleOrdinal, RuleRefusal>,
+        pre_refused: &PreRefusedRules,
         hosted_declarations: &[HostedRelation],
     ) -> AssembledLoad {
         let mut dictionary = self.dictionaries.layer(&FrozenDictionary::default());

@@ -1,9 +1,11 @@
 //! Output heading checks.
 
+use crate::arguments::types::ColumnNames;
 use crate::lower::types::SchemaResolution;
 use crate::typing::errors::TypingError;
 use crate::typing::types::ArgPresence;
 use crate::typing::types::ArgWord;
+use crate::typing::types::ArgWords;
 use crate::typing::types::ArgumentFault;
 use crate::typing::types::ColumnKey;
 use crate::typing::types::ColumnPresence;
@@ -110,7 +112,7 @@ pub trait ChecksServicePort {
     ///
     /// # Errors
     /// Returns a refusal when the argument is absent or is not a list of names.
-    fn arg_words(&self, call: &Call, slot: SlotName) -> Result<Vec<ArgWord>, TypingError>;
+    fn arg_words(&self, call: &Call, slot: SlotName) -> Result<ArgWords, TypingError>;
     /// Build [`TypingError::BadArgument`] for `call` and `slot`.
     fn bad_arg(&self, call: &Call, slot: SlotName, reason: ArgumentFault) -> TypingError;
     /// Build [`TypingError::BadArgument`] when the argument name is the operator name itself.
@@ -126,5 +128,5 @@ pub trait ChecksServicePort {
         subject: &ColumnName,
         keys: &[ColumnName],
         span: QuerySpan,
-    ) -> Result<Vec<ColumnName>, TypingError>;
+    ) -> Result<ColumnNames, TypingError>;
 }

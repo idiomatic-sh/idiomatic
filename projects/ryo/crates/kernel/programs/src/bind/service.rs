@@ -82,6 +82,10 @@ pub(super) struct BindService<L, G, P, C, M, D, I> {
     /// Weak cache of active loads' `FileSlice` prepared graphs shared across sibling language groups.
     slice_cache: Mutex<Vec<WeakSlicePlan>>,
 }
+impl<L, G, P, C, M, D, I> crate::selection::interface::SelectedServicePort
+    for BindService<L, G, P, C, M, D, I>
+{
+}
 
 impl<
     L: LowerServicePort,
@@ -299,7 +303,9 @@ impl<
             }
         };
 
-        let published = self.publisher.publish_entries(slots, attempts, &build);
+        let published = self
+            .publisher
+            .publish_entries(slots.into(), attempts.into(), &build);
         for item in &published {
             let outcome = if item.entry.result.is_ok() {
                 ProgramsOutcome::Accepted.into()
@@ -320,7 +326,7 @@ impl<
             (Ok(plan), GraphReuse::Fresh | GraphReuse::Loaded(_)) => BoundPlan::Direct(plan),
             (Err(_), _) => BoundPlan::Direct(Arc::new(PreparedProgram::default())),
         };
-        let bound = bound_programs_shared(final_plan, build.nodes, inputs, published);
+        let bound = bound_programs_shared(final_plan, build.nodes, inputs, published.into());
         self.instruments.leave(
             bind_start,
             &RowCounts::from((Count::from(request.bindings.len()), accepted_count)).0,

@@ -12,7 +12,9 @@ use crate::expansion::types::Steps;
 use crate::partition::concepts::columns::types::{
     EqualityPair, Locality, ResolvedColumn, ShapeMatch,
 };
-use crate::partition::concepts::origin::types::{AxisOrientation, OriginDepth, OriginKey};
+use crate::partition::concepts::origin::types::{
+    AxisOrientation, NodeDemands, OriginDepth, OriginKey,
+};
 use crate::partition::constants::{CHILD_COLUMN, ID_COLUMN, PARENT_COLUMN};
 use crate::partition::types::{BaseUse, NodeDemand};
 use instrumentation::Instruments;
@@ -385,8 +387,8 @@ impl<ColumnsOps: ColumnsServicePort, I: Instruments> OriginServicePort
     fn axis_orientation(&self, direction: Direction) -> SchemaResolution<AxisOrientation> {
         axis_orientation(direction).into()
     }
-    fn union_demands(&self, parts: Vec<NodeDemand>) -> NodeDemand {
-        union_demands(parts)
+    fn union_demands(&self, parts: NodeDemands) -> NodeDemand {
+        union_demands(parts.0)
     }
 
     /// Trace the requested column back through joins, projections and axes.

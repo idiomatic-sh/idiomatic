@@ -80,3 +80,97 @@ pub struct ProbePatch {
     /// Source ordinal to probe.
     pub probed: SourceOrdinal,
 }
+
+/// Eligible probe patches collected before mutating `Steps`.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ProbePatches(pub Vec<ProbePatch>);
+
+impl core::ops::Deref for ProbePatches {
+    type Target = Vec<ProbePatch>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl core::ops::DerefMut for ProbePatches {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl From<Vec<ProbePatch>> for ProbePatches {
+    fn from(value: Vec<ProbePatch>) -> Self {
+        Self(value)
+    }
+}
+
+impl From<ProbePatches> for Vec<ProbePatch> {
+    fn from(value: ProbePatches) -> Self {
+        value.0
+    }
+}
+
+impl AsRef<[ProbePatch]> for ProbePatches {
+    fn as_ref(&self) -> &[ProbePatch] {
+        &self.0
+    }
+}
+
+impl PartialEq<Vec<ProbePatch>> for ProbePatches {
+    fn eq(&self, other: &Vec<ProbePatch>) -> bool {
+        self.0 == *other
+    }
+}
+
+impl<const N: usize> PartialEq<[ProbePatch; N]> for ProbePatches {
+    fn eq(&self, other: &[ProbePatch; N]) -> bool {
+        self.0.as_slice() == other.as_slice()
+    }
+}
+
+impl IntoIterator for ProbePatches {
+    type Item = ProbePatch;
+    type IntoIter = std::vec::IntoIter<ProbePatch>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a ProbePatches {
+    type Item = &'a ProbePatch;
+    type IntoIter = std::slice::Iter<'a, ProbePatch>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a mut ProbePatches {
+    type Item = &'a mut ProbePatch;
+    type IntoIter = std::slice::IterMut<'a, ProbePatch>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter_mut()
+    }
+}
+
+impl FromIterator<ProbePatch> for ProbePatches {
+    fn from_iter<T>(iter: T) -> Self
+    where
+        T: IntoIterator<Item = ProbePatch>,
+    {
+        Self(iter.into_iter().collect())
+    }
+}
+
+impl Extend<ProbePatch> for ProbePatches {
+    fn extend<T>(&mut self, iter: T)
+    where
+        T: IntoIterator<Item = ProbePatch>,
+    {
+        self.0.extend(iter);
+    }
+}

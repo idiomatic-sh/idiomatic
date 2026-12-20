@@ -1,5 +1,6 @@
 //! Reserve fresh identities and retain checked imports for expansion.
 use super::types::PreparedRootLink;
+use super::types::StepIdentityMap;
 use crate::checking::types::ImportIndexes;
 use crate::fragment_binding::types::Bindings;
 use crate::linking::errors::LinkingError;
@@ -14,7 +15,6 @@ use crate::query_tokens::types::QueryTraceSite;
 use crate::query_tokens::types::StepIdentity;
 use crate::query_tokens::types::StepName;
 use crate::ryo_ql_syntax::schema::RyoQlQuery;
-use std::collections::BTreeMap;
 
 /// Reserve fresh identities and retain checked imports for expansion.
 pub trait ExpandingServicePort: Send + Sync {
@@ -42,7 +42,7 @@ pub trait ExpandingServicePort: Send + Sync {
         trace: &[QueryTraceSite],
         next: &mut StepIdentity,
         call_span: QuerySpan,
-    ) -> Result<BTreeMap<StepIdentity, StepIdentity>, LinkingError>;
+    ) -> Result<StepIdentityMap, LinkingError>;
     /// Save the fragment's input and output contract for the plan consumer.
     ///
     /// # Errors

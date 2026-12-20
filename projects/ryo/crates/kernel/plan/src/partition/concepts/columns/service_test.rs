@@ -15,7 +15,6 @@ use ryo_table::table::types::CellKind;
 use ryo_table::table::types::ColumnName;
 use ryo_table::table::types::NameText;
 use ryo_table::table::types::ShapeColumn;
-use std::collections::BTreeSet;
 
 #[test]
 fn column_lookup_and_shape_matching_resolve_by_name() {
@@ -75,7 +74,11 @@ fn check(service: &impl ColumnsServicePort) {
     });
     let rule = RuleOrdinal::from(0_u32);
     assert_eq!(
-        service.compute_subject_scopes(&expanded.steps, rule, &BTreeSet::new()),
+        service.compute_subject_scopes(
+            &expanded.steps,
+            rule,
+            &crate::partition::concepts::columns::types::StepSet::default(),
+        ),
         [
             SubjectUse::File(ColumnNumber::from(3_u32)),
             SubjectUse::File(ColumnNumber::from(1_u32))

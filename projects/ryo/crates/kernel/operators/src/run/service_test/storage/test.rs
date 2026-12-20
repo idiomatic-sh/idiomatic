@@ -106,7 +106,7 @@ fn stored_side() {
     let asked_read = asked.reader();
     let right = [asked_read.column(0.into())];
     let mut keys = DistinctRows::default();
-    let mut retained = Vec::new();
+    let mut retained = ryo_table::table::types::RowBuffer::default();
     let groups = crate::run::concepts::row_groups::factory::new(Off, ProjectWriter::default());
     let projected = grouping::project_keys(&groups, &left);
     let selected = projected.first_rows(&mut keys, (0..4_u32).map(Into::into), &mut retained);
@@ -495,7 +495,7 @@ fn retained_projection_starts_fresh_in_the_next_file() {
     let reader = table.reader();
     let columns = [reader.column(0.into())];
     let projection = grouping::project_keys(&groups, &columns);
-    let mut rows = Vec::new();
+    let mut rows = ryo_table::table::types::RowBuffer::default();
     let [first, second, third] = [0, 1, 2].map(RowNumber::from);
     assert_eq!(
         projection.first_rows(

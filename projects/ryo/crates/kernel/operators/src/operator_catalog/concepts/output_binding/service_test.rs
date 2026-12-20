@@ -1,5 +1,5 @@
 //! A writer binding must retain the observer supplied by the caller.
-use super::interface::RowsOutput;
+use super::interface::RowsOutputServicePort;
 use super::interface::{OutputBindingServicePort, OutputPolicies};
 use crate::kernels::concepts::rows_kernel::interface::RowsKernelServicePort;
 use crate::observation::interface::ObservationServicePort;
@@ -64,7 +64,7 @@ where
         kind: CellKind::Symbol,
     }]);
     let mut out = TestWriter::new(&shape);
-    <W::Rows as RowsOutput<_>>::Writer::from((service.output_policy(), &mut out))
+    <W::Rows as RowsOutputServicePort<_>>::Writer::from((service.output_policy(), &mut out))
         .write_rows(&[Box::new([19_u32.into()])]);
     assert_eq!(out.finish().rows_as_words(), [[19]]);
 }
@@ -75,7 +75,7 @@ struct Reversed(Arc<AtomicUsize>);
 
 struct ReverseRows<'a, W>(&'a ScanRecorder, &'a mut W, &'a AtomicUsize);
 
-impl<B, U> RowsOutput<OutputPolicies<ScanRecorder, B, Self, U>> for Reversed {
+impl<B, U> RowsOutputServicePort<OutputPolicies<ScanRecorder, B, Self, U>> for Reversed {
     type Writer<'a, W>
         = ReverseRows<'a, W>
     where
@@ -137,7 +137,7 @@ where
     let mut out = TestWriter::new(&shape);
     for pair in [[13_u32, 17], [19, 23]] {
         let literals = pair.map(|id| Box::<[TextId]>::from([id.into()]));
-        <B::Rows as RowsOutput<_>>::Writer::from((worker.output_policy(), &mut out))
+        <B::Rows as RowsOutputServicePort<_>>::Writer::from((worker.output_policy(), &mut out))
             .write_rows(&literals);
     }
     assert_eq!(out.finish().rows_as_words(), [[17], [13], [23], [19]]);

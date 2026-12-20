@@ -1,5 +1,5 @@
 //! Bind independently selected base, literal and union writers.
-use super::interface::{BaseOutput, RowsOutput, UnionOutput};
+use super::interface::{BaseOutputServicePort, RowsOutputServicePort, UnionOutputServicePort};
 use super::interface::{OutputBindingServicePort, OutputPolicies};
 use super::service::OutputBindingService;
 use crate::observation::interface::ObservationServicePort;
@@ -22,9 +22,9 @@ pub fn new<I, B, R, U>(
 + Sync
 where
     I: Instruments,
-    B: BaseOutput<OutputPolicies<I, B, R, U>> + Clone + Send + Sync,
-    R: RowsOutput<OutputPolicies<I, B, R, U>> + Clone + Send + Sync,
-    U: UnionOutput<OutputPolicies<I, B, R, U>> + Clone + Send + Sync,
+    B: BaseOutputServicePort<OutputPolicies<I, B, R, U>> + Clone + Send + Sync,
+    R: RowsOutputServicePort<OutputPolicies<I, B, R, U>> + Clone + Send + Sync,
+    U: UnionOutputServicePort<OutputPolicies<I, B, R, U>> + Clone + Send + Sync,
 {
     OutputBindingService::new(instruments, base, rows, union)
 }

@@ -1,5 +1,6 @@
 //! Argument extraction, schema lookup, scope guards, and argument-fault builders for typing.
 use super::interface::ChecksServicePort;
+use crate::arguments::types::ColumnNames;
 use crate::lower::types::SchemaResolution;
 
 use crate::lower::errors::WrittenText;
@@ -14,8 +15,8 @@ use crate::typing::constants::{
 };
 use crate::typing::errors::TypingError;
 use crate::typing::types::{
-    ArgPresence, ArgWord, ArgumentFault, ColumnKey, ColumnPresence, JoinSideAlias, KindCompat,
-    OpName, SideColumn, SlotName, UniqueArgError,
+    ArgPresence, ArgWord, ArgWords, ArgumentFault, ColumnKey, ColumnPresence, JoinSideAlias,
+    KindCompat, OpName, SideColumn, SlotName, UniqueArgError,
 };
 use instrumentation::Instruments;
 use ryo_operators::compare::types::SourceAlias;
@@ -120,8 +121,8 @@ impl<I: Instruments> ChecksServicePort for ChecksService<I> {
     fn arg_word(&self, call: &Call, slot: SlotName) -> Result<ArgWord, TypingError> {
         arg_word(call, slot)
     }
-    fn arg_words(&self, call: &Call, slot: SlotName) -> Result<Vec<ArgWord>, TypingError> {
-        arg_words(call, slot)
+    fn arg_words(&self, call: &Call, slot: SlotName) -> Result<ArgWords, TypingError> {
+        arg_words(call, slot).map(ArgWords)
     }
     fn bad_arg(&self, call: &Call, slot: SlotName, reason: ArgumentFault) -> TypingError {
         bad_arg(call, slot, reason)
@@ -137,7 +138,7 @@ impl<I: Instruments> ChecksServicePort for ChecksService<I> {
         subject: &ColumnName,
         keys: &[ColumnName],
         span: QuerySpan,
-    ) -> Result<Vec<ColumnName>, TypingError> {
+    ) -> Result<ColumnNames, TypingError> {
         let point = concat!(module_path!(), stringify!(::output_headings)).into();
         self.instruments.measure(point, || {
             for name in std::iter::once(subject).chain(keys) {

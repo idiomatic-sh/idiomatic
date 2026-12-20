@@ -282,7 +282,7 @@ impl<
         &self,
         program: &WrittenProgram,
         request: &QueryRequest,
-    ) -> Result<Vec<PlanParameter>, ValidationError> {
+    ) -> Result<super::types::PlanParameters, ValidationError> {
         self.instruments
             .measure(RyoqlPoint::CheckValidate.into(), || {
                 self.validate_with_observations(
@@ -295,7 +295,7 @@ impl<
                     },
                     &request.observations,
                 )?;
-                resolve_parameters(&program.parameters)
+                resolve_parameters(&program.parameters).map(super::types::PlanParameters)
             })
     }
 }

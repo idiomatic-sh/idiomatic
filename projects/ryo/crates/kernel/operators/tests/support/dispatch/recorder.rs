@@ -287,7 +287,7 @@ impl<'a, F, Prefix, M, S: WorkerTablesServicePort, P, R>
         }
     }
 }
-impl<F> StopFileServicePort for AlwaysProceed<'_, F> {
+impl<F: ScalarSelectionServicePort> StopFileServicePort for AlwaysProceed<'_, F> {
     type Selection = F;
     fn stopped(&mut self, _: &PreparedProgram, _: PlanNodeId) -> StopAnswer {
         StopAnswer::Proceed

@@ -549,3 +549,43 @@ pub struct SyntaxPrefixSnapshot {
     /// Per-graph-node matcher index (`len == node_count`, or empty when disabled).
     pub node_matchers: Vec<OptionalMatcherIndex>,
 }
+
+/// Ordered snapshots of compiled prefix matchers.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PrefixMatcherSnapshots(pub Vec<PrefixMatcherSnapshot>);
+
+impl core::ops::Deref for PrefixMatcherSnapshots {
+    type Target = Vec<PrefixMatcherSnapshot>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl core::ops::DerefMut for PrefixMatcherSnapshots {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl From<Vec<PrefixMatcherSnapshot>> for PrefixMatcherSnapshots {
+    fn from(value: Vec<PrefixMatcherSnapshot>) -> Self {
+        Self(value)
+    }
+}
+
+impl From<PrefixMatcherSnapshots> for Vec<PrefixMatcherSnapshot> {
+    fn from(value: PrefixMatcherSnapshots) -> Self {
+        value.0
+    }
+}
+
+impl FromIterator<PrefixMatcherSnapshot> for PrefixMatcherSnapshots {
+    fn from_iter<T>(iter: T) -> Self
+    where
+        T: IntoIterator<Item = PrefixMatcherSnapshot>,
+    {
+        Self(iter.into_iter().collect())
+    }
+}

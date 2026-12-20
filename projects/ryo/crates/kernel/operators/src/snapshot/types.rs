@@ -549,3 +549,52 @@ pub enum PreparedRestoreFault {
     /// Prefix node mapping length did not match `0` or `nodes.len()`.
     InvalidNodeCount,
 }
+
+/// Ordered snapshots of bound plan nodes.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BoundNodeSnapshots(pub Vec<BoundNodeSnapshot>);
+
+impl core::ops::Deref for BoundNodeSnapshots {
+    type Target = Vec<BoundNodeSnapshot>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl core::ops::DerefMut for BoundNodeSnapshots {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl From<Vec<BoundNodeSnapshot>> for BoundNodeSnapshots {
+    fn from(value: Vec<BoundNodeSnapshot>) -> Self {
+        Self(value)
+    }
+}
+
+impl From<BoundNodeSnapshots> for Vec<BoundNodeSnapshot> {
+    fn from(value: BoundNodeSnapshots) -> Self {
+        value.0
+    }
+}
+
+impl FromIterator<BoundNodeSnapshot> for BoundNodeSnapshots {
+    fn from_iter<T>(iter: T) -> Self
+    where
+        T: IntoIterator<Item = BoundNodeSnapshot>,
+    {
+        Self(iter.into_iter().collect())
+    }
+}
+
+impl IntoIterator for BoundNodeSnapshots {
+    type Item = BoundNodeSnapshot;
+    type IntoIter = std::vec::IntoIter<BoundNodeSnapshot>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}

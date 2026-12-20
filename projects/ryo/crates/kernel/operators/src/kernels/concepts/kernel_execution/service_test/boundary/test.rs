@@ -1,5 +1,7 @@
 //! Small boundary inputs skip restriction and remain available for ordinary selection.
-use crate::kernels::concepts::execute::schema::{KernelProgress, PairProbeState, SubgraphDescent};
+use crate::kernels::concepts::execute::schema::{
+    KernelProgress, NodeDemand, PairBuckets, PairProbeState, RestrictedTable, SubgraphDescent,
+};
 use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
 use crate::kernels::concepts::kernel_projection::interface::{
     KernelProjectionServicePort, KernelProjectionSessionServicePort as _,
@@ -80,7 +82,7 @@ where
     assert_eq!(service.frame().rows_in, 0_u64.into());
     assert_eq!(
         service.descend_partition_subgraph(&mut probe, ready, entry),
-        Ok(None)
+        Ok(NodeDemand::Ready)
     );
     assert!(matches!(
         probe.phase,
@@ -93,7 +95,7 @@ where
         E::Session::from((service.projection_policy(), &readers)).finish_select_readers(
             select,
             args,
-            [None; 2],
+            PairBuckets([None; 2]),
             [KeyReach::EveryPiece; 2]
         ),
         Err(OperatorFault::NotRun)
@@ -112,7 +114,7 @@ where
         E::Session::from((service.projection_policy(), &readers)).finish_select_readers(
             select,
             args,
-            [None; 2],
+            PairBuckets([None; 2]),
             [KeyReach::EveryPiece; 2]
         ),
         Ok(KernelProgress::Done)
@@ -148,13 +150,19 @@ fn check_restricted<'scope, 'r, E>(
     assert_eq!(
         E::Session::from((service.projection_policy(), readers))
             .finish_restricted_select(valid, &handles),
-        Ok(Some(TestTable::from_rows(&shape, &[row])))
+        Ok(RestrictedTable::Present(TestTable::from_rows(
+            &shape,
+            &[row]
+        )))
     );
     assert!(handles[0].get().is_none());
 
     assert_eq!(
         service.run_partition_entry_select(entry, &selected),
-        Ok(Some(TestTable::from_rows(&shape, &[row])))
+        Ok(RestrictedTable::Present(TestTable::from_rows(
+            &shape,
+            &[row]
+        )))
     );
     let project = super::super::projection(&[&[3]]);
     let non_select = PartitionEntry {

@@ -1,11 +1,10 @@
 //! Resolve evaluation scope, pattern cache slots and comparison results.
 use crate::compare::schema::{
-    DynamicPatternScope, DynamicPatternSlot, DynamicPatternState, ScalarCell,
+    CellOrder, DynamicPatternScope, DynamicPatternSlot, DynamicPatternState, ScalarCell,
 };
-use crate::compare::types::{AnswerBank, Comparator, DynamicPatternKey, Scalar};
+use crate::compare::types::{AnswerBank, Comparator, DynamicPatternKey, Scalar, SourceColumns};
 use crate::operands::types::FileDomain;
 use ryo_table::table::types::CellKind;
-use std::cmp::Ordering;
 
 /// The narrowest input that supplies every column referenced by an expression.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,21 +59,24 @@ impl From<(&AnswerBank, DynamicPatternKey)> for DynamicPatternSlot {
 }
 
 /// A comparison after cell ordering, with no ordering for an absent operand.
-pub(super) struct OrderedComparison(pub(super) Comparator, pub(super) Option<Ordering>);
+pub(super) struct OrderedComparison(pub(super) Comparator, pub(super) CellOrder);
 
 /// Crate-internal wrapper for a [`ScalarCell`] built from [`OrderedComparison`].
 pub(super) struct OrderedScalar(pub(super) ScalarCell);
 
 impl From<OrderedComparison> for OrderedScalar {
     fn from(OrderedComparison(op, ordering): OrderedComparison) -> Self {
-        Self(ScalarCell::from(ordering.is_some_and(|order| match op {
-            Comparator::Equal => order.is_eq(),
-            Comparator::NotEqual => order.is_ne(),
-            Comparator::Less => order.is_lt(),
-            Comparator::LessOrEqual => order.is_le(),
-            Comparator::Greater => order.is_gt(),
-            Comparator::GreaterOrEqual => order.is_ge(),
-        })))
+        Self(ScalarCell::from(match ordering {
+            CellOrder::Incomparable => false,
+            CellOrder::Ordered(order) => match op {
+                Comparator::Equal => order.is_eq(),
+                Comparator::NotEqual => order.is_ne(),
+                Comparator::Less => order.is_lt(),
+                Comparator::LessOrEqual => order.is_le(),
+                Comparator::Greater => order.is_gt(),
+                Comparator::GreaterOrEqual => order.is_ge(),
+            },
+        }))
     }
 }
 
@@ -83,7 +85,7 @@ pub(super) struct RowScan<'a, S, C> {
     /// Worker holding the file dictionary and scalar choices.
     pub(super) scan: &'a mut S,
     /// Source cursors in plan order.
-    pub(super) columns: &'a [Vec<C>],
+    pub(super) columns: &'a [SourceColumns<C>],
     /// Shared predicate results for this worker.
     pub(super) answers: &'a mut AnswerBank,
 }

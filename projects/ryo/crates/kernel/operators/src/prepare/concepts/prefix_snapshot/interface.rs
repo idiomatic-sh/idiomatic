@@ -3,14 +3,14 @@ use crate::compare::concepts::glob_pattern::types::TextGlobProgram;
 use crate::prepare::concepts::prefix::types::{PrefixMatcher, SyntaxPrefixProgram};
 use crate::prepare::concepts::step_snapshot::types::PoolEncoder;
 use crate::prepare::types::BoundNode;
-use crate::snapshot::schema::{PrefixMatcherSnapshot, SyntaxPrefixSnapshot};
+use crate::snapshot::schema::{PrefixMatcherSnapshots, SyntaxPrefixSnapshot};
 use crate::snapshot::types::PreparedRestoreFault;
 use regex::bytes::Regex;
 
 /// Project compiled matchers into their persistent representation.
 pub trait PrefixSnapshotServicePort {
     /// Extract compiled matchers in program order.
-    fn snap_matchers(&self, matchers: &[PrefixMatcher]) -> Vec<PrefixMatcherSnapshot>;
+    fn snap_matchers(&self, matchers: &[PrefixMatcher]) -> PrefixMatcherSnapshots;
     /// Snapshot a [`SyntaxPrefixProgram`], interning compiled regexes and globs into `pools`.
     fn snapshot_prefix(
         &self,

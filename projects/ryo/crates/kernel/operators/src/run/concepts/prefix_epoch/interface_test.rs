@@ -38,7 +38,7 @@ fn wrapping_invalidates_matcher_and_span_epochs() {
     assert_eq!(spans.all_spans_invalid_whole, PrefixEpoch(0));
     assert_eq!(scratch.states[0].epoch, PrefixEpoch(0));
     scratch.span_epochs.spans_valid_whole[1] = PrefixEpoch(1);
-    assert_eq!((&mut scratch).bump_file_epoch(), PrefixEpoch(2));
+    assert_eq!(scratch.bump_file_epoch(), PrefixEpoch(2));
     assert_eq!(
         scratch.span_epochs.spans_valid_whole,
         [PrefixEpoch(0), PrefixEpoch(1)]

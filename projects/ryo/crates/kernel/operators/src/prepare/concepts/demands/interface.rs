@@ -2,9 +2,9 @@
 use crate::compare::types::PlanExpression;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{OperatorCall, SelectArguments};
-use crate::prepare::types::{LogicalProgram, PreparedProgram, StepScope, StepSummary, StepTest};
-use crate::steps::types::PlanNodeId;
-use rustc_hash::FxHashMap;
+use crate::prepare::types::{
+    AdmissionFaults, LogicalProgram, PreparedProgram, StepScope, StepSummary, StepTests,
+};
 use ryo_symbols::intern::types::Dictionary;
 use ryo_table::table::schema::Shape;
 
@@ -18,7 +18,7 @@ pub trait DemandsServicePort: Sync {
         &self,
         graph: &mut PreparedProgram,
         logical: &LogicalProgram<'_>,
-        admission_faults: &FxHashMap<PlanNodeId, OperatorFault>,
+        admission_faults: &AdmissionFaults,
     ) -> Result<(), OperatorFault>;
     /// Retain conservative literal tests for screening an input before execution.
     fn tests(
@@ -27,7 +27,7 @@ pub trait DemandsServicePort: Sync {
         shapes: &[&Shape],
         expr: &PlanExpression,
         symbols: &mut Dictionary,
-        output: &mut Vec<StepTest>,
+        output: &mut StepTests,
     );
     /// Summarize only facts representable by the public screen contract; the screen owns witness algebra.
     fn describe(

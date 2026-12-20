@@ -6,10 +6,10 @@ use crate::compare::concepts::expression_binding::interface::ExpressionBindingSe
 use crate::compare::concepts::scalar_values::interface::ScalarValuesServicePort;
 use crate::compare::concepts::scalar_words::interface::ScalarWordsServicePort;
 use crate::compare::concepts::scalar_worker::interface::ScalarWorkerServicePort;
-use crate::compare::schema::FileDecision;
-use crate::compare::schema::ScalarCell;
+use crate::compare::schema::{AnswerCache, FileDecision, ScalarCell};
 use crate::compare::types::{
     AnswerBank, AnswerPages, AnswerScope, AnswerSlot, BoundComparison, Comparator, Scalar,
+    SourceColumns,
 };
 use crate::observation::interface::ObservationServicePort;
 use crate::operands::types::FileDomain;
@@ -211,7 +211,7 @@ fn check<S>(
     assert_eq!(service.file_rejection(&passing, file_word, domain), proceed);
     check_conjuncts(&mut service, passing, rejected, file);
     let mut bank = AnswerBank::default();
-    let columns: &[Vec<TestCursor<'_>>] = &[];
+    let columns: &[SourceColumns<TestCursor<'_>>] = &[];
     assert_eq!(
         service.row_evaluator()(columns, &mut bank)(&seven, &[]),
         Ok(high)
@@ -236,7 +236,7 @@ fn check_source_rows(
 ) {
     let input = TestTable::from_rows(&crate::test_dispatch::numeric_shape(1), &[&[1], &[7]]);
     let table = input.reader();
-    let sources = [vec![table.column(0.into())]];
+    let sources = [SourceColumns(vec![table.column(0.into())])];
     let column = Scalar::Column(0.into(), 0.into(), CellKind::Number);
     let row_test = Scalar::Compare(
         Comparator::Less,
@@ -416,7 +416,7 @@ fn row_and_file_dispatch_use_the_injected_binder_for_the_entire_scan() {
         crate::compare::factory::new(crate::run_factory::evaluation(items.clone(), &Off), Off);
     let scalar = super::factory::new(Off, items);
     let binder = RejectPrefix(Cell::new(0));
-    let columns: &[Vec<TestCursor<'_>>] = &[];
+    let columns: &[SourceColumns<TestCursor<'_>>] = &[];
     let mut answers = AnswerBank::default();
     let predicate = Scalar::Call(
         Function::StartsWith,
@@ -495,7 +495,7 @@ fn symbol_answers_reuse_positive_and_negative_verdicts_across_pages() {
                 &predicate,
                 cell,
                 AnswerScope::Worker(AnswerSlot(0)),
-                Some(&mut bank)
+                AnswerCache::Enabled(&mut bank)
             ),
             ScalarCell::from(expected)
         );
@@ -517,7 +517,7 @@ fn one_column_scan_reuses_the_workers_positive_and_negative_symbol_answers() {
     }
     let table = TestTable::from_rows(&crate::test_operations::schema(), &[&input[0], &input[1]]);
     let reader = table.reader();
-    let columns = [vec![reader.column(5.into())]];
+    let columns = [SourceColumns(vec![reader.column(5.into())])];
     let mut words = Context {
         dictionaries,
         dictionary,

@@ -6,7 +6,7 @@ use crate::operator_catalog::types::OperatorCall;
 use crate::run::concepts::row_groups::schema::DistinctRows;
 use crate::run::types::{RunPhase, WorkerStorage};
 use ryo_table::table::schema::Shape;
-use ryo_table::table::types::RowNumber;
+use ryo_table::table::types::RowBuffer;
 
 /// Reusable worker scratch fields borrowed disjointly from `WorkerStorage::store` for unary ops.
 #[derive(Debug)]
@@ -16,7 +16,7 @@ pub struct UnaryScratch<'a> {
     /// Distinct-row table for `Project`.
     pub(crate) projected: &'a mut DistinctRows,
     /// Scratch row ordinals for `Project`.
-    pub(crate) numbers: &'a mut Vec<RowNumber>,
+    pub(crate) numbers: &'a mut RowBuffer,
 }
 impl<'a, T, P> From<&'a mut WorkerStorage<T, P>> for UnaryScratch<'a> {
     fn from(state: &'a mut WorkerStorage<T, P>) -> Self {

@@ -3,7 +3,7 @@ use super::{KernelExecutionService, ProjectionRun};
 use crate::frame_owner::types::FrameLoan;
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
 use crate::kernels::concepts::band::schema::PairPhase;
-use crate::kernels::concepts::execute::schema::KernelProgress;
+use crate::kernels::concepts::execute::schema::{KernelProgress, PairBuckets, RestrictedTable};
 use crate::kernels::concepts::kernel_projection::interface::KernelProjectionSessionServicePort;
 use crate::kernels::concepts::physical_bindings::interface::PhysicalBindingsServicePort as _;
 use crate::kernels::concepts::selection_paths_binding::interface::SelectionPathsBindingServicePort;
@@ -39,7 +39,6 @@ use crate::run::concepts::writers::interface::{WriterGatherServicePort as _, Wri
 use crate::run::types::RunPhase;
 use instrumentation::Instruments;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
-use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::KeyReach;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::cell::OnceCell;
@@ -73,7 +72,7 @@ where
         &mut self,
         probe: SelectProbe<'_, Store>,
         handles: &[OnceCell<Store::Table>],
-    ) -> Result<Option<Store::Table>, OperatorFault> {
+    ) -> Result<RestrictedTable<Store::Table>, OperatorFault> {
         let (run, readers) = (&mut *self.0.run, self.0.readers);
         let SelectProbe {
             id,
@@ -90,7 +89,7 @@ where
             .min()
             .ok_or(OperatorFault::MissingInput)?;
         if source_rows != 0 && keys.len() >= source_rows {
-            return Ok(None);
+            return Ok(RestrictedTable::Absent);
         }
         let selected = readers.get(source).ok_or(OperatorFault::MissingInput)?;
         let shape = node
@@ -176,7 +175,7 @@ where
             out.finish_lazy_table(outcome)
         })();
         buffers.store.release(filtered);
-        result.map(Some)
+        result.map(RestrictedTable::Present)
     }
 
     /// Write and publish a select result over the bound `sources`, timing any probed band.
@@ -184,7 +183,7 @@ where
         &mut self,
         select: &Selection,
         args: &SelectArguments,
-        bucketed: [Option<ColumnNumber>; 2],
+        bucketed: PairBuckets,
         reaches: [KeyReach; 2],
     ) -> Result<KernelProgress, OperatorFault> {
         let (run, sources) = (&mut *self.0.run, self.0.readers);
@@ -233,14 +232,14 @@ where
                 .select_rows(SelectSpec {
                     select,
                     args,
-                    bucketed,
+                    bucketed: bucketed.0,
                     phase,
                     reaches,
                 });
             if let Some(start) = band {
                 self.0.kit.leave(start, &[]);
             }
-            out.finish_lazy(answer)?.into()
+            out.finish_lazy(answer)?
         };
         run.output = run.buffers.store.publish_output(result);
         Ok(KernelProgress::Done)

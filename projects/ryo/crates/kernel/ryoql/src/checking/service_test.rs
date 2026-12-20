@@ -7,6 +7,7 @@ use crate::check::interface::CheckServicePort as _;
 use crate::checking::types::ImportGraph;
 use crate::linking::errors::LinkingError;
 use crate::linking::interface::LinkingServicePort as _;
+use crate::program::types::FragmentPrograms;
 use crate::program::types::ImportDeclaration;
 use crate::program::types::LetStep;
 use crate::query_syntax::types::Columns;
@@ -98,7 +99,7 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
         fragments: BTreeMap::default(),
     };
     super::factory::new(Off)
-        .fragments_checked(&req.text, &root, &BTreeMap::default(), graph)
+        .fragments_checked(&req.text, &root, &FragmentPrograms::default(), graph)
         .map(|_| ())
 }
 
@@ -158,7 +159,7 @@ fn an_orphan_resolution_cannot_supply_a_diagnostic_location() {
         fragments: BTreeMap::from([(unknown, vec![extra])]),
     };
     let error = crate::checking::factory::new(Off)
-        .fragments_checked(&bundle, &program, &BTreeMap::default(), graph)
+        .fragments_checked(&bundle, &program, &FragmentPrograms::default(), graph)
         .expect_err("no fragment declared this resolution");
     assert_eq!(error.to_string(), "unexpected import resolution");
     let LinkingError::Located { origin, .. } = error;
@@ -175,7 +176,7 @@ fn a_fragment_entry_without_a_declaration_or_target_is_refused() {
         fragments: BTreeMap::from([(bundle.root.id.clone(), Vec::new())]),
     };
     let error = crate::checking::factory::new(Off)
-        .fragments_checked(&bundle, &program, &BTreeMap::default(), graph)
+        .fragments_checked(&bundle, &program, &FragmentPrograms::default(), graph)
         .expect_err("no fragment declared this entry");
     let LinkingError::Located { origin, .. } = error;
     assert_eq!(origin.span, crate::cases::span(0, 0));

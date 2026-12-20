@@ -142,16 +142,16 @@ fn check(service: &impl StepSnapshotServicePort) {
     }]);
     let node = || base_node(&shape);
     assert_eq!(
-        service.snapshot_nodes(&[node()], &mut pools),
+        service.snapshot_nodes(&[node()], &mut pools).0,
         [stored_node()]
     );
     assert_eq!(
-        service.snapshot_nodes(&[node(), node()], &mut pools),
+        service.snapshot_nodes(&[node(), node()], &mut pools).0,
         [stored_node(), stored_node()]
     );
     let mut second = stored_node();
     second.shape_id = ShapePoolId(1);
-    let snapshots = vec![second, stored_node()];
+    let snapshots = crate::snapshot::types::BoundNodeSnapshots(vec![second, stored_node()]);
     assert_eq!(pools.shapes.len(), 1_usize);
 
     let word = Shape::from(vec![ShapeColumn {
@@ -162,14 +162,22 @@ fn check(service: &impl StepSnapshotServicePort) {
     assert_eq!(
         service
             .restore_nodes(snapshots.clone(), &restored)
-            .map(|nodes| nodes.into_iter().map(|step| step.shape).collect::<Vec<_>>()),
+            .map(|nodes| nodes
+                .0
+                .into_iter()
+                .map(|step| step.shape)
+                .collect::<Vec<_>>()),
         Ok(vec![word, shape])
     );
     restored.shapes.truncate(1);
     assert_eq!(
         service
             .restore_nodes(snapshots, &restored)
-            .map(|nodes| nodes.into_iter().map(|step| step.shape).collect::<Vec<_>>()),
+            .map(|nodes| nodes
+                .0
+                .into_iter()
+                .map(|step| step.shape)
+                .collect::<Vec<_>>()),
         Err(PreparedRestoreFault::InvalidPoolIndex)
     );
 
@@ -290,7 +298,7 @@ fn check_projection(service: &impl StepSnapshotServicePort) {
         ..stored_node()
     };
     let nodes = service
-        .restore_nodes(vec![input.clone(), projection(0.into())], &pools)
+        .restore_nodes(vec![input.clone(), projection(0.into())].into(), &pools)
         .expect("the second node reads the first");
     let [base, child] = nodes.as_slice() else {
         panic!("the base and projection retain their ordinals");
@@ -305,7 +313,7 @@ fn check_projection(service: &impl StepSnapshotServicePort) {
     // All three references agree and the id is in range, but a self-edge is invalid.
     assert_eq!(
         service
-            .restore_nodes(vec![input, projection(1.into())], &pools)
+            .restore_nodes(vec![input, projection(1.into())].into(), &pools)
             .unwrap_err(),
         PreparedRestoreFault::InvalidNodeIndex
     );

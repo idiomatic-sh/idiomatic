@@ -1,5 +1,6 @@
 //! Statement lowering helpers: named arguments, fragment lookup, and fragment scoping.
 use super::interface::FragmentStatementsServicePort;
+use super::types::FragmentParameters;
 use crate::arguments::types::ArgKeyRef;
 use crate::expansion::concepts::select_conditions::interface::SelectConditionsServicePort;
 use crate::expansion::concepts::state::interface::StateServicePort;
@@ -14,12 +15,11 @@ use crate::lower::errors::WrittenText;
 use instrumentation::Instruments;
 use ryo_operators::compare::types::PlanConstant;
 use ryo_operators::operands::types::ParameterName;
-use ryo_ryoql::program::types::FragmentProgram;
+use ryo_ryoql::program::types::{FragmentProgram, FragmentPrograms};
 use ryo_ryoql::query_syntax::types::Argument;
 use ryo_ryoql::query_syntax::types::ArgumentValue;
 use ryo_ryoql::query_tokens::types::QuerySourceId;
 use ryo_ryoql::query_tokens::types::QueryView;
-use std::collections::BTreeMap;
 
 /// Find the last argument with `arg_name`, if present.
 fn find_named_arg<'a>(
@@ -76,7 +76,7 @@ impl<I: Instruments, C: SelectConditionsServicePort, S: StateServicePort>
     /// Resolve an imported fragment by exact module id or final path stem.
     fn lookup_fragment<'f>(
         &self,
-        fragments: &'f BTreeMap<QuerySourceId, FragmentProgram>,
+        fragments: &'f FragmentPrograms,
         fragment_id: ModuleRef<'_>,
     ) -> Result<&'f FragmentProgram, ExpandedFailure> {
         let full = QuerySourceId::from(QueryView::from(fragment_id.0));
@@ -99,7 +99,7 @@ impl<I: Instruments, C: SelectConditionsServicePort, S: StateServicePort>
         fragment: &FragmentProgram,
         arguments: &[Argument],
         caller: &ProgramScope<'_>,
-    ) -> Result<Vec<PlanConstant>, ExpandedFailure> {
+    ) -> Result<FragmentParameters, ExpandedFailure> {
         let mut values = Vec::with_capacity(fragment.parameters.len());
         for declared in &fragment.parameters {
             let param_name = ArgKeyRef(declared.parameter.as_ref());
@@ -112,7 +112,7 @@ impl<I: Instruments, C: SelectConditionsServicePort, S: StateServicePort>
             };
             values.push(value);
         }
-        Ok(values)
+        Ok(FragmentParameters(values))
     }
 
     fn build_fragment_scope<'p>(

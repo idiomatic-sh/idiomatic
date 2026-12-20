@@ -8,15 +8,15 @@ use ryo_ryoql::check::interface::CheckServicePort;
 use ryo_ryoql::check::types::CheckedQuery;
 use ryo_ryoql::check::types::{CallBinding, ModuleChecks, QueryRequest};
 use ryo_ryoql::checking::types::ImportGraph;
-use ryo_ryoql::expanding::types::PreparedRootLink;
+use ryo_ryoql::expanding::types::{PreparedRootLink, StepIdentityMap};
 use ryo_ryoql::fragment_binding::types::CallSite;
 use ryo_ryoql::linking::types::LinkedCall;
-use ryo_ryoql::program::types::{FragmentProgram, ParsedQueryBundle};
+use ryo_ryoql::program::types::{FragmentProgram, FragmentPrograms, ParsedQueryBundle};
 use ryo_ryoql::query_syntax::types::{
     ArgumentValue, Condition, Expression, SourceReference, WrittenOperand,
 };
+use ryo_ryoql::query_tokens::types::StepName;
 use ryo_ryoql::query_tokens::types::{QuerySourceId, QueryView};
-use ryo_ryoql::query_tokens::types::{StepIdentity, StepName};
 use ryo_ryoql::ryo_ql_syntax::schema::{QueryBundle, QueryModuleCatalog, RyoQlQuery};
 use ryo_ryoql::{
     checking::interface::CheckingServicePort,
@@ -29,7 +29,6 @@ use ryo_ryoql::{
     rooting::interface::RootingServicePort,
     ryo_ql_syntax::interface::RyoQlSyntaxServicePort,
 };
-use std::collections::BTreeMap;
 
 /// Replay the authenticated bound fragment input spans expectation.
 pub(crate) struct BindingReplay;
@@ -321,9 +320,10 @@ fn prepare_root(
             })
             .collect(),
     };
+    let fragments = FragmentPrograms(bundle.fragments.clone());
     let checks = modules
         .checking
-        .fragments_checked(&request.text, root, &bundle.fragments, graph);
+        .fragments_checked(&request.text, root, &fragments, graph);
     let prepared = modules
         .expanding
         .prepare_root_link(&request.text, root, checks)
@@ -337,7 +337,7 @@ fn prepare_root(
             root,
             &request.observations,
             &prepared.root_imports,
-            &bundle.fragments,
+            &fragments,
             root_id,
         )
         .map_err(|error| ReplayError::new(error.to_string()))?;
@@ -354,7 +354,7 @@ fn verify_contract(
     expected: &[String],
     fragment: &mut FragmentProgram,
     bound: &BoundArguments,
-    identities: &BTreeMap<StepIdentity, StepIdentity>,
+    identities: &StepIdentityMap,
     invocation: &LinkedCall,
     step: &StepName,
     (expansion, remapping): (&impl ExpandingServicePort, &impl RemappingServicePort),

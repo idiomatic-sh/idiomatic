@@ -1,8 +1,8 @@
 //! Relation lowering: context table calls, declared/bound descriptions, and interning.
 use super::interface::RelationsServicePort;
 use crate::expansion::concepts::state::types::{
-    ObservationVisibility, ObservedOutputKey, PackExpander, RelationDescriptor, RelationKeyRef,
-    ResolvedRelation, ShapeSlot, StepBinding, UnboundStepKind,
+    ObservationVisibility, ObservedOutputKey, PackExpander, ProducerSteps, RelationDescriptor,
+    RelationKeyRef, ResolvedRelation, ShapeSlot, StepBinding, UnboundStepKind,
 };
 use crate::expansion::types::ExpandedFailure;
 use crate::expansion::types::PlanRelation;
@@ -242,7 +242,7 @@ impl<C: CatalogServicePort + Send + Sync, I: Instruments> RelationsServicePort
         &self,
         expander: &PackExpander<'_>,
         seen: &ContextObservation,
-    ) -> Vec<StepNumber> {
+    ) -> ProducerSteps {
         seen.producers
             .iter()
             .filter_map(|producer| {

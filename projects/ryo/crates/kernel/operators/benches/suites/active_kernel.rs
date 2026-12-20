@@ -55,8 +55,7 @@ use op::run::interface::RunServicePort;
 use op::run::types::{FileBuffers, NodeTable, RunPhase};
 use op::scalar_bindings::interface::ScalarBindingsServicePort as _;
 use op::scalar_selection::interface::ScalarSelectionServicePort;
-use op::steps::types::{PlanNodeId, RelationInput, SourceOrdinal};
-use rustc_hash::FxHashSet;
+use op::steps::types::{PlanNodeId, SourceOrdinal};
 use ryo_operators as op;
 use ryo_replay::{
     Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
@@ -480,7 +479,7 @@ impl<P: ExecutionPoliciesServicePort> SelectOrderServicePort for Trace<P> {
         &self,
         program: &PreparedProgram,
         node: &BoundNode,
-        fills: &FxHashSet<RelationInput>,
+        fills: &op::run::types::FilledRelations,
         condition: BoundCondition<'_>,
         probe: &ProbeMark,
     ) -> SourceOrdinal {
@@ -494,7 +493,7 @@ impl<P: ExecutionPoliciesServicePort> SelectOrderServicePort for Trace<P> {
         &self,
         program: &PreparedProgram,
         node: &BoundNode,
-        fills: &FxHashSet<RelationInput>,
+        fills: &op::run::types::FilledRelations,
     ) -> SourceOrdinal {
         self.call("operators.policy.choose_paired_first", || {
             self.0.order().choose_paired_first(program, node, fills)

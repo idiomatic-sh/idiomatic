@@ -185,13 +185,19 @@ impl<B: FlatEvalServicePort> FlatEvalServicePort for TracePolicy<B> {
         Self: 'a;
 }
 impl<'a, C, T: FlatCompilerServicePort<'a, C>> FlatCompilerServicePort<'a, C> for Opened<T> {
-    fn compile_checks<'expr>(&self, preds: &[&'expr Scalar]) -> Vec<FlatCheck<'expr, C>>
+    fn compile_checks<'expr>(
+        &self,
+        preds: &[&'expr Scalar],
+    ) -> crate::kernels::concepts::flat_eval::schema::CompiledChecks<'expr, C>
     where
         'a: 'expr,
     {
         self.0.compile_checks(preds)
     }
-    fn compile_projections<'expr>(&self, values: &'expr [Scalar]) -> Vec<FlatProj<'expr, C>>
+    fn compile_projections<'expr>(
+        &self,
+        values: &'expr [Scalar],
+    ) -> crate::kernels::concepts::flat_eval::schema::CompiledProjections<'expr, C>
     where
         'a: 'expr,
     {

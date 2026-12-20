@@ -2,7 +2,7 @@
 use super::interface::SelectionPathsServicePort;
 use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
 use crate::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort as _;
-use crate::compare::types::Scalar;
+use crate::compare::types::{Scalar, SourceColumns};
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::band::interface::BandServicePort as _;
 use crate::kernels::concepts::band::schema::{BandHandled, BandRequest, PairPhase};
@@ -239,10 +239,14 @@ where
     }
 
     /// Open each source's cursors in the same order for both selection paths.
-    fn input_columns(&self) -> Result<Vec<Vec<S::Cursor<'scan>>>, OperatorFault> {
+    fn input_columns(&self) -> Result<Vec<SourceColumns<S::Cursor<'scan>>>, OperatorFault> {
         self.inputs
             .iter()
-            .map(|reader| reader.all_columns().map(Vec::from))
+            .map(|reader| {
+                reader
+                    .all_columns()
+                    .map(|cols| SourceColumns(Vec::from(cols)))
+            })
             .collect()
     }
 

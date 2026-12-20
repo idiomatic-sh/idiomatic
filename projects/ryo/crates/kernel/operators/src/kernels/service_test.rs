@@ -647,8 +647,14 @@ where
     S: WorkerTablesServicePort,
     E: KernelProjectionServicePort<S>,
 {
-    E::Session::from((execution.projection_policy(), readers))
-        .finish_restricted_select(probe, handles)
+    match E::Session::from((execution.projection_policy(), readers))
+        .finish_restricted_select(probe, handles)?
+    {
+        crate::kernels::concepts::execute::schema::RestrictedTable::Absent => Ok(None),
+        crate::kernels::concepts::execute::schema::RestrictedTable::Present(table) => {
+            Ok(Some(table))
+        }
+    }
 }
 
 fn check<'scope, 'frame>(

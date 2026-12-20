@@ -19,7 +19,7 @@ use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
 use crate::run::concepts::row_groups::schema::DistinctRows;
 use instrumentation::Instruments as _;
 use ryo_table::table::schema::{ColumnNumber, Shape};
-use ryo_table::table::types::RowNumber;
+use ryo_table::table::types::RowBuffer;
 use ryo_table::table_columns::interface::TableColumnsServicePort;
 
 /// The input steps read by this call, in written order.
@@ -55,7 +55,7 @@ impl ProjectionOutput for ProjectWriter {
         &'a Source,
         &'a mut Writer,
         &'a mut DistinctRows,
-        &'a mut Vec<RowNumber>,
+        &'a mut RowBuffer,
     >
     where
         Self: 'a,
@@ -65,7 +65,7 @@ impl ProjectionOutput for ProjectWriter {
 }
 
 impl<Owner, Source, Writer> ProjectKernelServicePort
-    for ProjectWriter<&Owner, &Source, &mut Writer, &mut DistinctRows, &mut Vec<RowNumber>>
+    for ProjectWriter<&Owner, &Source, &mut Writer, &mut DistinctRows, &mut RowBuffer>
 where
     Owner: ObservationServicePort + GroupWorkerServicePort,
     Source: TableColumnsServicePort,
@@ -95,14 +95,14 @@ impl<'a, Owner, Source, Writer>
         &'a Source,
         &'a mut Writer,
         &'a mut DistinctRows,
-        &'a mut Vec<RowNumber>,
+        &'a mut RowBuffer,
     )>
     for ProjectWriter<
         &'a Owner,
         &'a Source,
         &'a mut Writer,
         &'a mut DistinctRows,
-        &'a mut Vec<RowNumber>,
+        &'a mut RowBuffer,
     >
 {
     fn from(
@@ -111,7 +111,7 @@ impl<'a, Owner, Source, Writer>
             &'a Source,
             &'a mut Writer,
             &'a mut DistinctRows,
-            &'a mut Vec<RowNumber>,
+            &'a mut RowBuffer,
         ),
     ) -> Self {
         Self(owner, source, writer, seen, kept)

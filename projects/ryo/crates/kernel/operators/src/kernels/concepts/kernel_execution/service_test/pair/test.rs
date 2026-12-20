@@ -4,8 +4,8 @@ use crate::compare::types::{
 };
 use crate::kernels::concepts::band::schema::PairPhase;
 use crate::kernels::concepts::execute::schema::{
-    KernelProgress, PairDescent, PairPartner, PairProbeOutcome, PairProbeState,
-    RestrictedSelectFrame,
+    KernelProgress, NodeDemand, PairDescent, PairPartner, PairProbeOutcome, PairProbeState,
+    PartnerTableRef, RestrictedSelectFrame, RestrictedTable,
 };
 use crate::kernels::concepts::kernel_dispatch::interface::KernelDispatchServicePort;
 use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
@@ -197,7 +197,7 @@ fn check<'scope, 'r>(
     assert_eq!(service.frame().rows_in, 4_u64.into());
     assert_eq!(
         service.descend_pair_select(&mut probe, valid, key),
-        Ok(None)
+        Ok(NodeDemand::Ready)
     );
     assert!(matches!(
         probe.phase,
@@ -260,7 +260,7 @@ fn restricted_join<'scope, 'r>(
                 ..spec
             },
             kept,
-            Some(partner)
+            PartnerTableRef::Restricted(partner)
         ),
         Err(OperatorFault::InvalidPattern(Box::new(
             InvalidPatternFault {
@@ -270,7 +270,12 @@ fn restricted_join<'scope, 'r>(
         )))
     );
     assert_eq!(
-        service.run_restricted_pair_table(restricted, spec, kept, Some(partner)),
+        service.run_restricted_pair_table(
+            restricted,
+            spec,
+            kept,
+            PartnerTableRef::Restricted(partner)
+        ),
         Ok(expected())
     );
     assert_eq!(
@@ -280,16 +285,20 @@ fn restricted_join<'scope, 'r>(
                 ..restricted
             },
             kept.clone(),
-            None
+            RestrictedTable::Absent
         ),
         Err(OperatorFault::MissingInput)
     );
     assert_eq!(
-        service.unwind_pair_select(restricted, kept.clone(), None),
+        service.unwind_pair_select(restricted, kept.clone(), RestrictedTable::Absent),
         Ok(expected())
     );
     assert_eq!(
-        service.unwind_pair_select(restricted, kept.clone(), Some(partner.clone())),
+        service.unwind_pair_select(
+            restricted,
+            kept.clone(),
+            RestrictedTable::Present(partner.clone())
+        ),
         Ok(expected())
     );
 }

@@ -2,8 +2,7 @@
 use crate::operator_catalog::types::ExtendArguments;
 use crate::prepare::concepts::prefix::schema::{ChainState, PrefixCompiler, StepResult};
 use crate::prepare::concepts::prefix::schema::{Chains, Unions};
-use crate::prepare::concepts::prefix::types::Lowering;
-use crate::prepare::concepts::prefix::types::{PrefixNodeBinding, PrefixOutCol};
+use crate::prepare::concepts::prefix::types::{Lowering, PrefixNodeBinding, PrefixOutputColumns};
 use crate::prepare::types::BoundNode;
 use crate::steps::types::PlanNodeId;
 use ryo_symbols::intern::types::Dictionary;
@@ -29,7 +28,7 @@ pub trait PrefixExpandServicePort {
         args: &ExtendArguments,
         symbols: &Dictionary,
         compiler: &mut PrefixCompiler,
-    ) -> Lowering<Vec<PrefixOutCol>>;
+    ) -> Lowering<PrefixOutputColumns>;
     /// Compile unary single-source post-processing steps (`SourceMatches`, `Project`, `Extend`, `GroupCount`).
     fn compile_unary_step(
         &self,

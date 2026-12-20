@@ -56,3 +56,43 @@ pub struct RestoredPools {
     /// Total node count for validating `PlanNodeId` references.
     pub(crate) node_count: Count,
 }
+
+/// Restored bound plan nodes in topological execution order.
+#[repr(transparent)]
+#[derive(Debug, Default)]
+pub struct RestoredNodes(pub Vec<crate::prepare::types::BoundNode>);
+
+impl core::ops::Deref for RestoredNodes {
+    type Target = Vec<crate::prepare::types::BoundNode>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl core::ops::DerefMut for RestoredNodes {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl From<Vec<crate::prepare::types::BoundNode>> for RestoredNodes {
+    fn from(value: Vec<crate::prepare::types::BoundNode>) -> Self {
+        Self(value)
+    }
+}
+
+impl From<RestoredNodes> for Vec<crate::prepare::types::BoundNode> {
+    fn from(value: RestoredNodes) -> Self {
+        value.0
+    }
+}
+
+impl FromIterator<crate::prepare::types::BoundNode> for RestoredNodes {
+    fn from_iter<T>(iter: T) -> Self
+    where
+        T: IntoIterator<Item = crate::prepare::types::BoundNode>,
+    {
+        Self(iter.into_iter().collect())
+    }
+}

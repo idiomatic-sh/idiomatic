@@ -6,8 +6,8 @@ use crate::lower::types::SchemaResolution;
 use crate::passes::concepts::plan_expressions::interface::PlanExpressionsServicePort;
 use crate::passes::concepts::plan_expressions::types::ReadAlias;
 use crate::passes::concepts::reachability::types::{
-    Distinctness, InputRole, JoinTestPolicy, KeptSource, MultiplicityView, ProbePatch, RowBehavior,
-    Worked,
+    Distinctness, InputRole, JoinTestPolicy, KeptSource, MultiplicityView, ProbePatch,
+    ProbePatches, RowBehavior, Worked,
 };
 use hashbrown::HashSet;
 use instrumentation::Instruments;
@@ -346,7 +346,7 @@ impl<I: Instruments, E: PlanExpressionsServicePort> ReachabilityServicePort
         }
     }
     /// Follow readers once per pack and return only eligible probe sides.
-    fn find_probes(&self, steps: &Steps) -> Vec<ProbePatch> {
+    fn find_probes(&self, steps: &Steps) -> ProbePatches {
         let point = concat!(module_path!(), stringify!(::find_probes)).into();
         self.instruments.measure(point, || {
             let all_calls = &steps[..];

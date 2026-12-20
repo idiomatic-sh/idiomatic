@@ -3,7 +3,7 @@
 use crate::expansion::types::Steps;
 use crate::lower::types::SchemaResolution;
 use crate::partition::concepts::columns::types::Locality;
-use crate::partition::concepts::origin::types::AxisOrientation;
+use crate::partition::concepts::origin::types::{AxisOrientation, NodeDemands};
 use crate::partition::types::NodeDemand;
 use ryo_operators::operands::types::Direction;
 use ryo_operators::steps::types::StepNumber;
@@ -21,7 +21,7 @@ pub trait OriginServicePort: Send + Sync {
     /// Map an axis direction to its hierarchical orientation when ancestor or descendant.
     fn axis_orientation(&self, direction: Direction) -> SchemaResolution<AxisOrientation>;
     /// Deduplicate and normalize a union of [`NodeDemand`] parts.
-    fn union_demands(&self, parts: Vec<NodeDemand>) -> NodeDemand;
+    fn union_demands(&self, parts: NodeDemands) -> NodeDemand;
 
     /// Trace the requested column back through joins, projections and axes.
     fn node_origin(

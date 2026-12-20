@@ -1,8 +1,11 @@
 //! Resolve repeated arguments and consume typed values by name.
 use super::constants::POINT_DEDUPLICATE_ARGS;
 use crate::arguments::interface::ArgumentsServicePort;
-use crate::arguments::types::{ArgKeyRef, GivenArgPresence, GivenArgs, LoweredArgValue};
+use crate::arguments::types::{
+    ArgKeyRef, ColumnNames, GivenArgPresence, GivenArgs, LiteralTexts, LoweredArgValue,
+};
 use crate::deduplication::interface::DeduplicationServicePort;
+use crate::deduplication::types::DeduplicatedArgs;
 use crate::lower::errors::PlanLoweringError;
 use crate::lower::errors::WrittenText;
 use instrumentation::Instruments;
@@ -32,7 +35,7 @@ impl<I: Instruments> ArgumentsService<I> {
 }
 
 impl<I: Instruments> DeduplicationServicePort for ArgumentsService<I> {
-    fn deduplicate_args<'a>(&self, arguments: &'a [Argument]) -> Vec<&'a Argument> {
+    fn deduplicate_args<'a>(&self, arguments: &'a [Argument]) -> DeduplicatedArgs<'a> {
         // Retain the clock recorded with existing captures across the source move.
         let point = POINT_DEDUPLICATE_ARGS.into();
         self.instruments.measure(point, || {
@@ -48,7 +51,7 @@ impl<I: Instruments> DeduplicationServicePort for ArgumentsService<I> {
                     kept.push(arg);
                 }
             }
-            kept
+            DeduplicatedArgs(kept)
         })
     }
 }
@@ -145,7 +148,7 @@ impl<I: Instruments> ArgumentsServicePort for ArgumentsService<I> {
         &self,
         given: &mut GivenArgs<'_>,
         name: ArgKeyRef<'_>,
-    ) -> Result<Vec<LiteralText>, PlanLoweringError> {
+    ) -> Result<LiteralTexts, PlanLoweringError> {
         let PlanConstant::List(items) = self.take_constant(given, name)? else {
             return Err(self.arg_err(given, name));
         };
@@ -158,7 +161,7 @@ impl<I: Instruments> ArgumentsServicePort for ArgumentsService<I> {
         &self,
         given: &mut GivenArgs<'_>,
         name: ArgKeyRef<'_>,
-    ) -> Result<Vec<ColumnName>, PlanLoweringError> {
+    ) -> Result<ColumnNames, PlanLoweringError> {
         Ok(self
             .take_texts(given, name)?
             .into_iter()

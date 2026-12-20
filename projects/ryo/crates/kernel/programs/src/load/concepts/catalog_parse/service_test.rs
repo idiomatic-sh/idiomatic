@@ -37,6 +37,7 @@ use ryo_ryoql::ryo_ql_syntax::types::QueryModuleText;
 use ryo_ryoql::parse::interface::ParseServicePort;
 use ryo_ryoql::parse::types::ParsedModules;
 use ryo_ryoql::parse::types::RuleProgram;
+use ryo_ryoql::parse::types::RulePrograms;
 use ryo_ryoql::parse::types::RuleText;
 use ryo_ryoql::parse::types::SharedProgram;
 use ryo_ryoql::parse::types::UnreadFragment;
@@ -113,7 +114,7 @@ impl ParseServicePort for MockParse {
         }
         Ok(ParsedModules::default())
     }
-    fn rules(&self, rules: &[&RuleText]) -> Vec<RuleProgram> {
+    fn rules(&self, rules: &[&RuleText]) -> RulePrograms {
         let _prev = self.rule_calls.fetch_add(1, Ordering::Relaxed);
         let mut queue = cases::lock(&self.answers);
         rules

@@ -1,5 +1,5 @@
 //! Inspect expression reads and push total predicates across joins.
-use super::types::{ColumnTarget, MarkCount, Mention, ReadAlias};
+use super::types::{ColumnTarget, Conjuncts, MarkCount, Mention, ReadAlias};
 use crate::expansion::types::Steps;
 use hashbrown::HashSet;
 use ryo_operators::compare::types::PlanExpression;
@@ -14,7 +14,7 @@ pub trait PlanExpressionsServicePort: Send + Sync {
     /// Collect the distinct aliases read by `expr`.
     fn aliases_read(&self, expr: &PlanExpression) -> HashSet<ReadAlias>;
     /// Flatten an `and` tree into its left-to-right conjuncts.
-    fn conjuncts<'e>(&self, expr: &'e PlanExpression) -> Vec<&'e PlanExpression>;
+    fn conjuncts<'e>(&self, expr: &'e PlanExpression) -> Conjuncts<'e>;
     /// Whether any text argument of `step` equals `column`.
     fn mentions_column(&self, step: &OperatorCall, column: ColumnTarget<'_>) -> Mention;
     /// Push a total scalar predicate from a sole consumer select into an inner equijoin.

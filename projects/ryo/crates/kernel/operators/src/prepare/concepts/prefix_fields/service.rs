@@ -195,7 +195,10 @@ impl<I: Instruments> PrefixFieldsServicePort for PrefixFieldsService<I> {
             FieldBinding::Applied
         }
     }
-    fn bind_nodes(&self, registers: &[RegState]) -> Lowering<Vec<NodeCheck>> {
+    fn bind_nodes(
+        &self,
+        registers: &[RegState],
+    ) -> Lowering<crate::prepare::concepts::prefix::types::BoundNodeChecks> {
         let kit = &self.instruments;
         let point = concat!(module_path!(), stringify!(::bind_nodes)).into();
         let start = kit.enter(point);
@@ -204,7 +207,9 @@ impl<I: Instruments> PrefixFieldsServicePort for PrefixFieldsService<I> {
             for register in registers {
                 nodes.push(Option::<NodeCheck>::from(register)?);
             }
-            Some(nodes)
+            Some(crate::prepare::concepts::prefix::types::BoundNodeChecks(
+                nodes,
+            ))
         })();
         let outcome = if result.is_some() {
             stringify!(Bound)

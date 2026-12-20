@@ -1,6 +1,6 @@
 //! Parse a shared module catalog and ordered rule sources.
 use crate::parse::types::ParsedModules;
-use crate::parse::types::RuleProgram;
+use crate::parse::types::RulePrograms;
 use crate::parse::types::RuleText;
 use crate::parse::types::UnreadFragment;
 use crate::ryo_ql_syntax::schema::QueryModuleCatalog;
@@ -13,5 +13,5 @@ pub trait ParseServicePort: Send + Sync {
     /// Names the first unreadable fragment and preserves its parser diagnostic.
     fn modules(&self, catalog: &QueryModuleCatalog) -> Result<ParsedModules, UnreadFragment>;
     /// Read each rule, preserving its position and its own refusal.
-    fn rules(&self, rules: &[&RuleText]) -> Vec<RuleProgram>;
+    fn rules(&self, rules: &[&RuleText]) -> RulePrograms;
 }

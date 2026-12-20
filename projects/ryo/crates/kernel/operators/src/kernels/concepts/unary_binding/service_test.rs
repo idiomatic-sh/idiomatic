@@ -384,7 +384,7 @@ fn check_row_groups(
     let table = TestTable::from_rows(&shape, &[&[8], &[8], &[9]]);
     let source = table.reader();
     let projected = [source.column(0.into())];
-    let mut retained = Vec::new();
+    let mut retained = ryo_table::table::types::RowBuffer::default();
     let first_rows = "ryo_operators::run::concepts::row_groups::service::first_rows";
     let events = &service.row_groups().operation_observer().events;
     assert_eq!(events, &Calls(first_rows, 0));
@@ -636,7 +636,7 @@ fn binding_preserves_the_same_worker_source_and_exclusive_buffers() {
     let mut writer = TestWriter::new(&crate::test_dispatch::numeric_shape(1));
     let mut graph = GraphScratch::default();
     let mut projected = DistinctRows::default();
-    let mut numbers = Vec::new();
+    let mut numbers = ryo_table::table::types::RowBuffer::default();
     let file_address = ptr::from_ref(&work.context);
     let writer_address = ptr::from_ref(&writer);
     let graph_address = ptr::from_ref(&graph);

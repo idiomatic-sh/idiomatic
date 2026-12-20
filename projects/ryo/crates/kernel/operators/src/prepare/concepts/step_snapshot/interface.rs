@@ -1,21 +1,17 @@
 //! Persist bound steps with stable references to the shared value pools.
-use super::types::{PoolEncoder, RestoredPools};
+use super::types::{PoolEncoder, RestoredNodes, RestoredPools};
 use crate::compare::concepts::glob_pattern::types::TextGlobProgram;
 use crate::prepare::types::BoundNode;
 use crate::snapshot::schema::{GlobPoolId, RegexPoolId};
 use crate::snapshot::types::{
-    BoundNodeSnapshot, GlobPoolEntry, PatternString, PreparedRestoreFault,
+    BoundNodeSnapshots, GlobPoolEntry, PatternString, PreparedRestoreFault,
 };
 use regex::bytes::Regex;
 
 /// Extract a complete sequence of steps before encoding prefix matchers.
 pub trait StepSnapshotServicePort {
     /// Preserve the execution order and pool references of each step.
-    fn snapshot_nodes(
-        &self,
-        nodes: &[BoundNode],
-        pools: &mut PoolEncoder,
-    ) -> Vec<BoundNodeSnapshot>;
+    fn snapshot_nodes(&self, nodes: &[BoundNode], pools: &mut PoolEncoder) -> BoundNodeSnapshots;
 
     /// Compile each distinct regular expression once.
     ///
@@ -40,7 +36,7 @@ pub trait StepSnapshotServicePort {
     /// Rejects invalid node references, pooled values or step metadata.
     fn restore_nodes(
         &self,
-        nodes: Vec<BoundNodeSnapshot>,
+        nodes: BoundNodeSnapshots,
         pools: &RestoredPools,
-    ) -> Result<Vec<BoundNode>, PreparedRestoreFault>;
+    ) -> Result<RestoredNodes, PreparedRestoreFault>;
 }

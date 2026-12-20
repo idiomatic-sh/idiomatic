@@ -18,7 +18,7 @@ use crate::steps::types::PlanNodeId;
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker::{self, Work};
 use instrumentation::recording::{Recorder, RecordingError};
-use instrumentation::{Off, PointName};
+use instrumentation::{Instruments, Off, PointName};
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_tree::tree_read::interface::TreeReadServicePort;
 use std::cell::OnceCell;
@@ -116,7 +116,10 @@ fn check<'a, 'b, 'r, 's>(
     assert_eq!(missing.execute(step), Err(OperatorFault::NotRun));
 }
 
-fn pending<'a, Span>() -> KernelState<'a, Store, Span> {
+fn pending<'a, I>() -> KernelState<'a, Store, I>
+where
+    I: Instruments,
+{
     KernelState {
         axis_plan: None,
         primary_counted: PrimaryCount::Pending,
@@ -124,7 +127,7 @@ fn pending<'a, Span>() -> KernelState<'a, Store, Span> {
         probe_span: None,
         anti_phase: None,
         union_next: 0,
-        anti_stack: Vec::new(),
+        anti_stack: crate::kernels::concepts::keyed::schema::PendingAntiStack::default(),
         pair_probe: None,
     }
 }

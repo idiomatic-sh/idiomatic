@@ -8,7 +8,8 @@ use crate::compare::concepts::scalar_words::interface::ScalarWordsServicePort;
 use crate::compare::concepts::scalar_worker::interface::ScalarWorkerServicePort;
 use crate::compare::interface::CompareServicePort as _;
 use crate::compare::schema::{
-    DynamicPatternScope, DynamicPatternSlot, DynamicPatternState, ScalarCell, WordSpelling,
+    AnswerCache, CachedPatternEvaluation, CellOrder, DynamicPatternScope, DynamicPatternSlot,
+    DynamicPatternState, PatternSlotLookup, ScalarCell, WordSpelling,
 };
 use crate::compare::types::{
     AnswerBank, AnswerScope, BoundComparison, Comparator, DynamicPatternKey, Function, LiteralWord,
@@ -101,10 +102,16 @@ fn check<'a, S, B, W>(
     assert_eq!(service.make_text(lower, &input), Ok(pattern));
     assert_eq!(service.make_text(starts, &text), Err(WrongBinding));
     assert_eq!(service.make_text(lower, &input), Ok(pattern));
-    assert_eq!(service.test_scalar(predicate, file, shared, None), yes);
-    assert_eq!(service.test_scalar(predicate, low, shared, None), no);
-    assert_eq!(service.order_cells(high, low), Some(greater));
-    assert_eq!(service.order_cells(low, high), Some(lesser));
+    assert_eq!(
+        service.test_scalar(predicate, file, shared, AnswerCache::Disabled),
+        yes
+    );
+    assert_eq!(
+        service.test_scalar(predicate, low, shared, AnswerCache::Disabled),
+        no
+    );
+    assert_eq!(service.order_cells(high, low), CellOrder::Ordered(greater));
+    assert_eq!(service.order_cells(low, high), CellOrder::Ordered(lesser));
     assert_eq!(service.compare_cells(less, &one, &seven, low, high), yes);
     assert_eq!(service.compare_cells(less, &seven, &one, high, low), no);
     check_null_comparisons(&mut service);
@@ -134,15 +141,15 @@ fn check<'a, S, B, W>(
     );
     assert_eq!(
         service.eval_cached_dynamic_pattern(&mut matching, key, scope, pattern),
-        Some(yes)
+        CachedPatternEvaluation::Evaluated(yes)
     );
     assert_eq!(
         service.eval_cached_dynamic_pattern(&mut matching, key, scope, file),
-        Some(no)
+        CachedPatternEvaluation::Evaluated(no)
     );
     assert_eq!(
         service.eval_cached_dynamic_pattern(&mut matching, key, scope, pattern),
-        Some(yes)
+        CachedPatternEvaluation::Evaluated(yes)
     );
     let missing = DynamicPatternSlot {
         key,
@@ -151,15 +158,15 @@ fn check<'a, S, B, W>(
     };
     assert_eq!(
         service.lookup_dynamic_pattern_slot(glob, low, &mut bank),
-        None
+        PatternSlotLookup::Uncacheable
     );
     assert_eq!(
         service.lookup_dynamic_pattern_slot(glob, pattern, &mut bank),
-        Some(missing)
+        PatternSlotLookup::Resolved(missing)
     );
     assert_eq!(
         service.lookup_dynamic_pattern_slot(glob, low, &mut bank),
-        None
+        PatternSlotLookup::Uncacheable
     );
     check_cache_population(&mut service, &mut bank, key, pattern, file);
 }
@@ -187,7 +194,7 @@ fn check_cache_population(
     };
     assert_eq!(
         service.eval_cached_dynamic_pattern(bank, key, scope, file),
-        None
+        CachedPatternEvaluation::Miss
     );
     assert_eq!(
         service.evaluate_dynamic_pattern(glob, file, pattern, bank),
@@ -195,19 +202,19 @@ fn check_cache_population(
     );
     assert_eq!(
         service.lookup_dynamic_pattern_slot(glob, pattern, bank),
-        Some(cached)
+        PatternSlotLookup::Resolved(cached)
     );
     assert_eq!(
         service.eval_cached_dynamic_pattern(bank, key, scope, file),
-        Some(no)
+        CachedPatternEvaluation::Evaluated(no)
     );
     assert_eq!(
         service.eval_cached_dynamic_pattern(bank, key, scope, pattern),
-        Some(yes)
+        CachedPatternEvaluation::Evaluated(yes)
     );
     assert_eq!(
         service.eval_cached_dynamic_pattern(bank, key, scope, file),
-        Some(no)
+        CachedPatternEvaluation::Evaluated(no)
     );
 }
 

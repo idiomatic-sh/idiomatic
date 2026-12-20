@@ -130,7 +130,7 @@ fn check(service: &mut impl RestrictedServicePort<Store>) {
         column: 3.into(),
         keys: Store::<false>::default().each_key(&TestTable::from_rows(&shape, keys), 3.into()),
     };
-    let mut stack = Vec::new();
+    let mut stack = crate::kernels::concepts::keyed::schema::PendingAntiStack::default();
     assert_eq!(
         service.apply_anti_probe(target(invalid, &[FIRST]), args, &mut stack),
         Err(OperatorFault::MissingInput)

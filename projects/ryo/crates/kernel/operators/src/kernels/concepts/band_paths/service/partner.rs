@@ -9,7 +9,6 @@ use crate::compare::schema::ScalarCell;
 use crate::compare::types::Scalar;
 use crate::kernels::concepts::band::schema::{BandSide, PairPhase};
 use crate::kernels::concepts::flat_eval::interface::FlatCompilerServicePort;
-use crate::kernels::concepts::flat_eval::schema::FlatCheck;
 use crate::operator_catalog::concepts::select_execution::schema::PairDirection;
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
@@ -41,7 +40,7 @@ fn build_row_bitmap(total_rows: Count, rows: &[RowNumber]) -> RowBitmap {
 }
 /// Resolve a slice of column cursors for `side` from `columns`.
 fn side_cursors<'a, C>(
-    columns: &'a [Vec<C>],
+    columns: &'a [crate::compare::types::SourceColumns<C>],
     side: BandSide,
     cols: &[ColumnNumber],
 ) -> Option<Vec<&'a C>> {
@@ -158,7 +157,7 @@ where
         input: &PartnerChoiceInput<'a, '_>,
         effective_partner_len: Count,
         filtered: Option<Vec<RowNumber>>,
-        checks: Vec<FlatCheck<'a, S::Cursor<'cols>>>,
+        checks: crate::kernels::concepts::flat_eval::schema::CompiledChecks<'a, S::Cursor<'cols>>,
     ) -> Option<ChosenPartner<'a, S::Cursor<'cols>>>
     where
         'scan: 'a,
@@ -222,7 +221,7 @@ where
                     partner_len: partner_rows,
                     filtered: Some(p_rows),
                 },
-                checks: Vec::new(),
+                checks: crate::kernels::concepts::flat_eval::schema::CompiledChecks::default(),
                 key_match: KeyMatchKind::ExactSingle,
             };
         }
@@ -253,14 +252,17 @@ where
                         driver_cols: d_cols,
                         index,
                     },
-                    checks: Vec::new(),
+                    checks: crate::kernels::concepts::flat_eval::schema::CompiledChecks::default(),
                     key_match,
                 };
             }
         }
-        if let Some(scan) =
-            self.maybe_scan_partner(input, Count::from(p_len), Some(p_rows.clone()), Vec::new())
-        {
+        if let Some(scan) = self.maybe_scan_partner(
+            input,
+            Count::from(p_len),
+            Some(p_rows.clone()),
+            crate::kernels::concepts::flat_eval::schema::CompiledChecks::default(),
+        ) {
             return scan;
         }
         let bitmap = build_row_bitmap(Count::from(partner_total), &p_rows);
@@ -270,7 +272,7 @@ where
                 bitmap: Some(bitmap),
                 mode: table_probe_mode(input.partner_reach),
             },
-            checks: Vec::new(),
+            checks: crate::kernels::concepts::flat_eval::schema::CompiledChecks::default(),
             key_match: KeyMatchKind::ExactSingle,
         }
     }
@@ -363,7 +365,7 @@ where
                         driver_cols: d_cols,
                         index,
                     },
-                    checks: Vec::new(),
+                    checks: crate::kernels::concepts::flat_eval::schema::CompiledChecks::default(),
                     key_match: KeyMatchKind::HashedComposite,
                 }));
             }

@@ -7,11 +7,13 @@ use crate::expansion::types::Readers;
 use crate::expansion::types::RuleEmit;
 use crate::expansion::types::Steps;
 
-use crate::partition::concepts::columns::types::{EqualityPair, Locality, StepReach};
+use crate::partition::concepts::columns::types::{EqualityPair, Locality, StepReach, StepSet};
 use crate::partition::concepts::origin::interface::OriginServicePort;
 
 use crate::partition::concepts::origin::types::AxisOrientation;
-use crate::partition::concepts::partition_demand::types::{DemandTotality, KeyedDemand};
+use crate::partition::concepts::partition_demand::types::{
+    AncestorDomains, DemandTotality, KeyedDemand, KeyedDomains, ReachDomains,
+};
 use crate::partition::constants::ID_COLUMN;
 use crate::partition::types::NodeDemand;
 use instrumentation::Instruments;
@@ -29,7 +31,7 @@ use ryo_relations::catalog::types::NodeExtent;
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::CellKind;
 use ryo_table::table::types::Count;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 /// Infer how a crossing can restrict the set of requested nodes.
 #[derive(Debug)]
@@ -123,18 +125,16 @@ impl<ColumnsOps: ColumnsServicePort, I: Instruments, Origins: OriginServicePort>
             Direction::Child => (ColumnNumber::from(0_u32), start),
             Direction::Descendant => (
                 ColumnNumber::from(0_u32),
-                self.origins.union_demands(vec![
-                    start.clone(),
-                    NodeDemand::Below(Box::new(start), extent),
-                ]),
+                self.origins.union_demands(
+                    vec![start.clone(), NodeDemand::Below(Box::new(start), extent)].into(),
+                ),
             ),
             Direction::Parent => (ColumnNumber::from(1_u32), start),
             Direction::Ancestor | Direction::NearestAncestor => (
                 ColumnNumber::from(1_u32),
-                self.origins.union_demands(vec![
-                    start.clone(),
-                    NodeDemand::Above(Box::new(start), extent),
-                ]),
+                self.origins.union_demands(
+                    vec![start.clone(), NodeDemand::Above(Box::new(start), extent)].into(),
+                ),
             ),
             Direction::Deep | Direction::PreviousSibling | Direction::NextSibling => return None,
         };
@@ -190,8 +190,8 @@ impl<ColumnsOps: ColumnsServicePort, I: Instruments, Origins: OriginServicePort>
         rule: RuleOrdinal,
         local: &[Locality],
         reached: &[StepReach],
-        inputs: &BTreeSet<StepNumber>,
-    ) -> BTreeMap<StepNumber, StepNumber> {
+        inputs: &StepSet,
+    ) -> AncestorDomains {
         let mut domains = BTreeMap::new();
         for &source in inputs {
             if Option::<NodeExtent>::from(self.origins.native_child_extent(steps, source)).is_none()
@@ -229,7 +229,7 @@ impl<ColumnsOps: ColumnsServicePort, I: Instruments, Origins: OriginServicePort>
                 let _prev = domains.insert(source, domain);
             }
         }
-        domains
+        AncestorDomains(domains)
     }
 
     /// Prove keyed node domains for crossing inputs read by cross-file selects and/or native hierarchy axes.
@@ -239,8 +239,8 @@ impl<ColumnsOps: ColumnsServicePort, I: Instruments, Origins: OriginServicePort>
         rule: RuleOrdinal,
         local: &[Locality],
         reached: &[StepReach],
-        inputs: &BTreeSet<StepNumber>,
-    ) -> BTreeMap<StepNumber, KeyedDemand> {
+        inputs: &StepSet,
+    ) -> KeyedDomains {
         let point = COLLECT_KEYED_DOMAINS_POINT.into();
         self.instruments.measure(point, || {
             let mut found = BTreeMap::new();
@@ -277,12 +277,12 @@ impl<ColumnsOps: ColumnsServicePort, I: Instruments, Origins: OriginServicePort>
                         source,
                         KeyedDemand {
                             column,
-                            nodes: self.origins.union_demands(parts),
+                            nodes: self.origins.union_demands(parts.into()),
                         },
                     ));
                 }
             }
-            found
+            KeyedDomains(found)
         })
     }
     /// Prove `Reachable` node bounds for sources read only as `from` or `domain` of native hierarchy axes.
@@ -292,8 +292,8 @@ impl<ColumnsOps: ColumnsServicePort, I: Instruments, Origins: OriginServicePort>
         rule: RuleOrdinal,
         local: &[Locality],
         reached: &[StepReach],
-        inputs: &BTreeSet<StepNumber>,
-    ) -> BTreeMap<StepNumber, NodeDemand> {
+        inputs: &StepSet,
+    ) -> ReachDomains {
         let mut found = BTreeMap::new();
         for &source in inputs {
             if matches!(&steps[rule], RuleEmit::Written(written) if written.step == source) {
@@ -316,10 +316,10 @@ impl<ColumnsOps: ColumnsServicePort, I: Instruments, Origins: OriginServicePort>
                     true
                 });
             if bounded && !parts.is_empty() {
-                drop(found.insert(source, self.origins.union_demands(parts)));
+                drop(found.insert(source, self.origins.union_demands(parts.into())));
             }
         }
-        found
+        ReachDomains(found)
     }
 }
 

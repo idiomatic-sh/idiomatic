@@ -1,6 +1,6 @@
 //! Pull-planning schemas and resumable kernel state for operator dispatch.
 use crate::kernels::concepts::axis::schema::AxisPlan;
-use crate::kernels::concepts::keyed::schema::{PairProbePhase, PendingAnti, PendingPairFrame};
+use crate::kernels::concepts::keyed::schema::{PairProbePhase, PendingAntiStack, PendingPairFrame};
 use crate::kernels::types::{Evaluation, KernelOutcome};
 use crate::operands::types::NullKeyPolicy;
 use crate::operator_catalog::concepts::paired_columns::schema::WrittenStep;
@@ -10,7 +10,7 @@ use crate::operator_catalog::types::{AntijoinArguments, RenderSyntaxArguments, S
 use crate::prepare::types::BoundNode;
 use crate::run::types::{NodeTable, TableHandle};
 use crate::steps::types::{PlanNodeId, SourceOrdinal};
-use instrumentation::CountAmount;
+use instrumentation::{CountAmount, Instruments};
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::fmt::{Debug, Formatter, Result as FmtResult};
@@ -135,10 +135,147 @@ where
     pub stack: Vec<PendingPairFrame<'a, S>>,
 }
 
+/// Borrowed optional primary table reader stored inside a standard execution session.
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+pub(crate) struct PrimaryReader<'a, R>(pub(crate) Option<&'a R>);
+
+impl<'a, R> core::ops::Deref for PrimaryReader<'a, R> {
+    type Target = Option<&'a R>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl<'a, R> From<Option<&'a R>> for PrimaryReader<'a, R> {
+    fn from(value: Option<&'a R>) -> Self {
+        Self(value)
+    }
+}
+
+/// Fixed-capacity stack of optional extra table readers stored inside a standard execution session.
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+pub(crate) struct ExtraReaders<R>(pub(crate) [Option<R>; 3]);
+
+impl<R> core::ops::Deref for ExtraReaders<R> {
+    type Target = [Option<R>; 3];
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl<R> core::ops::DerefMut for ExtraReaders<R> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl<R> From<[Option<R>; 3]> for ExtraReaders<R> {
+    fn from(value: [Option<R>; 3]) -> Self {
+        Self(value)
+    }
+}
+
+/// Whether an execution step can proceed immediately or must await an upstream node.
+#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
+pub(in crate::kernels) enum NodeDemand {
+    /// No upstream node is missing.
+    Ready,
+    /// Upstream `PlanNodeId` must run before resuming.
+    NeedNode(PlanNodeId),
+}
+
+/// Whether a non-empty primary input is ready or execution must suspend/finish.
+#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
+pub(in crate::kernels) enum PrimaryReadiness {
+    /// Non-empty primary reader is open and counted.
+    Ready,
+    /// Execution must either request an upstream node or publish an empty result.
+    Suspended(KernelProgress),
+}
+
+/// Opened table readers pulled together for all inputs of an owner node.
+#[repr(transparent)]
+#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
+pub(in crate::kernels) struct PulledReaders<R>(pub(in crate::kernels) Vec<R>);
+
+impl<R> Default for PulledReaders<R> {
+    fn default() -> Self {
+        Self(Vec::new())
+    }
+}
+
+impl<R> core::ops::Deref for PulledReaders<R> {
+    type Target = Vec<R>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl<R> core::ops::DerefMut for PulledReaders<R> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl<R> AsRef<[R]> for PulledReaders<R> {
+    fn as_ref(&self) -> &[R] {
+        &self.0
+    }
+}
+
+impl<R> From<Vec<R>> for PulledReaders<R> {
+    fn from(value: Vec<R>) -> Self {
+        Self(value)
+    }
+}
+
+/// Optional restricted temporary table produced by keyed probing or partition entry execution.
+#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
+pub(crate) enum RestrictedTable<T> {
+    /// No restricted table was produced (unbounded / empty / fallback).
+    Absent,
+    /// Restricted owned table produced by keyed execution.
+    Present(T),
+}
+
+/// Optional pre-bucketed column ordinals for a two-source select pair.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct PairBuckets(pub(crate) [Option<ColumnNumber>; 2]);
+
+impl From<[Option<ColumnNumber>; 2]> for PairBuckets {
+    fn from(value: [Option<ColumnNumber>; 2]) -> Self {
+        Self(value)
+    }
+}
+
+/// Borrowed companion table for a restricted derived two-source select.
+pub(in crate::kernels) enum PartnerTableRef<'a, T> {
+    /// Companion input was not restricted and must be pulled from the full source.
+    FullSource,
+    /// Companion input was already restricted into this owned table.
+    Restricted(&'a T),
+}
+
+/// Result of unwinding a single pending derived pair frame.
+#[cfg_attr(test, derive(Debug, PartialEq))]
+pub(in crate::kernels) enum PairUnwindStep<T> {
+    /// Frame unwound into `probe.phase`; continue the unwind loop.
+    Continue,
+    /// Unwind loop terminated with a final outcome or upstream suspension.
+    Resolved(PairProbeOutcome<T>),
+}
+
 /// Resumable state held across `NeedNode` suspensions of one `KernelsServicePort::kernel` call.
-pub(crate) struct KernelState<'a, S, Span>
+pub(crate) struct KernelState<'a, S, I>
 where
     S: Tables,
+    I: Instruments,
 {
     /// Retain the same projection across suspension for missing axis inputs.
     pub axis_plan: Option<AxisPlan>,
@@ -147,13 +284,13 @@ where
     /// Logical column already bucket-filtered on `run.primary_reader` when opened via `select_bucket`.
     pub primary_bucket: Option<ColumnNumber>,
     /// Active `ANTI_PROBE` instrumentation span when probing an antijoin's right side.
-    pub probe_span: Option<Span>,
+    pub probe_span: Option<I::Start>,
     /// Active antijoin probe stage once the left input is confirmed non-empty.
     pub anti_phase: Option<AntiPhase<'a, S>>,
     /// Next unchecked input ordinal when resuming an N-ary `Call::Union` after `NeedNode`.
     pub union_next: usize,
     /// Pending outer antijoin frames awaiting unwind (released on completion or abort).
-    pub anti_stack: Vec<PendingAnti<'a, S>>,
+    pub anti_stack: PendingAntiStack<'a, S>,
     /// Lazily allocated keyed partner pushdown state for heavy two-source `Call::Select` steps.
     pub pair_probe: Option<Box<PairProbeState<'a, S>>>,
 }

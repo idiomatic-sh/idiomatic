@@ -78,7 +78,7 @@ where
     let source = table.reader();
     let mut writer = TestWriter::new(&output_shape);
     let mut seen = DistinctRows::default();
-    let mut kept = Vec::new();
+    let mut kept = ryo_table::table::types::RowBuffer::default();
     P::Writer::from((worker, &source, &mut writer, &mut seen, &mut kept))
         .project_distinct(&[ColumnNumber::from(0_u32)])
         .expect("project distinct");

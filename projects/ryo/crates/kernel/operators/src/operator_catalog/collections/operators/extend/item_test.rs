@@ -200,7 +200,7 @@ fn extended_text_uses_the_installed_dictionary_service_and_the_current_file() {
         UnaryScratch {
             graph: &mut GraphScratch::default(),
             projected: &mut DistinctRows::default(),
-            numbers: &mut Vec::new(),
+            numbers: &mut ryo_table::table::types::RowBuffer::default(),
         },
     )
     .extend(&arguments)

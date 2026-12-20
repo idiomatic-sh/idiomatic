@@ -1,5 +1,7 @@
 //! Open the same typed loans as the worker from item-specific tests.
-use super::interface::{BaseOutput, OutputBindingServicePort, RowsOutput, UnionOutput};
+use super::interface::{
+    BaseOutputServicePort, OutputBindingServicePort, RowsOutputServicePort, UnionOutputServicePort,
+};
 use crate::frame_owner::types::FrameLoan;
 use crate::kernels::concepts::base_kernel::interface::BaseKernelServicePort;
 use crate::operator_catalog::collections::operators::union::types::UnionSource;
@@ -28,7 +30,7 @@ use instrumentation::recording::Recorder;
 use ryo_symbols::lookup::types::TextId;
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::schema::Shape;
-use ryo_table::table::types::RowNumber;
+use ryo_table::table::types::RowBuffer;
 use ryo_table::table::types::{CellKind, ShapeColumn};
 use ryo_table::table::types::{Count, RowCount};
 use ryo_table::table_columns::interface::TableColumnsServicePort;
@@ -44,12 +46,12 @@ use std::sync::{
 pub(crate) fn base<'a, Worker, S>(
     worker: &'a Worker,
     buffers: &'a mut FileBuffers<S>,
-) -> <Worker::Base as BaseOutput<Worker::OutputPolicy>>::Writer<'a, S>
+) -> <Worker::Base as BaseOutputServicePort<Worker::OutputPolicy>>::Writer<'a, S>
 where
     Worker: OutputBindingServicePort,
     S: Tables,
 {
-    <Worker::Base as BaseOutput<_>>::Writer::from((
+    <Worker::Base as BaseOutputServicePort<_>>::Writer::from((
         worker.output_policy(),
         FrameLoan(&mut *buffers),
     ))
@@ -60,13 +62,17 @@ pub(crate) fn union<'a, 'table, Worker, S>(
     worker: &'a Worker,
     store: &'a mut S,
     sources: &'a [UnionSource<S::Reader<'table>>],
-) -> <Worker::Union as UnionOutput<Worker::OutputPolicy>>::Writer<'a, 'table, S>
+) -> <Worker::Union as UnionOutputServicePort<Worker::OutputPolicy>>::Writer<'a, 'table, S>
 where
     Worker: OutputBindingServicePort,
     S: Tables + 'table,
     'table: 'a,
 {
-    <Worker::Union as UnionOutput<_>>::Writer::from((worker.output_policy(), store, sources))
+    <Worker::Union as UnionOutputServicePort<_>>::Writer::from((
+        worker.output_policy(),
+        store,
+        sources,
+    ))
 }
 
 /// Keep pairing and observation unchanged while rejecting writes.
@@ -124,21 +130,21 @@ impl<W: ObservationServicePort> OutputBindingServicePort for RejectOutputs<'_, W
     type Rows = Self;
     type Union = Self;
 }
-impl<W: ObservationServicePort> BaseOutput<Self> for RejectOutputs<'_, W> {
+impl<W: ObservationServicePort> BaseOutputServicePort<Self> for RejectOutputs<'_, W> {
     type Writer<'a, S>
         = Refusal<'a, FrameLoan<&'a mut FileBuffers<S>>>
     where
         Self: 'a,
         S: Tables + 'a;
 }
-impl<W: ObservationServicePort> RowsOutput<Self> for RejectOutputs<'_, W> {
+impl<W: ObservationServicePort> RowsOutputServicePort<Self> for RejectOutputs<'_, W> {
     type Writer<'a, Writer>
         = Refusal<'a, &'a mut Writer>
     where
         Self: 'a,
         Writer: RowWriteServicePort + 'a;
 }
-impl<W: ObservationServicePort> UnionOutput<Self> for RejectOutputs<'_, W> {
+impl<W: ObservationServicePort> UnionOutputServicePort<Self> for RejectOutputs<'_, W> {
     type Writer<'a, 'table, S>
         = Refusal<'a, &'a mut S>
     where
@@ -200,7 +206,7 @@ impl<S: Tables> UnionKernelServicePort for Refusal<'_, &mut S> {
         self,
         _prepared: &S::Prepared,
         layout: UnionColumns<'_>,
-        _numbers: &mut Vec<RowNumber>,
+        _numbers: &mut RowBuffer,
     ) -> Result<S::Table, OperatorFault> {
         assert!(matches!(layout, UnionColumns::Restricted(_)));
         let Self(calls, _store) = self;
@@ -262,11 +268,11 @@ fn restricted_union_uses_the_selected_writer() {
 fn rows<'a, Worker>(
     worker: &'a Worker,
     out: &'a mut TestWriter,
-) -> <Worker::Rows as RowsOutput<Worker::OutputPolicy>>::Writer<'a, TestWriter>
+) -> <Worker::Rows as RowsOutputServicePort<Worker::OutputPolicy>>::Writer<'a, TestWriter>
 where
     Worker: OutputBindingServicePort,
 {
-    <Worker::Rows as RowsOutput<_>>::Writer::from((worker.output_policy(), out))
+    <Worker::Rows as RowsOutputServicePort<_>>::Writer::from((worker.output_policy(), out))
 }
 
 #[test]

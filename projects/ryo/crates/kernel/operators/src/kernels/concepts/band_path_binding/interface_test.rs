@@ -1,7 +1,7 @@
 //! Open a selected pair policy over borrowed readers and verify the input arity contract.
 use super::interface::BandPathBindingServicePort;
 use crate::compare::schema::ScalarCell;
-use crate::compare::types::{Comparator, Scalar};
+use crate::compare::types::{Comparator, Scalar, SourceColumns};
 use crate::kernels::concepts::band::schema::{BandHandled, BandRequest, PairPhase};
 use crate::kernels::concepts::band_paths::interface::BandPathsServicePort;
 use crate::kernels::concepts::band_paths::types::PairContext;
@@ -48,7 +48,7 @@ fn unsupported_arities_decline_both_attempts_without_evaluation_or_publication()
     let right = TestTable::from_rows(&shape, &[&[2]]);
     let readers = [left.reader(), right.reader(), right.reader()];
     let inputs = readers.each_ref();
-    let columns = inputs.map(|reader| vec![reader.column(0.into())]);
+    let columns = inputs.map(|reader| SourceColumns(vec![reader.column(0.into())]));
     let select = Selection {
         admission: None,
         candidates: Candidates::All,

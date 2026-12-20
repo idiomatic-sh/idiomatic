@@ -117,7 +117,7 @@ fn bound_project_keeps_first_rows_and_refuses_incompatible_modes() {
     let owner =
         crate::kernels::concepts::unary_binding::service_test::worker(dictionaries, kit.clone());
     let mut writer = TestWriter::new(&shape);
-    let mut numbers = Vec::new();
+    let mut numbers = ryo_table::table::types::RowBuffer::default();
     let source = table.reader();
     check(
         &mut super::factory::new(

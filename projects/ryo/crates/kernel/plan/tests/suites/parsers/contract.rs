@@ -24,9 +24,15 @@ fn check(service: &(impl ParsersServicePort + CapturesServicePort)) {
     let (mut given, columns, expected) = inputs::rows();
     assert_eq!(
         service.take_constant_rows(&mut given, &columns),
-        Ok(expected)
+        Ok(expected.into())
     );
     let (mut mapping, captures) = inputs::captures();
-    assert_eq!(service.take_capture_texts(&mut mapping), Ok(captures));
-    assert_eq!(service.take_capture_texts(&mut mapping), Ok(Vec::new()));
+    assert_eq!(
+        service.take_capture_texts(&mut mapping),
+        Ok(captures.into())
+    );
+    assert_eq!(
+        service.take_capture_texts(&mut mapping),
+        Ok(Vec::new().into())
+    );
 }

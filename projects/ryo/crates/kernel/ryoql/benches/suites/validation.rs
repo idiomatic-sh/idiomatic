@@ -6,12 +6,13 @@ use instrumentation::Off;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_ryoql::check::errors::CheckError;
 use ryo_ryoql::check::interface::CheckServicePort;
-use ryo_ryoql::check::types::{CheckedQuery, PlanParameter, QueryRequest};
+use ryo_ryoql::check::types::{CheckedQuery, QueryRequest};
 use ryo_ryoql::program::types::WrittenProgram;
 use ryo_ryoql::query_tokens::types::{QuerySourceId, QueryView};
 use ryo_ryoql::ryo_ql_syntax::schema::{QueryBundle, QueryModuleCatalog, RyoQlQuery};
 use ryo_ryoql::validation::errors::ValidationError;
 use ryo_ryoql::validation::interface::ValidationServicePort;
+use ryo_ryoql::validation::types::PlanParameters;
 
 /// Replay the authenticated reject unregistered source expectation.
 pub(crate) struct ValidationReplay;
@@ -185,7 +186,7 @@ impl<K: Instruments, I: ValidationServicePort + 'static> ReplayCase<K, I> for Li
     const OPERATION: OperationId = OperationId::new("ryoql.validate-linked");
     type Prepared = LinkedInput<I>;
     type Expected = usize;
-    type Output<'a> = Result<Vec<PlanParameter>, ValidationError>;
+    type Output<'a> = Result<PlanParameters, ValidationError>;
     fn prepare(
         capture: &Capture,
         kit: I,

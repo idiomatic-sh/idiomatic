@@ -12,11 +12,36 @@ use crate::run::concepts::row_groups::schema::DistinctRows;
 use crate::steps::types::{PlanNodeId, RelationInput};
 use crate::stops::types::StopAnswer;
 use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_table::table::types::{CellWord, Count, RowNumber, ShapeColumn};
+use ryo_table::table::types::{CellWord, Count, RowBuffer, ShapeColumn};
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 use ryo_tree::tree_read::types::FileColumns;
 use std::collections::BTreeMap;
 use std::sync::Arc;
+
+/// Relations already filled for the active file during this worker's execution.
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FilledRelations(pub FxHashSet<RelationInput>);
+
+impl core::ops::Deref for FilledRelations {
+    type Target = FxHashSet<RelationInput>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl core::ops::DerefMut for FilledRelations {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl From<FxHashSet<RelationInput>> for FilledRelations {
+    fn from(value: FxHashSet<RelationInput>) -> Self {
+        Self(value)
+    }
+}
 
 /// File-local state saved with its store, even if a kernel moves the whole buffer.
 pub(crate) struct FrameSnapshot<T> {
@@ -356,7 +381,7 @@ pub struct WorkerStorage<T, P> {
     /// Generation bumped whenever a `RelationInput` ordinal `>= 64` fills with zero rows in this file.
     pub(crate) empty_fills_overflow: OverflowEpoch,
     /// Relations populated for this file.
-    pub(crate) fills: FxHashSet<RelationInput>,
+    pub(crate) fills: FilledRelations,
     /// Successful fills whose first table loan failed. Allocated only on the error path.
     pub(crate) pending_loans: Vec<RelationInput>,
     /// Request-lifetime results kept across file transitions (sparse deterministic map).
@@ -380,7 +405,7 @@ pub struct WorkerStorage<T, P> {
     /// Project compares its column keys against the original rows.
     pub(crate) projected: DistinctRows,
     /// Scratch row ordinals for indexed gathers.
-    pub(crate) numbers: Vec<RowNumber>,
+    pub(crate) numbers: RowBuffer,
     /// Reusable finite-lattice evaluation scratch.
     pub(crate) worklist: WorkQueue,
     /// Reusable depth-first traversal scratch.

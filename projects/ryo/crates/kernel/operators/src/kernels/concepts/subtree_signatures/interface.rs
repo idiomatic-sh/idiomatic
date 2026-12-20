@@ -1,9 +1,8 @@
 //! Intern complete signatures against reachable subtree members.
+use super::types::{NodeClass, NodeClasses, SignatureStream, SubtreeMembers};
 use crate::operator_catalog::errors::OperatorFault;
-use rustc_hash::FxHashMap;
 use ryo_relations::cells::types::NodeId;
 use ryo_table::column_read::interface::ColumnReadServicePort;
-use ryo_table::table::types::CellWord;
 
 /// Projections from the paired session, in the declared order for this operator.
 pub(crate) struct SignatureFields<'a, C> {
@@ -28,21 +27,21 @@ pub(crate) trait SubtreeSignaturesServicePort: ColumnReadServicePort {
         &'a self,
         fields: &'a SignatureFields<'_, Self>,
         member: &'a Self::Member,
-        classes: &'a FxHashMap<NodeId, Option<CellWord>>,
-    ) -> Option<impl Iterator<Item = Option<CellWord>> + Clone + 'a>;
+        classes: &'a NodeClasses,
+    ) -> SignatureStream<impl Iterator<Item = NodeClass> + Clone + 'a>;
     /// Reuse the class of the first complete, equal signature.
     fn intern<'a>(
         &self,
         fields: &SignatureFields<'_, Self>,
         member: &'a Self::Member,
-        classes: &FxHashMap<NodeId, Option<CellWord>>,
+        classes: &NodeClasses,
         index: &mut Self::Representatives<'a>,
-    ) -> Result<Option<CellWord>, OperatorFault>;
+    ) -> Result<NodeClass, OperatorFault>;
     /// Classify in postorder, retaining missing classes for cycles and incomplete subtrees.
     fn classify(
         &self,
         fields: &SignatureFields<'_, Self>,
         order: &[NodeId],
-        members: &FxHashMap<NodeId, Self::Member>,
-    ) -> Result<FxHashMap<NodeId, Option<CellWord>>, OperatorFault>;
+        members: &SubtreeMembers<Self::Member>,
+    ) -> Result<NodeClasses, OperatorFault>;
 }

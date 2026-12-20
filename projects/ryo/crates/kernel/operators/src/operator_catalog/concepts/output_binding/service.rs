@@ -1,6 +1,8 @@
 //! Bind the physical output operations to the recorder selected for this worker.
-use super::interface::{BaseOutput, RowsOutput, UnionOutput};
-use super::interface::{OutputBindingServicePort, OutputPolicies};
+use super::interface::{
+    BaseOutputServicePort, OutputBindingServicePort, OutputPolicies, RowsOutputServicePort,
+    UnionOutputServicePort,
+};
 use crate::observation::interface::ObservationServicePort;
 use instrumentation::Instruments;
 
@@ -34,9 +36,9 @@ impl<I: Instruments, B, R, U> ObservationServicePort for OutputBindingService<I,
 
 impl<I: Instruments, B, R, U> OutputBindingServicePort for OutputBindingService<I, B, R, U>
 where
-    B: BaseOutput<OutputPolicies<I, B, R, U>>,
-    R: RowsOutput<OutputPolicies<I, B, R, U>>,
-    U: UnionOutput<OutputPolicies<I, B, R, U>>,
+    B: BaseOutputServicePort<OutputPolicies<I, B, R, U>>,
+    R: RowsOutputServicePort<OutputPolicies<I, B, R, U>>,
+    U: UnionOutputServicePort<OutputPolicies<I, B, R, U>>,
 {
     type OutputPolicy = OutputPolicies<I, B, R, U>;
     fn output_policy(&self) -> &Self::OutputPolicy {

@@ -1,7 +1,7 @@
 //! Evaluate a prepared row or file without selecting new collaborators.
 use crate::compare::schema::FileDecision;
 use crate::compare::schema::ScalarCell;
-use crate::compare::types::{AnswerBank, Scalar};
+use crate::compare::types::{AnswerBank, Scalar, SourceColumns};
 use crate::operands::types::FileDomain;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::scalar_match::interface::ScalarMatchServicePort;
@@ -29,15 +29,15 @@ pub trait ScalarEvaluationServicePort: ScalarMatchServicePort {
 }
 
 /// Bind column readers once and supply only the expression and positions per row.
-pub trait RowConstructorServicePort<'a, C: 'a>:
-    FnOnce(&'a [Vec<C>], &'a mut AnswerBank) -> Self::Evaluate
+pub trait RowConstructorServicePort<'a, C: ColumnRead + 'a>:
+    FnOnce(&'a [SourceColumns<C>], &'a mut AnswerBank) -> Self::Evaluate
 {
     /// The evaluator owns the scan borrows until its final invocation.
     type Evaluate: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault> + 'a;
 }
-impl<'a, C: 'a, F, T> RowConstructorServicePort<'a, C> for F
+impl<'a, C: ColumnRead + 'a, F, T> RowConstructorServicePort<'a, C> for F
 where
-    F: FnOnce(&'a [Vec<C>], &'a mut AnswerBank) -> T,
+    F: FnOnce(&'a [SourceColumns<C>], &'a mut AnswerBank) -> T,
     T: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault> + 'a,
 {
     type Evaluate = T;

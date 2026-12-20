@@ -7,3 +7,5 @@ pub mod interface;
 mod service;
 #[cfg(test)]
 mod service_test;
+/// Plain data types for structured operator argument parsers.
+pub mod types;

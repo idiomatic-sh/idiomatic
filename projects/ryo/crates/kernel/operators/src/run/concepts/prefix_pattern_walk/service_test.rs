@@ -115,7 +115,7 @@ fn check_axis_fallback(service: &impl PrefixPatternWalkServicePort, frame: &Patt
         seed: None,
     };
     let outer = Position::from(2_u32);
-    let mut stack = vec![outer];
+    let mut stack = crate::prefix::types::PositionStack(vec![outer]);
     {
         let mut steps = service.axis(
             frame,
@@ -226,7 +226,7 @@ fn axis_expands_siblings_before_descending_and_restores_the_outer_stack() {
     check_leaf_and_single_steps(&traversal, &walker, &domain);
     // Node rows precede token rows in the finished tree.
     let [root, left, right, first, last] = [0_u32, 1, 2, 3, 4].map(Position::from);
-    let mut stack = vec![left];
+    let mut stack = crate::prefix::types::PositionStack(vec![left]);
     assert_eq!(
         traversal
             .axis(
@@ -300,7 +300,7 @@ fn check_leaf_and_single_steps(
         (AxisPatternDir::PreviousSibling, right, &[left]),
         (AxisPatternDir::PreviousSibling, left, &[]),
     ] {
-        let mut stack = vec![left];
+        let mut stack = crate::prefix::types::PositionStack(vec![left]);
         let actual = service
             .axis(
                 frame,
@@ -391,7 +391,7 @@ fn embedded_root_is_visible_only_to_the_whole_tree_child_axis() {
                 AxisPatternDir::Child,
                 &domain,
                 ExistsMark::Unmarked,
-                &mut Vec::new(),
+                &mut crate::prefix::types::PositionStack::default(),
             )
             .collect::<Vec<_>>()
     };
@@ -505,7 +505,7 @@ fn check(service: &impl PrefixPatternWalkServicePort, frame: PatternEvalCtx<'_>)
         ),
         EvalOutcome::NoMatch
     );
-    let mut stack = vec![right];
+    let mut stack = crate::prefix::types::PositionStack(vec![right]);
     let witness = ExistentialCheck {
         host: PrefixReg(0),
         polarity: CheckPolarity::Exists,

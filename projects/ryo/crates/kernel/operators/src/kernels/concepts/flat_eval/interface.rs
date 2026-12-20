@@ -1,8 +1,13 @@
 //! Compile predicate and projection expressions against already-open columns.
-use super::schema::{FlatCheck, FlatProj, FlatVerdict, ScanFilter, SelectScanPlan};
+use super::schema::{
+    CompiledChecks, CompiledProjections, FlatCheck, FlatProj, FlatVerdict, ScanFilter,
+    SelectScanPlan,
+};
 use crate::compare::schema::ScalarCell;
-use crate::compare::types::Scalar;
-use crate::kernels::concepts::flat_rows::interface::FlatRowsServicePort;
+use crate::compare::types::{Scalar, SourceColumns};
+use crate::kernels::concepts::flat_rows::interface::{
+    FlatRowOutputServicePort, FlatRowsServicePort,
+};
 use crate::operator_catalog::errors::OperatorFault;
 use instrumentation::Instruments;
 use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
@@ -16,7 +21,7 @@ pub trait FlatEvalServicePort {
     fn observer(&self) -> &Self::Kit;
     /// Compile against one set of columns without copying its readers.
     type Compiler<'a, C: ColumnRead + 'a>: FlatCompilerServicePort<'a, C>
-        + From<(&'a Self, &'a [Vec<C>])>
+        + From<(&'a Self, &'a [SourceColumns<C>])>
         + 'a
     where
         Self: 'a;
@@ -25,11 +30,11 @@ pub trait FlatEvalServicePort {
 /// Compiled operations borrow the same column readers through the scan.
 pub trait FlatCompilerServicePort<'a, C> {
     /// Compile the checks that remain after candidate selection.
-    fn compile_checks<'expr>(&self, preds: &[&'expr Scalar]) -> Vec<FlatCheck<'expr, C>>
+    fn compile_checks<'expr>(&self, preds: &[&'expr Scalar]) -> CompiledChecks<'expr, C>
     where
         'a: 'expr;
     /// Preserve fallback expressions when the cursor cannot be resolved.
-    fn compile_projections<'expr>(&self, values: &'expr [Scalar]) -> Vec<FlatProj<'expr, C>>
+    fn compile_projections<'expr>(&self, values: &'expr [Scalar]) -> CompiledProjections<'expr, C>
     where
         'a: 'expr;
     /// Skip constraints already enforced by a bucket or a candidate index.
@@ -53,14 +58,18 @@ pub trait FlatCompilerServicePort<'a, C> {
 }
 
 /// Bind a compiled program and its evaluator before observing row ordinals.
-pub trait FlatRowsConstructorServicePort<'row, Program: ?Sized + 'row, E: 'row, Value>:
-    FnOnce(&'row Program, &'row mut E) -> Self::Worker
+pub trait FlatRowsConstructorServicePort<
+    'row,
+    Program: ?Sized + 'row,
+    E: 'row,
+    Value: FlatRowOutputServicePort,
+>: FnOnce(&'row Program, &'row mut E) -> Self::Worker
 {
     /// One bound evaluator may be used for any number of rows.
     type Worker: FlatRowsServicePort<Output = Value> + 'row;
 }
 
-impl<'row, Program: ?Sized + 'row, E: 'row, Value, Bind, Worker>
+impl<'row, Program: ?Sized + 'row, E: 'row, Value: FlatRowOutputServicePort, Bind, Worker>
     FlatRowsConstructorServicePort<'row, Program, E, Value> for Bind
 where
     Bind: FnOnce(&'row Program, &'row mut E) -> Worker,

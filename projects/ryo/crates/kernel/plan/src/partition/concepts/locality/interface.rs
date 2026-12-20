@@ -3,7 +3,7 @@
 use super::types::OrdinaryScopes;
 use crate::expansion::types::Steps;
 use crate::partition::concepts::anchors::types::AnchorMode;
-use crate::partition::concepts::columns::types::Locality;
+use crate::partition::concepts::columns::types::StepLocalities;
 use ryo_operators::prepare::types::RuleOrdinal;
 use ryo_relations::catalog::types::Relation;
 
@@ -18,5 +18,5 @@ pub trait LocalityServicePort: Send + Sync {
         rule: RuleOrdinal,
         mode: AnchorMode,
         sliced_held: &[Relation],
-    ) -> Vec<Locality>;
+    ) -> StepLocalities;
 }

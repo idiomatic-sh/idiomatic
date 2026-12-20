@@ -1,7 +1,7 @@
 //! Append and deduplicate aligned materialized inputs.
 use crate::operator_catalog::collections::operators::union::types::UnionColumns;
 use crate::operator_catalog::errors::OperatorFault;
-use ryo_table::table::types::RowNumber;
+use ryo_table::table::types::RowBuffer;
 
 /// Append and deduplicate aligned materialized inputs.
 pub trait UnionKernelServicePort {
@@ -17,6 +17,6 @@ pub trait UnionKernelServicePort {
         self,
         prepared: &Self::Prepared,
         layout: UnionColumns<'_>,
-        numbers: &mut Vec<RowNumber>,
+        numbers: &mut RowBuffer,
     ) -> Result<Self::Table, OperatorFault>;
 }

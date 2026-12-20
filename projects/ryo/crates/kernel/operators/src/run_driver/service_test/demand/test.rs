@@ -1,8 +1,10 @@
 //! Exercise the internal transitions that the public file runner keeps private.
 use super::super::super::concepts::demand::interface::DemandServicePort;
+use super::super::super::concepts::demand::types::GateReader;
 use super::super::super::service::{DemandChainService, RunDriverService};
 use crate::frame_owner::interface::FrameOwnerServicePort as _;
 use crate::observation::interface::ObservationServicePort;
+use crate::operator_catalog::collections::operators::ordered_match::types::FileScope;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{OperatorCall, ProjectArguments};
 use crate::prepare::types::{EmissionMode, PlanInput, PreparedProgram, StepScope};
@@ -102,15 +104,15 @@ fn check(
     let first = &plan.as_ref().nodes[0];
     let second = &plan.as_ref().nodes[1];
     assert_eq!(
-        service.demand(plan, invalid, None),
+        service.demand(plan, invalid, FileScope::All),
         Err(OperatorFault::NotRun)
     );
     assert_eq!(
-        service.compute(plan, invalid, None),
+        service.compute(plan, invalid, FileScope::All),
         Err(OperatorFault::NotRun)
     );
     assert_eq!(
-        service.execute_bound_node(plan, producer, first, StepScope::PerFile, None),
+        service.execute_bound_node(plan, producer, first, StepScope::PerFile, FileScope::All),
         Err(OperatorFault::Fill(
             String::from("relation provider refused").into()
         ))
@@ -125,12 +127,12 @@ fn check(
         kind: CellKind::Node,
     }]);
     let expected = TestTable::from_rows(&expected_shape, &[&[17], &[31]]);
-    assert_eq!(service.compute(plan, producer, None), Ok(()));
+    assert_eq!(service.compute(plan, producer, FileScope::All), Ok(()));
     assert_eq!(
         NodeTable::from((&*service.frame_state(), producer)),
         NodeTable::Materialized(expected.clone())
     );
-    assert_eq!(service.demand(plan, producer, None), Ok(()));
+    assert_eq!(service.demand(plan, producer, FileScope::All), Ok(()));
     let slot = OnceCell::new();
     assert_eq!(
         service.gate(plan, invalid, &slot),
@@ -139,10 +141,10 @@ fn check(
     assert!(slot.get().is_none());
     assert_eq!(
         service.gate(plan, producer, &slot),
-        Ok(Some(expected.reader()))
+        Ok(GateReader::Open(expected.reader()))
     );
     assert_eq!(
-        service.execute_bound_node(plan, 1.into(), second, StepScope::PerFile, None),
+        service.execute_bound_node(plan, 1.into(), second, StepScope::PerFile, FileScope::All),
         Ok(())
     );
     // Two direct demands, two explicit gates and the consumer’s implicit gate.

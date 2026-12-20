@@ -3,8 +3,8 @@ use super::interface::BindingMergeServicePort;
 use super::types::EffectiveCut;
 use super::types::GraphReuse;
 use super::types::{
-    BindingSlot, EngineSupply, FingerprintHasher, MergedBuild, PublishedEntry, PublishedTailSplit,
-    StepPhase,
+    BindingSlot, BindingSlots, EngineSupply, FingerprintHasher, MergedBuild, PreparedAttempts,
+    PublishedEntries, PublishedEntry, PublishedTailSplit, StepPhase,
 };
 use crate::bind::concepts::binding_merge::types::PublishedReads;
 use crate::bind::concepts::classification::types::TreePartition;
@@ -283,10 +283,10 @@ impl<I: Instruments> BindingMergeService<I> {
 impl<I: Instruments> BindingMergeServicePort for BindingMergeService<I> {
     fn publish_entries(
         &self,
-        slots: Vec<BindingSlot>,
-        attempts: Vec<PreparedAttempt>,
+        slots: BindingSlots,
+        attempts: PreparedAttempts,
         build: &MergedBuild,
-    ) -> Vec<PublishedEntry> {
+    ) -> PublishedEntries {
         self.instruments
             .measure(super::constants::PUBLISH_ENTRIES.into(), || {
                 let merged = &build.prepared;
@@ -352,7 +352,7 @@ impl<I: Instruments> BindingMergeServicePort for BindingMergeService<I> {
                     };
                     published.push(item);
                 }
-                published
+                PublishedEntries(published)
             })
     }
 }

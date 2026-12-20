@@ -8,7 +8,7 @@ use crate::observation::interface::ObservationServicePort;
 use crate::operator_catalog::collections::operators::union::types::{UnionColumns, UnionSource};
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::output_binding::interface::{
-    BaseOutput, OutputBindingServicePort, RowsOutput, UnionOutput,
+    BaseOutputServicePort, OutputBindingServicePort, RowsOutputServicePort, UnionOutputServicePort,
 };
 use crate::operator_catalog::concepts::paired_columns::schema::RowNumbers;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
@@ -20,7 +20,7 @@ use crate::steps::types::SourceOrdinal;
 use instrumentation::Instruments;
 use ryo_symbols::lookup::types::TextId;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
-use ryo_table::table::types::{CellKind, Count, RowCount, RowNumber};
+use ryo_table::table::types::{CellKind, Count, RowBuffer, RowCount};
 use ryo_table::table_write::interface::TableWriteServicePort as _;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 use std::cell::OnceCell;
@@ -79,7 +79,7 @@ impl<'a, P, S, R> From<(&'a P, &'a mut S, &'a [R])>
     }
 }
 
-impl<I: Instruments> BaseOutput<Self> for OutputPoliciesService<I> {
+impl<I: Instruments> BaseOutputServicePort<Self> for OutputPoliciesService<I> {
     type Writer<'a, S>
         = OutputPoliciesService<(&'a Self, FrameLoan<&'a mut FileBuffers<S>>)>
     where
@@ -109,7 +109,11 @@ where
                 Ok(Publication(
                     if buffers.scratch.temporaries.len() > usize::from(mark) {
                         drop(buffers.scratch.temporaries.pop());
-                        buffers.store.publish_output(Some(result))
+                        buffers.store.publish_output(
+                            crate::run::concepts::worker_output::types::WrittenTable::Materialized(
+                                result,
+                            ),
+                        )
                     } else if usize::from(rows) == 0 {
                         NodeTable::Empty
                     } else {
@@ -121,7 +125,7 @@ where
     }
 }
 
-impl<I: Instruments> RowsOutput<Self> for OutputPoliciesService<I> {
+impl<I: Instruments> RowsOutputServicePort<Self> for OutputPoliciesService<I> {
     type Writer<'a, Writer>
         = OutputPoliciesService<(&'a Self, &'a mut Writer)>
     where
@@ -151,7 +155,7 @@ where
     }
 }
 
-impl<I: Instruments> UnionOutput<Self> for OutputPoliciesService<I> {
+impl<I: Instruments> UnionOutputServicePort<Self> for OutputPoliciesService<I> {
     type Writer<'a, 'table, S>
         = OutputPoliciesService<(&'a Self, &'a mut S, &'a [UnionSource<S::Reader<'table>>])>
     where
@@ -177,7 +181,7 @@ where
         self,
         prepared: &S::Prepared,
         layout: UnionColumns<'_>,
-        numbers: &mut Vec<RowNumber>,
+        numbers: &mut RowBuffer,
     ) -> Result<S::Table, OperatorFault> {
         let Self((policy, store, sources)) = self;
         let (point, width_usize, column_mappings) = match layout {

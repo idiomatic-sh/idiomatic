@@ -3,7 +3,9 @@ use super::{ExecutionRun, KernelExecutionService};
 use crate::fact_reader::interface::FactReaderServicePort as _;
 use crate::fact_selection::interface::FactSelectionServicePort;
 use crate::frame_owner::types::FrameLoan;
-use crate::kernels::concepts::execute::schema::{KernelProgress, KernelState, PrimaryCount};
+use crate::kernels::concepts::execute::schema::{
+    KernelProgress, KernelState, NodeDemand, PrimaryCount, PrimaryReadiness, PulledReaders,
+};
 use crate::kernels::concepts::kernel_inputs::interface::KernelInputsServicePort;
 use crate::observation::interface::ObservationServicePort;
 use crate::run::concepts::input_reader::interface::InputReaderServicePort as _;
@@ -88,7 +90,7 @@ where
         &mut self,
         owner: PlanNodeId,
         handles: &'t [OnceCell<Store::Table>],
-    ) -> Result<Vec<Store::Reader<'t>>, OperatorFault>
+    ) -> Result<PulledReaders<Store::Reader<'t>>, OperatorFault>
     where
         Store: 't,
     {
@@ -96,7 +98,7 @@ where
         for (ord, slot) in handles.iter().enumerate() {
             readers.push(self.pull_ready(owner, ord.into(), slot)?);
         }
-        Ok(readers)
+        Ok(PulledReaders(readers))
     }
 
     /// Ensure `run.primary_reader` is open and counted for `(owner, ordinal)`, or request its node.
@@ -104,33 +106,33 @@ where
         &mut self,
         owner: PlanNodeId,
         ordinal: SourceOrdinal,
-        state: &mut KernelState<'_, Store, I::Start>,
-    ) -> Result<Option<PlanNodeId>, OperatorFault> {
+        state: &mut KernelState<'_, Store, I>,
+    ) -> Result<NodeDemand, OperatorFault> {
         if let Some(reader) = self.0.run.primary_reader.as_ref() {
             if state.primary_counted == PrimaryCount::Pending {
                 self.0.run.rows_in = InputCount::from((self.0.run.rows_in, reader.rows())).0;
                 state.primary_counted = PrimaryCount::Counted;
             }
-            return Ok(None);
+            return Ok(NodeDemand::Ready);
         }
         if let Some(id) = self.missing_node(owner, ordinal)? {
-            return Ok(Some(id));
+            return Ok(NodeDemand::NeedNode(id));
         }
         let slot = &self.0.run.frame_slots[0];
         self.0.run.primary_reader = Some(self.pull_ready(owner, ordinal, slot)?);
         state.primary_counted = PrimaryCount::Counted;
-        Ok(None)
+        Ok(NodeDemand::Ready)
     }
 
-    /// Ensure a non-empty primary input, returning `Some(NeedNode | Done)` if suspended or empty.
+    /// Ensure a non-empty primary input, returning `Suspended(NeedNode | Done)` if suspended or empty.
     fn ensure_nonempty_primary(
         &mut self,
         owner: PlanNodeId,
         ordinal: SourceOrdinal,
-        state: &mut KernelState<'_, Store, I::Start>,
-    ) -> Result<Option<KernelProgress>, OperatorFault> {
-        if let Some(id) = self.ensure_primary(owner, ordinal, state)? {
-            return Ok(Some(KernelProgress::NeedNode(id)));
+        state: &mut KernelState<'_, Store, I>,
+    ) -> Result<PrimaryReadiness, OperatorFault> {
+        if let NodeDemand::NeedNode(id) = self.ensure_primary(owner, ordinal, state)? {
+            return Ok(PrimaryReadiness::Suspended(KernelProgress::NeedNode(id)));
         }
         if self
             .0
@@ -140,13 +142,13 @@ where
             .is_some_and(|reader| usize::from(reader.rows()) == 0)
         {
             self.0.run.output = NodeTable::Empty;
-            return Ok(Some(KernelProgress::Done));
+            return Ok(PrimaryReadiness::Suspended(KernelProgress::Done));
         }
-        Ok(None)
+        Ok(PrimaryReadiness::Ready)
     }
 
     /// Close any open antijoin probe span stored in `state`.
-    fn leave_probe(&mut self, state: &mut KernelState<'_, Store, I::Start>) {
+    fn leave_probe(&mut self, state: &mut KernelState<'_, Store, I>) {
         if let Some(span) = state.probe_span.take() {
             self.0.kit.leave(span, &[]);
         }

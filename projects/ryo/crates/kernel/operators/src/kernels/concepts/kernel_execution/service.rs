@@ -376,7 +376,7 @@ where
                     probe_span: None,
                     anti_phase: None,
                     union_next: 0,
-                    anti_stack: Vec::new(),
+                    anti_stack: crate::kernels::concepts::keyed::schema::PendingAntiStack::default(),
                     pair_probe: None,
                 };
                 loop {

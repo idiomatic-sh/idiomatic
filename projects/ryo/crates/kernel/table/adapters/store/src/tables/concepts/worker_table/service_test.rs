@@ -132,6 +132,13 @@ fn check<P>(
     );
     let validated = service.wrap_filled(Rc::clone(&filled));
     verify_shared_fill(&validated, &filled);
+    verify_owned_and_population(service, &shape);
+}
+
+fn verify_owned_and_population(
+    service: &Rc<impl WorkerTableServicePort<Kit = SpanProbe>>,
+    shape: &Shape,
+) {
     assert_eq!(
         service
             .wrap_owned(
@@ -140,7 +147,7 @@ fn check<P>(
                 PoolColumns(vec![vec![1_u64.into()]])
             )
             .shape(),
-        Some(&shape)
+        Some(shape)
     );
     assert_eq!(
         RowCount::from(&*service.wrap_owned_with_retained(
@@ -165,15 +172,15 @@ fn check<P>(
     );
     let vacant = service
         .population()
-        .assemble(&shape, &[])
+        .assemble(shape, &[])
         .expect("declared shape");
     let empty_offsets: &[RowNumber] = &[];
     assert_eq!(service.population().piece_offsets(&vacant), empty_offsets);
     let empty = service
         .population()
-        .assemble(&shape, &[])
+        .assemble(shape, &[])
         .expect("empty population");
-    assert_eq!(service.wrap_population(vacant).shape(), Some(&shape));
+    assert_eq!(service.wrap_population(vacant).shape(), Some(shape));
     assert_eq!(
         RowCount::from(&*service.wrap_population(empty)),
         RowCount::from(0)

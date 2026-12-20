@@ -2,11 +2,9 @@
 use crate::checking::types::{ImportGraph, ImportIndexes};
 
 use crate::linking::errors::LinkingError;
-use crate::program::types::FragmentProgram;
+use crate::program::types::FragmentPrograms;
 use crate::program::types::WrittenProgram;
-use crate::query_tokens::types::QuerySourceId;
 use crate::ryo_ql_syntax::schema::RyoQlQuery;
-use std::collections::BTreeMap;
 
 /// Validate fragment signatures, import targets and cycles in catalog order.
 pub trait CheckingServicePort: Send + Sync {
@@ -18,7 +16,7 @@ pub trait CheckingServicePort: Send + Sync {
         &self,
         bundle: &RyoQlQuery,
         root: &WrittenProgram,
-        fragments: &BTreeMap<QuerySourceId, FragmentProgram>,
+        fragments: &FragmentPrograms,
         imports: ImportGraph,
     ) -> Result<ImportIndexes, LinkingError>;
 }

@@ -271,7 +271,7 @@ impl<
     F: FnMut(RelationInput) -> NativeExtent,
 > ActivePassServicePort for ActivePassService<'_, I, PrefixEvalService<I, M, P, U>, F>
 {
-    fn run_active_pass(mut self, program: &SyntaxPrefixProgram, input: &PrefixPassInput<'_>) {
+    fn run_active_pass(self, program: &SyntaxPrefixProgram, input: &PrefixPassInput<'_>) {
         self.instruments.measure(
             concat!(module_path!(), stringify!(::run_active_pass)).into(),
             || {

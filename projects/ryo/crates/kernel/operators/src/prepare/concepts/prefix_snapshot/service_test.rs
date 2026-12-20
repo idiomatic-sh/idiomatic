@@ -169,7 +169,7 @@ fn check(service: &impl PrefixSnapshotServicePort) {
         node_bindings: Vec::new(),
         node_matchers: Vec::new(),
     };
-    assert_eq!(service.snap_matchers(&runtime.matchers), stored.matchers);
+    assert_eq!(service.snap_matchers(&runtime.matchers).0, stored.matchers);
     assert_eq!(
         service.snapshot_prefix(&runtime, &mut PoolEncoder::default()),
         stored

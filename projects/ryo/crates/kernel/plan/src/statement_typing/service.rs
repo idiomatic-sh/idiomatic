@@ -116,6 +116,7 @@ impl<
                 &program.emit.key,
                 state.span,
             )
+            .map(Into::into)
             .map_err(|error| box_fault(emit_origin, error))
     }
 }

@@ -10,7 +10,7 @@ use crate::operator_catalog::concepts::capture_dictionary::interface::CaptureDic
 use crate::operator_catalog::concepts::occurrence_sink::interface::OccurrenceSinkServicePort as OccurrenceSink;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::run::concepts::row_groups::schema::DistinctRows;
-use ryo_table::table::types::RowNumber;
+use ryo_table::table::types::RowBuffer;
 use ryo_table::table_columns::interface::TableColumnsServicePort;
 use ryo_table::table_read::interface::TableReadServicePort;
 
@@ -29,7 +29,7 @@ pub trait ProjectionOutput {
             &'a Source,
             &'a mut Writer,
             &'a mut DistinctRows,
-            &'a mut Vec<RowNumber>,
+            &'a mut RowBuffer,
         )>
     where
         Self: 'a,

@@ -400,8 +400,9 @@ where
     TableWriteServicePort::row(&mut retry, &[17.into(), 4.into()]);
     let before_retry = PORTS.replace(Some(Vec::new()));
     let completed = buffers.store.finish_output(retry.finish(), Ok(())).unwrap();
-    let NodeTable::Materialized(TableHandle::Owned(published)) =
-        buffers.store.publish_output(Some(completed))
+    let NodeTable::Materialized(TableHandle::Owned(published)) = buffers
+        .store
+        .publish_output(WrittenTable::Materialized(completed))
     else {
         panic!("the retry must publish an owned table");
     };
@@ -418,11 +419,13 @@ where
     let address = Arc::as_ptr(unused.as_ref()).addr();
     let before_publish = PORTS.replace(Some(Vec::new()));
     assert!(matches!(
-        buffers.store.publish_output(Some(unused)),
+        buffers
+            .store
+            .publish_output(WrittenTable::Materialized(unused)),
         NodeTable::Empty
     ));
     assert!(matches!(
-        buffers.store.publish_output(None),
+        buffers.store.publish_output(WrittenTable::Empty),
         NodeTable::Empty
     ));
     assert_eq!(

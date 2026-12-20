@@ -5,7 +5,7 @@ use super::schema::{BandHandled, BandRequest, PairPhase};
 use crate::compare::schema::ScalarCell;
 use crate::compare::types::{
     Comparator, ExpressionColumn, ExpressionPair, PlanExpression, PlanNumber, RowComparison,
-    Scalar, SourceAlias, WholeNumber,
+    Scalar, SourceAlias, SourceColumns, WholeNumber,
 };
 use crate::kernels::concepts::band_binding::interface::BandBindingServicePort;
 use crate::kernels::concepts::band_paths::interface::BandPathsServicePort;
@@ -592,8 +592,8 @@ fn run_no_rows_of_join(
         ],
     };
     let columns = vec![
-        vec![lhs.column(0.into()), lhs.column(1.into())],
-        vec![rhs.column(0.into()), rhs.column(1.into())],
+        SourceColumns(vec![lhs.column(0.into()), lhs.column(1.into())]),
+        SourceColumns(vec![rhs.column(0.into()), rhs.column(1.into())]),
     ];
     let ctx = PairContext {
         columns: &columns,
@@ -736,7 +736,7 @@ fn run_pair_keeps_fallback_distinct_from_invalid_sources_and_callback_errors() {
     let readers = [table.reader(), table.reader()];
     let columns = readers
         .each_ref()
-        .map(|reader| vec![reader.column(0.into())]);
+        .map(|reader| SourceColumns(vec![reader.column(0.into())]));
     let run = |count, condition| {
         let select = Selection {
             admission: None,
@@ -828,7 +828,7 @@ fn retry_uses_the_same_bound_evaluator_and_sink_and_keeps_the_recording_balanced
     let readers = [left.reader(), right.reader()];
     let columns = readers
         .each_ref()
-        .map(|reader| vec![reader.column(0.into())]);
+        .map(|reader| SourceColumns(vec![reader.column(0.into())]));
     let ctx = PairContext {
         columns: &columns,
         bucketed: [None, None],
@@ -897,7 +897,7 @@ fn factory_retries_the_failed_row_before_advancing() {
     let readers = [left.reader(), right.reader()];
     let columns = readers
         .each_ref()
-        .map(|reader| vec![reader.column(0.into())]);
+        .map(|reader| SourceColumns(vec![reader.column(0.into())]));
     let ctx = PairContext {
         columns: &columns,
         bucketed: [None, None],

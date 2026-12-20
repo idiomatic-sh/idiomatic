@@ -283,7 +283,7 @@ impl<G: RowGroupsServicePort + 'static> ReplayCase<RecordingKit, (RecordingKit, 
                 let mut aggregate = Groups::<u64>::default();
                 let mut keys = DistinctRows::default();
                 let mut field_keys = DistinctRows::default();
-                let mut bulk = Vec::new();
+                let mut bulk = ryo_table::table::types::RowBuffer::default();
                 let mut incremental = Vec::new();
                 let mut emitted = Vec::new();
                 let mut probes = Vec::new();
@@ -318,7 +318,7 @@ impl<G: RowGroupsServicePort + 'static> ReplayCase<RecordingKit, (RecordingKit, 
                 let counts = aggregate.into_iter().map(|record| record.value).collect();
                 Ok(GroupObservations {
                     after_reset,
-                    bulk,
+                    bulk: bulk.0,
                     incremental,
                     emitted,
                     counts,

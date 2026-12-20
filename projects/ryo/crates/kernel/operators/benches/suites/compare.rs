@@ -731,7 +731,7 @@ impl<W: InternServicePort, C: CompareServicePort + EvaluationBindingServicePort 
         })
     }
     fn run((service, context, cells): &mut Self::Prepared) -> Self::Output<'_> {
-        let columns: &[Vec<TestCursor<'_>>] = &[];
+        let columns: &[op::compare::types::SourceColumns<TestCursor<'_>>] = &[];
         let mut answers = AnswerBank::default();
         cells
             .iter()

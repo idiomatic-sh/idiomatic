@@ -5,6 +5,7 @@ use crate::partition::concepts::anchors::types::AnchorMode;
 use crate::partition::concepts::anchors::types::AnchorStatus;
 use crate::partition::concepts::anchors::types::BaseScope;
 use crate::partition::concepts::anchors::types::HostedFileColumns;
+use crate::partition::concepts::anchors::types::ProjectRelations;
 use crate::partition::concepts::anchors::types::ScopeOnly;
 use crate::partition::concepts::anchors::types::UnslicedHost;
 use crate::partition::concepts::columns::types::Locality;
@@ -56,5 +57,5 @@ pub trait AnchorsServicePort: Send + Sync {
     fn shape_has_anchor(&self, step_shape: &Shape, mode: AnchorMode) -> AnchorStatus;
 
     /// Collect distinct project-scoped catalog relations in step encounter order.
-    fn project_catalog_relations(&self, steps: &Steps) -> Vec<Relation>;
+    fn project_catalog_relations(&self, steps: &Steps) -> ProjectRelations;
 }

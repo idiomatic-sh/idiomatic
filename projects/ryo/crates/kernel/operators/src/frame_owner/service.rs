@@ -103,7 +103,7 @@ impl<S: Tables, I: WritePolicyServicePort> FrameOwnerService<S, I> {
             coloring: FrameColoring::Identity,
             #[cfg(debug_assertions)]
             released_nodes: FxHashSet::default(),
-            fills: FxHashSet::default(),
+            fills: crate::run::types::FilledRelations::default(),
             pending_loans: Vec::new(),
             known: Vec::new(),
             known_epoch: StopEpoch(1),
@@ -126,7 +126,7 @@ impl<S: Tables, I: WritePolicyServicePort> FrameOwnerService<S, I> {
             lines: Vec::new(),
             spelling: SourceSpelling::default(),
             projected: DistinctRows::default(),
-            numbers: Vec::new(),
+            numbers: ryo_table::table::types::RowBuffer::default(),
             counts: RunCounts {
                 nodes_made: 0.into(),
                 step_runs: 0.into(),
@@ -462,7 +462,7 @@ impl<
         state.spelling.0.clear();
         shrink_vec(&mut state.spelling.0, Count::from(SOFT_CAP_SPELLING_BYTES));
         state.numbers.clear();
-        shrink_vec(&mut state.numbers, Count::from(SOFT_CAP_NUMBERS));
+        shrink_vec(&mut state.numbers.0, Count::from(SOFT_CAP_NUMBERS));
         shrink_vec(&mut state.frame_dirty, Count::from(SOFT_CAP_FRAME_DIRTY));
         shrink_vec(&mut state.temporaries, Count::from(SOFT_CAP_TEMPORARIES));
         // Each projection starts a fresh epoch before reading the table.

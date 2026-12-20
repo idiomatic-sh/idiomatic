@@ -700,7 +700,13 @@ impl<I: Instruments, F: PrefixFieldsServicePort> PrefixAnchorsServicePort
                 return None;
             }
             let _rel = chain.elements_rel?;
-            assemble_pattern(chain, Option::from(self.fields.bind_nodes(&chain.regs))?)
+            assemble_pattern(
+                chain,
+                Option::<crate::prepare::concepts::prefix::types::BoundNodeChecks>::from(
+                    self.fields.bind_nodes(&chain.regs),
+                )?
+                .0,
+            )
         })();
         result.map_or(Lowering::Declined, Lowering::Compiled)
     }

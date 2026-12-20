@@ -1,5 +1,5 @@
 //! Build a single-use selection with the constructor supplied at the edge.
-use super::interface::SelectionServicePort;
+use super::interface::{SelectedServicePort, SelectionServicePort};
 use super::service::SelectionService;
 use instrumentation::Instruments;
 
@@ -8,6 +8,7 @@ pub(crate) fn new<I, F, T>(instruments: I, build: F) -> impl SelectionServicePor
 where
     I: Instruments,
     F: FnOnce() -> T,
+    T: SelectedServicePort,
 {
     SelectionService::new(instruments, build)
 }

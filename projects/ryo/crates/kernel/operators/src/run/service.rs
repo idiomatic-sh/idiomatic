@@ -31,7 +31,6 @@ use ryo_table::table::types::WordMap;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::borrow::Borrow;
 use std::marker::PhantomData;
-use std::ops::DerefMut;
 
 impl<F: FrameOwnerServicePort> FrameAccessServicePort for F {
     type Store = F::Store;
@@ -294,7 +293,7 @@ where
     }
 }
 
-impl<File: DerefMut<Target = PrefixScratch>> PrefixEpochServicePort for File {
+impl PrefixEpochServicePort for PrefixScratch {
     fn bump_file_epoch(&mut self) -> PrefixEpoch {
         let next = self.file_epoch.0.wrapping_add(1);
         if next == 0 {
@@ -359,5 +358,35 @@ impl<File: DerefMut<Target = PrefixScratch>> PrefixEpochServicePort for File {
         self.root_matchers.clear();
         self.root_cache_fp = PrefixFingerprint(0);
         self.dispatch_cache = PrefixKindDispatch::default();
+    }
+}
+
+impl PrefixEpochServicePort for &mut PrefixScratch {
+    fn bump_file_epoch(&mut self) -> PrefixEpoch {
+        (**self).bump_file_epoch()
+    }
+    fn clear_file(&mut self) {
+        (**self).clear_file();
+    }
+    fn end_file_and_shrink(&mut self) {
+        (**self).end_file_and_shrink();
+    }
+    fn clear_request(&mut self) {
+        (**self).clear_request();
+    }
+}
+
+impl PrefixEpochServicePort for Box<PrefixScratch> {
+    fn bump_file_epoch(&mut self) -> PrefixEpoch {
+        (**self).bump_file_epoch()
+    }
+    fn clear_file(&mut self) {
+        (**self).clear_file();
+    }
+    fn end_file_and_shrink(&mut self) {
+        (**self).end_file_and_shrink();
+    }
+    fn clear_request(&mut self) {
+        (**self).clear_request();
     }
 }

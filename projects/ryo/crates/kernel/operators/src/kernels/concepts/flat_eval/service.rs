@@ -3,12 +3,14 @@ use super::interface::{
     FlatCompilerServicePort, FlatEvalServicePort, FlatRowsConstructorServicePort,
 };
 use super::schema::{
-    Check, FlatCheck, FlatCol, FlatProj, FlatProjection, FlatVerdict, ScanExtent, ScanFilter,
-    SelectScanPlan,
+    Check, CompiledChecks, CompiledProjections, FlatCheck, FlatCol, FlatProj, FlatProjection,
+    FlatVerdict, ScanExtent, ScanFilter, SelectScanPlan,
 };
 use crate::compare::schema::MembershipHit;
 use crate::compare::schema::ScalarCell;
-use crate::compare::types::{Comparator, Membership, PredicateOutcome, Scalar, WholeNumber};
+use crate::compare::types::{
+    Comparator, Membership, PredicateOutcome, Scalar, SourceColumns, WholeNumber,
+};
 use crate::operator_catalog::collections::operators::select::types::Candidates;
 use crate::operator_catalog::concepts::select_execution::schema::{
     ColumnPredicate, ColumnWordsMatch, Conjuncts, Fallibility,
@@ -85,14 +87,14 @@ impl<I: Instruments> FlatEvalServicePort for FlatEvalService<I> {
         &self.kit
     }
     type Compiler<'a, C: ColumnRead + 'a>
-        = FlatEvalService<&'a I, &'a [Vec<C>]>
+        = FlatEvalService<&'a I, &'a [SourceColumns<C>]>
     where
         Self: 'a;
 }
-impl<'a, I: Instruments, C: ColumnRead> From<(&'a FlatEvalService<I, ()>, &'a [Vec<C>])>
-    for FlatEvalService<&'a I, &'a [Vec<C>]>
+impl<'a, I: Instruments, C: ColumnRead> From<(&'a FlatEvalService<I, ()>, &'a [SourceColumns<C>])>
+    for FlatEvalService<&'a I, &'a [SourceColumns<C>]>
 {
-    fn from((worker, columns): (&'a FlatEvalService<I, ()>, &'a [Vec<C>])) -> Self {
+    fn from((worker, columns): (&'a FlatEvalService<I, ()>, &'a [SourceColumns<C>])) -> Self {
         Self {
             kit: &worker.kit,
             columns,
@@ -100,7 +102,7 @@ impl<'a, I: Instruments, C: ColumnRead> From<(&'a FlatEvalService<I, ()>, &'a [V
     }
 }
 
-impl<'a, I: Instruments, C: ColumnRead> FlatEvalService<&'a I, &'a [Vec<C>]> {
+impl<'a, I: Instruments, C: ColumnRead> FlatEvalService<&'a I, &'a [SourceColumns<C>]> {
     /// Resolve a pre-bound column accessor from `columns[source][col]`, hoisting contiguous slices.
     fn cursor(&self, source: SourceOrdinal, col: ColumnNumber) -> Option<FlatCol<'a, C>> {
         let Ok(col_idx) = usize::try_from(u32::from(col)) else {
@@ -265,7 +267,7 @@ impl<'a, I: Instruments, C: ColumnRead> FlatEvalService<&'a I, &'a [Vec<C>]> {
     }
 }
 impl<'a, I: Instruments, C: ColumnRead> FlatCompilerServicePort<'a, C>
-    for FlatEvalService<&'a I, &'a [Vec<C>]>
+    for FlatEvalService<&'a I, &'a [SourceColumns<C>]>
 {
     /// Select a conjunction loan over the compiled readers and the active evaluator.
     fn predicate<'row, E>(
@@ -422,7 +424,7 @@ impl<'a, I: Instruments, C: ColumnRead> FlatCompilerServicePort<'a, C>
             {
                 return SelectScanPlan {
                     candidates,
-                    checks: Vec::new(),
+                    checks: CompiledChecks::default(),
                 };
             }
             return SelectScanPlan {
@@ -446,8 +448,8 @@ impl<'a, I: Instruments, C: ColumnRead> FlatCompilerServicePort<'a, C>
         }
     }
 
-    /// Compile a slice of flattened `Scalar` conjuncts into a `Vec<FlatCheck>`, eliding constant true terms.
-    fn compile_checks<'expr>(&self, preds: &[&'expr Scalar]) -> Vec<FlatCheck<'expr, C>>
+    /// Compile a slice of flattened `Scalar` conjuncts into a `CompiledChecks`, eliding constant true terms.
+    fn compile_checks<'expr>(&self, preds: &[&'expr Scalar]) -> CompiledChecks<'expr, C>
     where
         'a: 'expr,
     {
@@ -498,9 +500,9 @@ impl<'a, I: Instruments, C: ColumnRead> FlatCompilerServicePort<'a, C>
                 | Scalar::Call(..) => out.push(FlatCheck::from(pred)),
             }
         }
-        out
+        CompiledChecks(out)
     }
-    fn compile_projections<'expr>(&self, values: &'expr [Scalar]) -> Vec<FlatProj<'expr, C>>
+    fn compile_projections<'expr>(&self, values: &'expr [Scalar]) -> CompiledProjections<'expr, C>
     where
         'a: 'expr,
     {
@@ -539,7 +541,7 @@ impl<'a, I: Instruments, C: ColumnRead> FlatCompilerServicePort<'a, C>
                 value: u64::try_from(out.len()).unwrap_or(u64::MAX).into(),
             }],
         );
-        out
+        CompiledProjections(out)
     }
 }
 

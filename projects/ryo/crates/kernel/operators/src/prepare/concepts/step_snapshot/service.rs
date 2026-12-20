@@ -719,7 +719,7 @@ impl<I: Instruments> StepSnapshotServicePort for StepSnapshotService<I> {
         &self,
         nodes: &[BoundNode],
         pools: &mut PoolEncoder,
-    ) -> Vec<BoundNodeSnapshot> {
+    ) -> crate::snapshot::types::BoundNodeSnapshots {
         self.instruments.measure(
             concat!(module_path!(), stringify!(::snapshot_nodes)).into(),
             || nodes.iter().map(|node| snap_node(node, pools)).collect(),
@@ -770,9 +770,9 @@ impl<I: Instruments> StepSnapshotServicePort for StepSnapshotService<I> {
     }
     fn restore_nodes(
         &self,
-        nodes: Vec<BoundNodeSnapshot>,
+        nodes: crate::snapshot::types::BoundNodeSnapshots,
         pools: &RestoredPools,
-    ) -> Result<Vec<BoundNode>, PreparedRestoreFault> {
+    ) -> Result<super::types::RestoredNodes, PreparedRestoreFault> {
         self.instruments.measure_result(
             concat!(module_path!(), stringify!(::restore_nodes)).into(),
             || {

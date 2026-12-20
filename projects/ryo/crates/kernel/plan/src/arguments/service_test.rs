@@ -179,9 +179,15 @@ fn check(reader: &(impl ArgumentsServicePort + DeduplicationServicePort)) {
         reader.take_optional_column(&mut input(), key),
         Err(refusal())
     );
-    assert_eq!(reader.take_texts(&mut list(), key), Ok(vec![literal()]));
+    assert_eq!(
+        reader.take_texts(&mut list(), key),
+        Ok(vec![literal()].into())
+    );
     assert_eq!(reader.take_texts(&mut scalar(), key), Err(refusal()));
-    assert_eq!(reader.take_columns(&mut list(), key), Ok(vec![column()]));
+    assert_eq!(
+        reader.take_columns(&mut list(), key),
+        Ok(vec![column()].into())
+    );
     assert_eq!(reader.take_columns(&mut scalar(), key), Err(refusal()));
     let n = WholeNumber::from(3_i64);
     let mut number = given(LoweredArgValue::Constant(PlanConstant::Number(

@@ -4,7 +4,9 @@ use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::kernels::concepts::union_kernel::interface::UnionKernelServicePort;
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::output_binding::interface::{OutputPolicies, UnionOutput};
+use crate::operator_catalog::concepts::output_binding::interface::{
+    OutputPolicies, UnionOutputServicePort,
+};
 use crate::operator_catalog::concepts::paired_columns::schema::DeclaredFieldIndex;
 use crate::operator_catalog::concepts::paired_columns::schema::RowNumbers;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
@@ -14,7 +16,7 @@ use crate::steps::types::SourceOrdinal;
 use instrumentation::Instruments;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::{ColumnNumber, Shape};
-use ryo_table::table::types::RowNumber;
+use ryo_table::table::types::RowBuffer;
 use ryo_table::table_write::interface::TableWriteServicePort as _;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 
@@ -63,25 +65,19 @@ fn bind_recipe(
     Ok(BoundOperation::Columns(mappings.into()))
 }
 
-impl<I: Instruments, B, R> UnionOutput<OutputPolicies<I, B, R, UnionWriter>> for UnionWriter {
+impl<I: Instruments, B, R> UnionOutputServicePort<OutputPolicies<I, B, R, UnionWriter>>
+    for UnionWriter
+{
     type Writer<'a, 'table, S>
-        = UnionWriter<
-        &'a OutputPolicies<I, B, R, UnionWriter>,
-        &'a mut S,
-        &'a [UnionSource<S::Reader<'table>>],
-    >
+        = UnionWriter<&'a I, &'a mut S, &'a [UnionSource<S::Reader<'table>>]>
     where
         OutputPolicies<I, B, R, UnionWriter>: 'a,
         'table: 'a,
         S: WorkerTablesServicePort + 'table;
 }
 
-impl<'table, I, B, R, S> UnionKernelServicePort
-    for UnionWriter<
-        &OutputPolicies<I, B, R, UnionWriter>,
-        &mut S,
-        &[UnionSource<S::Reader<'table>>],
-    >
+impl<'table, I, S> UnionKernelServicePort
+    for UnionWriter<&I, &mut S, &[UnionSource<S::Reader<'table>>]>
 where
     I: Instruments,
     S: WorkerTablesServicePort + 'table,
@@ -93,10 +89,9 @@ where
         self,
         prepared: &S::Prepared,
         layout: UnionColumns<'_>,
-        numbers: &mut Vec<RowNumber>,
+        numbers: &mut RowBuffer,
     ) -> Result<S::Table, OperatorFault> {
-        let Self(policies, store, sources) = self;
-        let instruments = &policies.observer;
+        let Self(instruments, store, sources) = self;
         let (point, width_usize, column_mappings) = match layout {
             UnionColumns::Restricted(columns) => (
                 concat!(module_path!(), stringify!(::union)),
@@ -181,13 +176,20 @@ where
     }
 }
 
-impl<'a, 'table, Worker, S: WorkerTablesServicePort + 'table>
-    From<(&'a Worker, &'a mut S, &'a [UnionSource<S::Reader<'table>>])>
-    for UnionWriter<&'a Worker, &'a mut S, &'a [UnionSource<S::Reader<'table>>]>
+impl<'a, 'table, I, B, R, S: WorkerTablesServicePort + 'table>
+    From<(
+        &'a OutputPolicies<I, B, R, UnionWriter>,
+        &'a mut S,
+        &'a [UnionSource<S::Reader<'table>>],
+    )> for UnionWriter<&'a I, &'a mut S, &'a [UnionSource<S::Reader<'table>>]>
 {
     fn from(
-        (worker, store, sources): (&'a Worker, &'a mut S, &'a [UnionSource<S::Reader<'table>>]),
+        (policies, store, sources): (
+            &'a OutputPolicies<I, B, R, UnionWriter>,
+            &'a mut S,
+            &'a [UnionSource<S::Reader<'table>>],
+        ),
     ) -> Self {
-        Self(worker, store, sources)
+        Self(&policies.observer, store, sources)
     }
 }

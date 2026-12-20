@@ -2,10 +2,9 @@
 use crate::check::types::BoundObservationInput;
 use crate::checking::types::ImportIndex;
 use crate::linking::errors::LinkingError;
-use crate::program::types::FragmentProgram;
+use crate::program::types::FragmentPrograms;
 use crate::program::types::WrittenProgram;
 use crate::query_tokens::types::QuerySourceId;
-use std::collections::BTreeMap;
 
 /// Assigns root source locations to parser nodes not already attributed to fragments.
 pub trait RootingServicePort: Send + Sync {
@@ -23,7 +22,7 @@ pub trait RootingServicePort: Send + Sync {
         root: &mut WrittenProgram,
         observations: &[BoundObservationInput],
         imports: &ImportIndex,
-        fragments: &BTreeMap<QuerySourceId, FragmentProgram>,
+        fragments: &FragmentPrograms,
         source: &QuerySourceId,
     ) -> Result<(), LinkingError>;
 }

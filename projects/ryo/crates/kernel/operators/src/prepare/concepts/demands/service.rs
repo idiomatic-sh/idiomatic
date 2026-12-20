@@ -13,12 +13,11 @@ use crate::prepare::concepts::predicates::schema::{GlobBudget, SourceColumn};
 use crate::prepare::schema::PatternBinding;
 use crate::prepare::types::PreparingGraph;
 use crate::prepare::types::{
-    BoundSource, ColumnOrigin, ColumnSet, Demand, Gate, InputDemand, InputNumber, InputSet,
-    LogicalProgram, PreparedProgram, Producer, RowFailure, RuleFault, StepScope, StepSummary,
-    StepTest,
+    AdmissionFaults, BoundSource, ColumnOrigin, ColumnSet, Demand, Gate, InputDemand, InputNumber,
+    InputSet, LogicalProgram, PreparedProgram, Producer, RowFailure, RuleFault, StepScope,
+    StepSummary, StepTest, StepTests,
 };
 use crate::steps::schema::NodeAddress;
-use crate::steps::types::PlanNodeId;
 use instrumentation::Instruments;
 use rustc_hash::FxHashMap;
 use ryo_symbols::intern::interface::InternServicePort;
@@ -61,7 +60,7 @@ impl<I: Instruments, W: InternServicePort> DemandsServicePort for DemandsService
         &self,
         graph: &mut PreparedProgram,
         logical: &LogicalProgram<'_>,
-        admission_faults: &FxHashMap<PlanNodeId, OperatorFault>,
+        admission_faults: &AdmissionFaults,
     ) -> Result<(), OperatorFault> {
         self.instruments.measure_result(
             concat!(module_path!(), stringify!(::collect_demands)).into(),
@@ -162,7 +161,7 @@ impl<I: Instruments, W: InternServicePort> DemandsServicePort for DemandsService
         shapes: &[&Shape],
         expr: &Expr,
         symbols: &mut Dictionary,
-        output: &mut Vec<StepTest>,
+        output: &mut StepTests,
     ) {
         if let PlanExpression::And(pair) = expr {
             self.tests(select, shapes, &pair.left, symbols, output);
@@ -226,7 +225,7 @@ impl<I: Instruments, W: InternServicePort> DemandsServicePort for DemandsService
         scope: StepScope,
         symbols: &mut Dictionary,
     ) -> StepSummary {
-        let mut predicates = Vec::new();
+        let mut predicates = StepTests::default();
         if let Call::Select(select) = call
             && let RowCondition::Tested(expression) = &select.condition
         {
@@ -255,7 +254,7 @@ impl<I: Instruments, W: InternServicePort> DemandsServicePort for DemandsService
                     )
                 })
                 .collect(),
-            tests: predicates.into(),
+            tests: predicates.0.into(),
         }
     }
 }
