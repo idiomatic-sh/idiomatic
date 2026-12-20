@@ -16,7 +16,7 @@ autotests = false
 name = "ryo_rust"
 
 [dependencies]
-ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", version = "0.3.0" }
+ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", version = "0.3.1" }
 thiserror.workspace = true
 toml.workspace = true
 serde.workspace = true
@@ -37,7 +37,7 @@ unicode-properties = "=0.1.4"
 rustc-literal-escaper = "=0.0.7"
 
 [dev-dependencies]
-ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", version = "0.3.0", features = ["testing"] }
+ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", version = "0.3.1", features = ["testing"] }
 ryo_provider_fixtures = { package = "idiomatic-sh-ryo-provider-fixtures", path = "../../../../tools/provider-fixtures" }
 ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../../tools/perf/runners/replay" }
 dhat.workspace = true

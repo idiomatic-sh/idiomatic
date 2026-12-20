@@ -2486,6 +2486,7 @@ fn stamp_matches(entry: &OwnedCorpusEntry, observed: &Stamp) -> StampMatch {
 /// Extracts POSIX permission mode bits from a [`Stamp`], defaulting to `0` when unsupported.
 const fn mode_bits_from_stamp(stamp: &Stamp) -> FileModeBits {
     match stamp.origin {
+        #[cfg(any(unix, test))]
         FileOrigin::Disk {
             mode: DiskMode::Posix(bits),
             ..
@@ -3305,6 +3306,7 @@ impl<E: PipelineEnv> PipelineService<E> {
                 buf.extend_from_slice(&u64::from(modified).to_le_bytes());
                 buf.extend_from_slice(&u64::from(changed).to_le_bytes());
                 match mode {
+                    #[cfg(any(unix, test))]
                     DiskMode::Posix(bits) => {
                         buf.push(0_u8);
                         buf.extend_from_slice(&u32::from(bits).to_le_bytes());
