@@ -1,6 +1,6 @@
 ## 0.3.60
 
-Use rust-product 0.2.4 for the merge gate.
+Use rust-product 0.2.4 for the merge gate and bump Ryo product workspace version to 0.3.3.
 
 ## 0.3.59
 

@@ -155,16 +155,22 @@ fn rejects_growth_at_or_above_eight_times_the_per_plan_cost() {
 fn succeeds() {
     // Compare equal amounts of work under similar scheduling pressure.
     // Accumulate preparation only, excluding plan destruction and checks.
+    // Scale repetitions so each trial spans well above coarse OS thread-CPU
+    // timer quanta (such as Windows's 15.625 ms GetThreadTimes tick).
+    let mut scale = 1_usize;
+    while scale < 256 && trial(100, 4 * scale).cpu < Duration::from_millis(160) {
+        scale *= 2;
+    }
     let mut best = [Elapsed {
         wall: Duration::MAX,
         cpu: Duration::MAX,
     }; 2];
     for round in 0_u8..3 {
         let pair = if round == 1 {
-            let big = trial(400, 1);
-            [trial(100, 4), big]
+            let big = trial(400, scale);
+            [trial(100, 4 * scale), big]
         } else {
-            [trial(100, 4), trial(400, 1)]
+            [trial(100, 4 * scale), trial(400, scale)]
         };
         for (minimum, measured) in best.iter_mut().zip(pair) {
             minimum.wall = minimum.wall.min(measured.wall);
@@ -172,13 +178,14 @@ fn succeeds() {
         }
     }
     let [four, one] = best;
+    let scale_u128 = u128::try_from(scale).expect("scale fits u128");
     writeln!(
         std::io::stderr().lock(),
-        "planning 100-/400-rule minimum of three (ns): {} / {} (thread CPU {} / {})",
-        four.wall.as_nanos() / 4,
-        one.wall.as_nanos(),
-        four.cpu.as_nanos() / 4,
-        one.cpu.as_nanos()
+        "planning 100-/400-rule minimum of three (ns, scale={scale}): {} / {} (thread CPU {} / {})",
+        four.wall.as_nanos() / (4 * scale_u128),
+        one.wall.as_nanos() / scale_u128,
+        four.cpu.as_nanos() / (4 * scale_u128),
+        one.cpu.as_nanos() / scale_u128
     )
     .expect("write planning prices");
     crate::cases::check(
