@@ -1,5 +1,5 @@
 description = "The operators own each kind's meaning. The engine may name only the configured calls and may not declare modules or functions named after catalog variants in the checked scopes."
-why = "A second implementation in the engine can drift from the operators. The collection macro in the schema passes each Variant(Arguments) => module, spelling row to call_types, which generates OperatorCall. Reading the variant before the argument group covers new kinds automatically. The rule compares its snake case with module, free function and inherent method names. Trait methods take their names from the trait. Call references cover paths in expressions and patterns outside macro arguments. The workspace entry sets the production scopes."
+why = "A second implementation in the engine can drift from the operators. The collection macro passes Variant(Arguments) => module, spelling rows to call_types through $apply!. Only direct rows of the consumer invocation name kinds. If kinds matches no source, the first included source anchors one diagnostic. The rule compares each variant's snake case with module, free function and inherent method names. Trait methods take their names from the trait. Call references cover paths in expressions and patterns outside macro arguments. The workspace entry sets the production scopes."
 
 query = '''
 param calls: set<string>;
@@ -10,15 +10,26 @@ param modules: set<string>;
 param functions: set<string>;
 let named = select file, span from "reference" where glob_any(file, $engine) and glob_any(target, $calls) and not glob_any(target, $engine-calls);
 let variants = extend(from=named, values={"problem": "names a call of the operators the engine does not make"});
-let schema = select id, file, kind, text, span from "syntax-tree" where glob_any(file, $kinds);
+let schema = select id, file, kind, text from "syntax-tree" where glob_any(file, $kinds);
 let catalogs = select id from "defines" where kind = "macro" and name = "collection" and glob_any(file, $kinds);
 let groups = select id from schema where kind = "token-tree";
 let bodies = axis(from=catalogs, relation="syntax-child", direction=descendant, domain=groups);
 let children = select r.parent as parent, r.child as id, r.ordinal as ord from bodies as l join "syntax-child" as r on l.related = r.parent;
 let tokens = select l.parent as parent, l.ord as ord, l.id as id, r.kind as kind, r.text as text, r.file as file from children as l join schema as r on l.id = r.id where not glob_any(r.kind, "{whitespace,comment}");
-let adjacent = ordered-match(left=tokens, right=tokens, left-on=[parent], right-on=[parent], left-order="ord", right-order="ord", output={file:[left,file], before:[left,id], after:[right,id], kind:[left,kind], word:[left,text], following:[right,text]});
-let declared = select l.file as file, l.word as kind from adjacent as l join adjacent as r on l.after = r.before where l.kind = "ident" and r.kind = "token-tree" and (r.following = "=" or r.following = "=>");
-let sources = select file, span from schema where kind = "source-file";
+let adjacent = ordered-match(left=tokens, right=tokens, left-on=[parent], right-on=[parent], left-order="ord", right-order="ord", output={parent:[left,parent], file:[left,file], before:[left,id], after:[right,id], kind:[left,kind], word:[left,text], following:[right,text]});
+let consumers = select r.after as bang from adjacent as l join adjacent as r on l.after = r.before where l.word = "$" and r.kind = "ident" and r.following = "!";
+let invocations = select r.after as id from consumers as l join adjacent as r on l.bang = r.before;
+let row-heads = select l.file as file, l.word as kind, l.after as args from adjacent as l join invocations as r on l.parent = r.id where l.kind = "ident";
+let declared = select l.file as file, l.kind as kind from row-heads as l join adjacent as r on l.args = r.before where r.kind = "token-tree" and (r.following = "=" or r.following = "=>");
+let roots = select file, span from "syntax-tree" where kind = "source-file";
+let sources = select file, span from roots where glob_any(file, $kinds);
+let workspace = extend(from=roots, values={"scope": 1});
+let catalogs-in-scope = extend(from=sources, values={"scope": 1});
+let unmatched = antijoin(left=workspace, right=catalogs-in-scope, left-on=["scope"], right-on=["scope"]);
+let later = select l.file as file from unmatched as l join unmatched as r on l.scope = r.scope where l.file > r.file;
+let first = antijoin(left=unmatched, right=later, left-on=["file"], right-on=["file"]);
+let anchor = select file, span from first;
+let absent = extend(from=anchor, values={"problem": "rule's `kinds` catalog path matched no source file"});
 let empty = antijoin(left=sources, right=declared, left-on=["file"], right-on=["file"]);
 let missing = extend(from=empty, values={"problem": "declares no operator variants in the collection macro"});
 let keyed-kinds = extend(from=declared, values={"pair": 1});
@@ -51,7 +62,8 @@ let kind-functions = select l.file as file, l.span as span from keyed-functions 
 let functions-named = extend(from=kind-functions, values={"problem": "declares a function named after an operation kind"});
 let found-modules = union(left=variants, right=modules-named);
 let duplicates = union(left=found-modules, right=functions-named);
-let found = union(left=duplicates, right=missing);
+let catalog-errors = union(left=absent, right=missing);
+let found = union(left=duplicates, right=catalog-errors);
 emit found subject "file" key("span");
 '''
 
@@ -170,6 +182,12 @@ pub fn run(call: OperatorCall) -> usize {
 '''
 
 [[scenarios]]
+id = "catalog-path-matches-no-source"
+scenario = "A missing catalog reports one finding on an existing source file even when several files are in scope."
+given.params = { kinds = ["operators/src/operator_catalog/missing.rs"] }
+then.findings = [{ path = "engine/src/application.rs", line = 3 }]
+
+[[scenarios]]
 id = "consumer-is-not-the-catalog"
 scenario = "Pointing kinds at the collection consumer instead of the schema must not silently disable discovery."
 given.params = { kinds = ["operators/src/operator_catalog/types.rs"] }
@@ -209,6 +227,28 @@ then.findings = [
   { path = "engine/src/domain/operator.rs", line = 2 },
   { path = "engine/src/application/pass.rs", line = 1 },
 ]
+
+[[scenarios]]
+id = "match-arm-inside-collection-is-not-a-variant"
+scenario = "A match in another collection arm leaves the engine free to declare some."
+given.files.'operators/src/operator_catalog/schema.rs' = '''
+macro_rules! collection {
+    ($emit:ident) => {
+        $emit! { Rows(SharedRows) => rows, "rows"; }
+    };
+    () => {
+        metadata! { Some(Other) => some, "some"; }
+        match value { Some(inner) => inner, None => fallback }
+    };
+}
+'''
+given.files.'engine/src/application.rs' = '''
+pub mod dispatch;
+pub mod pass;
+'''
+given.files.'engine/src/application/pass.rs' = '''
+fn some() {}
+'''
 
 [[scenarios]]
 id = "only-catalog-variants-name-kinds"

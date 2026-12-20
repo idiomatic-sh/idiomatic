@@ -1,6 +1,6 @@
 # operator-meaning-once 0.2.1
 
-Read variant names from typed rows in the `collection` macro definition. Report a selected source with no such rows so that pointing `kinds` at the consumer cannot silently disable discovery. Scenarios cover new variants, permitted calls and non-variant identifiers.
+Read variant names only from the typed rows passed to `$apply!` in `collection`. Unrelated match arms and other macro calls no longer reserve engine names. Report each selected source with no catalog rows. If `kinds` matches no source file, report one finding on the first included Rust source. Scenarios cover both failure modes, new variants and permitted engine names.
 
 # operator-meaning-once 0.2.0
 
