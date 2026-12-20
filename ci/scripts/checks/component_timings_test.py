@@ -188,7 +188,11 @@ def test_submicrosecond_clock_jitter():
     assert not timings.deterioration({KEY: [(3_100, 4_000)] * 5})
     assert not timings.deterioration({KEY: [(1_248, 4_474)] * 5})
     assert not timings.deterioration({KEY: [(3_085, 5_388)] * 5})
-    # Material regression above the 10us floor still fails.
+    # Material regression above the 10us floor still fails, and exact boundaries hold.
+    assert not timings.deterioration({KEY: [(0, 10_000)] * 5})
+    assert timings.deterioration({KEY: [(0, 10_001)] * 5}) == {KEY}
+    assert not timings.deterioration({KEY: [(40_000, 50_000)] * 5})
+    assert timings.deterioration({KEY: [(40_000, 50_001)] * 5}) == {KEY}
     assert timings.deterioration({KEY: [(50_000, 65_000)] * 5}) == {KEY}
 
 

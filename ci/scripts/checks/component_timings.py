@@ -482,7 +482,7 @@ def window(sample, names, reverse):
 def deterioration(samples):
     # Demand a material paired change in four out of five observations. A 10us
     # floor limits LTO=off code-alignment and runner jitter on 1-4us micro-captures
-    # while still catching >=25% regressions on >=40us workloads.
+    # (workloads under 40us require >10us slowdown; workloads >=40us catch >25%).
     return {
         key
         for key, pairs in samples.items()
