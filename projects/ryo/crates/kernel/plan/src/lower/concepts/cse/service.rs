@@ -1,4 +1,7 @@
 //! Cross-rule multi-query CSE: projection-widening scan sharing.
+mod pair_widen;
+mod pair_widen_finalize;
+
 use super::interface::CseServicePort;
 use crate::expansion::types::RuleEmit;
 use crate::lower::concepts::canonical::interface::ScanConditionServicePort;
@@ -682,7 +685,9 @@ impl<I: Instruments, N: ScanConditionServicePort> CseServicePort for CseService<
                 );
             }
 
-            finalize_widen_groups(buckets, &canon_zero)
+            let mut result = finalize_widen_groups(buckets, &canon_zero);
+            pair_widen::populate_pair_widen_plan(plan, rules, rule_metas, &mut result);
+            result
         })
     }
     /// Build a lightweight `Select(widened, orig_items, Every)` projection over a widened scan node.

@@ -118,6 +118,28 @@ pub struct WidenStepAction {
     pub reuse: WidenReuse,
 }
 
+/// How one rule's eligible two-source base join consumes its group's widened join node.
+#[derive(Clone, Debug)]
+pub enum PairWidenReuse {
+    /// Reuse the widened join `PlanNodeId` directly without a wrapper projection.
+    Direct,
+    /// Emit a lightweight `Select(widened, wrapper_items, Every)` projection over the widened join.
+    Project(Box<OperatorCall>),
+}
+
+/// Per-(rule, step) lookup action applied to a two-source widened join during `merge_worker_rule`.
+#[derive(Clone, Debug)]
+pub struct PairWidenStepAction {
+    /// Index into [`WidenPlan::pair_groups`].
+    pub group_index: WidenGroupIndex,
+    /// Local step index of the left `Base` source step.
+    pub left_base_step: StepNumber,
+    /// Local step index of the right `Base` source step.
+    pub right_base_step: StepNumber,
+    /// Whether this rule step reuses the widened join directly or projects from it.
+    pub reuse: PairWidenReuse,
+}
+
 /// Precomputed cross-rule projection-widening plan for one `build_logical_plan` call.
 #[derive(Debug, Default)]
 pub struct WidenPlan {
@@ -125,6 +147,10 @@ pub struct WidenPlan {
     pub groups: Vec<WidenedGroupPlan>,
     /// Lookup from `(rule_index, step_index)` to its widening action.
     pub actions: FxHashMap<RuleStepKey, WidenStepAction>,
+    /// Active widened two-source base join groups.
+    pub pair_groups: Vec<WidenedGroupPlan>,
+    /// Lookup from `(rule_index, step_index)` to its two-source join widening action.
+    pub pair_actions: FxHashMap<RuleStepKey, PairWidenStepAction>,
 }
 
 /// Accumulated candidate scans sharing one [`WidenGroupKey`].

@@ -15,8 +15,9 @@ use ryo_operators::run::types::StepCount;
 use ryo_operators::steps::types::StepNumber;
 use ryo_relations::catalog::types::RelationLookup;
 use ryo_table::table::schema::Shape;
+use ryo_table::table::types::Count;
 use ryo_tree::tree_read::types::Presence;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 /// Construct an empty [`Steps`] container.
 fn empty_steps() -> Steps {
@@ -34,9 +35,10 @@ fn empty_steps() -> Steps {
     })
 }
 
-/// Collect sorted step numbers reachable backward from `root`.
+/// Collect reachable step numbers backward from `root` in lexicographically smallest topological order.
 fn reachable_steps(all_inputs: &[Vec<StepNumber>], root: StepNumber) -> Vec<StepNumber> {
-    let mut seen = vec![VisitState::Unseen; all_inputs.len()];
+    let total = all_inputs.len();
+    let mut seen = vec![VisitState::Unseen; total];
     let mut reached = Vec::new();
     let mut stack = vec![root];
     while let Some(step) = stack.pop() {
@@ -53,8 +55,70 @@ fn reachable_steps(all_inputs: &[Vec<StepNumber>], root: StepNumber) -> Vec<Step
             stack.extend(ins.iter().copied());
         }
     }
-    reached.sort_unstable();
-    reached
+    let already_topological = reached.iter().all(|&step| {
+        let idx = usize::from(step);
+        all_inputs
+            .get(idx)
+            .is_none_or(|ins| ins.iter().all(|&src| usize::from(src) < idx))
+    });
+    if already_topological {
+        reached.sort_unstable();
+        return reached;
+    }
+
+    let mut in_degree = vec![Count::from(0_usize); total];
+    let mut dependents: Vec<Vec<StepNumber>> = vec![Vec::new(); total];
+    for &step in &reached {
+        let idx = usize::from(step);
+        let mut unique_preds: Vec<StepNumber> = Vec::new();
+        if let Some(ins) = all_inputs.get(idx) {
+            for &src in ins {
+                if src != step
+                    && seen.get(usize::from(src)) == Some(&VisitState::Seen)
+                    && !unique_preds.contains(&src)
+                {
+                    unique_preds.push(src);
+                }
+            }
+        }
+        if let Some(deg) = in_degree.get_mut(idx) {
+            *deg = Count::from(unique_preds.len());
+        }
+        for pred in unique_preds {
+            if let Some(deps) = dependents.get_mut(usize::from(pred)) {
+                deps.push(step);
+            }
+        }
+    }
+
+    let mut ready = BTreeSet::new();
+    for &step in &reached {
+        if in_degree.get(usize::from(step)) == Some(&Count::from(0_usize)) {
+            let _ins = ready.insert(step);
+        }
+    }
+
+    let mut ordered = Vec::with_capacity(reached.len());
+    while let Some(step) = ready.pop_first() {
+        ordered.push(step);
+        if let Some(deps) = dependents.get(usize::from(step)) {
+            for &dep in deps {
+                if let Some(deg) = in_degree.get_mut(usize::from(dep)) {
+                    let remaining = usize::from(*deg).saturating_sub(1_usize);
+                    *deg = Count::from(remaining);
+                    if remaining == 0_usize {
+                        let _ins = ready.insert(dep);
+                    }
+                }
+            }
+        }
+    }
+    if ordered.len() == reached.len() {
+        ordered
+    } else {
+        reached.sort_unstable();
+        reached
+    }
 }
 
 /// Count the distinct dependencies of each emitted result.
@@ -109,13 +173,19 @@ impl<I: Instruments, State: StateServicePort> SplitServicePort for SplitService<
             return;
         };
         let root = usize::from(written.step);
-        if steps
+        let disconnected = steps
             .0
             .readers
             .iter()
             .enumerate()
-            .any(|(index, readers)| readers.is_empty() && index != root)
-        {
+            .any(|(index, readers)| readers.is_empty() && index != root);
+        let non_topological = steps
+            .0
+            .inputs
+            .iter()
+            .enumerate()
+            .any(|(index, ins)| ins.iter().any(|&src| usize::from(src) >= index));
+        if disconnected || non_topological {
             let compacted = self.split_rule_steps(steps, ordinal, emit);
             *steps = compacted.steps;
             *emit = compacted.emit;

@@ -7,6 +7,7 @@ use crate::expansion::types::RuleEmit;
 use crate::expansion::types::Steps;
 use crate::lower::concepts::canonical::interface::CanonicalServicePort;
 use crate::lower::concepts::cse::interface::CseServicePort;
+use crate::lower::concepts::cse::types::PairWidenReuse;
 use crate::lower::concepts::cse::types::RuleIndex;
 use crate::lower::concepts::cse::types::RuleStepKey;
 use crate::lower::concepts::cse::types::WidenPlan;
@@ -316,6 +317,72 @@ where
         Presence::Absent
     }
 
+    /// Try to intern a widened single-source or two-source step from `widen_plan`.
+    fn try_intern_widened_step(
+        &self,
+        builder: &mut LogicalBuilder<'_>,
+        widen_plan: &WidenPlan,
+        step_key: RuleStepKey,
+        call: &OperatorCall,
+        local_nodes: &[PlanNodeId],
+        scope: StepScope,
+    ) -> Option<PlanNodeId> {
+        if let Some(action) = widen_plan.actions.get(&step_key)
+            && let Some(&base_node) = local_nodes.get(usize::from(action.base_step))
+            && let Some(group) = widen_plan.groups.get(action.group_index.0)
+        {
+            let widened_id = self.intern_merged_node_owned(
+                builder,
+                group.widened_call.clone(),
+                vec![OwnedInput::Node(base_node)],
+                scope,
+            );
+            let step_node = match action.reuse {
+                WidenReuse::Direct => widened_id,
+                WidenReuse::Project => {
+                    if let OperatorCall::Select(orig_select) = call
+                        && let Some(wrapper) = Option::<OperatorCall>::from(
+                            self.passes.widening.build_wrapper_projection(orig_select),
+                        )
+                    {
+                        self.intern_merged_node_owned(
+                            builder,
+                            wrapper,
+                            vec![OwnedInput::Node(widened_id)],
+                            scope,
+                        )
+                    } else {
+                        widened_id
+                    }
+                }
+            };
+            return Some(step_node);
+        }
+        if let Some(pair_action) = widen_plan.pair_actions.get(&step_key)
+            && let Some(&left_node) = local_nodes.get(usize::from(pair_action.left_base_step))
+            && let Some(&right_node) = local_nodes.get(usize::from(pair_action.right_base_step))
+            && let Some(group) = widen_plan.pair_groups.get(pair_action.group_index.0)
+        {
+            let widened_id = self.intern_merged_node_owned(
+                builder,
+                group.widened_call.clone(),
+                vec![OwnedInput::Node(left_node), OwnedInput::Node(right_node)],
+                scope,
+            );
+            let step_node = match &pair_action.reuse {
+                PairWidenReuse::Direct => widened_id,
+                PairWidenReuse::Project(wrapper) => self.intern_merged_node_owned(
+                    builder,
+                    wrapper.as_ref().clone(),
+                    vec![OwnedInput::Node(widened_id)],
+                    scope,
+                ),
+            };
+            return Some(step_node);
+        }
+        None
+    }
+
     /// Merge one [`WorkerRule`] into `builder`.
     fn merge_worker_rule<'p>(
         &self,
@@ -345,35 +412,14 @@ where
                 rule: rule_index,
                 step: StepNumber::from(step_idx),
             };
-            if let Some(action) = widen_plan.actions.get(&step_key)
-                && let Some(&base_node) = local_nodes.get(usize::from(action.base_step))
-                && let Some(group) = widen_plan.groups.get(action.group_index.0)
-            {
-                let widened_id = self.intern_merged_node_owned(
-                    builder,
-                    group.widened_call.clone(),
-                    vec![OwnedInput::Node(base_node)],
-                    scope,
-                );
-                let step_node = match action.reuse {
-                    WidenReuse::Direct => widened_id,
-                    WidenReuse::Project => {
-                        if let OperatorCall::Select(orig_select) = call
-                            && let Some(wrapper) = Option::<OperatorCall>::from(
-                                self.passes.widening.build_wrapper_projection(orig_select),
-                            )
-                        {
-                            self.intern_merged_node_owned(
-                                builder,
-                                wrapper,
-                                vec![OwnedInput::Node(widened_id)],
-                                scope,
-                            )
-                        } else {
-                            widened_id
-                        }
-                    }
-                };
+            if let Some(step_node) = self.try_intern_widened_step(
+                builder,
+                widen_plan,
+                step_key,
+                call,
+                &local_nodes,
+                scope,
+            ) {
                 local_nodes.push(step_node);
                 continue;
             }

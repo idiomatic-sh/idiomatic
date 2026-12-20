@@ -306,3 +306,69 @@ fn consumer_with_unqualified_literal_cannot_directly_reuse_widened_scan() {
         );
     }
 }
+
+#[test]
+fn pair_projection_widening_merges_aliased_base_joins_across_rules() {
+    let r0 = "let edges = select l.parent as outer, l.child as inner, l.field as field, l.ordinal as ordinal, r.kind as kind, r.file as file, r.span as span from \"syntax-child\" as l join \"syntax-tree\" as r on l.parent = r.id where r.kind = \"alpha-root\";\n\
+              emit edges subject \"file\" key(\"span\");";
+    let r1 = "let links = select a.parent as parent, a.child as child, a.field as field, b.kind as kind, b.file as file, b.span as span from \"syntax-child\" as a join \"syntax-tree\" as b on a.parent = b.id where b.kind = \"alpha-root\";\n\
+              emit links subject \"file\" key(\"span\");";
+    let r2 = "let texted = select a.parent as parent, a.child as child, b.text as text, b.file as file, b.span as span from \"syntax-child\" as a join \"syntax-tree\" as b on a.parent = b.id where b.kind = \"alpha-root\";\n\
+              emit texted subject \"file\" key(\"span\");";
+
+    let service = lower_fixture::lower_service();
+    let pack = PackPrograms {
+        rules: vec![
+            pack_rule(0, "r0", r0),
+            pack_rule(1, "r1", r1),
+            pack_rule(2, "r2", r2),
+        ],
+        fragments: lower_fixture::parse_modules(&[]),
+    };
+    let plan = service.lower(LowerRequest {
+        packs: &[pack],
+        hosted: &[],
+        declared: &[],
+        kinds: &cases::sample_kinds(),
+    });
+    assert!(plan.unplanned.is_empty(), "{:?}", plan.unplanned);
+    assert_eq!(plan.rules.len(), 3);
+
+    let rules = [
+        cases::worker_rule(0, 0, None, BindingSlice::Ordinary),
+        cases::worker_rule(1, 1, None, BindingSlice::Ordinary),
+        cases::worker_rule(2, 2, None, BindingSlice::Ordinary),
+    ];
+    let logical = service.logical(&plan, &rules);
+    let inputs = LogicalInputs::from(&logical);
+    let program = service.program(&inputs);
+    let prep = prepare::preparation(Off);
+    let mut dict = InternServicePort::layer(&prepare::symbols(Off), &FrozenDictionary::default());
+    let prepared = prep
+        .prepare(&program, &[], &mut dict)
+        .expect("merged pair-widened program must prepare cleanly");
+
+    let total_nodes = usize::from(PreparedOverview::from(&prepared).node_count);
+    let mut two_source_joins = 0_usize;
+    let mut text_reading_joins = 0_usize;
+    for idx in 0..total_nodes {
+        let nid = PlanNodeId::from(u32::try_from(idx).unwrap_or(u32::MAX));
+        if let OperatorCall::Select(select) = PreparedNode::from((&prepared, nid)).call
+            && select.sources.len() == 2_usize
+        {
+            two_source_joins += 1;
+            let shape = PreparedNode::from((&prepared, nid)).shape;
+            if shape.as_ref().iter().any(|col| col.name.as_ref() == "text") {
+                text_reading_joins += 1;
+            }
+        }
+    }
+    assert_eq!(
+        two_source_joins, 2,
+        "r0 and r1 must share one widened non-text two-source base join while r2 stays isolated"
+    );
+    assert_eq!(
+        text_reading_joins, 1,
+        "only r2's join may project the expensive text column"
+    );
+}
