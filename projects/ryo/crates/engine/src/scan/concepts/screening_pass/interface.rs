@@ -1,6 +1,6 @@
 //! Screen a borrowed file against worker-bound policies.
 use super::types::{FileLend, ScreenedFile, WordProjectionRequest};
-use crate::file_visit::types::ScanScratch;
+use crate::file_visit::types::{FileDemand, ScanScratch};
 use crate::project_tables::interface::ProjectTablesServicePort;
 use crate::scan::concepts::upfront_fill::interface::UpfrontFillServicePort;
 use crate::scan::concepts::word_projection::interface::WordProjectionServicePort;
@@ -67,6 +67,6 @@ pub trait ScreeningPassServicePort<Kit: Instruments>: Send + Sync {
 }
 /// A single file screening run.
 pub trait ScreenedFileServicePort {
-    /// Compute verdicts for every enabled binding.
-    fn pass(self) -> ScreenedFile;
+    /// Screen runnable bindings while preserving slots for initial refusals.
+    fn pass(self, demand: &FileDemand) -> ScreenedFile;
 }

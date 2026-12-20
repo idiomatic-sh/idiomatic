@@ -108,7 +108,12 @@ impl<'a, 'ast, I, R, D, Tree>
             builder,
             buffers: &mut scratch.walk,
             projection: &mut scratch.projection,
-            native: Vec::with_capacity(parsed.tokens.len()),
+            native: if request.fills == FillDemand::Wanted || request.fields == FieldRequest::Wanted
+            {
+                Vec::with_capacity(parsed.tokens.len())
+            } else {
+                Vec::new()
+            },
             prefix,
             length: u32::try_from(<&[u8]>::from(request.source).len())
                 .unwrap_or(u32::MAX)

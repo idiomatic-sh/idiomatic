@@ -74,13 +74,13 @@ The original audit counted **560 zero-minimum placements and 63 conditional plac
 | [sdk@0.3.20](../../../../tastemaker/specs/sdk) | 8 | 0 | Discover features and require their complete child roles |
 | [subconcept@0.1.14](../../../../tastemaker/specs/subconcept) | 17 | 2 | Construction, private implementation and proof for every discovered role |
 | [use-case@0.3.10](../../../../tastemaker/specs/use-case) | 3 | 3 | Construction, private implementation and proof for every discovered role |
-| [benchmark@0.2.25](../../../../projects/ryo/crates/languages/interface/tastemaker/specs/benchmark) | 7 | 0 | Independent expectations and executable evidence for selected workloads |
+| [benchmark@0.2.28](../../../../projects/ryo/crates/languages/interface/tastemaker/specs/benchmark) | 7 | 0 | Independent expectations and executable evidence for selected workloads |
 | [benchmark-linter@0.3.1](../../../../projects/ryo/crates/languages/interface/tastemaker/specs/benchmark-linter) | 276 | 0 | Independent expectations and executable evidence for selected workloads |
 | [cli-crate@0.4.45](../../../../tastemaker/specs/cli-crate) | 1 | 0 | Composition of the owning crate and its shared checks |
 | [cli-targets@0.1.13](../../../../tastemaker/specs/cli-targets) | 0 | 0 | Discover each CLI target and its required build declarations. |
 | [collection-contracts@0.3.2](../../../../tastemaker/specs/collection-contracts) | 0 | 0 | Independent expectations and executable evidence for selected workloads |
 | [compile-fail-suite@0.1.1](../../../../tastemaker/specs/compile-fail-suite) | 1 | 0 | Independent expectations and executable evidence for selected workloads |
-| [contract@0.8.32](../../../../projects/ryo/crates/languages/interface/tastemaker/specs/contract) | 17 | 6 | Construction, private implementation and proof for every discovered role |
+| [contract@0.8.33](../../../../projects/ryo/crates/languages/interface/tastemaker/specs/contract) | 17 | 6 | Construction, private implementation and proof for every discovered role |
 | [domain-adapter-crate@0.4.50](../../../../tastemaker/specs/domain-adapter-crate) | 1 | 0 | Composition of the owning crate and its shared checks |
 | [domain-benchmarks@0.3.8](../../../../tastemaker/specs/domain-benchmarks) | 15 | 0 | Independent expectations and executable evidence for selected workloads |
 | [domain-crate@0.4.52](../../../../tastemaker/specs/domain-crate) | 4 | 0 | Place catalog declarations and ordinary domain collections separately |
@@ -88,11 +88,11 @@ The original audit counted **560 zero-minimum placements and 63 conditional plac
 | [hex-replays@0.1.1](../../../../tastemaker/specs/hex-replays) | 9 | 0 | Independent expectations and executable evidence for selected workloads |
 | [injected-components@0.2.29](../../../../tastemaker/specs/injected-components) | 1 | 0 | Checks or packaging without independent production construction |
 | [kernel@0.1.40](../../../../projects/ryo/crates/kernel/tastemaker/specs/kernel) | 0 | 0 | Discover domain and adapter packages under the kernel group. |
-| [language@0.5.74](../../../../projects/ryo/crates/languages/interface/tastemaker/specs/language) | 34 | 12 | Discover features and require their complete child roles |
+| [language@0.5.78](../../../../projects/ryo/crates/languages/interface/tastemaker/specs/language) | 34 | 12 | Discover features and require their complete child roles |
 | [language-contract@0.1.1](../../../../projects/ryo/crates/languages/interface/tastemaker/specs/language-contract) | 0 | 0 | Keep language-interface contract imports explicit and isolated from providers |
-| [language-crate@0.4.84](../../../../projects/ryo/crates/languages/interface/tastemaker/specs/language-crate) | 2 | 0 | Composition of the owning crate and its shared checks |
+| [language-crate@0.4.88](../../../../projects/ryo/crates/languages/interface/tastemaker/specs/language-crate) | 2 | 0 | Composition of the owning crate and its shared checks |
 | [manifest-domain@0.1.0](../../../../projects/ryo/crates/languages/interface/tastemaker/specs/manifest-domain) | 1 | 0 | Keep manifest decoding and domain schemas scoped to their owning provider concept |
-| [provider-adapter@0.1.5](../../../../projects/ryo/crates/languages/interface/tastemaker/specs/provider-adapter) | 0 | 0 | Construction, private implementation and proof for every discovered role |
+| [provider-adapter@0.1.7](../../../../projects/ryo/crates/languages/interface/tastemaker/specs/provider-adapter) | 0 | 0 | Construction, private implementation and proof for every discovered role |
 | [provider-fixtures@0.1.0](../../../../projects/ryo/crates/languages/interface/tastemaker/specs/provider-fixtures) | 0 | 0 | Keep provider fixture registries, shared expectations and contract runners aligned |
 | [provider-implementation@0.1.5](../../../../projects/ryo/crates/languages/interface/tastemaker/specs/provider-implementation) | 4 | 0 | Require the factory, measured operations and shared behavioral test for every selected adapter. |
 | [provider-imports@0.2.1](../../../../projects/ryo/crates/languages/interface/tastemaker/specs/provider-imports) | 0 | 0 | Checks or packaging without independent production construction |
@@ -102,7 +102,7 @@ The original audit counted **560 zero-minimum placements and 63 conditional plac
 | [relation-member@0.1.10](../../../../projects/ryo/crates/languages/interface/tastemaker/specs/relation-member) | 1 | 0 | Discover each relation item and require its evidence. |
 | [sdk-crate@0.4.44](../../../../tastemaker/specs/sdk-crate) | 1 | 0 | Composition of the owning crate and its shared checks |
 | [workflow-crate@0.4.52](../../../../tastemaker/specs/nu-hex) | 5 | 0 | Composition of the owning crate and its shared checks |
-| [workspace@0.3.51](../../../../projects/ryo/tastemaker/specs/workspace) | 1 | 0 | Composition of the owning crate and its shared checks |
+| [workspace@0.4.2](../../../../projects/ryo/tastemaker/specs/workspace) | 1 | 0 | Composition of the owning crate and its shared checks |
 
 ## Outstanding verification
 

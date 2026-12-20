@@ -170,6 +170,29 @@ pub(crate) fn with_scan_worker<F, S>(
         >,
     F: FnOnce(&mut ScanSession<'_, '_, S>),
 {
+    let bindings: Vec<_> = (0..spec.rule_count)
+        .map(|idx| scan_factory::make_scan_binding(u32::try_from(idx).unwrap_or(0_u32)))
+        .collect();
+    with_scan_bindings(service, log, spec, &bindings, &[], body);
+}
+
+/// Open the same worker with explicit binding sources and their hosts.
+pub(crate) fn with_scan_bindings<F, S>(
+    service: &S,
+    log: &PointLog,
+    spec: &ScanHarnessSpec<'_>,
+    bindings: &[ScanBinding],
+    hosts: &[DemoHost],
+    body: F,
+) where
+    S: ScanServicePort<
+            Instruments = PointLog,
+            Host = DemoHost,
+            Project = DemoProjectTables,
+            Store = Store,
+        >,
+    F: FnOnce(&mut ScanSession<'_, '_, S>),
+{
     let (reqs, conn) = (
         ScreenRequirements::for_programs(spec.programs),
         walk_fixture::demo_connection("alpha", log.clone()),
@@ -195,10 +218,7 @@ pub(crate) fn with_scan_worker<F, S>(
         programs: spec.programs,
         requirements: &reqs,
     }];
-    let bindings: Vec<_> = (0..spec.rule_count)
-        .map(|idx| scan_factory::make_scan_binding(u32::try_from(idx).unwrap_or(0_u32)))
-        .collect();
-    let places: Vec<BindingPlace> = (0..spec.rule_count)
+    let places: Vec<BindingPlace> = (0..bindings.len())
         .map(|idx| BindingPlace(Count::from(idx)))
         .collect();
     let claimed = FileLanguage::Claimed(LanguageNumber::from(0_u32));
@@ -213,10 +233,9 @@ pub(crate) fn with_scan_worker<F, S>(
         language: claimed,
         bindings: &places,
     });
-    let hosts: [DemoHost; 0] = [];
-    let shared = scan_factory::prepare(service, &hosts).share(ScanInputs {
+    let shared = scan_factory::prepare(service, hosts).share(ScanInputs {
         loads: &loads,
-        bindings: &bindings,
+        bindings,
         languages: &languages,
         targets: &targets,
         paths: spec.paths,

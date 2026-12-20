@@ -38,7 +38,7 @@ use crate::scan::concepts::rule_dispatch::types::{
 };
 use crate::scan::concepts::rule_eval::types::LentFileLoan;
 use crate::scan::concepts::screening_pass::interface::{
-    ScreenedFileServicePort, ScreeningPassServicePort,
+    ScreenedFileServicePort as _, ScreeningPassServicePort,
 };
 use crate::scan::concepts::screening_pass::types::{FileLend, LentWalk, ScreenedFile};
 use crate::scan::concepts::upfront_fill::interface::{
@@ -721,13 +721,14 @@ where
         let owner = self.owner;
         let source_bytes = file_source_bytes(file);
         let mut session = self.record_project_notes_and_manifest(file, source_bytes);
-        let verdicts = extract_screen_verdicts(&ScreenedFileServicePort::pass(Pass::File::from((
+        let screening = Pass::File::from((
             &owner.pass,
             file,
             session.projects,
             FileLend::from(&mut session.lent),
             &mut *session.scratch,
-        ))));
+        ));
+        let verdicts = extract_screen_verdicts(&screening.pass(demand));
         let view = build_eval_file_view(file, demand, source_bytes, &verdicts);
         let mut eval_start = Some(owner.instruments.enter(ScanPoint::ScanEvaluation.into()));
         let mut phase = empty_eval_phase_state(Count::from(findings.rules.len()));

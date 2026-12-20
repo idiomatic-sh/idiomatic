@@ -1,7 +1,7 @@
 //! Per-file group partitioning and grammar field-word projection service.
 use super::interface::WordProjectionServicePort;
 use super::types::GroupedRuleEntries;
-use crate::file_visit::types::PreparedGroups;
+use crate::file_visit::types::{FileDemand, PreparedGroups};
 use crate::file_visit::types::{GroupKey, PreparedGroup};
 use crate::scan::concepts::file_inputs::types::WordSlice;
 use crate::scan::concepts::screening_pass::types::FieldVocabulary;
@@ -21,9 +21,19 @@ fn group_entries_for_file(
     bindings: &[ScanBinding],
     groups: &BTreeMap<GroupKey, PreparedGroup>,
     file: &ScanFile<'_>,
+    demand: &FileDemand,
 ) -> BTreeMap<GroupKey, Vec<GroupRuleEntry>> {
     let mut by_group: BTreeMap<GroupKey, Vec<GroupRuleEntry>> = BTreeMap::new();
+    // Demand records refusals in enabled-rule order, including failures before group lookup.
+    let mut refused = demand.initial_refusals.iter().peekable();
     for (rule_idx, enabled) in file.rules.rules.iter().enumerate() {
+        let rule_index = Count::from(rule_idx);
+        if refused
+            .next_if(|item| item.rule_index == rule_index)
+            .is_some()
+        {
+            continue;
+        }
         let Some(spec) = bindings.get(usize::from(enabled.binding.0)) else {
             continue;
         };
@@ -38,7 +48,7 @@ fn group_entries_for_file(
             && let Some(&binding) = group.place_to_binding.get(&enabled.binding)
         {
             by_group.entry(key).or_default().push(GroupRuleEntry {
-                rule_index: Count::from(rule_idx),
+                rule_index,
                 binding,
                 layout: spec.layout,
             });
@@ -73,10 +83,11 @@ impl<D: InternServicePort, I: Instruments> WordProjectionServicePort
         bindings: &[ScanBinding],
         groups: &PreparedGroups,
         file: &ScanFile<'_>,
+        demand: &FileDemand,
     ) -> GroupedRuleEntries {
         self.instruments
             .measure(ScanPoint::ScanGroupEntries.into(), || {
-                GroupedRuleEntries(group_entries_for_file(bindings, &groups.0, file))
+                GroupedRuleEntries(group_entries_for_file(bindings, &groups.0, file, demand))
             })
     }
 

@@ -1,0 +1,98 @@
+description = "Reject retired P2 projection paths in language adapters."
+why = "Providers project from the current parse and retain only the data the walk requests. A second arena, stored parse or worker channel would restore the deleted projection layer."
+query = '''
+let arena = select path from "filesystem.file" where matches(path, "(^|/)crates/languages/adapters/typescript/src/outbound/syntax/adapters/oxc_parser/arena[.]rs$");
+let files = extend(from=arena, values={"name":"oxc_parser/arena.rs"});
+let definitions = select file as path, name from "defines" where glob_any(name, "{FlatArena,collect_flow,ensure_elements,hydrate_segment,ScriptReadServicePort,AnalysisRequest}");
+let imports = select file, target from "static-import";
+let references = select file, target from "reference";
+let paths = union(left=imports, right=references);
+let direct = extend(from=paths, values={"prefix":""});
+let modules = select file, binding, target from "static-import" where matches(target, "^(::)?(ra_ap_syntax|std(::thread|::sync)?)$");
+let qualified = select p.file as file, p.target as target, m.target as prefix from paths as p join modules as m on p.file = m.file where starts_with(p.target, concat(m.binding, "::"));
+let members = replace(from=qualified, text="target", pattern="^[^:]+", replacement="", output="suffix");
+let written = select file, target, prefix, target as suffix from direct;
+let candidates = union(left=written, right=members);
+let retired = select file as path, target as name from candidates where
+    (matches(file, "(^|/)crates/languages/adapters/rust/src/") and matches(concat(prefix, suffix), "^(::)?ra_ap_syntax::Parse(::|$)")) or
+    (matches(file, "(^|/)crates/languages/adapters/typescript/src/") and matches(concat(prefix, suffix), "^(::)?std::(thread::scope|sync::mpsc)(::|$)"));
+let items = union(left=definitions, right=retired);
+let problems = union(left=files, right=items);
+emit problems subject "path" key("name");
+'''
+
+[diagnostic]
+primary = "path"
+message = "The P2 projection path `{name}` was retired."
+help = "Project directly from the current parse and use the walk's field and fill requests."
+
+[given]
+include = ["crates/languages/adapters/**/src/**/*.rs"]
+
+[[scenarios]]
+id = "retired-arena"
+scenario = "Even an empty Oxc arena file restores a deleted path."
+given.files.'crates/languages/adapters/typescript/src/outbound/syntax/adapters/oxc_parser/arena.rs' = ""
+then.findings = [{ path = "crates/languages/adapters/typescript/src/outbound/syntax/adapters/oxc_parser/arena.rs" }]
+
+[[scenarios]]
+id = "retired-definitions"
+scenario = "Moving a retired declaration to another provider or module still fails."
+given.files.'crates/languages/adapters/demo/src/lib.rs' = "struct FlatArena;"
+given.files.'crates/languages/adapters/demo/src/flow.rs' = "fn collect_flow() {}"
+given.files.'crates/languages/adapters/demo/src/tree.rs' = "impl Tree { fn ensure_elements(&self) {} }"
+given.files.'crates/languages/adapters/demo/src/tree/parts.rs' = "fn hydrate_segment() {}"
+given.files.'crates/languages/adapters/demo/src/interface.rs' = "trait ScriptReadServicePort {}"
+given.files.'crates/languages/adapters/demo/src/types.rs' = "type AnalysisRequest = Request;"
+then.findings = [
+  { path = "crates/languages/adapters/demo/src/lib.rs" },
+  { path = "crates/languages/adapters/demo/src/flow.rs" },
+  { path = "crates/languages/adapters/demo/src/tree.rs" },
+  { path = "crates/languages/adapters/demo/src/tree/parts.rs" },
+  { path = "crates/languages/adapters/demo/src/interface.rs" },
+  { path = "crates/languages/adapters/demo/src/types.rs" },
+]
+
+[[scenarios]]
+id = "retired-imports"
+scenario = "Aliasing or grouping imports cannot restore the stored parse or worker channels."
+given.files.'crates/languages/adapters/rust/src/parser.rs' = "use ra_ap_syntax::{Parse as Saved, SyntaxNode};"
+given.files.'crates/languages/adapters/typescript/src/walk.rs' = "use std::thread::scope as run;"
+given.files.'crates/languages/adapters/typescript/src/worker.rs' = "use std::sync::mpsc::Sender;"
+then.findings = [
+  { path = "crates/languages/adapters/rust/src/parser.rs" },
+  { path = "crates/languages/adapters/typescript/src/walk.rs" },
+  { path = "crates/languages/adapters/typescript/src/worker.rs" },
+]
+
+[[scenarios]]
+id = "qualified-use"
+scenario = "Qualified types and direct calls bypassing imports are rejected."
+given.files.'crates/languages/adapters/rust/src/tree/state.rs' = "struct State(ra_ap_syntax::Parse<Tree>);"
+given.files.'crates/languages/adapters/typescript/src/walk.rs' = "fn walk() { std::thread::scope(run); }"
+given.files.'crates/languages/adapters/typescript/src/worker.rs' = "fn start() { std::sync::mpsc::channel(); }"
+then.findings = [
+  { path = "crates/languages/adapters/rust/src/tree/state.rs" },
+  { path = "crates/languages/adapters/typescript/src/walk.rs" },
+  { path = "crates/languages/adapters/typescript/src/worker.rs" },
+]
+
+[[scenarios]]
+id = "current-projection"
+scenario = "Similar names, comments and unrelated provider dependencies remain valid."
+given.files.'crates/languages/adapters/rust/src/parser.rs' = "use ra_ap_syntax::ParseError; use std::sync::mpsc;"
+given.files.'crates/languages/adapters/typescript/src/arena.rs' = "use std::thread::scope_guard; fn collect_flow_edges() {} // FlatArena"
+given.files.'crates/languages/adapters/demo/src/lib.rs' = 'const NOTE: &str = "hydrate_segment";'
+then.findings = []
+
+[[scenarios]]
+id = "aliased-path"
+scenario = "Using the imported parent also fails."
+given.files.'crates/languages/adapters/rust/src/root.rs' = "use ra_ap_syntax as syntax; struct State(syntax::Parse<Tree>);"
+given.files.'crates/languages/adapters/typescript/src/root.rs' = "use std::thread; fn walk() { thread::scope(run); }"
+given.files.'crates/languages/adapters/typescript/src/other.rs' = "use std::sync as s; fn start() { s::mpsc::channel(); }"
+then.findings = [
+  { path = "crates/languages/adapters/rust/src/root.rs" },
+  { path = "crates/languages/adapters/typescript/src/root.rs" },
+  { path = "crates/languages/adapters/typescript/src/other.rs" },
+]

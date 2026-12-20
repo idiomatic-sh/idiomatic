@@ -35,6 +35,7 @@ templates = [
   { alias = "workspace-scripts", template = "idiomatic.arch/unchecked@0.1.0", file = "scripts/{script}.sh", count = { min = 0 }, description = "Workspace operational and benchmark shell scripts." },
 ]
 rules = [
+  { rule = "retired-p2-projection-paths", include = ["crates/languages/adapters/**/src/**/*.rs"], description = "Keep retired P2 projection paths out of language adapters." },
   { rule = "retired-scalar-evaluation", include = ["crates/**/*.rs"], description = "Run scalar expressions through the register VM in every crate." },
   { rule = "provider-registration", include = ["crates/edges/sdk/src/lib.rs", "crates/edges/sdk/src/factory.rs"], description = "Register caller-selected connections through the SDK factory." },
   { rule = "idiomatic.ryo.kernel/hot-operator-replays@0.1.1", include = ["crates/kernel/operators/Cargo.toml", "crates/kernel/operators/benches/performance.rs", "crates/kernel/operators/benches/suites/*.rs", "crates/kernel/operators/tests/fixtures/*/*/case.toml"], description = "Match each standalone captured operator to a registered replay and each replay to a capture." },

@@ -10,8 +10,8 @@ use crate::file_visit::interface::{
     FilePreparationServicePort as _, FileVisitServicePort, LanguageGroupsServicePort as _,
 };
 use crate::file_visit::types::{
-    FilePreparation, GroupPreparation, GroupWorkerState, PreparedGroup, ReleaseSchedule,
-    ScanScratch, ScanScratchCore, UpfrontRelationIndex, VocabularyResources,
+    FileDemand, FilePreparation, GroupPreparation, GroupWorkerState, PreparedGroup,
+    ReleaseSchedule, ScanScratch, ScanScratchCore, UpfrontRelationIndex, VocabularyResources,
 };
 use crate::host_tables::interface::HostTablesServicePort;
 use crate::host_tables::types::HostValue;
@@ -534,7 +534,7 @@ where
             FileLend::<RefusingFile>::NotLent,
             &mut scratch
         ))
-        .pass(),
+        .pass(&FileDemand::default()),
         ScreenedFile::from(vec![ScreenedRule {
             binding: places[0],
             verdict: Verdict::Skip
@@ -554,7 +554,7 @@ where
             FileLend::<RefusingFile>::NotLent,
             &mut scratch
         ))
-        .pass(),
+        .pass(&FileDemand::default()),
         ScreenedFile::from(vec![ScreenedRule {
             binding: places[0],
             verdict: Verdict::Run

@@ -232,6 +232,10 @@ impl<
         demand: &Demand,
         rows: &mut impl Rows<FunctionRow>,
     ) -> Fill {
+        self.instruments().outcome(
+            PointName::from("demo.function"),
+            OutcomeName::from("filled"),
+        );
         FillDispatch::filled(
             &mut ryo_language::fills!(@bind &self.0,rows),
             file,

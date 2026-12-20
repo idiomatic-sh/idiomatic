@@ -7,7 +7,7 @@ use super::types::{
     GroupScreenRequest, GroupViewInputs, LentWalk, ScreenedFile, ScreenedFileInputs, ScreenedRule,
     WordProjectionMode, WordProjectionRequest, WordProjectionState,
 };
-use crate::file_visit::types::{GroupKey, ScanScratch};
+use crate::file_visit::types::{FileDemand, GroupKey, ScanScratch};
 use crate::project_tables::interface::ProjectTablesServicePort;
 use crate::scan::concepts::file_inputs::interface::{
     CacheResetServicePort as _, FileInputsServicePort,
@@ -351,7 +351,10 @@ where
     R: RunServicePort<S>,
 {
     /// Initializes result slots and resets scratch counters, returning group partitions when needed.
-    fn init_group_screen_pass(self) -> PassStep<Self, Option<PreparedPassGroups>> {
+    fn init_group_screen_pass(
+        self,
+        demand: &FileDemand,
+    ) -> PassStep<Self, Option<PreparedPassGroups>> {
         let this = self;
         let owner = this.owner;
         let results = context::init_rule_verdicts(this.file);
@@ -373,7 +376,7 @@ where
         let by_group =
             owner
                 .projection()
-                .group(core.shared.bindings, &core.shared.groups, this.file);
+                .group(core.shared.bindings, &core.shared.groups, this.file, demand);
         PassStep {
             next: this,
             value: Some(PreparedPassGroups {
@@ -735,8 +738,8 @@ where
     F: FactAccess,
     R: RunServicePort<S>,
 {
-    fn pass(mut self) -> ScreenedFile {
-        let init = self.init_group_screen_pass();
+    fn pass(mut self, demand: &FileDemand) -> ScreenedFile {
+        let init = self.init_group_screen_pass(demand);
         self = init.next;
         let Some(PreparedPassGroups {
             mut results,

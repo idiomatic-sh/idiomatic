@@ -1470,7 +1470,7 @@ where
     P: ScreeningPassServicePort<Off>,
     F: FactSource,
 {
-    P::File::from((pass, file, projects, lend, scratch)).pass()
+    P::File::from((pass, file, projects, lend, scratch)).pass(&FileDemand::default())
 }
 
 #[test]

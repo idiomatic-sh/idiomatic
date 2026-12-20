@@ -33,9 +33,12 @@ use ryo_language::author::types::SourcePath;
 use ryo_language::connection::concepts::language_port::types::LanguageNumber;
 use ryo_operators::compare::types::PlanExpression;
 use ryo_operators::operator_catalog::errors::OperatorFault;
+use ryo_operators::prepare::types::HostedNumber;
+use ryo_plan::expansion::types::{PlanRelation, RelationSource};
 use ryo_programs::load::types::Programs;
 use ryo_relations::catalog::types::Relation;
 use ryo_relations::cells::types::FileId;
+use ryo_relations::description::types::RelationName;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::types::{Count, RowCount, RowNumber};
 use ryo_table::tables::types::WorkerShare;
@@ -1451,6 +1454,101 @@ fn split_rule_recovered_file_after_absent_file_does_not_drop_crossings_from_stal
 }
 
 #[test]
+fn host_refused_analysis_rule_never_fills_during_syntax_screening() {
+    let log = PointLog::default();
+    let host = DemoHost(plan::catalog_shape(Relation::Function));
+    let relations = [
+        plan::catalog_plan_relation(Relation::SyntaxTree),
+        plan::catalog_plan_relation(Relation::Function),
+        PlanRelation {
+            name: RelationName::from("excluded_functions".to_owned()),
+            source: RelationSource::Hosted(HostedNumber::from(0_u32)),
+            shape: host.0.clone(),
+        },
+    ];
+    let syntax = plan::local_planned_rule(
+        0,
+        vec![
+            base(0),
+            select_where(0, col_glob_any("text", "target_fn")),
+            project_cols(1, &["file", "span"]),
+        ],
+        2,
+        "file",
+        0,
+        &["span"],
+    );
+    let analysis = plan::local_planned_rule(
+        1,
+        vec![
+            base(1),
+            select_where(0, col_glob_any("name", "target_fn")),
+            base(2),
+            antijoin_on(1, 2, "name"),
+            project_cols(3, &["file", "span"]),
+        ],
+        4,
+        "file",
+        0,
+        &["span"],
+    );
+    let programs = plan::build_programs(&relations, &[syntax, analysis], &KIND_NAMES);
+    let spec = ScanHarnessSpec {
+        programs: &programs,
+        supplied_relations: &[Relation::SyntaxTree, Relation::Function],
+        offered_relations: &[Relation::SyntaxTree, Relation::Function],
+        rule_count: 2,
+        unclaimed_count: 0,
+        paths: &[SourcePath::from("src/mixed.ext")],
+    };
+    let bindings = [
+        file::make_scan_binding(0),
+        scan::make_hosted_scan_binding(0, 1),
+    ];
+    scan::with_scan_bindings(
+        &file::scan_service(log.clone()),
+        &log,
+        &spec,
+        &bindings,
+        &[host],
+        |session| {
+            let enabled = [
+                scan::enabled_rule(
+                    session.places[1],
+                    SyntaxGate::AcceptedOnly,
+                    RowKeeping::EveryRow,
+                    1,
+                ),
+                scan::enabled_rule(
+                    session.places[0],
+                    SyntaxGate::AcceptedOnly,
+                    RowKeeping::EveryRow,
+                    0,
+                ),
+            ];
+            let (result, answers) = session.scan_claimed(
+                0,
+                b"target_fn",
+                ExecutablePermission::NotExecutable,
+                SelectionNumber::from(0_u32),
+                &enabled,
+                ProjectNotes::Unwanted,
+            );
+            result.status.expect("mixed scan succeeds");
+            assert_eq!(log.outcomes("demo.analysis"), ["skipped"]);
+            assert_eq!(log.outcomes("demo.function"), Vec::<&str>::new());
+            assert_eq!(answers.rules.len(), 2);
+            assert!(matches!(
+                answers.rules[0].answer,
+                RuleAnswer::Refused(FileRefusal::IncompleteFill)
+            ));
+            file::assert_rows(&answers.rules[1].answer, 1, "syntax rule");
+        },
+    );
+    log.assert_all_balanced();
+}
+
+#[test]
 fn scan_partial_attribution_is_independent_of_other_enabled_rules() {
     let log = PointLog::default();
     let relations = [
@@ -1531,6 +1629,7 @@ fn scan_partial_attribution_is_independent_of_other_enabled_rules() {
         );
         pair_res.status.expect("paired scan ok");
         assert_eq!(log.outcomes("demo.analysis"), ["skipped", "requested"]);
+        assert_eq!(log.outcomes("demo.function"), ["filled"]);
         assert!(
             matches!(
                 &pair_ans.rules[0].answer,
