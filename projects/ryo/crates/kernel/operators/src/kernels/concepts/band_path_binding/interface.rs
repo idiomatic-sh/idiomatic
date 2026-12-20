@@ -32,7 +32,7 @@ pub trait BandPathBindingServicePort {
         'cols: 'read,
         'read: 'scan,
         S: TableRead + 'cols,
-        P: FlatCompilerServicePort<'read, S::Cursor<'cols>> + 'scan,
+        P: FlatCompilerServicePort<'read> + 'scan,
         E: RegisterMachineServicePort + 'scan,
         F: FnMut([RowNumber; 2], &mut E) -> Result<(), OperatorFault> + 'scan;
 }

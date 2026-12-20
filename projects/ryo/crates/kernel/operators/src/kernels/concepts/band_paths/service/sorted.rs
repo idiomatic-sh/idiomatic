@@ -120,7 +120,7 @@ impl<'scan, 'cols: 'read, 'read: 'scan, S, E, F, P>
     BandAttempt<&BandInputs<'scan, 'read, 'cols, S, P>, &mut BandOutput<E, F>>
 where
     S: TableRead + 'cols,
-    P: FlatCompilerServicePort<'read, S::Cursor<'cols>>,
+    P: FlatCompilerServicePort<'read>,
     E: RegisterMachineServicePort + 'scan,
     F: FnMut([RowNumber; 2], &mut E) -> Result<(), OperatorFault> + 'scan,
 {
@@ -128,8 +128,8 @@ where
     fn compile_rechecks<'a>(
         &self,
         shape: &BandShape<'a>,
-        rest_checks: &'a ScalarProgram<'a, S::Cursor<'cols>>,
-    ) -> Rechecks<'a, S::Cursor<'cols>>
+        rest_checks: &'a ScalarProgram<'a>,
+    ) -> Rechecks<'a>
     where
         'read: 'a,
     {
@@ -297,7 +297,7 @@ where
     fn candidate_holds(
         self,
         shape: &BandShape<'_>,
-        checks: &Rechecks<'_, S::Cursor<'cols>>,
+        checks: &Rechecks<'_>,
         kind_match: BoundKindMatch,
         cur_pair: [RowNumber; 2],
     ) -> Result<ConjunctVerdict, OperatorFault> {
@@ -325,7 +325,7 @@ where
     fn pick_semi_match(
         self,
         shape: &BandShape<'_>,
-        checks: &Rechecks<'_, S::Cursor<'cols>>,
+        checks: &Rechecks<'_>,
         band_slice: &[BandEntry],
         probed_access: ProbedAccess,
         kind_match: BoundKindMatch,
@@ -370,7 +370,7 @@ where
         self,
         select: &Selection,
         plan: &BandPlan<'_>,
-        rest_checks: &ScalarProgram<'_, S::Cursor<'cols>>,
+        rest_checks: &ScalarProgram<'_>,
         index: &BandIndex,
         kept_rows: &[RowNumber],
     ) -> Result<(), OperatorFault> {

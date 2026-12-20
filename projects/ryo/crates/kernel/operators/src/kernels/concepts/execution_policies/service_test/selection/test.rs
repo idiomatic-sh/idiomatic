@@ -408,20 +408,20 @@ impl<'a, W: FlatEvalServicePort, C: ColumnReadServicePort + 'a>
     }
 }
 
-impl<'a, C, T: FlatCompilerServicePort<'a, C>> FlatCompilerServicePort<'a, C> for Reversed<T> {
-    fn compile_checks<'expr>(&self, preds: &[&'expr Scalar]) -> ScalarProgram<'expr, C>
+impl<'a, T: FlatCompilerServicePort<'a>> FlatCompilerServicePort<'a> for Reversed<T> {
+    fn compile_checks<'expr>(&self, preds: &[&'expr Scalar]) -> ScalarProgram<'expr>
     where
         'a: 'expr,
     {
         self.0.compile_checks(preds)
     }
-    fn compile_value<'expr>(&self, term: &'expr Scalar) -> ScalarProgram<'expr, C>
+    fn compile_value<'expr>(&self, term: &'expr Scalar) -> ScalarProgram<'expr>
     where
         'a: 'expr,
     {
         self.0.compile_value(term)
     }
-    fn compile_projections<'expr>(&self, source: &'expr [Scalar]) -> ProjectionPrograms<'expr, C>
+    fn compile_projections<'expr>(&self, source: &'expr [Scalar]) -> ProjectionPrograms<'expr>
     where
         'a: 'expr,
     {
@@ -429,7 +429,7 @@ impl<'a, C, T: FlatCompilerServicePort<'a, C>> FlatCompilerServicePort<'a, C> fo
         programs.reverse();
         programs
     }
-    fn plan_select_scan<'expr>(&self, filter: ScanFilter<'expr>) -> SelectScanPlan<'expr, C>
+    fn plan_select_scan<'expr>(&self, filter: ScanFilter<'expr>) -> SelectScanPlan<'expr>
     where
         'a: 'expr,
     {
@@ -531,7 +531,7 @@ impl BandPathBindingServicePort for RejectPaths {
         'cols: 'read,
         'read: 'scan,
         S: TableReadServicePort + 'cols,
-        P: FlatCompilerServicePort<'read, S::Cursor<'cols>> + 'scan,
+        P: FlatCompilerServicePort<'read> + 'scan,
         E: RegisterMachineServicePort + 'scan,
         F: FnMut([RowNumber; 2], &mut E) -> Result<(), OperatorFault> + 'scan;
 }

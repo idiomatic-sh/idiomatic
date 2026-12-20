@@ -13,7 +13,9 @@ use crate::compare::types::{
     AnswerBank, AnswerPages, AnswerScope, AnswerSlot, BoundComparison, Comparator, Membership,
     Scalar,
 };
-use crate::kernels::concepts::flat_eval::schema::ScalarProgram;
+use crate::kernels::concepts::flat_eval;
+use crate::kernels::concepts::flat_eval::interface::FlatCompilerServicePort as _;
+use crate::kernels::concepts::flat_eval::service_test as flat_tests;
 use crate::observation::interface::ObservationServicePort;
 use crate::operands::types::FileDomain;
 use crate::operator_catalog::errors::InvalidPatternFault;
@@ -217,22 +219,20 @@ fn check<S>(
     check_conjuncts(&mut service, passing, rejected, file);
     let mut bank = AnswerBank::default();
     let columns: &[SourceColumns<TestCursor<'_>>] = &[];
+    let flat = flat_eval::factory::new(Off);
+    let compiler = flat_tests::open_compiler(&flat, columns);
     assert_eq!(
-        service
-            .row_machine(&mut bank)
-            .execute_program(&ScalarProgram::from((&seven, columns)), &[]),
+        service.row_machine(&mut bank)(columns)
+            .execute_program(&compiler.compile_value(&seven), &[]),
         Ok(high)
     );
     assert_eq!(
-        service
-            .row_machine(&mut bank)
-            .execute_program(&ScalarProgram::from((&bad, columns)), &[]),
+        service.row_machine(&mut bank)(columns).execute_program(&compiler.compile_value(&bad), &[]),
         Err(WrongBinding)
     );
     assert_eq!(
-        service
-            .row_machine(&mut bank)
-            .execute_program(&ScalarProgram::from((&seven, columns)), &[]),
+        service.row_machine(&mut bank)(columns)
+            .execute_program(&compiler.compile_value(&seven), &[]),
         Ok(high)
     );
     check_source_rows(&mut service, &mut bank, seven, high, low);
@@ -276,9 +276,11 @@ fn check_source_rows(
         service.file_rejection(&different, word, general),
         FileDecision::Proceed
     );
-    let mut rows = service.row_machine(bank);
-    let column = ScalarProgram::from((&column, sources.as_slice()));
-    let row_test = ScalarProgram::from((&row_test, sources.as_slice()));
+    let flat = flat_eval::factory::new(Off);
+    let compiler = flat_tests::open_compiler(&flat, &sources);
+    let mut rows = service.row_machine(bank)(&sources);
+    let column = compiler.compile_value(&column);
+    let row_test = compiler.compile_value(&row_test);
     assert_eq!(rows.execute_program(&column, &[1.into()]), Ok(high));
     assert_eq!(
         rows.execute_program(&column, &[]),
@@ -433,6 +435,8 @@ fn row_and_file_dispatch_use_the_injected_binder_for_the_entire_scan() {
     let scalar = super::factory::new(Off, items);
     let binder = RejectPrefix(Cell::new(0));
     let columns: &[SourceColumns<TestCursor<'_>>] = &[];
+    let flat = flat_eval::factory::new(Off);
+    let compiler = flat_tests::open_compiler(&flat, columns);
     let mut answers = AnswerBank::default();
     let predicate = Scalar::Call(
         Function::StartsWith,
@@ -445,8 +449,8 @@ fn row_and_file_dispatch_use_the_injected_binder_for_the_entire_scan() {
     {
         let mut rejected = session(&scalar, &binder, &mut words);
         {
-            let mut scan = rejected.row_machine(&mut answers);
-            let predicate = ScalarProgram::from((&predicate, columns));
+            let mut scan = rejected.row_machine(&mut answers)(columns);
+            let predicate = compiler.compile_value(&predicate);
             assert_eq!(scan.execute_program(&predicate, &[]), Err(WrongBinding));
             assert_eq!(scan.execute_program(&predicate, &[]), Err(WrongBinding));
             assert_eq!(binder.0.get(), 2);
@@ -462,18 +466,16 @@ fn row_and_file_dispatch_use_the_injected_binder_for_the_entire_scan() {
         let mut rejecting = session(&scalar, &overridden, &mut words);
         let no = ScalarCell(CellKind::Flag, 0_u64.into());
         assert_eq!(
-            rejecting
-                .row_machine(&mut answers)
-                .execute_program(&ScalarProgram::from((&predicate, columns)), &[]),
+            rejecting.row_machine(&mut answers)(columns)
+                .execute_program(&compiler.compile_value(&predicate), &[]),
             Ok(no)
         );
         assert_eq!(rejecting.run_file(&predicate, 1_u64.into()), Ok(no));
     }
     let mut accepting = session(&scalar, &worker, &mut words);
     assert_eq!(
-        accepting
-            .row_machine(&mut answers)
-            .execute_program(&ScalarProgram::from((&predicate, columns)), &[]),
+        accepting.row_machine(&mut answers)(columns)
+            .execute_program(&compiler.compile_value(&predicate), &[]),
         Ok(yes)
     );
     assert_eq!(accepting.run_file(&predicate, 1_u64.into()), Ok(yes));
@@ -567,8 +569,10 @@ fn one_column_scan_reuses_the_workers_positive_and_negative_symbol_answers() {
     let mut bank = AnswerBank::default();
     bank.matchers.push(AnswerPages::default());
     {
-        let mut scan = evaluator.row_machine(&mut bank);
-        let predicate = ScalarProgram::from((&predicate, columns.as_slice()));
+        let flat = flat_eval::factory::new(Off);
+        let compiler = flat_tests::open_compiler(&flat, &columns);
+        let mut scan = evaluator.row_machine(&mut bank)(&columns);
+        let predicate = compiler.compile_value(&predicate);
         for (row, expected) in [(0, true), (1, false), (1, false), (0, true)] {
             assert_eq!(
                 scan.execute_program(&predicate, &[row.into()]),
@@ -626,22 +630,24 @@ fn nested_calls_preserve_live_arguments_and_ordered_membership_in_both_scopes() 
     let accepted = member(vec![symbol(prefix), symbol(expected), reject()]);
     let failed = member(vec![symbol(prefix), reject(), symbol(expected)]);
     let columns: &[SourceColumns<TestCursor<'_>>] = &[];
+    let flat = flat_eval::factory::new(Off);
+    let compiler = flat_tests::open_compiler(&flat, columns);
     let mut bank = AnswerBank::default();
     let yes = ScalarCell::from(true);
     let text = ScalarCell(CellKind::Symbol, expected.into());
     for (term, value) in [(&accepted, yes), (&concat(), text)] {
         assert_eq!(vm.run_file(term, 1.into()), Ok(value));
-        let program = ScalarProgram::from((term, columns));
+        let program = compiler.compile_value(term);
         assert_eq!(
-            vm.row_machine(&mut bank).execute_program(&program, &[]),
+            vm.row_machine(&mut bank)(columns).execute_program(&program, &[]),
             Ok(value)
         );
     }
     let failure = vm.run_file(&failed, 1.into());
     assert!(matches!(failure, Err(OperatorFault::InvalidPattern(_))));
-    let program = ScalarProgram::from((&failed, columns));
+    let program = compiler.compile_value(&failed);
     assert_eq!(
-        vm.row_machine(&mut bank).execute_program(&program, &[]),
+        vm.row_machine(&mut bank)(columns).execute_program(&program, &[]),
         failure
     );
 }
@@ -706,10 +712,12 @@ fn check_dynamic_pattern(worker: &impl EvaluationBindingServicePort, function: F
         vm.file_rejection(&filter, 1.into(), FileDomain::General),
         FileDecision::Proceed
     );
-    let code = ScalarProgram::from((&condition, columns.as_slice()));
+    let flat = flat_eval::factory::new(Off);
+    let compiler = flat_tests::open_compiler(&flat, &columns);
+    let code = compiler.compile_value(&condition);
     let mut answers = AnswerBank::default();
     {
-        let mut scan = vm.row_machine(&mut answers);
+        let mut scan = vm.row_machine(&mut answers)(&columns);
         assert_eq!(
             scan.execute_program(&code, &[0.into()])
                 .map(PredicateOutcome::from),
@@ -773,10 +781,11 @@ fn file_rejection_preserves_the_first_reached_pattern_fault() {
         )));
         assert_eq!(vm.run_file(&condition, file), expected);
         let columns: &[SourceColumns<TestCursor<'_>>] = &[];
-        let code = ScalarProgram::from((&condition, columns));
+        let flat = flat_eval::factory::new(Off);
+        let compiler = flat_tests::open_compiler(&flat, columns);
+        let code = compiler.compile_value(&condition);
         assert_eq!(
-            vm.row_machine(&mut AnswerBank::default())
-                .execute_program(&code, &[]),
+            vm.row_machine(&mut AnswerBank::default())(columns).execute_program(&code, &[]),
             expected
         );
     }

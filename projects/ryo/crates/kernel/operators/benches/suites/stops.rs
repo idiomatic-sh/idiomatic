@@ -13,7 +13,8 @@ use ryo_operators::compare::types::{AnswerBank, AnswerScope, Function, Predicate
 use ryo_operators::file_resources::interface::FileResourcesServicePort;
 use ryo_operators::frame_owner::interface::FrameOwnerServicePort;
 use ryo_operators::frame_owner::types::FrameLoan;
-use ryo_operators::kernels::concepts::flat_eval::schema::ScalarProgram;
+use ryo_operators::kernels::concepts::flat_eval;
+use ryo_operators::kernels::concepts::flat_eval::interface::FlatCompilerServicePort as _;
 use ryo_operators::operands::types::FileDomain;
 use ryo_operators::operator_catalog::errors::OperatorFault;
 use ryo_operators::plan_inputs::interface::PlanInputsServicePort;
@@ -526,16 +527,14 @@ impl<C: CompareServicePort + EvaluationBindingServicePort + 'static, W: InternSe
             let (_, table) =
                 crate::fixtures::source(&[vec![word]], &["text".into()], &["Symbol".into()], 1)?;
             let reader = table.reader();
-            let value = service.evaluation()(&mut context)
-                .row_machine(&mut AnswerBank::default())
-                .execute_program(
-                    &ScalarProgram::from((
-                        &row,
-                        &[SourceColumns(vec![reader.column(0.into())])][..],
-                    )),
-                    &[0.into()],
-                )
-                .map_err(crate::fixtures::err)?;
+            let columns = [SourceColumns(vec![reader.column(0.into())])];
+            let flat = flat_eval::factory::new(Off);
+            let compiler = compare::compiler(&flat, &columns);
+            let value = service.evaluation()(&mut context).row_machine(&mut AnswerBank::default())(
+                &columns,
+            )
+            .execute_program(&compiler.compile_value(&row), &[0.into()])
+            .map_err(crate::fixtures::err)?;
             if name != answer.name
                 || (PredicateOutcome::from(value) == PredicateOutcome::Holds) != answer.holds
             {

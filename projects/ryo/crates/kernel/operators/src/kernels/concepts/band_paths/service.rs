@@ -155,7 +155,7 @@ impl<I: Instruments> BandPathBindingServicePort for BandPathsService<I, (), ()> 
         'cols: 'read,
         'read: 'scan,
         S: TableRead + 'cols,
-        P: FlatCompilerServicePort<'read, S::Cursor<'cols>> + 'scan,
+        P: FlatCompilerServicePort<'read> + 'scan,
         E: RegisterMachineServicePort + 'scan,
         F: FnMut([RowNumber; 2], &mut E) -> Result<(), OperatorFault> + 'scan;
 }
@@ -182,7 +182,7 @@ impl<
     )> for BandPathsService<&'scan I, BandInputs<'scan, 'read, 'cols, S, P>, BandOutput<E, F>>
 where
     S: TableRead + 'cols,
-    P: FlatCompilerServicePort<'read, S::Cursor<'cols>>,
+    P: FlatCompilerServicePort<'read>,
     E: RegisterMachineServicePort + 'scan,
     F: FnMut([RowNumber; 2], &mut E) -> Result<(), OperatorFault> + 'scan,
 {
@@ -215,7 +215,7 @@ impl<'scan, 'cols: 'read, 'read: 'scan, S, E, F, P>
     BandAttempt<&BandInputs<'scan, 'read, 'cols, S, P>, &mut BandOutput<E, F>>
 where
     S: TableRead + 'cols,
-    P: FlatCompilerServicePort<'read, S::Cursor<'cols>>,
+    P: FlatCompilerServicePort<'read>,
     E: RegisterMachineServicePort + 'scan,
     F: FnMut([RowNumber; 2], &mut E) -> Result<(), OperatorFault> + 'scan,
 {
@@ -400,7 +400,7 @@ impl<'scan, 'cols: 'read, 'read: 'scan, I: Instruments, S, E, F, P> BandPathsSer
     for BandPathsService<&'scan I, BandInputs<'scan, 'read, 'cols, S, P>, BandOutput<E, F>>
 where
     S: TableRead + 'cols,
-    P: FlatCompilerServicePort<'read, S::Cursor<'cols>>,
+    P: FlatCompilerServicePort<'read>,
     E: RegisterMachineServicePort + 'scan,
     F: FnMut([RowNumber; 2], &mut E) -> Result<(), OperatorFault> + 'scan,
 {

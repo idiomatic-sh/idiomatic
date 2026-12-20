@@ -353,7 +353,7 @@ where
                 let mut evaluator = self.owner.evaluation()(self.resources);
                 let distinct = (select.multiplicity == Multiplicity::Distinct)
                     .then(|| self.owner.row_groups());
-                let eval = evaluator.row_machine(self.scratch.answers);
+                let eval = evaluator.row_machine(self.scratch.answers)(columns.as_slice());
                 let ctx = PairContext::from((columns.as_slice(), spec, empty));
                 let compiler = Compiler::<B, _>::from((self.policies.flat(), columns.as_slice()));
                 let binding = self.policies.bands();
@@ -474,7 +474,7 @@ where
         let projected = unique
             .as_deref()
             .map(|keys| <O::Groups as RowGroupsServicePort>::Keys::from((groups, keys)));
-        let mut eval = evaluator.row_machine(scratch.answers);
+        let mut eval = evaluator.row_machine(scratch.answers)(columns.as_slice());
         let outcome = (|| -> Result<(), OperatorFault> {
             while let CandidateStep::Tuple(current) = scan.next_candidate(last_hit) {
                 if !plan.checks.is_empty()

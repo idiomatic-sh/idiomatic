@@ -15,7 +15,6 @@ use crate::kernels::concepts::band_path_binding::interface_test as binding;
 use crate::kernels::concepts::flat_eval::schema::EmptySymbols;
 use crate::kernels::concepts::flat_eval::service_test as flat_tests;
 use crate::kernels::concepts::flat_eval::service_test::{CountRuns, Native, Unused};
-use ryo_table::column_read::interface::ColumnReadServicePort;
 
 use crate::operands::types::ProbeMark;
 use crate::operator_catalog::collections::operators::select::types::{
@@ -127,7 +126,7 @@ fn check(policy: &impl BandPathBindingServicePort<Kit = Recorder>) {
         &readers.each_ref(),
         ctx,
         &flat_tests::open_compiler(&flat, &columns),
-        Native,
+        Native(&columns),
         |pair, _| {
             emitted.push(pair.map(u32::from));
             if matches!(emitted.len(), 1 | 6) {
@@ -145,17 +144,14 @@ fn check(policy: &impl BandPathBindingServicePort<Kit = Recorder>) {
     );
 }
 
-struct RejectTrue<'a>(&'a mut Vec<u64>);
-impl RegisterMachineServicePort for RejectTrue<'_> {
-    fn execute_program<C>(
+struct RejectTrue<'a, E>(&'a mut Vec<u64>, E);
+impl<E: RegisterMachineServicePort> RegisterMachineServicePort for RejectTrue<'_, E> {
+    fn execute_program(
         &mut self,
-        code: &ScalarProgram<'_, C>,
+        code: &ScalarProgram<'_>,
         rows: &[RowNumber],
-    ) -> Result<ScalarCell, OperatorFault>
-    where
-        C: ColumnReadServicePort,
-    {
-        let value = Native.execute_program(code, rows)?;
+    ) -> Result<ScalarCell, OperatorFault> {
+        let value = self.1.execute_program(code, rows)?;
         self.0.push(u64::from(value.1));
         if u64::from(value.1) == 1 {
             Err(OperatorFault::NotRun)
@@ -194,7 +190,7 @@ fn a_false_constant_stops_both_paths_before_the_next_operand_or_publication() {
             &[&reader, &reader],
             ctx,
             &compiler,
-            RejectTrue(&mut seen),
+            RejectTrue(&mut seen, Native(&columns)),
             |_, _| panic!("a rejected constant must prevent publication"),
         );
         for (first, expected) in [
@@ -285,7 +281,7 @@ fn reversed_equijoin_retries_after_second_publication_without_resetting_evaluati
             &readers.each_ref(),
             ctx,
             &compiler,
-            CountRuns(&evaluations),
+            CountRuns(&evaluations, Native(&columns)),
             |pair, _| {
                 let rows = pair.map(u32::from);
                 attempts.push(rows);

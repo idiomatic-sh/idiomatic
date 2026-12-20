@@ -45,17 +45,14 @@ use ryo_table::table_columns::interface::TableColumnsServicePort;
 use ryo_table::table_read::interface::TableReadServicePort;
 use std::cell::Cell;
 
-struct FlagOnly;
-impl RegisterMachineServicePort for FlagOnly {
-    fn execute_program<C>(
+struct FlagOnly<E>(E);
+impl<E: RegisterMachineServicePort> RegisterMachineServicePort for FlagOnly<E> {
+    fn execute_program(
         &mut self,
-        code: &ScalarProgram<'_, C>,
+        code: &ScalarProgram<'_>,
         rows: &[RowNumber],
-    ) -> Result<ScalarCell, OperatorFault>
-    where
-        C: ColumnReadServicePort,
-    {
-        let value = Native.execute_program(code, rows)?;
+    ) -> Result<ScalarCell, OperatorFault> {
+        let value = self.0.execute_program(code, rows)?;
         if value.0 == CellKind::Flag {
             Ok(value)
         } else {
@@ -82,7 +79,7 @@ where
     'cols: 'read,
     'read: 'scan,
     O: SelectionWorkerServicePort + ObservationServicePort,
-    P: FlatCompilerServicePort<'read, S::Cursor<'cols>>,
+    P: FlatCompilerServicePort<'read>,
     S: TableReadServicePort + 'cols,
     E: RegisterMachineServicePort + 'scan,
     F: FnMut([RowNumber; 2], &mut E) -> Result<(), OperatorFault> + 'scan,
@@ -776,7 +773,7 @@ fn run_pair_keeps_fallback_distinct_from_invalid_sources_and_callback_errors() {
             &flat_tests::open_compiler(&flat, &columns),
             pair,
             ctx,
-            FlagOnly,
+            FlagOnly(Native(&columns)),
             |_, _| Err(OperatorFault::NotRun),
         )
         .run_pair(BandRequest {
@@ -858,7 +855,7 @@ fn retry_uses_the_same_bound_evaluator_and_sink_and_keeps_the_recording_balanced
             &compiler,
             &readers.each_ref(),
             ctx,
-            CountRuns(&evaluated),
+            CountRuns(&evaluated, Native(&columns)),
             |pair, _| {
                 observed.push(pair.map(u32::from));
                 if observed.len() == 1 {
@@ -924,7 +921,7 @@ fn factory_retries_the_failed_row_before_advancing() {
             &readers.each_ref(),
             ctx,
             &flat_tests::open_compiler(&flat, ctx.columns),
-            Native,
+            Native(&columns),
             |pair, _| {
                 observed.push(pair.map(u32::from));
                 if observed.len() == 1 {

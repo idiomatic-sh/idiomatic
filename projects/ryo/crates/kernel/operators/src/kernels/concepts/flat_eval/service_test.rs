@@ -52,16 +52,13 @@ where
     W::Compiler::from((worker, columns))
 }
 /// Run the production VM with an isolated dictionary.
-pub(crate) struct Native;
-impl RegisterMachineServicePort for Native {
-    fn execute_program<C>(
+pub(crate) struct Native<'a, C>(pub(crate) &'a [SourceColumns<C>]);
+impl<C: ColumnRead> RegisterMachineServicePort for Native<'_, C> {
+    fn execute_program(
         &mut self,
-        code: &ScalarProgram<'_, C>,
+        code: &ScalarProgram<'_>,
         rows: &[RowNumber],
-    ) -> Result<ScalarCell, OperatorFault>
-    where
-        C: ColumnRead,
-    {
+    ) -> Result<ScalarCell, OperatorFault> {
         let dictionaries = crate::kernel_fixture::symbols(Off);
         let dictionary = dictionaries.layer(&FrozenDictionary::default());
         let mut words = Context {
@@ -71,39 +68,72 @@ impl RegisterMachineServicePort for Native {
             bytes: vec![],
         };
         let worker = crate::run_factory::native_evaluation(&Off);
-        worker.evaluation()(&mut words)
-            .row_machine(&mut AnswerBank::default())
+        worker.evaluation()(&mut words).row_machine(&mut AnswerBank::default())(self.0)
             .execute_program(code, rows)
     }
 }
 pub(crate) struct Unused;
 impl RegisterMachineServicePort for Unused {
-    fn execute_program<C>(
+    fn execute_program(
         &mut self,
-        _code: &ScalarProgram<'_, C>,
+        _code: &ScalarProgram<'_>,
         _rows: &[RowNumber],
-    ) -> Result<ScalarCell, OperatorFault>
-    where
-        C: ColumnRead,
-    {
+    ) -> Result<ScalarCell, OperatorFault> {
         panic!("unexpected bytecode execution")
     }
 }
 
 /// Instrument successful program invocations at the binding boundary.
-pub(crate) struct CountRuns<'a>(pub(crate) &'a Cell<usize>);
-impl RegisterMachineServicePort for CountRuns<'_> {
-    fn execute_program<C>(
+pub(crate) struct CountRuns<'a, E>(pub(crate) &'a Cell<usize>, pub(crate) E);
+impl<E: RegisterMachineServicePort> RegisterMachineServicePort for CountRuns<'_, E> {
+    fn execute_program(
         &mut self,
-        code: &ScalarProgram<'_, C>,
+        code: &ScalarProgram<'_>,
         rows: &[RowNumber],
-    ) -> Result<ScalarCell, OperatorFault>
-    where
-        C: ColumnRead,
-    {
+    ) -> Result<ScalarCell, OperatorFault> {
         self.0.set(self.0.get() + 1);
-        Native.execute_program(code, rows)
+        self.1.execute_program(code, rows)
     }
+}
+
+#[test]
+fn file_columns_compile_to_typed_constants() {
+    let term = Scalar::Column(3.into(), 9.into(), CellKind::File);
+    let file = CellWord::from(41_u64);
+    let code = ScalarProgram::from((&term, file));
+    assert!(matches!(
+        &*code,
+        [Instruction { op: Op::Load(ScalarCell(CellKind::File, word)), .. }] if *word == file
+    ));
+}
+
+#[test]
+fn translated_reads_use_the_machine_sources_only_when_reached() {
+    let worker = super::factory::new(Off);
+    let columns = [SourceColumns(vec![SliceCol(&[17]), SliceCol(&[23])])];
+    let compiler = open_compiler(&worker, &columns);
+    let term = Scalar::Column(0.into(), 1.into(), CellKind::Number);
+    let value = compiler.compile_value(&term);
+    let other = [SourceColumns(vec![SliceCol(&[31]), SliceCol(&[43])])];
+    let mut machine = Native(&other);
+    assert_eq!(
+        machine.execute_program(&value, &[0.into()]),
+        Ok(ScalarCell(CellKind::Number, 43.into()))
+    );
+    let absent = [SourceColumns(Vec::<SliceCol<'_>>::new())];
+    let mut missing = Native(&absent);
+    assert_eq!(
+        missing.execute_program(&value, &[0.into()]),
+        Err(OperatorFault::MissingInput)
+    );
+    let skipped = Scalar::And(
+        Box::new(Scalar::Value(CellKind::Flag, 0.into())),
+        Box::new(term),
+    );
+    assert_eq!(
+        missing.execute_program(&compiler.compile_value(&skipped), &[0.into()]),
+        Ok(ScalarCell::from(false))
+    );
 }
 
 #[test]
@@ -138,14 +168,14 @@ fn compiled_checks_cover_equalities_and_nulls() {
 
     let checks_col_eq = compiler.compile_checks(&[&col_eq_col]);
     assert_eq!(
-        Native
+        Native(&col_slices)
             .execute_program(&checks_col_eq, &[0.into()])
             .map(PredicateOutcome::from)
             .expect("row 0"),
         PredicateOutcome::Holds
     );
     assert_eq!(
-        Native
+        Native(&col_slices)
             .execute_program(&checks_col_eq, &[2.into()])
             .map(PredicateOutcome::from)
             .expect("null"),
@@ -154,21 +184,21 @@ fn compiled_checks_cover_equalities_and_nulls() {
 
     let checks_col_ne = compiler.compile_checks(&[&col_ne_col]);
     assert_eq!(
-        Native
+        Native(&col_slices)
             .execute_program(&checks_col_ne, &[0.into()])
             .map(PredicateOutcome::from)
             .expect("row 0"),
         PredicateOutcome::Fails
     );
     assert_eq!(
-        Native
+        Native(&col_slices)
             .execute_program(&checks_col_ne, &[1.into()])
             .map(PredicateOutcome::from)
             .expect("row 1"),
         PredicateOutcome::Holds
     );
     assert_eq!(
-        Native
+        Native(&col_slices)
             .execute_program(&checks_col_ne, &[2.into()])
             .map(PredicateOutcome::from)
             .expect("null"),
@@ -177,14 +207,14 @@ fn compiled_checks_cover_equalities_and_nulls() {
 
     let checks_lit_eq = compiler.compile_checks(&[&eq_literal]);
     assert_eq!(
-        Native
+        Native(&col_slices)
             .execute_program(&checks_lit_eq, &[1.into()])
             .map(PredicateOutcome::from)
             .expect("row 1"),
         PredicateOutcome::Holds
     );
     assert_eq!(
-        Native
+        Native(&col_slices)
             .execute_program(&checks_lit_eq, &[2.into()])
             .map(PredicateOutcome::from)
             .expect("null"),
@@ -193,14 +223,14 @@ fn compiled_checks_cover_equalities_and_nulls() {
 
     let checks_lit_ne = compiler.compile_checks(&[&ne_literal]);
     assert_eq!(
-        Native
+        Native(&col_slices)
             .execute_program(&checks_lit_ne, &[0.into()])
             .map(PredicateOutcome::from)
             .expect("row 0"),
         PredicateOutcome::Holds
     );
     assert_eq!(
-        Native
+        Native(&col_slices)
             .execute_program(&checks_lit_ne, &[2.into()])
             .map(PredicateOutcome::from)
             .expect("null"),
@@ -236,28 +266,28 @@ fn compiled_checks_cover_member_sets() {
     );
 
     assert_eq!(
-        Native
+        Native(&col_slices)
             .execute_program(&compiler.compile_checks(&[&in_set]), &[0.into()])
             .map(PredicateOutcome::from)
             .expect("in row 0"),
         PredicateOutcome::Holds
     );
     assert_eq!(
-        Native
+        Native(&col_slices)
             .execute_program(&compiler.compile_checks(&[&not_in_set]), &[2.into()])
             .map(PredicateOutcome::from)
             .expect("not in null"),
         PredicateOutcome::Holds
     );
     assert_eq!(
-        Native
+        Native(&col_slices)
             .execute_program(&compiler.compile_checks(&[&not_eq_set]), &[2.into()])
             .map(PredicateOutcome::from)
             .expect("not eq null"),
         PredicateOutcome::Fails
     );
     assert_eq!(
-        Native
+        Native(&col_slices)
             .execute_program(&compiler.compile_checks(&[&not_eq_set]), &[3.into()])
             .map(PredicateOutcome::from)
             .expect("not eq present"),
@@ -286,7 +316,7 @@ fn compiled_checks_cover_orderings_and_constants() {
         }]
     ));
     assert_eq!(
-        Native
+        Native(&col_slices)
             .execute_program(&false_checks, &[0.into()])
             .map(PredicateOutcome::from)
             .expect("false"),
@@ -311,14 +341,14 @@ fn compiled_checks_cover_orderings_and_constants() {
 
     let checks_signed = compiler.compile_checks(&[&signed_lt, &signed_neg]);
     assert_eq!(
-        Native
+        Native(&col_slices)
             .execute_program(&checks_signed, &[3.into()])
             .map(PredicateOutcome::from)
             .expect("neg"),
         PredicateOutcome::Holds
     );
     assert_eq!(
-        Native
+        Native(&col_slices)
             .execute_program(&checks_signed, &[0.into()])
             .map(PredicateOutcome::from)
             .expect("pos"),
@@ -327,14 +357,14 @@ fn compiled_checks_cover_orderings_and_constants() {
 
     let checks_unsigned = compiler.compile_checks(&[&unsigned_gt]);
     assert_eq!(
-        Native
+        Native(&col_slices)
             .execute_program(&checks_unsigned, &[1.into()])
             .map(PredicateOutcome::from)
             .expect("gt"),
         PredicateOutcome::Holds
     );
     assert_eq!(
-        Native
+        Native(&col_slices)
             .execute_program(&checks_unsigned, &[0.into()])
             .map(PredicateOutcome::from)
             .expect("not gt"),
@@ -360,7 +390,7 @@ fn compiled_projections_preserve_values_and_propagate_faults() {
     assert!(matches!(projs[1][0].op, Op::Load(_)));
     assert_eq!(
         u64::from(
-            Native
+            Native(&columns)
                 .execute_program(&projs[0], &[1.into()])
                 .map(|cell| cell.1)
                 .expect("col")
@@ -369,7 +399,7 @@ fn compiled_projections_preserve_values_and_propagate_faults() {
     );
     assert_eq!(
         u64::from(
-            Native
+            Native(&columns)
                 .execute_program(&projs[1], &[1.into()])
                 .map(|cell| cell.1)
                 .expect("val")
@@ -377,14 +407,16 @@ fn compiled_projections_preserve_values_and_propagate_faults() {
         42
     );
     assert_eq!(
-        Native.execute_program(&projs[0], &[]).map(|cell| cell.1),
+        Native(&columns)
+            .execute_program(&projs[0], &[])
+            .map(|cell| cell.1),
         Err(OperatorFault::MissingInput)
     );
     let machine = [Scalar::Column(4.into(), 0.into(), CellKind::Node)];
     let invalid = kernels.compile_projections(&machine);
     assert!(matches!(invalid[0][0].op, Op::Missing));
     assert_eq!(
-        Native
+        Native(&columns)
             .execute_program(&invalid[0], &[0.into()])
             .map(|cell| cell.1),
         Err(OperatorFault::MissingInput)
@@ -440,13 +472,13 @@ where
         let rows = [RowNumber::from(row)];
         for program in [&checks, &full.checks] {
             assert_eq!(
-                Native.execute_program(program, &rows),
+                Native(&columns).execute_program(program, &rows),
                 Ok(ScalarCell::from(expected))
             );
         }
     }
     assert_eq!(
-        Native.execute_program(&value, &[1.into()]),
+        Native(&columns).execute_program(&value, &[1.into()]),
         Ok(ScalarCell(CellKind::Symbol, 20.into()))
     );
     let projs = compiler.compile_projections(&select.values);
@@ -458,7 +490,7 @@ where
         assert!(std::ptr::eq(slice, words.as_slice()));
     }
     assert_eq!(
-        Native
+        Native(&columns)
             .execute_program(&projs[1], &[0.into()])
             .map(|cell| cell.1),
         Err(OperatorFault::MissingInput)
@@ -524,7 +556,7 @@ fn bucket_exemption_does_not_cross_inputs_or_columns() {
             }
         );
 
-        let mut machine = Native;
+        let mut machine = Native(&columns);
 
         assert_eq!(
             machine
@@ -547,8 +579,8 @@ fn bucket_exemption_does_not_cross_inputs_or_columns() {
     let checks = compiler.compile_checks(&[&condition]);
     let values = [Scalar::Column(1.into(), 0.into(), CellKind::Symbol)];
     let projections = compiler.compile_projections(&values);
-    let mut check_machine = Native;
-    let mut value_machine = Native;
+    let mut check_machine = Native(&columns);
+    let mut value_machine = Native(&columns);
 
     assert_eq!(
         check_machine
@@ -622,7 +654,7 @@ fn wide_predicates_spill_and_retain_projection_order() {
     let compiler = open_compiler(&worker, &slices);
     let bound_checks = compiler.compile_checks(&[&condition]);
     assert!(bound_checks.len() > INLINE_FLAT);
-    let mut machine = Native;
+    let mut machine = Native(&slices);
     assert_eq!(
         machine
             .execute_program(&bound_checks, &[0.into()])
@@ -669,7 +701,7 @@ fn compiled_branch_bytecode_handles_or_not_flag_null_and_member() {
         )))),
     );
     let checks = compiler.compile_checks(&[&expr]);
-    let mut fb1 = Native;
+    let mut fb1 = Native(&slices);
 
     assert_eq!(
         fb1.execute_program(&checks, &[0.into()])
@@ -703,7 +735,7 @@ fn compiled_branch_bytecode_handles_or_not_flag_null_and_member() {
         Membership::Outside,
     );
     let checks2 = compiler.compile_checks(&[&flag_pred, &member_outside]);
-    let mut fb2 = Native;
+    let mut fb2 = Native(&slices);
 
     assert_eq!(
         fb2.execute_program(&checks2, &[0.into()])
@@ -733,7 +765,7 @@ fn compiled_branch_bytecode_handles_or_not_flag_null_and_member() {
         Box::new(Scalar::Value(CellKind::Number, u64::MAX.into())),
     );
     let checks3 = compiler.compile_checks(&[&cmp_null]);
-    let mut fb3 = Native;
+    let mut fb3 = Native(&slices);
 
     assert_eq!(
         fb3.execute_program(&checks3, &[0.into()])

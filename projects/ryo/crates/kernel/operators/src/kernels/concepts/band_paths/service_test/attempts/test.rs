@@ -64,7 +64,7 @@ where
     let compiler = flat_tests::open_compiler(&flat, &columns);
     let attempts = RefCell::new(Vec::new());
     let reject_second = Cell::new(false);
-    let eval = Native;
+    let eval = Native(&columns);
     let emit = |pair: [RowNumber; 2], _: &mut _| {
         let mut writes = attempts.borrow_mut();
         writes.push(pair.map(u32::from));

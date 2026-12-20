@@ -6,7 +6,9 @@ use crate::compare::concepts::scalar_vm::interface::{
 };
 use crate::compare::concepts::scalar_vm::service_test::CellWorker;
 use crate::compare::types::SourceColumns;
-use crate::kernels::concepts::flat_eval::schema::ScalarProgram;
+use crate::kernels::concepts::flat_eval;
+use crate::kernels::concepts::flat_eval::interface::FlatCompilerServicePort as _;
+use crate::kernels::concepts::flat_eval::service_test as flat_tests;
 use crate::observation::interface::ObservationServicePort;
 use crate::scalar_bindings::interface::ScalarBindingsServicePort;
 use crate::scalar_selection::interface::ScalarSelectionServicePort;
@@ -25,6 +27,7 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::render_rows::interface::RenderRowsServicePort;
 use crate::render_rows::types::RenderOutcome;
 use crate::render_rows::types::RenderRequest;
+use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextId, TextLookup};
@@ -113,11 +116,13 @@ where
     where
         C: ColumnRead,
     {
-        let code = ScalarProgram::from((term, columns));
+        let flat = flat_eval::factory::new(Off);
+        let compiler = flat_tests::open_compiler(&flat, columns);
+        let code = compiler.compile_value(term);
         CellWorker::from(&self.0)
             .loan(res)
-            .row_machine(&mut AnswerBank::default())
-            .execute_program(&code, rows)
+            .row_machine(&mut AnswerBank::default())(columns)
+        .execute_program(&code, rows)
     }
     /// Test a prepared predicate against source cursors in unit tests.
     pub(crate) fn selected_pure<C>(
