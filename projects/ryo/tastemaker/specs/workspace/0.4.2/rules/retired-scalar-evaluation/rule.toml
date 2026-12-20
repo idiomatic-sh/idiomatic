@@ -78,9 +78,9 @@ enum Other {
 }
 """
 then.findings = [
-    { path = "crates/kernel/operators/src/kernels/concepts/flat_eval/schema.rs", line = 2 },
-    { path = "crates/kernel/operators/src/kernels/concepts/flat_eval/schema.rs", line = 5 },
-    { path = "crates/kernel/operators/src/kernels/concepts/flat_eval/schema.rs", line = 6 },
+  { path = "crates/kernel/operators/src/kernels/concepts/flat_eval/schema.rs", line = 2 },
+  { path = "crates/kernel/operators/src/kernels/concepts/flat_eval/schema.rs", line = 5 },
+  { path = "crates/kernel/operators/src/kernels/concepts/flat_eval/schema.rs", line = 6 },
 ]
 
 [[scenarios]]
@@ -91,8 +91,8 @@ fn eval(f: impl Fn(&Scalar) -> bool) {}
 fn apply<F: for<'a> FnMut(&'a crate::compare::types::Scalar, usize)>(f: F) {}
 """
 then.findings = [
-    { path = "crates/kernel/operators/src/compare/service.rs", line = 1 },
-    { path = "crates/kernel/operators/src/compare/service.rs", line = 2 },
+  { path = "crates/kernel/operators/src/compare/service.rs", line = 1 },
+  { path = "crates/kernel/operators/src/compare/service.rs", line = 2 },
 ]
 
 [[scenarios]]
@@ -109,8 +109,8 @@ type Eval = fn(&Scalar) -> bool;
 struct Dispatch { eval: for<'a> fn(usize, term: &'a crate::compare::types::Scalar) }
 """
 then.findings = [
-    { path = "crates/kernel/operators/src/compare/service.rs", line = 1 },
-    { path = "crates/kernel/operators/src/compare/service.rs", line = 2 },
+  { path = "crates/kernel/operators/src/compare/service.rs", line = 1 },
+  { path = "crates/kernel/operators/src/compare/service.rs", line = 2 },
 ]
 
 [[scenarios]]
