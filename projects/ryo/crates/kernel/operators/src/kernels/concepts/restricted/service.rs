@@ -17,6 +17,7 @@ use crate::operator_catalog::collections::operators::antijoin::types::AntijoinSh
 use crate::operator_catalog::collections::operators::union::types::{UnionColumns, UnionSource};
 use crate::operator_catalog::concepts::output_binding::interface::OutputBindingServicePort;
 use crate::operator_catalog::concepts::output_binding::interface::UnionOutput;
+use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::AntijoinArguments;
 use crate::prepare::types::BoundNode;
@@ -31,6 +32,8 @@ use crate::steps::types::PlanNodeId;
 use instrumentation::{Instruments, MeasurementCount};
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table_columns::interface::TableColumnsServicePort;
+use ryo_table::table_read::interface::TableReadServicePort;
 use ryo_table::table_write::interface::TableWriteServicePort as _;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
@@ -242,20 +245,17 @@ impl<
                 FrameLoan(&mut *self.session.buffers),
             ))
             .temporary_writer(WriterSlot::Output(id), &node.shape, rows)?;
-            let outcome = O::Pair::from((
+            let outcome = pair_antijoin::<O, _, _, _>(
                 self.session.owner.pair_policy(),
                 &left_read,
                 right,
-                [],
                 &mut writer,
-            ))
-            .antijoin(
                 args,
                 AntijoinShapes {
                     left: left_shape,
                     right: right_shape,
                 },
-                domain.into(),
+                domain,
             );
             self.session
                 .buffers
@@ -280,6 +280,25 @@ impl<
         );
         result
     }
+}
+
+/// Bind `O::Pair` through named reader parameters so GAT outlives resolve on 1.97+.
+fn pair_antijoin<'p, O, L, R, W>(
+    policy: &'p O::Policy,
+    left: &'p L,
+    right: &'p R,
+    writer: &'p mut W,
+    args: &AntijoinArguments,
+    shapes: AntijoinShapes<'_>,
+    domain: FileDomain,
+) -> Result<(), OperatorFault>
+where
+    O: PairedBindingServicePort + 'p,
+    L: TableColumnsServicePort + 'p,
+    R: TableReadServicePort + 'p,
+    W: RowWriteServicePort + 'p,
+{
+    O::Pair::from((policy, left, right, [], writer)).antijoin(args, shapes, domain.into())
 }
 
 impl<I, O, S: Tables> FrameAccessServicePort
