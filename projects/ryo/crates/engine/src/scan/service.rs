@@ -16,6 +16,7 @@ use super::constants::{
     WIRE_OUTCOME_REUSED, WIRE_OUTCOME_SKIPPED,
 };
 use crate::scan::interface::ScanServicePort;
+use ryo_table::table::types::TableOrdinal;
 
 use super::interface::{
     CrossFileSinkServicePort, ScanPreparationServicePort, ScanSessionServicePort,
@@ -319,7 +320,7 @@ where
         let lang_count = shared.frozen.vocabularies.len();
         let mut workers = Vec::with_capacity(lang_count);
         for lang_idx in 0_usize..lang_count {
-            let lang_num = LanguageNumber::from(u32::try_from(lang_idx).unwrap_or(u32::MAX));
+            let lang_num = LanguageNumber::from(TableOrdinal::from_index(lang_idx).0);
             let active = shared
                 .frozen
                 .target_languages

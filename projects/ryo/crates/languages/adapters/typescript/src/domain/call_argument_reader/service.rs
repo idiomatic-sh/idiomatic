@@ -15,6 +15,7 @@ use ryo_language::Integer;
 use ryo_language::PointName;
 use ryo_language::Position;
 use ryo_language::RowsServicePort;
+use ryo_language::SignedCellCount;
 use ryo_language::Symbol;
 
 /// Reads call argument reader with the dependencies selected for this worker.
@@ -123,7 +124,7 @@ where
                 for (position, argument) in reader.arguments_of(file, at).enumerate() {
                     rows.write(CallArgumentRow {
                         call: reader.views.node_cell(file, at),
-                        position: Integer::from(i64::try_from(position).unwrap_or(i64::MAX)),
+                        position: Integer::from(SignedCellCount::from_index(position).0),
                         expression: reader.views.node_cell(file, argument),
                         passes: reader.passed(file, &mut words, argument),
                         file: file.file,

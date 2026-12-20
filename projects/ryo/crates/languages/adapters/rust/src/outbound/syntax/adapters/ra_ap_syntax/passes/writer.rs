@@ -28,6 +28,7 @@ use crate::domain::numeric_literals::types::NumberValue;
 use crate::domain::numeric_literals::types::Radix;
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::LexemeText;
+use ryo_language::TableOrdinal;
 
 use ra_ap_parser::LexedStr;
 use ra_ap_parser::TopEntryPoint;
@@ -182,7 +183,7 @@ impl<B: OutputServicePort> EmitServicePort for B {
                 cursor.next = Position::from(u32::from(cursor.next).saturating_add(1));
                 let end = Offset::from(
                     u32::from(cursor.position)
-                        .saturating_add(u32::try_from(usize::from(*length)).unwrap_or(u32::MAX)),
+                        .saturating_add(TableOrdinal::from_index(usize::from(*length)).0),
                 );
                 let from = usize::try_from(u32::from(cursor.position)).unwrap_or(usize::MAX);
                 let to = usize::try_from(u32::from(end)).unwrap_or(usize::MAX);
@@ -354,8 +355,7 @@ impl<I: Instruments, B: OutputServicePort> SourceStreamServicePort for RustPasse
                     Step::Error(msg, pos) if bom_len > 0 => Step::Error(
                         msg,
                         Offset::from(
-                            u32::from(pos)
-                                .saturating_add(u32::try_from(bom_len).unwrap_or(u32::MAX)),
+                            u32::from(pos).saturating_add(TableOrdinal::from_index(bom_len).0),
                         ),
                     ),
                     other @ (Step::Enter(_) | Step::Token(..) | Step::Exit | Step::Error(..)) => {

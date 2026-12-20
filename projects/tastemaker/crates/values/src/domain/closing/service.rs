@@ -33,7 +33,7 @@ fn depth_of(directory: &RepoPath) -> DirectoryDepth {
     if directory.0.is_empty() {
         DirectoryDepth(0)
     } else {
-        DirectoryDepth(u32::try_from(directory.0.split('/').count()).unwrap_or(u32::MAX))
+        DirectoryDepth(directory.0.split('/').count())
     }
 }
 
@@ -103,9 +103,9 @@ pub fn facts(
         .into_iter()
         .collect();
     closings.placed = placed.keys().cloned().collect();
-    let mut stray = 0_u32;
+
     for (number, (directory, owners)) in closed.into_iter().enumerate() {
-        let group = GroupNumber(u32::try_from(number).unwrap_or(u32::MAX));
+        let group = GroupNumber(number);
         closings.directories.push(ClosedDirectory {
             group,
             directory: directory.clone(),
@@ -121,12 +121,11 @@ pub fn facts(
         });
         for file in beneath(&workspace.files, directory) {
             closings.candidates.push(EnclosedFile {
-                stray: StrayNumber(stray),
+                stray: StrayNumber(closings.candidates.len()),
                 group,
                 path: file.clone(),
                 home: prefix_of(&parent(file).unwrap_or_default()),
             });
-            stray = stray.saturating_add(1);
         }
         for instance in instances.iter().filter(|instance| {
             **instance != directory && containment(instance, directory) == Containment::Inside
@@ -155,16 +154,10 @@ pub fn findings(
     ordered.sort();
     let mut found = Vec::new();
     for each in ordered {
-        let Some(candidate) = closings
-            .candidates
-            .get(usize::try_from(each.stray.0).unwrap_or(usize::MAX))
-        else {
+        let Some(candidate) = closings.candidates.get(each.stray.0) else {
             continue;
         };
-        let Some(group) = closings
-            .directories
-            .get(usize::try_from(candidate.group.0).unwrap_or(usize::MAX))
-        else {
+        let Some(group) = closings.directories.get(candidate.group.0) else {
             continue;
         };
         let Some(owning) = group

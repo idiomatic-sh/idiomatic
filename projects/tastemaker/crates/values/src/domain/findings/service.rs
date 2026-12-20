@@ -78,11 +78,10 @@ pub fn spanning(text: SourceText<'_>, start: ByteOffset, end: ByteOffset) -> Opt
             .chars()
             .count()
             + 1;
-        // A line or column past what 32 bits count saturates.
-        Some((
-            Line(u32::try_from(line).unwrap_or(u32::MAX)),
-            Column(u32::try_from(column).unwrap_or(u32::MAX)),
-        ))
+        let (Ok(line), Ok(column)) = (u32::try_from(line), u32::try_from(column)) else {
+            return None;
+        };
+        Some((Line(line), Column(column)))
     };
     let (start_line, start_column) = position(start)?;
     let (end_line, end_column) = position(end)?;
@@ -113,11 +112,10 @@ pub fn indexed_span(
             .and_then(|index| source.starts.get(index));
         let from = usize::try_from(from.copied().unwrap_or_default()).unwrap_or(usize::MAX);
         let column = source.text.get(from..offset.0)?.chars().count() + 1;
-        // A line or column past what 32 bits count saturates.
-        Some((
-            Line(u32::try_from(after.max(1)).unwrap_or(u32::MAX)),
-            Column(u32::try_from(column).unwrap_or(u32::MAX)),
-        ))
+        let (Ok(line), Ok(column)) = (u32::try_from(after.max(1)), u32::try_from(column)) else {
+            return None;
+        };
+        Some((Line(line), Column(column)))
     };
     let (start_line, start_column) = position(start)?;
     let (end_line, end_column) = position(end)?;

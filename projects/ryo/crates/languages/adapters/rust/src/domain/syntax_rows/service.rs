@@ -22,6 +22,7 @@ use ryo_language::Instruments;
 use ryo_language::NameText;
 use ryo_language::PointName;
 use ryo_language::SyntaxErrorRow;
+use ryo_language::TableOrdinal;
 use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort as ElementReads;
 use ryo_language::author::concepts::symbol_table::types::SymbolText;
 
@@ -146,7 +147,7 @@ impl<I: Instruments, V: FileViewServicePort, E: ElementReads, C: Cells> SyntaxRo
             .flat_map(move |_| self.ports.elements.diagnostics(tree.elements).enumerate())
             .map(move |(index, diagnostic)| {
                 let _span = &scope;
-                let number = ChildOrdinal::from(u32::try_from(index).unwrap_or(u32::MAX));
+                let number = ChildOrdinal::from(TableOrdinal::from_index(index).0);
                 let phase = self.ports.view.intern_derived(
                     symbols,
                     tree.source,

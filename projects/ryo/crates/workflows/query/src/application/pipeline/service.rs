@@ -152,6 +152,7 @@ use ryo_relations::cells::types::FileId;
 use ryo_relations::description::interface::DescriptionServicePort as _;
 use ryo_relations::description::types::HostedRelation;
 use ryo_ryoql::ryo_ql_syntax::schema::{CatalogIdentity, QueryModuleCatalog, RyoQlQuery};
+use ryo_table::table::types::TableOrdinal;
 use ryo_table::table::types::{Count, NameText};
 use ryo_table::tables::types::WorkerShare;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
@@ -741,7 +742,7 @@ fn build_scan_file<'a, G>(
         OnDiskReadOutcome::NotNeeded => (held_file_read(prepared.held), prepared.held.executable),
     };
     ScanFile {
-        file: FileId::from(u32::try_from(usize::from(file_index)).unwrap_or(u32::MAX)),
+        file: FileId::from(TableOrdinal::from_index(usize::from(file_index)).0),
         path: SourcePath::from(prepared.held.path.as_ref()),
         language: prepared.file_lang,
         read: file_read,
@@ -871,10 +872,7 @@ fn find_held_file_index(slot_files: &[HeldFile], target: SourcePath<'_>) -> Opti
 fn build_path_index(paths: &[FilePath]) -> BTreeMap<FilePath, FileId> {
     let mut path_index = BTreeMap::new();
     for (idx, path) in paths.iter().enumerate() {
-        let _prev = path_index.insert(
-            path.clone(),
-            FileId::from(u32::try_from(idx).unwrap_or(u32::MAX)),
-        );
+        let _prev = path_index.insert(path.clone(), FileId::from(TableOrdinal::from_index(idx).0));
     }
     path_index
 }
@@ -1019,9 +1017,8 @@ impl<E: PipelineEnv, O: SlotObserverSessionServicePort> SlotProjectReader<'_, E,
         );
         let mut project_reach = Vec::with_capacity(rule_count);
         for idx in 0_usize..rule_count {
-            project_reach.push(
-                population.per_file(RuleOrdinal::from(u32::try_from(idx).unwrap_or(u32::MAX))),
-            );
+            project_reach
+                .push(population.per_file(RuleOrdinal::from(TableOrdinal::from_index(idx).0)));
         }
         let plan = self
             .service
@@ -1063,7 +1060,7 @@ impl<E: PipelineEnv, O: SlotObserverSessionServicePort> SlotProjectReader<'_, E,
         let mut vocabs = Vec::with_capacity(connections.len());
         for (idx, conn) in connections.iter().enumerate() {
             vocabs.push(TransferVocabulary {
-                language: LanguageNumber::from(u32::try_from(idx).unwrap_or(u32::MAX)),
+                language: LanguageNumber::from(TableOrdinal::from_index(idx).0),
                 reasons: conn.as_ref().walk.unknown_reasons(),
             });
         }
@@ -1085,12 +1082,14 @@ impl<E: PipelineEnv, O: SlotObserverSessionServicePort> SlotProjectReader<'_, E,
         let screen_langs = lang_plan.build_screen_languages(inputs.prepared_languages);
         let scan_vocabs = self.collect_scan_vocabs();
         let mut source_words = Vec::with_capacity(scan_vocabs.len());
-        for idx in 0_usize..scan_vocabs.len() {
+        let languages =
+            u32::try_from(scan_vocabs.len()).map_err(|error| PipelineError::Execution {
+                reason: error.to_string().into(),
+            })?;
+        for idx in 0..languages {
             source_words.push(
                 self.service
-                    .build_source_words(SourceWordsLanguage::Language(LanguageNumber::from(
-                        u32::try_from(idx).unwrap_or(u32::MAX),
-                    ))),
+                    .build_source_words(SourceWordsLanguage::Language(LanguageNumber::from(idx))),
             );
         }
         let fallback_words = self
@@ -1477,7 +1476,11 @@ impl<E: PipelineEnv, O: SlotObserverSessionServicePort> SlotProjectReader<'_, E,
     where
         E: 'p,
     {
-        let shard_limit = JobCount::from(u32::try_from(routed.shards.len()).unwrap_or(u32::MAX));
+        let shard_limit = JobCount::from(u32::try_from(routed.shards.len()).map_err(|error| {
+            PipelineError::Execution {
+                reason: error.to_string().into(),
+            }
+        })?);
         let transfer_vocab = self.collect_transfer_vocab();
         *self
             .shards
@@ -1695,8 +1698,7 @@ impl<E: PipelineEnv, O: SlotObserverSessionServicePort> SlotProjectReader<'_, E,
                 continue;
             }
             let file_id = FileId::from(
-                u32::try_from(slot.files.len().saturating_add(extra_paths.len()))
-                    .unwrap_or(u32::MAX),
+                TableOrdinal::from_index(slot.files.len().saturating_add(extra_paths.len())).0,
             );
             extra_paths.push(path.clone());
             if let Some(overlay) = slot.listed.overlays.get(path) {
@@ -2566,7 +2568,7 @@ fn build_request_files<'a>(
         .iter()
         .enumerate()
         .map(|(idx, held)| {
-            let file_id = FileId::from(u32::try_from(idx).unwrap_or(u32::MAX));
+            let file_id = FileId::from(TableOrdinal::from_index(idx).0);
             let effective_failure = held
                 .failure
                 .as_ref()
@@ -3359,10 +3361,11 @@ impl<E: PipelineEnv> PipelineService<E> {
         let description = self.domain.catalog.description();
         let mut wanted_project_rels: BTreeSet<Relation> = BTreeSet::new();
         for closed in closed_rules {
-            for base in ProgramBasesView::from((programs, closed.rule))
-                .0
-                .unwrap_or(&[])
-            {
+            let Ok(bases) = ProgramBasesView::from((programs, closed.rule)).0 else {
+                // A refused rule has no admitted bases to schedule.
+                continue;
+            };
+            for base in bases {
                 if let RelationLookup::Found(rel) = self
                     .domain
                     .catalog
@@ -3379,7 +3382,7 @@ impl<E: PipelineEnv> PipelineService<E> {
         let connections = self.parts.language.connections();
         let mut needs = ClosedProjectNeeds::default();
         for (idx, conn) in connections.iter().enumerate() {
-            let lang_num = LanguageNumber::from(u32::try_from(idx).unwrap_or(u32::MAX));
+            let lang_num = LanguageNumber::from(TableOrdinal::from_index(idx).0);
             for &rel in &wanted_project_rels {
                 if !matches!(conn.as_ref().project.coverage(rel), Coverage::Absent(_)) {
                     let _ins_manifest = needs.manifest_languages.insert(lang_num);
@@ -4408,11 +4411,11 @@ impl<E: PipelineEnv> PipelineService<E> {
         }
         let description = self.domain.catalog.description();
         for rule_idx in 0_usize..slot.specs.len() {
-            let ordinal = RuleOrdinal::from(u32::try_from(rule_idx).unwrap_or(u32::MAX));
-            for base in ProgramBasesView::from((loaded_programs, ordinal))
-                .0
-                .unwrap_or(&[])
-            {
+            let ordinal = RuleOrdinal::from(TableOrdinal::from_index(rule_idx).0);
+            let Ok(bases) = ProgramBasesView::from((loaded_programs, ordinal)).0 else {
+                continue;
+            };
+            for base in bases {
                 let base_name = NameRef::from(base.name.as_ref());
                 match self.domain.catalog.relation_named(base_name) {
                     RelationLookup::Found(relation) => {
@@ -4707,7 +4710,7 @@ fn group_cross_file_requests(
             existing
         } else {
             let next = cf_groups.len();
-            let place = RequestPlace::from(u32::try_from(next).unwrap_or(u32::MAX));
+            let place = RequestPlace::from(TableOrdinal::from_index(next).0);
             let _prev = cf_group_map.insert(key.clone(), next);
             cf_groups.push(CrossFileGroup {
                 files: key.0,

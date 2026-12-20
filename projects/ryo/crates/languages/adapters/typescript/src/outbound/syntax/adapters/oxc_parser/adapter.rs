@@ -49,6 +49,7 @@ use ryo_language::NameText;
 use ryo_language::Offset;
 use ryo_language::PointName;
 use ryo_language::SyntaxAcceptance;
+use ryo_language::TableOrdinal;
 use ryo_language::TreeReadServicePort as TreeRead;
 use ryo_language::author::concepts::decoded::interface::DecodedServicePort as Decoded;
 use ryo_language::author::concepts::source_trees::interface::SourceTreesServicePort as Trees;
@@ -97,7 +98,7 @@ impl<'a> Visit<'a> for ArenaState<'_> {
             PropIndex(NO_INDEX)
         };
         let sem_node_id = if self.track_nodes == TrackNodes::Yes {
-            SemanticNodeIndex(u32::try_from(kind.node_id().index()).unwrap_or(NO_INDEX))
+            SemanticNodeIndex(TableOrdinal::from_index(kind.node_id().index()).0)
         } else {
             SemanticNodeIndex(NO_INDEX)
         };
@@ -596,9 +597,8 @@ impl<
         let source = self.source.readable_text(script.text).0;
         let source_str = <&str>::from(source);
         let source_type = schemas::source_type_of(script.dialect);
-        let readable = Offset::from(u32::try_from(source_str.len()).unwrap_or(u32::MAX));
-        let length =
-            Offset::from(u32::try_from(<&[u8]>::from(script.text).len()).unwrap_or(u32::MAX));
+        let readable = Offset::from(TableOrdinal::from_index(source_str.len()).0);
+        let length = Offset::from(TableOrdinal::from_index(<&[u8]>::from(script.text).len()).0);
         let root = {
             let allocator = arena::take_allocator(buffers);
             let parsed = Parser::new(&allocator, source_str, source_type)

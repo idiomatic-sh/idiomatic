@@ -64,7 +64,6 @@ pub(super) fn sync_base(bank: &mut AnswerBank, dictionary: &Dictionary) {
     bank.dynamic_base.clear();
     bank.dynamic_local.clear();
     bank.dirty_dynamic_base.clear();
-    bank.base_count =
-        BaseSymbolCount(u32::try_from(u64::from(TextCount::from(current))).unwrap_or(u32::MAX));
+    bank.base_count = BaseSymbolCount(u64::from(TextCount::from(current)));
     bank.base = Some(current.clone());
 }

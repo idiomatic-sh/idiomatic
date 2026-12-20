@@ -18,6 +18,7 @@ use cssparser::{Delimiter, ParseError, ParseErrorKind, Parser, Token};
 use ryo_language::NameText;
 use ryo_language::Offset;
 use ryo_language::ReportText;
+use ryo_language::TableOrdinal;
 use std::fmt::Write as _;
 
 /// A token of the library.
@@ -250,7 +251,7 @@ fn text_slice(text: &TextBuffer, range: TextRange) -> &str {
 
 /// The offset in the file of a place of the readable stylesheet slice.
 pub(super) fn offset(base: TextIndex, at: TextIndex) -> Offset {
-    Offset::from(u32::try_from(base.0 + at.0).unwrap_or(u32::MAX))
+    Offset::from(TableOrdinal::from_index(base.0 + at.0).0)
 }
 
 /// Where the parser is, in bytes from the start of its text.

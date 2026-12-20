@@ -6,6 +6,7 @@ use crate::domain::paths::types::RepoPathSet;
 use ryo_language::FileId;
 use ryo_language::Instruments;
 use ryo_language::PointName;
+use ryo_language::TableOrdinal;
 use ryo_language::author::types::FilePath;
 
 /// Resolves manifest numbers using the reader's worker.
@@ -36,14 +37,16 @@ impl<I: Instruments> LinkStateServicePort for LinkStateService<I> {
                 let listed = names
                     .into_iter()
                     .map(|name| {
-                        let index = files
-                            .binary_search_by(|file| file.as_ref().cmp(&*name.0))
-                            .unwrap_or_else(|_| {
-                                let assigned = next;
-                                next += 1;
-                                assigned
-                            });
-                        (name, FileId::from(u32::try_from(index).unwrap_or(u32::MAX)))
+                        let index = if let Ok(found) =
+                            files.binary_search_by(|file| file.as_ref().cmp(&*name.0))
+                        {
+                            found
+                        } else {
+                            let assigned = next;
+                            next += 1;
+                            assigned
+                        };
+                        (name, FileId::from(TableOrdinal::from_index(index).0))
                     })
                     .collect();
                 Located {

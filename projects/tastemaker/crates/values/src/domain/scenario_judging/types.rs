@@ -8,11 +8,11 @@ pub struct ScenarioNumber(pub u32);
 /// The number a finding has among the findings of the scenarios one verdict call judges: rows are sets, so two equal
 /// findings are two rows only by it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct FindingNumber(pub u32);
+pub struct FindingNumber(pub usize);
 
 /// The place a rule has in a scenario's `only`, from zero.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct OnlyPlace(pub u32);
+pub struct OnlyPlace(pub usize);
 
 /// A rule's id as the verdict compares it: blank for the rule a scenario proves, else, for a found finding, the expected
 /// rule the found one ends with, else the whole id.

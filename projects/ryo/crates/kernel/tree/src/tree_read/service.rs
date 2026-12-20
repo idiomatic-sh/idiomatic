@@ -19,6 +19,7 @@ use crate::tree_write::interface::TreeWriteServicePort;
 use fmt::{Arguments, Debug, Formatter, Result as FmtResult};
 use instrumentation::{Instruments, PointName};
 use ryo_table::row_lookup::types::ColumnIndex;
+use ryo_table::table::types::TableOrdinal;
 use ryo_table::table::types::{ByteSpan, Count, NameText, Offset, Position};
 use std::fmt::{self, Write as _};
 use std::ops::{Index, Range};
@@ -32,7 +33,7 @@ fn slot(id: Position) -> StorageIndex {
 
 /// Saturating grammar position assigned to an element slot.
 fn position(index: StorageIndex) -> Position {
-    Position::from(u32::try_from(index).unwrap_or(u32::MAX))
+    Position::from(TableOrdinal::from_index(index).0)
 }
 
 /// Borrow the source-order children of one element directly from tree columns.

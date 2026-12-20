@@ -111,12 +111,7 @@ impl From<SelectorSchema> for Selector {
 
 /// Reads an optional list of selector tables as the core's selectors, none when absent.
 fn selectors(list: Option<Vec<SelectorSchema>>) -> Selectors {
-    Selectors(
-        list.unwrap_or_default()
-            .into_iter()
-            .map(Selector::from)
-            .collect(),
-    )
+    Selectors(list.into_iter().flatten().map(Selector::from).collect())
 }
 
 /// A value as TOML gives it, read into the core's.
@@ -156,10 +151,10 @@ fn inline(written: &Value) -> toml_edit::Value {
     match written {
         Value::Text(text) => toml_edit::Value::from(&*text.0),
         Value::Whole(number) => toml_edit::Value::from(number.0),
-        Value::Float(text) => text
-            .0
-            .parse::<toml_edit::Value>()
-            .unwrap_or_else(|_unparsed| toml_edit::Value::from(&*text.0)),
+        Value::Float(text) => match text.0.parse::<toml_edit::Value>() {
+            Ok(value) => value,
+            Err(_) => toml_edit::Value::from(&*text.0),
+        },
         Value::Flag(FlagValue::Yes) => toml_edit::Value::from(true),
         Value::Flag(FlagValue::No) => toml_edit::Value::from(false),
         Value::List(items) => {
@@ -234,7 +229,9 @@ fn kebab_key(key: &str, what: &str) -> Result<(), ManifestError> {
 
 /// Reads an entry's `params` table, refusing a param whose name is not kebab-case.
 fn params(map: Option<BTreeMap<String, ParamValueSchema>>) -> Result<ParamValues, ManifestError> {
-    let map = map.unwrap_or_default();
+    let Some(map) = map else {
+        return Ok(ParamValues(BTreeMap::new()));
+    };
     for name in map.keys() {
         kebab_key(name, "param")?;
     }
@@ -678,7 +675,11 @@ impl TryFrom<CompositionSchema> for Composition {
                 },
             ));
         }
-        let count = |value: usize| Amount(u32::try_from(value).unwrap_or(u32::MAX));
+        let count = |value: usize| {
+            u32::try_from(value)
+                .map(Amount)
+                .map_err(|error| shape(format!("too many ordering entries: {error}")))
+        };
         Ok(Self {
             closed: match schema.closed {
                 Some(false) => ClosedChoice::Open,
@@ -732,8 +733,8 @@ impl TryFrom<CompositionSchema> for Composition {
                 })
                 .collect(),
             ordering: Ordering {
-                layers: count(schema.layers.len()),
-                independent: count(schema.independent.len()),
+                layers: count(schema.layers.len())?,
+                independent: count(schema.independent.len())?,
                 acyclic: if schema.acyclic {
                     Acyclicity::Written
                 } else {
@@ -2224,7 +2225,7 @@ pub(super) fn add_entry(text: &FileText, entry: &EntryDraft) -> Result<FileText,
             toml_edit::Value::Array(items) => Some(
                 items
                     .iter()
-                    .map(|each| each.as_str().unwrap_or_default().to_owned())
+                    .map(|each| each.as_str().unwrap_or("").to_owned())
                     .collect(),
             ),
             toml_edit::Value::Integer(_)

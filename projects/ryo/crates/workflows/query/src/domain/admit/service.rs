@@ -26,6 +26,7 @@ use ryo_programs::load::errors::RuleRefusal;
 use ryo_relations::description::types::{HostKind, HostedRelation, LanguageName};
 use ryo_ryoql::ryo_ql_syntax::schema::QueryModuleCatalog;
 use ryo_table::table::types::Count;
+use ryo_table::table::types::TableOrdinal;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Computes the canonical [`HostSchemaKey`] for a validated set of host relation declarations.
@@ -195,7 +196,9 @@ where
             SourceLanguage::Named(name) => {
                 for (idx, language) in languages.iter().enumerate() {
                     if language.as_ref() == name.as_ref() {
-                        let raw = u32::try_from(idx).unwrap_or(u32::MAX);
+                        let raw = u32::try_from(idx).map_err(|_overflow| {
+                            AdmitError::SourceLanguage { name: name.clone() }
+                        })?;
                         return Ok(ResolvedSourceLanguage::Fixed(LanguageNumber::from(raw)));
                     }
                 }
@@ -208,7 +211,7 @@ where
         let mut ids = Vec::with_capacity(rules.len());
         let mut by_id = BTreeMap::new();
         for (idx, rule) in rules.iter().enumerate() {
-            let ordinal = RuleOrdinal::from(u32::try_from(idx).unwrap_or(u32::MAX));
+            let ordinal = RuleOrdinal::from(TableOrdinal::from_index(idx).0);
             ids.push(rule.id.clone());
             let _prev = by_id.insert(rule.id.clone(), ordinal);
         }

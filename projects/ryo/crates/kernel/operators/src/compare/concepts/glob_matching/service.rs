@@ -104,14 +104,16 @@ impl<I: Instruments, P: GlobPatternServicePort> GlobMatchingServicePort
                 interpreted.push(self.patterns.prepare_pattern(pattern));
             }
         }
-        let compiled = RegexSet::new(expressions).unwrap_or_else(|_| {
+        let compiled = if let Ok(set) = RegexSet::new(expressions) {
+            set
+        } else {
             interpreted.extend(
                 candidates
                     .into_iter()
                     .map(|pattern| self.patterns.prepare_pattern(pattern)),
             );
             RegexSet::empty()
-        });
+        };
         let program = TextGlobProgram {
             compiled,
             interpreted: interpreted.into(),

@@ -46,6 +46,7 @@ use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::Count;
 use ryo_table::table::types::NameText;
+use ryo_table::table::types::TableOrdinal;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -308,7 +309,7 @@ impl<I: Instruments> BindingMergeServicePort for BindingMergeService<I> {
                     .map(|(dense_index, attempt)| {
                         let dense_ordinal =
                             dense_ordinals.get(dense_index).copied().unwrap_or_else(|| {
-                                RuleOrdinal::from(u32::try_from(dense_index).unwrap_or(u32::MAX))
+                                RuleOrdinal::from(TableOrdinal::from_index(dense_index).0)
                             });
                         Some(publish_one_attempt(
                             attempt,

@@ -2,7 +2,7 @@
 
 | Area | Addressed | Still open |
 |---|---:|---:|
-| [TM tool bugs](#tm-tool-bugs) | 8 | 0 |
+| [TM tool bugs](#tm-tool-bugs) | 8 | 1 |
 | [TM tool updates](#tm-tool-updates) | 1 | 14 |
 | [Asset bugs](#asset-bugs) | 137 | 28 |
 | [Asset updates](#asset-updates) | 4 | 11 |
@@ -12,6 +12,8 @@ Counts come from all checked and unchecked entries in each section, including pr
 Use the tool sections for behavior shared across projects. Use the asset sections for rules, specs, templates and the checks that consume them. Label the actual owner where a failure crosses that boundary. Update the existing entry with the smallest reproduction, the result and a delivery link. Linked titles preserve the original evidence, including the [isolated provider reproduction](https://github.com/idiomatic-sh/idiomatic/blob/718d9b2196be9357e58a338b9a6937132f75a6c7/tools/perf/e2e-gate/TASTEMAKER.md#reproduce-the-provider-case). [Ryo’s plan](PLAN.md) tracks the migration.
 
 ## TM tool bugs
+
+- [ ] **A spec update gives two conditions the same ID.** In a disposable copy of `52d03bbf5`, run `tm update` in `projects/tastemaker` with TM 0.1.12. Move the now unreferenced `tastemaker/templates/cargo-workspace/0.14.3` outside the package in that copy and run `tm check`. The checker exits 2 before reporting findings because two rules share `condition:projects/tastemaker/crates/core/cases`. Verify both conditions run independently after updating the specs.
 
 - [x] **A path filter defeats report reuse.** [TM #1133](https://github.com/idiomatic-sh/idiomatic/pull/1133) · Verified locally. Save a complete answer even for a scoped check. Recheck template comparisons when their inputs change. A cold run still needs the workspace.
 - [x] **An empty token discards a file’s incremental cache record.** [Ryo #1134](https://github.com/idiomatic-sh/idiomatic/pull/1134) · Verified locally. Preserve the absent-text marker. Real worker symbols still require a fresh read. Changes outside a selected directory can affect findings inside it.

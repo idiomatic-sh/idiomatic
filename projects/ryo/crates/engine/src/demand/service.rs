@@ -37,6 +37,7 @@ use ryo_programs::bind::types::TreeNeed;
 use ryo_relations::catalog::types::Relation;
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::Count;
+use ryo_table::table::types::TableOrdinal;
 use ryo_tree::tree_read::types::Presence;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -71,7 +72,7 @@ fn full_columns(target: DemandRelation) -> Demand {
         return Demand::Exists;
     }
     let cols: Box<[ColumnNumber]> = (0_usize..width)
-        .map(|idx| ColumnNumber::from(u32::try_from(idx).unwrap_or(u32::MAX)))
+        .map(|idx| ColumnNumber::from(TableOrdinal::from_index(idx).0))
         .collect();
     Demand::Columns(ColumnSet(cols))
 }

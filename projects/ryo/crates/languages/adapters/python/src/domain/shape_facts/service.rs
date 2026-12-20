@@ -9,6 +9,7 @@ use crate::domain::expression_shapes::types::{ShapeToken, ShapeTokenMatch};
 use crate::domain::extras::types::Extra;
 use crate::domain::labels::types::Field;
 use crate::domain::model::interface::ModelServicePort;
+use ryo_language::TableOrdinal;
 
 use crate::domain::model::types::KeyTableState;
 use crate::domain::model_names::interface::NameBatchServicePort;
@@ -428,7 +429,7 @@ impl<
         for (id, node) in file.tree.nodes.iter().enumerate().rev() {
             let at = self.nodes.table_id(
                 file.tree.segments,
-                Position::from(u32::try_from(id).unwrap_or(u32::MAX)),
+                Position::from(TableOrdinal::from_index(id).0),
             );
             let bits = Element::from((file.table, at)).kind;
             let kind = syntax_types::kind_of(bits);

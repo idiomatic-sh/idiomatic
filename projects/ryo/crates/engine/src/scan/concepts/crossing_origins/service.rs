@@ -21,6 +21,7 @@ use ryo_relations::catalog::types::NodeExtent;
 use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::TableOrdinal;
 use ryo_table::table::types::{CellKind, CellWord, Count, Position, RowCount, RowNumber};
 use ryo_table::table_write::interface::TableWriteServicePort as _;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
@@ -123,7 +124,7 @@ fn identify_crossing(
         bound: canonicalize_bound(bound, binding, &crossing.bound)?,
         keys: canonicalize_keys(&crossing.keys),
     };
-    let next_id = u32::try_from(registry.outputs.len()).unwrap_or(u32::MAX);
+    let next_id = registry.outputs.len();
     Some(
         *registry
             .outputs
@@ -432,7 +433,7 @@ where
         match extent {
             NodeExtent::Own => FileSummary::from(tree).own_end,
             NodeExtent::Embedded => Position::from(
-                u32::try_from(usize::from(FileSummary::from(tree).elements)).unwrap_or(u32::MAX),
+                TableOrdinal::from_index(usize::from(FileSummary::from(tree).elements)).0,
             ),
         }
     }

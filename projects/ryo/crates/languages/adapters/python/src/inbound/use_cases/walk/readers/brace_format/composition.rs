@@ -12,6 +12,7 @@ use crate::domain::literal_facts::types::StringValue;
 use crate::domain::model::types::TextBuffer;
 use crate::domain::model_names::interface::NameBatchServicePort;
 use crate::inbound::use_cases::walk::readers::ProjectionReader;
+use ryo_language::SignedCellCount;
 
 use crate::domain::literal_facts::types::StringValueMatch;
 use crate::domain::model_view::types::PythonFile;
@@ -86,10 +87,10 @@ fn counts(result: Option<&BraceFormatResult>) -> FieldCounts {
         };
     };
     FieldCounts {
-        automatic: Integer::from(i64::try_from(parsed.automatic_count.0).unwrap_or(i64::MAX)),
-        indexed: Integer::from(i64::try_from(parsed.indexed_count.0).unwrap_or(i64::MAX)),
-        keyword: Integer::from(i64::try_from(parsed.keyword_count.0).unwrap_or(i64::MAX)),
-        nested: Integer::from(i64::try_from(parsed.nested_field_count.0).unwrap_or(i64::MAX)),
+        automatic: Integer::from(SignedCellCount::from_index(parsed.automatic_count.0).0),
+        indexed: Integer::from(SignedCellCount::from_index(parsed.indexed_count.0).0),
+        keyword: Integer::from(SignedCellCount::from_index(parsed.keyword_count.0).0),
+        nested: Integer::from(SignedCellCount::from_index(parsed.nested_field_count.0).0),
     }
 }
 
@@ -106,7 +107,7 @@ pub(crate) fn parent_ordinal(context: &BraceFieldContext) -> Integer {
     match context {
         BraceFieldContext::Literal => Integer::from(NO_PARENT),
         BraceFieldContext::FormatSpec { parent_ordinal } => {
-            Integer::from(i64::try_from(parent_ordinal.0).unwrap_or(i64::MAX))
+            Integer::from(SignedCellCount::from_index(parent_ordinal.0).0)
         }
     }
 }
@@ -120,13 +121,28 @@ fn selector_kind(selector: &BraceSelector) -> NameText<'static> {
     })
 }
 
-/// Returns the index a selector gives, or zero for a keyword.
+/// Only representable selectors supply an index. The overflow flag and
+/// original spelling identify an oversized explicit selector.
 fn selector_index(selector: &BraceSelector) -> Integer {
     match selector {
-        BraceSelector::Automatic { index, .. } | BraceSelector::Index { index, .. } => {
-            Integer::from(i64::try_from(index.0).unwrap_or(0))
+        BraceSelector::Automatic {
+            index,
+            overflow: SelectorRange::Representable,
         }
-        BraceSelector::Keyword(_) => Integer::from(0),
+        | BraceSelector::Index {
+            index,
+            overflow: SelectorRange::Representable,
+            ..
+        } => Integer::from(SignedCellCount::from_index(index.0).0),
+        BraceSelector::Keyword(_)
+        | BraceSelector::Automatic {
+            overflow: SelectorRange::Overflow,
+            ..
+        }
+        | BraceSelector::Index {
+            overflow: SelectorRange::Overflow,
+            ..
+        } => Integer::from(0),
     }
 }
 
@@ -261,7 +277,7 @@ where
             for field in &parsed.fields {
                 rows.write(BraceFormatFieldRow {
                     id: nodes.node_cell(&syntax, id),
-                    ordinal: Integer::from(i64::try_from(field.ordinal.0).unwrap_or(i64::MAX)),
+                    ordinal: Integer::from(SignedCellCount::from_index(field.ordinal.0).0),
                     context: spelling.fixed_word(words, memo, context_name(&field.context)),
                     parent_ordinal: parent_ordinal(&field.context),
                     selector_kind: spelling.fixed_word(words, memo, selector_kind(&field.selector)),

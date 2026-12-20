@@ -330,7 +330,8 @@ fn subject(question: Input) -> Result<Value, Failure> {
     if let Err(error) = &answer {
         assert!(matches!(
             error,
-            SarifError::Unparsable { .. }
+            SarifError::Encoding { .. }
+                | SarifError::Unparsable { .. }
                 | SarifError::Unlocatable { .. }
                 | SarifError::Incomplete { .. }
         ));

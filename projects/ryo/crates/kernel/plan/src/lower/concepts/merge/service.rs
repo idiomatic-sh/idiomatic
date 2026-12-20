@@ -47,6 +47,7 @@ use ryo_operators::prepare::types::RuleOrdinal;
 use ryo_operators::prepare::types::StepScope;
 use ryo_operators::steps::types::PlanNodeId;
 use ryo_operators::steps::types::StepNumber;
+use ryo_table::table::types::TableOrdinal;
 use ryo_tree::tree_read::types::Presence;
 use std::collections::BTreeMap;
 
@@ -188,7 +189,7 @@ where
             }
             existing
         } else {
-            let id = PlanNodeId::from(u32::try_from(builder.nodes.len()).unwrap_or(u32::MAX));
+            let id = PlanNodeId::from(TableOrdinal::from_index(builder.nodes.len()).0);
             let stored_inputs = key.inputs.clone();
             let stored_call = self
                 .canonicalize_stored_call(call)
@@ -226,7 +227,7 @@ where
             }
             existing
         } else {
-            let id = PlanNodeId::from(u32::try_from(builder.nodes.len()).unwrap_or(u32::MAX));
+            let id = PlanNodeId::from(TableOrdinal::from_index(builder.nodes.len()).0);
             let stored_inputs = key.inputs.clone();
             builder.nodes.push(MergedNode {
                 call: NodeCall::Owned(Box::new(call)),
@@ -326,7 +327,7 @@ where
         rule_index: RuleIndex,
         worker_rule: &WorkerRule,
     ) {
-        let dense_ordinal = RuleOrdinal::from(u32::try_from(rule_index.0).unwrap_or(u32::MAX));
+        let dense_ordinal = RuleOrdinal::from(TableOrdinal::from_index(rule_index.0).0);
         let Some(&plan_idx) = plan.indices.get(&worker_rule.rule) else {
             return;
         };

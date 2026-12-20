@@ -331,24 +331,28 @@ impl ValidateUseCaseImpl {
         .find(|kind| name == kind_file(*kind).0) else {
             return DefinitionReading::default();
         };
-        self.packages
+        let Ok(text) = self
+            .packages
             .read(&file.directory, &PackageFile(file.path.0.clone()))
-            .ok() // ignore: idiomatic.arch/no-ok-on-result - a definition whose file does not read composes nothing here: validating that definition reports why
-            .and_then(|text| self.manifest.definition(kind, &DefinitionText(text.0)).ok()) // ignore: idiomatic.arch/no-ok-on-result - a definition that does not parse composes nothing here: validating that definition reports why
-            .map(|definition| DefinitionReading {
-                composed: match &definition {
-                    Definition::Spec(spec) => shared_releases(&spec.composition),
-                    Definition::Rule(_) | Definition::Template(_) => Vec::new(),
-                },
-                written: written_workspaces(&definition)
-                    .into_iter()
-                    .map(|written| WrittenFile {
-                        path: written.path.clone(),
-                        text: FileText(written.text.0.into()),
-                    })
-                    .collect(),
-            })
-            .unwrap_or_default()
+        else {
+            return DefinitionReading::default();
+        };
+        let Ok(definition) = self.manifest.definition(kind, &DefinitionText(text.0)) else {
+            return DefinitionReading::default();
+        };
+        DefinitionReading {
+            composed: match &definition {
+                Definition::Spec(spec) => shared_releases(&spec.composition),
+                Definition::Rule(_) | Definition::Template(_) => Vec::new(),
+            },
+            written: written_workspaces(&definition)
+                .into_iter()
+                .map(|written| WrittenFile {
+                    path: written.path.clone(),
+                    text: FileText(written.text.0.into()),
+                })
+                .collect(),
+        }
     }
 
     /// The files of the package at `directory`: as the run listed them, or listed now for a package only a scenario's
@@ -592,17 +596,14 @@ impl ValidateUseCaseImpl {
                         .insert(scope.directory.clone(), held_versions(&files)),
                 );
             }
-            let offered = digesting
-                .offered
-                .get(&scope.directory)
-                .and_then(|held| {
-                    held.get(&tastemaker_values::domain::packages::types::DefinitionKey {
-                        kind: used.kind,
-                        name: used.name.clone(),
-                    })
+            let Some(offered) = digesting.offered.get(&scope.directory).and_then(|held| {
+                held.get(&tastemaker_values::domain::packages::types::DefinitionKey {
+                    kind: used.kind,
+                    name: used.name.clone(),
                 })
-                .map(Vec::as_slice)
-                .unwrap_or_default();
+            }) else {
+                return Ok(Grounds::Moved);
+            };
             if !offered.contains(&used.version)
                 || latest(&used.version, offered.iter()) != used.version
             {
@@ -902,12 +903,12 @@ impl ValidateUseCaseImpl {
         }
         let mut releases = Vec::new();
         for workspace in &workspaces {
-            let resolved = match &workspace.role {
-                Role::Root(section) => self
-                    .packages(section, &PackageRoot(Box::default()))
-                    .unwrap_or_default(),
-                Role::Local => BTreeMap::new(),
-            };
+            let mut resolved = BTreeMap::new();
+            if let Role::Root(section) = &workspace.role
+                && let Ok(packages) = self.packages(section, &PackageRoot(Box::default()))
+            {
+                resolved = packages;
+            }
             // A release the scenario's own file names is read from where that file finds the package, under a name
             // that says where: two scenarios may place different packages under one name.
             for release in shared_releases(&workspace.composition) {
@@ -968,8 +969,8 @@ impl ValidateUseCaseImpl {
         for (path, Materialized { text, origin }) in files {
             let text = if path.0.rsplit('/').next() == Some(WORKSPACE) {
                 own = OwnWorkspace::Written;
-                let parent =
-                    tastemaker_values::domain::paths::service::parent(path).unwrap_or_default();
+                let parent = tastemaker_values::domain::paths::service::parent(path)
+                    .ok_or_else(|| problem(format_args!("missing workspace path")))?;
                 let here = std::path::Path::new(&*package.0)
                     .join(&*origin.0)
                     .join(&*parent.0)
@@ -1363,13 +1364,20 @@ impl ValidateUseCaseImpl {
         // Every checked scenario's findings and expectations are hosted for one verdict call over them all.
         let mut rows = tastemaker_values::domain::scenario_judging::types::VerdictRows::default();
         let mut judged = Vec::with_capacity(scenarios.len());
+        let scenario_number = |number| {
+            u32::try_from(number)
+                .map(tastemaker_values::domain::scenario_judging::types::ScenarioNumber)
+                .map_err(|error: std::num::TryFromIntError| {
+                    crate::outbound::analysis::errors::AnalysisError::Engine {
+                        reason: error.to_string(),
+                    }
+                })
+        };
         for (number, (scenario, each)) in scenarios.iter().zip(completed).enumerate() {
             match each? {
                 ProjectJudged::Checked(report) => {
                     tastemaker_values::domain::scenario_judging::service::host(
-                        tastemaker_values::domain::scenario_judging::types::ScenarioNumber(
-                            u32::try_from(number).unwrap_or(u32::MAX),
-                        ),
+                        scenario_number(number)?,
                         scenario.own,
                         scenario.expected,
                         scenario.only,
@@ -1389,9 +1397,7 @@ impl ValidateUseCaseImpl {
                 problems.push(problem);
                 continue;
             }
-            let number = tastemaker_values::domain::scenario_judging::types::ScenarioNumber(
-                u32::try_from(number).unwrap_or(u32::MAX),
-            );
+            let number = scenario_number(number)?;
             let own = verdicts
                 .iter()
                 .filter(|verdict| {
@@ -2434,25 +2440,24 @@ impl ValidateUseCaseImpl {
     ) -> BTreeSet<Release> {
         let repository = located;
         let lock = lock_file(located.workspace());
-        repository
-            .read(&lock)
-            .ok() // ignore: idiomatic.arch/no-ok-on-result - a lock that does not read pins none (the doc above), and `check` says why
-            .and_then(|written| self.manifest.lock(&DefinitionText(written.0)).ok()) // ignore: idiomatic.arch/no-ok-on-result - a lock that does not parse pins none (the doc above), and `check` says why
-            .map(|read| {
-                read.packages
-                    .into_iter()
-                    .flat_map(|package| {
-                        package.releases.into_iter().map(move |used| Release {
-                            package: package.name.clone(),
-                            kind: used.kind,
-                            name: used.name,
-                            version: used.version,
-                            ownership: Ownership::Shared,
-                        })
-                    })
-                    .collect::<BTreeSet<_>>()
+        let Ok(written) = repository.read(&lock) else {
+            return BTreeSet::new();
+        };
+        let Ok(read) = self.manifest.lock(&DefinitionText(written.0)) else {
+            return BTreeSet::new();
+        };
+        read.packages
+            .into_iter()
+            .flat_map(|package| {
+                package.releases.into_iter().map(move |used| Release {
+                    package: package.name.clone(),
+                    kind: used.kind,
+                    name: used.name,
+                    version: used.version,
+                    ownership: Ownership::Shared,
+                })
             })
-            .unwrap_or_default()
+            .collect::<BTreeSet<_>>()
     }
 
     /// The proof of each version `asked` names, kept or made, in its order. Every version without a kept proof is proved at

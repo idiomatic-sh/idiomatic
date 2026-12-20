@@ -62,7 +62,7 @@ pub fn reach(lines: &SourceLines, text: SourceText<'_>, line: LineIndex) -> Cove
     if (1..line.0).all(|above| holds_code(lines, LineIndex(above)) == LineCode::Blank) {
         return Covered::File;
     }
-    let count = u32::try_from(lines.code.len()).unwrap_or(u32::MAX);
+    let count = lines.code.len();
     let Some(first) =
         (line.0 + 1..=count).find(|below| holds_code(lines, LineIndex(*below)) == LineCode::Code)
     else {
@@ -70,12 +70,11 @@ pub fn reach(lines: &SourceLines, text: SourceText<'_>, line: LineIndex) -> Cove
     };
     let written = text.0.split('\n').collect::<Vec<_>>();
     let indent = |at: LineIndex| {
-        let row = usize::try_from(at.0)
-            .unwrap_or(usize::MAX)
-            .checked_sub(1)
-            .and_then(|index| written.get(index))
-            .copied()
-            .unwrap_or_default();
+        let row =
+            at.0.checked_sub(1)
+                .and_then(|index| written.get(index))
+                .copied()
+                .unwrap_or_default();
         (row.len() - row.trim_start().len(), row.trim_start())
     };
     let (depth, _) = indent(LineIndex(first));
@@ -292,12 +291,11 @@ pub fn first_line(
         return None;
     };
     let text = text?;
-    let line = lines.map_or(region.start_line.0, |source| {
-        shown_line(source, SourceText(text.text.0), region).0
-    });
-    let start = text
-        .starts
-        .get(usize::try_from(line).unwrap_or(usize::MAX).checked_sub(1)?)?;
+    let line = lines.map_or(
+        usize::try_from(region.start_line.0).unwrap_or(usize::MAX),
+        |source| shown_line(source, SourceText(text.text.0), region).0,
+    );
+    let start = text.starts.get(line.checked_sub(1)?)?;
     text.text
         .get(usize::try_from(*start).unwrap_or(usize::MAX)..)?
         .lines()

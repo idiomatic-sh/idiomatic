@@ -23,6 +23,7 @@ use ryo_query::inbound::use_cases::query::types::{
     RunRequest as CoreRunRequest, SchedulerSelection, SessionReportOutput, UnreadFile,
 };
 use ryo_ryoql::ryo_ql_syntax::schema::RyoQlQuery as CoreRyoQlQuery;
+use ryo_table::table::types::TableOrdinal;
 use ryo_table::table::types::{ColumnName, RowCount};
 use std::path::PathBuf;
 
@@ -49,15 +50,17 @@ impl From<WorkerCount> for u32 {
 /// Converts a host parallelism `Count` into a positive [`WorkerCount`].
 pub(crate) fn host_worker_count() -> WorkerCount {
     let raw = usize::from(connections::host_parallelism());
-    WorkerCount::from(u32::try_from(raw).unwrap_or(u32::MAX).max(1_u32))
+    WorkerCount::from(TableOrdinal::from_index(raw).0.max(1_u32))
 }
 
 /// Clamps `asked` to `host` so oversized requests never spawn excessive OS threads.
 #[must_use = "size worker pool from clamped count"]
 pub(crate) fn clamp_to_host(asked: Workers, host: WorkerCount) -> WorkerCount {
     let cap = u32::from(host).max(1_u32);
-    let requested = u32::try_from(asked.0.get()).unwrap_or(cap);
-    WorkerCount::from(requested.min(cap).max(1_u32))
+    match u32::try_from(asked.0.get()) {
+        Ok(requested) => WorkerCount::from(requested.min(cap)),
+        Err(_) => WorkerCount::from(cap),
+    }
 }
 
 /// Worker execution pool selection supplied to SDK `Linter` and `Runner` constructors.

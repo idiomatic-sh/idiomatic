@@ -34,6 +34,7 @@ use ryo_language::NameText;
 use ryo_language::Offset;
 use ryo_language::PointName;
 use ryo_language::Position;
+use ryo_language::TableOrdinal;
 use ryo_language::author::concepts::source_trees::interface::SourceTreesServicePort as Trees;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::author::types::ToolMessage;
@@ -63,7 +64,7 @@ fn push_element(
     value: Integer,
 ) -> Position {
     let id = Position::from(
-        u32::from(context.base).saturating_add(u32::try_from(elements.len()).unwrap_or(u32::MAX)),
+        u32::from(context.base).saturating_add(TableOrdinal::from_index(elements.len()).0),
     );
     elements.push(PatternElementFact {
         id,
@@ -149,7 +150,7 @@ fn walk_disjunction(
         let alt_id = push_element(
             elements,
             child_ctx,
-            ChildOrdinal::from(u32::try_from(idx).unwrap_or(u32::MAX)),
+            ChildOrdinal::from(TableOrdinal::from_index(idx).0),
             PatternNode::Alternative,
             alt.span,
             zero,
@@ -159,7 +160,7 @@ fn walk_disjunction(
             walk_term(
                 term,
                 term_ctx,
-                ChildOrdinal::from(u32::try_from(term_idx).unwrap_or(u32::MAX)),
+                ChildOrdinal::from(TableOrdinal::from_index(term_idx).0),
                 elements,
             );
         }
@@ -264,7 +265,7 @@ fn walk_class_strings(
         let str_id = push_element(
             elements,
             disj_ctx,
-            ChildOrdinal::from(u32::try_from(str_idx).unwrap_or(u32::MAX)),
+            ChildOrdinal::from(TableOrdinal::from_index(str_idx).0),
             PatternNode::ClassString,
             string.span,
             zero,
@@ -274,7 +275,7 @@ fn walk_class_strings(
             let _ch = push_element(
                 elements,
                 str_ctx,
-                ChildOrdinal::from(u32::try_from(ch_idx).unwrap_or(u32::MAX)),
+                ChildOrdinal::from(TableOrdinal::from_index(ch_idx).0),
                 PatternNode::Character,
                 ch.span,
                 Integer::from(i64::from(ch.value)),
@@ -301,7 +302,7 @@ fn walk_character_class(
     );
     let child_ctx = nested(context, id, PatternParentKind::Other);
     for (idx, item) in class.body.iter().enumerate() {
-        let item_ord = ChildOrdinal::from(u32::try_from(idx).unwrap_or(u32::MAX));
+        let item_ord = ChildOrdinal::from(TableOrdinal::from_index(idx).0);
         let (kind, span, value) = match item {
             CharacterClassContents::CharacterClassRange(range) => {
                 let range_id = push_element(
@@ -469,7 +470,7 @@ fn collect_literal_carriers<'a>(
         let pattern_start = span.start.saturating_add(1_u32);
         let pattern_end = span
             .start
-            .saturating_add(u32::try_from(last_slash).unwrap_or(0_u32));
+            .saturating_add(TableOrdinal::from_index(last_slash).0);
         let flags_start = pattern_end.saturating_add(1_u32);
         out.push(Carrier {
             host,

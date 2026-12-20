@@ -198,7 +198,10 @@ pub(super) fn spelling(text: NameText<'_>) -> GrammarForm {
 /// The form of a node of the library: what a named kind is in Go, or what an anonymous one spells.
 pub(super) fn form_of(node: &Library<'_>) -> GrammarForm {
     if node.is_named() {
-        GrammarForm::try_from(KindSchema(node.kind())).unwrap_or(GrammarForm::Unknown)
+        match GrammarForm::try_from(KindSchema(node.kind())) {
+            Ok(kind) => kind,
+            Err(_) => GrammarForm::Unknown,
+        }
     } else {
         spelling(NameText::from(node.kind()))
     }

@@ -4,7 +4,7 @@ use super::service::reaches;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use tastemaker_values::domain::applications::service::known;
 use tastemaker_values::domain::definitions::fixtures::bare;
-use tastemaker_values::domain::entries::fixtures::unwritten;
+use tastemaker_values::domain::entries::fixtures::without_params;
 use tastemaker_values::domain::placement::service::place;
 use tastemaker_values::domain::selectors::fixtures::refusing;
 
@@ -23,8 +23,10 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 
 fn subject(files: Input) -> Value {
     let workspace = bare(files);
-    let placement =
-        place(&workspace, &refusing, &unwritten).expect("a workspace that composes nothing places");
+    let placement = match without_params(|writer| place(&workspace, &refusing, writer)) {
+        Ok(placement) => placement,
+        Err(error) => return format!("placing the bare workspace failed: {error}"),
+    };
     let said = format!(
         "{} selections",
         reaches(

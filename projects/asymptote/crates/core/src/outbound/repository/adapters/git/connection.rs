@@ -52,7 +52,11 @@ impl StagedConnection {
         on_signal(Box::new(move || {
             // The registration keeps this checkout alive until normal or signalled teardown has the
             // shutdown lock. A weak reference could disappear while the last owner was still deleting.
-            std::fs::remove_dir_all(interrupted.path()).unwrap_or_default();
+            if let Err(error) = std::fs::remove_dir_all(interrupted.path())
+                && error.kind() != std::io::ErrorKind::NotFound
+            {
+                tracing::warn!("cannot remove interrupted checkout: {error}");
+            }
         }));
         let snapshot = checkout.path();
         drop(run(command(&source)

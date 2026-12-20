@@ -6,6 +6,7 @@ use crate::domain::specifiers::constants::{
     CURRENT, EXTENSIONS, INDEX, PARENT, REWRITES, SEPARATOR,
 };
 use ryo_language::PointName;
+use ryo_language::TableOrdinal;
 use ryo_language::author::types::FilePath;
 use ryo_language::{FileId, Instruments};
 /// The selected project policies for specifiers.
@@ -35,7 +36,7 @@ impl<I: Instruments> SpecifiersService<I> {
 
 impl<I: Instruments> SpecifiersServicePort for SpecifiersService<I> {
     fn file_id(&self, place: FilePlace) -> FileId {
-        FileId::from(u32::try_from(place.0).unwrap_or(u32::MAX))
+        FileId::from(TableOrdinal::from_index(place.0).0)
     }
 
     fn normalized(&self, base: Directory<'_>, path: RepositoryPath<'_>) -> NormalizedCandidate {

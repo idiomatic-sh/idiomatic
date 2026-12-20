@@ -13,6 +13,7 @@ use ryo_language::DependencyOrigin;
 use ryo_language::FileId;
 use ryo_language::Instruments;
 use ryo_language::PointName;
+use ryo_language::TableOrdinal;
 use ryo_language::author::types::FilePath;
 /// Module assembly with the registration's recording policy.
 #[derive(Clone, Debug)]
@@ -112,10 +113,10 @@ impl<'a, 'b> From<(Directory<'a>, Relative<'b>)> for ResolvedDirectory {
 }
 /// Locate a manifest in the request's file order.
 fn file_of(files: &[FilePath], manifest: &ManifestPath) -> Option<FileId> {
-    files
+    let place = files
         .iter()
-        .position(|file| file.as_ref() == &*manifest.0)
-        .map(|place| FileId::from(u32::try_from(place).unwrap_or(u32::MAX)))
+        .position(|file| file.as_ref() == &*manifest.0)?;
+    Some(FileId::from(TableOrdinal::from_index(place).0))
 }
 
 impl From<(&[FilePath], &GoModules)> for ManifestDiagnoses {
@@ -266,7 +267,7 @@ impl From<(&[FilePath], &GoModules)> for Wired<FilePlacement> {
                 && let Some(manifest) = file_of(files, &module.manifest)
             {
                 rows.push(FilePlacement {
-                    path: FileId::from(u32::try_from(place).unwrap_or(u32::MAX)),
+                    path: FileId::from(TableOrdinal::from_index(place).0),
                     module: manifest,
                 });
             }

@@ -1,6 +1,7 @@
 //! Services implementing `ExpansionMarks` and test-only embedded traversal helpers.
 use super::interface::ExpansionMarksServicePort;
 use crate::author::concepts::element_reads::interface::ElementReadsServicePort;
+use ryo_table::table::types::TableOrdinal;
 
 use crate::author::concepts::element_reads::types::{OpenElement, TableBuilder, TableWriting};
 use instrumentation::{Instruments, PointName};
@@ -45,7 +46,7 @@ where
         let next = self.reads.children(elements, host).count();
         elements.0.engine.open.push(OpenElement {
             position: host,
-            next: ChildOrdinal::from(u32::try_from(next).unwrap_or(u32::MAX)),
+            next: ChildOrdinal::from(TableOrdinal::from_index(next).0),
         });
         self.instruments.leave(mark, &[]);
     }

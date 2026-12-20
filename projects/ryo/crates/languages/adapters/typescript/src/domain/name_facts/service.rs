@@ -32,6 +32,7 @@ use ryo_language::ParameterRow;
 use ryo_language::PointName;
 use ryo_language::Position;
 use ryo_language::RowsServicePort;
+use ryo_language::SignedCellCount;
 use ryo_language::Symbol;
 use ryo_language::TermsServicePort;
 use ryo_language::UnknownReason;
@@ -683,7 +684,7 @@ where
                         kind: reader.syntax.parameter_kind(file, parameter),
                         refinement: reader.syntax.kind_symbol(file, &mut words, parameter),
                         name: reader.parameter_name(file, &mut words, parameter),
-                        ordinal: Integer::from(i64::try_from(ordinal).unwrap_or(i64::MAX)),
+                        ordinal: Integer::from(SignedCellCount::from_index(ordinal).0),
                         owner: reader.views.node_cell(file, at),
                         file: file.file,
                         span: reader.views.span_at(file, parameter),

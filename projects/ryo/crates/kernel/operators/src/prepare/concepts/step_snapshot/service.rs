@@ -37,6 +37,7 @@ use instrumentation::Instruments;
 use regex::bytes::{Regex, RegexSet};
 use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_table::table::schema::Shape;
+use ryo_table::table::types::TableOrdinal;
 use std::sync::Arc;
 
 /// Validate and restore [`StopDeps`] ensuring every dependency strictly precedes `own`.
@@ -161,7 +162,7 @@ fn intern_shape(pools: &mut PoolEncoder, shape: &Shape) -> ShapePoolId {
     if let Some(&existing) = pools.shape_index.get(&key) {
         return existing;
     }
-    let id = ShapePoolId(u32::try_from(pools.shapes.len()).unwrap_or(u32::MAX));
+    let id = ShapePoolId(TableOrdinal::from_index(pools.shapes.len()).0);
     pools.shapes.push(shape.clone());
     let _prev = pools.shape_index.insert(key, id);
     id
@@ -172,7 +173,7 @@ fn intern_regex(pools: &mut PoolEncoder, pattern: PatternString) -> RegexPoolId 
     if let Some(&existing) = pools.regex_index.get(&pattern) {
         return existing;
     }
-    let id = RegexPoolId(u32::try_from(pools.regexes.len()).unwrap_or(u32::MAX));
+    let id = RegexPoolId(TableOrdinal::from_index(pools.regexes.len()).0);
     pools.regexes.push(pattern.clone());
     let _prev = pools.regex_index.insert(pattern, id);
     id
@@ -193,19 +194,15 @@ fn intern_glob(pools: &mut PoolEncoder, program: &TextGlobProgram) -> GlobPoolId
             .iter()
             .map(|glob| InterpretedGlobSnapshot {
                 glob_pattern: PatternString(glob.pattern.0.as_ref().to_owned()),
-                required_start: GlobByteOffset(
-                    u32::try_from(glob.required.start.0).unwrap_or(u32::MAX),
-                ),
-                required_end: GlobByteOffset(
-                    u32::try_from(glob.required.end.0).unwrap_or(u32::MAX),
-                ),
+                required_start: GlobByteOffset(TableOrdinal::from_index(glob.required.start.0).0),
+                required_end: GlobByteOffset(TableOrdinal::from_index(glob.required.end.0).0),
             })
             .collect(),
     };
     if let Some(&existing) = pools.glob_index.get(&entry) {
         return existing;
     }
-    let id = GlobPoolId(u32::try_from(pools.globs.len()).unwrap_or(u32::MAX));
+    let id = GlobPoolId(TableOrdinal::from_index(pools.globs.len()).0);
     pools.globs.push(entry.clone());
     let _prev = pools.glob_index.insert(entry, id);
     id
@@ -216,7 +213,7 @@ fn intern_call(pools: &mut PoolEncoder, call: &OperatorCall) -> CallPoolId {
     if let Some(&existing) = pools.call_index.get(call) {
         return existing;
     }
-    let id = CallPoolId(u32::try_from(pools.calls.len()).unwrap_or(u32::MAX));
+    let id = CallPoolId(TableOrdinal::from_index(pools.calls.len()).0);
     pools.calls.push(call.clone());
     let _prev = pools.call_index.insert(call.clone(), id);
     id
@@ -228,7 +225,7 @@ fn intern_symbol_set(pools: &mut PoolEncoder, set: &SymbolSet) -> SymbolSetPoolI
     if let Some(&existing) = pools.symbol_set_index.get(&words) {
         return existing;
     }
-    let id = SymbolSetPoolId(u32::try_from(pools.symbol_sets.len()).unwrap_or(u32::MAX));
+    let id = SymbolSetPoolId(TableOrdinal::from_index(pools.symbol_sets.len()).0);
     pools.symbol_sets.push(words.clone());
     let _prev = pools.symbol_set_index.insert(words, id);
     id

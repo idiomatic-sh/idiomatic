@@ -20,6 +20,7 @@ use ryo_language::NameText;
 use ryo_language::Offset;
 use ryo_language::PointName;
 use ryo_language::Position;
+use ryo_language::TableOrdinal;
 
 /// What the parser's node is to the name rules.
 fn class_of(node: AnyNodeRef<'_>) -> NodeClass {
@@ -473,7 +474,7 @@ impl<I: Instruments, N: InternNamesServicePort> BuildLexicalServicePort
         )));
         reset_lexical(model, names);
         for (index, node) in tree.nodes.iter().copied().enumerate() {
-            let at = Position::from(u32::try_from(index).unwrap_or(u32::MAX));
+            let at = Position::from(TableOrdinal::from_index(index).0);
             let name = if let AnyNodeRef::ExprName(name) = node {
                 self.names.intern(names, NameText::from(name.id.as_str()))
             } else if let AnyNodeRef::ExprAttribute(attribute) = node {

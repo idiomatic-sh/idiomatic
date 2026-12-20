@@ -46,7 +46,7 @@ enum Refusal {
 type Value = Outcome;
 type Failure = Refusal;
 
-const fn lines_of(first: u32, last: u32) -> Covered {
+const fn lines_of(first: usize, last: usize) -> Covered {
     Covered::Lines {
         first: LineIndex(first),
         last: LineIndex(last),

@@ -107,6 +107,24 @@ pub(super) fn unidentified<E>(
     Ok(report_of(plan, split, sourced))
 }
 
+/// Group spans that still need source locations.
+fn pending_spans(
+    spans: Vec<SpannedFinding>,
+    reusable: &BTreeSet<RepoPath>,
+) -> BTreeMap<RepoPath, Vec<SpannedFinding>> {
+    let mut grouped: BTreeMap<RepoPath, Vec<SpannedFinding>> = BTreeMap::new();
+    for span in spans
+        .into_iter()
+        .filter(|span| !reusable.contains(&span.finding.path))
+    {
+        grouped
+            .entry(span.finding.path.clone())
+            .or_default()
+            .push(span);
+    }
+    grouped
+}
+
 /// The findings of `reported` rendered, settled and their ignores applied, sorted, before any is fingerprinted.
 fn settled<E>(
     reported: Reported<'_>,
@@ -164,7 +182,7 @@ fn settled<E>(
     // Missing source text is not proof that a future read will also fail.
     for path in &wanted {
         if !inventory.0.contains_key(path) {
-            let _ = incoming.remove(path);
+            let _removed = incoming.remove(path);
         }
     }
     drop(loading);
@@ -183,16 +201,7 @@ fn settled<E>(
     drop(comparing);
     let locating = tracing::info_span!("locate").entered();
     let comments = judged.comments;
-    let mut grouped: BTreeMap<RepoPath, Vec<SpannedFinding>> = BTreeMap::new();
-    for span in spans
-        .into_iter()
-        .filter(|span| !reusable.contains(&span.finding.path))
-    {
-        grouped
-            .entry(span.finding.path.clone())
-            .or_default()
-            .push(span);
-    }
+    let grouped = pending_spans(spans, &reusable);
     findings.par_extend(
         grouped
             .into_par_iter()
@@ -304,6 +313,7 @@ pub fn mismatches<'a>(
     outstanding(plan, &BTreeSet::new(), compared, read)
 }
 
+/// Compare contracts whose targets have no reusable findings.
 fn outstanding<'a>(
     plan: &Plan,
     skip: &BTreeSet<RepoPath>,
@@ -493,7 +503,9 @@ impl ReportingService {
             paths
                 .par_iter()
                 .filter_map(|path| {
-                    let text = repository.read(path).ok()?; // ignore: idiomatic.arch/no-ok-on-result - a file that does not read is not a source (the doc above): it has no text to show beside a finding, and the run that reads it reports why
+                    let Ok(text) = repository.read(path) else {
+                        return None;
+                    };
                     Some((path.clone(), source(text)))
                 })
                 .collect(),

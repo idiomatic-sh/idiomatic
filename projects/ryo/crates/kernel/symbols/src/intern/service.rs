@@ -272,20 +272,30 @@ impl<I: Instruments, L: LookupServicePort + ProbeServicePort> InternServicePort
         Ok(())
     }
     /// Extract a plain-data snapshot of `words` preserving exact slot IDs, bytes, and reservations.
-    fn snapshot_frozen(&self, words: &FrozenDictionary) -> DictionarySnapshot {
-        let slot_count = usize::try_from(u64::from(self.count(words))).unwrap_or(0_usize);
-        let mut bytes = Vec::new();
-        let mut ends = Vec::with_capacity(slot_count);
+    fn snapshot_frozen(
+        &self,
+        words: &FrozenDictionary,
+    ) -> Result<DictionarySnapshot, DictionaryRestoreFault> {
+        let slot_count = u32::try_from(u64::from(self.count(words)))
+            .map_err(|_overflow| DictionaryRestoreFault::SlotCountOverflow)?;
+        let mut bytes = Vec::<u8>::new();
+        let mut ends = Vec::with_capacity(
+            usize::try_from(slot_count)
+                .map_err(|_overflow| DictionaryRestoreFault::SlotCountOverflow)?,
+        );
         let mut reserved = Vec::new();
-        for index in 0_usize..slot_count {
-            let Ok(raw_id) = u32::try_from(index) else {
-                break;
-            };
+        for raw_id in 0..slot_count {
             let id = TextId::from(raw_id);
             let spelling = self.text(words, id);
             let raw_bytes: &[u8] = spelling.into();
+            let end = u32::try_from(
+                bytes
+                    .len()
+                    .checked_add(raw_bytes.len())
+                    .ok_or(DictionaryRestoreFault::InvalidBoundaries)?,
+            )
+            .map_err(|_overflow| DictionaryRestoreFault::InvalidBoundaries)?;
             bytes.extend_from_slice(raw_bytes);
-            let end = u32::try_from(bytes.len()).unwrap_or(u32::MAX);
             ends.push(SlotEndOffset(end));
             // Checking each slot is part of serialization. Only an explicit lookup
             // enters the public find operation, just as for an intern probe.
@@ -296,11 +306,11 @@ impl<I: Instruments, L: LookupServicePort + ProbeServicePort> InternServicePort
                 reserved.push(id);
             }
         }
-        DictionarySnapshot {
+        Ok(DictionarySnapshot {
             bytes: DictionaryBytes(bytes),
             ends,
             reserved,
-        }
+        })
     }
     fn restore_frozen(
         &self,
@@ -324,7 +334,7 @@ impl<I: Instruments, L: LookupServicePort + ProbeServicePort> InternServicePort
                     Some(len)
                 })
                 .all(|len| u8::try_from(len).is_ok());
-        let boundaries = build_bounds(&snapshot.ends, SpellingOffset(snapshot.bytes.0.len()));
+        let boundaries = build_bounds(&snapshot.ends, SpellingOffset(snapshot.bytes.0.len()))?;
         let packed = PackedSpellings(snapshot.bytes.0);
         let indexed = if fits_compact {
             build_compact_index(&packed, &snapshot.ends, &snapshot.reserved, ordinary_total)?
@@ -360,8 +370,8 @@ const SOFT_CAP_SLOTS: usize = 8_192;
 /// Check the combined slot number before mutating any buffer.
 fn checked_id(next: TextCount, operation: SlotOperation) -> TextId {
     let slot = u64::from(next);
-    let candidate = u32::try_from(slot).unwrap_or(u32::MAX);
-    // The final ID is valid exactly once. Never publish a saturated ID for a later slot.
+    let [first, second, third, fourth, ..] = slot.to_le_bytes();
+    let candidate = u32::from_le_bytes([first, second, third, fourth]);
     assert!(
         u64::from(candidate) == slot,
         "{}: slot {slot} exceeds the dictionary capacity",
@@ -412,7 +422,7 @@ impl Default for SlotBounds {
 fn wide_entry(slot: TextId, offset: SpellingOffset, text: TextBytes<'_>) -> OrdinaryEntry {
     OrdinaryEntry {
         slot,
-        length: WideLength(u32::try_from(<&[u8]>::from(text).len()).unwrap_or(u32::MAX)),
+        length: WideLength(<&[u8]>::from(text).len()),
         key_or_offset: Option::<SpellingBits>::from(text)
             .unwrap_or_else(|| SpellingBits(u64::try_from(offset.0).unwrap_or(u64::MAX))),
     }
@@ -588,21 +598,30 @@ fn validate_snapshot(snapshot: &DictionarySnapshot) -> Result<(), DictionaryRest
 }
 
 /// Build compact or full [`SlotBounds`] from validated `ends` and `total_bytes`.
-fn build_bounds(ends: &[SlotEndOffset], total_bytes: SpellingOffset) -> SlotBounds {
+fn build_bounds(
+    ends: &[SlotEndOffset],
+    total_bytes: SpellingOffset,
+) -> Result<SlotBounds, DictionaryRestoreFault> {
     if u16::try_from(total_bytes.0).is_ok() {
         let mut small = Vec::with_capacity(ends.len() + 1);
         small.push(CompactOffset(0));
         for &end in ends {
-            small.push(CompactOffset(u16::try_from(end.0).unwrap_or(u16::MAX)));
+            small
+                .push(CompactOffset(u16::try_from(end.0).map_err(
+                    |_overflow| DictionaryRestoreFault::InvalidBoundaries,
+                )?));
         }
-        SlotBounds::Small(small)
+        Ok(SlotBounds::Small(small))
     } else {
         let mut full = Vec::with_capacity(ends.len() + 1);
         full.push(SpellingOffset(0));
         for &end in ends {
-            full.push(SpellingOffset(usize::try_from(end.0).unwrap_or(usize::MAX)));
+            full.push(SpellingOffset(
+                usize::try_from(end.0)
+                    .map_err(|_overflow| DictionaryRestoreFault::InvalidBoundaries)?,
+            ));
         }
-        SlotBounds::Full(full)
+        Ok(SlotBounds::Full(full))
     }
 }
 

@@ -9,6 +9,7 @@ use crate::domain::tokens::types::Token;
 use ryo_language::Count;
 use ryo_language::Instruments;
 use ryo_language::PointName;
+use ryo_language::TableOrdinal;
 use std::num::NonZeroU32;
 /// Navigate and assemble concrete Go trees.
 #[derive(Clone, Debug)]
@@ -187,7 +188,7 @@ impl<I: Instruments> GrammarAssemblyServicePort for GrammarService<I> {
         )));
         nodes.clear();
         for mut raw in records {
-            let at = Index(u32::try_from(nodes.len()).unwrap_or(u32::MAX));
+            let at = Index(TableOrdinal::from_index(nodes.len()).0);
             let link = NonZeroU32::new(at.0.saturating_add(1_u32)).map(NodeLink);
             if let Some(parent) = raw.parent.and_then(|each| linked_node(nodes, each)) {
                 raw.previous = parent.last;

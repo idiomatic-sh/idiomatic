@@ -493,23 +493,23 @@ where
             let raw_table = buffers.as_ref().bound(&validated);
             let table = match (|| {
                 let inv_numbers = req.inv_numbers;
-                let prepared = &prepared;
                 let cols = Shape::as_ref(shape);
                 if inv_numbers.is_empty() || !cols.iter().any(|col| col.kind == CellKind::File) {
                     return Ok(raw_table);
                 }
-                let mut remapped_filler = buffers.writes().write_filled(prepared);
+                let mut remapped_filler = buffers.writes().write_filled(&prepared);
                 {
                     let reader = buffers.as_ref().read(&raw_table);
                     let rc = usize::from(reader.rows());
-                    for (col_idx, col) in cols.iter().enumerate() {
-                        let cn = ColumnNumber::from(u32::try_from(col_idx).unwrap_or(u32::MAX));
-                        let cursor = reader.column(cn);
+                    let rows = u32::try_from(rc).map_err(|_overflow| FileRefusal::OverBudget)?;
+                    let width =
+                        u32::try_from(cols.len()).map_err(|_overflow| FileRefusal::OverBudget)?;
+                    for (col_idx, col) in (0..width).zip(cols) {
+                        let cursor = reader.column(ColumnNumber::from(col_idx));
                         let mut out_col = remapped_filler.take();
                         out_col.0.reserve(rc);
-                        for row_idx in 0_usize..rc {
-                            let rn = RowNumber::from(u32::try_from(row_idx).unwrap_or(u32::MAX));
-                            let cell = cursor.at(rn);
+                        for row_idx in 0..rows {
+                            let cell = cursor.at(RowNumber::from(row_idx));
                             out_col
                                 .0
                                 .push(RenumberedHostCell::from((col.kind, cell, inv_numbers)).0);

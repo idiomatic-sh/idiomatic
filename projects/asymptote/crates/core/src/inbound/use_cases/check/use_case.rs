@@ -2,6 +2,7 @@
 //! through git's renames, and judge the one against the other.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use super::errors::CheckError;
 use super::interface::CheckUseCase;
@@ -71,8 +72,10 @@ impl CheckUseCaseImpl {
             Fingerprinted::Known(print) => Fingerprinted::Known(print),
             Fingerprinted::Unknown => {
                 let entry = read.entry(path.clone()).or_insert_with(|| {
-                    // ignore: idiomatic.arch/no-ok-on-result - a source that cannot be read leaves its finding's fingerprint unknown, which the lock matches by place
-                    self.ports.sources.read(&path).ok().map(|text| ReadFile {
+                    let Ok(text) = self.ports.sources.read(&path) else {
+                        return None;
+                    };
+                    Some(ReadFile {
                         lines: self.ports.digest.lines(&text),
                     })
                 });
@@ -266,15 +269,15 @@ impl CheckUseCaseImpl {
             &allowances(tools),
             &directions(tools),
         );
-        let improved = rewritten(&perf);
         if request.fixing == Fixing::Fix
             || request.against != Against::Lock
             || request.writing == Writing::DryRun
         {
             perf.rewriting = Rewriting::Withheld;
-        } else if improved.is_empty() {
-            // Nothing improved: the lock already holds every best.
-        } else {
+            return Ok(perf);
+        }
+        let improved = rewritten(&perf);
+        if !improved.is_empty() {
             let operation = service::perf_operation(folded.heads.clone(), improved);
             self.ports.lock.append(&operation)?;
         }
@@ -372,19 +375,16 @@ impl CheckUseCase for CheckUseCaseImpl {
                 Err(RepositoryError::NotARepository { .. }) => Vec::new(),
                 Err(error) => return Err(error.into()),
             };
-            let touched = service::touched_paths(repo_files, &violations, &accepted);
-            let stats = self.ports.sources.stats(&touched);
-            let digested = self
-                .ports
-                .sources
-                .digests(&unread(&stored.recorded, &stats));
+            let sources = &self.ports.sources;
+            let paths = service::touched_paths(repo_files, &violations, &accepted);
+            let stats = sources.stats(&paths);
+            let digested = sources.digests(&unread(&stored.recorded, &stats));
             stored.recorded = recorded(&stored.recorded, &stats, &digested.0);
-            let kept = service::keeping(&stored.report, &manifest.tools, &tools, scanned);
-            stored.report = KeptReport::Kept(std::sync::Arc::new(Report {
-                head,
-                scanned: kept,
-            }));
-            let _: Option<()> = self.ports.store.keep(&stored).ok(); // ignore: idiomatic.arch/no-ok-on-result - a check whose store cannot be saved still answers; the next one runs every tool
+            let scanned = service::keeping(&stored.report, &manifest.tools, &tools, scanned);
+            stored.report = KeptReport::Kept(Arc::new(Report { head, scanned }));
+            if let Err(error) = self.ports.store.keep(&stored) {
+                tracing::warn!("could not save check results: {error}");
+            }
         }
         Ok(CheckReport {
             root,

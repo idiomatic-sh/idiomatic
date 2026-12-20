@@ -30,7 +30,10 @@ pub(crate) fn build(start: &ProductRoot) -> impl InitUseCase + use<> {
     use asymptote_core::outbound::{hooks, lock, manifest};
 
     let hooks = hooks::factory::git();
-    let top = hooks.top(start).unwrap_or_else(|_| start.clone());
+    let top = match hooks.top(start) {
+        Ok(top) => top,
+        Err(_) => start.clone(),
+    };
     compose(RatchetInitParts {
         service: InitUseCaseImpl::new(InitPorts {
             manifest: Arc::new(manifest::factory::toml()),

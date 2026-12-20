@@ -1002,13 +1002,13 @@ fn closed_scene() -> tastemaker_values::domain::closing::types::Closings {
         scope: ScopeIndex(scope),
         identity: Identity(name.into()),
     };
-    let candidate = |stray: u32, group: u32, path: &str, home: &str| EnclosedFile {
+    let candidate = |stray: usize, group: usize, path: &str, home: &str| EnclosedFile {
         stray: StrayNumber(stray),
         group: GroupNumber(group),
         path: RepoPath(path.into()),
         home: Prefix(home.into()),
     };
-    let occupancy = |group: u32, scope: usize, prefix: &str, depth: u32| Occupancy {
+    let occupancy = |group: usize, scope: usize, prefix: &str, depth: usize| Occupancy {
         group: GroupNumber(group),
         owner: ScopeIndex(scope),
         prefix: Prefix(prefix.into()),

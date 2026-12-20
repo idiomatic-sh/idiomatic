@@ -62,6 +62,7 @@ use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_symbols::lookup::types::TextBytes;
 use ryo_symbols::lookup::types::TextId;
 use ryo_table::table::types::Count;
+use ryo_table::table::types::TableOrdinal;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
@@ -303,7 +304,7 @@ impl<
                             (Err(fault), _) => Err(RuleRefusal::Operator(fault.clone())),
                             (Ok(shared_plan), RuleEmit::Written(emit_info)) => {
                                 let dense_ordinal = RuleOrdinal::from(
-                                    u32::try_from(usize::from(dense)).unwrap_or(u32::MAX),
+                                    TableOrdinal::from_index(usize::from(dense)).0,
                                 );
                                 if let Some(fault) = refused_by_dense.get(&dense_ordinal) {
                                     Err(RuleRefusal::Operator(fault.clone()))

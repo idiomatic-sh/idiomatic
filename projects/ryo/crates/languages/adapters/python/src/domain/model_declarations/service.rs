@@ -3,6 +3,7 @@
 use super::interface::{
     BindingScopesServicePort, BuildDeclarationsServicePort, ModelDeclarationsServicePort,
 };
+use ryo_language::TableOrdinal;
 
 use crate::domain::model_lexical::constants::MODULE;
 use crate::domain::model_lexical::interface::ModelLexicalServicePort;
@@ -106,7 +107,7 @@ impl<I: Instruments, L: ModelLexicalServicePort, B: BindingScopesServicePort>
             stringify!(::),
             stringify!(DeclarationsBuilder.build)
         )));
-        for number in 1..u32::try_from(usize::from(model.nodes)).unwrap_or(u32::MAX) {
+        for number in 1..TableOrdinal::from_index(usize::from(model.nodes)).0 {
             let at = Position::from(number);
             let class = self.lexical.entry(&model.class, at);
             let redirect = if class == NodeClass::Global {

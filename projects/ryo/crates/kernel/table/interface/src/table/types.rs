@@ -65,6 +65,14 @@ impl From<Half> for u32 {
     }
 }
 
+/// A table index that fits the 32-bit wire format.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TableOrdinal(pub u32);
+
+/// A count represented as a signed integer cell.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SignedCellCount(pub i64);
+
 /// A count of logical items.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Count(pub CountStorage);

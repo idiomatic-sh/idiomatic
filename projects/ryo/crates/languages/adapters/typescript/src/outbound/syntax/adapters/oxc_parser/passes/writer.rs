@@ -17,6 +17,7 @@ use ryo_language::NameText;
 use ryo_language::Offset;
 use ryo_language::PointName;
 use ryo_language::SyntaxAcceptance;
+use ryo_language::TableOrdinal;
 use ryo_language::TreeReadServicePort as TreeRead;
 use ryo_language::author::concepts::decoded::interface::DecodedServicePort as Decoded;
 use ryo_language::author::concepts::decoded::types::FloatBuffer;
@@ -110,11 +111,9 @@ impl<I, T, R: NumberedFieldsServicePort, D: Decoded, Tree: TreeRead>
             .get(usize::try_from(leaf.decoded.0).unwrap_or(usize::MAX))
         {
             let text = arena::pooled_text(&arena.text_pool, range);
-            let from =
-                Offset::from(u32::try_from(self.buffers.decoded.texts.0.len()).unwrap_or(u32::MAX));
+            let from = Offset::from(TableOrdinal::from_index(self.buffers.decoded.texts.0.len()).0);
             self.buffers.decoded.texts.0.push_str(<&str>::from(text));
-            let to =
-                Offset::from(u32::try_from(self.buffers.decoded.texts.0.len()).unwrap_or(u32::MAX));
+            let to = Offset::from(TableOrdinal::from_index(self.buffers.decoded.texts.0.len()).0);
             self.buffers.decoded.places.push(DecodedEntry {
                 token: *tokens,
                 start: from,

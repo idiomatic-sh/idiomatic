@@ -99,7 +99,10 @@ fn normalize_lexical(path: &Path) -> Option<PathBuf> {
 fn read(path: &Path) -> Section<FileText> {
     // The port answers a file it cannot read, and one that is not text, as absent, as its contract says.
     match std::fs::read(path) {
-        Ok(bytes) => schemas::text_of_file(Bytes::from(bytes)).unwrap_or(Section::Absent),
+        Ok(bytes) => match schemas::text_of_file(Bytes::from(bytes)) {
+            Ok(section) => section,
+            Err(_) => Section::Absent,
+        },
         Err(_) => Section::Absent,
     }
 }

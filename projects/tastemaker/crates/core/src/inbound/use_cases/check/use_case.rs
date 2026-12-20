@@ -974,7 +974,9 @@ impl CheckUseCaseImpl {
             .iter()
             .filter(|file| file.0.starts_with(&prefix))
             .map(|file| {
-                let text = self.packages.read(&directory, file).ok()?; // ignore: idiomatic.arch/no-ok-on-result - a version whose file does not read has no digest (the doc above), so its proof is not reused and validation reads it again
+                let Ok(text) = self.packages.read(&directory, file) else {
+                    return None;
+                };
                 Some((
                     &*file.0,
                     self.digest.digest(DigestParts(&[text.0.as_bytes()])),
@@ -1050,7 +1052,10 @@ impl CheckUseCaseImpl {
                     }
                 } else {
                     digested(location, *stamp, &|| {
-                        repository.read(path).ok() // ignore: idiomatic.arch/no-ok-on-result - a file that does not read digests as no file, so the kept answer is not reused and the check reads it again
+                        let Ok(value) = repository.read(path) else {
+                            return None;
+                        };
+                        Some(value)
                     })
                 }
             })
@@ -1078,7 +1083,13 @@ impl CheckUseCaseImpl {
                             path: CheckedPath(read_file.file.0.clone()),
                         },
                         *stamp,
-                        &|| self.packages.read(&packaged.directory, &packaged.file).ok(), // ignore: idiomatic.arch/no-ok-on-result - a package file that does not read digests as no file, so the kept answer is not reused and the check reads it again
+                        &|| {
+                            let Ok(value) = self.packages.read(&packaged.directory, &packaged.file)
+                            else {
+                                return None;
+                            };
+                            Some(value)
+                        },
                     )
                 }),
         );
@@ -1095,12 +1106,10 @@ impl CheckUseCaseImpl {
         inputs: &Inputs,
         kept: &mut Checked,
     ) -> Result<Option<Report>, CheckError> {
-        let packages = if kept.files.is_empty() {
-            None
-        } else {
-            self.packages(inputs).ok() // ignore: idiomatic.arch/no-ok-on-result - packages that do not resolve leave no kept answer to reuse: the check runs, and resolving them there reports why
-        };
-        let Some(packages) = packages else {
+        if kept.files.is_empty() {
+            return Ok(None);
+        }
+        let Ok(packages) = self.packages(inputs) else {
             return Ok(None);
         };
         let Some(read) = kept

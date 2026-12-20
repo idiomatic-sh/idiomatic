@@ -106,6 +106,16 @@ pub(crate) fn build_sarif() -> impl asymptote_core::outbound::sarif::interface::
     asymptote_core::outbound::sarif::factory::serde_sarif()
 }
 
+/// Group names, tool IDs and BMF IDs grouped by product.
+type Declared = (
+    Vec<asymptote_values::domain::manifest::types::Group>,
+    Vec<asymptote_values::domain::violations::types::ToolId>,
+    std::collections::BTreeMap<
+        String,
+        std::collections::BTreeSet<asymptote_values::domain::violations::types::ToolId>,
+    >,
+);
+
 /// The groups, tool ids, and per-product BMF tool id sets the tools of `workspace`'s products declare.
 ///
 /// # Errors
@@ -113,17 +123,7 @@ pub(crate) fn build_sarif() -> impl asymptote_core::outbound::sarif::interface::
 /// The manifest's, when a product's cannot be read.
 pub(crate) fn build_declared(
     workspace: &Reach<Box<dyn CheckUseCase>>,
-) -> Result<
-    (
-        Vec<asymptote_values::domain::manifest::types::Group>,
-        Vec<asymptote_values::domain::violations::types::ToolId>,
-        std::collections::BTreeMap<
-            String,
-            std::collections::BTreeSet<asymptote_values::domain::violations::types::ToolId>,
-        >,
-    ),
-    ManifestError,
-> {
+) -> Result<Declared, ManifestError> {
     use asymptote_core::outbound::manifest::interface::ManifestPort as _;
     use asymptote_values::domain::manifest::types::Output;
 

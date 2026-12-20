@@ -97,17 +97,16 @@ pub(super) fn symlink_refused() -> Error {
     Error::new(ErrorKind::PermissionDenied, SYMLINK_REFUSED)
 }
 
-/// Walks `start` beneath `root` without following symbolic links, skipping `.git`, `store`, and `skipped`.
-pub(super) fn walk_tree(
-    root: &Path,
+/// Configure the parallel walk with the repository exclusions.
+fn parallel_walk(
     start: &Path,
     skipped: Vec<SkippedDirectory>,
     store: DirectoryName,
-) -> Result<Walk, RepositoryError> {
+) -> ignore::WalkParallel {
     let threads = std::thread::available_parallelism()
         .map_or(1, std::num::NonZeroUsize::get)
         .min(WALK_THREADS);
-    let walker = ignore::WalkBuilder::new(start)
+    ignore::WalkBuilder::new(start)
         .follow_links(false)
         .threads(threads)
         .hidden(false)
@@ -120,7 +119,17 @@ pub(super) fn walk_tree(
                 && !(entry.file_type().is_some_and(|kind| kind.is_dir())
                     && (name == &*store.0 || skipped.iter().any(|skip| name == &*skip.name.0)))
         })
-        .build_parallel();
+        .build_parallel()
+}
+
+/// Walks `start` beneath `root` without following symbolic links, skipping `.git`, `store`, and `skipped`.
+pub(super) fn walk_tree(
+    root: &Path,
+    start: &Path,
+    skipped: Vec<SkippedDirectory>,
+    store: DirectoryName,
+) -> Result<Walk, RepositoryError> {
+    let walker = parallel_walk(start, skipped, store);
     let found = std::sync::Mutex::new(Walk::default());
     let failed = std::sync::Mutex::new(None);
     let shown = start.display().to_string();

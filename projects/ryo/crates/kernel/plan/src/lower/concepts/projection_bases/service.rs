@@ -30,6 +30,7 @@ use ryo_relations::catalog::types::TreeReading;
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::NameText;
+use ryo_table::table::types::TableOrdinal;
 
 /// Build the [`OwnedInput`] for a catalog relation from pre-resolved [`CatalogBaseInfo`].
 fn catalog_owned_input(
@@ -130,7 +131,7 @@ fn project_node_columns(native: &[NameRef<'_>], target: &Shape) -> Vec<ColumnNum
                 .iter()
                 .position(|&name| <&str>::from(name) == col.name.as_ref())
                 .unwrap_or(fallback);
-            ColumnNumber::from(u32::try_from(idx).unwrap_or(u32::MAX))
+            ColumnNumber::from(TableOrdinal::from_index(idx).0)
         })
         .collect()
 }
@@ -146,7 +147,7 @@ fn project_named_columns(native: &[NameText<'_>], target: &Shape) -> Vec<ColumnN
                 .iter()
                 .position(|&name| <&str>::from(name) == col.name.as_ref())
                 .unwrap_or(fallback);
-            ColumnNumber::from(u32::try_from(idx).unwrap_or(u32::MAX))
+            ColumnNumber::from(TableOrdinal::from_index(idx).0)
         })
         .collect()
 }

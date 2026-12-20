@@ -72,12 +72,13 @@ impl ValidateStorePort for ValidateStorePostcardAdapter {
         {
             return ProvenVersions(kept);
         }
-        ProvenVersions(
-            std::fs::read(&self.file)
-                .ok() // ignore: idiomatic.arch/no-ok-on-result - a store that cannot be read is no store: validation proves again and writes it anew
-                .and_then(|kept| definitions(&kept, &self.store.build))
-                .unwrap_or_default(),
-        )
+        let Ok(kept) = std::fs::read(&self.file) else {
+            return ProvenVersions(Vec::new());
+        };
+        let Some(found) = definitions(&kept, &self.store.build) else {
+            return ProvenVersions(Vec::new());
+        };
+        ProvenVersions(found)
     }
 
     fn keep_definitions(&self, rows: &[ProvenVersion]) -> Result<(), ValidateStoreError> {

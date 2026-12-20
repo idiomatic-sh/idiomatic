@@ -66,6 +66,7 @@ pub enum RegistrationError {
 impl From<FixedNamesError> for RegistrationError {
     fn from(error: FixedNamesError) -> Self {
         match error {
+            FixedNamesError::CapacityExceeded => Self::CapacityExceeded,
             FixedNamesError::Empty { place } => Self::EmptyFixedName { place },
             FixedNamesError::Twice { first, again } => Self::DuplicateFixedName { first, again },
         }

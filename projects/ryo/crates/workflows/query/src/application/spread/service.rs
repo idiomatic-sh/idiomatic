@@ -13,6 +13,7 @@ use ryo_engine::cross_file::errors::CrossFileError;
 use ryo_engine::cross_file::types::{ShardCount, ShardOrdinal};
 use ryo_engine::shard_spread::interface::{DispatchServicePort, ShardSpreadServicePort};
 use ryo_engine::shard_spread::types::{CrossFileJobs, JobAnswers};
+use ryo_table::table::types::TableOrdinal;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Dispatches cross-file rule shards across an injected [`SchedulerOutboundPort`] and merges shard answers
@@ -55,7 +56,7 @@ where
                 .unwrap_or(MAX_CROSS_FILE_SHARDS)
                 .clamp(1_usize, MAX_CROSS_FILE_SHARDS),
         };
-        ShardCount::from(u32::try_from(cap).unwrap_or(u32::MAX))
+        ShardCount::from(TableOrdinal::from_index(cap).0)
     }
 }
 
@@ -119,7 +120,7 @@ where
         let slots = usize::try_from(raw_slots)
             .unwrap_or(MAX_CROSS_FILE_SHARDS)
             .clamp(1_usize, max_shards);
-        ShardCount::from(u32::try_from(slots).unwrap_or(u32::MAX))
+        ShardCount::from(TableOrdinal::from_index(slots).0)
     }
 }
 
@@ -147,7 +148,9 @@ where
         let max_shards =
             usize::try_from(u32::from(self.service.max_shards())).unwrap_or(MAX_CROSS_FILE_SHARDS);
         let shard_total = group_count.clamp(1_usize, max_shards);
-        let shard_count = ShardCount::from(u32::try_from(shard_total).unwrap_or(u32::MAX));
+        let shard_count = ShardCount::from(
+            u32::try_from(shard_total).map_err(|_overflow| CrossFileError::WorkersFailed)?,
+        );
         let counts = [MeasurementCount {
             name: CountName::from(SpreadCount::ShardsIn),
             value: CountAmount::from(u64::from(u32::from(shard_count))),

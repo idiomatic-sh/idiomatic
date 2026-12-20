@@ -747,13 +747,13 @@ fn rule_filter_lifecycle(world: &mut Behavior) -> Result<(), Failure> {
             fixing: Fixing::Fix,
             writing: Writing::Write,
         })?;
-    assert_eq!(cold_filtered.report.findings.len(), 1);
+    let [finding] = cold_filtered.report.findings.as_slice() else {
+        return Err("expected one cold filtered finding".into());
+    };
     assert_eq!(
-        &*tastemaker_core::inbound::use_cases::check::fixtures::printed_rule(
-            &cold_filtered.report.findings[0]
-        )
-        .0,
-        "a/marker"
+        &*tastemaker_core::inbound::use_cases::check::fixtures::printed_rule(finding).0,
+        "a/marker",
+        "the cold check must return only the selected rule"
     );
     assert!(
         !store_path.exists(),
@@ -771,7 +771,7 @@ fn rule_filter_lifecycle(world: &mut Behavior) -> Result<(), Failure> {
             writing: Writing::Write,
         });
     assert!(
-        matches!(unknown, Err(CheckError::UnknownRule { ref rule }) if rule == "nonexistent-rule"),
+        matches!(&unknown, Err(CheckError::UnknownRule { rule }) if rule == "nonexistent-rule"),
         "unknown --rule must return UnknownRule, got {unknown:?}"
     );
 
@@ -785,7 +785,11 @@ fn rule_filter_lifecycle(world: &mut Behavior) -> Result<(), Failure> {
             fixing: Fixing::Report,
             writing: Writing::Write,
         })?;
-    assert_eq!(full.report.findings.len(), 1);
+    assert_eq!(
+        full.report.findings.len(),
+        1,
+        "one finding warms the full cache"
+    );
     assert!(store_path.exists(), "a full check persists check.store");
 
     // Warm `--rule` check hits `check.store` without running analysis.
@@ -803,7 +807,10 @@ fn rule_filter_lifecycle(world: &mut Behavior) -> Result<(), Failure> {
             fixing: Fixing::Report,
             writing: Writing::Write,
         })?;
-    assert_eq!(warm_hit.report, cold_filtered.report);
+    assert_eq!(
+        warm_hit.report, cold_filtered.report,
+        "cache reuse must preserve the filtered report"
+    );
 
     world.answer = "rule filter lifecycle holds".into();
     Ok(())

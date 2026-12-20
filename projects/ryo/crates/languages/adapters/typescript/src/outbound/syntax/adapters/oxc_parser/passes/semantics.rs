@@ -27,6 +27,7 @@ use ryo_language::NameText;
 use ryo_language::Offset;
 use ryo_language::PointName;
 use ryo_language::Position;
+use ryo_language::TableOrdinal;
 use ryo_language::author::concepts::source_trees::interface::SourceTreesServicePort as Trees;
 
 /// Maps an Oxc `IdentifierReference` or `BindingIdentifier` start offset onto its exact `FileColumns`
@@ -107,7 +108,7 @@ pub(in super::super) fn draft_semantics_from_nodes(
     out.references.clear();
     out.redeclarations.clear();
     out.diagnostics.clear();
-    let readable_bytes = u32::try_from(<&str>::from(readable).len()).unwrap_or(u32::MAX);
+    let readable_bytes = TableOrdinal::from_index(<&str>::from(readable).len()).0;
     for diagnostic in &semantic.diagnostics {
         let span = diagnostic
             .labels
@@ -195,7 +196,7 @@ where
         out.references.clear();
         out.redeclarations.clear();
         out.diagnostics.clear();
-        let readable_bytes = u32::try_from(<&str>::from(readable).len()).unwrap_or(u32::MAX);
+        let readable_bytes = TableOrdinal::from_index(<&str>::from(readable).len()).0;
         for diagnostic in &semantic.diagnostics {
             let span = diagnostic
                 .labels

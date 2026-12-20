@@ -8,6 +8,7 @@ use crate::domain::grammar::types::{
 use ryo_language::Count;
 use ryo_language::NameText;
 use ryo_language::Offset;
+use ryo_language::TableOrdinal;
 use std::num::NonZeroU32;
 use tree_sitter::{LanguageError, Node as Library, Parser, Tree as SyntaxTree};
 /// A parser for Go.
@@ -28,7 +29,7 @@ pub(super) fn offset(index: ByteIndex) -> Offset {
 
 /// Converts a `Count` byte position to a compact `ByteIndex`.
 pub(super) fn byte_index(at: Count) -> ByteIndex {
-    ByteIndex(u32::try_from(usize::from(at)).unwrap_or(u32::MAX))
+    ByteIndex(TableOrdinal::from_index(usize::from(at)).0)
 }
 
 /// Encodes a 0-based `Index` as a compact 1-based `NodeLink`.

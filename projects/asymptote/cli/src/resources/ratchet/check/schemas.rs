@@ -982,7 +982,7 @@ fn answer_for(
     root_flag: &str,
 ) -> (CheckReportSchema, Outcome) {
     let (mut schema, outcome) = answer(report);
-    schema.perf.root_flag = root_flag.to_owned();
+    root_flag.clone_into(&mut schema.perf.root_flag);
     schema.perf_only = bmf_tools.is_some_and(|bmf| {
         !report.runs.is_empty()
             && report.runs.iter().all(|ran| bmf.contains(&ran.run.tool))
@@ -1369,7 +1369,10 @@ pub(super) fn sarif_report(
     if format != Format::Sarif || mode == CheckMode::Plan {
         return None;
     }
-    checked.first()?.1.as_ref().ok() // ignore: idiomatic.arch/no-ok-on-result - a product whose check failed has no SARIF log to render: its error is said in the answer (`answered`)
+    let (_, Ok(report)) = checked.first()? else {
+        return None;
+    };
+    Some(report)
 }
 
 /// One configured tool's planned action under `check --plan`, as JSON reads it.

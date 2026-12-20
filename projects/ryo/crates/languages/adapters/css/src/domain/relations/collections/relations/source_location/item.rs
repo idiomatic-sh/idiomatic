@@ -2,11 +2,14 @@
 
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::CssFile;
+use ryo_language::FileSummary;
 use ryo_language::Integer;
 use ryo_language::Offset;
 use ryo_language::Position;
+use ryo_language::SignedCellCount;
 use ryo_language::SourceLocation;
 use ryo_language::SourceLocationRow;
+use ryo_language::TableOrdinal;
 use ryo_language::author::types::ByteSlice;
 
 /// Fills the `source_location` rows of one CSS file from its file tree using a reused line-starts buffer.
@@ -42,7 +45,7 @@ fn fill_line_starts(text: ByteSlice<'_>, starts: &mut Vec<Offset>) {
         let next = at + 1;
         let newline = byte == b'\n' || (byte == b'\r' && raw.get(next) != Some(&b'\n'));
         if newline {
-            starts.push(Offset::from(u32::try_from(next).unwrap_or(u32::MAX)));
+            starts.push(Offset::from(TableOrdinal::from_index(next).0));
         }
     }
 }
@@ -52,7 +55,7 @@ fn place(starts: &[Offset], offset: Offset) -> LineColumn {
     let line = starts.partition_point(|start| *start <= offset).max(1);
     let start = starts.get(line - 1).copied().unwrap_or(Offset::from(0_u32));
     LineColumn {
-        line: Integer::from(i64::try_from(line).unwrap_or(i64::MAX)),
+        line: Integer::from(SignedCellCount::from_index(line).0),
         column: Integer::from(i64::from(
             u32::from(offset).saturating_sub(u32::from(start)),
         )),
@@ -65,8 +68,8 @@ ryo_language::fills! {
         let syntax = file.syntax;
         fill_line_starts(syntax.text, file.line_starts);
         let starts = file.line_starts.as_slice();
-        let elements = ryo_language::FileSummary::from(syntax.table).elements;
-        let count = u32::try_from(usize::from(elements)).unwrap_or(u32::MAX);
+        let elements = FileSummary::from(syntax.table).elements;
+        let count = TableOrdinal::from_index(usize::from(elements)).0;
         for id in (0_u32..count).map(Position::from) {
             let span = owner.view.span_at(&syntax, id);
             let start = place(starts, span.start);

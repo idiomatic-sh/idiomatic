@@ -14,6 +14,7 @@ use ryo_language::ByteSpan;
 use ryo_language::FileId;
 use ryo_language::Instruments;
 use ryo_language::PointName;
+use ryo_language::TableOrdinal;
 use ryo_language::author::types::FilePath;
 /// Resolve package imports against the registration's module reader.
 pub(super) struct LinksService<I, M> {
@@ -81,7 +82,7 @@ impl From<&UnlinkedFile> for Cause {
 }
 impl<I: Instruments, M: ModulesServicePort> LinksServicePort for LinksService<I, M> {
     fn file_id(&self, place: GoFileIndex) -> FileId {
-        FileId::from(u32::try_from(place.0).unwrap_or(u32::MAX))
+        FileId::from(TableOrdinal::from_index(place.0).0)
     }
     fn layout_of<'a>(&self, files: &'a [FilePath], modules: &'a GoModules) -> Layout<'a> {
         let mut layout = Layout::default();

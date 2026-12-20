@@ -10,7 +10,7 @@ use super::types::{Applying, Duplication, Placement, Selected, SelectedDirectory
 use crate::domain::captures::service::inheriting;
 use crate::domain::captures::types::Interpolations;
 use crate::domain::definitions::types::LoadedWorkspace;
-use crate::domain::entries::service::{identity, minimum, spec_release};
+use crate::domain::entries::service::{amount, identity, minimum, spec_release};
 use crate::domain::entries::types::{Amount, EntryIdentity, SpecEntry};
 use crate::domain::findings::constants::{CLOSED, COUNT, COVERAGE, PARAMS};
 use crate::domain::findings::service::{check_id, error};
@@ -353,9 +353,9 @@ fn apply(
         .map(|selected| selected.captures.clone())
         .collect::<BTreeSet<_>>();
     let counted = if capture_names.is_empty() {
-        found.len()
+        amount(found.iter())
     } else {
-        tuples.len()
+        amount(tuples.iter())
     };
     let grouped = grouping(&include);
     if !capture_names.is_empty() {
@@ -364,7 +364,7 @@ fn apply(
             applied: CapturingEntry {
                 identity: Identity(identity_text.0.clone().into()),
                 include: first_glob(entry),
-                minimum: minimum(&entry.count).unwrap_or_default(),
+                minimum: minimum(&entry.count).unwrap_or(Amount(0)),
                 names: capture_names.clone(),
                 tuples: tuples.clone(),
                 scope: parent,
@@ -418,7 +418,7 @@ fn apply(
         parent,
         identity: Identity(identity_text.0.into()),
         count: entry.count.clone(),
-        counted: Amount(u32::try_from(counted).unwrap_or(u32::MAX)),
+        counted,
         grouped,
     });
     Ok(())

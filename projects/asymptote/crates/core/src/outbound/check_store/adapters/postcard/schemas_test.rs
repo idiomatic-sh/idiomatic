@@ -214,6 +214,59 @@ fn subject(question: Input) -> Result<Value, Failure> {
 }
 
 /// Exercise the single canonical store codec across failure variants and captured streams.
+fn junit_scans() -> Result<Vec<Scanned>, Failure> {
+    let KeptReport::Kept(base) = checked().report else {
+        return Err(Failure::Damaged);
+    };
+    let mut unit = fail(
+        "unit",
+        RunFailure::TestsFailed {
+            failures: vec![test_case(
+                "test_login",
+                TestLocation::Line(RepoPath("tests/auth.py".into()), LineNumber(42)),
+                TestOutcome::Failure,
+                "expected 200",
+            )],
+        },
+    );
+    unit.failure_output = captured(
+        "<testsuite/>".to_owned(),
+        String::new(),
+        Some("junit-fingerprint"),
+    );
+    let integration = fail(
+        "integration",
+        RunFailure::TestsFailed {
+            failures: vec![
+                test_case(
+                    "test_connect",
+                    TestLocation::File(RepoPath("tests/db.py".into())),
+                    TestOutcome::Error,
+                    "timeout",
+                ),
+                test_case(
+                    "test_unknown",
+                    TestLocation::Unknown,
+                    TestOutcome::Failure,
+                    "",
+                ),
+            ],
+        },
+    );
+    Ok(vec![
+        base.scanned.first().ok_or(Failure::Damaged)?.clone(),
+        fail(
+            "clippy",
+            RunFailure::Exited {
+                code: Code(101),
+                stderr: Tail("compile error".into()),
+            },
+        ),
+        unit,
+        integration,
+    ])
+}
+
 fn diagnostics(kind: Diagnostic) -> Result<Value, Failure> {
     let unreadable = |output| {
         let mut scan = fail(
@@ -227,58 +280,7 @@ fn diagnostics(kind: Diagnostic) -> Result<Value, Failure> {
         scan
     };
     let scanned = match kind {
-        JunitMultiScan => {
-            let KeptReport::Kept(base) = checked().report else {
-                panic!("the checked product keeps a report");
-            };
-            let mut unit = fail(
-                "unit",
-                RunFailure::TestsFailed {
-                    failures: vec![test_case(
-                        "test_login",
-                        TestLocation::Line(RepoPath("tests/auth.py".into()), LineNumber(42)),
-                        TestOutcome::Failure,
-                        "expected 200",
-                    )],
-                },
-            );
-            unit.failure_output = captured(
-                "<testsuite/>".to_owned(),
-                String::new(),
-                Some("junit-fingerprint"),
-            );
-            let integration = fail(
-                "integration",
-                RunFailure::TestsFailed {
-                    failures: vec![
-                        test_case(
-                            "test_connect",
-                            TestLocation::File(RepoPath("tests/db.py".into())),
-                            TestOutcome::Error,
-                            "timeout",
-                        ),
-                        test_case(
-                            "test_unknown",
-                            TestLocation::Unknown,
-                            TestOutcome::Failure,
-                            "",
-                        ),
-                    ],
-                },
-            );
-            vec![
-                base.scanned[0].clone(),
-                fail(
-                    "clippy",
-                    RunFailure::Exited {
-                        code: Code(101),
-                        stderr: Tail("compile error".into()),
-                    },
-                ),
-                unit,
-                integration,
-            ]
-        }
+        JunitMultiScan => junit_scans()?,
         EmptyStreams => vec![unreadable(captured(String::new(), String::new(), None))],
         AllFailures => vec![
             unreadable(captured(

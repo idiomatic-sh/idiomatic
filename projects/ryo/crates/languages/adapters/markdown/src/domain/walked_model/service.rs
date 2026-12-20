@@ -14,6 +14,7 @@ use ryo_language::FileSummary;
 use ryo_language::Instruments;
 use ryo_language::PointName;
 use ryo_language::Position;
+use ryo_language::TableOrdinal;
 
 /// Section operations for the current worker.
 #[derive(Clone, Debug)]
@@ -39,8 +40,7 @@ impl<I: Instruments, V: FileViewServicePort<Instruments = I>> WalkedModelService
         )));
         sections.0.clear();
         let document_end = self.view.span_at(syntax, Position::from(0_u32)).end;
-        let nodes =
-            u32::try_from(usize::from(FileSummary::from(syntax.table).nodes)).unwrap_or(u32::MAX);
+        let nodes = TableOrdinal::from_index(usize::from(FileSummary::from(syntax.table).nodes)).0;
         for id in 0..nodes {
             let at = Position::from(id);
             let HeadingLevel::Level(level) = self.view.level_of(syntax, at) else {

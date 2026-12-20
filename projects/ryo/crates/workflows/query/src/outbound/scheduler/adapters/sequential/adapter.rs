@@ -68,7 +68,11 @@ where
     F: Fn(JobNumber, J) -> T + Sync,
 {
     fn spread(mut self, jobs: ScheduledJobs<J>) -> Result<Spread<T>, SchedulerError> {
-        let job_count = JobCount::from(u32::try_from(jobs.len()).unwrap_or(u32::MAX));
+        let job_count = JobCount::from(u32::try_from(jobs.len()).map_err(|error| {
+            SchedulerError::Unavailable {
+                reason: error.to_string().into(),
+            }
+        })?);
         let counts = [
             MeasurementCount {
                 name: SchedulerCount::JobsIn.into(),
@@ -86,8 +90,8 @@ where
         );
         self.seq_spread_counts = Some(counts);
         let mut values = Vec::with_capacity(jobs.len());
-        for (index, job) in jobs.into_iter().enumerate() {
-            let number = JobNumber::from(u32::try_from(index).unwrap_or(u32::MAX));
+        for (index, job) in (0..u32::from(job_count)).zip(jobs) {
+            let number = JobNumber::from(index);
             let _job_guard = self.adapter.instruments.span(SchedulerPoint::Job.into());
             values.push((self.work)(number, job));
         }
@@ -194,8 +198,8 @@ where
         );
         self.seq_workers_counts = Some(counts);
         let mut values = Vec::with_capacity(total);
-        for index in 0_usize..total {
-            let number = JobNumber::from(u32::try_from(index).unwrap_or(u32::MAX));
+        for index in 0..active {
+            let number = JobNumber::from(index);
             let _job_guard = self.adapter.instruments.span(SchedulerPoint::Job.into());
             values.push((self.work)(number, share));
         }

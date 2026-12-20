@@ -2,11 +2,14 @@
 
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::MarkdownFile;
+use ryo_language::FileSummary;
 use ryo_language::Integer;
 use ryo_language::Offset;
 use ryo_language::Position;
+use ryo_language::SignedCellCount;
 use ryo_language::SourceLocation;
 use ryo_language::SourceLocationRow;
+use ryo_language::TableOrdinal;
 use ryo_language::author::types::ByteSlice;
 
 /// Fills the `source_location` rows of one Markdown file from its file tree.
@@ -42,7 +45,7 @@ fn fill_line_starts(text: ByteSlice<'_>, starts: &mut Vec<Offset>) {
     starts.extend(bytes.iter().enumerate().filter_map(|(at, &byte)| {
         let next = at + 1;
         let newline = byte == b'\n' || (byte == b'\r' && bytes.get(next) != Some(&b'\n'));
-        newline.then(|| Offset::from(u32::try_from(next).unwrap_or(u32::MAX)))
+        newline.then(|| Offset::from(TableOrdinal::from_index(next).0))
     }));
 }
 
@@ -54,7 +57,7 @@ fn place(starts: &[Offset], offset: Offset) -> LineColumn {
         .copied()
         .unwrap_or_else(|| Offset::from(0_u32));
     LineColumn {
-        line: Integer::from(i64::try_from(line).unwrap_or(i64::MAX)),
+        line: Integer::from(SignedCellCount::from_index(line).0),
         column: Integer::from(i64::from(
             u32::from(offset).saturating_sub(u32::from(start)),
         )),
@@ -66,7 +69,7 @@ ryo_language::fills! {
     file<'f>(MarkdownFile<'f>) |file, _words, rows, _kit, owner| {
             let syntax = file.syntax;
             fill_line_starts(syntax.text, file.line_starts);
-            let count = u32::try_from(usize::from(ryo_language::FileSummary::from(syntax.table).elements)).unwrap_or(u32::MAX);
+            let count = TableOrdinal::from_index(FileSummary::from(syntax.table).elements).0;
             for id in (0..count).map(Position::from) {
                 let span = owner.view.span_at(&syntax, id);
                 let start = place(file.line_starts, span.start);

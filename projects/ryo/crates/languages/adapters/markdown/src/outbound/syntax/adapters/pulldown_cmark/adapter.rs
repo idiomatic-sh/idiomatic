@@ -26,6 +26,7 @@ use ryo_language::NameText;
 use ryo_language::Offset;
 use ryo_language::PointName;
 use ryo_language::SyntaxAcceptance;
+use ryo_language::TableOrdinal;
 use ryo_language::TreeReadServicePort as TreeRead;
 use ryo_language::author::concepts::source_trees::interface::SourceTreesServicePort as Trees;
 use ryo_language::author::types::ByteSlice;
@@ -36,7 +37,7 @@ use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort;
 
 /// The offset of a byte index of the text.
 fn offset(index: Count) -> Offset {
-    Offset::from(u32::try_from(usize::from(index)).unwrap_or(u32::MAX))
+    Offset::from(TableOrdinal::from_index(usize::from(index)).0)
 }
 
 /// The `pulldown_cmark` syntax adapter.

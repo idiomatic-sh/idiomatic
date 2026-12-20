@@ -20,7 +20,9 @@ use ryo_language::Offset;
 use ryo_language::PointName;
 use ryo_language::Position;
 use ryo_language::RowsServicePort;
+use ryo_language::SignedCellCount;
 use ryo_language::Symbol;
+use ryo_language::TableOrdinal;
 use ryo_language::author::types::ByteSlice;
 
 /// Reads decorations with the dependencies selected for this worker.
@@ -105,8 +107,8 @@ where
             .unwrap_or(usize::MAX)
             .checked_add(from)?;
             Some((
-                Offset::from(u32::try_from(open.checked_add(1)?).unwrap_or(u32::MAX)),
-                Offset::from(u32::try_from(close).unwrap_or(u32::MAX)),
+                Offset::from(TableOrdinal::from_index(open.checked_add(1)?).0),
+                Offset::from(TableOrdinal::from_index(close).0),
             ))
         });
         let begun = self.assembly.begin_name(symbols);
@@ -131,7 +133,7 @@ fn open_parenthesis(bytes: ByteSlice<'_>) -> Option<Offset> {
         } else if let Some(inside) = rest.strip_prefix(LINE_COMMENT.as_bytes()) {
             at += LINE_COMMENT.len() + inside.iter().position(|each| *each == b'\n')? + 1;
         } else if rest.starts_with(OPEN_PARAMETERS.as_bytes()) {
-            return Some(Offset::from(u32::try_from(at).unwrap_or(u32::MAX)));
+            return Some(Offset::from(TableOrdinal::from_index(at).0));
         } else {
             at += 1;
         }
@@ -166,7 +168,7 @@ where
                     occurrence: reader.views.node_cell(file, at),
                     declaration: reader.views.node_cell(file, declaration),
                     ordinal: Integer::from(
-                        i64::try_from(
+                        SignedCellCount::from_index(
                             reader
                                 .decorator_names
                                 .nodes(file, declaration)
@@ -176,7 +178,7 @@ where
                                 })
                                 .count(),
                         )
-                        .unwrap_or(i64::MAX),
+                        .0,
                     ),
                     target: reader.decorator_names.target(file, &mut words, at),
                     arguments: reader.arguments(file, &mut words, at),

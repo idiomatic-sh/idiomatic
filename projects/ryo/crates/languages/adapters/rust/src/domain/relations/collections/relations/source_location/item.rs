@@ -5,6 +5,7 @@ use crate::domain::file_view::types::{FileParts, VisitScope};
 use crate::domain::model::interface::ModelServicePort;
 use ryo_language::ByteSpan;
 use ryo_language::CellsServicePort as Cells;
+use ryo_language::SignedCellCount;
 
 use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort as ElementReads;
 
@@ -59,7 +60,7 @@ fn place(starts: &[Offset], offset: Offset) -> LineColumn {
         .copied()
         .unwrap_or_else(|| Offset::from(0_u32));
     LineColumn {
-        line: Integer::from(i64::try_from(through).unwrap_or(i64::MAX)),
+        line: Integer::from(SignedCellCount::from_index(through).0),
         column: Integer::from(i64::from(
             u32::from(offset).saturating_sub(u32::from(start)),
         )),

@@ -18,6 +18,7 @@ use crate::run::concepts::prefix_pattern_walk::interface::PrefixPatternWalkServi
 use crate::run::concepts::prefix_pattern_walk::types::{PatternEvalCtx, WalkOutcome};
 use crate::run::types::PrefixPassInput;
 use instrumentation::{Instruments, MeasurementCount};
+use ryo_table::table::types::TableOrdinal;
 use ryo_table::table::types::{Count, Position};
 use ryo_tree::tree_read::types::{Element, FileColumns, FileSummary, KindBits, Presence};
 use std::ops::ControlFlow;
@@ -279,7 +280,7 @@ impl<I: Instruments, M: PrefixMatchServicePort, W: PrefixPatternWalkServicePort>
             return;
         }
         let elem_limit = Position::from(
-            u32::try_from(usize::from(FileSummary::from(input.tree).elements)).unwrap_or(u32::MAX),
+            TableOrdinal::from_index(usize::from(FileSummary::from(input.tree).elements)).0,
         );
         {
             let frame = PatternEvalCtx {
@@ -400,9 +401,8 @@ struct MatcherExtent {
 /// Resolve the visibility limit for a pending matcher.
 fn pending_extent(tree: &FileColumns, status: MatcherEvalStatus) -> Option<MatcherExtent> {
     let own_end = FileSummary::from(tree).own_end;
-    let elem_limit = Position::from(
-        u32::try_from(usize::from(FileSummary::from(tree).elements)).unwrap_or(u32::MAX),
-    );
+    let elem_limit =
+        Position::from(TableOrdinal::from_index(usize::from(FileSummary::from(tree).elements)).0);
     let has_embedded = if usize::try_from(u32::from(own_end)).unwrap_or(usize::MAX)
         < usize::from(FileSummary::from(tree).elements)
     {

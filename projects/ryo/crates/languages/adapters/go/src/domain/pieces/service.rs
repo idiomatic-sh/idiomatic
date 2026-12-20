@@ -8,6 +8,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use ryo_language::Instruments;
 use ryo_language::PointName;
+use ryo_language::TableOrdinal;
 use std::cmp::Reverse;
 /// Record syntax pieces and order each finished file.
 #[derive(Clone, Debug)]
@@ -30,7 +31,7 @@ impl<I: Instruments, G: GrammarSpanServicePort> PiecesService<I, G> {
 
 impl<I: Instruments, G: GrammarSpanServicePort> NodePiecesServicePort for PiecesService<I, G> {
     fn node(&self, pieces: &mut AstPieces, kind: Node, from: ByteIndex, to: ByteIndex) {
-        let order = PieceOrder(u32::try_from(pieces.nodes.len()).unwrap_or(u32::MAX));
+        let order = PieceOrder(TableOrdinal::from_index(pieces.nodes.len()).0);
         pieces.nodes.push(Placed {
             kind,
             start: from,

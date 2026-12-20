@@ -17,6 +17,7 @@ use ryo_language::OutcomeName;
 use ryo_language::PointName;
 use ryo_language::Relation;
 use ryo_language::TableFillServicePort as TableFill;
+use ryo_language::TableOrdinal;
 use ryo_language::TreesServicePort as FileTrees;
 use ryo_language::author::concepts::symbol_table::types::Symbols;
 use ryo_language::author::concepts::token_words::interface::TokenWordsServicePort;
@@ -168,7 +169,7 @@ fn planned(catalog: &impl Catalog) -> Vec<(Relation, Demand)> {
         })
         .map(|relation| {
             let columns = (0..catalog.kinds(relation).len())
-                .map(|index| ColumnNumber::from(u32::try_from(index).unwrap_or(u32::MAX)))
+                .map(|index| ColumnNumber::from(TableOrdinal::from_index(index).0))
                 .collect();
             (relation, Demand::Columns(ColumnSet(columns)))
         })

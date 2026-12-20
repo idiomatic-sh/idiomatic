@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde_sarif::sarif::{
     Artifact, ArtifactLocation, Location, Message, PhysicalLocation, Region, Result as SarifResult,
-    ResultBaselineState, ResultKind, ResultLevel, Run, Sarif, Tool, ToolComponent, Version,
+    ResultBaselineState, ResultKind, ResultLevel, Run, Sarif, Tool, ToolComponent,
 };
 
 use super::constants::{
@@ -213,9 +213,11 @@ fn reported(
         .as_ref()
         .and_then(|prints| prints.get(LINE_HASH))
         .and_then(|hash| hash.split(':').next())
-        .and_then(|hex| u64::from_str_radix(hex, 16).ok()) // ignore: idiomatic.arch/no-ok-on-result - a lineHash that is no hexadecimal number is no fingerprint the tool gave: the result is fingerprinted by its place
-        .map_or(Fingerprinted::Unknown, |raw| {
-            Fingerprinted::Known(Fingerprint(raw))
+        .map_or(Fingerprinted::Unknown, |hex| {
+            match u64::from_str_radix(hex, 16) {
+                Ok(raw) => Fingerprinted::Known(Fingerprint(raw)),
+                Err(_) => Fingerprinted::Unknown,
+            }
         });
     Ok(Some(Reported {
         path: normalize(&RepoPath(path.into())),
@@ -263,12 +265,9 @@ fn rule_id(result: &SarifResult, tool: &Tool) -> Result<Option<String>, SarifErr
             let requested = specified(component.index);
             let name = component.name.as_ref();
             let guid = component.guid.as_ref();
-            let extensions = tool
-                .extensions
-                .iter()
-                .flatten()
-                .enumerate()
-                .map(|(position, tool)| (i64::try_from(position).ok(), tool)); // ignore: idiomatic.arch/no-ok-on-result - a position past what i64 holds is one no toolComponent index names, so it matches none
+            let extensions = (0..=i64::MAX)
+                .map(Some)
+                .zip(tool.extensions.iter().flatten());
             std::iter::once((None, &tool.driver))
                 .chain(extensions)
                 .find_map(|(position, tool)| {
@@ -280,10 +279,13 @@ fn rule_id(result: &SarifResult, tool: &Tool) -> Result<Option<String>, SarifErr
                 .ok_or_else(|| invalid("result.rule.toolComponent does not identify a component"))?
         }
     };
-    let descriptor = usize::try_from(index)
-        .ok() // ignore: idiomatic.arch/no-ok-on-result - an index no usize holds is outside the component's rules, which the next line refuses
-        .and_then(|index| component.rules.as_ref()?.get(index))
-        .ok_or_else(|| invalid("result rule index is outside the component's rules"))?;
+    let outside = || invalid("result rule index is outside the component's rules");
+    let index = usize::try_from(index).map_err(|_overflow| outside())?;
+    let descriptor = component
+        .rules
+        .as_ref()
+        .and_then(|rules| rules.get(index))
+        .ok_or_else(outside)?;
     if direct
         .is_some_and(|id| id != &descriptor.id && !id.starts_with(&format!("{}/", descriptor.id)))
     {
@@ -306,10 +308,9 @@ fn path(
     let indexed = location
         .index
         .map(|index| {
-            let artifact = usize::try_from(index)
-                .ok() // ignore: idiomatic.arch/no-ok-on-result - an index no usize holds is outside run.artifacts, which the next line refuses
-                .and_then(|position| artifacts.get(position))
-                .ok_or_else(|| format!("index {index} is outside run.artifacts"))?;
+            let outside = || format!("index {index} is outside run.artifacts");
+            let position = usize::try_from(index).map_err(|_overflow| outside())?;
+            let artifact = artifacts.get(position).ok_or_else(outside)?;
             let inner = artifact
                 .location
                 .as_ref()
@@ -449,7 +450,11 @@ pub(super) fn decoded(text: &str) -> Result<Read, SarifError> {
 
 /// The printed log of `runs` against `outcome`, every result's path relative to `root`: one run per tool, each result's
 /// `baselineState` saying how it stands against the lock.
-pub(super) fn written(root: &ProductRoot, runs: &[Judged], outcome: &Judgement) -> SarifText {
+pub(super) fn written(
+    root: &ProductRoot,
+    runs: &[Judged],
+    outcome: &Judgement,
+) -> Result<SarifText, SarifError> {
     let base = format!(
         "{FILE_SCHEME}{}/",
         encode(&RepoPath(root.0.trim_end_matches('/').into())).0
@@ -510,14 +515,14 @@ pub(super) fn written(root: &ProductRoot, runs: &[Judged], outcome: &Judgement) 
         .collect::<Vec<_>>();
     let sarif = Sarif::builder()
         .schema(SCHEMA)
-        .version(serde_json::to_value(Version::V2_1_0).unwrap_or_default())
+        .version(serde_json::Value::from(VERSION))
         .runs(runs)
         .build();
-    SarifText(
-        serde_json::to_string_pretty(&sarif)
-            .unwrap_or_default()
-            .into(),
-    )
+    serde_json::to_string_pretty(&sarif)
+        .map(|text| SarifText(text.into()))
+        .map_err(|error| SarifError::Encoding {
+            reason: error.to_string(),
+        })
 }
 
 /// What a SARIF path carries as written: letters, digits and `/-._~`.
@@ -563,10 +568,8 @@ fn result(found: &Violation, baseline: &ResultBaselineState) -> SarifResult {
         Level::Error => ResultLevel::Error,
     };
     let accepted = |why: &Justification| {
-        let kind =
-            serde_json::to_value(serde_sarif::sarif::SupressionKind::InSource).unwrap_or_default();
-        let status = serde_json::to_value(serde_sarif::sarif::SupressionStatus::Accepted)
-            .unwrap_or_default();
+        let kind = serde_json::Value::from("inSource");
+        let status = serde_json::Value::from(ACCEPTED);
         // A justification is written only where the ignore gave one.
         if why.0.is_empty() {
             serde_sarif::sarif::Suppression::builder()
@@ -592,7 +595,7 @@ fn result(found: &Violation, baseline: &ResultBaselineState) -> SarifResult {
         .locations(vec![
             Location::builder().physical_location(physical).build(),
         ])
-        .baseline_state(serde_json::to_value(baseline).unwrap_or_default())
+        .baseline_state(serde_json::json!(baseline))
         .suppressions(suppressions)
         .build();
     // The fingerprint goes where code scanning reads a result's identity from, and where a log is read back from.

@@ -7,6 +7,7 @@ use crate::kernels::concepts::columns::schema::{
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::TableOrdinal;
 use ryo_table::table::types::{CellKind, CellWord, RowNumber};
 use ryo_table::table_columns::interface::TableColumnsServicePort as TableColumns;
 
@@ -45,7 +46,7 @@ impl<T: TableColumns> ColumnAccessServicePort for T {
     fn batches(&self) -> impl ExactSizeIterator<Item = impl Iterator<Item = CellWord>> {
         let count = self.rows();
         (0..usize::from(self.width())).map(move |index| {
-            let cursor = self.column(u32::try_from(index).unwrap_or(u32::MAX).into());
+            let cursor = self.column(TableOrdinal::from_index(index).0.into());
             (0..=u32::MAX)
                 .take(usize::from(count))
                 .map(move |row| cursor.at(row.into()))
@@ -117,7 +118,7 @@ impl<T: TableColumns> ColumnAccessServicePort for T {
             .map_err(|_cause| OperatorFault::ShapeMismatch)?;
         Ok(WholeColumns {
             kinds: (0..usize::from(width))
-                .map(move |at| self.kind(u32::try_from(at).unwrap_or(u32::MAX).into())),
+                .map(move |at| self.kind(TableOrdinal::from_index(at).0.into())),
             cursors: (0..=u32::MAX)
                 .take(usize::from(width))
                 .map(|ordinal| self.column(ordinal.into()))

@@ -27,6 +27,7 @@ use ryo_language::NameText;
 use ryo_language::PointName;
 use ryo_language::ReportText;
 use ryo_language::RowsServicePort as Rows;
+use ryo_language::SignedCellCount;
 use ryo_language::author::types::SyntaxCompleteness;
 use std::ops::AddAssign;
 
@@ -71,7 +72,7 @@ impl From<Option<&FormatParseResult>> for ErrorParts {
         ErrorParts {
             category: NameText::from(category),
             character: error.character,
-            index: Integer::from(i64::try_from(error.index.0).unwrap_or(i64::MAX)),
+            index: Integer::from(SignedCellCount::from_index(error.index.0).0),
         }
     }
 }
@@ -273,7 +274,7 @@ impl<Voc: NameBatchServicePort, I: Instruments, N: NodeServicePort, Out>
                     .word(words, NameText::from(character)),
                 error_index: error.index,
                 positional_consumption: Integer::from(
-                    i64::try_from(summary.summary.positional_consumption.0).unwrap_or(i64::MAX),
+                    SignedCellCount::from_index(summary.summary.positional_consumption.0).0,
                 ),
                 mapping_present: Flag::from(summary.summary.mapping_present),
                 dynamic_width: Flag::from(summary.summary.dynamic_width),
@@ -317,7 +318,7 @@ impl<Voc: NameBatchServicePort, I: Instruments, N: NodeServicePort, Out>
                 let conversion = &*field.conversion.0.encode_utf8(&mut buffer);
                 self.rows.write(FormatFieldRow {
                     id: self.grammar.grammar.nodes.node_cell(syntax, id),
-                    ordinal: Integer::from(i64::try_from(field.ordinal.0).unwrap_or(i64::MAX)),
+                    ordinal: Integer::from(SignedCellCount::from_index(field.ordinal.0).0),
                     argument_kind: self.grammar.grammar.spelling.fixed_word(
                         words,
                         memo,

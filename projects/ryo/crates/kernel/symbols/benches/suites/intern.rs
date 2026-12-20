@@ -265,7 +265,9 @@ impl<D: InternServicePort> ReplayCase<RecordingKit, D> for InsertReplay {
             .find(|call| u64::from(u32::from(call.expected)) == captured.initial)
             .ok_or_else(|| ReplayError::new("no first insertion in capture"))?;
         let source = symbols.freeze(captured.words);
-        let image = symbols.snapshot_frozen(&source);
+        let image = symbols.snapshot_frozen(&source).map_err(|error| {
+            ReplayError::new(format!("failed to capture dictionary: {error:?}"))
+        })?;
         let restored = symbols.restore_frozen(image).map_err(|error| {
             ReplayError::new(format!("failed to restore captured dictionary: {error:?}"))
         })?;

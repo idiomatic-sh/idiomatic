@@ -186,7 +186,7 @@ fn check_plan_previews_without_executing_tools() -> Result<(), Box<dyn std::erro
     );
     assert_eq!(
         parsed.get("summary"),
-        Some(&serde_json::json!({ "to_run": 1, "skipped": 3 })),
+        Some(&serde_json::json!({ "to_run": 1_i32, "skipped": 3_i32 })),
         "json plan summary counts"
     );
 

@@ -20,6 +20,7 @@ use cssparser::{
     AtRuleParser, BasicParseErrorKind, CowRcStr, DeclarationParser, ParseError, Parser,
     ParserState, QualifiedRuleParser, RuleBodyItemParser, RuleBodyParser, StyleSheetParser,
 };
+use ryo_language::TableOrdinal;
 use ryo_language::author::concepts::source_trees::interface::SourceTreesServicePort as Trees;
 use ryo_language::author::types::{ByteSlice, SourcePath};
 use ryo_language::connection::errors::WalkError;
@@ -735,7 +736,7 @@ impl<
         };
         let base = TextIndex(base_len);
         let raw_len = <&[u8]>::from(text).len();
-        let length = Offset::from(u32::try_from(raw_len).unwrap_or(u32::MAX));
+        let length = Offset::from(TableOrdinal::from_index(raw_len).0);
         let adapter = &mut self.scratch.adapter;
         adapter.open.clear();
         adapter.open.push(OpenFrame {

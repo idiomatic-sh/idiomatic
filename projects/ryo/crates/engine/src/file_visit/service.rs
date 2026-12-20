@@ -65,6 +65,7 @@ use ryo_programs::bind::types::{
 use ryo_programs::load::errors::RuleRefusal;
 use ryo_programs::load::types::{ProgramAbsentWordView, ProgramSymbolsView};
 use ryo_relations::description::types::LanguageName;
+use ryo_table::table::types::TableOrdinal;
 
 use super::types::FileDemandCache;
 use super::types::HostRefusals;
@@ -1159,8 +1160,8 @@ where
                 CellWord::from(u64::from(u32::from(run_id))),
             );
         }
-        for (idx, &run_id) in reserved_ids.iter().enumerate() {
-            let reason = UnknownReason::from(u8::try_from(idx).unwrap_or(u8::MAX));
+        for (idx, &run_id) in (0..=u8::MAX).zip(reserved_ids) {
+            let reason = UnknownReason::from(idx);
             let sym = self.terms.unknown_symbol(reason);
             self.table.reserve(
                 &mut reserved,
@@ -1226,7 +1227,7 @@ fn finish_shared_scan<P>(
         let plan = BoundPlanView::from(&group.bound).0;
         let node_count = usize::from(PreparedOverview::from(plan).node_count);
         for idx in 0_usize..node_count {
-            let node_id = PlanNodeId::from(u32::try_from(idx).unwrap_or(u32::MAX));
+            let node_id = PlanNodeId::from(TableOrdinal::from_index(idx).0);
             for direct in RelationInputs::from((plan, node_id)) {
                 let _warmed = CapturedShape::from((&snapshot, direct.relation));
             }
@@ -1624,8 +1625,9 @@ where
 impl<W: WalkEngineServicePort> From<(&LanguageName, &W, &CatalogSnapshot)> for ScanVocabulary {
     fn from((name, walk, catalog): (&LanguageName, &W, &CatalogSnapshot)) -> Self {
         let kind_count = usize::from(walk.kind_count());
-        let text_kinds: Vec<TextCarriage> = (0_usize..kind_count)
-            .map(|idx| walk.spells(KindBits::from(u16::try_from(idx).unwrap_or(u16::MAX))))
+        let text_kinds: Vec<TextCarriage> = (0..=u16::MAX)
+            .take(kind_count)
+            .map(|idx| walk.spells(KindBits::from(idx)))
             .collect();
         let mut walk_snapshot = LanguageWalkSnapshot::default();
         for &rel in catalog.all {

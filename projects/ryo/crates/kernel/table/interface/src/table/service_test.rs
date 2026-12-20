@@ -1,6 +1,6 @@
 use super::interface::TableServicePort;
 use super::types as table;
-use super::types::RowBuffer;
+use super::types::{RowBuffer, SignedCellCount, TableOrdinal};
 use crate::row_key::interface::RowKeyServicePort as _;
 use crate::row_lookup::interface::RowLookupServicePort as _;
 use crate::row_lookup::types::{IndexKey, IndexSpare};
@@ -13,6 +13,22 @@ use std::panic;
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use table::{NameText as TableNameText, ReservedWords, WordMap};
+
+#[test]
+fn counts_must_fit_the_selected_storage_width() {
+    #[cfg(target_pointer_width = "64")]
+    {
+        let maximum = 0xffff_ffff_usize;
+        assert_eq!(TableOrdinal::from_index(maximum).0, u32::MAX);
+        assert_eq!(
+            SignedCellCount::from_index(maximum + 1).0,
+            4_294_967_296_i64
+        );
+    }
+    let word = CellWord::from(0x0123_4567_89ab_cdef);
+    assert_eq!(u32::from(Half::high(word)), 0x0123_4567);
+    assert_eq!(u32::from(Half::low(word)), 0x89ab_cdef);
+}
 
 #[test]
 fn a_word_map_answers_base_own_reserved_and_absent_words() {

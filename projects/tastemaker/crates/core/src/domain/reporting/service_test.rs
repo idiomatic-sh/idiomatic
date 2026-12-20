@@ -157,30 +157,33 @@ fn is_unknown_with(
         && findings[0].message.0.ends_with(suffix)
 }
 
+fn unreadable_verbatim(target: RepoPath, rendered: RepoPath) -> Answer {
+    let none = BTreeSet::new();
+    let data = BTreeMap::new();
+    let contract = Contract {
+        target,
+        rendered,
+        text: RenderedContent("expected line\n".into()),
+        identity: TemplateIdentity("demo".into()),
+        exact: Exactness::Verbatim,
+    };
+    let compared = Compared {
+        data: &data,
+        unread: &none,
+        dropped: &none,
+    };
+    Answer::Unreadable(is_unknown_with(
+        &mismatch(&contract, &compared, None),
+        ": the file could not be read",
+    ))
+}
+
 fn unreadable_case(question: Question) -> Answer {
     let target = RepoPath("demo/file.txt".into());
     let rendered = RepoPath("rendered/demo/file.txt".into());
     let none = BTreeSet::new();
     match question {
-        Question::UnreadableVerbatim => {
-            let data = BTreeMap::new();
-            let contract = Contract {
-                target,
-                rendered,
-                text: RenderedContent("expected line\n".into()),
-                identity: TemplateIdentity("demo".into()),
-                exact: Exactness::Verbatim,
-            };
-            let compared = Compared {
-                data: &data,
-                unread: &none,
-                dropped: &none,
-            };
-            Answer::Unreadable(is_unknown_with(
-                &mismatch(&contract, &compared, None),
-                ": the file could not be read",
-            ))
-        }
+        Question::UnreadableVerbatim => unreadable_verbatim(target, rendered),
         Question::UnreadableDocument => {
             let prose = vec![DataRow {
                 syntax: Syntax::Prose,

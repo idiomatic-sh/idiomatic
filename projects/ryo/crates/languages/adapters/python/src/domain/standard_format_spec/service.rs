@@ -25,6 +25,7 @@ use ryo_language::Integer;
 use ryo_language::NameText;
 use ryo_language::PointName;
 use ryo_language::RowsServicePort as Rows;
+use ryo_language::SignedCellCount;
 use ryo_language::Symbol;
 
 /// Project interpolation rows using the selected field and node readers.
@@ -274,11 +275,9 @@ impl<
                 let parent = inputs.facts.parent_place(syntax, group, *each);
                 self.rows.write(FormatSpecificationRow {
                     id: inputs.nodes.node_cell(syntax, each.owner),
-                    ordinal: Integer::from(i64::try_from(ordinal).unwrap_or(i64::MAX)),
+                    ordinal: Integer::from(SignedCellCount::from_index(ordinal).0),
                     parent_ordinal: Integer::from(match parent {
-                        ParentSpecPlace::Nested(place) => {
-                            i64::try_from(place.0).unwrap_or(i64::MAX)
-                        }
+                        ParentSpecPlace::Nested(place) => SignedCellCount::from_index(place.0).0,
                         ParentSpecPlace::TopLevel => -1,
                     }),
                     origin: inputs.nodes.node_cell(syntax, origin),

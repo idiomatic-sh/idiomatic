@@ -14,6 +14,7 @@ use ryo_relations::terms::types::Symbol;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::TextBytes;
+use ryo_table::table::types::TableOrdinal;
 use ryo_table::table::types::{ByteSpan, NameText};
 use ryo_tree::tree_read::types::{ChildOrdinal, Diagnostic, DiagnosticPhase, TreeImpact};
 
@@ -126,7 +127,7 @@ impl<I: Instruments, D: InternServicePort, C: CellsServicePort> DiagnosticsServi
         words: &'a mut Dictionary,
     ) -> impl Iterator<Item = SyntaxErrorRow> + 'a {
         diagnostics.enumerate().map(move |(number, diagnostic)| {
-            let ordinal = ChildOrdinal::from(u32::try_from(number).unwrap_or(u32::MAX));
+            let ordinal = ChildOrdinal::from(TableOrdinal::from_index(number).0);
             SyntaxErrorRow {
                 id: self.cells.diagnostic_id(file, ordinal),
                 message: self.intern_symbol(

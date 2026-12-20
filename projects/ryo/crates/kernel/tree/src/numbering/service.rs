@@ -13,6 +13,7 @@ use crate::tree_read::types::{
     Implied, KindBits, KindsPresent, MaskWord, Presence, Rootedness, SyntaxAcceptance,
 };
 use instrumentation::Instruments;
+use ryo_table::table::types::TableOrdinal;
 use ryo_table::table::types::{ByteSpan, Count, Offset, Position};
 impl Default for Staging {
     fn default() -> Self {
@@ -157,10 +158,10 @@ impl<I: Instruments> NumberingServicePort for NumberingService<I> {
                     ChildPlace {
                         parent: host,
                         ordinal: ChildOrdinal::from(
-                            u32::try_from(
+                            TableOrdinal::from_index(
                                 Element::from((&*columns, host)).children.len() + previous,
                             )
-                            .unwrap_or(u32::MAX),
+                            .0,
                         ),
                     }
                 }
@@ -537,7 +538,7 @@ fn slot(id: Position) -> StorageIndex {
 
 /// Saturating grammar position assigned to an element slot.
 fn position(index: StorageIndex) -> Position {
-    Position::from(u32::try_from(index).unwrap_or(u32::MAX))
+    Position::from(TableOrdinal::from_index(index).0)
 }
 
 /// The parser records inferred positions in ascending order.

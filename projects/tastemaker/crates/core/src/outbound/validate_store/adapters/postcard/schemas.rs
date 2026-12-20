@@ -14,7 +14,7 @@ use tastemaker_values::domain::packages::types::{
 use tastemaker_values::domain::proofs::types::ProvenVersion;
 
 /// The number a text is kept under in `strings`.
-type Text = u32;
+type Text = usize;
 
 /// A version: what it is, by number (rule 0, spec 1, template 2), its package, name and version.
 #[derive(Clone, Copy, Serialize, Deserialize)]
@@ -46,7 +46,7 @@ struct DefinitionSchema {
 #[derive(Clone, Copy, Serialize, Deserialize)]
 struct DefinitionUseSchema {
     /// The `definitions` row.
-    definition: u32,
+    definition: usize,
     /// The version it uses.
     uses: VersionSchema,
 }
@@ -78,7 +78,7 @@ impl StringsSchema {
         if let Some(number) = self.numbers.get(text) {
             return *number;
         }
-        let number = Text::try_from(self.strings.len()).unwrap_or(Text::MAX);
+        let number = self.strings.len();
         self.strings.push(text.into());
         let _: Option<Text> = self.numbers.insert(text.into(), number);
         number
@@ -108,9 +108,7 @@ fn kind_of(number: u8) -> Option<DefinitionKind> {
 impl StoreSchema {
     /// The text numbered `number`.
     fn text(&self, number: Text) -> Option<&str> {
-        self.strings
-            .get(usize::try_from(number).ok()?) // ignore: idiomatic.arch/no-ok-on-result - a number past what usize holds names no text, and a row naming none reads the whole store as none
-            .map(|text| &**text)
+        self.strings.get(number).map(|text| &**text)
     }
 
     /// The release a version row names.
@@ -128,8 +126,7 @@ impl StoreSchema {
     fn definitions(&self) -> Option<Vec<ProvenVersion>> {
         let mut uses = vec![Vec::new(); self.definitions.len()];
         for row in &self.definition_uses {
-            uses.get_mut(usize::try_from(row.definition).ok()?)? // ignore: idiomatic.arch/no-ok-on-result - a row past what usize holds names no definition, and a row that does not read reads the whole store as none (the doc above)
-                .push(self.release(&row.uses)?);
+            uses.get_mut(row.definition)?.push(self.release(&row.uses)?);
         }
         self.definitions
             .iter()
@@ -176,7 +173,7 @@ impl StoreSchema {
             });
             for used in &row.uses {
                 definition_uses.push(DefinitionUseSchema {
-                    definition: u32::try_from(at).unwrap_or(u32::MAX),
+                    definition: at,
                     uses: version(&mut numbers, used),
                 });
             }
@@ -225,7 +222,10 @@ pub(super) fn definitions(
     bytes: &[u8],
     build: &tastemaker_values::domain::settings::types::Build,
 ) -> Option<Vec<ProvenVersion>> {
-    Vec::<ProvenVersion>::try_from(ReadSchema { bytes, build }).ok() // ignore: idiomatic.arch/no-ok-on-result - a store another build wrote, or that does not read, holds nothing for this run (the doc above)
+    let Ok(value) = Vec::<ProvenVersion>::try_from(ReadSchema { bytes, build }) else {
+        return None;
+    };
+    Some(value)
 }
 
 /// The bytes of the store of `build` holding `rows`, each text kept once.

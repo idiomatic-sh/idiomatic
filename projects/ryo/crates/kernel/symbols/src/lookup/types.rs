@@ -164,9 +164,9 @@ impl From<SpellingHash> for u64 {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct OrdinaryCount(pub usize);
 
-/// Exact spelling length in a wide bucket, saturated for exceptionally long spellings.
+/// Exact spelling length in a wide bucket.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct WideLength(pub u32);
+pub(crate) struct WideLength(pub usize);
 
 /// Complete short spelling bits or its long spelling's packed byte address.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

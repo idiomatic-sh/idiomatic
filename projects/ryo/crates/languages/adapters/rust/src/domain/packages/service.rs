@@ -23,6 +23,7 @@ use crate::domain::workspaces::types::{Exclusion, Looking, Reason, WorkspaceConf
 use ryo_language::FileId;
 use ryo_language::Instruments;
 use ryo_language::PointName;
+use ryo_language::TableOrdinal;
 use ryo_language::author::types::FilePath;
 use ryo_language::connection::concepts::manifest::types::ManifestFile;
 use std::collections::BTreeSet;
@@ -65,7 +66,7 @@ fn diagnoses_in(files: &[FilePath], packages: &Packages) -> Vec<Diagnosed> {
                 return None;
             };
             Some(Diagnosed {
-                file: FileId::from(u32::try_from(at).unwrap_or(u32::MAX)),
+                file: FileId::from(TableOrdinal::from_index(at).0),
                 stage: if validated.iter().any(|said| **said == *refusal.reason.0) {
                     Stage::Validation
                 } else {

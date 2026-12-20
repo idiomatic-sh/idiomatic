@@ -26,6 +26,7 @@ use ryo_language::Flag;
 use ryo_language::Instruments;
 use ryo_language::PointName;
 use ryo_language::Position;
+use ryo_language::TableOrdinal;
 use ryo_language::author::concepts::flow::types::BlockNumber;
 use ryo_language::author::concepts::flow::types::EdgeOrdinal;
 use ryo_language::author::concepts::flow::types::FlowBlockFact;
@@ -110,7 +111,7 @@ pub(in super::super) fn draft_flow_nodes(semantic: &Semantic<'_>, draft: &mut Fl
                 draft.cfg_steps.push(DraftStep {
                     step: FlowStepFact {
                         block: number(block),
-                        ordinal: StepOrdinal::from(u32::try_from(ordinal).unwrap_or(u32::MAX)),
+                        ordinal: StepOrdinal::from(TableOrdinal::from_index(ordinal).0),
                         kind,
                         node: Position::from(0_u32),
                     },
@@ -257,7 +258,7 @@ fn edge_kind(kind: &EdgeType) -> FlowEdgeKind {
 
 /// The block an oxc block id is, by its number in the file: oxc numbers its blocks densely from zero, in the order they are drafted.
 fn number(block: BlockNodeId) -> BlockNumber {
-    BlockNumber::from(u32::try_from(block.index()).unwrap_or(u32::MAX))
+    BlockNumber::from(TableOrdinal::from_index(block.index()).0)
 }
 
 /// Outcome of translating lazy CFG node positions against the finalized `FileColumns`.

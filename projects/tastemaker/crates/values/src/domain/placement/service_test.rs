@@ -5,7 +5,7 @@ use super::errors::PlacementError;
 use super::service::place;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::definitions::fixtures::bare;
-use crate::domain::entries::fixtures::unwritten;
+use crate::domain::entries::fixtures::without_params;
 use crate::domain::findings::service::printed;
 use crate::domain::selectors::errors::SelectorsError;
 use crate::domain::selectors::fixtures::refusing;
@@ -87,10 +87,10 @@ fn subject(asked: Input) -> Result<Value, Failure> {
                 .specs
                 .push(crate::domain::instance_params::fixtures::entry(
                     std::collections::BTreeMap::new(),
-                ))
+                ));
         }
     }
-    let placement = place(&workspace, &refusing, &unwritten)?;
+    let placement = without_params(|writer| place(&workspace, &refusing, writer))?;
     let said = format!(
         "{} scopes, {} placed, findings: {}",
         placement.scopes.len(),

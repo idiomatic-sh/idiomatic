@@ -224,6 +224,24 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::error(()),
     },
     Case {
+        name: CaseName("the_largest_count_round_trips"),
+        word: Word::Succeeds,
+        input: || ("4294967295", Reading::Count),
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName("a_negative_count_is_refused"),
+        word: Word::Refuses,
+        input: || ("-1", Reading::Count),
+        expect: Expect::error(()),
+    },
+    Case {
+        name: CaseName("a_count_above_the_limit_is_refused"),
+        word: Word::Refuses,
+        input: || ("4294967296", Reading::Count),
+        expect: Expect::error(()),
+    },
+    Case {
         name: CaseName("a_count_of_text_is_refused"),
         word: Word::Refuses,
         input: || ("\"one\"", Reading::Count),
@@ -381,28 +399,37 @@ fn expected(input: &str) -> &'static str {
             "a lock begins `version = 1`: run `tm check --fix` to write it again"
         }
         "\"src/**\"" => "Glob(PathPattern(\"src/**\"))",
+        "4294967295" => "Exactly(Amount(4294967295))",
         "{ min = 1 }" => "Range { min: Amount(1), max: Unbounded }",
         _ => "Part(PartSelector { part: DefinitionName(\"use-case\"), recursion: Recursive })",
     }
 }
 
+fn documentation() -> Result<String, Failure> {
+    Ok({
+        let mut all = Vec::new();
+        for schema in SCHEMAS {
+            all.extend(undocumented(*schema)?);
+        }
+        all.join("\n")
+    })
+}
+
 fn subject((text, reading): Input) -> Result<Value, Failure> {
     let written = format!("value = {text}");
     let answer = match reading {
-        Reading::Documented => {
-            let mut all = Vec::new();
-            for schema in SCHEMAS {
-                all.extend(undocumented(*schema)?);
-            }
-            all.join("\n")
-        }
+        Reading::Documented => documentation()?,
         Reading::Selector => {
             let holder: Holder<SelectorSchema> = toml::from_str(&written).map_err(|_refusal| ())?;
             format!("{:?}", Selector::from(holder.value))
         }
         Reading::Count => {
             let holder: Holder<CountSchema> = toml::from_str(&written).map_err(|_refusal| ())?;
-            format!("{:?}", Count::from(holder.value))
+            let count = Count::from(holder.value);
+            let encoded = format!("value = {}", super::count_value(&count));
+            let decoded: Holder<CountSchema> = toml::from_str(&encoded).map_err(|_refusal| ())?;
+            assert_eq!(Count::from(decoded.value), count);
+            format!("{count:?}")
         }
         Reading::LockShape => {
             use tastemaker_values::domain::packages::types::{

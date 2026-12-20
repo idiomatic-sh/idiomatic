@@ -17,6 +17,7 @@ use crate::screen::concepts::compile::types::CertificateFacts;
 use crate::screen::concepts::compile::types::FactAvailability;
 use crate::screen::types::{Availability, ScreenLanguage};
 use core::fmt::{Debug, Formatter, Result as FmtResult};
+use ryo_table::table::types::TableOrdinal;
 
 use super::types::ActivePlanNodes;
 use super::types::ClauseCollectionMemo;
@@ -777,7 +778,7 @@ where
         let Ok(emit) = ProgramEmitView::from((programs, rule)).0 else {
             return RawRuleRequirements::default();
         };
-        let root_node = PlanNodeId::from(u32::try_from(usize::from(emit.step)).unwrap_or(0_u32));
+        let root_node = PlanNodeId::from(TableOrdinal::from_index(usize::from(emit.step)).0);
         let offers = language_offers(language);
         let collected = self.collect_rule_clauses_with(
             ClauseCollectionInput {
@@ -898,7 +899,7 @@ fn rule_cache_slot(cache: &ScreenRequirements, rule: RuleOrdinal) -> &RuleCacheS
         }
     }
     let mut key = u32::from(rule).saturating_sub(
-        u32::try_from(REQUIREMENT_RULE_PAGES * REQUIREMENT_PAGE_RULES).unwrap_or(u32::MAX),
+        TableOrdinal::from_index(REQUIREMENT_RULE_PAGES * REQUIREMENT_PAGE_RULES).0,
     );
     let mut node = cache
         .overflow
@@ -932,7 +933,7 @@ fn raw_target_cell<'a>(
         }
     }
     let mut key = u32::from(lang.language)
-        .saturating_sub(u32::try_from(REQUIREMENT_LANGUAGE_SLOTS).unwrap_or(u32::MAX));
+        .saturating_sub(TableOrdinal::from_index(REQUIREMENT_LANGUAGE_SLOTS).0);
     let mut node = slot
         .extra_languages
         .get_or_init(|| Box::new(OverflowTargetMap::default()));

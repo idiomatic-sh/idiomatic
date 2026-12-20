@@ -94,7 +94,11 @@ pub struct RoundTally {
 
 /// Converts a non-negative workflow counter into a [`Count`].
 fn count_from_query(value: QueryNumber) -> Count {
-    Count::from(usize::try_from(value.0).unwrap_or(0_usize))
+    match usize::try_from(value.0) {
+        Ok(count) => Count::from(count),
+        Err(_) if value.0 < 0 => Count::from(0_usize),
+        Err(_) => Count::from(usize::MAX),
+    }
 }
 
 impl From<&QueryRoundTally> for RoundTally {

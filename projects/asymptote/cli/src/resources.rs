@@ -49,10 +49,12 @@ pub fn run(
     on_signal: fn(Box<dyn Fn() + Send>),
 ) -> std::process::ExitCode {
     report_panics();
-    let outcome = std::panic::catch_unwind(|| {
+    let outcome = match std::panic::catch_unwind(|| {
         run_from(std::env::args_os().collect(), start, build, on_signal)
-    })
-    .unwrap_or(crate::outcome::Outcome::Error);
+    }) {
+        Ok(outcome) => outcome,
+        Err(_) => crate::outcome::Outcome::Error,
+    };
     crate::output::progress::settle();
     std::process::ExitCode::from(outcome)
 }

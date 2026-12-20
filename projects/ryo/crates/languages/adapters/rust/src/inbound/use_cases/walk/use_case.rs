@@ -14,6 +14,7 @@ use crate::domain::mention::constants::MENTION;
 use crate::domain::mention::interface::MentionServicePort;
 use crate::domain::model::interface::ModelServicePort;
 use crate::domain::syntax::types::{Kind, Leaf, ParserScratch, TokenBitWord};
+use ryo_language::TableOrdinal;
 use ryo_language::author::concepts::element_reads::types::TableBuilder;
 use ryo_language::author::types::{Bytes, SourcePath, SyntaxCompleteness};
 use ryo_language::connection::concepts::fillers::interface::{
@@ -246,7 +247,7 @@ where
             );
         }
         let total = Position::from(
-            u32::try_from(usize::from(FileSummary::from(state.tree).elements)).unwrap_or(u32::MAX),
+            TableOrdinal::from_index(usize::from(FileSummary::from(state.tree).elements)).0,
         );
         let own_end = EmbeddedSpans::from(state.tree)
             .next()

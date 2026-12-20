@@ -137,6 +137,16 @@ pub fn releases(composition: &Composition) -> Vec<Release> {
         .collect()
 }
 
+/// Collection sizes use the same ceiling as manifest counts. Only observed
+/// sizes saturate. Explicit manifest values must fit exactly.
+#[must_use]
+pub(crate) fn amount<T>(items: impl Iterator<Item = T>) -> Amount {
+    match u32::try_from(items.count()) {
+        Ok(value) => Amount(value),
+        Err(_) => Amount(u32::MAX),
+    }
+}
+
 /// The count an entry's paths say: each literal path is one, so as many as there are; any glob, capture or selector
 /// that is no glob (`None`) is at least one. A `{name}` of `interpolated` is put in place, so it captures nothing.
 #[must_use]
@@ -160,7 +170,7 @@ pub fn derived(
             .iter()
             .all(|pattern| pattern.is_some_and(names_one))
     {
-        Count::Exactly(Amount(u32::try_from(patterns.len()).unwrap_or(u32::MAX)))
+        Count::Exactly(amount(patterns.iter()))
     } else {
         Count::Range {
             min: Amount(1),

@@ -33,7 +33,12 @@ impl SarifPort for SarifFake {
             })
     }
 
-    fn write(&self, _root: &ProductRoot, _runs: &[Run], outcome: &Judgement) -> SarifText {
+    fn write(
+        &self,
+        _root: &ProductRoot,
+        _runs: &[Run],
+        outcome: &Judgement,
+    ) -> Result<SarifText, SarifError> {
         let lines = outcome
             .new
             .iter()
@@ -51,7 +56,7 @@ impl SarifPort for SarifFake {
                 )
             }))
             .collect::<Vec<_>>();
-        SarifText(lines.join("\n").into())
+        Ok(SarifText(lines.join("\n").into()))
     }
 }
 

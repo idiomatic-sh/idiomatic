@@ -50,7 +50,20 @@ fn install(service: &mut impl RunServicePort<Store>, node: PlanNodeId, shape: &S
     );
 }
 
+fn check_oversized_layout(service: &mut impl RunServicePort<Store>) {
+    service.set_coloring(FrameColoring::Colored(Arc::new(SlotColoring {
+        node_to_slot: Box::from([FrameSlot(0); 2]),
+        slot_count: usize::MAX.into(),
+        ..SlotColoring::default()
+    })));
+    assert!(matches!(
+        service.frame_mut().scratch.coloring,
+        FrameColoring::Identity
+    ));
+}
+
 fn check(service: &mut impl RunServicePort<Store>) {
+    check_oversized_layout(service);
     let first = PlanNodeId::from(0);
     let second = PlanNodeId::from(1);
     let absent = NodeTable::Absent;

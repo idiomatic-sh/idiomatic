@@ -12,7 +12,7 @@ use super::errors::TemplatePlacingError;
 use super::types::{Beside, Known, MatchedFile, PartNaming, TemplateMatch, TemplatesPlaced};
 use crate::domain::captures::types::{Captures, Interpolations};
 use crate::domain::definitions::types::LoadedWorkspace;
-use crate::domain::entries::service::{identity, reference};
+use crate::domain::entries::service::{amount, identity, reference};
 use crate::domain::entries::types::{Amount, EntryIdentity, TemplateEntry};
 use crate::domain::findings::constants::{COUNT, COVERAGE, MISSING, TEMPLATE};
 use crate::domain::findings::service::{check_id, error};
@@ -187,14 +187,13 @@ fn specificity(scope: &Scope, entry: &TemplateEntry) -> Amount {
             PatternPiece::Star | PatternPiece::Question => false,
         })
     });
-    let count = scope
+    let parts = scope
         .dir
         .0
         .split('/')
         .filter(|part| !part.is_empty())
-        .count()
-        + written.count();
-    Amount(u32::try_from(count).unwrap_or(u32::MAX))
+        .chain(written);
+    amount(parts)
 }
 
 /// The files a template entry of `scope` matches beneath it, not in a nested instance, not excluded, and beside the
@@ -284,13 +283,13 @@ fn beside(
             .0
             .get(name)
             .or_else(|| matcher.values.0.get(name))
-            .and_then(|value| match join(&holding, PathText(&value.0)) {
-                Ok(directory) => Some(directory),
-                Err(_) => None,
+            .is_some_and(|value| {
+                let Ok(directory) = join(&holding, PathText(&value.0)) else {
+                    return false;
+                };
+                parent(&directory).as_ref() == Some(&holding)
+                    && !beneath(files, &directory).is_empty()
             })
-            // `.` and `..` name no directory beside the file.
-            .filter(|directory| parent(directory).as_ref() == Some(&holding))
-            .is_some_and(|directory| !beneath(files, &directory).is_empty())
     });
     if all { Beside::Present } else { Beside::Absent }
 }
@@ -321,9 +320,9 @@ fn template_record(
         .map(|matched| matched.captures.clone())
         .collect::<BTreeSet<_>>();
     let counted = if file_names.is_empty() {
-        files.len()
+        amount(files.iter())
     } else {
-        tuples.len()
+        amount(tuples.iter())
     };
     for MatchedFile { file, captures } in files {
         if let Some(previous) = placed.get(&file) {
@@ -352,7 +351,7 @@ fn template_record(
             entry: position,
             names: file_names,
             tuples,
-            counted: Amount(u32::try_from(counted).unwrap_or(u32::MAX)),
+            counted,
             leading: leading_names,
         },
         matcher,

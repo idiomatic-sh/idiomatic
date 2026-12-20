@@ -42,6 +42,7 @@ use ryo_plan::lower::errors::WrittenText;
 use ryo_plan::lower::schema::RuleId;
 use ryo_ryoql::ryo_ql_syntax::schema::RyoQlQuery;
 use ryo_table::table::types::ColumnName;
+use ryo_table::table::types::Count;
 use std::collections::BTreeMap;
 
 /// Static collaborator environment bound to [`QueryUseCaseImpl`].
@@ -365,7 +366,7 @@ impl<E: QueryEnv> QueryUseCaseImpl<E> {
         if let Some(err) = gate_err
             && gate_rejected > 0_usize
         {
-            let added = i64::try_from(gate_rejected).unwrap_or(i64::MAX);
+            let added = QueryNumber::from(Count::from(gate_rejected)).0;
             let next_failed = QueryNumber(round_tally.failed_calls.0.saturating_add(added));
             round_tally.failed_calls = next_failed;
             round_tally.refused = next_failed;
@@ -444,7 +445,7 @@ impl<E: QueryEnv> QueryUseCase for QueryUseCaseImpl<E> {
         let batch_report = match gate_mode {
             Ok(mode) => self.run_checked_query_batch(requests, plans, mode),
             Err(err) => {
-                let failed = QueryNumber(i64::try_from(batch_len).unwrap_or(i64::MAX));
+                let failed = QueryNumber::from(Count::from(batch_len));
                 let mut reasons = BTreeMap::new();
                 if batch_len > 0_usize {
                     let _prev = reasons.insert(QueryDiagnostic::from(err.to_string()), failed);
@@ -453,7 +454,7 @@ impl<E: QueryEnv> QueryUseCase for QueryUseCaseImpl<E> {
                     results: vec![Err(err); batch_len],
                     round_tally: QueryRoundTally {
                         calls: failed,
-                        requests: QueryNumber(i64::try_from(plans.len()).unwrap_or(i64::MAX)),
+                        requests: QueryNumber::from(Count::from(plans.len())),
                         failed_calls: failed,
                         refused: failed,
                         reasons,

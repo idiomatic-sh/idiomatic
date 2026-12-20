@@ -3,11 +3,14 @@
 
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::JsonFile;
+use ryo_language::FileSummary;
 use ryo_language::Integer;
 use ryo_language::Offset;
 use ryo_language::Position;
 use ryo_language::RelationsItem;
+use ryo_language::SignedCellCount;
 use ryo_language::SourceLocation;
+use ryo_language::TableOrdinal;
 use ryo_language::author::types::ByteSlice;
 
 /// Fills the `source_location` rows of one JSON file from its finished tree.
@@ -43,7 +46,7 @@ fn fill_line_starts(text: ByteSlice<'_>, starts: &mut Vec<Offset>) {
         let next = at + 1;
         let newline = byte == b'\n' || (byte == b'\r' && raw.get(next) != Some(&b'\n'));
         if newline {
-            starts.push(Offset::from(u32::try_from(next).unwrap_or(u32::MAX)));
+            starts.push(Offset::from(TableOrdinal::from_index(next).0));
         }
     }
 }
@@ -56,7 +59,7 @@ fn place(starts: &[Offset], offset: Offset) -> LinePlace {
         .copied()
         .unwrap_or_else(|| Offset::from(0_u32));
     LinePlace {
-        line: Integer::from(i64::try_from(line).unwrap_or(i64::MAX)),
+        line: Integer::from(SignedCellCount::from_index(line).0),
         column: Integer::from(i64::from(
             u32::from(offset).saturating_sub(u32::from(start)),
         )),
@@ -73,7 +76,7 @@ ryo_language::fills! {
             fill_line_starts(syntax.text, &mut file.model.line_starts);
         }
         let starts = &file.model.line_starts;
-        let count = u32::try_from(usize::from(ryo_language::FileSummary::from(syntax.table).elements)).unwrap_or(u32::MAX);
+        let count = TableOrdinal::from_index(FileSummary::from(syntax.table).elements).0;
         for raw in 0..count {
             let id = Position::from(raw);
             let span = owner.view.span_at(&syntax, id);

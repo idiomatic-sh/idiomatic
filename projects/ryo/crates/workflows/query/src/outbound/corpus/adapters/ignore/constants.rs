@@ -6,8 +6,7 @@ pub(super) const GIT_DIRECTORY: &str = ".git";
 /// Prefix indicating a root-relative skipped directory entry.
 pub(super) const EXACT_SKIP_PREFIX: &str = "./";
 
-/// Nanoseconds per second for Unix `ctime` timestamp conversion.
-#[cfg(unix)]
+/// Nanoseconds per second for file timestamps.
 pub(super) const NANOS_PER_SECOND: u64 = 1_000_000_000_u64;
 
 /// POSIX execute permission bitmask matching Git (`u+x`, `0o100`).

@@ -89,7 +89,9 @@ impl RemedyServicePort for RemedyService {
 impl From<&FixedNamesError> for Next {
     fn from(error: &FixedNamesError) -> Self {
         match error {
-            FixedNamesError::Empty { .. } | FixedNamesError::Twice { .. } => Self::Report,
+            FixedNamesError::CapacityExceeded
+            | FixedNamesError::Empty { .. }
+            | FixedNamesError::Twice { .. } => Self::Report,
         }
     }
 }

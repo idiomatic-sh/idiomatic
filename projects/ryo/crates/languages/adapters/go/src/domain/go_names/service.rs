@@ -29,6 +29,7 @@ use ryo_language::NameText;
 use ryo_language::NodeId;
 use ryo_language::PointName;
 use ryo_language::Position;
+use ryo_language::SignedCellCount;
 use ryo_language::StaticCallRow;
 use ryo_language::StaticImportRow;
 use ryo_language::StringLiteralRow;
@@ -543,7 +544,7 @@ impl<
                 ChildNodes::from((tree.table, at)).skip(1).enumerate().map(
                     move |(position, argument)| CallArgumentRow {
                         call: self.scopes.node(tree, at),
-                        position: Integer::from(i64::try_from(position).unwrap_or(i64::MAX)),
+                        position: Integer::from(SignedCellCount::from_index(position).0),
                         expression: self.scopes.node(tree, argument),
                         passes: self.passed(tree, words, argument),
                         file: tree.file,

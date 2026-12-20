@@ -139,13 +139,7 @@ impl AddUseCaseImpl {
             unloaded(file, found.workspace(), root).ok_or_else(|| AddError::Resolution {
                 message: MISSING_ROOT.into(),
             })?;
-        apply_variables(
-            &mut workspace.composition,
-            &mut [
-                &mut workspace.section.members,
-                &mut workspace.section.rules_exclude,
-            ],
-        );
+        super::service::resolve_variables(&mut workspace);
         // Each entry is at what the lock pins, the one added at the latest its package offers.
         let pins = self.pins(found)?;
         let compile = |spelling: &Spelling| self.matching.compile(spelling);

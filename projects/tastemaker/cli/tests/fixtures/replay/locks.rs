@@ -27,7 +27,9 @@ pub(crate) fn copy_locks(root: &Path, directory: &Path, scene: &Path) -> std::io
         let path = entry.path();
         if entry.file_type()?.is_dir() {
             copy_locks(root, &path, scene)?;
-        } else if name == "tastemaker.lock" {
+            continue;
+        }
+        if name == "tastemaker.lock" {
             let relative = path.strip_prefix(root).map_err(std::io::Error::other)?;
             let target = scene.join(relative);
             if let Some(parent) = target.parent() {

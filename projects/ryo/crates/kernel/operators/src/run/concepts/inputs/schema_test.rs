@@ -72,3 +72,22 @@ fn row_accounting_saturates_instead_of_wrapping() {
         u64::MAX
     );
 }
+
+#[test]
+fn oversized_coloring_does_not_wrap_a_protected_slot() {
+    let mut buffers = FileBuffers::from(Store::<false>::default());
+    let state = &mut buffers.scratch;
+    let node = 2.into();
+    assert!(state.protected.insert(node));
+    for count in [usize::try_from(u32::MAX).unwrap(), usize::MAX] {
+        let coloring = FrameColoring::Colored(Arc::new(SlotColoring {
+            node_to_slot: Box::new([FrameSlot(0); 3]),
+            slot_count: count.into(),
+            ..SlotColoring::default()
+        }));
+        assert_eq!(
+            FrameSlot::from((&coloring, &state.protected, node)),
+            FrameSlot(2)
+        );
+    }
+}

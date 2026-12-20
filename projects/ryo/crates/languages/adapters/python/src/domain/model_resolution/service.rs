@@ -24,6 +24,7 @@ use crate::domain::model_names::types::{BuiltinVersion, NameCode, NameTable};
 use ryo_language::Instruments;
 use ryo_language::PointName;
 use ryo_language::Position;
+use ryo_language::TableOrdinal;
 
 /// Worker-bound resolution operations.
 #[derive(Clone, Debug)]
@@ -206,7 +207,7 @@ impl<I: Instruments, L: ModelLexicalServicePort, B: ResolveNameServicePort>
         model.resolved.clear();
         let count = lexical.class.len();
         model.resolved.resize(count, NO_NODE);
-        for number in 0..u32::try_from(count).unwrap_or(u32::MAX) {
+        for number in 0..TableOrdinal::from_index(count).0 {
             let at = Position::from(number);
             if self.lexical.entry(&lexical.class, at) == NodeClass::Name
                 && self.lexical.entry(&lexical.usage, at) == NameUse::Load

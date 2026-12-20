@@ -1,16 +1,12 @@
 //! Oxc's typed AST mapped to the pinned TypeScript-`ESTree` vocabulary.
 //! Parser-only wrappers are transparent; their children retain their standard parent.
-use super::constants::{
-    COMMONJS_EXTENSION, JSX_EXTENSION, MODULE_EXTENSION, PLAIN_EXTENSION,
-    SCRIPT_COMMONJS_EXTENSION, SCRIPT_EXTENSION, SCRIPT_JSX_EXTENSION, SCRIPT_MODULE_EXTENSION,
-};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Dialect;
 use crate::domain::tokens::types::Token;
 use oxc_ast::AstKind;
 use oxc_ast::ast::{ClassType, FunctionType};
 use oxc_parser::{Kind as Lexeme, ParseOptions};
-use oxc_span::SourceType;
+use oxc_span::{FileExtension, SourceType};
 
 /// Exhaustive `AstKind -> Option<Node>` conversion table keeping `From::from` compact.
 macro_rules! map_ast_kind {
@@ -371,21 +367,19 @@ pub(super) fn parse_options() -> ParseOptions {
 /// every JavaScript file with JSX, as oxlint reads `.js`, `.mjs` and `.cjs` files.
 pub(super) fn source_type_of(dialect: Dialect) -> SourceType {
     let (extension, declarations) = match dialect {
-        Dialect::TypeScript => (PLAIN_EXTENSION, false),
-        Dialect::Tsx => (JSX_EXTENSION, false),
-        Dialect::Module => (MODULE_EXTENSION, false),
-        Dialect::CommonJs => (COMMONJS_EXTENSION, false),
-        Dialect::Declarations => (PLAIN_EXTENSION, true),
-        Dialect::ModuleDeclarations => (MODULE_EXTENSION, true),
-        Dialect::CommonJsDeclarations => (COMMONJS_EXTENSION, true),
-        Dialect::JavaScript => (SCRIPT_EXTENSION, false),
-        Dialect::Jsx => (SCRIPT_JSX_EXTENSION, false),
-        Dialect::JavaScriptModule => (SCRIPT_MODULE_EXTENSION, false),
-        Dialect::JavaScriptCommonJs => (SCRIPT_COMMONJS_EXTENSION, false),
+        Dialect::TypeScript => (FileExtension::Ts, false),
+        Dialect::Tsx => (FileExtension::Tsx, false),
+        Dialect::Module => (FileExtension::Mts, false),
+        Dialect::CommonJs => (FileExtension::Cts, false),
+        Dialect::Declarations => (FileExtension::Ts, true),
+        Dialect::ModuleDeclarations => (FileExtension::Mts, true),
+        Dialect::CommonJsDeclarations => (FileExtension::Cts, true),
+        Dialect::JavaScript => (FileExtension::Js, false),
+        Dialect::Jsx => (FileExtension::Jsx, false),
+        Dialect::JavaScriptModule => (FileExtension::Mjs, false),
+        Dialect::JavaScriptCommonJs => (FileExtension::Cjs, false),
     };
-    let source = SourceType::from_extension(extension)
-        .unwrap_or_else(|_| SourceType::ts())
-        .with_typescript_definition(declarations);
+    let source = SourceType::from(extension).with_typescript_definition(declarations);
     if source.is_typescript() {
         source
     } else {

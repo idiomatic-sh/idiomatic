@@ -139,11 +139,11 @@ fn assert_registered_outputs<C>(
             index: Count::from(1_usize),
         },
     );
-    assert_eq!(out_a, CrossingLookup::Registered(CrossingOutput(0_u32)));
+    assert_eq!(out_a, CrossingLookup::Registered(CrossingOutput(0_usize)));
     assert_eq!(out_a, out_b);
     assert_eq!(
         demanded_a,
-        CrossingLookup::Registered(CrossingOutput(1_u32))
+        CrossingLookup::Registered(CrossingOutput(1_usize))
     );
     assert_eq!(demanded_a, demanded_b);
     assert_ne!(out_a, demanded_a);
@@ -193,7 +193,7 @@ where
     let first = stage_one(
         &mut batch,
         &mut next_block,
-        CrossingLookup::Registered(CrossingOutput(0_u32)),
+        CrossingLookup::Registered(CrossingOutput(0_usize)),
         CarryRestriction::Unrestricted,
         rows,
         table.clone(),
@@ -202,7 +202,7 @@ where
     let second = stage_one(
         &mut batch,
         &mut next_block,
-        CrossingLookup::Registered(CrossingOutput(0_u32)),
+        CrossingLookup::Registered(CrossingOutput(0_usize)),
         CarryRestriction::Unrestricted,
         rows,
         table.clone(),
@@ -211,7 +211,7 @@ where
     let restricted = stage_one(
         &mut batch,
         &mut next_block,
-        CrossingLookup::Registered(CrossingOutput(0_u32)),
+        CrossingLookup::Registered(CrossingOutput(0_usize)),
         CarryRestriction::Restricted,
         rows,
         table.clone(),

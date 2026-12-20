@@ -19,6 +19,8 @@ use ryo_operators::prepare::types::PreparedNode;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
 use ryo_programs::bind::types::BoundPrograms;
 use ryo_programs::bind::types::BoundReadsView;
+use ryo_table::table::types::Half;
+use ryo_table::table::types::TableOrdinal;
 
 use core::marker::PhantomData;
 use ryo_operators::file_resources::interface::FileResourcesServicePort as Resources;
@@ -220,14 +222,14 @@ struct FileKeyColumn {
 
 /// Identifies the primary file-key column in `shape` (`File` or `Node`), if any.
 fn file_key_column(shape: &Shape) -> Option<FileKeyColumn> {
-    Shape::as_ref(shape)
+    let (idx, col) = Shape::as_ref(shape)
         .iter()
         .enumerate()
-        .find(|(_, col)| matches!(col.kind, CellKind::File | CellKind::Node))
-        .map(|(idx, col)| FileKeyColumn {
-            col: ColumnNumber::from(u32::try_from(idx).unwrap_or(u32::MAX)),
-            kind: col.kind,
-        })
+        .find(|(_, col)| matches!(col.kind, CellKind::File | CellKind::Node))?;
+    Some(FileKeyColumn {
+        col: ColumnNumber::from(TableOrdinal::from_index(idx).0),
+        kind: col.kind,
+    })
 }
 
 /// Extracts the [`FileId`] encoded by a non-null `File` or `Node` cell word.
@@ -237,8 +239,11 @@ fn cell_file_id(kind: CellKind, word: CellWord) -> Option<FileId> {
         return None;
     }
     let raw_id = match kind {
-        CellKind::Node => u32::try_from(raw >> 32_u32).unwrap_or(u32::MAX),
-        CellKind::File => u32::try_from(raw).unwrap_or(u32::MAX),
+        CellKind::Node => u32::from(Half::high(word)),
+        CellKind::File => match u32::try_from(raw) {
+            Ok(id) => id,
+            Err(_) => return None,
+        },
         CellKind::Symbol | CellKind::Span | CellKind::Number | CellKind::Flag => return None,
     };
     Some(FileId::from(raw_id))
@@ -288,7 +293,7 @@ fn excluded_file_words(scopes: &BTreeSet<IncompleteScope>) -> impl Iterator<Item
 /// Returns every column ordinal `[0..len)` in `shape`.
 fn all_shape_columns(shape: &Shape) -> Vec<ColumnNumber> {
     (0_usize..Shape::as_ref(shape).len())
-        .map(|idx| ColumnNumber::from(u32::try_from(idx).unwrap_or(u32::MAX)))
+        .map(|idx| ColumnNumber::from(TableOrdinal::from_index(idx).0))
         .collect()
 }
 
@@ -309,7 +314,7 @@ where
         let key_cursor = reader.column(key.col);
         let mut kept = Vec::with_capacity(row_count);
         for row_idx in 0_usize..row_count {
-            let row_num = RowNumber::from(u32::try_from(row_idx).unwrap_or(u32::MAX));
+            let row_num = RowNumber::from(TableOrdinal::from_index(row_idx).0);
             if let Some(fid) = cell_file_id(key.kind, key_cursor.at(row_num))
                 && !scopes.contains(&IncompleteScope::File(fid))
             {

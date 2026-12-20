@@ -40,6 +40,7 @@ use ryo_language::Position;
 use ryo_language::RelationsItem;
 use ryo_language::ReportText;
 use ryo_language::RowsServicePort as Rows;
+use ryo_language::TableOrdinal;
 use ryo_language::author::types::SyntaxCompleteness;
 
 /// `field` for a token that is an operator of an expression, none for a bracket, a comma and trivia.
@@ -164,8 +165,7 @@ impl<C: CellsServicePort + Clone, I: Instruments> NodeServicePort for NodeServic
         file.tree.segments.first().map_or_else(
             || {
                 Position::from(
-                    u32::try_from(usize::from(FileSummary::from(file.table).elements))
-                        .unwrap_or(u32::MAX),
+                    TableOrdinal::from_index(usize::from(FileSummary::from(file.table).elements)).0,
                 )
             },
             |segment| segment.root,
@@ -487,7 +487,7 @@ impl<I: Instruments, N: NodeServicePort, Voc: NameBatchServicePort, O: Rows<Iden
                 }
                 let id = self.cells.table_id(
                     tree.segments,
-                    Position::from(u32::try_from(place).unwrap_or(u32::MAX)),
+                    Position::from(TableOrdinal::from_index(place).0),
                 );
                 self.output.write(Row {
                     id: self.cells.node_cell(syntax, id),

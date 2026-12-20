@@ -241,9 +241,9 @@ impl From<KeepingSchema> for Keeping {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(super) struct ToolRowSchema {
     /// The tool's id, as `asymptote.toml` writes it.
-    tool_id: u32,
+    tool_id: usize,
     /// The stamp of its inputs; none when they could not be listed.
-    inputs_digest: Option<u32>,
+    inputs_digest: Option<usize>,
     /// Whether this check ran the tool or retained an earlier completed run.
     keeping: KeepingSchema,
     /// Exact failure details; none when the run completed.
@@ -256,56 +256,56 @@ pub(super) struct ToolRowSchema {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(super) struct RuleRowSchema {
     /// The tool.
-    tool_id: u32,
+    tool_id: usize,
     /// The rule.
-    rule: u32,
+    rule: usize,
 }
 
 /// What one pathspec of a tool's inputs came to.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(super) struct InputRowSchema {
     /// The tool.
-    tool_id: u32,
+    tool_id: usize,
     /// The pathspec, as `inputs` writes it.
-    path: u32,
+    path: usize,
     /// The digest of the node it names in the input tree.
-    digest: u32,
+    digest: usize,
 }
 
 /// One violation a tool reported.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(super) struct ViolationRowSchema {
     /// The tool.
-    tool_id: u32,
+    tool_id: usize,
     /// The rule.
-    rule: u32,
+    rule: usize,
     /// Its fingerprint; none when its line could not be read.
     fingerprint: Option<u64>,
     /// The tool's message.
-    description: u32,
+    description: usize,
     /// The file.
-    path: u32,
+    path: usize,
     /// Its line, when it has one.
     line: Option<u32>,
     /// Its column, when it has one.
     column: Option<u32>,
     /// `note`, `warning` or `error`.
-    level: u32,
+    level: usize,
     /// Whether an in-source ignore accepts it.
     accepted: bool,
     /// Why, as the ignore says it, when one accepts it.
-    reasons: Option<u32>,
+    reasons: Option<usize>,
 }
 
 /// What a perf tool measured.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(super) struct MeasurementRowSchema {
     /// The tool.
-    tool_id: u32,
+    tool_id: usize,
     /// The benchmark.
-    benchmark: u32,
+    benchmark: usize,
     /// The measure.
-    measure: u32,
+    measure: usize,
     /// The median.
     value: f64,
     /// The spread's low end, when the tool gave one.
@@ -318,9 +318,9 @@ pub(super) struct MeasurementRowSchema {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(super) struct FileRowSchema {
     /// The file.
-    path: u32,
+    path: usize,
     /// The digest of its bytes.
-    digest: u32,
+    digest: usize,
     /// Its size.
     size: u64,
     /// Its modification time, in nanoseconds since the Unix epoch.
@@ -333,7 +333,7 @@ pub(super) struct StoreSchema {
     /// The build that wrote it: another build's store opens empty.
     build: String,
     /// The commit the check ran on, or `DETACHED`; none when no check kept a report.
-    head: Option<u32>,
+    head: Option<usize>,
     /// When the file records were taken, in nanoseconds since the Unix epoch.
     taken: u64,
     /// Every text the rows name, each once, by its position.
@@ -358,25 +358,28 @@ pub(super) struct StoreSchema {
 #[derive(Default)]
 struct StringsSchema {
     /// The number of each text.
-    ids: HashMap<String, u32>,
+    ids: HashMap<String, usize>,
     /// The texts, by number.
     texts: Vec<String>,
 }
 
 /// The number of `text` in `strings`, numbering it when it is new.
-fn id(strings: &mut StringsSchema, text: &str) -> u32 {
+fn id(strings: &mut StringsSchema, text: &str) -> usize {
     if let Some(known) = strings.ids.get(text) {
         return *known;
     }
-    let next = u32::try_from(strings.texts.len()).unwrap_or(u32::MAX);
+    let next = strings.texts.len();
     strings.texts.push(text.to_owned());
-    let _: Option<u32> = strings.ids.insert(text.to_owned(), next);
+    let _: Option<usize> = strings.ids.insert(text.to_owned(), next);
     next
 }
 
 /// Nanoseconds as the store keeps them, past `u64` saturated.
 fn nanoseconds(moment: Moment) -> u64 {
-    u64::try_from(moment.0).unwrap_or(u64::MAX)
+    let Ok(nanos) = u64::try_from(moment.0) else {
+        return u64::MAX;
+    };
+    nanos
 }
 
 /// Adds the rows of one scan to `store`.
@@ -524,7 +527,7 @@ fn failure_from(schema: FailureSchema, failures: Vec<TestFailure>) -> Failure {
 /// The violation a row records, its texts read from `text`.
 fn violation(
     row: &ViolationRowSchema,
-    text: &dyn Fn(u32) -> Option<Box<str>>,
+    text: &impl Fn(usize) -> Option<Box<str>>,
 ) -> Option<Violation> {
     let written = text(row.level)?;
     Some(Violation {
@@ -561,30 +564,30 @@ fn scans(
     input_rows: &[InputRowSchema],
     violation_rows: &[ViolationRowSchema],
     measurement_rows: &[MeasurementRowSchema],
-    text: &dyn Fn(u32) -> Option<Box<str>>,
+    text: &impl Fn(usize) -> Option<Box<str>>,
 ) -> Option<Vec<Scanned>> {
-    let mut violations: BTreeMap<u32, Vec<Violation>> = BTreeMap::new();
+    let mut violations: BTreeMap<usize, Vec<Violation>> = BTreeMap::new();
     for row in violation_rows {
         violations
             .entry(row.tool_id)
             .or_default()
             .push(violation(row, text)?);
     }
-    let mut rules: BTreeMap<u32, BTreeSet<RuleId>> = BTreeMap::new();
+    let mut rules: BTreeMap<usize, BTreeSet<RuleId>> = BTreeMap::new();
     for row in rule_rows {
         let _: bool = rules
             .entry(row.tool_id)
             .or_default()
             .insert(RuleId(text(row.rule)?));
     }
-    let mut inputs: BTreeMap<u32, Vec<NamedInput>> = BTreeMap::new();
+    let mut inputs: BTreeMap<usize, Vec<NamedInput>> = BTreeMap::new();
     for row in input_rows {
         inputs.entry(row.tool_id).or_default().push(NamedInput {
             spec: Pathspec(text(row.path)?),
             digest: Digest(text(row.digest)?),
         });
     }
-    let mut measurements: BTreeMap<u32, Vec<Measurement>> = BTreeMap::new();
+    let mut measurements: BTreeMap<usize, Vec<Measurement>> = BTreeMap::new();
     for row in measurement_rows {
         let bound =
             |value: Option<f64>| value.map_or(Spread::Absent, |value| Spread::Given(Number(value)));
@@ -672,14 +675,7 @@ impl TryFrom<StoreSchema> for Stored {
 
     fn try_from(store: StoreSchema) -> Result<Self, Self::Error> {
         let strings = store.strings;
-        let text = |at: u32| -> Option<Box<str>> {
-            Some(
-                strings
-                    .get(usize::try_from(at).ok()?)? // ignore: idiomatic.arch/no-ok-on-result - a place past what usize holds names no text, and a row naming none refuses the whole store
-                    .as_str()
-                    .into(),
-            )
-        };
+        let text = |at: usize| -> Option<Box<str>> { Some(strings.get(at)?.as_str().into()) };
         let report = match store.head {
             None => {
                 if !store.test_failures.is_empty() {

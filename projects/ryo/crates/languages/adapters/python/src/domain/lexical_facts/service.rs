@@ -8,6 +8,7 @@ use super::constants::{BUILTIN_ATTRIBUTES, MODULE_GLOBALS};
 use super::interface::LexicalProjectionServicePort;
 use super::interface::{LexicalFactsServicePort, LexicalVocabulary};
 use super::types::LexicalFactsInputs;
+use ryo_language::TableOrdinal;
 use std::sync::Arc;
 
 use super::types::{
@@ -59,7 +60,7 @@ use ryo_language::author::types::SyntaxCompleteness;
 
 /// The positions of the file's nodes, in id order.
 fn positions(read: ModelRead<'_>) -> impl Iterator<Item = Position> + use<> {
-    (0..u32::try_from(read.model.lexical.class.len()).unwrap_or(u32::MAX)).map(Position::from)
+    (0..TableOrdinal::from_index(read.model.lexical.class.len()).0).map(Position::from)
 }
 
 /// The word that says what a definition is, more finely than its kind.
@@ -268,7 +269,7 @@ impl<
     }
 
     fn own_count(&self, read: ModelRead<'_>) -> Position {
-        let all = u32::try_from(read.model.lexical.class.len()).unwrap_or(u32::MAX);
+        let all = TableOrdinal::from_index(read.model.lexical.class.len()).0;
         Position::from(
             read.tree
                 .segments

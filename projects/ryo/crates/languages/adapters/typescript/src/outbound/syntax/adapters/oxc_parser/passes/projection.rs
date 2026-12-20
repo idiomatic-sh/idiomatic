@@ -23,6 +23,7 @@ use ryo_language::Instruments;
 use ryo_language::NameText;
 use ryo_language::Offset;
 use ryo_language::PointName;
+use ryo_language::TableOrdinal;
 use ryo_language::TreeReadServicePort as TreeRead;
 use ryo_language::author::concepts::decoded::types::FloatBits;
 
@@ -172,7 +173,7 @@ pub(in super::super) fn parameter(
         arena::clear_semantic_id(arena, piece);
         if let Some(argument) = old {
             if matches!(argument.kind, Kind::Node(_)) {
-                let arg_index = NodeIndex(u32::try_from(arena.nodes.len()).unwrap_or(NO_INDEX));
+                let arg_index = NodeIndex(TableOrdinal::from_index(arena.nodes.len()).0);
                 arena.nodes.push(FlatNode {
                     next_sibling: PieceHandle(NO_INDEX),
                     ..argument
@@ -378,7 +379,7 @@ pub(in super::super) fn gap(
         } else {
             Extra::Error
         };
-        let at = start + u32::try_from(index).unwrap_or(u32::MAX);
+        let at = start + TableOrdinal::from_index(index).0;
         if let Some(before) = previous
             && before != kind
         {
@@ -577,7 +578,7 @@ impl<I: Instruments, T, R, Tree: TreeRead, D> LeafProjectionServicePort
             end = token.span.end;
             insert_leaf(arena, cursors, root, token);
         }
-        let readable = u32::try_from(<&str>::from(source).len()).unwrap_or(u32::MAX);
+        let readable = TableOrdinal::from_index(<&str>::from(source).len()).0;
         if end < readable {
             gap(
                 arena,

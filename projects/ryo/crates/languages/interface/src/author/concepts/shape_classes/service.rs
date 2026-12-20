@@ -4,6 +4,7 @@ use crate::author::concepts::element_reads::interface::ElementReadsServicePort;
 use crate::author::concepts::keys::interface::KeysServicePort;
 use crate::author::concepts::shapes::types::{ShapeKey, ShapeStep};
 use ryo_table::table::types::Position;
+use ryo_table::table::types::TableOrdinal;
 
 use crate::author::concepts::element_reads::types::Elements;
 use crate::author::concepts::keys::types::{InternedKey, KeyState, RetainedKeyIndex, ShapeWord};
@@ -78,7 +79,7 @@ where
             let end = match extent {
                 ShapeExtent::Table => u32::from(self.reads.end_of(elements)),
                 ShapeExtent::OwnTree => {
-                    u32::try_from(self.reads.positions(elements).count()).unwrap_or(u32::MAX)
+                    TableOrdinal::from_index(self.reads.positions(elements).count()).0
                 }
             };
             let Ok(count) = usize::try_from(end).map(Count::from) else {

@@ -43,7 +43,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
-fn subject(selector: Input) -> Result<Value, Failure> {
+fn subject(selector: &Input) -> Result<Value, Failure> {
     let base = RepoPath("crate".into());
     let context = SelectionContext {
         base: &base,
@@ -53,17 +53,17 @@ fn subject(selector: Input) -> Result<Value, Failure> {
         compile: &refusing,
     };
     Ok(matches!(
-        RegexItem.resolve(&selector, &context)?,
+        RegexItem.resolve(selector, &context)?,
         Resolution::NotMine
     ))
 }
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
+    run(CASES, Word::Succeeds, |selector| subject(&selector));
 }
 
 #[test]
 fn refuses() {
-    run(CASES, Word::Refuses, subject);
+    run(CASES, Word::Refuses, |selector| subject(&selector));
 }

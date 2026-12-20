@@ -113,11 +113,10 @@ pub(crate) fn place(
             }
         })?;
     }
-    let prefix = resolved_prefix;
     Ok(PathMatcher {
         text: pattern.clone(),
         base: base.clone(),
-        prefix,
+        prefix: resolved_prefix,
         shape: MatcherShape::Compiled(CompiledPattern {
             test,
             glob: match spelling.binder {

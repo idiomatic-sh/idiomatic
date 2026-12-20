@@ -52,6 +52,7 @@ use ryo_symbols::lookup::types::{TextBytes, TextCount, TextId, TextLookup};
 use ryo_table::pack_tables::interface::PackTablesServicePort;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::TableOrdinal;
 use ryo_table::table::types::{
     CellKind, CellWord, ColumnName, Count, Half, RowCount, RowNumber, ShapeColumn,
 };
@@ -328,11 +329,7 @@ where
     fn frontier(&self, place: FrontierPlace) -> HeldRows<S::Table> {
         match self.inputs.frontiers.get(&place.input) {
             Some(table) => HeldRows::Held(table.clone()),
-            None => HeldRows::Withheld(
-                u32::try_from(usize::from(place.input))
-                    .unwrap_or(u32::MAX)
-                    .into(),
-            ),
+            None => HeldRows::Withheld(TableOrdinal::from_index(usize::from(place.input)).0.into()),
         }
     }
 
@@ -344,11 +341,7 @@ where
     }
 
     fn supplied(&self, number: InputNumber) -> HeldRows<S::Table> {
-        HeldRows::Withheld(
-            u32::try_from(usize::from(number))
-                .unwrap_or(u32::MAX)
-                .into(),
-        )
+        HeldRows::Withheld(TableOrdinal::from_index(usize::from(number)).0.into())
     }
 
     fn observation(&self, place: BoundObservationPlace) -> HeldRows<S::Table> {
@@ -745,10 +738,14 @@ where
                 let kinds = policy.catalog.kinds(relation);
                 let mut row_cells = Vec::with_capacity(width);
                 for row_idx in 0_usize..row_count {
-                    let rn = RowNumber::from(u32::try_from(row_idx).unwrap_or(u32::MAX));
+                    let rn = RowNumber::from(
+                        u32::try_from(row_idx).map_err(|_overflow| FileRefusal::OverBudget)?,
+                    );
                     row_cells.clear();
                     for (col_idx, &kind) in kinds.iter().enumerate() {
-                        let cn = ColumnNumber::from(u32::try_from(col_idx).unwrap_or(u32::MAX));
+                        let cn = ColumnNumber::from(
+                            u32::try_from(col_idx).map_err(|_overflow| FileRefusal::OverBudget)?,
+                        );
                         let raw = packed.cell(rn, cn);
                         let mapped = if kind == CellKind::Symbol && u64::from(raw) == NULL_WORD {
                             absent_cell

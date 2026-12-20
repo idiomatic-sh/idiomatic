@@ -2,6 +2,7 @@
 
 use crate::partition::concepts::columns::interface::ColumnsServicePort;
 use crate::partition::concepts::columns::types::ResolvedColumn;
+use ryo_table::table::types::TableOrdinal;
 
 use super::interface::FiltersServicePort;
 use super::types::CrossingProjection;
@@ -96,7 +97,7 @@ impl<ColumnsOps: ColumnsServicePort, I: Instruments> FiltersService<I, ColumnsOp
             .enumerate()
             .filter_map(|(idx, usage)| {
                 (usage == ColumnUsage::Used)
-                    .then_some(ColumnNumber::from(u32::try_from(idx).unwrap_or(u32::MAX)))
+                    .then_some(ColumnNumber::from(TableOrdinal::from_index(idx).0))
             })
             .collect();
         ColumnSet(cols.into_boxed_slice())

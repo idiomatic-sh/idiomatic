@@ -9,15 +9,15 @@ use crate::domain::scopes::types::{Identity, ScopeIndex};
 
 /// The number a closed directory has among the closed directories of a placement, from zero, in the order of their paths.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct GroupNumber(pub u32);
+pub struct GroupNumber(pub usize);
 
 /// The number a file beneath a closed directory has among those of every closed directory, from zero.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct StrayNumber(pub u32);
+pub struct StrayNumber(pub usize);
 
 /// How many directories a directory is below the root.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct DirectoryDepth(pub u32);
+pub struct DirectoryDepth(pub usize);
 
 /// A directory as a prefix of the paths beneath it: the path and a `/`, none for the root.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]

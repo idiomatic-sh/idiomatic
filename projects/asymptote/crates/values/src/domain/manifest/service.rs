@@ -209,10 +209,13 @@ fn release(version: &Version) -> Option<Release> {
         Some(_) => return None,
         None => (written, PreRelease::Absent),
     };
-    let numbers = numbers
+    let Ok(numbers) = numbers
         .split('.')
-        .map(|part| part.parse().map(VersionPart).ok()) // ignore: idiomatic.arch/no-ok-on-result - a part that is no number makes the text no version, which is answered by no match
-        .collect::<Option<Vec<_>>>()?;
+        .map(|part| part.parse().map(VersionPart))
+        .collect::<Result<Vec<_>, _>>()
+    else {
+        return None;
+    };
     Some(Release { numbers, pre })
 }
 

@@ -715,7 +715,7 @@ fn repeated_template(error: &ScaffoldError) -> crate::cases::Selection {
     }
 }
 
-fn competing(mode: &str) -> Result<Value, Failure> {
+fn competing_fixture(mode: &str) -> (ScaffoldUseCaseImpl, RepositoryFake) {
     let active = INACTIVE_SPEC.replace("then = 1, else = 0", "then = 0, else = 1");
     let bound = format!(
         "{NESTED_SPEC}params = {{ label = {{ type = \"text\", description = \"A label.\" }} }}\n"
@@ -775,6 +775,11 @@ specs = [{ spec = "p/named", include = ["src/{domain}"] }]"#,
             ("specs/nested/0.1.0/templates/inner/template.toml", inner),
         ],
     );
+    (scaffold, repository)
+}
+
+fn competing(mode: &str) -> Result<Value, Failure> {
+    let (scaffold, repository) = competing_fixture(mode);
     let files = || {
         repository
             .files

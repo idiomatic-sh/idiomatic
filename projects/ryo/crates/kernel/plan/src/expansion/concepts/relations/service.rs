@@ -44,6 +44,7 @@ use ryo_table::table::schema::Shape;
 use ryo_table::table::types::CellKind;
 use ryo_table::table::types::ColumnName;
 use ryo_table::table::types::ShapeColumn;
+use ryo_table::table::types::TableOrdinal;
 
 /// Intern a resolved relation descriptor into `expander.relations`.
 fn intern_relation(
@@ -55,7 +56,7 @@ fn intern_relation(
     let input = if let Some(&existing) = expander.relation_index.get(&relation_key) {
         existing
     } else {
-        let next = RelationInput::from(u32::try_from(expander.relations.len()).unwrap_or(u32::MAX));
+        let next = RelationInput::from(TableOrdinal::from_index(expander.relations.len()).0);
         expander.relations.push(PlanRelation {
             name: relation_key.clone(),
             source: descriptor.source,
@@ -96,7 +97,7 @@ fn describe_declared_or_bound(
             binding == name.0
         })
     {
-        let obs_id = ObservationBindingId::from(u32::try_from(idx).unwrap_or(u32::MAX));
+        let obs_id = ObservationBindingId::from(TableOrdinal::from_index(idx).0);
         let columns: Vec<ShapeColumn> = obs
             .columns
             .iter()
@@ -183,15 +184,13 @@ impl<C: CatalogServicePort, I: Instruments> RelationsService<C, I> {
 
     /// Describe one hosted relation's provenance, file columns, and admitted shape.
     fn describe_hosted(&self, index: ShapeSlot, host: &HostedRelation) -> RelationDescriptor {
-        let host_num = HostedNumber::from(u32::try_from(index.0).unwrap_or(u32::MAX));
+        let host_num = HostedNumber::from(TableOrdinal::from_index(index.0).0);
         let mut file_cols = Vec::new();
         let mut columns = Vec::with_capacity(host.columns.len());
         for (col_idx, col) in host.columns.iter().enumerate() {
             let kind = self.catalog.host_cell_kind(col.kind);
             if kind == CellKind::File {
-                file_cols.push(ColumnNumber::from(
-                    u32::try_from(col_idx).unwrap_or(u32::MAX),
-                ));
+                file_cols.push(ColumnNumber::from(TableOrdinal::from_index(col_idx).0));
             }
             columns.push(ShapeColumn {
                 name: ColumnName::from(col.name.as_ref().to_owned()),

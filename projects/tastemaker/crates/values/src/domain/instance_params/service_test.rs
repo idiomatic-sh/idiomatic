@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use super::fixtures::{instance, placed, said};
 use super::service::params;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::entries::fixtures::unwritten;
+use crate::domain::entries::fixtures::without_params;
 use crate::domain::entries::types::{ParamName, ParamSource, ParamValue, Value as EntryValue};
 use crate::domain::scalars::types::TextValue;
 
@@ -70,7 +70,8 @@ fn subject(passed: Input) -> Value {
             )
         }
     };
-    let (lang, said) = said(&params(instance(&placed(given, source), &unwritten)));
+    let (lang, said) =
+        without_params(|writer| said(&params(instance(&placed(given, source), writer))));
     (
         if lang == value { String::new() } else { lang },
         if said == message { String::new() } else { said },

@@ -4,8 +4,10 @@ use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::HtmlFile;
 use ryo_language::Integer;
 use ryo_language::Offset;
+use ryo_language::SignedCellCount;
 use ryo_language::SourceLocation;
 use ryo_language::SourceLocationRow;
+use ryo_language::TableOrdinal;
 use ryo_language::author::types::ByteSlice;
 
 /// Fills the `source_location` rows of one HTML file from its file tree.
@@ -41,7 +43,7 @@ fn fill_line_starts(source: ByteSlice<'_>, starts: &mut Vec<Offset>) {
         let next = at + 1_usize;
         let newline = byte == b'\n' || (byte == b'\r' && text.get(next) != Some(&b'\n'));
         if newline {
-            starts.push(Offset::from(u32::try_from(next).unwrap_or(u32::MAX)));
+            starts.push(Offset::from(TableOrdinal::from_index(next).0));
         }
     }
 }
@@ -56,7 +58,7 @@ fn place(starts: &[Offset], offset: Offset) -> SourcePoint {
         .copied()
         .unwrap_or_else(|| Offset::from(0_u32));
     SourcePoint {
-        line: Integer::from(i64::try_from(line).unwrap_or(i64::MAX)),
+        line: Integer::from(SignedCellCount::from_index(line).0),
         column: Integer::from(i64::from(
             u32::from(offset).saturating_sub(u32::from(start)),
         )),
