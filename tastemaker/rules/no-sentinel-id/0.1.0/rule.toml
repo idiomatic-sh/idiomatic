@@ -1,23 +1,45 @@
 description = "Keep integer extrema out of semantic identifiers."
 why = """
-An extreme value can become a real identifier and silently redirect a lookup. Check direct and cast MAX or MIN arguments to tuple constructors, from, try_from and new, including unwrap_or defaults inside construction and after a checked conversion.
-The written type must end in Id, ID, Key, Index, Number, Position, Offset or Ordinal. Numeric bounds, primitive counter saturation and arithmetic expressions are outside this check. Hidden aliases, inferred destinations, intermediate variables and macro expansions require type-aware enforcement.
+An extreme value can become a real identifier. Check written integer and identifier MAX or MIN paths at tuple, record, cast and factory sites, including Self in identifier impls and eager or lazy defaults. Identifier suffixes are Id, ID, Key, Index, Number, Position, Offset and Ordinal.
+Direct range endpoints are bounds. Standalone constructions, even ones later used as bounds, need an explicit range or a reviewed boundary. Primitive arithmetic, telemetry and floating point extrema remain available. This check cannot infer types or follow data flow.
 """
 
 query = '''
-let limits = select occurrence as id from "reference" where glob_any(target, "{MAX,MIN,*::MAX,*::MIN}");
-let boundaries = select id from "syntax-tree" where glob_any(kind, "{arg-list,bin-expr,call-expr,method-call-expr,closure-expr,block-expr}");
-let nearest = axis(from=limits, relation="syntax-child", direction=nearest-ancestor, domain=boundaries);
-let lists = select e.parent as id from nearest as n join "syntax-child" as e on n.related = e.child where e.field = "arg-list";
+let extreme-paths = select occurrence as id from "reference" where matches(target, "(^|::)([iu](8|16|32|64|128|size)|([A-Z]\w*)?(Id|ID|Key|Index|Number|Position|Offset|Ordinal)|Self)::(MAX|MIN)$");
+let imported = select file, binding from "static-import" where matches(target, "^(std|core)::primitive::[iu](8|16|32|64|128|size)$");
+let extrema = select occurrence as id, file, target from "reference" where matches(target, "^\w+::(MAX|MIN)$");
+let prefixes = replace(from=extrema, text="target", pattern="::.*", replacement="", output="prefix");
+let aliases = select r.id as id from prefixes as r join imported as i on r.file = i.file and r.prefix = i.binding;
+let limits = union(left=extreme-paths, right=aliases);
 let calls = select e.parent as id, c.target as target, c.file as file, c.span as span from "static-call" as c join "syntax-child" as e on c.occurrence = e.child;
-let constructors = select * from calls where matches(target, "(^|::)([A-Z][A-Za-z0-9_]*)?(Id|ID|Key|Index|Number|Position|Offset|Ordinal)(::(from|try_from|new))?$");
-let direct = select c.file as file, c.span as span from constructors as c join lists as l on c.id = l.id;
-let defaults = select c.id as id from calls as c join lists as l on c.id = l.id where c.target = "unwrap_or";
-let receivers = select e.child as id from defaults as d join "syntax-child" as e on d.id = e.parent where e.field = "receiver";
-let narrowed = select c.file as file, c.span as span from constructors as c join receivers as r on c.id = r.id where glob_any(c.target, "*::try_from");
+let records = select id from "syntax-tree" where kind = "record-expr";
+let paths = select e.child as path, r.id as id from records as r join "syntax-child" as e on r.id = e.parent where e.field = "path";
+let literals = select p.id as id, r.target as target, r.file as file, r.span as span from paths as p join "reference" as r on p.path = r.occurrence;
+let sites = union(left=calls, right=literals);
+let named = select id, file, span from sites where matches(target, "(^|::)([A-Z]\w*)?(Id|ID|Key|Index|Number|Position|Offset|Ordinal)(::(from|try_from|new|from_raw|from_[iu](8|16|32|64|128|size)))?$");
+let impls = select id from "defines" where kind = "implementation" and matches(name, "(^| for |::)([A-Z]\w*)?(Id|ID|Key|Index|Number|Position|Offset|Ordinal)$");
+let relative = select id, file, span from sites where matches(target, "^Self(::(from|try_from|new|from_raw|from_[iu](8|16|32|64|128|size)))?$");
+let resolved = axis(from=relative, relation="syntax-child", direction=nearest-ancestor, domain=impls);
+let self-sites = project(from=resolved, columns=["id","file","span"]);
+let anchors = select id from "syntax-tree" where kind = "type-anchor";
+let identifiers = select occurrence as id, file, span from "reference" where matches(target, "(^|::)([A-Z]\w*)?(Id|ID|Key|Index|Number|Position|Offset|Ordinal)$");
+let anchored = axis(from=identifiers, relation="syntax-child", direction=nearest-ancestor, domain=anchors);
+let functions = select id from calls where matches(target, "^(from|try_from|new|from_raw|from_[iu](8|16|32|64|128|size))$");
+let anchor-sites = select related as id, file, span from anchored;
+let qualified = axis(from=anchor-sites, relation="syntax-child", direction=nearest-ancestor, domain=functions);
+let explicit = select related as id, file, span from qualified;
+let normal = union(left=named, right=self-sites);
+let constructors = union(left=normal, right=explicit);
+
+let boundaries = select id from "syntax-tree" where glob_any(kind, "{bin-expr,call-expr,method-call-expr,record-expr,let-stmt,expr-stmt,range-expr}");
+let nearest = axis(from=limits, relation="syntax-child", direction=nearest-ancestor, domain=boundaries);
+let direct = select c.id as id, c.file as file, c.span as span from constructors as c join nearest as n on c.id = n.related;
+let defaults = select c.id as id from calls as c join nearest as n on c.id = n.related where glob_any(c.target, "{unwrap_or,unwrap_or_else}");
 let enclosing = axis(from=defaults, relation="syntax-child", direction=nearest-ancestor, domain=boundaries);
-let arguments = select e.parent as id from enclosing as a join "syntax-child" as e on a.related = e.child where e.field = "arg-list";
-let wrapped = select c.file as file, c.span as span from constructors as c join arguments as a on c.id = a.id;
+let wrapped = select c.id as id, c.file as file, c.span as span from constructors as c join enclosing as a on c.id = a.related;
+let checked = select c.id as id, c.file as file, c.span as span from constructors as c join calls as f on c.id = f.id where glob_any(f.target, "{,*::}try_from");
+let parents = axis(from=checked, relation="syntax-child", direction=nearest-ancestor, domain=boundaries);
+let narrowed = select p.id as id, p.file as file, p.span as span from parents as p join defaults as d on p.related = d.id;
 let converted = union(left=direct, right=narrowed);
 let constructed = union(left=converted, right=wrapped);
 
@@ -25,10 +47,29 @@ let casts = select id from "syntax-tree" where kind = "cast-expr";
 let contexts = union(left=boundaries, right=casts);
 let enclosing-cast = axis(from=limits, relation="syntax-child", direction=nearest-ancestor, domain=contexts);
 let extreme = select c.id as id from enclosing-cast as l join casts as c on l.related = c.id;
-let destinations = select e.child as id from extreme as c join "syntax-child" as e on c.id = e.parent where e.field = "ty";
-let paths = select e.child as id from destinations as d join "syntax-child" as e on d.id = e.parent where e.field = "path";
-let cast = select r.file as file, r.span as span from paths as p join "reference" as r on p.id = r.occurrence where matches(r.target, "(^|::)([A-Z][A-Za-z0-9_]*)?(Id|ID|Key|Index|Number|Position|Offset|Ordinal)$");
-let findings = union(left=constructed, right=cast);
+let destinations = select e.child as ty, c.id as id from extreme as c join "syntax-child" as e on c.id = e.parent where e.field = "ty";
+let types = select e.child as path, d.id as id from destinations as d join "syntax-child" as e on d.ty = e.parent where e.field = "path";
+let cast = select t.id as id, i.file as file, i.span as span from types as t join identifiers as i on t.path = i.id;
+let sentinels = union(left=constructed, right=cast);
+let expressions = select id from "syntax-tree" where glob_any(kind, "*-expr") and kind != "paren-expr";
+let surroundings = axis(from=sentinels, relation="syntax-child", direction=nearest-ancestor, domain=expressions);
+let bounds = select s.id as id from surroundings as s join "syntax-tree" as t on s.related = t.id where t.kind = "range-expr";
+let candidates = antijoin(left=sentinels, right=bounds, left-on=["id"], right-on=["id"]);
+
+let cfg = select occurrence as id, declaration from "decorates" where target = "cfg";
+let keywords = select id, text from "syntax-tree" where kind = "ident" and glob_any(text, "{any,not,test}");
+let atoms = select e.parent as id from keywords as k join "syntax-child" as e on k.id = e.child where k.text = "test" and e.field = "keyword";
+let alternatives = select e.parent as id from keywords as k join "syntax-child" as e on k.id = e.child where k.text != "test" and e.field = "none";
+let guards = project(from=cfg, columns=["id"]);
+let stops-at = union(left=guards, right=alternatives);
+let required = axis(from=atoms, relation="syntax-child", direction=nearest-ancestor, domain=stops-at);
+let gated = select c.declaration as id from required as r join cfg as c on r.related = c.id;
+let cases = select declaration as id from "decorates" where target = "test";
+let tests = union(left=gated, right=cases);
+let active = antijoin(left=candidates, right=tests, left-on=["id"], right-on=["id"]);
+let ignored = axis(from=active, relation="syntax-child", direction=nearest-ancestor, domain=tests);
+let production = antijoin(left=active, right=ignored, left-on=["id"], right-on=["id"]);
+let findings = project(from=production, columns=["file", "span"]);
 emit findings subject "file" key("span");
 '''
 
@@ -78,10 +119,10 @@ impl TryFrom<u32> for RowIndex {
     fn try_from(n: u32) -> Result<Self, Self::Error> { u8::try_from(n).map(Self) }
 }
 pub fn find(n: u32) -> RowIndex {
-    RowIndex::try_from(n).unwrap_or(RowIndex::MAX)
+    (RowIndex::try_from(n)).unwrap_or(RowIndex::MAX)
 }
 '''
-then.findings = [{ path = "src/lib.rs", line = 8 }]
+then.findings = [{ path = "src/lib.rs", line = 2 }, { path = "src/lib.rs", line = 8 }]
 
 [[scenarios]]
 id = "casts"
@@ -141,3 +182,96 @@ pub fn missing() -> RowIndex { u64::MAX as RowIndex }
 pub fn width() -> u64 { u32::MAX as u64 }
 '''
 then.findings = [{ path = "src/lib.rs", line = 2 }]
+
+[[scenarios]]
+id = "self"
+scenario = "Resolve Self against the implementing identifier, including associated constants and factories."
+given.files.'src/lib.rs' = '''
+pub struct RowIndex(pub u32);
+impl From<u32> for RowIndex { fn from(n: u32) -> Self { Self(n) } }
+impl RowIndex {
+    pub const MAX: Self = Self(u32::MAX);
+    pub fn new(n: u32) -> Self { Self(n) }
+    pub fn first() -> Self { Self::new(u32::MIN) }
+    pub fn last() -> Self { Self::from(u32::MAX) }
+    pub fn absent() -> Self { <RowIndex>::from(u32::MAX) }
+}
+pub struct Counter(pub u32);
+impl Counter { pub const MAX: Self = Self(u32::MAX); }
+'''
+then.findings = [{ path = "src/lib.rs", line = 4 }, { path = "src/lib.rs", line = 6 }, { path = "src/lib.rs", line = 7 }, { path = "src/lib.rs", line = 8 }]
+
+[[scenarios]]
+id = "fields"
+scenario = "Record literals, raw constructors, blocks and lazy defaults still construct identifiers."
+given.files.'src/lib.rs' = '''
+pub struct NodeId { pub raw: u32 }
+impl NodeId {
+    pub fn from_raw(raw: u32) -> Self { Self { raw } }
+    pub fn from_u32(raw: u32) -> Self { Self { raw } }
+    pub fn missing() -> Self { Self { raw: u32::MAX } }
+}
+pub fn nodes(n: usize) -> [NodeId; 4] {
+    [NodeId { raw: u32::MAX },
+     NodeId::from_raw({ assert!(n > 0); u32::MIN }),
+     NodeId::from_u32(u32::MAX),
+     NodeId::from_raw(u32::try_from(n).unwrap_or_else(|_| u32::MAX))]
+}
+'''
+then.findings = [{ path = "src/lib.rs", line = 5 }, { path = "src/lib.rs", line = 8 }, { path = "src/lib.rs", line = 9 }, { path = "src/lib.rs", line = 10 }, { path = "src/lib.rs", line = 11 }]
+
+[[scenarios]]
+id = "range"
+scenario = "Direct typed endpoints are bounds. A standalone construction with the same arguments remains a finding."
+given.files.'src/lib.rs' = '''
+pub struct RowKey(pub u8, pub u32);
+impl RowKey { pub fn new(p: u8, n: u32) -> Self { Self(p, n) } }
+pub fn scan(p: u8) -> std::ops::RangeInclusive<RowKey> {
+    RowKey::new(p, u32::MIN)..=RowKey::new(p, u32::MAX)
+}
+pub fn missing(p: u8) -> RowKey { RowKey::new(p, u32::MAX) }
+'''
+then.findings = [{ path = "src/lib.rs", line = 6 }]
+
+[[scenarios]]
+id = "float"
+scenario = "Floating extrema, test fixtures and checked values are not integer sentinels."
+given.files.'src/lib.rs' = '''
+pub struct Position(pub f32, pub f64);
+impl Position { pub fn new(x: f32, y: f64) -> Self { Self(x, y) } }
+pub fn point() -> Position { Position::new(f32::MAX, f64::MIN) }
+#[cfg(test)]
+pub fn fixture() -> RowIndex { RowIndex(u32::MAX) }
+pub struct RowIndex(pub u32);
+'''
+
+[[scenarios]]
+id = "lazy-default"
+scenario = "Lazy recovery can reserve a typed maximum. A checked calculation without recovery remains valid."
+given.files.'src/lib.rs' = '''
+pub struct RowIndex(pub u8);
+impl RowIndex { pub const MAX: Self = Self(u8::MAX); }
+impl TryFrom<u32> for RowIndex {
+    type Error = std::num::TryFromIntError;
+    fn try_from(n: u32) -> Result<Self, Self::Error> { u8::try_from(n).map(Self) }
+}
+pub fn missing(n: u32) -> RowIndex {
+    (RowIndex::try_from(n)).unwrap_or_else(|_| RowIndex::MAX)
+}
+pub fn checked(n: u32) -> Result<RowIndex, std::num::TryFromIntError> {
+    RowIndex::try_from(n)
+}
+'''
+then.findings = [{ path = "src/lib.rs", line = 2 }, { path = "src/lib.rs", line = 8 }]
+
+[[scenarios]]
+id = "integer-alias"
+scenario = "Renamed integer types retain their extrema. Floating extrema still represent numeric bounds."
+given.files.'src/lib.rs' = '''
+use std::primitive::u32 as Raw;
+pub struct RowIndex(pub u32);
+pub fn row() -> RowIndex { RowIndex(Raw::MAX) }
+pub struct Position(pub f32);
+pub fn location() -> Position { Position(f32::MAX) }
+'''
+then.findings = [{ path = "src/lib.rs", line = 3 }]

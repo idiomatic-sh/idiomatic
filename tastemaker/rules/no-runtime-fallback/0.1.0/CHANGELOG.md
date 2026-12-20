@@ -2,4 +2,4 @@
 
 ## 0.1.0
 
-Check execution concepts for explicit fallback or retry strategies and delegation after failure. Tie evaluator calls to the failing match arm or recovery callback. Preserve ordinary propagation, error mapping, planned dispatch and unrelated declarations.
+Recognize prefixed physical fallback variants, including Handled outcomes. Check failure arms through nested matches, else branches, recovery callbacks and explicit loop retries. Preserve planned data patterns, ordinary error construction and test-only code. Evaluator names remain a heuristic for ambiguous absence branches.

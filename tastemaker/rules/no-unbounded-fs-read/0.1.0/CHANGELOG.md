@@ -2,4 +2,4 @@
 
 ## 0.1.0
 
-Report uses of std::fs::read and read_to_string in production, including grouped, renamed, module and wildcard imports. Preserve File::open and bounded reads through Read. The remedy checks one extra byte to distinguish an oversize file from an exact fit.
+Report std::fs::read and read_to_string including same-file std and fs aliases and self, super and crate qualifications. Isolate sibling blocks, functions and modules and skip test-only declarations. File::open and reader methods are outside this helper check. Enforce a byte limit plus one on the reader to detect oversize input.

@@ -2,4 +2,4 @@
 
 ## 0.1.0
 
-Check Clone derives and manual implementations on structs with owning storage or writer capabilities in writer and store roles. Stop at shared handles, borrows and markers. Exempt Copy values. A shared handle does not exempt other fields.
+Check Clone derives and manual implementations on owning structs and enums, including qualified owners and trait aliases. Follow local wrapper fields and stop at shared, borrowed or channel handles. Recognize structured Copy derives, boxed arrays and mutable collections. Do not infer execution storage solely from string or hash map metadata. Skip test-only code.

@@ -1,13 +1,13 @@
 description = "Name domain states in stored data, function inputs and public signatures."
 why = """
-An optional field or input hides what absence means. Check named and tuple fields of structs and enum variants, free and inherent parameters at every visibility, and the existing public API including public trait declarations and returns.
-Private returns, locals, private trait declarations and trait implementation methods keep their contracts. Deriving Serialize or Deserialize marks a wire type. Test-only declarations are exempt. Place tests, fixtures, benchmarks and dedicated sparse storage outside this rule.
-The check follows written generic Option paths and same-file standard import aliases. It cannot resolve type aliases or expand macros.
+Check stored fields and variant payloads, all local function and trait inputs, and returns on public functions and local trait contracts. Private helper results and locals may represent absence. Preserve externally imposed signatures identified by standard traits or external imports. Local trait declarations take precedence.
+Follow written generic Option paths and same-file standard imports. A qualified or imported Serde derive marks a wire payload by convention. Keep such derives at the boundary. Place tests, fixtures, benchmarks and dedicated sparse storage separately. Clap, SQLx and PyO3 have no implicit exemption.
+Syntax alone cannot resolve type aliases, macro expansion, re-exports or identify the provenance of every trait.
 """
 
 query = '''
-let options = select occurrence as id, file, span from "reference" where glob_any(target, "{Option,*::Option}");
-let aliases = select file, binding from "static-import" where glob_any(target, "{,::}{std,core}::option::Option") and binding != "Option";
+let options = select occurrence as id, file, span from "reference" where glob_any(target, "{,*::}{Option,r#Option}");
+let aliases = select file, binding from "static-import" where glob_any(target, "{,::}{std,core}::option::{Option,r#Option}") and binding != "Option";
 let renamed = select r.occurrence as id, r.file as file, r.span as span from "reference" as r join aliases as a on r.file = a.file and r.target = a.binding;
 let paths = union(left=options, right=renamed);
 let segments = select p.id as path, e.child as segment from paths as p join "syntax-child" as e on p.id = e.parent where e.field = "segment";
@@ -19,17 +19,29 @@ let restricted = select e.parent as id from "syntax-child" as e join nodes as n 
 let plain = antijoin(left=nodes, right=restricted, left-on=["id"], right-on=["id"]);
 let public = select e.parent as id from "syntax-child" as e join plain as n on e.child = n.id where n.kind = "visibility";
 let traits = select id from nodes where kind = "trait";
-let private-traits = antijoin(left=traits, right=public, left-on=["id"], right-on=["id"]);
-let implementations = select parent as id from "syntax-child" where field = "trait";
-let contracts = union(left=private-traits, right=implementations);
-let lists = select e.child as id from contracts as c join "syntax-child" as e on c.id = e.parent where e.field = "assoc-item-list";
+let implementations = select id, file, name from "defines" where kind = "implementation" and matches(name, " for .+");
+let contracts = replace(from=implementations, text="name", pattern=" for .*", replacement="", output="contract");
+let import-paths = select file, binding, target from "static-import" where matches(target, "::") and not glob_any(target, "{crate,self,super}::*");
+let roots = replace(from=import-paths, text="target", pattern="::.*$", replacement="", output="root");
+let modules = select file, name from "defines" where kind = "namespace";
+let imports = antijoin(left=roots, right=modules, left-on=["file","root"], right-on=["file","name"]);
+let imported = select c.id as id from contracts as c join imports as i on c.file = i.file and c.contract = i.binding;
+let standard = select id from contracts where matches(contract, "^(From|TryFrom|Into|TryInto|Iterator|Extend|FromIterator|PartialEq|PartialOrd|AsRef|AsMut|Fn|FnMut|FnOnce|(::)?(std|core|alloc)::.*)$");
+let external = union(left=standard, right=imported);
+let local-names = select file, name from "defines" where kind = "trait";
+let leaves = replace(from=contracts, text="contract", pattern="^.*::", replacement="", output="leaf");
+let local = select c.id as id from leaves as c join local-names as n on c.file = n.file and c.leaf = n.name;
+let forced = antijoin(left=external, right=local, left-on=["id"], right-on=["id"]);
+let lists = select e.child as id from forced as c join "syntax-child" as e on c.id = e.parent where e.field = "assoc-item-list";
 let methods = select e.child as id from lists as l join "syntax-child" as e on l.id = e.parent where e.field = "items";
 let functions = select id from nodes where kind = "fn";
 let checked = antijoin(left=functions, right=methods, left-on=["id"], right-on=["id"]);
 let inputs = select e.child as id from checked as f join "syntax-child" as e on f.id = e.parent where e.field = "param-list";
-let public-traits = select t.id as id from traits as t join public as p on t.id = p.id;
-let public-lists = select e.child as id from public-traits as t join "syntax-child" as e on t.id = e.parent where e.field = "assoc-item-list";
-let declared = select e.child as id from public-lists as l join "syntax-child" as e on l.id = e.parent where e.field = "items";
+let owned = antijoin(left=implementations, right=forced, left-on=["id"], right-on=["id"]);
+let local-impls = project(from=owned, columns=["id"]);
+let local-contracts = union(left=traits, right=local-impls);
+let local-lists = select e.child as id from local-contracts as t join "syntax-child" as e on t.id = e.parent where e.field = "assoc-item-list";
+let declared = select e.child as id from local-lists as l join "syntax-child" as e on l.id = e.parent where e.field = "items";
 let api = union(left=public, right=declared);
 let outputs = select e.child as id from api as f join "syntax-child" as e on f.id = e.parent where e.field = "ret-type";
 let signatures = union(left=inputs, right=outputs);
@@ -37,13 +49,39 @@ let fields = select e.child as id from nodes as n join "syntax-child" as e on n.
 let slots = union(left=fields, right=signatures);
 let stored = axis(from=written, relation="syntax-child", direction=nearest-ancestor, domain=slots);
 let derives = select occurrence as id, declaration from "decorates" where target = "derive";
-let serde = select id from "attribute-path" where glob_any(name, "{,serde::,::serde::}{Serialize,Deserialize}");
-let wire = axis(from=serde, relation="syntax-child", direction=nearest-ancestor, domain=derives);
+let serde = select id from "attribute-path" where glob_any(name, "{,::}serde::{Serialize,Deserialize}");
+let macro-paths = select occurrence as id, binding from "static-import" where glob_any(target, "{,::}serde::{Serialize,Deserialize}");
+let scopes = select id from "syntax-tree" where glob_any(kind, "{source-file,item-list,stmt-list}");
+let imports-in = axis(from=macro-paths, relation="syntax-child", direction=nearest-ancestor, domain=scopes);
+let attributes = select id, name from "attribute-path";
+let attrs-in = axis(from=attributes, relation="syntax-child", direction=nearest-ancestor, domain=scopes);
+let names = select a.id as id from attrs-in as a join imports-in as m on a.related = m.related and a.name = m.binding;
+let crates = select occurrence as id, binding from "static-import" where target = "serde";
+let aliases-in = axis(from=crates, relation="syntax-child", direction=nearest-ancestor, domain=scopes);
+let qualified = select id, name, related from attrs-in where matches(name, "^\w+::(Serialize|Deserialize)$");
+let prefixes = replace(from=qualified, text="name", pattern="::.*", replacement="", output="prefix");
+let through-crate = select a.id as id from prefixes as a join aliases-in as i on a.related = i.related and a.prefix = i.binding;
+let direct = union(left=serde, right=names);
+let serializers = union(left=direct, right=through-crate);
+let wire = axis(from=serializers, relation="syntax-child", direction=nearest-ancestor, domain=derives);
 let boundaries = select d.declaration as id from wire as w join derives as d on w.related = d.id;
-let tests = select declaration as id from "decorates" where target = "test" or (target = "cfg" and matches(arguments, "^\s*(test|all\(([^()]*,\s*)?test\s*(,.*)?\))\s*$"));
-let exempt = union(left=boundaries, right=tests);
-let ignored = axis(from=stored, relation="syntax-child", direction=nearest-ancestor, domain=exempt);
-let findings = antijoin(left=stored, right=ignored, left-on=["id"], right-on=["id"]);
+let payloads = axis(from=stored, relation="syntax-child", direction=nearest-ancestor, domain=boundaries);
+let candidates = antijoin(left=stored, right=payloads, left-on=["id"], right-on=["id"]);
+
+let cfg = select occurrence as id, declaration from "decorates" where target = "cfg";
+let keywords = select id, text from "syntax-tree" where kind = "ident" and glob_any(text, "{any,not,test}");
+let atoms = select e.parent as id from keywords as k join "syntax-child" as e on k.id = e.child where k.text = "test" and e.field = "keyword";
+let alternatives = select e.parent as id from keywords as k join "syntax-child" as e on k.id = e.child where k.text != "test" and e.field = "none";
+let guards = project(from=cfg, columns=["id"]);
+let stops-at = union(left=guards, right=alternatives);
+let required = axis(from=atoms, relation="syntax-child", direction=nearest-ancestor, domain=stops-at);
+let gated = select c.declaration as id from required as r join cfg as c on r.related = c.id;
+let cases = select declaration as id from "decorates" where target = "test";
+let tests = union(left=gated, right=cases);
+let active = antijoin(left=candidates, right=tests, left-on=["id"], right-on=["id"]);
+let ignored = axis(from=active, relation="syntax-child", direction=nearest-ancestor, domain=tests);
+let production = antijoin(left=active, right=ignored, left-on=["id"], right-on=["id"]);
+let findings = project(from=production, columns=["file", "span"]);
 emit findings subject "file" key("span");
 '''
 
@@ -123,7 +161,7 @@ then.findings = [
 
 [[scenarios]]
 id = "contracts"
-scenario = "Trait implementations follow their signatures, including standard input and output types."
+scenario = "Local trait inputs count at both sites. Standard conversions and iterator contracts stay valid."
 given.files.'src/lib.rs' = '''
 pub struct Cursor;
 trait Seek { fn seek(&self, key: Option<u8>); }
@@ -136,6 +174,8 @@ impl Iterator for Cursor {
     fn next(&mut self) -> Option<u8> { self.seek(None); None }
 }
 '''
+
+then.findings = [{ path = "src/lib.rs", line = 2 }, { path = "src/lib.rs", line = 3 }]
 
 [[scenarios]]
 id = "wire"
@@ -159,10 +199,15 @@ pub struct Request { pub limit: Option<u32> }
 #[cfg(feature = "wire")]
 #[derive(Deserialize)]
 pub enum Reply { Value(Option<u32>) }
+#[cfg(feature = "wire")]
+use serde::Deserialize as Decode;
+#[cfg(feature = "wire")]
+#[derive(Decode)]
+pub struct Response { pub value: Option<u8> }
 #[derive(Debug)]
 pub struct Domain(pub Option<u32>);
 '''
-then.findings = [{ path = "src/lib.rs", line = 10 }]
+then.findings = [{ path = "src/lib.rs", line = 15 }]
 
 [[scenarios]]
 id = "states"
@@ -182,7 +227,7 @@ id = "test-only"
 scenario = "A test module and test field are exempt. Production alternatives still count."
 given.files.'src/lib.rs' = '''
 #[cfg(test)]
-mod cases { pub struct Case(pub Option<u8>); }
+pub mod cases { pub struct Case(pub Option<u8>); }
 pub struct Reader {
     #[cfg(test)]
     pub fixture: Option<u8>,
@@ -199,3 +244,78 @@ given.files.'src/lib.rs' = 'pub enum State { Empty, Value(u8) }'
 given.files.'src/read_test.rs' = 'pub struct Case(pub Option<u8>);'
 given.files.'tests/roundtrip.rs' = 'pub fn check(_: Option<u8>) {}'
 given.files.'src/sparse_storage.rs' = 'pub struct Slots(pub Vec<Option<u8>>);'
+
+[[scenarios]]
+id = "local-contracts"
+scenario = "Raw identifiers and restricted traits cannot conceal an optional input."
+given.files.'src/lib.rs' = '''
+pub struct State(pub r#Option<u8>);
+pub(crate) trait Set { fn set(&self, input: Option<u8>); }
+impl crate::Set for State { fn set(&self, _: Option<u8>) {} }
+pub fn reset(s: State) { s.set(None) }
+impl std::convert::From<Option<u8>> for State {
+    fn from(value: Option<u8>) -> Self { Self(value) }
+}
+'''
+then.findings = [{ path = "src/lib.rs", line = 1 }, { path = "src/lib.rs", line = 2 }, { path = "src/lib.rs", line = 3 }]
+
+[[scenarios]]
+id = "guards"
+scenario = "Only a required test flag excludes the declaration. An unrelated derive alias confers no exemption."
+given.files.'src/lib.rs' = '''
+#[cfg(not(test))]
+use core::fmt::Debug as Decode;
+#[cfg(all(any(unix, windows), test))]
+pub struct Fixture(pub Option<u8>);
+#[cfg(all(any(test, unix), not(windows)))]
+pub struct Production(pub Option<u8>);
+#[cfg(not(test))]
+#[derive(Decode)]
+pub struct Value(pub Option<u32>);
+'''
+then.findings = [{ path = "src/lib.rs", line = 6 }, { path = "src/lib.rs", line = 9 }]
+
+[[scenarios]]
+id = "renamed-local"
+scenario = "Renaming an inline trait does not make its signatures external."
+given.files.'src/lib.rs' = '''
+use local::Read as Fetch;
+mod local {
+    pub(crate) trait Read { fn find(&self) -> Option<u8>; }
+}
+pub struct Store;
+impl Fetch for Store { fn find(&self) -> Option<u8> { None } }
+pub fn empty(store: Store) -> bool { store.find().is_none() }
+'''
+then.findings = [{ path = "src/lib.rs", line = 3 }, { path = "src/lib.rs", line = 6 }]
+
+[[scenarios]]
+id = "wire-scope"
+scenario = "A Serde alias in one module does not exempt a different derive in its sibling."
+given.files.'src/lib.rs' = '''
+#[cfg(feature = "wire")]
+pub mod api {
+    use serde::Serialize as Encode;
+    #[derive(Encode)]
+    pub struct Request(pub Option<u8>);
+}
+pub mod domain {
+    use std::fmt::Debug as Encode;
+    #[derive(Encode)]
+    pub struct Value(pub Option<u8>);
+}
+'''
+then.findings = [{ path = "src/lib.rs", line = 10 }]
+
+[[scenarios]]
+id = "crate-alias"
+scenario = "A renamed Serde crate exempts its payload, while a DTO name alone grants no exemption."
+given.files.'src/lib.rs' = '''
+#[cfg(feature = "wire")]
+use serde as wire;
+#[cfg(feature = "wire")]
+#[derive(wire::Serialize)]
+pub struct Request(pub Option<u8>);
+pub struct OtherDto(pub Option<u8>);
+'''
+then.findings = [{ path = "src/lib.rs", line = 6 }]

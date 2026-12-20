@@ -2,4 +2,4 @@
 
 ## 0.1.0
 
-Check Display implementations and format! rendering in hot execution roles. Preserve numeric query conversions and keep cold error and diagnostic roles outside the example placement. Match macro calls separately from functions, trait bounds and literals.
+Use implementation headers rather than trait bounds, including qualified and cross-file owners. Check Display derives, error attributes, format!, format_args!, write!, writeln! and both forms of to_string. Preserve simple numeric query conversions, accounting for shadowing and extra template arguments. Skip tests. The example placement leaves cold renderers to the adopting spec.

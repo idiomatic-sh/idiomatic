@@ -1,51 +1,92 @@
 description = "Keep owning writer and store buffers single-owner."
 why = """
-Cloning mutable execution storage can duplicate a table or split the authority to publish it. Apply to writer and store roles. Inspect field types, including tuple and nested fields, for owned collections and writer, sink, arena, buffer or table-builder capabilities.
-References, pointers, Arc, Rc, Weak and PhantomData stop ownership traversal. Copy values and handles with no owned storage stay cloneable. This is a syntax check on the written field types and same-file implementations. It cannot infer ownership behind type aliases, macros or arbitrary wrappers.
+In writer and store roles, cloning execution storage duplicates a table or splits publication authority. Check derives and same-file implementations for structs and enums. Follow owned field types through local wrappers. References, pointers, shared and channel handles, markers and Copy values remain available.
+External writer, sink, arena, buffer and builder names indicate capabilities. String or HashMap alone is ambiguous in metadata, configuration and key types. These names express a convention. The query cannot infer size. Macros, arbitrary aliases and cross-file ownership need separate review.
 """
 
 query = '''
+let cfg = select occurrence as id, declaration from "decorates" where target = "cfg";
+let keywords = select id, text from "syntax-tree" where kind = "ident" and glob_any(text, "{any,not,test}");
+let atoms = select e.parent as id from keywords as k join "syntax-child" as e on k.id = e.child where k.text = "test" and e.field = "keyword";
+let alternatives = select e.parent as id from keywords as k join "syntax-child" as e on k.id = e.child where k.text != "test" and e.field = "none";
+let guards = project(from=cfg, columns=["id"]);
+let stops-at = union(left=guards, right=alternatives);
+let required = axis(from=atoms, relation="syntax-child", direction=nearest-ancestor, domain=stops-at);
+let gated = select c.declaration as id from required as r join cfg as c on r.related = c.id;
+let cases = select declaration as id from "decorates" where target = "test";
+let tests = union(left=gated, right=cases);
+
 let paths = select occurrence as id, file, target from "reference";
 let imports = select file, binding, target from "static-import" where binding != "*";
 let renamed = select p.id as id, p.file as file, i.target as target from paths as p join imports as i on p.file = i.file and p.target = i.binding;
 let types = union(left=paths, right=renamed);
-let collections = select id from types where matches(target, "(^|::)(Vec|VecDeque|String|HashMap|BTreeMap|HashSet|BTreeSet|([A-Z]\w*)?(Writer|Sink|Arena|Buffer|TableBuilder))$");
-let slices = select id from "syntax-tree" where kind = "slice-type";
-let buffers = union(left=collections, right=slices);
-let shared = select id from types where glob_any(target, "{,*::}{Arc,Rc,Weak,PhantomData}");
+let structs = select id, file, name from "defines" where glob_any(kind, "{struct,enum}");
+let shared = select id from types where glob_any(target, "{,*::}{Arc,Rc,Weak,PhantomData,Sender,SyncSender,Receiver,NonNull}");
 let borrowed = select id from "syntax-tree" where glob_any(kind, "{ref-type,ptr-type,fn-ptr-type}");
 let barriers = union(left=shared, right=borrowed);
 let fields = select id from "syntax-tree" where glob_any(kind, "{record-field,tuple-field}");
 let stops = union(left=fields, right=barriers);
-let nearest = axis(from=buffers, relation="syntax-child", direction=nearest-ancestor, domain=stops);
-let owned = select e.parent as list from nearest as n join "syntax-child" as e on n.related = e.child where e.field = "fields";
-let lists = select e.parent as id from owned as o join "syntax-child" as e on o.list = e.child;
-let structs = select id, file, name from "defines" where kind = "struct";
-let owners = select s.id as id, s.file as file, s.name as name from structs as s join lists as l on s.id = l.id;
+let slices = select id from "syntax-tree" where kind = "slice-type";
+let arrays = select id from "syntax-tree" where kind = "array-type";
+let boxes = select id from types where glob_any(target, "{Box,*::Box}");
+let containers = union(left=boxes, right=stops);
+let nested = axis(from=arrays, relation="syntax-child", direction=nearest-ancestor, domain=containers);
+let boxed = select a.id as id from nested as a join boxes as b on a.related = b.id;
+let sequences = union(left=slices, right=boxed);
+let collections = select id from types where matches(target, "(^|::)(Vec|VecDeque|BTreeMap|HashSet|BTreeSet|BinaryHeap|LinkedList|IndexMap|IndexSet|BytesMut)$");
+let storage = union(left=collections, right=sequences);
+let capabilities = select id from types where matches(target, "(^|::)([A-Z]\w*)?(Writer|Sink|Arena|Buffer|Builder)$");
+let resolved = select r.occurrence as id, s.id as target from "resolves" as r join structs as s on r.definition = s.id;
+let local = select e.child as id, r.target as target from resolved as r join "syntax-child" as e on r.id = e.parent where e.field = "path";
+let external = antijoin(left=capabilities, right=local, left-on=["id"], right-on=["id"]);
+let buffers = union(left=storage, right=external);
+let data = select id from types where glob_any(target, "{,*::}{String,HashMap}");
+let possible = union(left=buffers, right=data);
+let references = project(from=local, columns=["id"]);
+let elements = union(left=possible, right=references);
+let test-elements = axis(from=elements, relation="syntax-child", direction=nearest-ancestor, domain=tests);
+let live = antijoin(left=elements, right=test-elements, left-on=["id"], right-on=["id"]);
+let nearest = axis(from=live, relation="syntax-child", direction=nearest-ancestor, domain=stops);
+let owned = select n.id as id from nearest as n join fields as f on n.related = f.id;
+let members = axis(from=owned, relation="syntax-child", direction=nearest-ancestor, domain=structs);
+let direct = select m.related as id from members as m join buffers as b on m.id = b.id;
+let ambiguous = select m.related as id from members as m join data as d on m.id = d.id;
+let metadata = select id from structs where matches(name, "(Metadata|Meta|Config|Settings|Options|Key)$");
+let tables = antijoin(left=ambiguous, right=metadata, left-on=["id"], right-on=["id"]);
+let roots = union(left=direct, right=tables);
+let edges = select m.related as src, l.target as dst from members as m join local as l on m.id = l.id;
+let reaches = closure(edges=edges, source="src", destination="dst");
+let wrappers = select r.src as id from reaches as r join roots as b on r.dst = b.id;
+let owners = union(left=roots, right=wrappers);
 
-let derives = select declaration as id, file, span, arguments from "decorates" where target = "derive";
-let copied = select id from derives where matches(arguments, "\bCopy\b");
+let attributes = select occurrence as id, declaration, file, span from "decorates" where target = "derive";
+let copies = select id from "attribute-path" where glob_any(name, "{Copy,*::Copy}");
+let copy-tags = axis(from=copies, relation="syntax-child", direction=nearest-ancestor, domain=attributes);
+let copied = select a.declaration as id from copy-tags as t join attributes as a on t.related = a.id;
 let manual-copy = select declaration as id from "inherits" where glob_any(target, "{Copy,*::Copy}");
 let values = union(left=copied, right=manual-copy);
 let mutable = antijoin(left=owners, right=values, left-on=["id"], right-on=["id"]);
-let attributes = select occurrence as id, declaration, file, span from "decorates" where target = "derive";
 let clone-names = select id from "attribute-path" where glob_any(name, "{Clone,*::Clone}");
 let clone-imports = select file, binding from imports where glob_any(target, "{,::}{std,core}::clone::Clone");
 let other-names = select a.id as id from "attribute-path" as a join clone-imports as i on a.file = i.file and a.name = i.binding;
 let names = union(left=clone-names, right=other-names);
 let tagged = axis(from=names, relation="syntax-child", direction=nearest-ancestor, domain=attributes);
-let marks = select a.declaration as id, a.file as file, a.span as span from tagged as t join attributes as a on t.related = a.id;
-let derived = select d.file as file, d.span as span from marks as d join mutable as m on d.id = m.id;
-let impls = select declaration as id, file, span, target from "inherits";
-let aliased = select i.id as id, i.file as file, i.span as span from impls as i join clone-imports as a on i.file = a.file and i.target = a.binding;
-let explicit = select id, file, span from impls where glob_any(target, "{Clone,*::Clone}");
+let marks = select a.id as id, a.declaration as owner, a.file as file, a.span as span from tagged as t join attributes as a on t.related = a.id;
+let derived = select d.id as id, d.file as file, d.span as span from marks as d join mutable as m on d.owner = m.id;
+let impls = select id, file, span, name from "defines" where kind = "implementation" and matches(name, " for .+");
+let traits = replace(from=impls, text="name", pattern=" for .*", replacement="", output="contract");
+let aliased = select i.id as id, i.file as file, i.span as span, i.name as name from traits as i join clone-imports as a on i.file = a.file and i.contract = a.binding;
+let explicit = select id, file, span, name from traits where glob_any(contract, "{Clone,*::Clone}");
 let clones = union(left=explicit, right=aliased);
-let manual = select c.file as file, c.span as span from clones as c join mutable as m on c.id = m.id;
-let qualified = select file, span, name from "defines" where kind = "implementation" and matches(name, "(^|::)Clone for .*::");
-let targets = replace(from=qualified, text="name", pattern="^.*::", replacement="", output="leaf");
-let local = select t.file as file, t.span as span from targets as t join mutable as m on t.file = m.file and t.leaf = m.name;
-let implemented = union(left=manual, right=local);
-let findings = union(left=derived, right=implemented);
+let targets = replace(from=clones, text="name", pattern="^.*( for |::)", replacement="", output="leaf");
+let owners-by-name = select s.file as file, s.name as name from structs as s join mutable as m on s.id = m.id;
+let manual = select t.id as id, t.file as file, t.span as span from targets as t join owners-by-name as m on t.file = m.file and t.leaf = m.name;
+let candidates = union(left=derived, right=manual);
+
+let active = antijoin(left=candidates, right=tests, left-on=["id"], right-on=["id"]);
+let ignored = axis(from=active, relation="syntax-child", direction=nearest-ancestor, domain=tests);
+let production = antijoin(left=active, right=ignored, left-on=["id"], right-on=["id"]);
+let findings = project(from=production, columns=["file", "span"]);
 emit findings subject "file" key("span");
 '''
 
@@ -76,28 +117,23 @@ then.findings = [
   { path = "src/store.rs", line = 6 },
 ]
 
+
 [[scenarios]]
 id = "capabilities"
-scenario = "Ownership follows nested writer, sink, arena, buffer and builder fields."
+scenario = "Track real storage through local wrappers, including builders and arenas."
 given.files.'src/writer.rs' = '''
-#[derive(Clone)] pub struct PageArena;
-#[derive(Clone)] pub struct RowSink;
-#[derive(Clone)] pub struct Writer;
-#[derive(Clone)] pub struct ColumnBuffer;
-#[derive(Clone)] pub struct TableBuilder;
+#[derive(Clone)] pub struct PageArena(pub Vec<u8>);
+#[derive(Clone)] pub struct RowSink(pub std::collections::BinaryHeap<u8>);
+#[derive(Clone)] pub struct Writer(pub std::collections::LinkedList<u8>);
+#[derive(Clone)] pub struct ColumnBuffer(pub Box<[u8; 4096]>);
+#[derive(Clone)] pub struct ColumnBuilder(pub ColumnBuffer);
 #[derive(Clone)] pub struct Pages(pub Box<PageArena>);
 #[derive(Clone)] pub struct Output(pub RowSink);
 #[derive(Clone)] pub struct Flush(pub Writer);
 #[derive(Clone)] pub struct Column(pub Option<ColumnBuffer>);
-#[derive(Clone)] pub struct Build(pub TableBuilder);
+#[derive(Clone)] pub struct Build(pub ColumnBuilder);
 '''
-then.findings = [
-  { path = "src/writer.rs", line = 6 },
-  { path = "src/writer.rs", line = 7 },
-  { path = "src/writer.rs", line = 8 },
-  { path = "src/writer.rs", line = 9 },
-  { path = "src/writer.rs", line = 10 },
-]
+then.findings = [{ path = "src/writer.rs", line = 1 }, { path = "src/writer.rs", line = 2 }, { path = "src/writer.rs", line = 3 }, { path = "src/writer.rs", line = 4 }, { path = "src/writer.rs", line = 5 }, { path = "src/writer.rs", line = 6 }, { path = "src/writer.rs", line = 7 }, { path = "src/writer.rs", line = 8 }, { path = "src/writer.rs", line = 9 }, { path = "src/writer.rs", line = 10 }]
 
 [[scenarios]]
 id = "manual"
@@ -189,3 +225,69 @@ impl Clone for Value {
 }
 '''
 then.findings = [{ path = "src/store.rs", line = 2 }]
+
+[[scenarios]]
+id = "variants"
+scenario = "Enum payloads own buffers. Copy in a comment cannot change the derive list."
+given.files.'src/lib.rs' = '''
+#[derive(Clone /* Copy */)] pub struct Store(pub Vec<u8>);
+#[derive(Clone)] pub enum Storage { Rows(Vec<u8>), Empty }
+#[derive(Clone)] pub enum Queue { Pending { data: std::collections::BinaryHeap<u8> } }
+#[derive(Clone, Copy)] pub enum Handle { Key(u32), Empty }
+#[derive(Clone)] pub enum Shared { Rows(std::sync::Arc<Vec<u8>>) }
+'''
+then.findings = [{ path = "src/lib.rs", line = 1 }, { path = "src/lib.rs", line = 2 }, { path = "src/lib.rs", line = 3 }]
+
+[[scenarios]]
+id = "alias"
+scenario = "Resolve a renamed trait even with a qualified enum target."
+given.files.'src/lib.rs' = '''
+use std::clone::Clone as Duplicate;
+pub enum Rows { Data(Vec<u8>) }
+impl Duplicate for crate::Rows {
+    fn clone(&self) -> Self { Self::Data(Vec::new()) }
+}
+'''
+then.findings = [{ path = "src/lib.rs", line = 3 }]
+
+[[scenarios]]
+id = "shallow"
+scenario = "Channel handles, inline arrays, metadata and empty local markers do not clone execution buffers."
+given.files.'src/lib.rs' = '''
+use std::sync::mpsc::Sender;
+#[derive(Clone)] pub struct Handle(pub Sender<Vec<u8>>);
+#[derive(Clone)] pub struct Metadata(pub String);
+#[derive(Clone)] pub struct Config(pub std::collections::HashMap<String, u8>);
+#[derive(Clone)] pub struct TableKey(pub String);
+#[derive(Clone, Copy)] pub struct Header(pub [u8; 4]);
+#[derive(Clone)] pub struct Writer;
+#[derive(Clone)] pub struct Port(pub Writer);
+#[derive(Clone)] pub struct SharedBuilder(pub std::sync::Arc<Vec<u8>>);
+#[derive(Clone)] pub struct Plan(pub SharedBuilder);
+#[cfg(test)]
+#[derive(Clone)] pub struct Fixture(pub Vec<u8>);
+'''
+
+[[scenarios]]
+id = "external"
+scenario = "Recognize external mutable buffers and indexed tables."
+given.files.'src/lib.rs' = '''
+#[cfg(feature = "buffers")]
+#[derive(Clone)] pub struct Raw(pub bytes::BytesMut);
+#[cfg(feature = "buffers")]
+#[derive(Clone)] pub struct Map(pub indexmap::IndexMap<u8, u8>);
+'''
+then.findings = [{ path = "src/lib.rs", line = 2 }, { path = "src/lib.rs", line = 4 }]
+
+[[scenarios]]
+id = "test-fields"
+scenario = "A test-only variant, field or manual implementation does not transfer ownership to production."
+given.files.'src/lib.rs' = '''
+#[derive(Clone)]
+pub struct Flags { #[cfg(test)] pub fixture: Vec<u8>, pub ready: bool }
+#[derive(Clone)]
+pub enum State { Live, #[cfg(test)] Fixture(Vec<u8>) }
+pub struct Store(pub Vec<u8>);
+#[cfg(test)]
+impl Clone for Store { fn clone(&self) -> Self { Self(self.0.clone()) } }
+'''

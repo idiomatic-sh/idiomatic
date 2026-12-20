@@ -1,23 +1,70 @@
 description = "Read production files through a byte-limited reader."
 why = """
-The whole-file helpers allocate for an input whose size the caller cannot enforce during the read. Check references, including function values, through standard paths, grouped and renamed imports, module aliases and glob imports.
-Only same-file imports are followed. Shadowing within the file, re-exports, macro arguments and indirect calls through another API require separate review. Place this across production sources including adapters.
+Whole-file helpers allocate before the caller can enforce a byte limit. Check references including function values, grouped and wildcard imports, qualified paths and same-file std and fs aliases. Match import scope by module and enclosing block.
+Place across production sources including adapters. Re-exports, shadowing inside an import scope, macro expansion and other reader APIs require separate review. A reader must also enforce its byte limit.
 """
 
 query = '''
-let qualified = select file, span from "reference" where glob_any(target, "{,::}std::fs::{read,read_to_string}");
-let modules = select file, binding from "static-import" where glob_any(target, "{,::}std::fs");
-let members = select file, span, target from "reference" where matches(target, "^[^:]+::(read|read_to_string)$");
-let prefixes = replace(from=members, text="target", pattern="::.*$", replacement="", output="module");
-let through-module = select p.file as file, p.span as span from prefixes as p join modules as m on p.file = m.file and p.module = m.binding;
-let imports = select file, binding from "static-import" where glob_any(target, "{,::}std::fs::{read,read_to_string}");
-let imported = select r.file as file, r.span as span from "reference" as r join imports as i on r.file = i.file and r.target = i.binding;
-let globs = select file from "static-import" where glob_any(target, "{,::}std::fs::[*]");
-let bare = select file, span from "reference" where glob_any(target, "{read,read_to_string}");
-let wildcard = select r.file as file, r.span as span from bare as r join globs as g on r.file = g.file;
-let paths = union(left=qualified, right=through-module);
-let short = union(left=imported, right=wildcard);
-let findings = union(left=paths, right=short);
+let refs = select occurrence as id, file, span, target from "reference";
+let direct = select id, file, span from refs where glob_any(target, "{,::}std::fs::{read,read_to_string}");
+let imports = select occurrence as id, target, binding from "static-import";
+let modules = select id from "syntax-tree" where glob_any(kind, "{source-file,item-list}");
+let blocks = select id from "syntax-tree" where kind = "stmt-list";
+let scopes = union(left=modules, right=blocks);
+let declared = axis(from=imports, relation="syntax-child", direction=nearest-ancestor, domain=scopes);
+let sites = select id, target, binding, related as scope from declared;
+let locations = axis(from=sites, relation="syntax-child", direction=nearest-ancestor, domain=modules);
+let bindings = select id, target, binding, scope, related as module from locations;
+let prefixes = select id, target from refs where matches(target, "^((self|super|crate)::)?\w+(::(fs::)?(read|read_to_string))?$");
+let imported = project(from=imports, columns=["id","target"]);
+let paths = union(left=prefixes, right=imported);
+let here = axis(from=paths, relation="syntax-child", direction=nearest-ancestor, domain=modules);
+let local = select id, target, related as module from here where not glob_any(target, "{super,crate}::*");
+let nested = select related as id, id as path, target from here where glob_any(target, "super::*");
+let parents = axis(from=nested, relation="syntax-child", direction=nearest-ancestor, domain=modules);
+let parent = select path as id, target, related as module from parents;
+let roots = select id, file from "syntax-tree" where kind = "source-file";
+let absolute = select r.id as id, r.target as target, s.id as module from refs as r join roots as s on r.file = s.file where glob_any(r.target, "crate::*");
+let outer = union(left=parent, right=absolute);
+let visible = union(left=local, right=outer);
+let within = axis(from=visible, relation="syntax-child", direction=ancestor, domain=scopes);
+let eligible = select * from within where related = module or not glob_any(target, "{self,super,crate}::*");
+let cleaned = replace(from=eligible, text="target", pattern="^(self|crate|super)::", replacement="", output="path");
+let names = replace(from=cleaned, text="path", pattern="::.*", replacement="", output="head");
+let links = select n.id as id, n.path as path, b.id as origin from names as n join bindings as b on n.related = b.scope and n.module = b.module and n.head = b.binding;
+let std = select id from bindings where target = "std";
+let from-std = select l.id as id, l.path as path from links as l join std as s on l.origin = s.id;
+let disk = select id from bindings where glob_any(target, "{,::}std::fs");
+let renamed = select id from from-std where glob_any(path, "*::fs");
+let fs = union(left=disk, right=renamed);
+let from-fs = select l.id as id, l.path as path from links as l join fs as f on l.origin = f.id;
+let long = select id from from-std where matches(path, "^\w+::fs::(read|read_to_string|\*)$");
+let short = select id from from-fs where matches(path, "^\w+::(read|read_to_string|\*)$");
+let aliases = union(left=long, right=short);
+let helpers = select id from bindings where glob_any(target, "{,::}std::fs::{read,read_to_string,[*]}");
+let origins = union(left=helpers, right=aliases);
+let simple = select l.id as id from links as l join origins as o on l.origin = o.id where not glob_any(l.path, "*::*");
+let globs = select b.scope as scope, b.module as module from bindings as b join origins as o on b.id = o.id where b.binding = "*";
+let wildcard = select n.id as id from names as n join globs as g on n.related = g.scope and n.module = g.module where glob_any(n.path, "{read,read_to_string}");
+let bare = union(left=simple, right=wildcard);
+let uses = union(left=aliases, right=bare);
+let indirect = select r.id as id, r.file as file, r.span as span from refs as r join uses as u on r.id = u.id;
+let candidates = union(left=direct, right=indirect);
+
+let cfg = select occurrence as id, declaration from "decorates" where target = "cfg";
+let keywords = select id, text from "syntax-tree" where kind = "ident" and glob_any(text, "{any,not,test}");
+let atoms = select e.parent as id from keywords as k join "syntax-child" as e on k.id = e.child where k.text = "test" and e.field = "keyword";
+let alternatives = select e.parent as id from keywords as k join "syntax-child" as e on k.id = e.child where k.text != "test" and e.field = "none";
+let guards = project(from=cfg, columns=["id"]);
+let stops-at = union(left=guards, right=alternatives);
+let required = axis(from=atoms, relation="syntax-child", direction=nearest-ancestor, domain=stops-at);
+let gated = select c.declaration as id from required as r join cfg as c on r.related = c.id;
+let cases = select declaration as id from "decorates" where target = "test";
+let tests = union(left=gated, right=cases);
+let active = antijoin(left=candidates, right=tests, left-on=["id"], right-on=["id"]);
+let ignored = axis(from=active, relation="syntax-child", direction=nearest-ancestor, domain=tests);
+let production = antijoin(left=active, right=ignored, left-on=["id"], right-on=["id"]);
+let findings = project(from=production, columns=["file", "span"]);
 emit findings subject "file" key("span");
 '''
 
@@ -118,3 +165,61 @@ pub fn read(input: &mut impl Read) -> std::io::Result<usize> {
 }
 '''
 given.files.'src/file_test.rs' = 'pub fn fixture() -> std::io::Result<Vec<u8>> { std::fs::read("fixture") }'
+
+[[scenarios]]
+id = "qualified-imports"
+scenario = "Qualifying an imported member or using a crate alias still reads the whole file."
+given.files.'src/lib.rs' = '''
+use std as system;
+use std::fs::read;
+use system::fs as disk;
+use disk::read_to_string as load;
+pub fn read_all(path: &str) -> std::io::Result<String> {
+    let _ = self::read(path)?;
+    let _ = system::fs::read(path)?;
+    let _ = self::disk::read_to_string(path)?;
+    crate::load(path)
+}
+pub mod child {
+    pub fn bytes(p: &str) -> std::io::Result<Vec<u8>> { super::read(p) }
+}
+'''
+then.findings = [{ path = "src/lib.rs", line = 6 }, { path = "src/lib.rs", line = 7 }, { path = "src/lib.rs", line = 8 }, { path = "src/lib.rs", line = 9 }, { path = "src/lib.rs", line = 12 }]
+
+[[scenarios]]
+id = "isolation"
+scenario = "Sibling modules and functions do not inherit standard imports. Block imports end at their closing brace."
+given.files.'src/lib.rs' = '''
+mod fs { pub fn read() -> u8 { 1 } }
+fn read() -> u8 { fs::read() }
+pub fn local() -> u8 { read() }
+pub fn load(p: &str) -> std::io::Result<Vec<u8>> {
+    use std::fs::read;
+    let _ = self::read();
+    read(p)
+}
+pub mod disk {
+    use std::fs;
+    pub fn bytes(p: &str) -> std::io::Result<Vec<u8>> { fs::read(p) }
+}
+pub fn separate(p: &str) -> std::io::Result<u8> {
+    { use std::fs::*; let _ = read_to_string(p)?; }
+    Ok(read())
+}
+'''
+then.findings = [{ path = "src/lib.rs", line = 7 }, { path = "src/lib.rs", line = 11 }, { path = "src/lib.rs", line = 14 }]
+
+[[scenarios]]
+id = "local-module"
+scenario = "A root standard import cannot bind a nested local fs or test fixture."
+given.files.'src/lib.rs' = '''
+use std::fs;
+pub fn bytes(p: &str) -> std::io::Result<Vec<u8>> { fs::read(p) }
+pub mod custom {
+    mod fs { pub fn read() -> u8 { 1 } }
+    pub fn local() -> u8 { fs::read() }
+}
+#[cfg(test)]
+pub mod fixtures { pub fn sample() { let _ = std::fs::read("data"); } }
+'''
+then.findings = [{ path = "src/lib.rs", line = 2 }]

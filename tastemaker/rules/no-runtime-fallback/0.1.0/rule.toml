@@ -1,37 +1,106 @@
 description = "Choose a single execution strategy before evaluating a concept."
 why = """
-Retrying a different evaluator on failure can silently change the meaning of a plan. In execution roles, flag Fallback or Retry variants in physical strategies and calls to evaluators in Err, None, Fallback or Retry match arms, if let branches and recovery callbacks.
-This is a syntactic check. It recognizes execution verbs and alternate path names. Arbitrary delegation and data flow require semantic review. Ordinary error construction, propagation, lookup defaults and exhaustive selection between planned operations remain valid.
+Check execution roles for deferred Fallback or Retry variants and delegation on failure, including recovery callbacks, failed destructuring and explicit retries. Only outer patterns signal failure. A wildcard counts as failure alongside Ok or Some.
+Explicit failure signals and callbacks can delegate to unfamiliar operations. For ambiguous optional dispatch check methods and named evaluators. Constructors, error wrapping and common lookup operations do not establish delegation. Syntax cannot prove evaluator identity or infer all retry loops.
 """
 
 query = '''
-let plans = select id from "defines" where kind = "enum" and matches(name, "(Plan|Projection|Path|Strategy|Execution|Resolution|EvalStatus|Outcome|MaterializeMode|Attempt|Operator|Kernel)$");
-let variants = select id, file, span from "defines" where kind = "enum-member" and glob_any(name, "{Fallback,Retry}");
+let plans = select id from "defines" where kind = "enum" and matches(name, "(Plan|Projection|Path|Strategy|Execution|Resolution|EvalStatus|Outcome|MaterializeMode|Attempt|Operator|Kernel|Handled)$");
+let variants = select id, file, span from "defines" where kind = "enum-member" and matches(name, "^(Fallback|Retry)");
 let physical = axis(from=variants, relation="syntax-child", direction=nearest-ancestor, domain=plans);
-let choices = project(from=physical, columns=["file", "span"]);
+let choices = project(from=physical, columns=["id","file","span"]);
 
-let arms = select id from "syntax-tree" where kind = "match-arm";
-let arm-patterns = select e.child as id, a.id as arm from arms as a join "syntax-child" as e on a.id = e.parent where e.field = "pat";
-let conditions = select e.child as id, e.parent as arm from "syntax-child" as e join "syntax-tree" as t on e.child = t.id where e.field = "condition" and t.kind = "let-expr";
-let parts = select e.child as id, c.arm as arm from conditions as c join "syntax-child" as e on c.id = e.parent;
-let let-patterns = select p.id as id, p.arm as arm from parts as p join "syntax-tree" as t on p.id = t.id where glob_any(t.kind, "*-pat");
-let patterns = union(left=arm-patterns, right=let-patterns);
-let markers = select id from "syntax-tree" where kind = "ident" and glob_any(text, "{Err,None,Fallback,Retry}");
-let matched = axis(from=markers, relation="syntax-child", direction=nearest-ancestor, domain=patterns);
-let failed = select p.arm as id from matched as m join patterns as p on m.related = p.id;
-let bodies = select e.child as id from failed as a join "syntax-child" as e on a.id = e.parent where glob_any(e.field, "{expr,then-branch}");
-let recovery = select occurrence as id from "static-call" where glob_any(target, "{or_else,unwrap_or_else}");
+let controls = select id, kind from "syntax-tree" where glob_any(kind, "{match-arm,let-stmt,let-expr}");
+let roots = select e.child as id, c.id as control from controls as c join "syntax-child" as e on c.id = e.parent where e.field = "pat" or (c.kind = "let-expr" and e.field = "none");
+let patterns = select id from "syntax-tree" where glob_any(kind, "*-pat") and not glob_any(kind, "{or-pat,paren-pat}");
+let markers = select id, text from "syntax-tree" where kind = "ident" and matches(text, "^(Err|None|Ok|Some|Fallback\w*|Retry\w*)$");
+let heads = axis(from=markers, relation="syntax-child", direction=nearest-ancestor, domain=patterns);
+let outer = select related as id, text from heads;
+let controls-only = project(from=controls, columns=["id"]);
+let parents = union(left=patterns, right=controls-only);
+let top = axis(from=outer, relation="syntax-child", direction=nearest-ancestor, domain=parents);
+let classified = select c.id as id, t.text as text from top as t join controls as c on t.related = c.id;
+let conditions = select e.parent as id, c.text as text from classified as c join "syntax-child" as e on c.id = e.child where e.field = "condition";
+let branches = union(left=classified, right=conditions);
+let success = select id from branches where glob_any(text, "{Ok,Some}");
+let lists = select e.parent as id from success as s join "syntax-child" as e on s.id = e.child where e.field = "arms";
+let siblings = select e.child as id from lists as l join "syntax-child" as e on l.id = e.parent where e.field = "arms";
+let wildcards = select r.control as id from roots as r join "syntax-tree" as t on r.id = t.id where t.kind = "wildcard-pat";
+let catch-all = intersection(left=siblings, right=wildcards);
+let failure = select id from branches where not glob_any(text, "{Ok,Some}");
+let failed = union(left=failure, right=catch-all);
+let bodies = select e.child as id from failed as a join "syntax-child" as e on a.id = e.parent where glob_any(e.field, "{expr,then-branch,loop-body}");
+let otherwise = select e.child as id from success as a join "syntax-child" as e on a.id = e.parent where glob_any(e.field, "{else-branch,let-else}");
+let recovery = select occurrence as id from "static-call" where glob_any(target, "{,*::}{or_else,unwrap_or_else}");
 let callbacks = select a.expression as id from recovery as c join "call-argument" as a on c.id = a.call where a.position = 1;
-let branches = union(left=bodies, right=callbacks);
+let arms = union(left=bodies, right=otherwise);
+let recoveries = union(left=arms, right=callbacks);
+
 let invokes = select occurrence as id, file, span, target from "static-call";
 let callback-paths = select e.child as id from callbacks as c join "syntax-child" as e on c.id = e.parent where e.field = "path";
 let functions = select p.occurrence as id, p.file as file, p.span as span, p.target as target from "reference" as p join callback-paths as c on p.occurrence = c.id;
-let targets = union(left=invokes, right=functions);
-let execution = select id, file, span from targets where matches(target, "(^|::|_)(eval|evaluate|execute|run|interpret|dispatch|scalar|generic|engine)$") or matches(target, "(^|::|_)(retry|fallback|slow|secondary|backup|alternate|second|alternative)(_|::|$)") or matches(target, "(^|::)(run|evaluate|eval|execute)_(scalar|generic|other|again|alt|interpreter|engine|path)(_|$)");
-let scopes = union(left=branches, right=arms);
-let enclosing = axis(from=execution, relation="syntax-child", direction=nearest-ancestor, domain=scopes);
-let delegated = select e.file as file, e.span as span from enclosing as e join branches as b on e.related = b.id;
-let findings = union(left=choices, right=delegated);
+let calls = select id from "syntax-tree" where kind = "call-expr";
+let callees = select e.child as id from calls as c join "syntax-child" as e on c.id = e.parent where e.field = "expr";
+let parens = select c.id as id from callees as c join "syntax-tree" as t on c.id = t.id where t.kind = "paren-expr";
+let paths = select occurrence as id, file, span, target from "reference";
+let grouped = axis(from=paths, relation="syntax-child", direction=nearest-ancestor, domain=parens);
+let indirect = project(from=grouped, columns=["id","file","span","target"]);
+let ordinary = union(left=invokes, right=functions);
+let targets = union(left=ordinary, right=indirect);
+let operations = select id, file, span, target from targets where matches(target, "(^|::)[a-z_]\w*$") and not glob_any(target, "{,*::}{first,last,get,cloned,copied,clone,to_owned,to_string,into,from,new,default,ok_or,ok_or_else,map_err,unwrap_or,unwrap_or_else,or_else,is_*}");
+let wrappers = select e.parent as id from invokes as c join "syntax-child" as e on c.id = e.child where glob_any(c.target, "{Err,*::Err}");
+let errors = select e.child as id from wrappers as w join "syntax-child" as e on w.id = e.parent where e.field = "arg-list";
+let stops = union(left=recoveries, right=errors);
+let enclosing = axis(from=operations, relation="syntax-child", direction=nearest-ancestor, domain=stops);
+let delegated = select e.id as id, e.file as file, e.span as span, e.target as target, e.related as body from enclosing as e join recoveries as b on e.related = b.id;
+let signals = select id from branches where glob_any(text, "{Fallback*,Retry*,Err}");
+let unhandled = union(left=signals, right=catch-all);
+let explicit = select e.child as id from unhandled as s join "syntax-child" as e on s.id = e.parent where glob_any(e.field, "{expr,then-branch,loop-body}");
+let implicit = union(left=otherwise, right=callbacks);
+let redirects = union(left=explicit, right=implicit);
+let structural = select d.id as id, d.file as file, d.span as span from delegated as d join redirects as r on d.body = r.id;
+let methods = select d.id as id, d.file as file, d.span as span from delegated as d join "syntax-tree" as t on d.id = t.id where t.kind = "name-ref";
+let evaluators = select id, file, span from delegated where matches(target, "(^|::|_)(eval|evaluate|execute|interpret|dispatch|compute|exec|process|apply|scalar|generic|engine|retry|fallback|slow|secondary|backup|alternate|second|alternative)(_|::|$)") or matches(target, "(^|::|_)run($|_(other|again|alt|interpreter|path)($|_))");
+let operations-on-absence = union(left=methods, right=evaluators);
+let retries = union(left=structural, right=operations-on-absence);
+
+let repeats = select id, file, span from "syntax-tree" where kind = "continue-expr";
+let retried = axis(from=repeats, relation="syntax-child", direction=nearest-ancestor, domain=arms);
+let direct = select r.id as id, r.file as file, r.span as span from repeats as r join arms as a on r.id = a.id;
+let nested = project(from=retried, columns=["id","file","span"]);
+let repeats-on-failure = union(left=direct, right=nested);
+let loops = select id from "syntax-tree" where kind = "loop-expr";
+let repeating = axis(from=repeats-on-failure, relation="syntax-child", direction=nearest-ancestor, domain=loops);
+let continued = project(from=repeating, columns=["id","file","span"]);
+let waiting = select t.id as id, t.file as file, t.span as span from failed as f join "syntax-tree" as t on f.id = t.id where t.kind = "while-expr";
+let bodies-of-loops = select e.child as id from loops as l join "syntax-child" as e on l.id = e.parent where e.field = "loop-body";
+let statements = select e.child as id from bodies-of-loops as b join "syntax-child" as e on b.id = e.parent where e.field = "stmt-list";
+let tails = select e.child as id from statements as s join "syntax-child" as e on s.id = e.parent where e.field = "tail-expr";
+let attempts = intersection(left=tails, right=success);
+let with-else = select parent as id from "syntax-child" where field = "else-branch";
+let implicit-loops = antijoin(left=attempts, right=with-else, left-on=["id"], right-on=["id"]);
+let checked = select e.child as id from implicit-loops as l join "syntax-child" as e on l.id = e.parent where e.field = "condition";
+let attempts-in-loop = axis(from=invokes, relation="syntax-child", direction=nearest-ancestor, domain=checked);
+let polling = project(from=attempts-in-loop, columns=["id","file","span"]);
+let repeated = union(left=continued, right=waiting);
+let loop-retries = union(left=repeated, right=polling);
+let alternatives-found = union(left=choices, right=retries);
+let candidates = union(left=alternatives-found, right=loop-retries);
+
+let cfg = select occurrence as id, declaration from "decorates" where target = "cfg";
+let keywords = select id, text from "syntax-tree" where kind = "ident" and glob_any(text, "{any,not,test}");
+let atoms = select e.parent as id from keywords as k join "syntax-child" as e on k.id = e.child where k.text = "test" and e.field = "keyword";
+let alternatives = select e.parent as id from keywords as k join "syntax-child" as e on k.id = e.child where k.text != "test" and e.field = "none";
+let guards = project(from=cfg, columns=["id"]);
+let stops-at = union(left=guards, right=alternatives);
+let required = axis(from=atoms, relation="syntax-child", direction=nearest-ancestor, domain=stops-at);
+let gated = select c.declaration as id from required as r join cfg as c on r.related = c.id;
+let cases = select declaration as id from "decorates" where target = "test";
+let tests = union(left=gated, right=cases);
+let active = antijoin(left=candidates, right=tests, left-on=["id"], right-on=["id"]);
+let ignored = axis(from=active, relation="syntax-child", direction=nearest-ancestor, domain=tests);
+let production = antijoin(left=active, right=ignored, left-on=["id"], right-on=["id"]);
+let findings = project(from=production, columns=["file", "span"]);
 emit findings subject "file" key("span");
 '''
 
@@ -154,7 +223,7 @@ pub fn message(label: Label) -> &'static str {
 
 [[scenarios]]
 id = "nested"
-scenario = "An outer absent value does not turn a nested exhaustive match into a retry."
+scenario = "A nested match cannot hide a retry after absence."
 given.files.'src/service.rs' = '''
 pub fn resolve(x: Option<u8>, enabled: bool, execute: fn() -> u8) -> u8 {
     match x {
@@ -163,6 +232,8 @@ pub fn resolve(x: Option<u8>, enabled: bool, execute: fn() -> u8) -> u8 {
     }
 }
 '''
+
+then.findings = [{ path = "src/service.rs", line = 4 }]
 
 [[scenarios]]
 id = "function-value"
@@ -200,3 +271,119 @@ pub fn finish(value: Result<u8, u8>, execute: fn() -> u8, backup: fn() -> u8) ->
 }
 '''
 then.findings = [{ path = "src/service.rs", line = 3 }]
+
+[[scenarios]]
+id = "band"
+scenario = "A fallback signal delegates to a second path even when both operation names are unfamiliar."
+given.files.'src/lib.rs' = '''
+pub enum BandHandled { Handled, Fallback, FallbackScan }
+pub trait Paths {
+    fn sorted(&self, request: u8) -> Result<BandHandled, ()>;
+    fn pushed(&self, request: u8) -> Result<BandHandled, ()>;
+}
+pub struct Service<P> { pub paths: P }
+impl<P: Paths> Service<P> {
+    pub fn evaluate(&self, request: u8) -> Result<BandHandled, ()> {
+        match self.paths.sorted(request)? {
+            BandHandled::Handled => Ok(BandHandled::Handled),
+            BandHandled::Fallback => self.paths.pushed(request),
+            BandHandled::FallbackScan => self.paths.pushed(request),
+        }
+    }
+}
+'''
+then.findings = [{ path = "src/lib.rs", line = 1 }, { path = "src/lib.rs", line = 1 }, { path = "src/lib.rs", line = 11 }, { path = "src/lib.rs", line = 12 }]
+
+[[scenarios]]
+id = "success-else"
+scenario = "An unsuccessful match redirects through wildcards, if let and let else."
+given.files.'src/lib.rs' = '''
+pub trait Engine {
+    fn run(&self) -> Result<u8, u8>;
+    fn process(&self) -> Result<u8, u8>;
+}
+pub fn attempt(a: &impl Engine, b: &impl Engine) -> Result<u8, u8> {
+    if let Ok(x) = a.run() { Ok(x) } else { b.process() }
+}
+pub fn retry(a: &impl Engine, b: &impl Engine) -> Result<u8, u8> {
+    let Ok(x) = a.run() else { return b.process() };
+    Ok(x)
+}
+pub fn compute(a: Option<u8>, exec: fn() -> u8) -> u8 {
+    match a { Some(x) => x, _ => exec() }
+}
+pub fn apply(a: Option<u8>, compute: fn() -> u8) -> u8 {
+    if let Some(x) = a { x } else { compute() }
+}
+pub fn recover(a: &impl Engine, b: &impl Engine) -> Result<u8, u8> {
+    Result::or_else(a.run(), |_| b.process())
+}
+pub fn other(a: &impl Engine, b: &impl Engine) -> Result<u8, u8> {
+    a.run().or_else(|_| b.process())
+}
+'''
+then.findings = [{ path = "src/lib.rs", line = 6 }, { path = "src/lib.rs", line = 9 }, { path = "src/lib.rs", line = 13 }, { path = "src/lib.rs", line = 16 }, { path = "src/lib.rs", line = 19 }, { path = "src/lib.rs", line = 22 }]
+
+[[scenarios]]
+id = "loops"
+scenario = "Failed attempts cannot silently repeat or delegate from a loop."
+given.files.'src/lib.rs' = '''
+pub fn spin(run: fn() -> Result<(), ()>) {
+    while let Err(_) = run() {}
+}
+pub fn retry(run: fn() -> Result<u8, ()>) -> u8 {
+    loop {
+        match run() { Ok(x) => break x, Err(_) => continue }
+    }
+}
+pub fn nested(input: Option<u8>, apply: fn(u8) -> u8, evaluate_batch: fn() -> u8) -> u8 {
+    match input { Some(x) => x, None => {
+        apply((evaluate_batch)())
+    }}
+}
+'''
+then.findings = [{ path = "src/lib.rs", line = 2 }, { path = "src/lib.rs", line = 6 }, { path = "src/lib.rs", line = 11 }, { path = "src/lib.rs", line = 11 }]
+
+[[scenarios]]
+id = "data"
+scenario = "Nested data patterns, error builders, planned catch-alls and test-only retries are valid."
+given.files.'src/lib.rs' = '''
+pub struct Plan { pub filter: Option<u8> }
+pub fn plan(p: Plan, execute: fn()) {
+    match p { Plan { filter: None, .. } => execute(), _ => execute() }
+}
+pub struct Error(pub u8);
+impl Error { fn retry_after(e: u8) -> Self { Self(e) } }
+pub fn read(x: Result<u8,u8>) -> Result<u8, Error> {
+    match x { Ok(x) => Ok(x), Err(e) => Err(Error::retry_after(e)) }
+}
+#[cfg(test)]
+pub enum PhysicalPlan { FallbackScan }
+'''
+
+[[scenarios]]
+id = "implicit-retry"
+scenario = "A loop that exits only on success retries the failed call. An unconditional exit does not."
+given.files.'src/lib.rs' = '''
+pub fn spin(run: fn() -> Result<u8, ()>) -> u8 {
+    loop { if let Ok(x) = run() { break x } }
+}
+pub fn once(run: fn() -> Result<u8, ()>) -> u8 {
+    loop { if let Ok(x) = run() { break x } else { break 0 } }
+}
+'''
+then.findings = [{ path = "src/lib.rs", line = 2 }]
+
+[[scenarios]]
+id = "missing"
+scenario = "Method delegation under absence or a catch-all survives arbitrary evaluator names."
+given.files.'src/lib.rs' = '''
+pub trait Paths { fn pushed(&self) -> u8; }
+pub fn value(x: Option<u8>, p: &impl Paths) -> u8 {
+    match x { Some(n) => n, None => p.pushed() }
+}
+pub fn other(x: Result<u8, ()>, pushed: fn() -> u8) -> u8 {
+    match x { Ok(n) => n, _ => pushed() }
+}
+'''
+then.findings = [{ path = "src/lib.rs", line = 3 }, { path = "src/lib.rs", line = 6 }]

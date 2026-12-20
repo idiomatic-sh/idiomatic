@@ -2,4 +2,4 @@
 
 ## 0.1.0
 
-Reject MAX and MIN sentinels at identifier construction and checked conversion defaults. Match the written identifier suffix and argument structure so ordinary bounds and telemetry saturation stay legal. Inferred types and data flow remain outside the syntax check.
+Reject integer MAX and MIN sentinels at identifier construction and checked defaults. Include Self, qualified factories, record literals, blocks and lazy defaults. Exclude direct range endpoints and test declarations. A separately stored upper limit such as a reverse iterator cursor is indistinguishable from a sentinel here and stays checked.
