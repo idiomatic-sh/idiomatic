@@ -209,7 +209,7 @@ where
         let items = ops::scalar_selection::factory::new(kit.clone());
         let patterns = ops::compare::concepts::glob_pattern::factory::new(kit.clone());
         let globs = ops::compare::concepts::glob_matching::factory::new(kit.clone(), patterns);
-        let scalar = ops::compare::concepts::scalar_evaluation::factory::new(kit.clone(), items);
+        let scalar = ops::compare::concepts::scalar_vm::factory::new(kit.clone(), items);
         ops::compare::concepts::evaluation_binding::factory::new(scalar, globs, kit.clone())
     };
     let cmp = ops::compare::factory::new(eval.clone(), kit.clone());

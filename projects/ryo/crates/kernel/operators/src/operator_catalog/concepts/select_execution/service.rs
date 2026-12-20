@@ -6,9 +6,7 @@ use super::schema::{
 };
 use crate::compare::schema::WorkerFork;
 use crate::compare::types::BuiltScalar;
-use crate::compare::types::{
-    BoundComparison, Comparator, Function, LiteralWord, Membership, Scalar,
-};
+use crate::compare::types::{BoundComparison, Comparator, LiteralWord, Membership, Scalar};
 use crate::kernels::concepts::flat_eval::schema::EmptySymbols;
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::{CountMark, ProbeMark};
@@ -325,9 +323,15 @@ fn pair_candidate(conjuncts: &[&Scalar]) -> Candidates {
     })
 }
 
-/// Choose the highest-selectivity row source across ALL top-level `Scalar::And` conjuncts.
+/// Only earlier, non-faulting conjuncts can safely exclude a row before execution.
 fn candidates(condition: &Scalar, sources: Count, symbols: &Dictionary) -> Candidates {
-    let Conjuncts(conjuncts) = Conjuncts::from(condition);
+    let Conjuncts(mut conjuncts) = Conjuncts::from(condition);
+    if let Some(first_fault) = conjuncts
+        .iter()
+        .position(|term| Fallibility::from(*term) == Fallibility::Fallible)
+    {
+        conjuncts.truncate(first_fault);
+    }
     match usize::from(sources) {
         1 => {
             let mut best: Option<((u8, u8, u8, usize), Candidates)> = None;
@@ -502,13 +506,8 @@ impl From<&Scalar> for Option<SourceMask> {
 impl From<&Scalar> for Fallibility {
     fn from(term: &Scalar) -> Self {
         let fallible = match term {
-            Scalar::RejectedPattern(..) => true,
-            Scalar::Call(function, items) => {
-                *function == Function::Matches
-                    || items
-                        .iter()
-                        .any(|item| Self::from(item) == Fallibility::Fallible)
-            }
+            // The worker can remap an unresolved call to a pattern or reject its binding.
+            Scalar::RejectedPattern(..) | Scalar::Call(..) => true,
             Scalar::Compare(_, left, right)
             | Scalar::And(left, right)
             | Scalar::Or(left, right) => {

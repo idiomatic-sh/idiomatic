@@ -10,6 +10,7 @@ use crate::compare::types::PlanConstant;
 use crate::compare::types::PlanExpression;
 use crate::compare::types::PlanNumber;
 use crate::compare::types::PredicateOutcome;
+use crate::compare::types::SourceColumns;
 use crate::compare::types::{Membership, Scalar};
 use crate::file_resources::interface::FileResourcesServicePort as _;
 use Cell::{Flag, Text, Whole};
@@ -241,7 +242,7 @@ fn compares_with_the_current_rows_pattern() {
     let dynamic = Scalar::Call(Function::GlobAny, vec![column(0), column(1)]);
     let names = [main, main];
     let patterns = [glob_m, glob_o];
-    let rows = [vec![Words(&names), Words(&patterns)]];
+    let rows = [SourceColumns(vec![Words(&names), Words(&patterns)])];
     let verdicts = [0_u32, 1].map(|row| {
         PureComparison(crate::compare::factory::new(
             crate::run_factory::native_evaluation(&Off),
@@ -266,7 +267,7 @@ fn compares_with_the_current_rows_pattern() {
         ))
         .selected_pure(
             &invalid,
-            &[vec![Words(&invalid_column)]],
+            &[SourceColumns(vec![Words(&invalid_column)])],
             &[0.into()],
             &mut worker
         ),
@@ -290,7 +291,7 @@ fn compares_a_fixed_name_to_the_original_three_rows() {
             worker.intern_word(text.as_bytes().into()),
         )))
     });
-    let rows = [vec![Words(&words)]];
+    let rows = [SourceColumns(vec![Words(&words)])];
     let counts = [Equal, NotEqual].map(|op| {
         let expr = Scalar::Compare(
             op,

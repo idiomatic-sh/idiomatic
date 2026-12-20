@@ -114,8 +114,7 @@ pub(crate) fn compare(
     let patterns = ryo_operators::compare::concepts::glob_pattern::factory::new(kit.clone());
     let globs =
         ryo_operators::compare::concepts::glob_matching::factory::new(kit.clone(), patterns);
-    let scalar =
-        ryo_operators::compare::concepts::scalar_evaluation::factory::new(kit.clone(), items);
+    let scalar = ryo_operators::compare::concepts::scalar_vm::factory::new(kit.clone(), items);
     ryo_operators::compare::factory::new(
         ryo_operators::compare::concepts::evaluation_binding::factory::new(
             scalar,

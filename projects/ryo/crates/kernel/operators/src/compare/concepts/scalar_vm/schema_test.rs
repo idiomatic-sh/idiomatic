@@ -1,6 +1,6 @@
 //! Verify that nested predicates need only the columns their expressions name.
 use super::schema::{EvaluationScope, OrderedComparison};
-use crate::compare::concepts::scalar_evaluation::schema::OrderedScalar;
+use crate::compare::concepts::scalar_vm::schema::OrderedScalar;
 use crate::compare::schema::{CellOrder, ScalarCell};
 use crate::compare::types::{Comparator, Function, Membership, Scalar};
 use crate::operands::types::FileDomain;

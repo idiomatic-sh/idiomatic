@@ -1,20 +1,21 @@
 //! Check value resolution, comparison and cache transitions on a worker dictionary.
-use super::super::super::service::ScalarEvaluationService;
+use super::super::super::service::ScalarVmService;
 use super::super::Selected;
 use crate::compare::concepts::expression_binding::interface::ExpressionBindingServicePort;
-use crate::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort;
 use crate::compare::concepts::scalar_values::interface::ScalarValuesServicePort;
+use crate::compare::concepts::scalar_vm::interface::ScalarVmServicePort;
 use crate::compare::concepts::scalar_words::interface::ScalarWordsServicePort;
 use crate::compare::concepts::scalar_worker::interface::ScalarWorkerServicePort;
 use crate::compare::interface::CompareServicePort as _;
 use crate::compare::schema::{
-    AnswerCache, CachedPatternEvaluation, CellOrder, DynamicPatternScope, DynamicPatternSlot,
+    CachedPatternEvaluation, CellOrder, DynamicPatternScope, DynamicPatternSlot,
     DynamicPatternState, PatternSlotLookup, ScalarCell, WordSpelling,
 };
 use crate::compare::types::{
     AnswerBank, AnswerScope, BoundComparison, Comparator, DynamicPatternKey, Function, LiteralWord,
     Membership, Scalar, SymbolSet,
 };
+use crate::kernels::concepts::flat_eval::schema::ComparisonInputs;
 use crate::operator_catalog::errors::OperatorFault::{WrongBinding, WrongTest};
 use crate::scalar_bindings::interface::ScalarBindingsServicePort as _;
 use crate::test_worker::Context;
@@ -45,7 +46,7 @@ fn scalar_operations_use_the_active_dictionary_and_cache() {
         .expect("valid prefix");
     // The native worker also provides private cell operations. Other workers
     // only promise the public evaluator contract.
-    let worker = ScalarEvaluationService::new(Off, Selected(binder.selected_functions()));
+    let worker = ScalarVmService::new(Off, Selected(binder.selected_functions()));
     check(
         &worker,
         &binder,
@@ -75,14 +76,10 @@ fn check<'a, S, B, W>(
     let file = ScalarCell(CellKind::File, 1_u64.into());
     let low = ScalarCell(CellKind::Number, 1_u64.into());
     let high = ScalarCell(CellKind::Number, 7_u64.into());
-    let one = Scalar::Value(low.0, low.1);
-    let seven = Scalar::Value(high.0, high.1);
     let set = [1_u64].into_iter().map(LiteralWord).collect::<SymbolSet>();
     let shared = AnswerScope::Shared;
+    let mut bank = AnswerBank::default();
     let inside = Membership::Inside;
-    let less = Comparator::Less;
-    let greater = Ordering::Greater;
-    let lesser = Ordering::Less;
     let pattern = ScalarCell(CellKind::Symbol, u64::from(u32::from(symbol)).into());
     check_lowercase(&mut service, uppercase, pattern, file);
     let yes = ScalarCell(CellKind::Flag, 1_u64.into());
@@ -95,30 +92,24 @@ fn check<'a, S, B, W>(
     assert_eq!(service.spelling(pattern), directory);
     assert_eq!(service.symbol(symbol), prefix);
     assert_eq!(service.symbol(path_id), other);
-    let lower = Function::Lower;
-    let starts = Function::StartsWith;
-    let input = [uppercase];
-    let text = [pattern];
-    assert_eq!(service.make_text(lower, &input), Ok(pattern));
-    assert_eq!(service.make_text(starts, &text), Err(WrongBinding));
-    assert_eq!(service.make_text(lower, &input), Ok(pattern));
     assert_eq!(
-        service.test_scalar(predicate, file, shared, AnswerCache::Disabled),
-        yes
+        service.make_text(Function::Lower, &[uppercase]),
+        Ok(pattern)
     );
     assert_eq!(
-        service.test_scalar(predicate, low, shared, AnswerCache::Disabled),
-        no
+        service.make_text(Function::StartsWith, &[pattern]),
+        Err(WrongBinding)
     );
-    assert_eq!(service.order_cells(high, low), CellOrder::Ordered(greater));
-    assert_eq!(service.order_cells(low, high), CellOrder::Ordered(lesser));
-    assert_eq!(service.compare_cells(less, &one, &seven, low, high), yes);
-    assert_eq!(service.compare_cells(less, &seven, &one, high, low), no);
-    check_null_comparisons(&mut service);
+    assert_eq!(
+        service.make_text(Function::Lower, &[uppercase]),
+        Ok(pattern)
+    );
+    assert_eq!(service.test_scalar(predicate, file, shared, &mut bank), yes);
+    assert_eq!(service.test_scalar(predicate, low, shared, &mut bank), no);
+    check_comparisons(&mut service);
     let kind = CellKind::Number;
     assert_eq!(service.evaluate_member_set(low, kind, &set, inside), yes);
     assert_eq!(service.evaluate_member_set(high, kind, &set, inside), no);
-    let mut bank = AnswerBank::default();
     let key = DynamicPatternKey {
         function: Function::GlobAny,
         symbol,
@@ -220,7 +211,7 @@ fn check_cache_population(
 
 /// The expression must resolve to the existing lowercase prefix in this worker's dictionary.
 fn check_lowercase(
-    service: &mut impl ScalarEvaluationServicePort,
+    service: &mut impl ScalarVmServicePort,
     uppercase: ScalarCell,
     expected: ScalarCell,
     file: ScalarCell,
@@ -229,26 +220,47 @@ fn check_lowercase(
         Function::Lower,
         vec![Scalar::Value(uppercase.0, uppercase.1)],
     );
-    assert_eq!(service.evaluate_file(&lower, file.1), Ok(expected));
+    assert_eq!(service.run_file(&lower, file.1), Ok(expected));
 }
 
-fn check_null_comparisons(service: &mut impl ScalarValuesServicePort) {
+fn check_comparisons(service: &mut impl ScalarValuesServicePort) {
     let yes = ScalarCell(CellKind::Flag, 1_u64.into());
     let no = ScalarCell(CellKind::Flag, 0_u64.into());
     let low = ScalarCell(CellKind::Number, 1_u64.into());
-    let column = Scalar::Column(0.into(), 0.into(), CellKind::Number);
     let absent = ScalarCell(CellKind::Number, u64::MAX.into());
-    let null = Scalar::Value(absent.0, absent.1);
+    let high = ScalarCell(CellKind::Number, 7_u64.into());
+    let less = Comparator::Less;
     assert_eq!(
-        service.compare_cells(Comparator::Equal, &column, &column, absent, absent),
-        no
+        service.order_cells(high, low),
+        CellOrder::Ordered(Ordering::Greater)
     );
     assert_eq!(
-        service.compare_cells(Comparator::NotEqual, &column, &column, absent, absent),
+        service.order_cells(low, high),
+        CellOrder::Ordered(Ordering::Less)
+    );
+    assert_eq!(
+        service.compare_cells(less, ComparisonInputs::Values, low, high),
         yes
     );
     assert_eq!(
-        service.compare_cells(Comparator::NotEqual, &column, &null, low, absent),
+        service.compare_cells(less, ComparisonInputs::Values, high, low),
+        no
+    );
+    assert_eq!(
+        service.compare_cells(Comparator::Equal, ComparisonInputs::Columns, absent, absent),
+        no
+    );
+    assert_eq!(
+        service.compare_cells(
+            Comparator::NotEqual,
+            ComparisonInputs::Columns,
+            absent,
+            absent
+        ),
+        yes
+    );
+    assert_eq!(
+        service.compare_cells(Comparator::NotEqual, ComparisonInputs::Values, low, absent),
         no
     );
 }

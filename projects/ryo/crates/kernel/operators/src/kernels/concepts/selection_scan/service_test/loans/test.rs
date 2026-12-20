@@ -1,5 +1,5 @@
 //! Compare actual worker loans with independent counts across single-source and paired routes.
-use crate::compare::schema::ScalarCell;
+use crate::compare::concepts::scalar_vm::interface::RegisterMachineServicePort;
 use crate::compare::types::Scalar;
 use crate::kernels::concepts::band::interface::BandServicePort;
 use crate::kernels::concepts::band::schema::{BandHandled, BandRequest};
@@ -8,13 +8,11 @@ use crate::kernels::concepts::band_path_binding::interface::BandPathBindingServi
 use crate::kernels::concepts::band_paths::interface::BandPathsServicePort;
 use crate::kernels::concepts::execution_policies::service_test::{Loans, TracePolicy};
 use crate::kernels::concepts::flat_eval::interface::{
-    FlatCompilerServicePort, FlatEvalServicePort, FlatRowsConstructorServicePort,
+    FlatCompilerServicePort, FlatEvalServicePort,
 };
-use crate::kernels::concepts::flat_eval::schema::CompiledChecks;
-use crate::kernels::concepts::flat_eval::schema::CompiledProjections;
-use crate::kernels::concepts::flat_eval::schema::{
-    EmptySymbols, FlatCheck, FlatProj, FlatVerdict, ScanFilter, SelectScanPlan,
-};
+use crate::kernels::concepts::flat_eval::schema::ProjectionPrograms;
+use crate::kernels::concepts::flat_eval::schema::ScalarProgram;
+use crate::kernels::concepts::flat_eval::schema::{ScanFilter, SelectScanPlan};
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use crate::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::candidate_cursor::interface::{
@@ -24,7 +22,7 @@ use crate::operator_catalog::concepts::candidate_cursor::schema::CandidateStep;
 use crate::operator_catalog::errors::OperatorFault;
 use instrumentation::recording::Recorder;
 use ryo_table::column_read::interface::ColumnReadServicePort;
-use ryo_table::table::types::{CellWord, RowHit, RowNumber};
+use ryo_table::table::types::{RowHit, RowNumber};
 use ryo_table::table_read::interface::TableReadServicePort;
 use std::fmt::Debug;
 use std::sync::Arc;
@@ -146,7 +144,7 @@ impl<B: BandPathBindingServicePort> BandPathBindingServicePort for TracePolicy<B
         'read: 'scan,
         S: TableReadServicePort + 'cols,
         P: FlatCompilerServicePort<'read, S::Cursor<'cols>> + 'scan,
-        E: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault> + 'scan,
+        E: RegisterMachineServicePort + 'scan,
         F: FnMut([RowNumber; 2], &mut E) -> Result<(), OperatorFault> + 'scan;
 }
 impl<T: BandPathsServicePort> BandPathsServicePort for Opened<T> {
@@ -187,44 +185,28 @@ impl<B: FlatEvalServicePort> FlatEvalServicePort for TracePolicy<B> {
         Self: 'a;
 }
 impl<'a, C, T: FlatCompilerServicePort<'a, C>> FlatCompilerServicePort<'a, C> for Opened<T> {
-    fn compile_checks<'expr>(
-        &self,
-        preds: &[&'expr Scalar],
-        empty: EmptySymbols,
-    ) -> CompiledChecks<'expr, C>
+    fn compile_checks<'expr>(&self, preds: &[&'expr Scalar]) -> ScalarProgram<'expr, C>
     where
         'a: 'expr,
     {
-        self.0.compile_checks(preds, empty)
+        self.0.compile_checks(preds)
     }
-    fn compile_projections<'expr>(&self, values: &'expr [Scalar]) -> CompiledProjections<'expr, C>
+    fn compile_value<'expr>(&self, term: &'expr Scalar) -> ScalarProgram<'expr, C>
     where
         'a: 'expr,
     {
-        self.0.compile_projections(values)
+        self.0.compile_value(term)
+    }
+    fn compile_projections<'expr>(&self, source: &'expr [Scalar]) -> ProjectionPrograms<'expr, C>
+    where
+        'a: 'expr,
+    {
+        self.0.compile_projections(source)
     }
     fn plan_select_scan<'expr>(&self, filter: ScanFilter<'expr>) -> SelectScanPlan<'expr, C>
     where
         'a: 'expr,
     {
         self.0.plan_select_scan(filter)
-    }
-    fn predicate<'row, E>(
-        &self,
-    ) -> impl FlatRowsConstructorServicePort<'row, [FlatCheck<'row, C>], E, FlatVerdict>
-    where
-        C: 'row,
-        E: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault> + 'row,
-    {
-        self.0.predicate()
-    }
-    fn projection<'row, E>(
-        &self,
-    ) -> impl FlatRowsConstructorServicePort<'row, FlatProj<'row, C>, E, CellWord>
-    where
-        C: 'row,
-        E: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault> + 'row,
-    {
-        self.0.projection()
     }
 }

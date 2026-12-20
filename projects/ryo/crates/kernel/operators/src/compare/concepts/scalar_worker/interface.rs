@@ -1,6 +1,6 @@
 //! Borrow the selected function mapping and recorder for each live file.
 use crate::compare::concepts::expression_binding::interface::ExpressionBindingServicePort;
-use crate::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort;
+use crate::compare::concepts::scalar_vm::interface::ScalarVmServicePort;
 use crate::compare::concepts::scalar_words::interface::ScalarWordsServicePort;
 use crate::observation::interface::ObservationServicePort;
 use crate::scalar_bindings::interface::ScalarBindingsServicePort;
@@ -16,7 +16,7 @@ pub trait ScalarWorkerServicePort:
     /// Lend this worker's configuration without cloning it.
     fn scalar_policy(&self) -> Self::Policy<'_>;
     /// Active evaluator borrowing this worker, the binding policy and the current file.
-    type Session<'a, B, W>: ScalarEvaluationServicePort
+    type Session<'a, B, W>: ScalarVmServicePort
         + ObservationServicePort<Kit = Self::Kit>
         + ScalarBindingsServicePort<Selection = Self::Selection>
         + From<(Self::Policy<'a>, &'a mut W, &'a B)>

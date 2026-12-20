@@ -1,4 +1,7 @@
 //! The `band_paths` service's behavior through its contract.
+use crate::compare::concepts::scalar_vm::interface::RegisterMachineServicePort;
+use crate::kernels::concepts::flat_eval::schema::ScalarProgram;
+use ryo_table::table::types::RowNumber;
 
 use super::interface::BandPathsServicePort;
 use super::service;
@@ -11,6 +14,8 @@ use crate::kernels::concepts::band_path_binding::interface::BandPathBindingServi
 use crate::kernels::concepts::band_path_binding::interface_test as binding;
 use crate::kernels::concepts::flat_eval::schema::EmptySymbols;
 use crate::kernels::concepts::flat_eval::service_test as flat_tests;
+use crate::kernels::concepts::flat_eval::service_test::{CountRuns, Native, Unused};
+use ryo_table::column_read::interface::ColumnReadServicePort;
 
 use crate::operands::types::ProbeMark;
 use crate::operator_catalog::collections::operators::select::types::{
@@ -122,23 +127,7 @@ fn check(policy: &impl BandPathBindingServicePort<Kit = Recorder>) {
         &readers.each_ref(),
         ctx,
         &flat_tests::open_compiler(&flat, &columns),
-        |expr, rows| {
-            if let Scalar::Value(CellKind::Flag, word) = expr {
-                return Ok(ScalarCell(CellKind::Flag, *word));
-            }
-            let Scalar::Column(source, column, CellKind::Number) = expr else {
-                panic!("unexpected residual evaluation");
-            };
-            assert_eq!((*source, *column), (0.into(), 0.into()));
-            Ok(ScalarCell(
-                CellKind::Number,
-                if u32::from(rows[0]) == 0 {
-                    5_u64.into()
-                } else {
-                    9_u64.into()
-                },
-            ))
-        },
+        Native,
         |pair, _| {
             emitted.push(pair.map(u32::from));
             if matches!(emitted.len(), 1 | 6) {
@@ -156,6 +145,25 @@ fn check(policy: &impl BandPathBindingServicePort<Kit = Recorder>) {
     );
 }
 
+struct RejectTrue<'a>(&'a mut Vec<u64>);
+impl RegisterMachineServicePort for RejectTrue<'_> {
+    fn execute_program<C>(
+        &mut self,
+        code: &ScalarProgram<'_, C>,
+        rows: &[RowNumber],
+    ) -> Result<ScalarCell, OperatorFault>
+    where
+        C: ColumnReadServicePort,
+    {
+        let value = Native.execute_program(code, rows)?;
+        self.0.push(u64::from(value.1));
+        if u64::from(value.1) == 1 {
+            Err(OperatorFault::NotRun)
+        } else {
+            Ok(value)
+        }
+    }
+}
 #[test]
 fn a_false_constant_stops_both_paths_before_the_next_operand_or_publication() {
     let flat = crate::kernels::concepts::flat_eval::factory::new(Off);
@@ -186,16 +194,7 @@ fn a_false_constant_stops_both_paths_before_the_next_operand_or_publication() {
             &[&reader, &reader],
             ctx,
             &compiler,
-            |term, _| {
-                let Scalar::Value(CellKind::Flag, word) = term else {
-                    panic!("unexpected pair evaluation")
-                };
-                seen.push(u64::from(*word));
-                if u64::from(*word) == 1 {
-                    return Err(OperatorFault::NotRun);
-                }
-                Ok(ScalarCell(CellKind::Flag, *word))
-            },
+            RejectTrue(&mut seen),
             |_, _| panic!("a rejected constant must prevent publication"),
         );
         for (first, expected) in [
@@ -286,18 +285,7 @@ fn reversed_equijoin_retries_after_second_publication_without_resetting_evaluati
             &readers.each_ref(),
             ctx,
             &compiler,
-            {
-                let counter = &evaluations;
-                let mut calls = 0;
-                move |term, _| {
-                    let Scalar::Value(CellKind::Flag, word) = term else {
-                        panic!("unexpected residual after matching the join keys");
-                    };
-                    calls += 1;
-                    counter.set(calls);
-                    Ok(ScalarCell(CellKind::Flag, *word))
-                }
-            },
+            CountRuns(&evaluations),
             |pair, _| {
                 let rows = pair.map(u32::from);
                 attempts.push(rows);
@@ -372,7 +360,7 @@ fn symbol_join_matches_both_empty_spellings_in_order_and_rejects_nulls() {
                 &readers.each_ref(),
                 ctx,
                 &compiler,
-                |_, _| panic!("exact normalized key needs no residual"),
+                Unused,
                 |pair, _| {
                     published.push(pair.map(u32::from));
                     Ok(())

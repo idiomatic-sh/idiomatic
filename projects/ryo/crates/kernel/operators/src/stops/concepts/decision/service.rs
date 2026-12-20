@@ -1,7 +1,7 @@
 //! Recursive emptiness decisions for one active file.
 use super::interface::DecisionServicePort;
 use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
-use crate::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort as _;
+use crate::compare::concepts::scalar_vm::interface::ScalarVmServicePort as _;
 use crate::compare::schema::FileDecision;
 use crate::compare::types::Scalar;
 use crate::file_resources::interface::FileResourcesServicePort;

@@ -1,0 +1,122 @@
+description = "The SDK registers caller-built language connections once."
+why = "The caller chooses providers. Batch registration must reach the same checked append operation without a test-only substitute."
+query = '''
+let files = select path as file from "filesystem.file";
+let roots = capture(from=files,path="file",pattern="{*directory}/lib.rs",captures=["directory"]);
+let methods = select id,file from "defines" where name="with_connections" and glob_any(kind,"{function,method}");
+let attributes = select declaration as id,occurrence,target,arguments from "decorates" where glob_any(target,"{test,cfg,cfg_attr}");
+let production = select occurrence from attributes where target="cfg" and matches(arguments,"\A\s*not\s*\(\s*test\s*\)\s*\z");
+let gates = antijoin(left=attributes,right=production,left-on=["occurrence"],right-on=["occurrence"]);
+let paths = select id from "syntax-tree" where kind="path-expr";
+let sites = select c.occurrence as id,c.owner as owner,c.target as target from "static-call" as c join paths as p on c.occurrence=p.id;
+let hidden = axis(from=gates,relation="syntax-child",direction=descendant,domain=sites);
+let calls = antijoin(left=sites,right=hidden,left-on=["id"],right-on=["related"]);
+let bound = select m.file as file,c.id as id,c.owner as owner from methods as m join calls as c on m.id=c.owner where c.target="append_connections";
+let counts = group-count(from=bound,keys=["file"],count="total",distinct="id");
+let single = select b.file as file,b.id as id,b.owner as owner from bound as b join counts as c on b.file=c.file where c.total=1;
+let incoming = select s.file as file,s.owner as owner,a.expression as expr,a.passes as name from single as s join "call-argument" as a on s.id=a.call where a.position=1;
+let variables = select id,owner,name from "defines" where kind="variable";
+let parameters = select owner,name from "parameter" where ordinal=1;
+let supplied = antijoin(left=parameters,right=variables,left-on=["owner","name"],right-on=["owner","name"]);
+let builders = select c.id as id,c.owner as owner from calls as c join supplied as p on c.owner=p.owner and c.target=p.name;
+let expressions = select b.owner as owner,e.parent as expr from builders as b join "syntax-child" as e on b.id=e.child;
+let parents = select b.owner as owner,e.parent as expr from expressions as b join "syntax-child" as e on b.expr=e.child;
+let tried = select p.owner as owner,p.expr as expr from parents as p join "syntax-tree" as t on p.expr=t.id where t.kind="try-expr";
+let results = union(left=expressions,right=tried);
+let direct = select i.file as file from incoming as i join results as r on i.owner=r.owner and i.expr=r.expr;
+let containers = select r.owner as owner,e.parent as stmt from results as r join "syntax-child" as e on r.expr=e.child;
+let assignments = select c.owner as owner,c.stmt as stmt from containers as c join "syntax-tree" as t on c.stmt=t.id where t.kind="let-stmt";
+let bindings = select a.owner as owner,e.child as id from assignments as a join "syntax-child" as e on a.stmt=e.parent;
+let patterns = select b.owner as owner,b.id as id from bindings as b join "syntax-tree" as t on b.id=t.id where t.kind="ident-pat";
+let mut-kws = select id from "syntax-tree" where kind="mut-kw";
+let mutable-pats = axis(from=patterns,relation="syntax-child",direction=descendant,domain=mut-kws);
+let immutable-pats = antijoin(left=patterns,right=mutable-pats,left-on=["id"],right-on=["id"]);
+let tokens = axis(from=immutable-pats,relation="syntax-child",direction=descendant,domain=variables);
+let names = select t.owner as owner,v.name as name from tokens as t join variables as v on t.related=v.id;
+let definitions = group-count(from=variables,keys=["owner","name"],count="total",distinct="id");
+let unique = select n.owner as owner,n.name as name from names as n join definitions as d on n.owner=d.owner and n.name=d.name where d.total=1;
+let forwarded = select i.file as file from incoming as i join unique as n on i.owner=n.owner and i.name=n.name;
+let once = union(left=direct,right=forwarded);
+let factories = capture(from=once,path="file",pattern="{*directory}/factory.rs",captures=["directory"]);
+let missing = antijoin(left=roots,right=factories,left-on=["directory"],right-on=["directory"]);
+emit missing subject file key(file);
+'''
+[diagnostic]
+primary = "file"
+message = "The SDK needs one production registration of caller-built connections."
+help = "Pass the result of the caller's builder to append_connections in with_connections in src/factory.rs."
+
+[given]
+include = ["*/src/lib.rs", "*/src/factory.rs"]
+files.'sdk/src/lib.rs' = 'pub mod factory;'
+
+[[scenarios]]
+id = "registered"
+scenario = "Caller-selected providers enter the registry together."
+given.files.'sdk/src/factory.rs' = 'impl Registry { pub fn with_connections(self, build: B) { append_connections(self, build()); } }'
+
+[[scenarios]]
+id = "duplicate"
+scenario = "Registration twice is rejected."
+given.files.'sdk/src/factory.rs' = 'impl Registry { pub fn with_connections(self, build: B) { append_connections(self, build()); append_connections(self, build()); } }'
+then.findings = [{ path = "sdk/src/lib.rs" }]
+
+[[scenarios]]
+id = "test-only"
+scenario = "Test-only methods cannot wire production."
+given.files.'sdk/src/factory.rs' = 'impl Registry { #[cfg(test)] pub fn with_connections(self, build: B) { append_connections(self, build()); } }'
+then.findings = [{ path = "sdk/src/lib.rs" }]
+
+[[scenarios]]
+id = "absent"
+scenario = "Deleting the factory cannot remove the obligation."
+then.findings = [{ path = "sdk/src/lib.rs" }]
+
+[[scenarios]]
+id = "production-only"
+scenario = "Production builds append the connections returned by the supplied builder."
+given.files.'sdk/src/factory.rs' = '''
+impl Registry {
+    #[cfg(not(test))]
+    pub fn with_connections(self, make: B) {
+        let batch = make(wiring)?;
+        append_connections(self, batch)
+    }
+}
+'''
+
+[[scenarios]]
+id = "discarded"
+scenario = "A replacement builder cannot supply the caller's batch."
+given.files.'sdk/src/factory.rs' = 'impl Registry { pub fn with_connections(self, build: B) { let incoming = other(wiring)?; append_connections(self, incoming); } }'
+then.findings = [{ path = "sdk/src/lib.rs" }]
+
+[[scenarios]]
+id = "empty"
+scenario = "Calling the builder and appending an empty vector discards the result."
+given.files.'sdk/src/factory.rs' = 'impl Registry { pub fn with_connections(self, build: B) { let incoming = build(wiring)?; append_connections(self, Vec::new()); } }'
+then.findings = [{ path = "sdk/src/lib.rs" }]
+
+[[scenarios]]
+id = "empty-local"
+scenario = "A local empty vector cannot replace the caller's batch."
+given.files.'sdk/src/factory.rs' = 'impl Registry { pub fn with_connections(self, build: B) { let _ = build(wiring)?; let incoming = vec![]; append_connections(self, incoming); } }'
+then.findings = [{ path = "sdk/src/lib.rs" }]
+
+[[scenarios]]
+id = "shadowed-batch"
+scenario = "An empty vector cannot shadow the caller's batch."
+given.files.'sdk/src/factory.rs' = 'impl Registry { pub fn with_connections(self, build: B) { let incoming = build(wiring)?; let incoming = vec![]; append_connections(self, incoming); } }'
+then.findings = [{ path = "sdk/src/lib.rs" }]
+
+[[scenarios]]
+id = "shadowed-builder"
+scenario = "A local builder cannot replace the parameter."
+given.files.'sdk/src/factory.rs' = 'impl Registry { pub fn with_connections(self, build: B) { let build = fallback; append_connections(self, build(wiring)?); } }'
+then.findings = [{ path = "sdk/src/lib.rs" }]
+
+[[scenarios]]
+id = "mutated-batch"
+scenario = "Mutating or clearing the caller's batch before appending is rejected."
+given.files.'sdk/src/factory.rs' = 'impl Registry { pub fn with_connections(self, build: B) { let mut incoming = build(wiring)?; incoming.clear(); append_connections(self, incoming); } }'
+then.findings = [{ path = "sdk/src/lib.rs" }]

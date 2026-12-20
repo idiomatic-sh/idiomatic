@@ -13,7 +13,7 @@ use ryo_operators::operator_catalog::interface::OperatorCatalogServicePort;
 use ryo_operators::operator_catalog::types::{OperatorCall, OperatorLookup, OperatorName, RowsArguments, UnionArguments};
 use ryo_operators::steps::types::StepNumber;
 use ryo_operators::{compare::interface::CompareServicePort, compare::types::Function, compare::types::PredicateOutcome, scalar_selection::interface::ScalarSelectionServicePort};
-use ryo_operators::compare::concepts::{evaluation_binding, glob_matching, glob_pattern, scalar_evaluation};
+use ryo_operators::compare::concepts::{evaluation_binding, glob_matching, glob_pattern, scalar_vm};
 use ryo_operators::{worker::interface::WorkerServicePort as _, prefix::interface::PrefixServicePort as _};
 use ryo_operators::prepare::concepts::{step_snapshot, prefix_pattern_snapshot, prefix_snapshot};
 use ryo_operators::snapshot;
@@ -60,7 +60,7 @@ impl ScalarSelectionServicePort for UseSuffix {
 
 let patterns = glob_pattern::factory::new(instrumentation::Off);
 let compiler = glob_matching::factory::new(instrumentation::Off, patterns);
-let scalar = scalar_evaluation::factory::new(instrumentation::Off, UseSuffix);
+let scalar = scalar_vm::factory::new(instrumentation::Off, UseSuffix);
 let evaluation = evaluation_binding::factory::new(scalar, compiler, instrumentation::Off);
 let compare = ryo_operators::compare::factory::new(evaluation, instrumentation::Off);
 let test = compare.bind(Function::StartsWith, b".rs".as_slice().into()).unwrap();

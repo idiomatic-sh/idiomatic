@@ -22,12 +22,12 @@ sha256 = "aeb547d9655ca7d37d293854a84a78e77f876286c1541a7a2453e4889b6316bf"
 [components]
 "compare.select-function" = "src/scalar_selection/service.rs"
 compare-prefix = "src/compare/service.rs"
-"compare.match-cell" = "src/compare/concepts/scalar_evaluation/service.rs"
+"compare.match-cell" = "src/compare/concepts/scalar_vm/service.rs"
 "compare.evaluate-cell" = "src/compare/concepts/evaluation_binding/service.rs"
 
 [batch_clocks]
 "compare.select-function" = "ryo_operators::scalar_selection::service::select"
-"compare.match-cell" = "ryo_operators::compare::concepts::scalar_evaluation::service::matched"
+"compare.match-cell" = "ryo_operators::compare::concepts::scalar_vm::service::matched"
 "compare.evaluate-cell" = "ryo_operators::compare::concepts::evaluation_binding::service::evaluation"
 
 [operations]
@@ -51,7 +51,7 @@ counts = {}
 
 [[points]]
 operation = "compare.match-cell"
-point = "ryo_operators::compare::concepts::scalar_evaluation::service::matched"
+point = "ryo_operators::compare::concepts::scalar_vm::service::matched"
 calls = 2
 counts = {}
 

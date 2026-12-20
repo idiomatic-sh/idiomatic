@@ -15,11 +15,14 @@ use op::compare::collections::functions::interface::{
 use op::compare::collections::functions::starts_with;
 use op::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
 use op::compare::concepts::glob_compiler::interface::GlobCompilerServicePort;
-use op::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort as _;
+use op::compare::concepts::scalar_vm::interface::{
+    RegisterMachineServicePort as _, ScalarVmServicePort as _,
+};
 use op::compare::concepts::{glob_matching, glob_pattern};
 use op::compare::schema::FileDecision;
 use op::compare::types::SourceColumns;
 use op::compare::types::{AnswerBank, AnswerScope, Scalar};
+use op::kernels::concepts::flat_eval::schema::ScalarProgram;
 use op::match_binding::interface::MatchBindingServicePort;
 use op::operands::types::FileDomain;
 use op::scalar_match::interface::ScalarMatchServicePort as _;
@@ -57,7 +60,7 @@ pub(crate) fn compare_new(bencher: Bencher<'_, '_>, size: u32) {
         fixtures::repeat(size, || {
             op::compare::factory::new(
                 op::compare::concepts::evaluation_binding::factory::new(
-                    op::compare::concepts::scalar_evaluation::factory::new(
+                    op::compare::concepts::scalar_vm::factory::new(
                         hint::black_box(Off),
                         scalar_selection::factory::new(Off),
                     ),
@@ -547,7 +550,7 @@ where
     let compiler = glob_matching::factory::new(observer.clone(), patterns.clone());
     let service = op::compare::factory::new(
         op::compare::concepts::evaluation_binding::factory::new(
-            op::compare::concepts::scalar_evaluation::factory::new(
+            op::compare::concepts::scalar_vm::factory::new(
                 observer.clone(),
                 scalar_selection::factory::new(observer.clone()),
             ),
@@ -593,7 +596,7 @@ macro_rules! scalar_cases {
             suite.run_with::<CellReplay,_>(&Capture::manifest(&root.join("affix")), |kit| {
                 let (kit, words) = fixtures::bind_words(kit);
                 let observer = kit.at_batch_point(
-                    "ryo_operators::compare::concepts::scalar_evaluation::service::matched",
+                    "ryo_operators::compare::concepts::scalar_vm::service::matched",
                 );
                 (op::compare::factory::new(run_factory::evaluation(scalar_selection::factory::new(observer.clone()), &observer), observer), words)
             })?;
@@ -739,13 +742,15 @@ impl<W: InternServicePort, C: CompareServicePort + EvaluationBindingServicePort 
             .map(|(name, term)| {
                 let mut evaluator = service.evaluation()(context);
                 let file = 1_u64.into();
-                let value = evaluator.row_evaluator()(columns, &mut answers)(term, &[])?;
+                let value = evaluator
+                    .row_machine(&mut answers)
+                    .execute_program(&ScalarProgram::from((term, columns)), &[])?;
                 let holds = PredicateOutcome::from(value) == PredicateOutcome::Holds;
                 let accepted = matches!(
                     evaluator.file_rejection(term, file, FileDomain::General),
                     FileDecision::Proceed
                 );
-                if evaluator.evaluate_file(term, file)? != value || holds != accepted {
+                if evaluator.run_file(term, file)? != value || holds != accepted {
                     return Err(OperatorFault::WrongBinding);
                 }
                 Ok((name.clone(), holds))

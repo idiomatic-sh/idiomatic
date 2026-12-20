@@ -8,8 +8,8 @@ use super::schema::{ColumnWordsMatch, Fallibility, SourceMask};
 use crate::compare::schema::WorkerFork;
 use crate::compare::types::BoundComparison;
 use crate::compare::types::{
-    Comparator, ExpressionColumn, LiteralWord, Membership, PlanExpression, RowComparison, Scalar,
-    SourceAlias, SymbolSet,
+    Comparator, ExpressionColumn, Function, LiteralWord, Membership, PlanExpression, RowComparison,
+    Scalar, SourceAlias, SymbolSet,
 };
 use crate::kernel_prepare::interface::KernelPrepareServicePort as _;
 use crate::kernel_prepare::types::{BuiltStep, PreparedStep};
@@ -360,5 +360,38 @@ fn symbol_equality_cannot_restrict_candidates_by_raw_ids_at_bind_time() {
     assert_eq!(
         super::factory::new(Off).plan_candidates(&condition, 2.into(), &symbols),
         Candidates::All
+    );
+}
+
+#[test]
+fn only_constraints_before_a_fallible_call_can_limit_the_scan() {
+    let service = super::factory::new(Off);
+    let symbols = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
+    let dynamic = || {
+        Box::new(Scalar::Call(
+            Function::Matches,
+            vec![
+                Scalar::Column(0.into(), 0.into(), CellKind::Symbol),
+                Scalar::Column(0.into(), 1.into(), CellKind::Symbol),
+            ],
+        ))
+    };
+    let key = || {
+        Box::new(Scalar::Compare(
+            Comparator::Equal,
+            Box::new(Scalar::Column(0.into(), 2.into(), CellKind::Number)),
+            Box::new(Scalar::Value(CellKind::Number, 9.into())),
+        ))
+    };
+    assert_eq!(
+        service.plan_candidates(&Scalar::And(dynamic(), key()), 1.into(), &symbols),
+        Candidates::All
+    );
+    assert_eq!(
+        service.plan_candidates(&Scalar::And(key(), dynamic()), 1.into(), &symbols),
+        Candidates::Literal {
+            column: 2.into(),
+            key: 9.into()
+        }
     );
 }

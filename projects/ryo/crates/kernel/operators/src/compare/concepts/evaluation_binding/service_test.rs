@@ -4,7 +4,7 @@ use crate::compare::concepts::expression_binding::interface::ExpressionBindingSe
 use crate::compare::concepts::glob_compiler::interface::GlobCompilerServicePort;
 use crate::compare::concepts::glob_matching::interface::GlobMatchingServicePort as _;
 use crate::compare::concepts::glob_pattern::types::GlobText;
-use crate::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort as _;
+use crate::compare::concepts::scalar_vm::interface::ScalarVmServicePort as _;
 use crate::compare::concepts::scalar_words::interface::ScalarWordsServicePort;
 use crate::compare::concepts::scalar_worker::interface::ScalarWorkerServicePort;
 use crate::compare::schema::FileDecision;
@@ -63,13 +63,13 @@ impl<S: ScalarWorkerServicePort> ScalarWorkerServicePort for Traced<'_, S> {
 #[test]
 fn active_evaluation_binds_globs_and_uses_the_installed_recorder() {
     const COMPILE: &str = "ryo_operators::compare::concepts::glob_matching::service::compile_globs";
-    const MATCHED: &str = "ryo_operators::compare::concepts::scalar_evaluation::service::matched";
+    const MATCHED: &str = "ryo_operators::compare::concepts::scalar_vm::service::matched";
     const OPEN: &str = "ryo_operators::compare::concepts::evaluation_binding::service::evaluation";
     let kit = Recorder::default();
     let compiler = Recorder::default();
     let binding = Recorder::default();
     let loans = Cell::new(0);
-    let scalar = crate::compare::concepts::scalar_evaluation::factory::new(
+    let scalar = crate::compare::concepts::scalar_vm::factory::new(
         ScanRecorder {
             scope: "scalar",
             events: kit.clone(),
@@ -106,7 +106,7 @@ fn active_evaluation_binds_globs_and_uses_the_installed_recorder() {
     let fresh = Recorder::default();
     check(
         &super::factory::new(
-            crate::compare::concepts::scalar_evaluation::factory::new(
+            crate::compare::concepts::scalar_vm::factory::new(
                 ScanRecorder {
                     scope: "scalar",
                     events: fresh.clone(),
@@ -211,16 +211,16 @@ fn check(
     };
     let value = Scalar::Value(CellKind::Number, 7.into());
     assert_eq!(
-        service.evaluation()(&mut words).evaluate_file(&value, 1.into()),
+        service.evaluation()(&mut words).run_file(&value, 1.into()),
         Ok(ScalarCell(CellKind::Number, 7.into()))
     );
     let invalid = Scalar::Call(Function::StartsWith, vec![]);
     assert_eq!(
-        service.evaluation()(&mut words).evaluate_file(&invalid, 1.into()),
+        service.evaluation()(&mut words).run_file(&invalid, 1.into()),
         Err(OperatorFault::WrongBinding)
     );
     assert_eq!(
-        service.evaluation()(&mut words).evaluate_file(&value, 1.into()),
+        service.evaluation()(&mut words).run_file(&value, 1.into()),
         Ok(ScalarCell(CellKind::Number, 7.into()))
     );
     check_file(service, &mut words, &bound, &pass, &reject);

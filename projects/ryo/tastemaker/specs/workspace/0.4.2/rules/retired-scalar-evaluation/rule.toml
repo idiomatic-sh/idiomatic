@@ -1,0 +1,49 @@
+description = "Keep the retired scalar interpreter and projection escape path out of Ryo."
+why = "Row and file expressions must run through the same register machine to preserve short-circuiting, fault order and worker cache semantics."
+
+query = '''
+let retired = select file, span, name from "defines" where name = "ScalarEvaluationService";
+let projections = select id from "defines" where name = "FlatProjection";
+let lists = select r.child as id from projections as l join "syntax-child" as r on l.id = r.parent;
+let members = select r.child as id from lists as l join "syntax-child" as r on l.id = r.parent;
+let variants = select id from "syntax-tree" where kind = "variant";
+let owned = select l.id as id from variants as l join members as r on l.id = r.id;
+let escapes = select r.file as file, r.span as span, r.name as name from owned as l join "defines" as r on l.id = r.id where r.name = "Fallback";
+let found = union(left=retired, right=escapes);
+emit found subject "file" key("span");
+'''
+
+[diagnostic]
+primary = "span"
+message = "The retired scalar evaluation declaration `{name}` bypasses the register machine."
+help = "Lower this expression to ScalarProgram and execute it through RegisterMachineServicePort."
+
+[given]
+include = ["crates/**/*.rs"]
+
+[[scenarios]]
+id = "retired-service"
+scenario = "Reject the evaluator even in a different component."
+given.files."crates/engine/src/lib.rs" = "pub struct ScalarEvaluationService<T>(T);"
+then.findings = [{ path = "crates/engine/src/lib.rs", line = 1 }]
+
+[[scenarios]]
+id = "projection-callback"
+scenario = "Reject a projection variant carrying an unevaluated expression."
+given.files."crates/kernel/operators/src/schema.rs" = """
+pub enum FlatProjection<'a> {
+    Word(u64),
+    Fallback(&'a Scalar),
+}
+"""
+then.findings = [{ path = "crates/kernel/operators/src/schema.rs", line = 3 }]
+
+[[scenarios]]
+id = "other-domains"
+scenario = "Unrelated enum variants and documentation do not declare a scalar evaluator."
+given.files."crates/kernel/operators/src/lib.rs" = """
+/// Replaces ScalarEvaluationService.
+pub struct ScalarVmService;
+enum FlatProjection { Word(u64) }
+enum BandHandled { Fallback }
+"""

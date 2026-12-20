@@ -1,5 +1,5 @@
 //! Select the scalar mapping and recorder shared by active file evaluators.
-use super::service::ScalarEvaluationService;
+use super::service::ScalarVmService;
 use crate::compare::concepts::scalar_worker::interface::ScalarWorkerServicePort;
 use crate::scalar_selection::interface::ScalarSelectionServicePort;
 use instrumentation::Instruments;
@@ -10,5 +10,5 @@ where
     I: Instruments,
     F: ScalarSelectionServicePort + Clone,
 {
-    ScalarEvaluationService::new(kit, items)
+    ScalarVmService::new(kit, items)
 }

@@ -2,15 +2,16 @@
 use super::super::types::{
     BandAttempt, BandEntry, BandIndex, BandInputs, BandKey, BandOrder, BandOutput, BandPlan,
     BoundKindMatch, ConjunctVerdict, EvaluatedBound, MatchedPair, ProbeStop, ProbedAccess,
-    RunRange, SearchBounds,
+    Rechecks, RunRange, SearchBounds,
 };
 use super::predicates;
+use crate::compare::concepts::scalar_vm::interface::RegisterMachineServicePort;
 use crate::compare::schema::ScalarCell;
 use crate::compare::types::{Comparator, PredicateOutcome, Scalar};
 use crate::kernels::concepts::band::schema::{BandDomain, BandShape, BandSide, PairPhase};
 use crate::kernels::concepts::flat_eval::interface::FlatCompilerServicePort;
-use crate::kernels::concepts::flat_eval::schema::{FlatCheck, FlatVerdict};
-use crate::kernels::concepts::flat_rows::interface::FlatRowsServicePort as _;
+use crate::kernels::concepts::flat_eval::schema::ScalarProgram;
+
 use crate::operands::types::ProbeMark;
 use crate::operator_catalog::collections::operators::select::types::{Candidates, Selection};
 use crate::operator_catalog::concepts::select_execution::schema::Conjuncts;
@@ -22,6 +23,17 @@ use ryo_table::table::types::{CellKind, CellWord, Count, RowNumber};
 use ryo_table::table_read::interface::TableReadServicePort as TableRead;
 use ryo_tree::tree_read::types::Presence;
 use std::hash::Hasher as _;
+
+/// Restrict the sorted layout to the run matching the kept key.
+fn lookup_run(index: &BandIndex, key: BandKey) -> Option<&[BandEntry]> {
+    let Some(runs) = &index.runs else {
+        return Some(&index.layout);
+    };
+    let range = runs.get(&key)?;
+    index
+        .layout
+        .get(usize::from(range.start)..usize::from(range.end))
+}
 
 /// Map a cell word in `domain` into an order-preserving signed 64-bit sort key.
 fn to_band_ord(domain: BandDomain, word: CellWord) -> BandOrder {
@@ -109,9 +121,44 @@ impl<'scan, 'cols: 'read, 'read: 'scan, S, E, F, P>
 where
     S: TableRead + 'cols,
     P: FlatCompilerServicePort<'read, S::Cursor<'cols>>,
-    E: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault> + 'scan,
+    E: RegisterMachineServicePort + 'scan,
     F: FnMut([RowNumber; 2], &mut E) -> Result<(), OperatorFault> + 'scan,
 {
+    /// Bind every expression before scanning the kept rows.
+    fn compile_rechecks<'a>(
+        &self,
+        shape: &BandShape<'a>,
+        rest_checks: &'a ScalarProgram<'a, S::Cursor<'cols>>,
+    ) -> Rechecks<'a, S::Cursor<'cols>>
+    where
+        'read: 'a,
+    {
+        let compiler = self.read.compiler;
+        let keys = shape
+            .eqs
+            .iter()
+            .map(|eq| compiler.compile_value(eq.kept_expr))
+            .collect::<Vec<_>>();
+        let bounds = shape
+            .bounds
+            .iter()
+            .map(|bound| compiler.compile_value(bound.kept_expr))
+            .collect::<Vec<_>>();
+        Rechecks {
+            key_values: keys,
+            bound_values: bounds,
+            keys: compiler
+                .compile_checks(&shape.eqs.iter().map(|eq| eq.original).collect::<Vec<_>>()),
+            bounds: compiler.compile_checks(
+                &shape
+                    .bounds
+                    .iter()
+                    .map(|bound| bound.original)
+                    .collect::<Vec<_>>(),
+            ),
+            rest: rest_checks,
+        }
+    }
     /// Build the sorted probed layout and hash-key run index.
     pub(super) fn build_band_index(
         &self,
@@ -250,30 +297,24 @@ where
     fn candidate_holds(
         self,
         shape: &BandShape<'_>,
-        rest_checks: &[FlatCheck<'_, S::Cursor<'cols>>],
+        checks: &Rechecks<'_, S::Cursor<'cols>>,
         kind_match: BoundKindMatch,
         cur_pair: [RowNumber; 2],
     ) -> Result<ConjunctVerdict, OperatorFault> {
-        if shape.eqs.len() > 1 {
-            for eq in &shape.eqs {
-                if PredicateOutcome::from((self.write.eval)(eq.original, &cur_pair)?)
-                    != PredicateOutcome::Holds
-                {
-                    return Ok(ConjunctVerdict::Fails);
-                }
-            }
+        if shape.eqs.len() > 1
+            && PredicateOutcome::from(self.write.eval.execute_program(&checks.keys, &cur_pair)?)
+                == PredicateOutcome::Fails
+        {
+            return Ok(ConjunctVerdict::Fails);
         }
-        if kind_match == BoundKindMatch::Mixed {
-            for bound in &shape.bounds {
-                if PredicateOutcome::from((self.write.eval)(bound.original, &cur_pair)?)
-                    != PredicateOutcome::Holds
-                {
-                    return Ok(ConjunctVerdict::Fails);
-                }
-            }
+        if kind_match == BoundKindMatch::Mixed
+            && PredicateOutcome::from(self.write.eval.execute_program(&checks.bounds, &cur_pair)?)
+                == PredicateOutcome::Fails
+        {
+            return Ok(ConjunctVerdict::Fails);
         }
-        if self.read.compiler.predicate()(rest_checks, &mut self.write.eval).evaluate(&cur_pair)?
-            == FlatVerdict::Holds
+        if PredicateOutcome::from(self.write.eval.execute_program(checks.rest, &cur_pair)?)
+            == PredicateOutcome::Holds
         {
             Ok(ConjunctVerdict::Holds)
         } else {
@@ -284,7 +325,7 @@ where
     fn pick_semi_match(
         self,
         shape: &BandShape<'_>,
-        rest_checks: &[FlatCheck<'_, S::Cursor<'cols>>],
+        checks: &Rechecks<'_, S::Cursor<'cols>>,
         band_slice: &[BandEntry],
         probed_access: ProbedAccess,
         kind_match: BoundKindMatch,
@@ -293,19 +334,16 @@ where
         if probed_access == ProbedAccess::KeptOnly
             && shape.eqs.len() <= 1
             && kind_match == BoundKindMatch::Uniform
-            && rest_checks.is_empty()
+            && checks.rest.is_empty()
         {
             return Ok(band_slice.first().map(|entry| entry.row));
         }
         if probed_access == ProbedAccess::KeptOnly {
             for entry in band_slice {
                 super::set_side(cur, shape.probed_side, entry.row);
-                if BandAttempt::from((self.read, &mut *self.write)).candidate_holds(
-                    shape,
-                    rest_checks,
-                    kind_match,
-                    *cur,
-                )? == ConjunctVerdict::Holds
+                if BandAttempt::from((self.read, &mut *self.write))
+                    .candidate_holds(shape, checks, kind_match, *cur)?
+                    == ConjunctVerdict::Holds
                 {
                     return Ok(Some(entry.row));
                 }
@@ -318,12 +356,9 @@ where
                 continue;
             }
             super::set_side(cur, shape.probed_side, entry.row);
-            if BandAttempt::from((self.read, &mut *self.write)).candidate_holds(
-                shape,
-                rest_checks,
-                kind_match,
-                *cur,
-            )? == ConjunctVerdict::Holds
+            if BandAttempt::from((self.read, &mut *self.write))
+                .candidate_holds(shape, checks, kind_match, *cur)?
+                == ConjunctVerdict::Holds
             {
                 best = Some(entry.row);
             }
@@ -335,7 +370,7 @@ where
         self,
         select: &Selection,
         plan: &BandPlan<'_>,
-        rest_checks: &[FlatCheck<'_, S::Cursor<'cols>>],
+        rest_checks: &ScalarProgram<'_, S::Cursor<'cols>>,
         index: &BandIndex,
         kept_rows: &[RowNumber],
     ) -> Result<(), OperatorFault> {
@@ -344,38 +379,37 @@ where
         let mut matched_pairs: Vec<MatchedPair> = Vec::new();
         let mut per_row_probed: Vec<RowNumber> = Vec::new();
 
+        let checks = &self.compile_rechecks(shape, rest_checks);
         for &kept_row in kept_rows {
             let mut cur = [RowNumber::from(0); 2];
             super::set_side(&mut cur, shape.kept_side, kept_row);
             let Some(key) = hash_kept_row(
-                shape
-                    .eqs
+                checks
+                    .key_values
                     .iter()
-                    .map(|eq| (self.write.eval)(eq.kept_expr, &cur)),
+                    .map(|key| self.write.eval.execute_program(key, &cur)),
             )?
             else {
                 continue;
             };
-            let run_slice: &[BandEntry] = match &index.runs {
-                None => &index.layout,
-                Some(map) => {
-                    let Some(range) = map.get(&key) else {
-                        continue;
-                    };
-                    index
-                        .layout
-                        .get(usize::from(range.start)..usize::from(range.end))
-                        .unwrap_or(&[])
-                }
+            let Some(run_slice) = lookup_run(index, key) else {
+                continue;
             };
             let Some(bounds) = compute_bounds(
                 shape,
-                shape.bounds.iter().map(|bound| {
-                    (self.write.eval)(bound.kept_expr, &cur).map(|value| EvaluatedBound {
-                        op: bound.op,
-                        value,
-                    })
-                }),
+                shape
+                    .bounds
+                    .iter()
+                    .zip(&checks.bound_values)
+                    .map(|(bound, program)| {
+                        self.write
+                            .eval
+                            .execute_program(program, &cur)
+                            .map(|value| EvaluatedBound {
+                                op: bound.op,
+                                value,
+                            })
+                    }),
             )?
             else {
                 continue;
@@ -391,7 +425,7 @@ where
                     if let Some(p_row) = BandAttempt::from((self.read, &mut *self.write))
                         .pick_semi_match(
                             shape,
-                            rest_checks,
+                            checks,
                             band_slice,
                             probed_access,
                             bounds.kind_match,
@@ -408,7 +442,7 @@ where
                         super::set_side(&mut cur, shape.probed_side, entry.row);
                         if BandAttempt::from((self.read, &mut *self.write)).candidate_holds(
                             shape,
-                            rest_checks,
+                            checks,
                             bounds.kind_match,
                             cur,
                         )? == ConjunctVerdict::Holds
