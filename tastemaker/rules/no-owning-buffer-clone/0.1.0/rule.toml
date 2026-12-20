@@ -1,0 +1,191 @@
+description = "Keep owning writer and store buffers single-owner."
+why = """
+Cloning mutable execution storage can duplicate a table or split the authority to publish it. Apply to writer and store roles. Inspect field types, including tuple and nested fields, for owned collections and writer, sink, arena, buffer or table-builder capabilities.
+References, pointers, Arc, Rc, Weak and PhantomData stop ownership traversal. Copy values and handles with no owned storage stay cloneable. This is a syntax check on the written field types and same-file implementations. It cannot infer ownership behind type aliases, macros or arbitrary wrappers.
+"""
+
+query = '''
+let paths = select occurrence as id, file, target from "reference";
+let imports = select file, binding, target from "static-import" where binding != "*";
+let renamed = select p.id as id, p.file as file, i.target as target from paths as p join imports as i on p.file = i.file and p.target = i.binding;
+let types = union(left=paths, right=renamed);
+let collections = select id from types where matches(target, "(^|::)(Vec|VecDeque|String|HashMap|BTreeMap|HashSet|BTreeSet|([A-Z]\w*)?(Writer|Sink|Arena|Buffer|TableBuilder))$");
+let slices = select id from "syntax-tree" where kind = "slice-type";
+let buffers = union(left=collections, right=slices);
+let shared = select id from types where glob_any(target, "{,*::}{Arc,Rc,Weak,PhantomData}");
+let borrowed = select id from "syntax-tree" where glob_any(kind, "{ref-type,ptr-type,fn-ptr-type}");
+let barriers = union(left=shared, right=borrowed);
+let fields = select id from "syntax-tree" where glob_any(kind, "{record-field,tuple-field}");
+let stops = union(left=fields, right=barriers);
+let nearest = axis(from=buffers, relation="syntax-child", direction=nearest-ancestor, domain=stops);
+let owned = select e.parent as list from nearest as n join "syntax-child" as e on n.related = e.child where e.field = "fields";
+let lists = select e.parent as id from owned as o join "syntax-child" as e on o.list = e.child;
+let structs = select id, file, name from "defines" where kind = "struct";
+let owners = select s.id as id, s.file as file, s.name as name from structs as s join lists as l on s.id = l.id;
+
+let derives = select declaration as id, file, span, arguments from "decorates" where target = "derive";
+let copied = select id from derives where matches(arguments, "\bCopy\b");
+let manual-copy = select declaration as id from "inherits" where glob_any(target, "{Copy,*::Copy}");
+let values = union(left=copied, right=manual-copy);
+let mutable = antijoin(left=owners, right=values, left-on=["id"], right-on=["id"]);
+let attributes = select occurrence as id, declaration, file, span from "decorates" where target = "derive";
+let clone-names = select id from "attribute-path" where glob_any(name, "{Clone,*::Clone}");
+let clone-imports = select file, binding from imports where glob_any(target, "{,::}{std,core}::clone::Clone");
+let other-names = select a.id as id from "attribute-path" as a join clone-imports as i on a.file = i.file and a.name = i.binding;
+let names = union(left=clone-names, right=other-names);
+let tagged = axis(from=names, relation="syntax-child", direction=nearest-ancestor, domain=attributes);
+let marks = select a.declaration as id, a.file as file, a.span as span from tagged as t join attributes as a on t.related = a.id;
+let derived = select d.file as file, d.span as span from marks as d join mutable as m on d.id = m.id;
+let impls = select declaration as id, file, span, target from "inherits";
+let aliased = select i.id as id, i.file as file, i.span as span from impls as i join clone-imports as a on i.file = a.file and i.target = a.binding;
+let explicit = select id, file, span from impls where glob_any(target, "{Clone,*::Clone}");
+let clones = union(left=explicit, right=aliased);
+let manual = select c.file as file, c.span as span from clones as c join mutable as m on c.id = m.id;
+let qualified = select file, span, name from "defines" where kind = "implementation" and matches(name, "(^|::)Clone for .*::");
+let targets = replace(from=qualified, text="name", pattern="^.*::", replacement="", output="leaf");
+let local = select t.file as file, t.span as span from targets as t join mutable as m on t.file = m.file and t.leaf = m.name;
+let implemented = union(left=manual, right=local);
+let findings = union(left=derived, right=implemented);
+emit findings subject "file" key("span");
+'''
+
+[diagnostic]
+primary = "span"
+message = "Clone duplicates owned writer or store state"
+help = "Remove Clone and move or borrow the owner. Share an immutable snapshot through an Arc handle when readers need copies."
+
+[given]
+include = ["**/src/**/*.rs"]
+exclude = ["**/*_test.rs", "**/*_test/**", "**/tests/**", "**/fixtures/**"]
+
+[[scenarios]]
+id = "collections"
+scenario = "Any owned collection is enough, even with other derives or several buffers."
+given.files.'src/store.rs' = '''
+use std::collections::{BTreeMap, HashMap};
+#[derive(Debug, Clone, Default)]
+pub struct Rows { pub cells: Vec<u8>, pub names: HashMap<u8, u8> }
+#[derive(Clone)]
+pub struct Ordered(pub BTreeMap<u8, usize>);
+#[derive(std::clone::Clone)]
+pub struct Index(pub std::collections::HashMap<u32, usize>);
+'''
+then.findings = [
+  { path = "src/store.rs", line = 2 },
+  { path = "src/store.rs", line = 4 },
+  { path = "src/store.rs", line = 6 },
+]
+
+[[scenarios]]
+id = "capabilities"
+scenario = "Ownership follows nested writer, sink, arena, buffer and builder fields."
+given.files.'src/writer.rs' = '''
+#[derive(Clone)] pub struct PageArena;
+#[derive(Clone)] pub struct RowSink;
+#[derive(Clone)] pub struct Writer;
+#[derive(Clone)] pub struct ColumnBuffer;
+#[derive(Clone)] pub struct TableBuilder;
+#[derive(Clone)] pub struct Pages(pub Box<PageArena>);
+#[derive(Clone)] pub struct Output(pub RowSink);
+#[derive(Clone)] pub struct Flush(pub Writer);
+#[derive(Clone)] pub struct Column(pub Option<ColumnBuffer>);
+#[derive(Clone)] pub struct Build(pub TableBuilder);
+'''
+then.findings = [
+  { path = "src/writer.rs", line = 6 },
+  { path = "src/writer.rs", line = 7 },
+  { path = "src/writer.rs", line = 8 },
+  { path = "src/writer.rs", line = 9 },
+  { path = "src/writer.rs", line = 10 },
+]
+
+[[scenarios]]
+id = "manual"
+scenario = "A generic manual implementation and an imported trait alias still clone owning structs."
+given.files.'src/store.rs' = '''
+use std::clone::Clone as Duplicate;
+use std::vec::Vec as Cells;
+pub struct Store<T>(pub Cells<T>);
+impl<T: Clone> core::clone::Clone for Store<T> {
+    fn clone(&self) -> Self { Self(self.0.clone()) }
+}
+pub struct Scratch(pub Vec<u8>);
+impl Duplicate for Scratch {
+    fn clone(&self) -> Self { Self(self.0.clone()) }
+}
+'''
+then.findings = [{ path = "src/store.rs", line = 4 }, { path = "src/store.rs", line = 8 }]
+
+[[scenarios]]
+id = "qualified-self"
+scenario = "Qualifying the local owner does not hide a manual Clone."
+given.files.'src/lib.rs' = '''
+pub struct Rows(pub Vec<u8>);
+impl Clone for crate::Rows {
+    fn clone(&self) -> Self { Self(self.0.clone()) }
+}
+'''
+then.findings = [{ path = "src/lib.rs", line = 2 }]
+
+[[scenarios]]
+id = "handles"
+scenario = "Shared and borrowed storage, markers and small Copy values do not duplicate the buffer."
+given.files.'src/store.rs' = '''
+use std::marker::PhantomData;
+use std::sync::Arc;
+#[derive(Clone)] pub struct Shape(pub Arc<Vec<u8>>);
+#[derive(Clone)] pub struct View<'a>(pub &'a Vec<u32>);
+#[derive(Clone)] pub struct Tag(pub PhantomData<Vec<u8>>);
+#[derive(Clone, Copy)] pub struct Buffer(pub u8);
+#[derive(Copy, Clone)] pub struct Kind(pub Buffer);
+pub struct Reader(pub Arc<Vec<u8>>);
+impl Clone for Reader { fn clone(&self) -> Self { Self(self.0.clone()) } }
+'''
+
+[[scenarios]]
+id = "mixed"
+scenario = "One shared field does not exempt its owned sibling."
+given.files.'src/store.rs' = '''
+use std::sync::Arc;
+#[derive(Clone)]
+pub struct Batch { pub shape: Arc<Vec<u8>>, pub rows: Vec<u32> }
+'''
+then.findings = [{ path = "src/store.rs", line = 2 }]
+
+[[scenarios]]
+id = "move"
+scenario = "The owner can be moved, and unrelated data can derive Clone in the same module."
+given.files.'src/store.rs' = '''
+#[derive(Default)]
+pub struct Store(pub Vec<u8>);
+#[derive(Clone)]
+pub struct Metadata(pub usize);
+pub fn finish(store: Store) -> Vec<u8> { store.0 }
+'''
+
+[[scenarios]]
+id = "boxed"
+scenario = "A renamed derive still duplicates an owned slice. A borrowed slice is a view."
+given.files.'src/store.rs' = '''
+use std::clone::Clone as Duplicate;
+#[derive(Duplicate)]
+pub struct Rows(pub Box<[u8]>);
+#[derive(Clone)]
+pub struct View<'a>(pub &'a [u8]);
+'''
+then.findings = [{ path = "src/store.rs", line = 2 }]
+
+[[scenarios]]
+id = "manual-owner"
+scenario = "A handwritten Clone belongs to the struct that owns the data, even if the method returns fresh storage."
+given.files.'src/store.rs' = '''
+pub struct Writer(pub Vec<u8>);
+impl Clone for Writer {
+    fn clone(&self) -> Self { Self(Vec::new()) }
+}
+pub struct Value(pub u32);
+impl Clone for Value {
+    fn clone(&self) -> Self { Self(self.0) }
+}
+'''
+then.findings = [{ path = "src/store.rs", line = 2 }]

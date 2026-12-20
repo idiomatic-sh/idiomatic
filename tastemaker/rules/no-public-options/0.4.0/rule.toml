@@ -1,0 +1,201 @@
+description = "Name domain states in stored data, function inputs and public signatures."
+why = """
+An optional field or input hides what absence means. Check named and tuple fields of structs and enum variants, free and inherent parameters at every visibility, and the existing public API including public trait declarations and returns.
+Private returns, locals, private trait declarations and trait implementation methods keep their contracts. Deriving Serialize or Deserialize marks a wire type. Test-only declarations are exempt. Place tests, fixtures, benchmarks and dedicated sparse storage outside this rule.
+The check follows written generic Option paths and same-file standard import aliases. It cannot resolve type aliases or expand macros.
+"""
+
+query = '''
+let options = select occurrence as id, file, span from "reference" where glob_any(target, "{Option,*::Option}");
+let aliases = select file, binding from "static-import" where glob_any(target, "{,::}{std,core}::option::Option") and binding != "Option";
+let renamed = select r.occurrence as id, r.file as file, r.span as span from "reference" as r join aliases as a on r.file = a.file and r.target = a.binding;
+let paths = union(left=options, right=renamed);
+let segments = select p.id as path, e.child as segment from paths as p join "syntax-child" as e on p.id = e.parent where e.field = "segment";
+let generic = select s.path as id from segments as s join "syntax-child" as e on s.segment = e.parent where e.field = "generic-arg-list";
+let written = select p.id as id, p.file as file, p.span as span from paths as p join generic as g on p.id = g.id;
+
+let nodes = select id, kind from "syntax-tree" where glob_any(kind, "{struct,variant,fn,trait,visibility,visibility-inner}");
+let restricted = select e.parent as id from "syntax-child" as e join nodes as n on e.child = n.id where n.kind = "visibility-inner";
+let plain = antijoin(left=nodes, right=restricted, left-on=["id"], right-on=["id"]);
+let public = select e.parent as id from "syntax-child" as e join plain as n on e.child = n.id where n.kind = "visibility";
+let traits = select id from nodes where kind = "trait";
+let private-traits = antijoin(left=traits, right=public, left-on=["id"], right-on=["id"]);
+let implementations = select parent as id from "syntax-child" where field = "trait";
+let contracts = union(left=private-traits, right=implementations);
+let lists = select e.child as id from contracts as c join "syntax-child" as e on c.id = e.parent where e.field = "assoc-item-list";
+let methods = select e.child as id from lists as l join "syntax-child" as e on l.id = e.parent where e.field = "items";
+let functions = select id from nodes where kind = "fn";
+let checked = antijoin(left=functions, right=methods, left-on=["id"], right-on=["id"]);
+let inputs = select e.child as id from checked as f join "syntax-child" as e on f.id = e.parent where e.field = "param-list";
+let public-traits = select t.id as id from traits as t join public as p on t.id = p.id;
+let public-lists = select e.child as id from public-traits as t join "syntax-child" as e on t.id = e.parent where e.field = "assoc-item-list";
+let declared = select e.child as id from public-lists as l join "syntax-child" as e on l.id = e.parent where e.field = "items";
+let api = union(left=public, right=declared);
+let outputs = select e.child as id from api as f join "syntax-child" as e on f.id = e.parent where e.field = "ret-type";
+let signatures = union(left=inputs, right=outputs);
+let fields = select e.child as id from nodes as n join "syntax-child" as e on n.id = e.parent where glob_any(n.kind, "{struct,variant}") and glob_any(e.field, "{record-field-list,tuple-field-list}");
+let slots = union(left=fields, right=signatures);
+let stored = axis(from=written, relation="syntax-child", direction=nearest-ancestor, domain=slots);
+let derives = select occurrence as id, declaration from "decorates" where target = "derive";
+let serde = select id from "attribute-path" where glob_any(name, "{,serde::,::serde::}{Serialize,Deserialize}");
+let wire = axis(from=serde, relation="syntax-child", direction=nearest-ancestor, domain=derives);
+let boundaries = select d.declaration as id from wire as w join derives as d on w.related = d.id;
+let tests = select declaration as id from "decorates" where target = "test" or (target = "cfg" and matches(arguments, "^\s*(test|all\(([^()]*,\s*)?test\s*(,.*)?\))\s*$"));
+let exempt = union(left=boundaries, right=tests);
+let ignored = axis(from=stored, relation="syntax-child", direction=nearest-ancestor, domain=exempt);
+let findings = antijoin(left=stored, right=ignored, left-on=["id"], right-on=["id"]);
+emit findings subject "file" key("span");
+'''
+
+[diagnostic]
+primary = "span"
+message = "this stored value or signature leaves the meaning of None implicit"
+help = "Require the value or replace Option with a domain enum that names each state and carries its data."
+
+[given]
+include = ["**/*.rs"]
+exclude = ["**/tests/**", "**/test.rs", "**/*_test.rs", "**/*_test/**", "**/fixtures/**", "**/fixtures.rs", "**/acceptance.rs", "**/benches/**", "**/sparse_storage.rs"]
+
+[[scenarios]]
+id = "fields"
+scenario = "Check private, restricted and public fields including positional and nested types."
+given.files.'src/lib.rs' = '''
+struct Cache {
+    value: Option<u8>,
+    pub(crate) rows: Vec<Option<u16>>,
+}
+pub struct Cursor(pub std::option::Option<u32>);
+pub fn size() -> usize {
+    let cache = Cache { value: None, rows: vec![] };
+    cache.rows.len() + usize::from(cache.value.is_some())
+}
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 2 },
+  { path = "src/lib.rs", line = 3 },
+  { path = "src/lib.rs", line = 5 },
+]
+
+[[scenarios]]
+id = "variants"
+scenario = "Check tuple and record payloads including borrowed and renamed options."
+given.files.'src/lib.rs' = '''
+use core::option::Option as Maybe;
+pub enum Event<'a> {
+    Batch(Vec<Maybe<u8>>),
+    Read { key: &'a core::option::Option<u32> },
+}
+'''
+then.findings = [{ path = "src/lib.rs", line = 3 }, { path = "src/lib.rs", line = 4 }]
+
+[[scenarios]]
+id = "inputs"
+scenario = "Private helpers and inherent methods cannot accept ambiguous states."
+given.files.'src/lib.rs' = '''
+fn read(value: Option<u8>) -> u8 { value.unwrap_or(0) }
+pub struct Reader;
+impl Reader {
+    pub(crate) fn get(value: &Option<u8>) -> u8 { read(*value) }
+    pub fn load(value: Option<u8>) -> u8 { Self::get(&value) }
+}
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 1 },
+  { path = "src/lib.rs", line = 4 },
+  { path = "src/lib.rs", line = 5 },
+]
+
+[[scenarios]]
+id = "public-api"
+scenario = "Public return types and published trait contracts retain the earlier protection."
+given.files.'src/lib.rs' = '''
+pub fn find() -> Option<u8> { None }
+pub trait Read {
+    fn all(&self) -> Result<Vec<Option<u32>>, String>;
+    fn set(&self, value: Option<u32>);
+}
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 1 },
+  { path = "src/lib.rs", line = 3 },
+  { path = "src/lib.rs", line = 4 },
+]
+
+[[scenarios]]
+id = "contracts"
+scenario = "Trait implementations follow their signatures, including standard input and output types."
+given.files.'src/lib.rs' = '''
+pub struct Cursor;
+trait Seek { fn seek(&self, key: Option<u8>); }
+impl Seek for Cursor { fn seek(&self, _: Option<u8>) {} }
+impl From<Option<u8>> for Cursor {
+    fn from(_: Option<u8>) -> Self { Cursor }
+}
+impl Iterator for Cursor {
+    type Item = u8;
+    fn next(&mut self) -> Option<u8> { self.seek(None); None }
+}
+'''
+
+[[scenarios]]
+id = "wire"
+scenario = "Serde derives exempt just the wire struct or enum. An adjacent domain type stays checked."
+given.files.'Cargo.toml' = '''
+[package]
+name = "boundary"
+version = "0.1.0"
+edition = "2024"
+[features]
+wire = ["dep:serde"]
+[dependencies]
+serde = { version = "1", optional = true, features = ["derive"] }
+'''
+given.files.'src/lib.rs' = '''
+#[cfg(feature = "wire")]
+use serde::Deserialize;
+#[cfg(feature = "wire")]
+#[derive(Debug, serde::Serialize)]
+pub struct Request { pub limit: Option<u32> }
+#[cfg(feature = "wire")]
+#[derive(Deserialize)]
+pub enum Reply { Value(Option<u32>) }
+#[derive(Debug)]
+pub struct Domain(pub Option<u32>);
+'''
+then.findings = [{ path = "src/lib.rs", line = 10 }]
+
+[[scenarios]]
+id = "states"
+scenario = "Explicit states, local sparse lookups and private optional results remain valid."
+given.files.'src/lib.rs' = '''
+pub enum Scope { All, One(u8) }
+pub struct Request { pub scope: Scope }
+fn first(rows: &[u8]) -> Option<u8> { rows.first().copied() }
+pub fn found(rows: &[u8]) -> bool {
+    let row: Option<u8> = first(rows);
+    row.is_some()
+}
+'''
+
+[[scenarios]]
+id = "test-only"
+scenario = "A test module and test field are exempt. Production alternatives still count."
+given.files.'src/lib.rs' = '''
+#[cfg(test)]
+mod cases { pub struct Case(pub Option<u8>); }
+pub struct Reader {
+    #[cfg(test)]
+    pub fixture: Option<u8>,
+    #[cfg(any(test, unix))]
+    pub key: Option<u8>,
+}
+'''
+then.findings = [{ path = "src/lib.rs", line = 7 }]
+
+[[scenarios]]
+id = "placement"
+scenario = "Exclude test sources and dedicated sparse storage at placement."
+given.files.'src/lib.rs' = 'pub enum State { Empty, Value(u8) }'
+given.files.'src/read_test.rs' = 'pub struct Case(pub Option<u8>);'
+given.files.'tests/roundtrip.rs' = 'pub fn check(_: Option<u8>) {}'
+given.files.'src/sparse_storage.rs' = 'pub struct Slots(pub Vec<Option<u8>>);'

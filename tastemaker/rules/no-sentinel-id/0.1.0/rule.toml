@@ -1,0 +1,143 @@
+description = "Keep integer extrema out of semantic identifiers."
+why = """
+An extreme value can become a real identifier and silently redirect a lookup. Check direct and cast MAX or MIN arguments to tuple constructors, from, try_from and new, including unwrap_or defaults inside construction and after a checked conversion.
+The written type must end in Id, ID, Key, Index, Number, Position, Offset or Ordinal. Numeric bounds, primitive counter saturation and arithmetic expressions are outside this check. Hidden aliases, inferred destinations, intermediate variables and macro expansions require type-aware enforcement.
+"""
+
+query = '''
+let limits = select occurrence as id from "reference" where glob_any(target, "{MAX,MIN,*::MAX,*::MIN}");
+let boundaries = select id from "syntax-tree" where glob_any(kind, "{arg-list,bin-expr,call-expr,method-call-expr,closure-expr,block-expr}");
+let nearest = axis(from=limits, relation="syntax-child", direction=nearest-ancestor, domain=boundaries);
+let lists = select e.parent as id from nearest as n join "syntax-child" as e on n.related = e.child where e.field = "arg-list";
+let calls = select e.parent as id, c.target as target, c.file as file, c.span as span from "static-call" as c join "syntax-child" as e on c.occurrence = e.child;
+let constructors = select * from calls where matches(target, "(^|::)([A-Z][A-Za-z0-9_]*)?(Id|ID|Key|Index|Number|Position|Offset|Ordinal)(::(from|try_from|new))?$");
+let direct = select c.file as file, c.span as span from constructors as c join lists as l on c.id = l.id;
+let defaults = select c.id as id from calls as c join lists as l on c.id = l.id where c.target = "unwrap_or";
+let receivers = select e.child as id from defaults as d join "syntax-child" as e on d.id = e.parent where e.field = "receiver";
+let narrowed = select c.file as file, c.span as span from constructors as c join receivers as r on c.id = r.id where glob_any(c.target, "*::try_from");
+let enclosing = axis(from=defaults, relation="syntax-child", direction=nearest-ancestor, domain=boundaries);
+let arguments = select e.parent as id from enclosing as a join "syntax-child" as e on a.related = e.child where e.field = "arg-list";
+let wrapped = select c.file as file, c.span as span from constructors as c join arguments as a on c.id = a.id;
+let converted = union(left=direct, right=narrowed);
+let constructed = union(left=converted, right=wrapped);
+
+let casts = select id from "syntax-tree" where kind = "cast-expr";
+let contexts = union(left=boundaries, right=casts);
+let enclosing-cast = axis(from=limits, relation="syntax-child", direction=nearest-ancestor, domain=contexts);
+let extreme = select c.id as id from enclosing-cast as l join casts as c on l.related = c.id;
+let destinations = select e.child as id from extreme as c join "syntax-child" as e on c.id = e.parent where e.field = "ty";
+let paths = select e.child as id from destinations as d join "syntax-child" as e on d.id = e.parent where e.field = "path";
+let cast = select r.file as file, r.span as span from paths as p join "reference" as r on p.id = r.occurrence where matches(r.target, "(^|::)([A-Z][A-Za-z0-9_]*)?(Id|ID|Key|Index|Number|Position|Offset|Ordinal)$");
+let findings = union(left=constructed, right=cast);
+emit findings subject "file" key("span");
+'''
+
+[diagnostic]
+primary = "span"
+message = "this identifier construction uses an extreme value as a sentinel"
+help = "Propagate conversion failure and represent absence with an explicit domain enum. Keep saturation in telemetry counters."
+
+[given]
+include = ["**/src/**/*.rs"]
+exclude = ["**/*_test.rs", "**/*_test/**", "**/tests/**", "**/fixtures/**"]
+
+[[scenarios]]
+id = "qualified"
+scenario = "A qualified identifier conversion cannot reserve the largest integer."
+given.files.'src/lib.rs' = '''
+pub struct PlanNodeId(pub u32);
+impl From<u32> for PlanNodeId { fn from(n: u32) -> Self { Self(n) } }
+pub fn missing() -> PlanNodeId {
+    crate::PlanNodeId::from(u32::MAX)
+}
+'''
+then.findings = [{ path = "src/lib.rs", line = 4 }]
+
+[[scenarios]]
+id = "nested-default"
+scenario = "A primitive narrowing default becomes a sentinel when passed to a position."
+given.files.'src/lib.rs' = '''
+pub struct Position(pub u32);
+impl From<u32> for Position { fn from(n: u32) -> Self { Self(n) } }
+pub fn slot(n: usize) -> Position {
+    Position::from(
+        u32::try_from(n).unwrap_or(u32::MAX)
+    )
+}
+'''
+then.findings = [{ path = "src/lib.rs", line = 4 }]
+
+[[scenarios]]
+id = "checked-default"
+scenario = "A checked identifier conversion still fails the contract when its error becomes an extreme identifier."
+given.files.'src/lib.rs' = '''
+pub struct RowIndex(pub u8);
+impl RowIndex { pub const MAX: Self = Self(u8::MAX); }
+impl TryFrom<u32> for RowIndex {
+    type Error = std::num::TryFromIntError;
+    fn try_from(n: u32) -> Result<Self, Self::Error> { u8::try_from(n).map(Self) }
+}
+pub fn find(n: u32) -> RowIndex {
+    RowIndex::try_from(n).unwrap_or(RowIndex::MAX)
+}
+'''
+then.findings = [{ path = "src/lib.rs", line = 8 }]
+
+[[scenarios]]
+id = "casts"
+scenario = "Tuple construction and new both admit lower or upper bound casts."
+given.files.'src/lib.rs' = '''
+pub struct ColumnNumber(pub i64);
+pub struct SessionKey(pub u32);
+impl SessionKey { pub fn new(n: u32) -> Self { Self(n) } }
+pub fn pair() -> (ColumnNumber, SessionKey) {
+    (ColumnNumber(i32::MIN as i64),
+     SessionKey::new(u64::MAX as u32))
+}
+'''
+then.findings = [{ path = "src/lib.rs", line = 5 }, { path = "src/lib.rs", line = 6 }]
+
+[[scenarios]]
+id = "bounds"
+scenario = "Comparisons, arithmetic, explicit telemetry saturation and unrelated conversions remain available."
+given.files.'src/lib.rs' = '''
+pub struct EventCount(pub u32);
+pub struct RowIndex(pub u32);
+pub fn observe(n: u64) -> (EventCount, RowIndex) {
+    let count = EventCount(u32::try_from(n).unwrap_or(u32::MAX));
+    let left = RowIndex(u32::MAX - count.0);
+    assert!(n <= u64::from(u32::MAX) || count.0 == u32::MAX);
+    (count, left)
+}
+'''
+
+[[scenarios]]
+id = "checked"
+scenario = "A checked conversion can propagate the error and give absence its own variant."
+given.files.'src/lib.rs' = '''
+pub struct RecordId(pub u32);
+pub enum Lookup { Missing, Found(RecordId) }
+pub fn read(n: usize) -> Result<Lookup, std::num::TryFromIntError> {
+    Ok(Lookup::Found(RecordId(u32::try_from(n)?)))
+}
+'''
+
+[[scenarios]]
+id = "unrelated-default"
+scenario = "An extreme in another argument or nested calculation does not taint a valid identifier."
+given.files.'src/lib.rs' = '''
+pub struct PageId(pub u32);
+pub fn page(value: u32) -> (PageId, u32) {
+    (PageId(value.min(u32::MAX)), u32::MAX)
+}
+'''
+
+[[scenarios]]
+id = "cast-destination"
+scenario = "An explicit cast into an identifier alias differs from a primitive bound."
+given.files.'src/lib.rs' = '''
+pub type RowIndex = u32;
+pub fn missing() -> RowIndex { u64::MAX as RowIndex }
+pub fn width() -> u64 { u32::MAX as u64 }
+'''
+then.findings = [{ path = "src/lib.rs", line = 2 }]

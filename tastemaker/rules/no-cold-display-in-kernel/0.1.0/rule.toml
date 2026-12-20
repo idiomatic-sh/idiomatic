@@ -1,0 +1,153 @@
+description = "Render diagnostics outside hot execution kernels."
+why = """
+Formatting a failure allocates and brings diagnostic policy into execution. Place this rule only on hot kernel modules, leaving dedicated diagnostic and error renderers outside the placement.
+Check Display implementations and format! calls, including qualified paths and same-file standard aliases. Numeric to_string conversions and plain decimal formatting of a single explicitly typed numeric binding can supply query data. The check does not expand macros or infer numeric expressions.
+"""
+
+query = '''
+let display = select file, span from "inherits" where glob_any(target, "{Display,*::Display}");
+let names = select file, binding from "static-import" where glob_any(target, "{,::}{std,core}::fmt::Display");
+let renamed = select i.file as file, i.span as span from "inherits" as i join names as n on i.file = n.file and i.target = n.binding;
+let implementations = union(left=display, right=renamed);
+
+let formats = select occurrence as id, owner, file, span from "reference" where glob_any(target, "{format,*::format}");
+let aliases = select file, binding from "static-import" where glob_any(target, "{,::}{std,alloc}::format");
+let imported = select r.occurrence as id, r.owner as owner, r.file as file, r.span as span from "reference" as r join aliases as a on r.file = a.file and r.target = a.binding;
+let paths = union(left=formats, right=imported);
+let parents = select e.parent as id, p.owner as owner, p.file as file, p.span as span from paths as p join "syntax-child" as e on p.id = e.child;
+let macros = select id from "syntax-tree" where kind = "macro-call";
+let calls = select p.id as id, p.owner as owner, p.file as file, p.span as span from parents as p join macros as m on p.id = m.id;
+
+let numeric = select owner as id from "annotates" where matches(annotation, "^([iu](8|16|32|64|128|size)|f(32|64))$");
+let tokens = select e.child as id from numeric as n join "syntax-child" as e on n.id = e.parent;
+let bindings = select t.id as id, t.text as name from tokens as n join "syntax-tree" as t on n.id = t.id where t.kind = "ident";
+let functions = select id from "syntax-tree" where kind = "fn";
+let scoped = axis(from=bindings, relation="syntax-child", direction=nearest-ancestor, domain=functions);
+let children = select c.id as call, e.child as child from calls as c join "syntax-child" as e on c.id = e.parent;
+let trees = select c.call as call, c.child as child from children as c join "syntax-tree" as t on c.child = t.id where t.kind = "token-tree";
+let arguments = select c.call as call, e.child as id from trees as c join "syntax-child" as e on c.child = e.parent;
+let values = select a.call as call, t.text as text, t.kind as kind from arguments as a join "syntax-tree" as t on a.id = t.id;
+let captures = select call, text from values where kind = "string" and matches(text, "^.\{[a-zA-Z_]\w*\}.$");
+let stripped = replace(from=captures, text="text", pattern="^.\{|\}.$", replacement="", output="name");
+let named = project(from=stripped, columns=["call", "name"]);
+let empty = select call from values where kind = "string" and matches(text, "^.\{\}.$");
+let positional = select v.call as call, v.text as name from values as v join empty as e on v.call = e.call where v.kind = "ident";
+let candidates = union(left=named, right=positional);
+let complex = select call from values where not glob_any(kind, "{l-paren,r-paren,l-curly,r-curly,l-brack,r-brack,string,comma,ident,whitespace,comment}");
+let plain = antijoin(left=candidates, right=complex, left-on=["call"], right-on=["call"]);
+let conversions = select c.id as id, v.name as name, c.owner as owner from calls as c join plain as v on c.id = v.call;
+let numbers = select c.id as id from conversions as c join scoped as s on c.owner = s.related and c.name = s.name;
+let hot = antijoin(left=calls, right=numbers, left-on=["id"], right-on=["id"]);
+let rendering = project(from=hot, columns=["file", "span"]);
+let findings = union(left=implementations, right=rendering);
+emit findings subject "file" key("span");
+'''
+
+[diagnostic]
+primary = "span"
+message = "this hot kernel renders a diagnostic"
+help = "Return structured data and implement Display or format the message in a cold diagnostic renderer. Convert numeric query values directly."
+
+[given]
+include = ["**/src/kernels/**/*.rs", "**/src/run/**/*.rs"]
+exclude = ["**/errors.rs", "**/diagnostics.rs", "**/diagnostics/**", "**/errors/**", "**/*_test.rs", "**/*_test/**"]
+
+[[scenarios]]
+id = "display"
+scenario = "Imported, module-qualified and fully qualified Display implementations belong outside execution."
+given.files.'src/kernels/types.rs' = '''
+use std::fmt::{self, Display};
+pub struct Fault;
+impl Display for Fault {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { f.write_str("fault") }
+}
+pub struct Step;
+impl fmt::Display for Step {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { f.write_str("step") }
+}
+pub struct Key;
+impl core::fmt::Display for Key {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { f.write_str("key") }
+}
+'''
+then.findings = [
+  { path = "src/kernels/types.rs", line = 3 },
+  { path = "src/kernels/types.rs", line = 7 },
+  { path = "src/kernels/types.rs", line = 11 },
+]
+
+[[scenarios]]
+id = "diagnostics"
+scenario = "Diagnostic messages with numeric arguments, debug dumps and string captures are rendering."
+given.files.'src/run/service.rs' = '''
+pub fn explain(row: u32, error: &str) -> (String, String, String) {
+    let message = format!("failed on row {row}");
+    let debug = std::format!("{error:?}");
+    let text = format!("{error}");
+    (message, debug, text)
+}
+'''
+then.findings = [
+  { path = "src/run/service.rs", line = 2 },
+  { path = "src/run/service.rs", line = 3 },
+  { path = "src/run/service.rs", line = 4 },
+]
+
+[[scenarios]]
+id = "aliases"
+scenario = "Renaming the trait and the macro leaves both operations visible."
+given.files.'src/kernels/concepts/join/service.rs' = '''
+use std::fmt::Display as Show;
+use std::format as render;
+pub struct Failure;
+impl Show for Failure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("failed")
+    }
+}
+pub fn explain() -> String { render!("failed") }
+'''
+then.findings = [{ path = "src/kernels/concepts/join/service.rs", line = 4 }, { path = "src/kernels/concepts/join/service.rs", line = 9 }]
+
+[[scenarios]]
+id = "numeric"
+scenario = "A query can request decimal text for a number."
+given.files.'src/kernels/convert.rs' = '''
+pub fn decimal(value: i64) -> String { value.to_string() }
+pub fn count(rows: usize) -> String { format!("{rows}") }
+pub fn ratio(value: f64) -> String { format!("{}", value) }
+'''
+
+[[scenarios]]
+id = "other-syntax"
+scenario = "A trait bound, Debug implementation, ordinary function and literal are distinct from diagnostic formatting."
+given.files.'src/run/service.rs' = '''
+use std::fmt::Display;
+#[derive(Debug)]
+pub struct Fault;
+pub fn format<T: Display>(value: T) -> T { value }
+pub fn label() -> &'static str { format("format!()") }
+'''
+
+[[scenarios]]
+id = "placement"
+scenario = "Execution returns a typed fault and dedicated cold roles own rendering."
+given.files.'src/kernels/service.rs' = 'pub enum Fault { Missing(u32) }'
+given.files.'src/kernels/errors.rs' = '''
+pub struct Fault;
+impl std::fmt::Display for Fault {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str("missing") }
+}
+'''
+given.files.'src/run/diagnostics/render.rs' = 'pub fn message(id: u32) -> String { format!("missing {id}") }'
+given.files.'src/cli.rs' = 'pub fn message() -> String { format!("missing") }'
+
+[[scenarios]]
+id = "numeric-context"
+scenario = "A numeric argument does not exempt a diagnostic expression or a same-named binding in a different function."
+given.files.'src/run/service.rs' = '''
+pub fn decimal(row: u8) -> String { format!("{row}") }
+pub fn message(row: &str) -> String { format!("{row}") }
+pub fn failure(row: u8) -> String { format!("{}", row == 0) }
+'''
+then.findings = [{ path = "src/run/service.rs", line = 2 }, { path = "src/run/service.rs", line = 3 }]

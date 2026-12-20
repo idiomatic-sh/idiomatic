@@ -1,0 +1,202 @@
+description = "Choose a single execution strategy before evaluating a concept."
+why = """
+Retrying a different evaluator on failure can silently change the meaning of a plan. In execution roles, flag Fallback or Retry variants in physical strategies and calls to evaluators in Err, None, Fallback or Retry match arms, if let branches and recovery callbacks.
+This is a syntactic check. It recognizes execution verbs and alternate path names. Arbitrary delegation and data flow require semantic review. Ordinary error construction, propagation, lookup defaults and exhaustive selection between planned operations remain valid.
+"""
+
+query = '''
+let plans = select id from "defines" where kind = "enum" and matches(name, "(Plan|Projection|Path|Strategy|Execution|Resolution|EvalStatus|Outcome|MaterializeMode|Attempt|Operator|Kernel)$");
+let variants = select id, file, span from "defines" where kind = "enum-member" and glob_any(name, "{Fallback,Retry}");
+let physical = axis(from=variants, relation="syntax-child", direction=nearest-ancestor, domain=plans);
+let choices = project(from=physical, columns=["file", "span"]);
+
+let arms = select id from "syntax-tree" where kind = "match-arm";
+let arm-patterns = select e.child as id, a.id as arm from arms as a join "syntax-child" as e on a.id = e.parent where e.field = "pat";
+let conditions = select e.child as id, e.parent as arm from "syntax-child" as e join "syntax-tree" as t on e.child = t.id where e.field = "condition" and t.kind = "let-expr";
+let parts = select e.child as id, c.arm as arm from conditions as c join "syntax-child" as e on c.id = e.parent;
+let let-patterns = select p.id as id, p.arm as arm from parts as p join "syntax-tree" as t on p.id = t.id where glob_any(t.kind, "*-pat");
+let patterns = union(left=arm-patterns, right=let-patterns);
+let markers = select id from "syntax-tree" where kind = "ident" and glob_any(text, "{Err,None,Fallback,Retry}");
+let matched = axis(from=markers, relation="syntax-child", direction=nearest-ancestor, domain=patterns);
+let failed = select p.arm as id from matched as m join patterns as p on m.related = p.id;
+let bodies = select e.child as id from failed as a join "syntax-child" as e on a.id = e.parent where glob_any(e.field, "{expr,then-branch}");
+let recovery = select occurrence as id from "static-call" where glob_any(target, "{or_else,unwrap_or_else}");
+let callbacks = select a.expression as id from recovery as c join "call-argument" as a on c.id = a.call where a.position = 1;
+let branches = union(left=bodies, right=callbacks);
+let invokes = select occurrence as id, file, span, target from "static-call";
+let callback-paths = select e.child as id from callbacks as c join "syntax-child" as e on c.id = e.parent where e.field = "path";
+let functions = select p.occurrence as id, p.file as file, p.span as span, p.target as target from "reference" as p join callback-paths as c on p.occurrence = c.id;
+let targets = union(left=invokes, right=functions);
+let execution = select id, file, span from targets where matches(target, "(^|::|_)(eval|evaluate|execute|run|interpret|dispatch|scalar|generic|engine)$") or matches(target, "(^|::|_)(retry|fallback|slow|secondary|backup|alternate|second|alternative)(_|::|$)") or matches(target, "(^|::)(run|evaluate|eval|execute)_(scalar|generic|other|again|alt|interpreter|engine|path)(_|$)");
+let scopes = union(left=branches, right=arms);
+let enclosing = axis(from=execution, relation="syntax-child", direction=nearest-ancestor, domain=scopes);
+let delegated = select e.file as file, e.span as span from enclosing as e join branches as b on e.related = b.id;
+let findings = union(left=choices, right=delegated);
+emit findings subject "file" key("span");
+'''
+
+[diagnostic]
+primary = "span"
+message = "this execution path admits a runtime fallback"
+help = "Select the physical strategy during planning, execute it once and propagate failure through the same contract."
+
+[given]
+include = ["**/src/**/*.rs"]
+exclude = ["**/*_test.rs", "**/*_test/**", "**/tests/**", "**/fixtures/**"]
+
+[[scenarios]]
+id = "plans"
+scenario = "Physical strategies cannot encode a deferred choice, even with a payload."
+given.files.'src/schema.rs' = '''
+pub enum PhysicalPlan { Scan, Fallback }
+pub enum FlatProjection<T> { Direct(T), Fallback(T) }
+pub enum JoinStrategy { Merge, Retry { key: u32 } }
+'''
+then.findings = [
+  { path = "src/schema.rs", line = 1 },
+  { path = "src/schema.rs", line = 2 },
+  { path = "src/schema.rs", line = 3 },
+]
+
+[[scenarios]]
+id = "error"
+scenario = "Changing receivers after failure retries evaluation even when neither receiver names a fallback."
+given.files.'src/service.rs' = '''
+pub trait Engine { fn run(&self) -> Result<u8, u8>; }
+pub fn read(first: &impl Engine, next: &impl Engine) -> Result<u8, u8> {
+    match first.run() {
+        Ok(value) => Ok(value),
+        Err(_) => next.run(),
+    }
+}
+'''
+then.findings = [{ path = "src/service.rs", line = 5 }]
+
+[[scenarios]]
+id = "absent"
+scenario = "A missing fast result delegates inside a block."
+given.files.'src/service.rs' = '''
+fn slow_path(x: u8) -> u8 { x }
+pub fn project(fast: Option<u8>, x: u8) -> u8 {
+    match fast {
+        Some(value) => value,
+        None => {
+            let value = slow_path(x);
+            value
+        }
+    }
+}
+'''
+then.findings = [{ path = "src/service.rs", line = 6 }]
+
+[[scenarios]]
+id = "qualified"
+scenario = "A qualified fallback or retry pattern can redirect to another evaluator."
+given.files.'src/service.rs' = '''
+pub enum Signal { Done(u8), Fallback, Retry }
+fn evaluate_scalar() -> u8 { 1 }
+pub fn finish(signal: Signal) -> u8 {
+    match signal {
+        Signal::Done(value) => value,
+        Signal::Fallback | Signal::Retry => crate::evaluate_scalar(),
+    }
+}
+'''
+then.findings = [{ path = "src/service.rs", line = 6 }]
+
+[[scenarios]]
+id = "callbacks"
+scenario = "An alternative evaluator inside a recovery closure is still a retry."
+given.files.'src/service.rs' = '''
+pub trait Engine { fn eval(&self) -> Option<u8>; }
+pub fn run(a: &impl Engine, b: &impl Engine) -> u8 {
+    a.eval().or_else(|| b.eval()).unwrap_or(0)
+}
+pub fn read(value: Result<u8, u8>, retry: fn() -> u8) -> u8 {
+    value.unwrap_or_else(|_| retry())
+}
+'''
+then.findings = [{ path = "src/service.rs", line = 3 }, { path = "src/service.rs", line = 6 }]
+
+[[scenarios]]
+id = "propagate"
+scenario = "Calls on success, error mapping, explicit absence and ordinary lookup defaults are valid."
+given.files.'src/service.rs' = '''
+fn execute(x: u8) -> u8 { x }
+pub fn run(input: Result<u8, u8>) -> Result<u8, String> {
+    match input {
+        Ok(x) => Ok(execute(x)),
+        Err(error) => Err(error.to_string()),
+    }
+}
+pub fn next(input: Result<u8, u8>) -> Result<u8, u8> { Ok(execute(input?)) }
+pub fn first(values: &[u8]) -> u8 {
+    values.first().or_else(|| values.last()).copied().unwrap_or(0)
+}
+'''
+
+[[scenarios]]
+id = "exhaustive"
+scenario = "Dispatch on a planned strategy and a non-execution fallback label are legitimate."
+given.files.'src/service.rs' = '''
+pub enum Plan { Sorted, Hashed }
+pub enum Label { Preferred, Fallback }
+pub fn dispatch(plan: Plan, run_sorted: fn(), run_hashed: fn()) {
+    match plan {
+        Plan::Sorted => run_sorted(),
+        Plan::Hashed => run_hashed(),
+    }
+}
+pub fn message(label: Label) -> &'static str {
+    match label { Label::Preferred => "primary", Label::Fallback => "other" }
+}
+'''
+
+[[scenarios]]
+id = "nested"
+scenario = "An outer absent value does not turn a nested exhaustive match into a retry."
+given.files.'src/service.rs' = '''
+pub fn resolve(x: Option<u8>, enabled: bool, execute: fn() -> u8) -> u8 {
+    match x {
+        Some(value) => value,
+        None => match enabled { true => execute(), false => 0 },
+    }
+}
+'''
+
+[[scenarios]]
+id = "function-value"
+scenario = "A recovery callback can name the alternate evaluator directly."
+given.files.'src/service.rs' = '''
+fn fallback() -> Option<u8> { Some(1) }
+pub fn evaluate(first: Option<u8>) -> Option<u8> {
+    first.or_else(fallback)
+}
+'''
+then.findings = [{ path = "src/service.rs", line = 3 }]
+
+[[scenarios]]
+id = "planned-absence"
+scenario = "An optional configuration can select ordinary work without retrying an evaluator."
+given.files.'src/service.rs' = '''
+pub fn plan(key: Option<u8>, run_pair: fn() -> u8, is_scalar_key: fn() -> bool) -> u8 {
+    match key {
+        Some(value) => value,
+        None => if is_scalar_key() { run_pair() } else { 0 },
+    }
+}
+'''
+
+[[scenarios]]
+id = "conditional-retry"
+scenario = "Only the failure branch of an if let delegates to the backup."
+given.files.'src/service.rs' = '''
+pub fn finish(value: Result<u8, u8>, execute: fn() -> u8, backup: fn() -> u8) -> u8 {
+    if let Err(_) = value {
+        backup()
+    } else {
+        execute()
+    }
+}
+'''
+then.findings = [{ path = "src/service.rs", line = 3 }]

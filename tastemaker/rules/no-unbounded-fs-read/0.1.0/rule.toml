@@ -1,0 +1,120 @@
+description = "Read production files through a byte-limited reader."
+why = """
+The whole-file helpers allocate for an input whose size the caller cannot enforce during the read. Check references, including function values, through standard paths, grouped and renamed imports, module aliases and glob imports.
+Only same-file imports are followed. Shadowing within the file, re-exports, macro arguments and indirect calls through another API require separate review. Place this across production sources including adapters.
+"""
+
+query = '''
+let qualified = select file, span from "reference" where glob_any(target, "{,::}std::fs::{read,read_to_string}");
+let modules = select file, binding from "static-import" where glob_any(target, "{,::}std::fs");
+let members = select file, span, target from "reference" where matches(target, "^[^:]+::(read|read_to_string)$");
+let prefixes = replace(from=members, text="target", pattern="::.*$", replacement="", output="module");
+let through-module = select p.file as file, p.span as span from prefixes as p join modules as m on p.file = m.file and p.module = m.binding;
+let imports = select file, binding from "static-import" where glob_any(target, "{,::}std::fs::{read,read_to_string}");
+let imported = select r.file as file, r.span as span from "reference" as r join imports as i on r.file = i.file and r.target = i.binding;
+let globs = select file from "static-import" where glob_any(target, "{,::}std::fs::[*]");
+let bare = select file, span from "reference" where glob_any(target, "{read,read_to_string}");
+let wildcard = select r.file as file, r.span as span from bare as r join globs as g on r.file = g.file;
+let paths = union(left=qualified, right=through-module);
+let short = union(left=imported, right=wildcard);
+let findings = union(left=paths, right=short);
+emit findings subject "file" key("span");
+'''
+
+[diagnostic]
+primary = "span"
+message = "this whole-file helper reads without a byte limit"
+help = "Inject a bounded reader. Open with File::open, cap the read with Read::take at the byte limit plus one and reject excess bytes before decoding."
+
+[given]
+include = ["**/src/**/*.rs"]
+exclude = ["**/*_test.rs", "**/*_test/**", "**/tests/**", "**/fixtures/**"]
+
+[[scenarios]]
+id = "qualified"
+scenario = "Adapters must bound both byte and text reads, even through an absolute path."
+given.files.'src/adapters/file.rs' = '''
+pub fn load(path: &str) -> std::io::Result<(Vec<u8>, String)> {
+    let bytes = std::fs::read(path)?;
+    let text = ::std::fs::read_to_string(path)?;
+    Ok((bytes, text))
+}
+'''
+then.findings = [{ path = "src/adapters/file.rs", line = 2 }, { path = "src/adapters/file.rs", line = 3 }]
+
+[[scenarios]]
+id = "group"
+scenario = "Report both grouped helpers at their use sites."
+given.files.'src/lib.rs' = '''
+use std::fs::{read, read_to_string};
+pub fn load(path: &str) -> std::io::Result<String> {
+    let _bytes = read(path)?;
+    read_to_string(path)
+}
+'''
+then.findings = [{ path = "src/lib.rs", line = 3 }, { path = "src/lib.rs", line = 4 }]
+
+[[scenarios]]
+id = "renamed"
+scenario = "Renaming a module or taking a renamed helper as a function value preserves the obligation."
+given.files.'src/lib.rs' = '''
+use std::fs as disk;
+use ::std::fs::read_to_string as text;
+pub fn load(path: &str) -> std::io::Result<String> {
+    let _bytes = disk::read(path)?;
+    let load = text::<&str>;
+    load(path)
+}
+'''
+then.findings = [{ path = "src/lib.rs", line = 4 }, { path = "src/lib.rs", line = 5 }]
+
+[[scenarios]]
+id = "module"
+scenario = "Grouped self imports and ordinary module imports both expose the helpers."
+given.files.'src/lib.rs' = '''
+use std::fs;
+use std::fs::{self as disk, File};
+pub fn load(path: &str) -> std::io::Result<File> {
+    let _text = fs::read_to_string(path)?;
+    let _bytes = disk::read(path)?;
+    File::open(path)
+}
+'''
+then.findings = [{ path = "src/lib.rs", line = 4 }, { path = "src/lib.rs", line = 5 }]
+
+[[scenarios]]
+id = "wildcard"
+scenario = "A wildcard binds the bare helper."
+given.files.'src/lib.rs' = '''
+use std::fs::*;
+pub fn load(path: &str) -> std::io::Result<Vec<u8>> { read(path) }
+'''
+then.findings = [{ path = "src/lib.rs", line = 2 }]
+
+[[scenarios]]
+id = "limited"
+scenario = "Bound the read itself and refuse the extra byte before returning the data."
+given.files.'src/lib.rs' = '''
+use std::fs as disk;
+use std::io::{Error, Read, Result};
+pub fn load(path: &str, limit: u32) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    disk::File::open(path)?.take(u64::from(limit) + 1).read_to_end(&mut bytes)?;
+    if bytes.len() > usize::try_from(limit).map_err(Error::other)? {
+        return Err(Error::other("file exceeds byte limit"));
+    }
+    Ok(bytes)
+}
+'''
+
+[[scenarios]]
+id = "other-reads"
+scenario = "Other modules, reader methods and tests stay outside the whole-file API check."
+given.files.'src/lib.rs' = '''
+use std::io::Read;
+mod fs { pub fn read() -> u8 { 1 } }
+pub fn read(input: &mut impl Read) -> std::io::Result<usize> {
+    input.take(10).read(&mut [fs::read(); 10])
+}
+'''
+given.files.'src/file_test.rs' = 'pub fn fixture() -> std::io::Result<Vec<u8>> { std::fs::read("fixture") }'
