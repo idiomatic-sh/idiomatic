@@ -33,7 +33,7 @@ let failed = union(left=failure, right=catch-all);
 let bodies = select e.child as id from failed as a join "syntax-child" as e on a.id = e.parent where glob_any(e.field, "{expr,then-branch,loop-body}");
 let otherwise = select e.child as id from success as a join "syntax-child" as e on a.id = e.parent where glob_any(e.field, "{else-branch,let-else}");
 let missed = select e.child as id from ok as a join "syntax-child" as e on a.id = e.parent where glob_any(e.field, "{else-branch,let-else}");
-let recovery = select occurrence as id from "static-call" where glob_any(target, "{,*::}{or_else,unwrap_or_else,ok_or_else}");
+let recovery = select occurrence as id from "static-call" where glob_any(target, "{,*::}{or_else,unwrap_or_else}");
 let callbacks = select a.expression as id from recovery as c join "call-argument" as a on c.id = a.call where a.position = 1;
 let arms = union(left=bodies, right=otherwise);
 let recoveries = union(left=arms, right=callbacks);
@@ -144,7 +144,7 @@ let after-call = select body as id from repeated-targets;
 let lazy-callbacks = union(left=alternatives-by-name, right=after-call);
 let lazy-bodies = select e.child as id from lazy-callbacks as c join "syntax-child" as e on c.id = e.parent where e.field = "body";
 let lazy-methods = select e.child as id from lazy-bodies as b join "syntax-child" as e on b.id = e.parent where e.field = "name-ref";
-let alternate-methods = select d.id as id, d.file as file, d.span as span from optional as d join lazy-methods as m on d.id = m.id where not glob_any(d.target, "{compile_*,find_map,cmp,*_err}");
+let alternate-methods = select d.id as id, d.file as file, d.span as span from optional as d join lazy-methods as m on d.id = m.id where not glob_any(d.target, "{compile_*,find_map,cmp}");
 let recovered = union(left=retried-calls, right=alternate-methods);
 
 let iterations = select id from "syntax-tree" where kind = "for-expr";
@@ -756,11 +756,24 @@ pub trait Paths {
 pub fn read(p: &impl Paths) -> u8 {
     p.sorted().unwrap_or_else(|| p.scan())
 }
-pub fn check(p: &impl Paths) -> Result<u8, u8> {
-    p.sorted().ok_or_else(|| p.scan())
-}
 pub fn next(p: &impl Paths) -> Option<u8> {
     p.sorted().or_else(|| p.pushed())
 }
 '''
-then.findings = [{ path = "src/lib.rs", line = 7 }, { path = "src/lib.rs", line = 10 }, { path = "src/lib.rs", line = 13 }]
+then.findings = [{ path = "src/lib.rs", line = 7 }, { path = "src/lib.rs", line = 10 }]
+
+[[scenarios]]
+id = "propagate-error"
+scenario = "Turning absence into an error via ok_or_else propagates failure instead of retrying."
+given.files.'src/lib.rs' = '''
+pub struct Context;
+impl Context {
+    pub fn missing_err(&self) -> u8 { 1 }
+}
+fn missing() -> u8 { 1 }
+pub fn require(value: Option<u8>, ctx: &Context) -> Result<u8, u8> {
+    let first = value.ok_or_else(missing)?;
+    let second = Some(first).ok_or_else(|| ctx.missing_err())?;
+    Ok(second)
+}
+'''
