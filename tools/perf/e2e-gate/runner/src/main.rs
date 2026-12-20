@@ -192,8 +192,8 @@ struct ObsJson {
 #[derive(Clone, Deserialize)]
 struct ObsColJson {
     name: String,
-    #[allow(dead_code)]
-    kind: String,
+    #[serde(rename = "kind")]
+    _kind: String,
 }
 
 #[derive(Clone, Deserialize)]
@@ -201,12 +201,11 @@ struct ObsColJson {
 enum ObsProducerJson {
     Output {
         rule: String,
-        #[allow(dead_code)]
         output: String,
     },
     NoQuery {
-        #[allow(dead_code)]
-        rule: String,
+        #[serde(rename = "rule")]
+        _rule: String,
     },
 }
 
@@ -267,6 +266,7 @@ struct CanonicalFinding {
 #[derive(Serialize)]
 struct PassSummary {
     pass_name: String,
+    effective_workers: usize,
     rules_loaded: usize,
     files_listed: usize,
     wall_ms: f64,
@@ -274,6 +274,7 @@ struct PassSummary {
     rows_emitted: usize,
     canonical_findings: usize,
     canonical_dedup_findings: usize,
+    sha256_unsorted: String,
     sha256_all: String,
     sha256_dedup: String,
     unknowns: usize,
@@ -350,6 +351,7 @@ struct Cli {
     exclude_rules: BTreeSet<String>,
     source_language: String,
     py_target: String,
+    dump_unsorted_jsonl: Option<PathBuf>,
     dump_jsonl: Option<PathBuf>,
     dump_dedup_jsonl: Option<PathBuf>,
 }
@@ -378,6 +380,7 @@ fn parse_cli() -> Result<Cli, String> {
     let mut exclude_rules = BTreeSet::new();
     let mut source_language = String::from("recognized");
     let mut py_target = String::from("3.10");
+    let mut dump_unsorted_jsonl = None;
     let mut dump_jsonl = None;
     let mut dump_dedup_jsonl = None;
 
@@ -429,6 +432,7 @@ fn parse_cli() -> Result<Cli, String> {
             }
             "--source-language" => source_language = next(&mut i)?,
             "--py-target" => py_target = next(&mut i)?,
+            "--dump-unsorted-jsonl" => dump_unsorted_jsonl = Some(PathBuf::from(next(&mut i)?)),
             "--dump-jsonl" => dump_jsonl = Some(PathBuf::from(next(&mut i)?)),
             "--dump-dedup-jsonl" => dump_dedup_jsonl = Some(PathBuf::from(next(&mut i)?)),
             other => return Err(format!("unknown argument: {other}")),
@@ -475,6 +479,7 @@ fn parse_cli() -> Result<Cli, String> {
         exclude_rules,
         source_language,
         py_target,
+        dump_unsorted_jsonl,
         dump_jsonl,
         dump_dedup_jsonl,
     })
@@ -1309,13 +1314,54 @@ struct PassMeta<'a> {
     pass_name: &'a str,
     rules_loaded: usize,
     files_listed: usize,
+    dump_unsorted_jsonl: Option<&'a Path>,
     dump_jsonl: Option<&'a Path>,
     dump_dedup_jsonl: Option<&'a Path>,
 }
 
 struct PassTiming {
+    effective_workers: usize,
     wall_ms: f64,
     cpu_ms: f64,
+}
+
+/// The digest covers exactly the bytes of the optional JSONL dump, including each LF.
+struct FindingStream {
+    hasher: Sha256,
+    dump: Option<BufWriter<fs::File>>,
+}
+
+impl FindingStream {
+    fn new(path: Option<&Path>) -> Result<Self, String> {
+        let dump = path
+            .map(|path| {
+                fs::File::create(path)
+                    .map(BufWriter::new)
+                    .map_err(|err| format!("failed to create {}: {err}", path.display()))
+            })
+            .transpose()?;
+        Ok(Self {
+            hasher: Sha256::new(),
+            dump,
+        })
+    }
+
+    fn push(&mut self, line: &[u8]) -> Result<(), String> {
+        for bytes in [line, b"\n"] {
+            self.hasher.update(bytes);
+            if let Some(writer) = &mut self.dump {
+                writer.write_all(bytes).map_err(|err| err.to_string())?;
+            }
+        }
+        Ok(())
+    }
+
+    fn finish(mut self) -> Result<String, String> {
+        if let Some(writer) = &mut self.dump {
+            writer.flush().map_err(|err| err.to_string())?;
+        }
+        Ok(format!("{:x}", self.hasher.finalize()))
+    }
 }
 
 fn summarize_report(
@@ -1324,6 +1370,7 @@ fn summarize_report(
     answers: Vec<Result<QueryReport, ryo::query::QueryError>>,
     rounds: &[RoundTally],
 ) -> Result<PassSummary, String> {
+    let mut publication = FindingStream::new(meta.dump_unsorted_jsonl)?;
     let mut rows_emitted = 0usize;
     let mut canonical_lines: Vec<Vec<u8>> = Vec::new();
     let mut unknowns = 0usize;
@@ -1338,7 +1385,12 @@ fn summarize_report(
         match ans {
             Ok(report) => {
                 rows_emitted += report.rows.len();
-                for row in &report.rows {
+                for mut row in report.rows {
+                    // File IDs depend on scheduling. Retain the path and node position
+                    // in the single encoding shared by all three streams.
+                    if let Slot::Value(Cell::Node(node)) = &mut row.subject {
+                        node.id = (u64::from(node.id) & u64::from(u32::MAX)).into();
+                    }
                     let file = match &row.subject {
                         Slot::Value(Cell::File(fp)) => fp.as_ref().to_owned(),
                         other => format!("{other:?}"),
@@ -1360,7 +1412,9 @@ fn summarize_report(
                         start,
                         end,
                     };
-                    canonical_lines.push(serde_json::to_vec(&finding).map_err(|e| e.to_string())?);
+                    let line = serde_json::to_vec(&finding).map_err(|e| e.to_string())?;
+                    publication.push(&line)?;
+                    canonical_lines.push(line);
                 }
                 unknowns += report.unknowns.len();
                 for u in report.unknowns.iter().take(10) {
@@ -1395,40 +1449,22 @@ fn summarize_report(
         }
     }
 
+    let sha256_unsorted = publication.finish()?;
     canonical_lines.sort_unstable();
     let canonical_findings = canonical_lines.len();
-    let mut hasher_all = Sha256::new();
-    if let Some(path) = meta.dump_jsonl {
-        let mut w = BufWriter::new(fs::File::create(path).map_err(|e| e.to_string())?);
-        for line in &canonical_lines {
-            w.write_all(line).map_err(|e| e.to_string())?;
-            w.write_all(b"\n").map_err(|e| e.to_string())?;
-        }
-        w.flush().map_err(|e| e.to_string())?;
-    }
+    let mut all = FindingStream::new(meta.dump_jsonl)?;
     for line in &canonical_lines {
-        hasher_all.update(line);
-        hasher_all.update(b"\n");
+        all.push(line)?;
     }
-    let sha256_all = format!("{:x}", hasher_all.finalize());
+    let sha256_all = all.finish()?;
 
-    let mut dedup_lines = canonical_lines;
-    dedup_lines.dedup();
-    let canonical_dedup_findings = dedup_lines.len();
-    if let Some(path) = meta.dump_dedup_jsonl {
-        let mut w = BufWriter::new(fs::File::create(path).map_err(|e| e.to_string())?);
-        for line in &dedup_lines {
-            w.write_all(line).map_err(|e| e.to_string())?;
-            w.write_all(b"\n").map_err(|e| e.to_string())?;
-        }
-        w.flush().map_err(|e| e.to_string())?;
+    canonical_lines.dedup();
+    let canonical_dedup_findings = canonical_lines.len();
+    let mut dedup = FindingStream::new(meta.dump_dedup_jsonl)?;
+    for line in &canonical_lines {
+        dedup.push(line)?;
     }
-    let mut hasher_dedup = Sha256::new();
-    for line in &dedup_lines {
-        hasher_dedup.update(line);
-        hasher_dedup.update(b"\n");
-    }
-    let sha256_dedup = format!("{:x}", hasher_dedup.finalize());
+    let sha256_dedup = dedup.finish()?;
 
     let mut tally_reads = 0usize;
     let mut tally_files = 0usize;
@@ -1463,6 +1499,7 @@ fn summarize_report(
 
     Ok(PassSummary {
         pass_name: meta.pass_name.to_owned(),
+        effective_workers: timing.effective_workers,
         rules_loaded: meta.rules_loaded,
         files_listed: meta.files_listed,
         wall_ms: timing.wall_ms,
@@ -1470,6 +1507,7 @@ fn summarize_report(
         rows_emitted,
         canonical_findings,
         canonical_dedup_findings,
+        sha256_unsorted,
         sha256_all,
         sha256_dedup,
         unknowns,
@@ -1513,6 +1551,7 @@ fn run_once_cached<K: Instruments>(
 ) -> Result<PassSummary, String> {
     let regs = build_registrations(py_target, kit.clone())?;
     let pool = build_worker_pool(workers, kit.clone())?;
+    let effective_workers = usize::try_from(pool.workers().0).unwrap_or(1);
     let collector = TallyCollector::default();
 
     let t0 = Instant::now();
@@ -1532,7 +1571,16 @@ fn run_once_cached<K: Instruments>(
         .lock()
         .map_err(|_| "lock poisoned")?
         .clone();
-    summarize_report(meta, PassTiming { wall_ms, cpu_ms }, answers, &rounds)
+    summarize_report(
+        meta,
+        PassTiming {
+            effective_workers,
+            wall_ms,
+            cpu_ms,
+        },
+        answers,
+        &rounds,
+    )
 }
 
 fn run_once_uncached<K: Instruments>(
@@ -1544,6 +1592,7 @@ fn run_once_uncached<K: Instruments>(
 ) -> Result<PassSummary, String> {
     let regs = build_registrations(py_target, kit.clone())?;
     let pool = build_worker_pool(workers, kit.clone())?;
+    let effective_workers = usize::try_from(pool.workers().0).unwrap_or(1);
     let collector = TallyCollector::default();
 
     let t0 = Instant::now();
@@ -1563,7 +1612,16 @@ fn run_once_uncached<K: Instruments>(
         .lock()
         .map_err(|_| "lock poisoned")?
         .clone();
-    summarize_report(meta, PassTiming { wall_ms, cpu_ms }, answers, &rounds)
+    summarize_report(
+        meta,
+        PassTiming {
+            effective_workers,
+            wall_ms,
+            cpu_ms,
+        },
+        answers,
+        &rounds,
+    )
 }
 
 fn run_once<K: Instruments>(
@@ -2378,6 +2436,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         pass_name: pass1_name,
         rules_loaded,
         files_listed,
+        dump_unsorted_jsonl: cli.dump_unsorted_jsonl.as_deref(),
         dump_jsonl: cli.dump_jsonl.as_deref(),
         dump_dedup_jsonl: cli.dump_dedup_jsonl.as_deref(),
     };
@@ -2403,6 +2462,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             pass_name: "warm",
             rules_loaded,
             files_listed,
+            dump_unsorted_jsonl: None,
             dump_jsonl: None,
             dump_dedup_jsonl: None,
         };
@@ -2430,6 +2490,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 mod tests {
     use super::*;
     use instrumentation::recording::{Recorder, ThreadSnapshot};
+    use ryo::query::{
+        ByteSpan, CellNode, EmittedColumn, EmittedRow, MemoryBudget, NodeFile, Place, RowKey,
+        RowLimit, RunRequest, Runner,
+    };
 
     /// Single test-only `Instruments` enum so unit tests exercise both silent (`Off`) and
     /// `Recorder` instrumentation without duplicating full 9-language debuginfo instantiations.
@@ -2465,6 +2529,179 @@ mod tests {
                 recorder.outcome(point, outcome);
             }
         }
+    }
+
+    fn emitted_row(rule: &str, subject: Cell) -> EmittedRow {
+        EmittedRow {
+            rule: rule_id(rule).expect("rule"),
+            subject: Slot::Value(subject),
+            key: RowKey(vec![]),
+            place: Place::Missing,
+            columns: vec![EmittedColumn {
+                name: ColumnName::from("span".to_owned()),
+                value: Slot::Value(Cell::Span(ByteSpan {
+                    start: 17.into(),
+                    end: 23.into(),
+                })),
+            }],
+        }
+    }
+
+    fn summarize_rows(reports: Vec<Vec<EmittedRow>>, dir: &Path) -> PassSummary {
+        summarize_report(
+            &PassMeta {
+                pass_name: "publication",
+                rules_loaded: 2,
+                files_listed: 1,
+                dump_unsorted_jsonl: Some(&dir.join("publication")),
+                dump_jsonl: Some(&dir.join("sorted")),
+                dump_dedup_jsonl: Some(&dir.join("dedup")),
+            },
+            PassTiming {
+                effective_workers: 1,
+                wall_ms: 0.0,
+                cpu_ms: 0.0,
+            },
+            reports
+                .into_iter()
+                .map(|rows| {
+                    Ok(QueryReport {
+                        rows,
+                        ..QueryReport::default()
+                    })
+                })
+                .collect(),
+            &[],
+        )
+        .expect("summarize reports")
+    }
+
+    #[test]
+    fn publication_follows_sdk_reports_and_rows_before_sort_and_dedup() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let file = Cell::File(FilePath::from("lib.rs".to_owned()));
+        let a = emitted_row("a", file.clone());
+        let b = emitted_row("b", file);
+        let summary = summarize_rows(vec![vec![b.clone(), a], vec![b]], tmp.path());
+        let a = r#"{"rule":"a","file":"lib.rs","start":17,"end":23}"#;
+        let b = r#"{"rule":"b","file":"lib.rs","start":17,"end":23}"#;
+        for (name, digest, expected) in [
+            (
+                "publication",
+                summary.sha256_unsorted,
+                format!("{b}\n{a}\n{b}\n"),
+            ),
+            ("sorted", summary.sha256_all, format!("{a}\n{b}\n{b}\n")),
+            ("dedup", summary.sha256_dedup, format!("{a}\n{b}\n")),
+        ] {
+            assert_eq!(
+                fs::read_to_string(tmp.path().join(name)).expect("dump"),
+                expected
+            );
+            assert_eq!(digest, format!("{:x}", Sha256::digest(expected.as_bytes())));
+        }
+    }
+
+    #[test]
+    fn every_row_preserves_cross_file_node_publication_order() {
+        let root = tempfile::tempdir().expect("JSON corpus");
+        for path in ["c.json", "a.json", "b.json"] {
+            fs::write(root.path().join(path), "[1]").expect("write JSON");
+        }
+        // Read both sides of the join so it cannot become an existence check.
+        // Each file has one number at the same span, so all three matches for
+        // each left-hand node are identical, including the right-hand span.
+        let query = r#"let numbers = select id, kind, span from "syntax-tree" where kind = "number";
+let matches = select l.id as id, r.span as span from numbers as l join numbers as r on l.kind = r.kind;
+emit matches subject "id" key("id");"#;
+        let run = |workers| {
+            let recorder = Recorder::default();
+            let kit = TestKit::Record(recorder.clone());
+            let runner = Runner::instrumented(
+                build_registrations("3.10", kit.clone()).expect("registrations"),
+                build_worker_pool(workers, kit).expect("pool"),
+                MemoryBudget::Unbounded,
+            );
+            let report = runner
+                .run(RunRequest {
+                    root: root.path().to_owned(),
+                    queries: vec![RyoQlQuery::try_from(query).expect("query")],
+                    limit: RowLimit::from(100_usize),
+                })
+                .expect("run");
+            // Cross-file publication uses NodeOrigin::InCell. Lint would keep only
+            // one of the three rows per key, whereas Runner::run keeps every row.
+            assert!(recorded_count(&recorder, "cross_file.evaluate.publish") > 0);
+            assert!(report.unread.is_empty());
+            assert_eq!(report.rows.len(), 9);
+            let paths = ["a.json", "b.json", "c.json"];
+            let mut file_ids = BTreeSet::new();
+            let mut findings = Vec::new();
+            for (path, copies) in paths.iter().zip(report.rows.as_chunks::<3>().0) {
+                assert_eq!(copies[0], copies[1]);
+                assert_eq!(copies[1], copies[2]);
+                for row in copies {
+                    let [
+                        Slot::Value(Cell::Node(node)),
+                        span @ Slot::Value(Cell::Span(_)),
+                        ..,
+                    ] = row.cells.as_slice()
+                    else {
+                        panic!("expected node and span in {row:?}");
+                    };
+                    assert_eq!(
+                        node.file,
+                        NodeFile::Known(FilePath::from((*path).to_owned()))
+                    );
+                    file_ids.insert(u64::from(node.id) >> 32);
+                    findings.push(EmittedRow {
+                        rule: rule_id("numbers").unwrap(),
+                        subject: row.cells[0].clone(),
+                        key: RowKey(vec![row.cells[0].clone()]),
+                        place: Place::Missing,
+                        columns: vec![EmittedColumn {
+                            name: ColumnName::from("span".to_owned()),
+                            value: span.clone(),
+                        }],
+                    });
+                }
+            }
+            assert_eq!(file_ids.len(), 3);
+            let dumps = tempfile::tempdir().unwrap();
+            let summary = summarize_rows(vec![findings], dumps.path());
+            assert_eq!(summary.canonical_findings, 9);
+            assert_eq!(summary.canonical_dedup_findings, 3);
+            let publication = fs::read_to_string(dumps.path().join("publication")).unwrap();
+            // Identical trees give the number the same local position in each file.
+            for (i, line) in publication.lines().enumerate() {
+                let finding: serde_json::Value = serde_json::from_str(line).unwrap();
+                let subject = Slot::Value(Cell::Node(CellNode {
+                    id: 3_u64.into(),
+                    file: NodeFile::Known(FilePath::from(paths[i / 3].to_owned())),
+                }));
+                assert_eq!(finding["file"], format!("{subject:?}"));
+            }
+            (publication, summary.sha256_unsorted, summary.sha256_all)
+        };
+        assert_eq!(run(1), run(10));
+    }
+
+    #[test]
+    fn publication_masks_only_node_file_id_bits() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let digest = |id: u64, path: &str| {
+            let node = Cell::Node(CellNode {
+                id: id.into(),
+                file: NodeFile::Known(FilePath::from(path.to_owned())),
+            });
+            let summary = summarize_rows(vec![vec![emitted_row("a", node)]], tmp.path());
+            assert_eq!(summary.sha256_unsorted, summary.sha256_all);
+            summary.sha256_unsorted
+        };
+        let original = digest(0x1234_5678_ffff_0001, "lib.rs");
+        assert_eq!(original, digest(0xabcd_ef01_ffff_0001, "lib.rs"));
+        assert_ne!(original, digest(0x1234_5678_7fff_0001, "lib.rs"));
+        assert_ne!(original, digest(0x1234_5678_ffff_0001, "main.rs"));
     }
 
     #[test]
@@ -2558,6 +2795,7 @@ mod tests {
                 pass_name: "match-file",
                 rules_loaded: 1,
                 files_listed: 2,
+                dump_unsorted_jsonl: None,
                 dump_jsonl: None,
                 dump_dedup_jsonl: None,
             },
@@ -2670,6 +2908,7 @@ mod tests {
                 pass_name: rule,
                 rules_loaded: 1,
                 files_listed: files.len(),
+                dump_unsorted_jsonl: None,
                 dump_jsonl: None,
                 dump_dedup_jsonl: None,
             },
@@ -2703,6 +2942,7 @@ mod tests {
             pass_name: "list-files",
             rules_loaded: 1,
             files_listed: files.len(),
+            dump_unsorted_jsonl: None,
             dump_jsonl: None,
             dump_dedup_jsonl: None,
         };

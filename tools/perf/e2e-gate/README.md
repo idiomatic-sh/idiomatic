@@ -7,8 +7,8 @@ Automated end-to-end regression gate verifying exact oracle finding parity, boun
 ## Usage
 
 ```bash
-# Build the pure-Rust release harness (tools/perf/e2e-gate/runner/Cargo.toml) and run the fast gate:
-cargo run --release --manifest-path tools/perf/e2e-gate/runner/Cargo.toml --features jemalloc -- gate --fast
+# Build the pure-Rust release harness (tools/perf/e2e-gate/runner/Cargo.toml) and run the default gate:
+cargo run --release --manifest-path tools/perf/e2e-gate/runner/Cargo.toml --features jemalloc -- gate
 
 # Full symmetric giant matrix (django, dagster, ruff, polars, vscode, typescript, tastemaker-on-ryo; 1w + 10w cold + warm):
 cargo run --release --manifest-path tools/perf/e2e-gate/runner/Cargo.toml --features jemalloc -- gate --full
@@ -25,7 +25,7 @@ cargo run --release --manifest-path tools/perf/e2e-gate/runner/Cargo.toml --feat
 cargo run --release --manifest-path tools/perf/e2e-gate/runner/Cargo.toml --features jemalloc -- gate --incremental --incremental-scope full --target polars
 
 # Emit Asymptote Bencher Metric Format (BMF) JSON to stdout:
-cargo run --release --manifest-path tools/perf/e2e-gate/runner/Cargo.toml --features jemalloc -- gate --fast --bmf
+cargo run --release --manifest-path tools/perf/e2e-gate/runner/Cargo.toml --features jemalloc -- gate --bmf
 
 # Build manually with jemalloc (or set CARGO_TARGET_DIR):
 cargo build --manifest-path tools/perf/e2e-gate/runner/Cargo.toml --release --features jemalloc
@@ -33,6 +33,34 @@ cargo build --manifest-path tools/perf/e2e-gate/runner/Cargo.toml --release --fe
 # Explicit binary / evidence paths (or set RYO_EVIDENCE_ROOT, RYO_TARGETS_CACHE):
 e2e-shootout gate --binary path/to/e2e-shootout --evidence-root path/to/build
 ```
+
+## Publication order
+
+The full gate compares the cold 1-worker and multi-worker JSONL streams byte
+for byte, including repeated findings. A mismatch reports the first zero-based
+index and both entries. Warm runs must also match the cold publication hash.
+These checks run independently of sorted oracle tolerances and deduplication.
+
+Both streams use the same JSONL encoding. For a node subject, the upper 32
+bits of its packed ID identify the file within a run and can change with
+worker scheduling. The runner clears those bits before writing or hashing
+either stream. It retains the lower 32 bits (the node position) and the
+reported file path when known. File subjects are unchanged.
+
+The gate recomputes each cold hash from the exact publication dump bytes,
+including the final newline, and checks it against the child summary. With
+`--workers 1`, it still checks the warm hash and any configured pins but
+skips the cross-worker comparison.
+
+To capture an order baseline, run `e2e-shootout gate --full --report-dir <dir>`.
+After verifying the worker runs agree, copy the target's cold `sha256_unsorted`
+from `report.json` into its table in `budgets.toml`.
+
+For a row-level oracle, pass `--dump-unsorted-jsonl <path>` to a direct
+`e2e-shootout` invocation alongside `--dump-jsonl <sorted-path>`. Set
+`unsorted_oracle_rel` to the publication file's path relative to the evidence
+root. Both order pins are optional. The gate checks each configured pin and
+continues to use `oracle_rel` for the existing sorted comparison.
 
 ## Python benchmark coverage
 

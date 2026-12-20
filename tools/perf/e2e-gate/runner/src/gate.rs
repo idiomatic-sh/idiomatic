@@ -4,7 +4,7 @@
 //! `ruff_oracle.py`, `torture.py`) directly inside the `e2e-shootout` binary via `e2e-shootout gate`.
 
 use crate::torture;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
@@ -50,12 +50,14 @@ const PUBLIC_NIGHTLY_REPOS: [(&str, &str, &str); 3] = [
 /// Deserialized summary emitted by one isolated `e2e-shootout` child invocation.
 #[derive(Debug, Deserialize)]
 pub struct ChildSummary {
+    pub effective_workers: usize,
     pub rules_loaded: usize,
     pub files_listed: usize,
     pub wall_ms: f64,
     pub cpu_ms: f64,
     pub rows_emitted: usize,
     pub sha256_all: String,
+    pub sha256_unsorted: String,
     #[serde(default)]
     pub unknowns: usize,
     #[serde(default)]
@@ -138,7 +140,10 @@ pub struct GateRow {
     pub rss_budget_mb: f64,
     pub det: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub effective_workers: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub sha256_all: Option<String>,
+    pub sha256_unsorted: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unknowns: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -186,6 +191,9 @@ struct TargetConfig {
     request_rel: Option<String>,
     #[serde(default)]
     oracle_rel: Option<String>,
+    unsorted_oracle_rel: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_publication_pin")]
+    sha256_unsorted: Option<String>,
     #[serde(default)]
     tastemaker_pack_rel: Option<String>,
     #[serde(default)]
@@ -230,6 +238,25 @@ struct TargetConfig {
     max_inc_full_wall_s: Option<f64>,
     #[serde(default)]
     max_inc_full_rss_mb: Option<f64>,
+}
+
+fn deserialize_publication_pin<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
+    let pin = String::deserialize(deserializer)?;
+    if !valid_sha256(&pin) {
+        return Err(serde::de::Error::custom(
+            "sha256_unsorted must contain exactly 64 lowercase hex characters",
+        ));
+    }
+    Ok(Some(pin))
+}
+
+fn valid_sha256(digest: &str) -> bool {
+    digest.len() == 64
+        && digest
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 fn default_true() -> bool {
@@ -372,13 +399,16 @@ pub fn parse_summary(stdout: &str, label: &str) -> Result<ChildSummary, String> 
         if trimmed.starts_with('{') {
             let summary = serde_json::from_str::<ChildSummary>(trimmed)
                 .map_err(|err| format!("{label}: malformed JSON summary: {err}"))?;
-            if summary.sha256_all.len() != 64
-                || !summary.sha256_all.bytes().all(|b| b.is_ascii_hexdigit())
-            {
-                return Err(format!(
-                    "{label}: invalid sha256_all digest {:?}",
-                    summary.sha256_all
-                ));
+            if summary.effective_workers == 0 {
+                return Err(format!("{label}: effective_workers must be >= 1"));
+            }
+            for (field, digest) in [
+                ("sha256_all", &summary.sha256_all),
+                ("sha256_unsorted", &summary.sha256_unsorted),
+            ] {
+                if !valid_sha256(digest) {
+                    return Err(format!("{label}: invalid {field} digest {digest:?}"));
+                }
             }
             return Ok(summary);
         }
@@ -1369,6 +1399,54 @@ fn compare_oracle(
     Ok(compare_finding_lines(&actual, &oracle, dedup))
 }
 
+fn publication_entry(line: Option<&str>) -> String {
+    match line {
+        None => String::from("<end of stream>"),
+        Some(line) => line
+            .strip_suffix('\n')
+            .map_or_else(|| format!("{line} (no newline)"), str::to_owned),
+    }
+}
+
+/// Compare complete JSONL records, retaining duplicates and even the final newline.
+fn compare_publications(actual: &str, expected: &str) -> Result<(), String> {
+    let mut actual = actual.split_inclusive('\n');
+    let mut expected = expected.split_inclusive('\n');
+    let mut index = 0;
+    loop {
+        match (actual.next(), expected.next()) {
+            (None, None) => return Ok(()),
+            (Some(a), Some(b)) if a == b => index += 1,
+            (a, b) => {
+                return Err(format!(
+                    "unsorted publication mismatch at index {index} (zero-based): actual={} expected={}",
+                    publication_entry(a),
+                    publication_entry(b)
+                ));
+            }
+        }
+    }
+}
+
+fn read_publication(path: &Path) -> Result<String, String> {
+    fs::read_to_string(path).map_err(|err| format!("failed to read {}: {err}", path.display()))
+}
+
+fn check_publication_digest(
+    label: &str,
+    stream: &str,
+    reported: &str,
+    failures: &mut Vec<String>,
+) -> String {
+    let digest = format!("{:x}", Sha256::digest(stream.as_bytes()));
+    if digest != reported {
+        failures.push(format!(
+            "{label}: unsorted SHA-256 mismatch: dump={digest} summary={reported}"
+        ));
+    }
+    digest
+}
+
 fn snapshot_ryopacks(cache_dir: &Path) -> BTreeMap<String, (u64, u128)> {
     let packs_dir = cache_dir.join("packs");
     let mut snap = BTreeMap::new();
@@ -1441,25 +1519,45 @@ fn pick_incremental_file(cold_jsonl: &Path, repo_root: &Path) -> Option<String> 
 // Per-target evaluation
 // ---------------------------------------------------------------------------
 
-#[allow(clippy::too_many_arguments)]
-fn evaluate_target(
-    name: &str,
-    cfg: &TargetConfig,
-    binary: &Path,
-    gate_dir: &Path,
-    evidence_root: Option<&Path>,
-    targets_cache: &Path,
-    py_pack: &Path,
-    rs_pack: &Path,
-    ts_pack: &Path,
+struct GateRun<'a> {
+    binary: &'a Path,
+    gate_dir: &'a Path,
+    evidence_root: Option<&'a Path>,
+    targets_cache: &'a Path,
+    py_pack: &'a Path,
+    rs_pack: &'a Path,
+    ts_pack: &'a Path,
     workers: usize,
     include_1w: bool,
     include_incremental: bool,
-    incremental_scope: &str,
-    work_dir: &Path,
+    incremental_scope: &'a str,
+    work_dir: &'a Path,
     multiworker_wall_scale: f64,
     single_wall_scale: f64,
+}
+
+fn evaluate_target(
+    name: &str,
+    cfg: &TargetConfig,
+    run: &GateRun<'_>,
+    mut run_child: impl FnMut(&Path, &[String]) -> Result<ChildRun, String>,
 ) -> Result<(Vec<GateRow>, Vec<String>), String> {
+    let GateRun {
+        binary,
+        gate_dir,
+        evidence_root,
+        targets_cache,
+        py_pack,
+        rs_pack,
+        ts_pack,
+        workers,
+        include_1w,
+        include_incremental,
+        incremental_scope,
+        work_dir,
+        multiworker_wall_scale,
+        single_wall_scale,
+    } = *run;
     let (base_args, mut oracle_path) = build_base_args(
         cfg,
         evidence_root,
@@ -1474,6 +1572,7 @@ fn evaluate_target(
     let mut rows = Vec::new();
 
     let dump_10w = work_dir.join(format!("{name}_{workers}w.jsonl"));
+    let publication = work_dir.join(format!("{name}_{workers}w.unsorted.jsonl"));
     let cache_dir = work_dir.join(format!("cache_{name}"));
     let _ = fs::remove_dir_all(&cache_dir);
 
@@ -1487,6 +1586,8 @@ fn evaluate_target(
             cache_dir.display().to_string(),
             String::from("--dump-jsonl"),
             dump_10w.display().to_string(),
+            String::from("--dump-unsorted-jsonl"),
+            publication.display().to_string(),
         ]);
         let r_cold = run_child(binary, &cold_args)?;
         if r_cold.rc != 0 {
@@ -1523,6 +1624,31 @@ fn evaluate_target(
             ));
         }
 
+        let cold_stream = read_publication(&publication)?;
+        let cold_label = format!("{name} cold {workers}w");
+        let cold_digest = check_publication_digest(
+            &cold_label,
+            &cold_stream,
+            &p_cold.sha256_unsorted,
+            &mut failures,
+        );
+        if let Some(expected) = &cfg.sha256_unsorted
+            && cold_digest != *expected
+        {
+            failures.push(format!(
+                "{cold_label}: unsorted oracle SHA-256 mismatch: actual={cold_digest} expected={expected}"
+            ));
+        }
+        if let Some(rel) = &cfg.unsorted_oracle_rel {
+            let result = evidence_root
+                .ok_or_else(|| String::from("evidence root missing"))
+                .and_then(|root| read_publication(&root.join(rel)))
+                .and_then(|oracle| compare_publications(&cold_stream, &oracle));
+            if let Err(err) = result {
+                failures.push(format!("{cold_label} vs oracle {rel}: {err}"));
+            }
+        }
+
         let cold_wall_budget = cfg.max_cold_10w_wall_s * multiworker_wall_scale;
         let cold_rss_budget = cfg.max_cold_10w_rss_mb;
         let mut cold_ok = true;
@@ -1545,6 +1671,7 @@ fn evaluate_target(
             ));
         }
 
+        let cold_workers = p_cold.effective_workers;
         rows.push(GateRow {
             target: name.to_owned(),
             pass: format!("cold {workers}w"),
@@ -1559,7 +1686,9 @@ fn evaluate_target(
             rss_mb: cold_rss_mb,
             rss_budget_mb: cold_rss_budget,
             det: String::from("base"),
+            effective_workers: Some(cold_workers),
             sha256_all: Some(p_cold.sha256_all.clone()),
+            sha256_unsorted: cold_digest.clone(),
             unknowns: Some(p_cold.unknowns),
             unread: Some(p_cold.unread),
             ok: cold_ok && failures.is_empty(),
@@ -1597,8 +1726,15 @@ fn evaluate_target(
             && p_warm.unknowns <= cfg.max_unknowns
             && p_warm.unread == 0
             && p_warm.refused_error.is_none();
+        let warm_order = p_warm.sha256_unsorted == cold_digest;
+        if !warm_order {
+            failures.push(format!(
+                "{name} warm {workers}w: unsorted SHA-256 mismatch: warm={} cold={}",
+                p_warm.sha256_unsorted, cold_digest
+            ));
+        }
         let warm_cache_hit = p_warm.tally_files == 0 && p_warm.tally_evaluated == 0;
-        let mut warm_ok = true;
+        let mut warm_ok = warm_order;
         if !warm_det {
             warm_ok = false;
             failures.push(format!(
@@ -1650,12 +1786,14 @@ fn evaluate_target(
             process_cpu_s: p_warm.proc_cpu_s,
             rss_mb: warm_rss_mb,
             rss_budget_mb: warm_rss_budget,
-            det: String::from(if warm_det && warm_cache_hit {
+            det: String::from(if warm_det && warm_order && warm_cache_hit {
                 "100% hit"
             } else {
                 "FAIL"
             }),
+            effective_workers: Some(p_warm.effective_workers),
             sha256_all: Some(p_warm.sha256_all),
+            sha256_unsorted: p_warm.sha256_unsorted,
             unknowns: Some(p_warm.unknowns),
             unread: Some(p_warm.unread),
             ok: warm_ok,
@@ -1903,7 +2041,9 @@ fn evaluate_target(
                 rss_mb: inc_rss_mb,
                 rss_budget_mb: inc_rss_budget,
                 det: String::from(if inc_ok { det_label } else { "FAIL" }),
+                effective_workers: Some(p_inc.effective_workers),
                 sha256_all: Some(p_inc.sha256_all),
+                sha256_unsorted: p_inc.sha256_unsorted,
                 unknowns: Some(p_inc.unknowns),
                 unread: Some(p_inc.unread),
                 ok: inc_ok,
@@ -1928,7 +2068,13 @@ fn evaluate_target(
         // 4. Optional cold 1-worker pass verifying 1w == Nw determinism.
         if include_1w && workers > 1 {
             let mut w1_args = base_args.clone();
-            w1_args.extend([String::from("--workers"), String::from("1")]);
+            let publication_1w = work_dir.join(format!("{name}_1w.unsorted.jsonl"));
+            w1_args.extend([
+                String::from("--workers"),
+                String::from("1"),
+                String::from("--dump-unsorted-jsonl"),
+                publication_1w.display().to_string(),
+            ]);
             let r_1w = run_child(binary, &w1_args)?;
             if r_1w.rc != 0 {
                 failures.push(format!(
@@ -1950,7 +2096,19 @@ fn evaluate_target(
                 && p_1w.unknowns <= cfg.max_unknowns
                 && p_1w.unread == 0
                 && p_1w.refused_error.is_none();
-            let mut w1_ok = true;
+            let stream_1w = read_publication(&publication_1w)?;
+            let digest_1w = check_publication_digest(
+                &format!("{name} cold 1w"),
+                &stream_1w,
+                &p_1w.sha256_unsorted,
+                &mut failures,
+            );
+            let order = compare_publications(&stream_1w, &cold_stream);
+            let order_ok = order.is_ok() && digest_1w == p_1w.sha256_unsorted;
+            let mut w1_ok = order_ok;
+            if let Err(err) = order {
+                failures.push(format!("{name} 1w vs {workers}w: {err}"));
+            }
             if w1_rss_mb <= 0.0 {
                 w1_ok = false;
                 failures.push(format!(
@@ -1993,8 +2151,18 @@ fn evaluate_target(
                 process_cpu_s: p_1w.proc_cpu_s,
                 rss_mb: w1_rss_mb,
                 rss_budget_mb: cfg.max_cold_1w_rss_mb,
-                det: String::from(if det_1w { "1w==10w" } else { "FAIL" }),
+                det: if det_1w && order_ok {
+                    if cold_workers > 1 {
+                        format!("1w=={cold_workers}w")
+                    } else {
+                        String::from("1w==1w (clamped)")
+                    }
+                } else {
+                    String::from("FAIL")
+                },
+                effective_workers: Some(p_1w.effective_workers),
                 sha256_all: Some(p_1w.sha256_all),
+                sha256_unsorted: digest_1w,
                 unknowns: Some(p_1w.unknowns),
                 unread: Some(p_1w.unread),
                 ok: w1_ok,
@@ -2375,6 +2543,22 @@ fn print_table(rows: &[GateRow], total_wall_s: f64) {
     println!("Total gate wall time: {total_wall_s:.2}s (units: seconds, MB = 1024 KiB)");
 }
 
+fn nightly_effective_workers(rows: &[GateRow], requested: usize) -> usize {
+    rows.iter()
+        .filter(|row| row.pass.starts_with("cold ") && row.pass != "cold 1w")
+        .filter_map(|row| row.effective_workers)
+        .min()
+        .unwrap_or(requested)
+}
+
+fn nightly_determinism(workers: usize) -> String {
+    if workers <= 1 {
+        String::from("cold 1w==warm 1w")
+    } else {
+        format!("1w=={workers}w==warm")
+    }
+}
+
 /// Entrypoint for `e2e-shootout gate [...]`.
 pub fn run_gate(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
     let cli = parse_gate_cli(&args)?;
@@ -2469,22 +2653,35 @@ pub fn run_gate(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
     let targets_cache = discover_targets_cache(cli.targets_cache.as_deref());
     let workers = cli.workers.unwrap_or(config.defaults.workers);
 
+    let evidence_root = discover_evidence_root(cli.evidence_root.as_deref(), &repo_root);
+    let t_start = Instant::now();
+    let work = tempfile::Builder::new().prefix("ryo-e2e-gate-").tempdir()?;
+    let mut all_rows = Vec::new();
+    let mut all_failures = Vec::new();
+    let mut run = GateRun {
+        binary: &binary,
+        gate_dir: &gate_dir,
+        evidence_root: evidence_root.as_deref(),
+        targets_cache: &targets_cache,
+        py_pack: &py_pack,
+        rs_pack: &rs_pack,
+        ts_pack: &ts_pack,
+        workers,
+        include_1w: cli.nightly || cli.full,
+        include_incremental: !cli.nightly && cli.incremental,
+        incremental_scope: &cli.incremental_scope,
+        work_dir: work.path(),
+        multiworker_wall_scale: 1.0,
+        single_wall_scale: 1.0,
+    };
+
     if cli.nightly {
-        let evidence_root = discover_evidence_root(cli.evidence_root.as_deref(), &repo_root);
-        let t_start = Instant::now();
-        let mut all_rows = Vec::new();
-        let mut all_failures = Vec::new();
         let effective_cpus =
             std::thread::available_parallelism().map_or(workers, std::num::NonZeroUsize::get);
-        let wall_scale = if effective_cpus < workers {
-            (workers as f64 / effective_cpus as f64).max(1.0)
-        } else {
-            1.0
-        };
-        let single_wall_scale = if effective_cpus < workers { 1.5 } else { 1.0 };
-        let work = tempfile::Builder::new()
-            .prefix("ryo-e2e-nightly-")
-            .tempdir()?;
+        if effective_cpus < workers {
+            run.multiworker_wall_scale = workers as f64 / effective_cpus as f64;
+            run.single_wall_scale = 1.5;
+        }
         let corpus_source = if let Some(ref ev_root) = evidence_root {
             let selected = if cli.targets.is_empty() {
                 config.defaults.full_targets.clone()
@@ -2496,24 +2693,7 @@ pub fn run_gate(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
                     all_failures.push(format!("unknown target {name:?}"));
                     continue;
                 };
-                match evaluate_target(
-                    name,
-                    cfg,
-                    &binary,
-                    &gate_dir,
-                    Some(ev_root.as_path()),
-                    &targets_cache,
-                    &py_pack,
-                    &rs_pack,
-                    &ts_pack,
-                    workers,
-                    true,
-                    false,
-                    &cli.incremental_scope,
-                    work.path(),
-                    wall_scale,
-                    single_wall_scale,
-                ) {
+                match evaluate_target(name, cfg, &run, run_child) {
                     Ok((rows, failures)) => {
                         all_rows.extend(rows);
                         all_failures.extend(failures);
@@ -2529,7 +2709,7 @@ pub fn run_gate(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
                 &rs_pack,
                 &ts_pack,
                 &work.path().join("torture"),
-                single_wall_scale,
+                run.single_wall_scale,
             ) {
                 Ok((t_rows, t_failures, _)) => {
                     all_rows.extend(t_rows);
@@ -2566,24 +2746,7 @@ pub fn run_gate(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
                     }
                 };
                 cfg.repo_path_override = Some(repo_dir);
-                match evaluate_target(
-                    name,
-                    &cfg,
-                    &binary,
-                    &gate_dir,
-                    None,
-                    &targets_cache,
-                    &py_pack,
-                    &rs_pack,
-                    &ts_pack,
-                    workers,
-                    true,
-                    false,
-                    &cli.incremental_scope,
-                    work.path(),
-                    wall_scale,
-                    single_wall_scale,
-                ) {
+                match evaluate_target(name, &cfg, &run, run_child) {
                     Ok((rows, failures)) => {
                         all_rows.extend(rows);
                         all_failures.extend(failures);
@@ -2622,13 +2785,14 @@ pub fn run_gate(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
             println!("{}", serde_json::to_string_pretty(&format_bmf(&all_rows))?);
         } else {
             println!(
-                "NIGHTLY E2E GATE PASSED ({corpus_source}): 100% parity, 0 errors/unread, 100% 1w==10w==warm SHA-256 determinism, all wall/RSS budgets met."
+                "NIGHTLY E2E GATE PASSED ({corpus_source}): 100% parity, 0 errors/unread, 100% {} SHA-256 determinism, all wall/RSS budgets met.",
+                nightly_determinism(nightly_effective_workers(&all_rows, workers))
             );
         }
         return Ok(());
     }
 
-    let evidence_root = discover_evidence_root(cli.evidence_root.as_deref(), &repo_root).ok_or(
+    let evidence_root = evidence_root.as_deref().ok_or(
         "evidence corpus root not found; pass --evidence-root <path> or set RYO_EVIDENCE_ROOT",
     )?;
     let selected: Vec<String> = if !cli.targets.is_empty() {
@@ -2652,33 +2816,12 @@ pub fn run_gate(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
         config.defaults.fast_targets.clone()
     };
 
-    let t_start = Instant::now();
-    let work = tempfile::Builder::new().prefix("ryo-e2e-gate-").tempdir()?;
-    let mut all_rows = Vec::new();
-    let mut all_failures = Vec::new();
     for name in &selected {
         let Some(cfg) = config.targets.get(name) else {
             all_failures.push(format!("unknown target {name:?}"));
             continue;
         };
-        match evaluate_target(
-            name,
-            cfg,
-            &binary,
-            &gate_dir,
-            Some(evidence_root.as_path()),
-            &targets_cache,
-            &py_pack,
-            &rs_pack,
-            &ts_pack,
-            workers,
-            cli.full,
-            cli.incremental,
-            &cli.incremental_scope,
-            work.path(),
-            1.0,
-            1.0,
-        ) {
+        match evaluate_target(name, cfg, &run, run_child) {
             Ok((rows, failures)) => {
                 all_rows.extend(rows);
                 all_failures.extend(failures);
@@ -2777,6 +2920,8 @@ mod tests {
             files_rel: None,
             request_rel: Some(String::from("original.json")),
             oracle_rel: None,
+            unsorted_oracle_rel: None,
+            sha256_unsorted: None,
             tastemaker_pack_rel: None,
             subset: None,
             use_python_pack: true,
@@ -3024,7 +3169,9 @@ mod tests {
             rss_mb: 3800.0,
             rss_budget_mb: 5050.0,
             det: String::from("base"),
+            effective_workers: Some(10),
             sha256_all: Some(String::from("deadbeef")),
+            sha256_unsorted: String::from("abcd"),
             unknowns: Some(0),
             unread: Some(0),
             ok: true,
@@ -3110,6 +3257,262 @@ mod tests {
                 .expect("pack")
                 .is_file()
         );
+    }
+
+    #[test]
+    fn nightly_summary_only_claims_worker_counts_compared() {
+        assert_eq!(nightly_determinism(1), "cold 1w==warm 1w");
+        assert_eq!(nightly_determinism(4), "1w==4w==warm");
+    }
+
+    #[test]
+    fn clamped_worker_pool_does_not_claim_unverified_parallel_determinism() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let mut budgets: BudgetsFile =
+            toml::from_str(&fs::read_to_string("../budgets.toml").unwrap()).unwrap();
+        let mut cfg = budgets.targets.remove("polars").unwrap();
+        cfg.repo_path_override = Some(dir.to_owned());
+        cfg.expected_rules = Some(1);
+        cfg.sha256_unsorted = Some(format!("{:x}", Sha256::digest(PUBLICATION)));
+        let run = GateRun {
+            binary: dir,
+            gate_dir: dir,
+            evidence_root: Some(dir),
+            targets_cache: dir,
+            py_pack: dir,
+            rs_pack: dir,
+            ts_pack: dir,
+            workers: 10,
+            include_1w: true,
+            include_incremental: false,
+            incremental_scope: "file",
+            work_dir: dir,
+            multiworker_wall_scale: 1.0,
+            single_wall_scale: 1.0,
+        };
+        let child = |_: &Path, args: &[String]| {
+            if let Some(pair) = args
+                .windows(2)
+                .find(|pair| pair[0] == "--dump-unsorted-jsonl")
+            {
+                fs::write(&pair[1], PUBLICATION).unwrap();
+            }
+            let mut summary = child_summary(PUBLICATION);
+            summary["effective_workers"] = 1.into();
+            Ok(ChildRun {
+                rc: 0,
+                proc_wall_s: 0.0,
+                stderr: String::new(),
+                stdout: summary.to_string(),
+            })
+        };
+        let (rows, failures) = evaluate_target("polars", &cfg, &run, child).unwrap();
+        assert!(failures.is_empty(), "{failures:?}");
+        assert_eq!(rows[2].det, "1w==1w (clamped)");
+        assert_eq!(
+            nightly_determinism(nightly_effective_workers(&rows, 10)),
+            "cold 1w==warm 1w"
+        );
+    }
+
+    const PUBLICATION: &str = "1\n2\n";
+    const REORDERED: &str = "2\n1\n";
+
+    fn child_summary(stream: &str) -> serde_json::Value {
+        serde_json::json!({
+            "effective_workers": 10,
+            "rules_loaded": 1, "files_listed": 1, "rows_emitted": 2,
+            "wall_ms": 1.0, "cpu_ms": 1.0, "peak_rss_mb": 1.0,
+            "sha256_all": format!("{:x}", Sha256::digest(PUBLICATION)),
+            "sha256_unsorted": format!("{:x}", Sha256::digest(stream)),
+        })
+    }
+
+    #[test]
+    fn summary_requires_a_valid_publication_hash() {
+        let mut summary = child_summary(PUBLICATION);
+        parse_summary(&summary.to_string(), "cold").expect("valid summary");
+        summary.as_object_mut().unwrap().remove("sha256_unsorted");
+        for invalid in [
+            None,
+            Some("a".repeat(63)),
+            Some("z".repeat(64)),
+            Some("A".repeat(64)),
+        ] {
+            if let Some(hash) = invalid {
+                summary["sha256_unsorted"] = hash.into();
+            }
+            let err = parse_summary(&summary.to_string(), "cold").unwrap_err();
+            assert!(err.contains("sha256_unsorted"), "{err}");
+        }
+    }
+
+    #[test]
+    fn budgets_reject_invalid_publication_pins() {
+        let budgets = fs::read_to_string("../budgets.toml").unwrap();
+        let config: BudgetsFile = toml::from_str(&budgets).expect("valid budgets");
+        let pin = config.targets["polars"].sha256_unsorted.as_ref().unwrap();
+        for invalid in [
+            "a".repeat(63),
+            "a".repeat(65),
+            "A".repeat(64),
+            "g".repeat(64),
+        ] {
+            let err = toml::from_str::<BudgetsFile>(&budgets.replace(pin, &invalid))
+                .unwrap_err()
+                .to_string();
+            assert!(
+                err.contains("sha256_unsorted") && err.contains("64 lowercase hex"),
+                "{err}"
+            );
+        }
+    }
+
+    // Keep sorted results and timing fixed while varying the publication evidence.
+    fn publication_gate(
+        pin: Option<&str>,
+        oracle: Option<&str>,
+        evidence: bool,
+        summaries: [&str; 3],
+    ) -> (Vec<GateRow>, Vec<String>) {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let mut budgets: BudgetsFile =
+            toml::from_str(&fs::read_to_string("../budgets.toml").unwrap()).unwrap();
+        let mut cfg = budgets.targets.remove("polars").unwrap();
+        cfg.repo_path_override = Some(dir.to_owned());
+        cfg.expected_rules = Some(1);
+        cfg.sha256_unsorted = pin.map(|data| format!("{:x}", Sha256::digest(data)));
+        cfg.unsorted_oracle_rel = oracle.map(|data| {
+            fs::write(dir.join("oracle"), data).unwrap();
+            "oracle".to_owned()
+        });
+        let run = GateRun {
+            binary: dir,
+            gate_dir: dir,
+            evidence_root: evidence.then_some(dir),
+            targets_cache: dir,
+            py_pack: dir,
+            rs_pack: dir,
+            ts_pack: dir,
+            workers: 10,
+            include_1w: true,
+            include_incremental: false,
+            incremental_scope: "file",
+            work_dir: dir,
+            multiworker_wall_scale: 1.0,
+            single_wall_scale: 1.0,
+        };
+        let mut streams = summaries.into_iter();
+        let child = |_: &Path, args: &[String]| {
+            if let Some(pair) = args
+                .windows(2)
+                .find(|pair| pair[0] == "--dump-unsorted-jsonl")
+            {
+                fs::write(&pair[1], PUBLICATION).unwrap();
+            }
+            Ok(ChildRun {
+                rc: 0,
+                proc_wall_s: 0.0,
+                stderr: String::new(),
+                stdout: child_summary(streams.next().unwrap()).to_string(),
+            })
+        };
+        evaluate_target("test", &cfg, &run, child).expect("keep target rows")
+    }
+
+    #[test]
+    fn publication_pins_are_independent() {
+        for (pin, oracle) in [
+            (Some(PUBLICATION), None),
+            (None, Some(PUBLICATION)),
+            (Some(PUBLICATION), Some(PUBLICATION)),
+        ] {
+            let (rows, failures) = publication_gate(pin, oracle, true, [PUBLICATION; 3]);
+            assert!(failures.is_empty(), "{failures:?}");
+            assert_eq!(rows.len(), 3);
+            assert!(rows.iter().all(|row| row.ok));
+        }
+        for (pin, oracle, evidence, reason) in [
+            (
+                REORDERED,
+                PUBLICATION,
+                true,
+                "unsorted oracle SHA-256 mismatch",
+            ),
+            (
+                PUBLICATION,
+                REORDERED,
+                true,
+                "publication mismatch at index 0",
+            ),
+            (PUBLICATION, PUBLICATION, false, "evidence root missing"),
+        ] {
+            let (rows, failures) =
+                publication_gate(Some(pin), Some(oracle), evidence, [PUBLICATION; 3]);
+            assert_eq!(rows.len(), 3);
+            assert!(!rows[0].ok && rows[1].ok && rows[2].ok);
+            assert_eq!(failures.len(), 1);
+            assert!(failures[0].contains(reason), "{failures:?}");
+        }
+    }
+
+    #[test]
+    fn publication_hash_mismatch_fails_the_affected_pass() {
+        for (index, reason) in [(0, "cold 10w"), (1, "warm 10w"), (2, "cold 1w")] {
+            let mut summaries = [PUBLICATION; 3];
+            summaries[index] = REORDERED;
+            let (rows, failures) = publication_gate(Some(PUBLICATION), None, true, summaries);
+            assert_eq!(failures.len(), 1, "{failures:?}");
+            assert!(
+                failures[0].contains(reason) && failures[0].contains("SHA-256 mismatch"),
+                "{failures:?}"
+            );
+            assert!(!rows[index].ok);
+            if index != 1 {
+                assert_eq!(
+                    rows[index].sha256_unsorted,
+                    format!("{:x}", Sha256::digest(PUBLICATION))
+                );
+            }
+            assert_eq!(rows.iter().filter(|row| !row.ok).count(), 1);
+        }
+    }
+
+    #[test]
+    fn identical_publications_pass_including_empty_and_repeated_rows() {
+        for stream in ["", "a\nb\na\n"] {
+            assert_eq!(compare_publications(stream, stream), Ok(()));
+        }
+    }
+
+    #[test]
+    fn reordered_multiset_passes_sorted_parity_but_fails_at_first_publication_difference() {
+        let a = r#"{"rule":"a","file":"lib.rs","start":1,"end":2}"#;
+        let b = r#"{"rule":"b","file":"lib.rs","start":3,"end":4}"#;
+        let actual = [a, b, a].map(str::to_owned);
+        let oracle = [a, a, b].map(str::to_owned);
+        assert!(compare_finding_lines(&actual, &oracle, false).exact_match);
+        assert!(!compare_finding_lines(&actual[..2], &oracle, false).exact_match);
+        let err = compare_publications(&format!("{a}\n{b}\n{a}\n"), &format!("{a}\n{a}\n{b}\n"))
+            .expect_err("reordered publication");
+        assert_eq!(
+            err,
+            format!(
+                "unsorted publication mismatch at index 1 (zero-based): actual={b} expected={a}"
+            )
+        );
+    }
+
+    #[test]
+    fn publication_compares_exact_bytes_and_reports_the_first_missing_row() {
+        let err = compare_publications("a\n", "a\na\n").expect_err("short stream");
+        assert!(err.contains("index 1"));
+        assert!(err.contains("actual=<end of stream> expected=a"));
+        assert!(compare_publications("a\na\n", "a\n").is_err());
+        assert!(compare_publications("a", "a\n").is_err());
+        assert!(compare_publications("a\r\n", "a\n").is_err());
     }
 
     #[test]
