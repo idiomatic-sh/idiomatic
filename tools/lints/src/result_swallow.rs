@@ -1,6 +1,6 @@
 //! Require production code to handle the error branch of a resolved Result.
 
-use clippy_utils::{diagnostics::span_lint, is_in_test};
+use clippy_utils::{diagnostics::span_lint, is_in_test_function};
 use rustc_hir::attrs::{CfgEntry, CrateType};
 use rustc_hir::{Expr, ExprKind, Node, find_attr};
 use rustc_lint::{LateContext, LateLintPass};
@@ -45,8 +45,15 @@ impl ResultSwallow {
         let Some(package) = std::env::var_os("CARGO_MANIFEST_DIR") else {
             return Self { production: true };
         };
-        // Cargo passes --cfg test even for harness-free benchmarks.
+        // --test makes the effective crate type executable even for an explicit
+        // library. Cargo also passes --cfg test for harness-free benchmarks.
         let harness = if tcx.crate_types() == [CrateType::Executable]
+            && tcx
+                .sess
+                .opts
+                .crate_types
+                .iter()
+                .all(|ty| *ty == CrateType::Executable)
             && (tcx.sess.opts.test || tcx.sess.config.contains(&(sym::test, None)))
             && let FileName::Real(file) = root
             && let Some(path) = file.into_local_path()
@@ -171,9 +178,14 @@ impl<'tcx> LateLintPass<'tcx> for ResultSwallow {
         if name.as_str() == "unwrap_or" && receiver.is_some_and(|value| lossless_size(cx, value)) {
             return;
         }
-        if (cx.tcx.sess.opts.test && is_in_test(cx.tcx, expr.hir_id))
+        if (cx.tcx.sess.opts.test && is_in_test_function(cx.tcx, expr.hir_id))
             || cx.tcx.hir_parent_id_iter(expr.hir_id).any(|id| {
-                find_attr!(cx.tcx, id, CfgTrace(cfgs) if cfgs.iter().any(|(cfg, _)| test_only(cfg, false)))
+                find_attr!(cx.tcx, id, CfgTrace(cfgs) if cfgs.iter().any(|(cfg, span)| {
+                    // A direct cfg spans the whole #[...]. A cfg_attr expansion
+                    // spans only the inner cfg(...) and may omit that gate.
+                    test_only(cfg, false) && cx.tcx.sess.source_map().span_to_snippet(*span)
+                        .is_ok_and(|source| source.starts_with('#'))
+                }))
             })
         {
             return;

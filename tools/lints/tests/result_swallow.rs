@@ -1,12 +1,17 @@
 //! Native type resolution separates Result defaults from optional values.
 mod support;
 
+use std::{fs, process::Output};
 use support::{NativeConsumer, assert_success, write};
 
-#[test]
-fn rejects_each_resolved_swallow_and_defaulted_conversion() {
-    let consumer = NativeConsumer::new("result-swallow");
-    let output = consumer.check(include_str!("fixtures/result_swallow.rs"));
+fn extend_manifest(consumer: &NativeConsumer, section: &str) {
+    let root = consumer.root.path();
+    let path = "consumer/Cargo.toml";
+    let manifest = fs::read_to_string(root.join(path)).expect("consumer manifest");
+    write(root, path, &format!("{manifest}\n{section}\n"));
+}
+
+fn assert_swallow_lines(output: Output, expected: &[u64]) {
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(!output.status.success(), "{stdout}{stderr}");
@@ -17,13 +22,83 @@ fn rejects_each_resolved_swallow_and_defaulted_conversion() {
         .filter_map(|message| message["message"]["spans"][0]["line_start"].as_u64())
         .collect();
     lines.sort_unstable();
-    assert_eq!(
-        lines,
-        [
+    assert_eq!(lines, expected, "{stdout}{stderr}");
+}
+
+#[test]
+fn rejects_each_resolved_swallow_and_defaulted_conversion() {
+    let consumer = NativeConsumer::new("result-swallow");
+    assert_swallow_lines(
+        consumer.check(include_str!("fixtures/result_swallow.rs")),
+        &[
             7, 8, 9, 10, 11, 12, 13, 17, 18, 19, 20, 24, 25, 26, 27, 28, 32, 33, 37, 38, 39, 40,
-            41, 46
+            41, 46,
         ],
-        "{stdout}{stderr}"
+    );
+}
+
+#[test]
+fn checks_production_in_library_unit_tests_under_tests() {
+    let consumer = NativeConsumer::new("result-library-test");
+    extend_manifest(&consumer, "[lib]\npath='tests/support/lib.rs'");
+    let root = consumer.root.path();
+    write(
+        root,
+        "consumer/tests/support/lib.rs",
+        r#"#[cfg(not(test))]
+compile_error!("expected a unit-test build");
+pub fn production(value: Result<u32, ()>) -> u32 {
+    value.unwrap_or_default()
+}
+#[cfg_attr(test, cfg(test))]
+pub fn also_production(value: Result<u32, ()>) -> u32 {
+    value.unwrap_or_default()
+}
+#[cfg(test)]
+pub fn helper(value: Result<u32, ()>) -> u32 {
+    value.unwrap_or_default()
+}"#,
+    );
+    // Select only the unit-test build. Cargo normally omits --crate-type for --test.
+    let output = support::cargo(root)
+        .args([
+            "dylint",
+            "--lib",
+            "idiomatic_lints",
+            "--",
+            "--package",
+            "consumer",
+            "--tests",
+            "--config",
+            "build.rustflags=['--crate-type=lib']",
+            "--offline",
+            "--locked",
+            "--message-format=json",
+        ])
+        .output()
+        .expect("native Dylint");
+    assert_swallow_lines(output, &[4, 8]);
+}
+
+#[test]
+fn checks_conditional_fixture_gate_with_fixtures_enabled() {
+    let consumer = NativeConsumer::new("result-conditional-fixtures");
+    extend_manifest(&consumer, "[features]\ndefault=['fixtures']\nfixtures=[]");
+    assert_swallow_lines(
+        consumer.check(
+            r#"#[cfg_attr(feature = "fixtures", cfg(feature = "fixtures"))]
+pub fn production(value: Result<u32, ()>) -> u32 {
+    value.unwrap_or_default()
+}
+#[cfg(feature = "fixtures")]
+#[cfg_attr(feature = "fixtures", inline)]
+pub fn fixture(value: Result<u32, ()>) -> u32 {
+    value.unwrap_or_default()
+}
+#[cfg(not(feature = "fixtures"))]
+compile_error!("expected fixtures to be enabled");"#,
+        ),
+        &[3],
     );
 }
 
