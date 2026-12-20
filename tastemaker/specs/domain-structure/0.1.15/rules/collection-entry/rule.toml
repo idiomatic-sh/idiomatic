@@ -1,0 +1,29 @@
+description = "An item belongs to an entry inside a `collections/` directory."
+why = "Only a collection under `src/<concept>/collections/<collection>/<entry>/` repeats an item role beneath named entries. A regular concept cannot acquire an extra nesting level by naming a file `item.rs` directly under `src/<concept>/<entry>/`."
+
+query = '''
+let files = project(from="filesystem.file", columns=["path"]);
+let items = select path from files where glob_any(path, "{**/item.rs,**/item_test.rs}");
+let valid = select path from items where glob_any(path, "{**/collections/*/*/item.rs,**/collections/*/*/item_test.rs}");
+let misplaced = antijoin(left=items, right=valid, left-on=["path"], right-on=["path"]);
+emit misplaced subject "path" key("path");
+'''
+
+[diagnostic]
+primary = "path"
+message = "`{path}` places an item outside a `collections/<collection>/<entry>/` directory"
+help = "Place collection items under `src/<concept>/collections/<collection>/<entry>/item.rs`, or put non-collection logic directly in a concept role."
+
+[given]
+include = ["src/**/item*.rs"]
+
+[[scenarios]]
+id = "collection-entry-under-collections-passes"
+scenario = "An operator item inside `src/<concept>/collections/<collection>/<entry>/item.rs` passes."
+given.files.'src/operator_catalog/collections/operators/filter/item.rs' = ''
+
+[[scenarios]]
+id = "direct-nested-item-refused"
+scenario = "A regular concept cannot acquire an extra directory by naming its implementation item.rs outside collections/."
+given.files.'src/table/row_count/item.rs' = ''
+then.findings = [{ path = "src/table/row_count/item.rs" }]

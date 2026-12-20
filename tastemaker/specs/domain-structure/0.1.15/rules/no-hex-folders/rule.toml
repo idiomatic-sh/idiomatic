@@ -1,0 +1,46 @@
+description = "A domain crate has no hex folder and no hex file: no `inbound`, `outbound`, `application`, `domain`, `use_cases` or `adapters` directory and no `use_case.rs`, `adapter.rs` or `schemas.rs` under `src/`. Only `src/factory.rs` exposes construction to callers. Services and collection entries have private factories."
+why = "A top-level directory names a concept. Keep the implementation flat and separate external I/O from the concept."
+
+query = '''
+let files = project(from="filesystem.file", columns=["path"]);
+let folders = select * from files where glob_any(path, "{**/src/**/inbound/**,**/src/**/outbound/**,**/src/**/application/**,**/src/**/domain/**,**/src/**/use_cases/**,**/src/**/adapters/**,src/**/inbound/**,src/**/outbound/**,src/**/application/**,src/**/domain/**,src/**/use_cases/**,src/**/adapters/**,**/src/inbound/**,**/src/outbound/**,**/src/application/**,**/src/domain/**,**/src/use_cases/**,**/src/adapters/**,src/inbound/**,src/outbound/**,src/application/**,src/domain/**,src/use_cases/**,src/adapters/**}");
+let folder-findings = extend(from=folders, values={"problem": "sits in a hex folder"});
+let candidates = select * from files where glob_any(path, "{**/use_case.rs,**/adapter.rs,**/factory.rs,**/schemas.rs,use_case.rs,adapter.rs,factory.rs,schemas.rs}");
+let factories = select path from files where matches(path, "(^|/)src/(?:[^/]+/(?:concepts/[^/]+/|collections/[^/]+/[^/]+/)?)?factory[.]rs$");
+let hex-files = antijoin(left=candidates, right=factories, left-on=["path"], right-on=["path"]);
+let hex-only = antijoin(left=hex-files, right=folders, left-on=["path"], right-on=["path"]);
+let file-findings = extend(from=hex-only, values={"problem": "is a hex file"});
+let findings = union(left=folder-findings, right=file-findings);
+emit findings subject "path" key("path", "problem");
+'''
+
+[diagnostic]
+primary = "path"
+message = "this file {problem}: a domain crate is its concepts"
+help = "Move a boundary to its owning crate. Keep the domain concept and its pure roles here."
+
+[given]
+include = ['src/**']
+
+[[scenarios]]
+id = 'concepts-only'
+scenario = 'A domain crate of concepts.'
+given.files.'src/factory.rs' = ''
+given.files.'src/lookup/interface.rs' = ''
+given.files.'src/lookup/service.rs' = ''
+given.files.'src/lookup/factory.rs' = ''
+given.files.'src/lookup/concepts/cache/factory.rs' = ''
+given.files.'src/lookup/collections/items/key/factory.rs' = ''
+given.files.'src/lookup.rs' = ''
+
+[[scenarios]]
+id = 'hex-folders-and-files'
+scenario = 'An outbound port with an adapter, a use case, and a factory in a helper directory.'
+given.files.'src/outbound/names/interface.rs' = ''
+given.files.'src/inbound/use_cases/greet/use_case.rs' = ''
+given.files.'src/lookup/helpers/factory.rs' = ''
+then.findings = [
+  { path = 'src/outbound/names/interface.rs' },
+  { path = 'src/inbound/use_cases/greet/use_case.rs' },
+  { path = 'src/lookup/helpers/factory.rs' },
+]
