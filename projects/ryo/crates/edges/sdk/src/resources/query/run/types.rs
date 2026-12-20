@@ -2,7 +2,7 @@
 //! and `Runner` handle.
 
 use super::connections;
-use super::constants::{EMPTY_ROOT_MESSAGE, RUN_DISPATCH};
+use super::constants::{MISSING_ANSWER_MESSAGE, RUN_DISPATCH};
 use crate::domain::language::types::WorkerFactories;
 use crate::domain::query::types::{RyoQlQuery, Slot};
 use core::fmt::{Debug, Display, Formatter, Result as FmtResult};
@@ -17,13 +17,15 @@ use ryo_query::inbound::use_cases::query::types::BatchQueryOutcomes;
 use ryo_query::inbound::use_cases::query::types::BatchQueryRequests;
 use ryo_query::inbound::use_cases::query::types::QueryKeptScopes;
 use ryo_query::inbound::use_cases::query::types::{
-    BatchQueryRequest, FailedPort, MaxRows, MemorySelection, QueryBasisPoints, QueryBatchReport,
+    BatchQueryRequest, MaxRows, MemorySelection, QueryBasisPoints, QueryBatchReport,
     QueryBuildIdentity, QueryCacheKeepOutcome, QueryCacheSnapshot, QueryDiagnostic,
-    QueryMemoryBytes, QueryReport as CoreQueryReport, QueryRoundTally, RunReport as CoreRunReport,
-    RunRequest as CoreRunRequest, SchedulerSelection, SessionReportOutput, UnreadFile,
+    QueryMemoryBytes, QueryNumber, QueryReport as CoreQueryReport, QueryRoundTally,
+    RunReport as CoreRunReport, RunRequest as CoreRunRequest, SchedulerSelection,
+    SessionReportOutput, UnreadFile,
 };
 use ryo_ryoql::ryo_ql_syntax::schema::RyoQlQuery as CoreRyoQlQuery;
 use ryo_table::table::types::{ColumnName, RowCount};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 /// Positive number of worker threads requested when constructing a worker pool.
@@ -356,15 +358,7 @@ impl<U: QueryUseCase> QueryUseCase for RepositoryRowsUseCaseImpl<U> {
             .map_err(|reason| CoreQueryError::Language {
                 reason: reason.0.clone(),
             })?;
-        if request.root.as_os_str().is_empty() {
-            return Err(CoreQueryError::Io {
-                what: FailedPort::Corpus,
-                reason: String::from(EMPTY_ROOT_MESSAGE),
-            });
-        }
-        if let Some(canonical) = connections::canonical_root_key(&request.root) {
-            request.root = PathBuf::from(canonical.as_ref());
-        }
+        let _key = connections::prepare_request(&mut request).map_err(connections::corpus_error)?;
         inner.query(request)
     }
 
@@ -390,12 +384,57 @@ impl<U: QueryUseCase> QueryUseCase for RepositoryRowsUseCaseImpl<U> {
                 };
             }
         };
-        for request in &mut requests.0 {
-            if let Some(canonical) = connections::canonical_root_key(&request.root) {
-                request.root = PathBuf::from(canonical.as_ref());
+        // Dispatch the valid requests together and restore refused slots in caller order.
+        let total = requests.len();
+        let mut refused = BTreeMap::new();
+        for (index, request) in requests.0.iter_mut().enumerate() {
+            if let Err(reason) = connections::prepare_request(request) {
+                let _previous = refused.insert(index, reason);
             }
         }
-        inner.query_batch_with_tally(requests)
+        if refused.is_empty() {
+            return inner.query_batch_with_tally(requests);
+        }
+        let valid: Vec<_> = requests
+            .0
+            .into_iter()
+            .enumerate()
+            .filter_map(|(index, request)| (!refused.contains_key(&index)).then_some(request))
+            .collect();
+        let (answers, mut round_tally) = if valid.is_empty() {
+            (Vec::new(), QueryRoundTally::default())
+        } else {
+            let report = inner.query_batch_with_tally(BatchQueryRequests(valid));
+            (report.results, report.round_tally)
+        };
+        let mut answers = answers.into_iter();
+        round_tally.calls.0 = round_tally.calls.0.saturating_add(1);
+        round_tally.failed_calls.0 = round_tally.failed_calls.0.saturating_add(1);
+        let count = i64::try_from(refused.len()).unwrap_or(i64::MAX);
+        round_tally.requests.0 = round_tally.requests.0.saturating_add(count);
+        round_tally.refused.0 = round_tally.refused.0.saturating_add(count);
+        let results = (0..total)
+            .map(|index| {
+                if let Some(reason) = refused.remove(&index) {
+                    let occurrences = round_tally
+                        .reasons
+                        .entry(reason.clone())
+                        .or_insert(QueryNumber(0));
+                    occurrences.0 = occurrences.0.saturating_add(1);
+                    Err(connections::corpus_error(reason))
+                } else {
+                    answers.next().unwrap_or_else(|| {
+                        Err(CoreQueryError::Execution {
+                            reason: String::from(MISSING_ANSWER_MESSAGE),
+                        })
+                    })
+                }
+            })
+            .collect();
+        QueryBatchReport {
+            results,
+            round_tally,
+        }
     }
 
     fn rows(&self, mut request: CoreRunRequest) -> Result<CoreRunReport, CoreQueryError> {
@@ -405,15 +444,8 @@ impl<U: QueryUseCase> QueryUseCase for RepositoryRowsUseCaseImpl<U> {
             .map_err(|reason| CoreQueryError::Language {
                 reason: reason.0.clone(),
             })?;
-        if request.root.as_os_str().is_empty() {
-            return Err(CoreQueryError::Io {
-                what: FailedPort::Corpus,
-                reason: String::from(EMPTY_ROOT_MESSAGE),
-            });
-        }
-        if let Some(canonical) = connections::canonical_root_key(&request.root) {
-            request.root = PathBuf::from(canonical.as_ref());
-        }
+        let _key =
+            connections::prepare_root(&mut request.root).map_err(connections::corpus_error)?;
         inner.rows(request)
     }
 

@@ -33,6 +33,7 @@ use std::ffi::OsStr;
 #[cfg(windows)]
 use std::ffi::OsString;
 use std::fs;
+use std::io::{Error as IoError, ErrorKind};
 #[cfg(unix)]
 use std::os::unix::ffi::OsStrExt as _;
 #[cfg(windows)]
@@ -1228,6 +1229,79 @@ fn refused_rule_in_linter_is_attributed_with_exact_validate_span() {
         }
         other => panic!("expected QueryError::Rule, got {other:?}"),
     }
+}
+
+#[test]
+fn invalid_parent_steps_are_refused_per_disk_slot_only() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let existing = dir.path().join("existing");
+    fs::create_dir_all(existing.join("subdir")).expect("create subdir");
+    fs::write(existing.join("one.demo"), "fn_one").expect("write demo");
+    let invalid = dir.path().join("missing/../existing");
+    let nested = dir.path().join("missing/sub/../../existing");
+    let valid = existing.join("subdir/..");
+    let disk = |root: &Path| {
+        walked_request(
+            root,
+            rule_id("fns").expect("id"),
+            query_of(FUNCTION_QUERY).expect("query"),
+        )
+    };
+    let mut repository = disk(&existing);
+    repository.project_inputs.repository = RepositorySource::Disk(invalid.clone());
+    let given = given_request(
+        &invalid,
+        rule_id("fns").expect("id"),
+        query_of(FUNCTION_QUERY).expect("query"),
+        vec![CaseSource {
+            path: FilePath::from(String::from("memory.demo")),
+            text: SourceText::from(String::from("fn_memory")),
+            executable: ExecutablePermission::default(),
+        }],
+    );
+    let linter = Linter::new(
+        fixtures::demo_registrations(DemoWalk::default()).expect("demo"),
+        WorkerPool::current_thread(InstrumentsOff),
+        CacheAdapter::off(),
+    );
+    let answers = linter.lint(vec![
+        disk(&invalid),
+        given,
+        disk(&nested),
+        disk(&valid),
+        repository,
+    ]);
+    let missing = IoError::from(ErrorKind::NotFound).to_string();
+    assert_eq!(answers.len(), 5);
+    for index in [0, 2, 4] {
+        assert!(
+            matches!(&answers[index], Err(QueryError::Io { what: Port::Corpus, reason })
+            if reason.as_ref() == missing),
+            "slot {index}: {answers:?}"
+        );
+    }
+    assert_eq!(
+        answers[1]
+            .as_ref()
+            .expect("given ignores disk root")
+            .rows
+            .len(),
+        1
+    );
+    assert_eq!(answers[3].as_ref().expect("existing parent").rows.len(), 1);
+
+    let runner = Runner::new(
+        fixtures::demo_registrations(DemoWalk::default()).expect("demo"),
+        WorkerPool::current_thread(InstrumentsOff),
+        MemoryBudget::Unbounded,
+    );
+    let result = runner.run(RunRequest {
+        root: invalid,
+        queries: vec![query_of(FUNCTION_QUERY).expect("query")],
+        limit: RowLimit::default(),
+    });
+    assert!(matches!(result, Err(RowsError::Io { what, reason })
+        if Port::from(what) == Port::Corpus && reason.0 == missing));
 }
 
 #[test]

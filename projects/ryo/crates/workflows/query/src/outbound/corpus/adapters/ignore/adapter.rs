@@ -1,14 +1,13 @@
 //! Disk-backed `CorpusOutboundPort` adapter using `ignore::WalkBuilder` and single-`fstat` reads.
 use super::constants::{
-    ANCESTOR_HASH_BUFFER_BYTES, BACKSLASH_CHAR, CANONICAL_SEPARATOR, CANONICAL_SEPARATOR_STR,
-    COLON_CHAR, CURRENT_SEGMENT, EXACT_SKIP_PREFIX, FNV1A_OFFSET_BASIS, FNV1A_PRIME, GIT_DIRECTORY,
-    NON_UTF8_PATH_MESSAGE, NOT_REGULAR_FILE_MESSAGE, NUL_CHAR, PARENT_SEGMENT,
-    PATH_ESCAPES_ROOT_MESSAGE,
+    ANCESTOR_HASH_BUFFER_BYTES, BACKSLASH_CHAR, CANONICAL_SEPARATOR, COLON_CHAR, CURRENT_SEGMENT,
+    EXACT_SKIP_PREFIX, FNV1A_OFFSET_BASIS, FNV1A_PRIME, GIT_DIRECTORY, NOT_REGULAR_FILE_MESSAGE,
+    NUL_CHAR, PARENT_SEGMENT, PATH_ESCAPES_ROOT_MESSAGE,
 };
 #[cfg(unix)]
 use super::constants::{NANOS_PER_SECOND, POSIX_EXEC_MASK};
 use super::types::{
-    AncestorTarget, DescentDecision, IgnoreCorpusShared, ReadStability, UnreadableWalkEntry,
+    self, AncestorTarget, DescentDecision, IgnoreCorpusShared, ReadStability, UnreadableWalkEntry,
     WalkItem, WalkedRoot,
 };
 use crate::outbound::corpus::constants::{MAX_READ_FILE_BYTES, ROOT_NOT_DIRECTORY};
@@ -31,7 +30,7 @@ use std::fs::{File, Metadata};
 use std::io::{Error as IoError, ErrorKind, Read};
 #[cfg(unix)]
 use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
-use std::path::{Component, MAIN_SEPARATOR, Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Sender};
 use std::time::UNIX_EPOCH;
@@ -86,17 +85,18 @@ fn entries_out(value: CountAmount) -> [MeasurementCount; 1] {
     }]
 }
 
-/// Converts a platform-native relative path into canonical `/`-separated `FilePath` form,
-/// returning `None` when the path is not valid UTF-8 (never lossily mangling filenames).
-fn normalize_relative_path(relative: &Path) -> Option<FilePath> {
-    let raw = relative.to_str()?;
-    if MAIN_SEPARATOR == CANONICAL_SEPARATOR {
-        Some(FilePath::from(raw.to_owned()))
-    } else {
-        Some(FilePath::from(
-            raw.replace(MAIN_SEPARATOR, CANONICAL_SEPARATOR_STR),
-        ))
+/// Check every step before Windows can collapse a missing directory followed by `..`.
+fn validate_root(root: &Path) -> Result<(), IoError> {
+    for prefix in root.ancestors() {
+        if prefix.components().next_back() == Some(Component::ParentDir)
+            && let Some(parent) = prefix.parent()
+            && !parent.as_os_str().is_empty()
+            && !parent.is_dir()
+        {
+            return Err(IoError::from(ErrorKind::NotFound));
+        }
     }
+    Ok(())
 }
 
 /// Validates that `relative` stays strictly within `root` (rejecting root, drive prefix, and `..`
@@ -108,13 +108,17 @@ fn resolve_within_root(root: &Path, relative: &Path) -> Option<PathBuf> {
             Component::Prefix(_) | Component::RootDir | Component::ParentDir => return None,
         }
     }
+    if validate_root(root).is_err() {
+        return None;
+    }
     Some(root.join(relative))
 }
 
 /// Formats a relative path for diagnostic unreadable records when UTF-8 conversion failed.
 fn diagnostic_path(path: &Path, root: &Path) -> FilePath {
     let rel = path.strip_prefix(root).unwrap_or(path);
-    normalize_relative_path(rel).unwrap_or_else(|| FilePath::from(format!("{}", rel.display())))
+    types::normalize_relative_path(rel)
+        .unwrap_or_else(|| FilePath::from(format!("{}", rel.display())))
 }
 
 /// Extracts per-entry unreadable records from an [`ignore::Error`], flattening soft `Partial`
@@ -281,7 +285,7 @@ fn send_walk_errors(error: &Error, root: &Path, tx: &Sender<WalkItem>) -> WalkSt
 /// deterministically sorted readable entries and per-entry unreadable records.
 fn walk_root(root: &RootPath, skipped: &SkippedDirectories) -> Result<WalkedRoot, CorpusError> {
     let root_path = Path::new(root.as_ref());
-    match std::fs::metadata(root_path) {
+    match validate_root(root_path).and_then(|()| std::fs::metadata(root_path)) {
         Ok(meta) if !meta.is_dir() => {
             return Err(CorpusError::Unreadable {
                 path: FilePath::from(root.as_ref().to_owned()),
@@ -339,16 +343,7 @@ fn walk_root(root: &RootPath, skipped: &SkippedDirectories) -> Result<WalkedRoot
                     let Ok(relative) = entry.path().strip_prefix(&walk_root_path) else {
                         return WalkState::Continue;
                     };
-                    match normalize_relative_path(relative) {
-                        Some(path) => WalkItem::Available(StampedEntry {
-                            path,
-                            stamp: disk_stamp(&meta),
-                        }),
-                        None => WalkItem::Unreadable(UnreadableWalkEntry {
-                            path: diagnostic_path(entry.path(), &walk_root_path),
-                            reason: ReadFailure::from(NON_UTF8_PATH_MESSAGE.to_owned()),
-                        }),
-                    }
+                    WalkItem::from((relative, disk_stamp(&meta)))
                 }
             };
             if tx.send(item).is_err() {
@@ -360,21 +355,7 @@ fn walk_root(root: &RootPath, skipped: &SkippedDirectories) -> Result<WalkedRoot
     });
     drop(sender);
 
-    let mut available = Vec::new();
-    let mut unreadable = Vec::new();
-    for item in receiver {
-        match item {
-            WalkItem::Available(entry) => available.push(entry),
-            WalkItem::Unreadable(entry) => unreadable.push(entry),
-        }
-    }
-    available.sort_by(|left, right| left.path.cmp(&right.path));
-    unreadable.sort();
-    unreadable.dedup();
-    Ok(WalkedRoot {
-        available,
-        unreadable,
-    })
+    Ok(receiver.into_iter().collect())
 }
 
 /// Checks whether an `fstat` stamp and observed byte length agree with the entry being read.
@@ -460,6 +441,9 @@ fn resolve_ancestor_target(root: &Path, path: &FilePath) -> Option<AncestorTarge
                 || seg.contains([BACKSLASH_CHAR, COLON_CHAR, NUL_CHAR])
         })
     {
+        return None;
+    }
+    if validate_root(root).is_err() {
         return None;
     }
     let Ok(canonical) = std::fs::canonicalize(root) else {
@@ -720,7 +704,8 @@ impl<I: Instruments> CorpusOutboundPort for CorpusIgnoreAdapter<I> {
 
     fn root(&self) -> RootState {
         let start = self.instruments.enter(CorpusPoint::Root.into());
-        let state = match std::fs::metadata(Path::new(self.root.as_ref())) {
+        let root = Path::new(self.root.as_ref());
+        let state = match validate_root(root).and_then(|()| std::fs::metadata(root)) {
             Ok(meta) if meta.is_dir() => RootState::Usable,
             Ok(_) => RootState::NotADirectory,
             Err(error) => RootState::Unavailable(ReadFailure::from(error.to_string())),

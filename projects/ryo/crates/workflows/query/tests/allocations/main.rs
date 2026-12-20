@@ -159,6 +159,13 @@ where
     Ok(())
 }
 
+/// At 16 files the SDK used 1,029,447 bytes on Windows and 445,551 on macOS.
+/// Both Linux bases used under 1,200 blocks. Bound startup independently of growth.
+fn assert_base_budget(base: &BatchDelta) {
+    assert!(base.bytes <= 1_200_000, "base used {} bytes", base.bytes);
+    assert!(base.blocks <= 2_048, "base used {} blocks", base.blocks);
+}
+
 #[test]
 fn query_allocations_scale_linearly_n_vs_4n_and_session_cache_stays_bounded() -> Result<(), String>
 {
@@ -205,6 +212,7 @@ fn query_allocations_scale_linearly_n_vs_4n_and_session_cache_stays_bounded() ->
     let small_files = measure_owned_request(&use_case, req_64_files, 64_usize)?;
     let quad_files = measure_owned_request(&use_case, req_256_files, 256_usize)?;
 
+    assert_base_budget(&base_files);
     // Successive increments (16 to 64, 64 to 256) add four times as many files.
     // Subtracting adjacent readings cancels fixed per-request platform costs.
     for (unit, base, small, quad) in [

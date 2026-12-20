@@ -522,6 +522,13 @@ fn measure_retained(
     }
 }
 
+/// At 16 files the SDK used 1,029,447 bytes on Windows and 445,551 on macOS.
+/// Both Linux bases used under 1,200 blocks. Bound startup independently of growth.
+fn assert_base_budget(base: &HeapDelta) {
+    assert!(base.bytes <= 1_200_000, "base used {} bytes", base.bytes);
+    assert!(base.blocks <= 2_048, "base used {} blocks", base.blocks);
+}
+
 #[test]
 fn sdk_linter_allocations_scale_linearly_and_retain_zero_leak() {
     let _profiler = Profiler::builder().testing().build();
@@ -549,13 +556,14 @@ fn sdk_linter_allocations_scale_linearly_and_retain_zero_leak() {
         4_usize,
     );
 
-    // 1. N vs 4N linear file-count scaling (16 vs 64 files, 1 rule).
+    // 1. N vs 4N linear file-count scaling (4, 16 and 64 files, 1 rule).
     let base_files = measure_owned_lint(&linter, build_request("files_scale", 1, 4), 4);
     let req_16 = build_request("files_scale", 1_usize, 16_usize);
     let req_64 = build_request("files_scale", 1_usize, 64_usize);
     let small_files = measure_owned_lint(&linter, req_16, 16_usize);
     let quad_files = measure_owned_lint(&linter, req_64, 64_usize);
 
+    assert_base_budget(&base_files);
     // Successive increments (4 to 16, 16 to 64) add four times as many files.
     // Subtracting adjacent readings cancels fixed per-request platform costs.
     for (unit, base, small, quad) in [

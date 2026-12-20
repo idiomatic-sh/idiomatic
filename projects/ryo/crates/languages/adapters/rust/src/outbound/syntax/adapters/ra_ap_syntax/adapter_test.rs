@@ -206,6 +206,9 @@ fn collect_rasts(dir: &Path, out: &mut Vec<PathBuf>) -> IoResult<()> {
 
 /// Resolves the matching `.rs` source path for a pinned `.rast` dump under `tests/fixtures/standard/`.
 fn source_for_rast(fixtures_root: &Path, standard_root: &Path, rast: &Path) -> Option<PathBuf> {
+    if rast.extension()? != "rast" {
+        return None;
+    }
     let rel = rast.strip_prefix(standard_root).ok()?;
     if rel.starts_with("corpus") || rel.starts_with("suite") {
         Some(fixtures_root.join(rel.with_extension("rs")))
