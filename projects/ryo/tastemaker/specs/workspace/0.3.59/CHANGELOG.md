@@ -1,3 +1,7 @@
+## 0.3.59
+
+Use `operator-meaning-once@0.2.1` with `operator_catalog/schema.rs` and prove a new catalog variant reserves its snake-case name in the engine.
+
 ## 0.3.58
 
 Bump Ryo workspace version parameter to `0.3.1`.

@@ -155,7 +155,7 @@ impl<S: Tables> From<(&ProjectInputs<'_>, &[RequestFile<'_>], &JoinedHandovers<S
 impl ProjectRowCollector {
     /// Append a row and its range in the shared word buffer.
     #[inline]
-    fn words(&mut self, relation: Relation, words: &[CellWord]) {
+    fn append_row(&mut self, relation: Relation, words: &[CellWord]) {
         self.words
             .extend(words.iter().map(|&word| RawWord(u64::from(word))));
         self.rows.push(StagedRowSpan {
@@ -199,7 +199,7 @@ impl<P:FormServicePort> StagedProjectRows<&P>{
  fn append(&mut self,row:TypedEntry<'_>){
  for encoded in self.0.project_rows([row]){
  match encoded{
- $( $(EncodedEntry::$item(words)=>self.1.words(Relation::$item,words.as_ref()),)* )*
+ $( $(EncodedEntry::$item(words)=>self.1.append_row(Relation::$item,words.as_ref()),)* )*
  EncodedEntry::Partial(rel,PartialReport::Project(text,missing))=>self.1.report(rel,ReportScope::Project,text,missing),
  EncodedEntry::Partial(rel,PartialReport::File(file,text,missing))=>self.1.report(rel,ReportScope::File(file),text,missing),
  }

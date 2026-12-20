@@ -79,7 +79,7 @@ rules = [
   ] }, description = "Executable collection items, use cases and adapters implement the trait for the owner selected by their directory." },
   { rule = "idiomatic.arch/replay-expected-outputs@0.1.0", include = ["crates/**/tests/fixtures/**/case.toml"], description = "Require a pinned expected artifact and named comparisons for each replay operation in its own capture." },
   { rule = "idiomatic.arch/catalog-lists-every-item@0.1.0", include = ["crates/kernel/relations/src/catalog/collections/relations.rs", "crates/kernel/relations/src/catalog/schema.rs"], params = { collection = ["crates/kernel/relations/src/catalog/collections/relations.rs", "crates/kernel/relations/src/terms/collections/vocabularies.rs"], catalog = ["crates/kernel/relations/src/catalog/schema.rs"], except = ["interface"] }, description = "Every relation and vocabulary item appears in the catalog schema." },
-  { rule = "idiomatic.arch/operator-meaning-once@0.2.0", include = ["crates/kernel/operators/src/**", "crates/engine/src/**"], exclude = ["**/*_test.rs", "**/fixtures.rs", "**/fixtures/**", "**/acceptance.rs"], params = { calls = ["{OperatorCall,*::OperatorCall}::*"], engine = ["crates/engine/src/**"], kinds = ["crates/kernel/operators/src/operator_catalog/types.rs"], modules = ["crates/engine/src/**"], functions = ["crates/engine/src/**"], engine-calls = ["{OperatorCall,*::OperatorCall}::{Evaluate,OrderedExistence,ReduceCount,ReduceDigest}"] }, description = "Each operator's execution meaning lives in one place." },
+  { rule = "idiomatic.arch/operator-meaning-once@0.2.1", include = ["crates/kernel/operators/src/**", "crates/engine/src/**"], exclude = ["**/*_test.rs", "**/fixtures.rs", "**/fixtures/**", "**/acceptance.rs"], params = { calls = ["{OperatorCall,*::OperatorCall}::*"], engine = ["crates/engine/src/**"], kinds = ["crates/kernel/operators/src/operator_catalog/schema.rs"], modules = ["crates/engine/src/**"], functions = ["crates/engine/src/**"], engine-calls = ["{OperatorCall,*::OperatorCall}::{Evaluate,OrderedExistence,ReduceCount,ReduceDigest}"] }, description = "Each operator's execution meaning lives in one place." },
   { alias = "workflow-internal-deps", rule = "idiomatic.arch/internal-package-allowlist@0.3.1", include = ["crates/workflows/*/Cargo.toml"], exclude = ["crates/workflows/validate/Cargo.toml"], params = { internal-packages = { variable = "internal-packages" }, allowed-packages = ["idiomatic-sh-ryo-table", "idiomatic-sh-ryo-tree", "idiomatic-sh-ryo-symbols", "idiomatic-sh-ryo-relations", "idiomatic-sh-ryo-operators", "idiomatic-sh-ryo-ryoql", "idiomatic-sh-ryo-plan", "idiomatic-sh-ryo-programs", "idiomatic-sh-ryo-engine", "idiomatic-sh-ryo-language", "idiomatic-instrumentation"], dev-packages = ["idiomatic-sh-ryo-replay"] }, description = "A workflow never depends on concrete language providers or edges." },
   { alias = "validate-internal-deps", rule = "idiomatic.arch/internal-package-allowlist@0.3.1", include = ["crates/workflows/validate/Cargo.toml"], params = { internal-packages = { variable = "internal-packages" }, allowed-packages = ["idiomatic-sh-ryo-table", "idiomatic-sh-ryo-relations", "idiomatic-sh-ryo-operators", "idiomatic-sh-ryo-ryoql", "idiomatic-sh-ryo-plan", "idiomatic-sh-ryo-language", "idiomatic-instrumentation"], dev-packages = ["idiomatic-sh-ryo-replay"] }, description = "Validate workflow never depends on concrete language providers, engine, or edges." },
   { alias = "sdk-internal-deps", rule = "idiomatic.arch/internal-package-allowlist@0.3.1", include = ["crates/edges/sdk/Cargo.toml"], params = { internal-packages = { variable = "internal-packages" }, allowed-packages = ["idiomatic-sh-ryo-query", "idiomatic-sh-ryo-validate", "idiomatic-sh-ryo-engine", "idiomatic-sh-ryo-programs", "idiomatic-sh-ryo-ryoql", "idiomatic-sh-ryo-plan", "idiomatic-sh-ryo-operators", "idiomatic-sh-ryo-relations", "idiomatic-sh-ryo-table", "idiomatic-sh-ryo-language", "idiomatic-sh-ryo-store", "idiomatic-sh-ryo-column-pool", "idiomatic-sh-ryo-tree", "idiomatic-sh-ryo-symbols", "idiomatic-instrumentation"], dev-packages = ["idiomatic-sh-ryo-replay"] }, description = "SDK never links language provider crates or the CLI." },
@@ -193,6 +193,25 @@ edition = "2024"
 files.'crates/kernel/table/interface/src/table/service.rs' = '''
 pub fn lookup() {}
 '''
+
+[[scenarios]]
+id = 'engine-function-duplicates-catalog-variant'
+scenario = 'A new operator in the kernel schema reserves its function name throughout the engine.'
+given.files.'crates/kernel/operators/src/operator_catalog/schema.rs' = '''
+macro_rules! collection {
+    ($apply:ident) => {
+        $apply! { WindowFold(SetArguments) => window_fold, "window-fold"; }
+    };
+}
+'''
+given.files.'crates/kernel/operators/src/operator_catalog/types.rs' = 'collection!(call_types);'
+given.files.'crates/engine/src/lib.rs' = '''
+fn window_fold(rows: usize) -> usize { rows + 1 }
+'''
+then.only = ['idiomatic.arch/operator-meaning-once']
+then.findings = [
+  { rule = 'idiomatic.arch/operator-meaning-once', path = 'crates/engine/src/lib.rs', line = 1 },
+]
 
 [[scenarios]]
 id = 'language-agnostic-kernel-passes'

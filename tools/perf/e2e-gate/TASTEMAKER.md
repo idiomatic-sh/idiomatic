@@ -4,7 +4,7 @@
 |---|---:|---:|
 | [TM tool bugs](#tm-tool-bugs) | 8 | 0 |
 | [TM tool updates](#tm-tool-updates) | 1 | 14 |
-| [Asset bugs](#asset-bugs) | 137 | 28 |
+| [Asset bugs](#asset-bugs) | 138 | 28 |
 | [Asset updates](#asset-updates) | 4 | 11 |
 
 Counts come from all checked and unchecked entries in each section, including previously uncounted rows. Entries 13 and 19 track two aspects of the same cross-crate collision. A check means the stated behavior was verified. **Verified locally** means a local run passed while release verification is pending. **Released** means a published binary passed. **Open PR** means the fix was demonstrated on the branch and is still awaiting merge. A workaround, partial result or unshipped prototype stays unchecked.
@@ -43,6 +43,8 @@ Use the tool sections for behavior shared across projects. Use the asset section
 - [ ] **[22. Reuse unchanged analysis across clean worktrees](https://github.com/idiomatic-sh/idiomatic/blob/718d9b2196be9357e58a338b9a6937132f75a6c7/tools/perf/e2e-gate/TASTEMAKER.md#L95)** · Proposed. Measure reuse across clean worktrees. Two trees built roughly 1 GiB of cache each. Check cold and warm timings and compare every result after changing just one tree.
 
 ## Asset bugs
+
+- [x] **The operator check read only the macro consumer.** Verified locally. With `collection!(call_types)` in `types.rs`, the old query missed both a module and a function named `window_fold` after adding `WindowFold` in the schema. [The rule scenarios](../../../tastemaker/rules/operator-meaning-once/0.2.1/rule.toml) now check the typed rows in `collection` and reject a consumer-only input.
 
 - [ ] **The temporary-directory check confuses storage with a method name.** An in-memory parser worker called `scratch()` triggered `no-temp-in-use-cases`. The worker now names its result `parser_scratch()`. Prove the rule distinguishes file-system capability from an unrelated receiver with the same method name before closing this.
 - [x] **The provider template and host contract drifted.** Open PRs [#1147](https://github.com/idiomatic-sh/idiomatic/pull/1147) through [#1153](https://github.com/idiomatic-sh/idiomatic/pull/1153). Go, CSS and JSON compile with the language host as their only direct Ryo runtime dependency. In disposable CSS copies, deleting or replacing the SDK reader macro, importing a fixture helper under an alias and importing a kernel type triggered the reader, fixture and provider import checks respectively.
