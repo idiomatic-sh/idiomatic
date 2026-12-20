@@ -75,10 +75,7 @@ class FakeDiff(Diff):
         self.changed = paths
         self.seen_bases: list[str] = []
 
-    def pending_versions(self) -> frozenset[str]:
-        return frozenset()
-
-    def paths(self, base: str = "", *, push: bool = False) -> tuple[str, ...]:
+    def paths(self, base: str = "") -> tuple[str, ...]:
         self.seen_bases.append(base)
         return self.changed
 
@@ -214,7 +211,7 @@ def test_a_change_under_ryo_e2e_gate_runs_only_ryo_and_closes_over_readers() -> 
     assert plan.products == ("ryo",)
     assert plan.crates == ()
     assert plan.perf_products == ("ryo",)
-    assert plan.skips == ("crate",)
+    assert plan.skips == ("check-cross-os", "crate")
     closed = pull_request("tools/perf/e2e-gate/runner/src/gate.rs", built={"tastemaker": {"ryo"}})
     assert closed.products == ("ryo", "tastemaker")
     assert closed.crates == (CrateTarget("tastemaker", "core"), CrateTarget("tastemaker", "cli"))
@@ -298,12 +295,9 @@ def test_a_path_no_list_names_is_refused_not_guessed(path: str, refusal: str) ->
     assert str(refused.value) == refusal
 
 
-def test_a_push_checks_every_product_and_a_hand_run_the_one_it_names() -> None:
-    pushed = job().run(Request("push", ""))
-    assert pushed.products == ("ryo", "tastemaker", "asymptote")
-    assert len(pushed.crates) == 7
-    assert pushed.perf_products == ("ryo",)
-    assert pushed.skips == ()
+def test_a_hand_run_checks_only_the_named_product_and_pushes_are_refused() -> None:
+    with pytest.raises(Refused, match="push starts no check"):
+        job().run(Request("push", ""))
     handed = job().run(Request("workflow_dispatch", "asymptote"))
     assert handed.products == ("asymptote",)
     assert handed.crates == (CrateTarget("asymptote", "core"), CrateTarget("asymptote", "cli"))
@@ -332,35 +326,19 @@ def test_a_stacked_pull_request_forwards_its_base_ref_to_diff() -> None:
     assert diff.seen_bases == ["perf/wave-a-engine-cpu-rss"]
 
 
-@pytest.mark.parametrize(("size", "expected"), [(1, 1), (6, 6), (7, 4), (25, 4), (28, 4)])
-def test_shards_partition_each_product_independently(size, expected):
+@pytest.mark.parametrize("size", [1, 6, 7, 25, 28])
+def test_shards_partition_each_product_independently(size):
     crates = tuple(CrateTarget("ryo", str(i)) for i in range(size))
     plan = Plan(("ryo", "tastemaker"), (*crates, CrateTarget("tastemaker", "cli")), (), ())
     *rows, last = plan.shards()
     assert last == {"product": "tastemaker", "groups": "crate/cli"}
-    assert len(rows) == expected
-    assert {row["product"] for row in rows} == {"ryo"}
-    buckets = [row["groups"].split(",") for row in rows]
-    assert max(map(len, buckets)) - min(map(len, buckets)) <= 1
-    assert sorted(group for bucket in buckets for group in bucket) == sorted(f"crate/{i}" for i in range(size))
-
-
-def test_push_checks_changed_products_and_any_pending_release(monkeypatch):
-    selection = job("projects/tastemaker/cli/src/main.rs")
-    request = Request("push", "", "a" * 40)
-    assert selection.run(request).products == ("tastemaker",)
-    monkeypatch.setattr(selection.diff, "pending_versions", lambda: frozenset({"ryo"}))
-    plan = selection.run(request)
-    assert plan.products == ("ryo", "tastemaker")
-    assert [item.crate for item in plan.crates] == ["table", "engine", "cli", "core", "cli"]
-    assert selection.run(Request("push", "", "0" * 40)).products == ("ryo", "tastemaker", "asymptote")
+    assert rows == [{"product": "ryo", "groups": f"crate/{i}"} for i in range(size)]
 
 
 @pytest.mark.parametrize("path", ["docs/topics.md", "docs/reference/guide.md", "CHANGELOG.md", "LICENSE"])
-@pytest.mark.parametrize("event", ["pull_request", "push"])
-def test_product_prose_only_lints_its_owner(path, event):
+def test_product_prose_only_lints_its_owner(path):
     selection = job(f"projects/ryo/{path}", built={"tastemaker": {"ryo"}})
-    plan = selection.run(Request(event, "", "a" * 40))
+    plan = selection.run(Request("pull_request", ""))
     assert plan.lint_products == ("ryo",)
     assert plan.products == plan.crates == plan.perf_products == ()
     assert selection.workspace_rows(plan) == plan.shards() == []
@@ -380,22 +358,20 @@ def test_root_documents_skip_product_jobs_but_fixtures_do_not():
     assert pull_request("projects/ryo/crates/engine/tests/fixtures/input.md").products == ("ryo",)
 
 
-@pytest.mark.parametrize("event", ["pull_request", "push"])
-def test_shared_changelogs_skip_product_jobs(event):
+def test_shared_changelogs_skip_product_jobs():
     selection = job("tastemaker/CHANGELOG.md", "tastemaker/specs/ci/0.3.2/CHANGELOG.md", "tastemaker/benchmarks/CHANGELOG.md")
-    assert selection.run(Request(event, "", "a" * 40)).skips == DECIDED
+    assert selection.run(Request("pull_request", "")).skips == DECIDED
 
 
-@pytest.mark.parametrize("event", ["pull_request", "push"])
 @pytest.mark.parametrize("path", [
     "tastemaker/rules/adapter-at-root/0.1.0/rule.toml",
     "tastemaker/templates/collection/0.1.1/template.toml",
     "tastemaker/benchmarks/rules/empty-else/0.1.0/rule.toml",
 ])
-def test_shared_definitions_lint_every_product_and_run_all_tastemaker_checks(path, event):
+def test_shared_definitions_lint_every_product_and_run_all_tastemaker_checks(path):
     selection = job(path, named={"asymptote": {"tastemaker"}})
     selection.groups = FakeGroups({"tastemaker": {"memory"}})
-    plan = selection.run(Request(event, "", "a" * 40))
+    plan = selection.run(Request("pull_request", ""))
     assert plan.products == ("tastemaker",)
     assert plan.lint_only == ("ryo", "asymptote")
     assert plan.crates == (CrateTarget("tastemaker", "core"), CrateTarget("tastemaker", "cli"))
@@ -415,9 +391,11 @@ def test_shared_definitions_keep_full_tastemaker_checks_alongside_narrow_crate_c
 def test_only_an_api_package_adds_the_macos_group():
     selection = job("projects/ryo/Cargo.toml")
     selection.groups = FakeGroups({"ryo": {"python-release", "memory"}}, api_packages={"ryo": "idiomatic-sh-ryo-engine"})
-    assert selection.workspace_rows(selection.run(Request("pull_request", ""))) == [{
+    plan = selection.run(Request("pull_request", ""))
+    assert [row["macos_groups"] for row in selection.crate_rows(plan)] == ["cross-os", "cross-os,api", "cross-os"]
+    assert selection.workspace_rows(plan) == [{
         "product": "ryo", "msrv": "1.97", "tests": "linux-check,memory,python-release",
-        "macos": "cross-os,api", "packages": "",
+        "packages": "",
     }]
 
 
@@ -431,7 +409,13 @@ def test_macos_api_follows_the_reverse_dependency_closure(api, macos):
     selection.groups = FakeGroups({"ryo": set()}, api_packages={"ryo": api})
     row, = selection.workspace_rows(selection.run(Request("pull_request", "")))
     assert row["packages"] == "idiomatic-sh-ryo-engine,idiomatic-sh-ryo"
-    assert row["macos"] == macos
+    rows = selection.crate_rows(selection.run(Request("pull_request", "")))
+    assert [item["package"] for item in rows] == row["packages"].split(",")
+    assert [item["first"] for item in rows] == [True, False]
+    assert [item["macos_writer"] for item in rows] == [True, macos == "cross-os,api"]
+    assert [item["package"] for item in rows if item["macos_groups"] == "cross-os,api"] == (
+        [api] if macos == "cross-os,api" else []
+    )
 
 
 @pytest.mark.parametrize("path", [
@@ -461,10 +445,3 @@ def test_package_scope_is_per_product_and_readers_keep_workspace_checks():
     assert {row["product"]: row["packages"] for row in rows} == {
         "ryo": "idiomatic-sh-ryo", "tastemaker": "", "asymptote": "idiomatic-sh-asymptote",
     }
-
-
-def test_main_push_keeps_workspace_checks_even_for_a_leaf_edit():
-    selection = job("projects/ryo/crates/edges/cli/src/main.rs")
-    selection.groups = FakeGroups({"ryo": set()})
-    row, = selection.workspace_rows(selection.run(Request("push", "", "a" * 40)))
-    assert row["packages"] == ""

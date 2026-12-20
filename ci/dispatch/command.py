@@ -6,13 +6,12 @@
 
 It runs the same on a laptop and in CI: `uv run ci/dispatch/command.py --help`.
 
-    uv run ci/dispatch/command.py --products='["ryo","tastemaker"]' --commit=<sha>
+    uv run ci/dispatch/command.py --product=ryo --commit=<sha>
 """
 
 from __future__ import annotations
 
 import argparse
-import json
 import sys
 from pathlib import Path
 
@@ -25,26 +24,13 @@ from ci.dispatch import composition  # noqa: E402
 from ci.dispatch.use_case import Refused, Request, UseCase  # noqa: E402
 
 
-def parse_products(raw: str) -> tuple[str, ...]:
-    """Parses `--products` from either a JSON array (`["ryo","tastemaker"]`) or a comma-separated list (`ryo,tastemaker`)."""
-    stripped = raw.strip()
-    if not stripped:
-        return ()
-    if stripped.startswith("["):
-        loaded = json.loads(stripped)
-        if not isinstance(loaded, list) or not all(isinstance(item, str) for item in loaded):
-            raise Refused(f"invalid products JSON array: {raw!r}")
-        return tuple(loaded)
-    return tuple(item.strip() for item in stripped.split(",") if item.strip())
-
-
 def parse(argv: list[str]) -> Request:
     """The request the command line asks for."""
     parser = argparse.ArgumentParser(prog="ci/dispatch/command.py", description=__doc__.splitlines()[0])
-    parser.add_argument("--products", required=True, help="tagged products as a JSON array or comma-separated list")
+    parser.add_argument("--product", required=True, help="the tagged product")
     parser.add_argument("--commit", required=True, help="the commit SHA the release tags point to")
     arguments = parser.parse_args(argv)
-    return Request(products=parse_products(arguments.products), commit=arguments.commit)
+    return Request(product=arguments.product, commit=arguments.commit)
 
 
 def run(argv: list[str], job: UseCase) -> int:

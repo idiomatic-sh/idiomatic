@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from ci.tag import command, composition
 from ci.tag.use_case_test import (
     FakeManifest,
@@ -19,51 +21,31 @@ def job(journal: Journal, **head: str):
     return lambda: composition.compose(parts)
 
 
-def test_the_released_products_are_printed_and_tagged_when_pushed(capsys, monkeypatch) -> None:
-    monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
+def test_only_the_requested_tag_is_printed_and_created(capsys):
     journal = Journal()
-    assert command.run(["--push", "--check-run=42"], job(journal, ryo="0.2.0", tastemaker="0.2.0")) == 0
-    assert capsys.readouterr().out == '["ryo", "tastemaker"]\n'
-    assert [call[1] for call in created(journal)] == ["idiomatic-sh-ryo-v0.2.0", "idiomatic-sh-tastemaker-v0.2.0"]
+    assert command.run(["--push", "--product=ryo"], job(journal, ryo="0.2.0", tastemaker="0.2.0")) == 0
+    assert capsys.readouterr().out == "idiomatic-sh-ryo-v0.2.0\n"
+    assert created(journal) == [("create", "idiomatic-sh-ryo-v0.2.0", "HEAD")]
 
 
-def test_on_github_actions_the_products_are_the_step_s_output(tmp_path, monkeypatch) -> None:
-    output = tmp_path / "output"
-    output.write_text("before=1\n")
-    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+def test_dry_run_prints_the_tag_without_creating_it(capsys):
     journal = Journal()
-    assert command.run(["--dry-run"], job(journal, asymptote="0.1.2")) == 0
-    assert output.read_text() == 'before=1\nproducts=["asymptote"]\n'
-    assert created(journal) == []
+    assert command.run(["--dry-run", "--product=asymptote"], job(journal, asymptote="0.1.2")) == 0
+    assert capsys.readouterr().out == "idiomatic-sh-asymptote-v0.1.2\n"
+    assert not created(journal)
 
 
-def test_a_commit_that_releases_nothing_passes_with_an_empty_list(capsys, monkeypatch) -> None:
-    monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
-    assert command.run(["--push", "--check-run=42"], job(Journal())) == 0
-    assert capsys.readouterr().out == "[]\n"
-
-
-def test_a_product_without_a_version_is_refused_with_status_2(capsys, monkeypatch) -> None:
-    monkeypatch.setenv("GITHUB_OUTPUT", "/nonexistent/output")
+def test_a_product_without_a_version_is_refused_with_status_2(capsys):
     journal = Journal()
     manifest = FakeManifest(journal, {"HEAD": {"ryo": "0.2.0"}})
     parts = composition.Parts(manifest=manifest, verification=FakeVerification(), tags=FakeTags(journal))
-    assert command.run(["--push", "--check-run=42"], lambda: composition.compose(parts)) == 2
+    assert command.run(["--push", "--product=tastemaker"], lambda: composition.compose(parts)) == 2
     assert "tag: projects/tastemaker/Cargo.toml declares no workspace version at HEAD" in capsys.readouterr().err
-    assert created(journal) == [], "a refused run writes no output and creates no tag"
+    assert not created(journal)
 
 
-def test_a_mode_is_required() -> None:
-    try:
-        command.run([], job(Journal()))
-    except SystemExit as exit:
-        assert exit.code == 2
-    else:
-        raise AssertionError("a run without a mode was accepted")
-
-
-def test_no_tag_is_created_without_the_triggering_run(capsys):
-    journal = Journal()
-    assert command.run(["--push"], job(journal, ryo="0.2.0")) == 2
-    assert "triggering check run" in capsys.readouterr().err
-    assert journal.calls == []
+@pytest.mark.parametrize("args", [["--push"], ["--product=ryo"], ["--product=ryo", "--push", "--dry-run"]])
+def test_product_and_exactly_one_mode_are_required(args):
+    with pytest.raises(SystemExit) as error:
+        command.run(args, job(Journal()))
+    assert error.value.code == 2

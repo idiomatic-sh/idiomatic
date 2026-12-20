@@ -46,7 +46,7 @@ def test_style_failure_has_its_own_mandatory_quality_group(product):
     assert "--groups clippy,release-clippy,release-hack,release-resolution" in workflow
     assert 'CHECK_GROUPS: ${{ matrix.groups }}' in workflow
     assert '--groups "$CHECK_GROUPS"' in workflow
-    assert "'pr-perf --diff \"origin/${BASE_REF:-main}\"' || 'pr-perf-main'" in workflow
+    assert "'pr-perf --diff \"origin/$BASE_REF\"' || 'pr-perf-main'" in workflow
     for line in workflow.splitlines():
         if line.lstrip().startswith("run:"):
             assert "github.base_ref" not in line, line

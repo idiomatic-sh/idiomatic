@@ -44,8 +44,8 @@ class FakeManifest(Manifest):
 
 
 class FakeVerification:
-    def products(self, revision, run_id=None):
-        assert (revision, run_id) == ("HEAD", None)
+    def products(self, revision, *, require_tip=False):
+        assert revision == "HEAD" and not require_tip
         return frozenset({"alpha"})
 
 
@@ -183,4 +183,15 @@ def test_a_tag_cannot_publish_multiple_products():
     journal = Journal()
     with pytest.raises(Refused, match="one verified product"):
         UseCase(FakeVerification(), FakeManifest(), registries(journal)).run(request(dry_run=False))
+    assert journal.calls == []
+
+
+def test_malformed_gate_evidence_stops_before_any_registry_call():
+    class Malformed:
+        def products(self, revision):
+            raise ValueError("invalid verified product list")
+
+    journal = Journal()
+    with pytest.raises(Refused, match="invalid verification evidence"):
+        UseCase(Malformed(), FakeManifest(("alpha",)), registries(journal)).run(request(dry_run=False))
     assert journal.calls == []

@@ -6,12 +6,8 @@ import typing
 
 
 class Diff(typing.Protocol):
-    """The `diff` step, done one way per adapter: changed paths and pending releases."""
+    """The `diff` step, done one way per adapter: changed paths."""
 
-    def paths(self, base: str = "", *, push: bool = False) -> tuple[str, ...]:
-        """Changes against the previous push SHA or the merge base of the PR branch, relative to the repository root."""
-        ...
-
-    def pending_versions(self) -> frozenset[str]:
-        """The products whose current workspace version lacks a release tag."""
+    def paths(self, base: str = "") -> tuple[str, ...]:
+        """Changes against the merge base of the PR branch, relative to the repository root."""
         ...

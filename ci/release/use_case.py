@@ -95,8 +95,12 @@ class UseCase:
             expected = tag(product.name, product.version)
             if request.ref != f"refs/tags/{expected}" or product.package != f"idiomatic-sh-{product.name}":
                 raise Refused(f"publishing requires the manifest tag {expected}")
-            if product.name not in self.verification.products("HEAD"):
-                raise Refused(f"no successful check.yml push on main verified {product.name} at HEAD")
+            try:
+                verified = self.verification.products("HEAD")
+            except ValueError as error:
+                raise Refused(f"invalid verification evidence: {error}") from error
+            if product.name not in verified:
+                raise Refused(f"no successful check.yml gate on main or its merged PR verified {product.name} at HEAD")
         host = self.manifest.host()
         built: list[tuple[Registry, Product, Artifact]] = []
         for name, registry in self.registries.items():

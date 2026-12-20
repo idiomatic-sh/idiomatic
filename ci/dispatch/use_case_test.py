@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from ci.dispatch.tags.interface import Tags
-from ci.dispatch.use_case import POLL_ATTEMPTS, POLL_INTERVAL_SECONDS, WATCH_INTERVAL_SECONDS, Refused, Request, UseCase
+from ci.dispatch.use_case import WATCH_INTERVAL_SECONDS, Refused, Request, UseCase
 from ci.dispatch.workflows.interface import Workflows
 
 if TYPE_CHECKING:
@@ -25,65 +25,43 @@ class FakeTags(Tags):
 
 
 class FakeWorkflows(Workflows):
-    """Records every dispatch/find/watch call and returns scripted run IDs."""
+    """Record which release was requested and watched."""
 
-    def __init__(self, runs: dict[str, list[str | None]]) -> None:
-        self.runs = {k: list(v) for k, v in runs.items()}
+    def __init__(self, run_id: str | None = None) -> None:
+        self.run_id = run_id
         self.calls: list[tuple] = []
 
     def dispatch(self, workflow: str, ref: str, inputs: Mapping[str, str]) -> str:
         self.calls.append(("dispatch", workflow, ref, dict(inputs)))
-        return "2026-12-10T12:00:00Z"
-
-    def find_run(self, workflow: str, ref: str, since: str) -> str | None:
-        self.calls.append(("find", workflow, ref, since))
-        queue = self.runs.get(ref, [])
-        return queue.pop(0) if queue else None
+        if not self.run_id:
+            raise RuntimeError(f"missing workflow run ID for {ref}")
+        return self.run_id
 
     def watch(self, run_id: str, interval: int) -> None:
         self.calls.append(("watch", run_id, interval))
 
 
-def test_dispatches_and_awaits_each_product_in_order() -> None:
+def test_dispatches_and_awaits_one_product() -> None:
     tags = FakeTags({("ryo", "abc123"): "idiomatic-sh-ryo-v0.2.0", ("tastemaker", "abc123"): "idiomatic-sh-tastemaker-v0.2.0"})
-    workflows = FakeWorkflows({"idiomatic-sh-ryo-v0.2.0": [None, "101"], "idiomatic-sh-tastemaker-v0.2.0": ["202"]})
-    sleeps: list[float] = []
-    job = UseCase(tags, workflows, sleep=sleeps.append)
-    assert job.run(Request(("ryo", "tastemaker"), "abc123")) == 0
-    assert sleeps == [POLL_INTERVAL_SECONDS]
+    workflows = FakeWorkflows("101")
+    assert UseCase(tags, workflows).run(Request("ryo", "abc123")) == 0
     assert workflows.calls == [
-        ("dispatch", "release.yml", "idiomatic-sh-ryo-v0.2.0", {"product": "ryo", "publish": "true"}),
-        ("find", "release.yml", "idiomatic-sh-ryo-v0.2.0", "2026-12-10T12:00:00Z"),
-        ("find", "release.yml", "idiomatic-sh-ryo-v0.2.0", "2026-12-10T12:00:00Z"),
+        ("dispatch", "release.yml", "idiomatic-sh-ryo-v0.2.0", {"product": "ryo"}),
         ("watch", "101", WATCH_INTERVAL_SECONDS),
-        ("dispatch", "release.yml", "idiomatic-sh-tastemaker-v0.2.0", {"product": "tastemaker", "publish": "true"}),
-        ("find", "release.yml", "idiomatic-sh-tastemaker-v0.2.0", "2026-12-10T12:00:00Z"),
-        ("watch", "202", WATCH_INTERVAL_SECONDS),
     ]
 
 
 def test_missing_tag_refuses_before_any_dispatch() -> None:
     tags = FakeTags({("ryo", "abc123"): "idiomatic-sh-ryo-v0.2.0"})
-    workflows = FakeWorkflows({})
+    workflows = FakeWorkflows()
     with pytest.raises(Refused, match="no release tag for tastemaker at abc123"):
-        UseCase(tags, workflows).run(Request(("ryo", "tastemaker"), "abc123"))
+        UseCase(tags, workflows).run(Request("tastemaker", "abc123"))
     assert workflows.calls == []
 
 
-def test_times_out_after_poll_attempts() -> None:
-    tags = FakeTags({("ryo", "abc123"): "idiomatic-sh-ryo-v0.2.0"})
-    workflows = FakeWorkflows({"idiomatic-sh-ryo-v0.2.0": []})
-    sleeps: list[float] = []
-    with pytest.raises(RuntimeError, match="no release run for idiomatic-sh-ryo-v0.2.0 started within 5 minutes"):
-        UseCase(tags, workflows, sleep=sleeps.append).run(Request(("ryo",), "abc123"))
-    assert len(sleeps) == POLL_ATTEMPTS - 1
-    assert sum(1 for call in workflows.calls if call[0] == "find") == POLL_ATTEMPTS
-
-
 def test_unknown_product_or_empty_commit_is_refused() -> None:
-    job = UseCase(FakeTags({}), FakeWorkflows({}))
+    job = UseCase(FakeTags({}), FakeWorkflows())
     with pytest.raises(Refused, match="commit SHA is required"):
-        job.run(Request(("ryo",), ""))
+        job.run(Request("ryo", ""))
     with pytest.raises(Refused, match="unknown product"):
-        job.run(Request(("nope",), "abc123"))
-    assert job.run(Request((), "abc123")) == 0
+        job.run(Request("nope", "abc123"))

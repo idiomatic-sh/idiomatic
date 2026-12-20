@@ -6,6 +6,8 @@ from __future__ import annotations
 import json
 import subprocess
 
+import pytest
+
 from ci.dispatch.workflows.adapters.github.adapter import GithubWorkflows
 from ci.dispatch.workflows.interface_test import conforms
 
@@ -15,37 +17,31 @@ def test_the_github_adapter_implements_the_port() -> None:
     conforms(GithubWorkflows)
 
 
-def test_dispatch_find_and_watch_invoke_expected_gh_commands(monkeypatch) -> None:
-    calls: list[list[str]] = []
-    runs = [
-        {"databaseId": 100, "headBranch": "idiomatic-sh-ryo-v0.2.0", "createdAt": "2026-12-01T00:00:00Z"},
-        {"databaseId": 200, "headBranch": "idiomatic-sh-ryo-v0.2.0", "createdAt": "2026-12-10T12:05:00Z"},
-    ]
+def test_dispatch_and_watch_use_the_exact_returned_run(monkeypatch) -> None:
+    calls = []
 
     def fake_run(argv, **kwargs):
-        calls.append(argv)
-        stdout = json.dumps(runs) if argv[:3] == ["gh", "run", "list"] else ""
-        return subprocess.CompletedProcess(argv, 0, stdout, "")
+        calls.append((argv, kwargs))
+        return subprocess.CompletedProcess(argv, 0, '{"workflow_run_id": 200}', "")
 
     monkeypatch.setattr(subprocess, "run", fake_run)
     adapter = GithubWorkflows("idiomatic-sh/idiomatic")
-    since = adapter.dispatch("release.yml", "idiomatic-sh-ryo-v0.2.0", {"product": "ryo", "publish": "true"})
-    assert since.endswith("Z")
-    assert calls[0] == [
-        "gh",
-        "workflow",
-        "run",
-        "release.yml",
-        "--repo",
-        "idiomatic-sh/idiomatic",
-        "--ref",
-        "idiomatic-sh-ryo-v0.2.0",
-        "-f",
-        "product=ryo",
-        "-f",
-        "publish=true",
+    run_id = adapter.dispatch("release.yml", "idiomatic-sh-ryo-v0.2.0", {"product": "ryo"})
+    assert run_id == "200"
+    argv, kwargs = calls[0]
+    assert argv == [
+        "gh", "api", "--method", "POST", "repos/idiomatic-sh/idiomatic/actions/workflows/release.yml/dispatches",
+        "-H", "X-GitHub-Api-Version: 2026-03-10", "--input", "-",
     ]
-    assert adapter.find_run("release.yml", "idiomatic-sh-ryo-v0.2.0", "2026-12-10T12:00:00Z") == "200"
-    assert adapter.find_run("release.yml", "idiomatic-sh-ryo-v0.2.0", "2026-12-10T13:00:00Z") is None
-    adapter.watch("200", 60)
-    assert calls[-1] == ["gh", "run", "watch", "200", "--repo", "idiomatic-sh/idiomatic", "--interval", "60", "--exit-status"]
+    assert kwargs["check"] and json.loads(kwargs["input"]) == {
+        "ref": "idiomatic-sh-ryo-v0.2.0", "inputs": {"product": "ryo"},
+    }
+    adapter.watch(run_id, 60)
+    assert calls[1] == (["gh", "run", "watch", "200", "--repo", "idiomatic-sh/idiomatic", "--interval", "60", "--exit-status"], {"check": True})
+
+
+@pytest.mark.parametrize("response", ["{}", '{"workflow_run_id": 0}', '{"workflow_run_id": true}'])
+def test_missing_run_id_fails_closed(monkeypatch, response):
+    monkeypatch.setattr(subprocess, "run", lambda argv, **kwargs: subprocess.CompletedProcess(argv, 0, response))
+    with pytest.raises(RuntimeError, match="missing workflow run ID"):
+        GithubWorkflows("org/repo").dispatch("release.yml", "tag", {"product": "ryo"})

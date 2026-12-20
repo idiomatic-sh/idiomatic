@@ -1,7 +1,6 @@
 """Select changed products, their local readers and affected crates for the merge gate.
 
-Shared definitions lint every product and run Tastemaker's full suite. On main, include any
-pending version the downstream tag job could release after a previously failed check.
+Shared definitions lint every product and run Tastemaker's full suite.
 """
 
 from __future__ import annotations
@@ -9,7 +8,6 @@ from __future__ import annotations
 import dataclasses
 import typing
 from collections import deque
-from itertools import groupby
 
 from ci.tag.use_case import PRODUCTS
 
@@ -107,14 +105,8 @@ class Plan:
         return self.products + self.lint_only
 
     def shards(self) -> list[dict[str, str]]:
-        """Keep small changes independent and stripe broad changes across four warm targets."""
-        rows = []
-        for product, items in groupby(self.crates, key=lambda item: item.product):
-            groups = [f"crate/{item.crate}" for item in items]
-            count = len(groups) if len(groups) <= 6 else 4
-            for index in range(count):
-                rows.append({"product": product, "groups": ",".join(groups[index::count])})
-        return rows
+        """One independent Linux job per affected crate."""
+        return [{"product": item.product, "groups": f"crate/{item.crate}"} for item in self.crates]
 
 
 def documentation(path: str) -> bool:
@@ -192,10 +184,9 @@ class UseCase:
         directly_touched: set[str] = set()
         lock_products: set[str] = set()
         reads = {product: self.builds.built_on(product) | self.manifest.named(product) for product in PRODUCTS}
-        pushed = request.event == "push" and request.base not in ("", "0" * 40)
-        if request.event == "pull_request" or pushed:
+        if request.event == "pull_request":
             code = []
-            for path in self.diff.paths(request.base, push=pushed):
+            for path in self.diff.paths(request.base):
                 owner = place(path)
                 if documentation(path):
                     if owner and path.startswith("projects/"):
@@ -213,11 +204,8 @@ class UseCase:
                 elif shared(path):
                     full_checks.update(PRODUCTS)
             paths = tuple(code)
-            pending = self.diff.pending_versions() if pushed else frozenset()
-            touched = full_checks | self.readers(directly_touched | pending, reads)
+            touched = full_checks | self.readers(directly_touched, reads)
             products = tuple(product for product in PRODUCTS if product in touched)
-        elif request.event == "push":
-            products = PRODUCTS
         elif request.event == "workflow_dispatch":
             if request.product not in PRODUCTS:
                 raise Refused(f"{request.product!r} is not a product: {', '.join(PRODUCTS)}")
@@ -229,7 +217,7 @@ class UseCase:
         selected_products = set(products)
         for product in products:
             pulled_by_reader = bool(reads[product] & selected_products)
-            if pushed or product in full_checks or product not in directly_touched or pulled_by_reader:
+            if product in full_checks or product not in directly_touched or pulled_by_reader:
                 crates.extend(CrateTarget(product, short) for short, _ in self.manifest.crates(product))
             else:
                 crates.extend(self.affected_crates(product, paths))
@@ -239,11 +227,35 @@ class UseCase:
         skips = [] if products or lint_only else ["check-lint"]
         if not products:
             skips.extend(BUILD_JOBS)
+        elif not crates:
+            skips.append("check-cross-os")
         if not crates:
             skips.append("crate")
         if not perf_products:
             skips.append("check-perf")
         return Plan(products, tuple(crates), perf_products, tuple(skips), lint_only, frozenset(lock_products))
+
+    def crate_rows(self, plan: Plan) -> list[dict[str, str | bool]]:
+        """Both matrices use the same crates. Choose one cache writer per product and macOS tool profile."""
+        packages = {product: dict(self.manifest.crates(product)) for product in plan.products}
+        api = {product: self.groups.api_package(product) for product in plan.products}
+        seen_products = set()
+        seen_profiles = set()
+        rows = []
+        for item, shard in zip(plan.crates, plan.shards(), strict=True):
+            package = packages[item.product][item.crate]
+            macos = "cross-os,api" if package == api[item.product] else "cross-os"
+            profile = (item.product, macos)
+            rows.append({
+                **shard,
+                "package": package,
+                "macos_groups": macos,
+                "first": item.product not in seen_products,
+                "macos_writer": profile not in seen_profiles,
+            })
+            seen_products.add(item.product)
+            seen_profiles.add(profile)
+        return rows
 
     def workspace_rows(self, plan: Plan) -> list[dict[str, str]]:
         """Scope Cargo to a strict subset, select applicable groups and avoid repeating DHAT on Linux."""
@@ -254,9 +266,6 @@ class UseCase:
             packages = []
             if product not in plan.lock_products and len(affected) < len(declared):
                 packages = [declared[crate] for crate in affected]
-            api = self.groups.api_package(product)
-            include_api = api and (not packages or api in packages)
-
             groups = ["linux-check"]
             memory = set(self.groups.tools(product, "memory"))
             for crate in affected:
@@ -271,7 +280,6 @@ class UseCase:
                 "product": product,
                 "msrv": self.builds.msrv(product),
                 "tests": ",".join(groups),
-                "macos": "cross-os" + (",api" if include_api else ""),
                 "packages": ",".join(packages),
             })
         return rows

@@ -8,6 +8,6 @@ import typing
 class Verification(typing.Protocol):
     """The `verification` step, done one way per adapter."""
 
-    def products(self, revision: str, run_id: int | None = None) -> frozenset[str]:
-        """Products verified on main. A specified run requires a successful gate and an explicit verdict, even when empty."""
+    def products(self, revision: str, *, require_tip: bool = False) -> frozenset[str]:
+        """Products verified at this main commit or its merged PR. New tags require the current tip."""
         ...

@@ -33,12 +33,12 @@ from ci.changes.use_case import Refused, Request, UseCase  # noqa: E402
 def parse(argv: list[str]) -> Request:
     """The request the command line asks for: the event that started the run, a hand run's product (empty otherwise), and the PR's base branch."""
     parser = argparse.ArgumentParser(prog="ci/changes/command.py", description=__doc__.splitlines()[0])
-    parser.add_argument("--event", required=True, help="the event that started the run: pull_request, push or workflow_dispatch")
+    parser.add_argument("--event", required=True, help="the event that started the run: pull_request or workflow_dispatch")
     parser.add_argument("--product", default="", help="a hand run's product, a directory under projects/")
     parser.add_argument(
         "--base",
         default="",
-        help="the push's previous SHA or the pull request's base branch",
+        help="the pull request's base branch",
     )
     arguments = parser.parse_args(argv)
     base = arguments.base or os.environ.get("GITHUB_BASE_REF", "")
@@ -56,7 +56,7 @@ def run(argv: list[str], job: UseCase) -> int:
         ("products", list(plan.products)),
         ("lint_products", list(plan.lint_products)),
         ("workspaces", job.workspace_rows(plan)),
-        ("crates", plan.shards()),
+        ("crates", job.crate_rows(plan)),
         ("perf_products", list(plan.perf_products)),
         ("skips", list(plan.skips)),
     )

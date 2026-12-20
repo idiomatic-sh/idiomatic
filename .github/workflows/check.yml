@@ -1,11 +1,9 @@
-# Only changes decides which products and crate shards run. Every matrix starts
+# Only changes decides which products and crates run. Every matrix starts
 # immediately after selection. The gate is the release workflow's upstream verdict.
 name: check
 on:
   pull_request:
     types: [opened, synchronize, reopened, edited, ready_for_review]
-  push:
-    branches: [main]
   workflow_dispatch:
     inputs:
       product:
@@ -18,8 +16,8 @@ permissions:
 env:
   NEXTEST_PROFILE: ci
 concurrency:
-  group: check-${{ github.event.pull_request.number || (github.event_name == 'push' && github.sha) || github.ref }}-${{ inputs.product }}
-  cancel-in-progress: ${{ github.event_name != 'push' }}
+  group: check-${{ github.event.pull_request.number || github.ref }}-${{ inputs.product }}
+  cancel-in-progress: true
 jobs:
   changes:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
@@ -39,7 +37,7 @@ jobs:
       - id: changes
         env:
           INPUT_PRODUCT: ${{ inputs.product }}
-          BASE_REF: ${{ github.event_name == 'push' && github.event.before || github.base_ref }}
+          BASE_REF: ${{ github.base_ref }}
         run: python3 ci/changes/command.py --event=${{ github.event_name }} --product="$INPUT_PRODUCT" --base="$BASE_REF"
   pull-request:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
@@ -64,7 +62,7 @@ jobs:
       - run: uv run --script tools/install.py --profile pull-request --no-build
         env:
           GH_TOKEN: ${{ github.token }}
-      - if: github.ref == 'refs/heads/main' && steps.cargo_bin_cache.outputs.cache-hit != 'true'
+      - if: steps.cargo_bin_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cargo/bin
@@ -95,7 +93,7 @@ jobs:
       - run: uv run --script tools/install.py --profile root --no-build
         env:
           GH_TOKEN: ${{ github.token }}
-      - if: github.ref == 'refs/heads/main' && steps.cargo_bin_cache.outputs.cache-hit != 'true'
+      - if: steps.cargo_bin_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cargo/bin
@@ -135,7 +133,7 @@ jobs:
       - run: uv run --script tools/install.py --profile pr-lint --no-build
         env:
           GH_TOKEN: ${{ github.token }}
-      - if: github.ref == 'refs/heads/main' && matrix.product == fromJSON(needs.changes.outputs.lint_products)[0] && steps.cargo_bin_cache.outputs.cache-hit != 'true'
+      - if: matrix.product == fromJSON(needs.changes.outputs.lint_products)[0] && steps.cargo_bin_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -143,15 +141,8 @@ jobs:
             ~/.cargo/.crates.toml
             ~/.cargo/.crates2.json
           key: cargo-bin-pr-lint-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml', 'tastemaker.toml') }}
-      # Tastemaker validates source digests on restore. Seed each main commit from the latest compatible check.
-      - if: github.ref == 'refs/heads/main'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: projects/${{ matrix.product }}/.tastemaker_cache
-          key: tm-${{ runner.os }}-${{ runner.arch }}-${{ matrix.product }}-${{ hashFiles('tastemaker.toml', format('projects/{0}/tastemaker.lock', matrix.product)) }}-${{ github.sha }}
-          restore-keys: tm-${{ runner.os }}-${{ runner.arch }}-${{ matrix.product }}-${{ hashFiles('tastemaker.toml', format('projects/{0}/tastemaker.lock', matrix.product)) }}-
-      - if: github.ref != 'refs/heads/main'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # Tastemaker validates source digests on restore. Seed each commit from the latest compatible check.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: projects/${{ matrix.product }}/.tastemaker_cache
           key: tm-${{ runner.os }}-${{ runner.arch }}-${{ matrix.product }}-${{ hashFiles('tastemaker.toml', format('projects/{0}/tastemaker.lock', matrix.product)) }}-${{ github.sha }}
@@ -192,7 +183,7 @@ jobs:
       - run: uv run --script tools/install.py --profile pr-dylint --no-build
         env:
           GH_TOKEN: ${{ github.token }}
-      - if: github.ref == 'refs/heads/main' && matrix.product == fromJSON(needs.changes.outputs.products)[0] && steps.cargo_bin_cache.outputs.cache-hit != 'true'
+      - if: matrix.product == fromJSON(needs.changes.outputs.products)[0] && steps.cargo_bin_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -200,8 +191,8 @@ jobs:
             ~/.cargo/.crates.toml
             ~/.cargo/.crates2.json
           key: cargo-bin-pr-dylint-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml', 'tools/lints/Cargo.toml') }}
-      - name: Cache dylint driver and lint library (main)
-        if: github.ref == 'refs/heads/main' && matrix.product == fromJSON(needs.changes.outputs.products)[0]
+      - name: Cache dylint driver and lint library
+        if: matrix.product == fromJSON(needs.changes.outputs.products)[0]
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -213,7 +204,7 @@ jobs:
           restore-keys: |
             dylint-lib-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/lints/rust-toolchain.toml') }}-
       - name: Restore dylint driver and lint library cache
-        if: github.ref != 'refs/heads/main' || matrix.product != fromJSON(needs.changes.outputs.products)[0]
+        if: matrix.product != fromJSON(needs.changes.outputs.products)[0]
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -224,20 +215,8 @@ jobs:
           key: dylint-lib-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/lints/rust-toolchain.toml') }}-${{ hashFiles('tools/lints/Cargo.lock', 'tools/lints/Cargo.toml', 'tools/lints/src/**', 'tools/lints/.cargo/config.toml', '.cargo/config.toml') }}
           restore-keys: |
             dylint-lib-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/lints/rust-toolchain.toml') }}-
-      - name: Cache dylint target (main)
-        if: github.ref == 'refs/heads/main'
+      - name: Cache dylint target
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            target/dylint/target
-          key: dylint-target-${{ runner.os }}-${{ runner.arch }}-${{ matrix.product }}-${{ hashFiles('tools/lints/rust-toolchain.toml') }}-${{ hashFiles(format('projects/{0}/Cargo.lock', matrix.product), 'tools/lints/Cargo.lock', 'tools/lints/Cargo.toml', 'tools/lints/src/**', '.cargo/config.toml') }}
-          restore-keys: |
-            dylint-target-${{ runner.os }}-${{ runner.arch }}-${{ matrix.product }}-${{ hashFiles('tools/lints/rust-toolchain.toml') }}-
-      - name: Restore dylint target cache
-        if: github.ref != 'refs/heads/main'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry/index
@@ -250,13 +229,13 @@ jobs:
           PRODUCT: ${{ matrix.product }}
         run: asymptote check --format github --timings=tree --root "projects/$PRODUCT" --groups release-dylint
   check-cross-os:
-    name: check-cross-os (${{ matrix.workspace.product }}, ${{ matrix.runner }})
+    name: check-cross-os (${{ matrix.crate.package }}, ${{ matrix.runner }})
     needs: changes
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !contains(fromJSON(needs.changes.outputs.skips), 'check-cross-os')
     strategy:
       fail-fast: false
       matrix:
-        workspace: ${{ fromJSON(needs.changes.outputs.workspaces) }}
+        crate: ${{ fromJSON(needs.changes.outputs.crates) }}
         runner: [ubuntu-26.04-arm, macos-26, windows-2025]
     runs-on: ${{ matrix.runner }}
     defaults:
@@ -270,11 +249,11 @@ jobs:
       - uses: rui314/setup-mold@10ca16bf91dc22e05ebdc935cad9c75ea248f621 # v1
         if: runner.os == 'Linux'
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        if: matrix.workspace.product == 'tastemaker'
+        if: matrix.crate.product == 'tastemaker' && matrix.crate.groups == 'crate/cli'
         with:
           node-version: "24.22.2"
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        if: matrix.workspace.product == 'tastemaker'
+        if: matrix.crate.product == 'tastemaker' && matrix.crate.groups == 'crate/cli'
         with:
           go-version: "1.26.5"
           cache: false
@@ -292,10 +271,10 @@ jobs:
         with:
           cache-bin: false
           cache-workspace-crates: true
-          shared-key: ${{ runner.os }}-${{ runner.arch }}-${{ matrix.workspace.product }}
+          shared-key: ${{ runner.os }}-${{ runner.arch }}-${{ matrix.crate.product }}
           add-job-id-key: false
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-          workspaces: projects/${{ matrix.workspace.product }} -> ../../target
+          save-if: ${{ matrix.crate.first }}
+          workspaces: projects/${{ matrix.crate.product }} -> ../../target
       - id: cargo_bin_cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -303,23 +282,23 @@ jobs:
             ~/.cargo/bin
             ~/.cargo/.crates.toml
             ~/.cargo/.crates2.json
-          key: cargo-bin-pr-cross-${{ matrix.workspace.product }}-${{ matrix.runner == 'macos-26' && contains(matrix.workspace.macos, ',api') }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml', 'tastemaker.toml') }}
+          key: cargo-bin-pr-cross-${{ matrix.crate.product }}-${{ matrix.runner == 'macos-26' && contains(matrix.crate.macos_groups, ',api') }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml', 'tastemaker.toml') }}
       - run: uv run --script tools/install.py --profile pr-cross --no-build
         env:
-          API: ${{ matrix.runner == 'macos-26' && contains(matrix.workspace.macos, ',api') }}
+          API: ${{ matrix.runner == 'macos-26' && contains(matrix.crate.macos_groups, ',api') }}
           GH_TOKEN: ${{ github.token }}
-      - if: github.ref == 'refs/heads/main' && steps.cargo_bin_cache.outputs.cache-hit != 'true'
+      - if: ((matrix.runner == 'macos-26' && matrix.crate.macos_writer) || (matrix.runner != 'macos-26' && matrix.crate.first)) && steps.cargo_bin_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/bin
             ~/.cargo/.crates.toml
             ~/.cargo/.crates2.json
-          key: cargo-bin-pr-cross-${{ matrix.workspace.product }}-${{ matrix.runner == 'macos-26' && contains(matrix.workspace.macos, ',api') }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml', 'tastemaker.toml') }}
+          key: cargo-bin-pr-cross-${{ matrix.crate.product }}-${{ matrix.runner == 'macos-26' && contains(matrix.crate.macos_groups, ',api') }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml', 'tastemaker.toml') }}
       - env:
-          PRODUCT: ${{ matrix.workspace.product }}
-          CI_PACKAGES: ${{ matrix.workspace.packages }}
-          CHECK_GROUPS: ${{ matrix.runner == 'macos-26' && matrix.workspace.macos || 'cross-os' }}
+          PRODUCT: ${{ matrix.crate.product }}
+          CI_PACKAGES: ${{ matrix.crate.package }}
+          CHECK_GROUPS: ${{ matrix.runner == 'macos-26' && matrix.crate.macos_groups || 'cross-os' }}
         run: asymptote check --format github --timings=tree --root "projects/$PRODUCT" --groups "$CHECK_GROUPS"
   check-coverage:
     name: check-coverage (${{ matrix.product }})
@@ -361,7 +340,7 @@ jobs:
           cache-workspace-crates: true
           shared-key: ${{ runner.os }}-${{ runner.arch }}-llvm-cov-${{ matrix.product }}
           add-job-id-key: false
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: true
           workspaces: projects/${{ matrix.product }} -> ../../target/llvm-cov-target
       - id: cargo_bin_cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -374,7 +353,7 @@ jobs:
       - run: uv run --script tools/install.py --profile pr-coverage --no-build
         env:
           GH_TOKEN: ${{ github.token }}
-      - if: github.ref == 'refs/heads/main' && matrix.product == fromJSON(needs.changes.outputs.products)[0] && steps.cargo_bin_cache.outputs.cache-hit != 'true'
+      - if: matrix.product == fromJSON(needs.changes.outputs.products)[0] && steps.cargo_bin_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -415,7 +394,7 @@ jobs:
           cache-workspace-crates: true
           shared-key: ${{ runner.os }}-${{ runner.arch }}-release-gates-${{ matrix.product }}
           add-job-id-key: false
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: true
           workspaces: projects/${{ matrix.product }} -> ../../target
       - id: cargo_bin_cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -428,7 +407,7 @@ jobs:
       - run: uv run --script tools/install.py --profile pr-release-gates --no-build
         env:
           GH_TOKEN: ${{ github.token }}
-      - if: github.ref == 'refs/heads/main' && matrix.product == fromJSON(needs.changes.outputs.products)[0] && steps.cargo_bin_cache.outputs.cache-hit != 'true'
+      - if: matrix.product == fromJSON(needs.changes.outputs.products)[0] && steps.cargo_bin_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -480,7 +459,7 @@ jobs:
           cache-workspace-crates: true
           shared-key: ${{ runner.os }}-${{ runner.arch }}-release-tests-${{ matrix.suite }}-${{ matrix.workspace.product }}
           add-job-id-key: false
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: true
           workspaces: projects/${{ matrix.workspace.product }} -> ../../target
       - id: cargo_bin_cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -493,7 +472,7 @@ jobs:
       - run: uv run --script tools/install.py --profile pr-release-tests --no-build
         env:
           GH_TOKEN: ${{ github.token }}
-      - if: github.ref == 'refs/heads/main' && matrix.suite == 'linux-check' && matrix.workspace.product == fromJSON(needs.changes.outputs.workspaces)[0].product && steps.cargo_bin_cache.outputs.cache-hit != 'true'
+      - if: matrix.suite == 'linux-check' && matrix.workspace.product == fromJSON(needs.changes.outputs.workspaces)[0].product && steps.cargo_bin_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -536,7 +515,7 @@ jobs:
           cache-workspace-crates: true
           shared-key: ${{ runner.os }}-${{ runner.arch }}-msrv-${{ matrix.msrv }}-${{ matrix.product }}
           add-job-id-key: false
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: true
           workspaces: projects/${{ matrix.product }} -> ../../target
       - id: cargo_bin_cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -549,7 +528,7 @@ jobs:
       - run: uv run --script tools/install.py --profile pr-msrv --no-build
         env:
           GH_TOKEN: ${{ github.token }}
-      - if: github.ref == 'refs/heads/main' && matrix.product == fromJSON(needs.changes.outputs.workspaces)[0].product && steps.cargo_bin_cache.outputs.cache-hit != 'true'
+      - if: matrix.product == fromJSON(needs.changes.outputs.workspaces)[0].product && steps.cargo_bin_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -566,7 +545,6 @@ jobs:
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !contains(fromJSON(needs.changes.outputs.skips), 'crate')
     strategy:
       fail-fast: false
-      max-parallel: 6
       matrix:
         include: ${{ fromJSON(needs.changes.outputs.crates) }}
     runs-on: ubuntu-26.04
@@ -577,11 +555,11 @@ jobs:
           persist-credentials: false
       - uses: rui314/setup-mold@10ca16bf91dc22e05ebdc935cad9c75ea248f621 # v1
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        if: matrix.product == 'tastemaker' && contains(format(',{0},', matrix.groups), ',crate/cli,')
+        if: matrix.product == 'tastemaker' && matrix.groups == 'crate/cli'
         with:
           node-version: "24.22.2"
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        if: matrix.product == 'tastemaker' && contains(format(',{0},', matrix.groups), ',crate/cli,')
+        if: matrix.product == 'tastemaker' && matrix.groups == 'crate/cli'
         with:
           go-version: "1.26.5"
           cache: false
@@ -601,7 +579,7 @@ jobs:
           cache-workspace-crates: true
           shared-key: ${{ runner.os }}-${{ runner.arch }}-${{ matrix.product }}
           add-job-id-key: false
-          save-if: ${{ github.ref == 'refs/heads/main' && contains(format(',{0},', matrix.groups), ',crate/cli,') }}
+          save-if: ${{ matrix.first }}
           cache-on-failure: true
           workspaces: projects/${{ matrix.product }} -> ../../target
       - id: cargo_bin_cache
@@ -616,7 +594,7 @@ jobs:
         env:
           PRODUCT: ${{ matrix.product }}
           GH_TOKEN: ${{ github.token }}
-      - if: github.ref == 'refs/heads/main' && contains(format(',{0},', matrix.groups), ',crate/cli,') && matrix.product == fromJSON(needs.changes.outputs.crates)[0].product && steps.cargo_bin_cache.outputs.cache-hit != 'true'
+      - if: strategy.job-index == 0 && steps.cargo_bin_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -659,7 +637,7 @@ jobs:
           cache-workspace-crates: true
           shared-key: ${{ runner.os }}-${{ runner.arch }}-perf-${{ matrix.product }}
           add-job-id-key: false
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: true
           cache-on-failure: true
           workspaces: projects/${{ matrix.product }} -> ../../target
       - id: cargo_bin_cache
@@ -673,7 +651,7 @@ jobs:
       - run: uv run --script tools/install.py --profile pr-perf --no-build
         env:
           GH_TOKEN: ${{ github.token }}
-      - if: github.ref == 'refs/heads/main' && matrix.product == fromJSON(needs.changes.outputs.perf_products)[0] && steps.cargo_bin_cache.outputs.cache-hit != 'true'
+      - if: matrix.product == fromJSON(needs.changes.outputs.perf_products)[0] && steps.cargo_bin_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -684,17 +662,13 @@ jobs:
       - env:
           BASE_REF: ${{ github.base_ref }}
           PRODUCT: ${{ matrix.product }}
-        run: asymptote check --format github --timings=tree --root "projects/$PRODUCT" --groups ${{ github.event_name == 'pull_request' && 'pr-perf --diff "origin/${BASE_REF:-main}"' || 'pr-perf-main' }}
+        run: asymptote check --format github --timings=tree --root "projects/$PRODUCT" --groups ${{ github.event_name == 'pull_request' && 'pr-perf --diff "origin/$BASE_REF"' || 'pr-perf-main' }}
   gate:
     needs: [changes, pull-request, root, check-lint, check-dylint, check-cross-os, check-coverage, check-release-gates, check-release-tests, check-msrv, crate, check-perf]
     if: always()
     runs-on: ubuntu-26.04
     steps:
-      - name: A draft pull request has no verdict
-        if: github.event_name == 'pull_request' && github.event.pull_request.draft
-        run: |
-          echo "::error title=Draft pull request::A draft pull request runs no check, so it has no verdict: mark it ready for review, which runs the checks."
-          exit 1
+      # A draft skips required dependencies including changes, so the gate fails with no allowed skips.
       # Release reads this successful step through the workflow jobs API. Exclude lint-only products.
       - name: Verified products ${{ needs.changes.outputs.products }}
         uses: re-actors/alls-green@b5b5b37504aa4183270bd3d855c52a67f212be35 # v1.3.0

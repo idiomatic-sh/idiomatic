@@ -59,7 +59,7 @@ def test_real_publish_rejects_wrong_manifest_tags_and_unverified_products(monkey
         ("alpha", "refs/heads/main", "manifest tag"),
         ("alpha", "refs/tags/idiomatic-sh-alpha-v0.1.0-rc1", "manifest tag"),
         ("alpha", "refs/tags/idiomatic-sh-beta-v0.1.0", "manifest tag"),
-        ("beta", "refs/tags/idiomatic-sh-beta-v0.1.0", "no successful check.yml push"),
+        ("beta", "refs/tags/idiomatic-sh-beta-v0.1.0", "no successful check.yml gate"),
     ]:
         monkeypatch.setenv("GITHUB_REF", ref)
         journal = Journal()

@@ -1,19 +1,7 @@
-# The release workflow on GitHub Actions, its thin edge. A green check on main (check.yml's push run, `gate` passed) releases each
-# product whose version has no tag yet, in two runs. The run `workflow_run` starts only tags and dispatches: its `tag` job runs
-# `ci/tag/command.py --push`, and its `dispatch` job runs `ci/dispatch/command.py`, which dispatches this workflow from each new
-# tag with `publish=true`, ryo first and each run awaited. The dispatched run
-# builds wheels across 8 targets via `PyO3/maturin-action`, and publishes to crates.io, npm, PyPI, and GitHub Releases through
-# `ci/release/command.py`.
+# Dispatch on main to tag one verified product. Dispatch on its version tag to build and publish.
 name: release
-run-name: >-
-  ${{ github.event_name == 'workflow_run' && 'Coordinate releases from main'
-      || format('{0} {1} · {2}', inputs.publish && 'Publish' || 'Dry run for', inputs.product, github.ref_name) }}
+run-name: Release ${{ inputs.product }} · ${{ github.ref_name }}
 on:
-  # Guarded in `tag` to `event == 'push' && conclusion == 'success'` on `main` alone; never checks out untrusted PR code.
-  workflow_run: # zizmor: ignore[dangerous-triggers]
-    workflows: [check]
-    types: [completed]
-    branches: [main]
   workflow_dispatch:
     inputs:
       product:
@@ -21,26 +9,20 @@ on:
         type: choice
         required: true
         options: [ryo, tastemaker, asymptote]
-      publish:
-        description: Upload to npm, PyPI, crates.io and GitHub Releases (maintainers only); otherwise every publish is a dry run
-        type: boolean
-        default: false
 permissions:
   contents: read
 jobs:
   tag:
-    if: github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success'
+    if: github.ref == 'refs/heads/main' && vars.RELEASE_MAINTAINER != '' && github.triggering_actor == vars.RELEASE_MAINTAINER
     runs-on: ubuntu-26.04
     permissions:
       actions: read
       contents: write
-    outputs:
-      products: ${{ steps.tag.outputs.products }}
+      pull-requests: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.workflow_run.head_sha }}
-          fetch-depth: 2
+          ref: ${{ github.sha }}
           persist-credentials: false
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
@@ -48,22 +30,21 @@ jobs:
       - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
         with:
           enable-cache: false
-      - id: tag
-        run: uv run ci/tag/command.py --push --check-run="$CHECK_RUN"
+      - run: uv run ci/tag/command.py --push --product="$PRODUCT"
         env:
-          CHECK_RUN: ${{ github.event.workflow_run.id }}
+          PRODUCT: ${{ inputs.product }}
           GH_TOKEN: ${{ github.token }}
   dispatch:
     needs: tag
-    if: ${{ needs.tag.result == 'success' && needs.tag.outputs.products != '[]' }}
     runs-on: ubuntu-26.04
     permissions:
       actions: write
+      checks: read
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.workflow_run.head_sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
@@ -71,18 +52,17 @@ jobs:
       - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
         with:
           enable-cache: false
-      - run: uv run ci/dispatch/command.py --commit="$COMMIT" --products="$PRODUCTS"
+      - run: uv run ci/dispatch/command.py --commit="$COMMIT" --product="$PRODUCT"
         env:
-          COMMIT: ${{ github.event.workflow_run.head_sha }}
+          COMMIT: ${{ github.sha }}
           GH_TOKEN: ${{ github.token }}
-          PRODUCTS: ${{ needs.tag.outputs.products }}
+          PRODUCT: ${{ inputs.product }}
   build:
-    if: ${{ github.event_name == 'workflow_dispatch' }}
-    name: build (${{ matrix.product }}, ${{ matrix.platform.target }})
+    if: github.ref_type == 'tag' && startsWith(github.ref_name, format('idiomatic-sh-{0}-v', inputs.product))
+    name: build (${{ inputs.product }}, ${{ matrix.platform.target }})
     strategy:
       fail-fast: false
       matrix:
-        product: ${{ fromJSON(format('["{0}"]', inputs.product)) }}
         platform:
           - { target: x86_64-unknown-linux-gnu, runner: ubuntu-26.04, manylinux: 2_17 }
           - { target: aarch64-unknown-linux-gnu, runner: ubuntu-26.04-arm, manylinux: 2_17 }
@@ -100,9 +80,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
       - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
-        if: matrix.product == 'asymptote'
+        if: inputs.product == 'asymptote'
         with:
           maturin-version: v1.15.0
           target: ${{ matrix.platform.target }}
@@ -110,7 +91,7 @@ jobs:
           working-directory: projects/asymptote/distribution/pypi
           args: --locked --out ${{ github.workspace }}/dist/${{ matrix.platform.target }}
       - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
-        if: matrix.product == 'tastemaker'
+        if: inputs.product == 'tastemaker'
         with:
           maturin-version: v1.15.0
           target: ${{ matrix.platform.target }}
@@ -118,7 +99,7 @@ jobs:
           working-directory: projects/tastemaker/distribution/pypi
           args: --locked --out ${{ github.workspace }}/dist/${{ matrix.platform.target }}
       - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
-        if: matrix.product == 'ryo'
+        if: inputs.product == 'ryo'
         with:
           maturin-version: v1.15.0
           target: ${{ matrix.platform.target }}
@@ -127,17 +108,14 @@ jobs:
           args: --locked --bindings bin --profile dist --out ${{ github.workspace }}/dist/${{ matrix.platform.target }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ matrix.product }}-${{ matrix.platform.target }}
+          name: ${{ inputs.product }}-${{ matrix.platform.target }}
           path: dist
   publish:
     needs: [build]
-    if: ${{ !cancelled() && needs.build.result == 'success' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        product: ${{ fromJSON(format('["{0}"]', inputs.product)) }}
+    # 41898282 is github-actions[bot], which dispatches the new tag from main.
+    if: github.ref_type == 'tag' && startsWith(github.ref_name, format('idiomatic-sh-{0}-v', inputs.product)) && ((vars.RELEASE_MAINTAINER != '' && github.triggering_actor == vars.RELEASE_MAINTAINER) || (github.actor_id == '41898282' && github.triggering_actor == github.actor))
     concurrency:
-      group: release-${{ matrix.product }}
+      group: release-${{ inputs.product }}
       cancel-in-progress: false
     runs-on: ubuntu-26.04
     environment: release
@@ -145,9 +123,9 @@ jobs:
       actions: read
       contents: write
       id-token: write
+      pull-requests: read
     env:
       RUSTC_WRAPPER: ""  # Cargo verifies packages without the repository tools.
-      PUBLISH: ${{ inputs.publish && github.ref_type == 'tag' && startsWith(github.ref_name, format('idiomatic-sh-{0}-v', matrix.product)) && ((vars.RELEASE_MAINTAINER != '' && github.triggering_actor == vars.RELEASE_MAINTAINER) || github.triggering_actor == 'github-actions[bot]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -168,14 +146,13 @@ jobs:
         run: rustup toolchain install
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: ${{ matrix.product }}-*
+          pattern: ${{ inputs.product }}-*
           merge-multiple: true
           path: dist
       - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
         id: crates-io
-        if: env.PUBLISH == 'true'
-      - run: uv run ci/release/command.py --dist dist --product="$PRODUCT" ${{ env.PUBLISH == 'true' && '--publish' || '--dry-run' }}
+      - run: uv run ci/release/command.py --dist dist --product="$PRODUCT" --publish
         env:
-          CARGO_REGISTRY_TOKEN: ${{ env.PUBLISH == 'true' && steps.crates-io.outputs.token || '' }}
+          CARGO_REGISTRY_TOKEN: ${{ steps.crates-io.outputs.token }}
           GH_TOKEN: ${{ github.token }}
-          PRODUCT: ${{ matrix.product }}
+          PRODUCT: ${{ inputs.product }}

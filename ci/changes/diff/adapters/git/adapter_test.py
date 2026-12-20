@@ -105,19 +105,3 @@ def test_a_stacked_pr_selects_only_its_own_changed_paths_in_a_real_git_repo(tmp_
     git(clone, "checkout", "-q", "--detach", "origin/perf/wave-a-engine-cpu-rss")
     git(clone, "merge", "-q", "--no-ff", "-m", "Merge child into parent", "origin/perf/wave-b-child")
     assert GitDiff(clone).paths("perf/wave-a-engine-cpu-rss") == ("projects/ryo/README.md", "projects/ryo/src/lib.rs")
-
-
-def test_push_diffs_the_previous_tip_directly_and_includes_pending_versions(monkeypatch):
-    def run(argv, **kwargs):
-        if argv[1] == "diff":
-            assert argv[-1] == "abc..HEAD"
-            return subprocess.CompletedProcess(argv, 0, "M\0projects/ryo/Cargo.toml\0")
-        if argv[1] == "tag":
-            return subprocess.CompletedProcess(argv, 0, "idiomatic-sh-ryo-v1.0.0\n")
-        assert argv[1] == "show"
-        return subprocess.CompletedProcess(argv, 0, '[workspace.package]\nversion = "1.0.0"')
-
-    monkeypatch.setattr(subprocess, "run", run)
-    diff = GitDiff(Path("/repo"))
-    assert diff.paths("abc", push=True) == ("projects/ryo/Cargo.toml",)
-    assert diff.pending_versions() == frozenset({"asymptote", "tastemaker"})

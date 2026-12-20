@@ -12,27 +12,29 @@ let module-functions = antijoin(left="function", right=enclosed, left-on=["id"],
 let check-tests = select * from module-functions where name = "test_every_workflow_checks_through_one_asymptote_call";
 let trigger-tests = select * from module-functions where name = "test_every_workflow_runs_only_on_its_allowed_triggers";
 let workflow-tested = select l."file" as "file" from check-tests as l join trigger-tests as r on l."file" = r."file";
-let releases = select * from module-functions where name = "test_release_only_builds_and_publishes_after_a_green_push";
+let releases = select * from module-functions where name = "test_manual_release_tags_verified_main_and_publishes_only_from_tags";
 let released = select l."file" as "file" from workflow-tested as l join releases as r on l."file" = r."file";
 let bases = select * from module-functions where name = "test_synchronize_uses_the_base_branch_even_with_a_before_sha";
 let synchronized = select l."file" as "file" from released as l join bases as r on l."file" = r."file";
 let routing = select * from module-functions where name = "test_shared_tastemaker_definitions_lint_every_product_and_build_only_tastemaker";
 let covered = select l."file" as "file" from synchronized as l join routing as r on l."file" = r."file";
-let findings = antijoin(left=tests, right=covered, left-on=["file"], right-on=["file"]);
+let matrices = select * from module-functions where name = "test_check_runs_one_job_per_crate_on_every_runner";
+let complete = select l."file" as "file" from covered as l join matrices as r on l."file" = r."file";
+let findings = antijoin(left=tests, right=complete, left-on=["file"], right-on=["file"]);
 emit findings subject "file" key("file");
 '''
 
 [diagnostic]
 primary = "file"
 message = "`ci/workflows_test.py` does not test the workflows"
-help = "Define `test_shared_tastemaker_definitions_lint_every_product_and_build_only_tastemaker`, `test_synchronize_uses_the_base_branch_even_with_a_before_sha`, `test_every_workflow_runs_only_on_its_allowed_triggers`, `test_every_workflow_checks_through_one_asymptote_call` and `test_release_only_builds_and_publishes_after_a_green_push` at module level in `ci/workflows_test.py`, as the `workflows-test` template writes them: they read every `.github/workflows/*.yml` and assert that it starts only on its allowed triggers and that each job that checks ends in one `asymptote check` call. An ignore is never the fix."
+help = "Define `test_check_runs_one_job_per_crate_on_every_runner`, `test_shared_tastemaker_definitions_lint_every_product_and_build_only_tastemaker`, `test_synchronize_uses_the_base_branch_even_with_a_before_sha`, `test_every_workflow_runs_only_on_its_allowed_triggers`, `test_every_workflow_checks_through_one_asymptote_call` and `test_manual_release_tags_verified_main_and_publishes_only_from_tags` at module level in `ci/workflows_test.py`, as the `workflows-test` template writes them: they read every `.github/workflows/*.yml` and assert that it starts only on its allowed triggers and that each job that checks ends in one `asymptote check` call. An ignore is never the fix."
 
 [given]
 include = ['ci/**']
 
 [[scenarios]]
 id = 'tests-read-workflows'
-scenario = 'The workflow test defines all five tests.'
+scenario = 'The workflow test defines all six tests.'
 given.files.'ci/workflows_test.py' = '''
 """The repository's workflows."""
 
@@ -45,11 +47,15 @@ def test_every_workflow_checks_through_one_asymptote_call() -> None:
     """Every workflow is a thin edge over `asymptote check`."""
 
 
+def test_check_runs_one_job_per_crate_on_every_runner() -> None:
+    """One job per crate and platform."""
+
+
 def test_synchronize_uses_the_base_branch_even_with_a_before_sha() -> None:
     """PR updates use the base branch."""
 
 
-def test_release_only_builds_and_publishes_after_a_green_push() -> None:
+def test_manual_release_tags_verified_main_and_publishes_only_from_tags() -> None:
     """Release consumes the upstream verdict."""
 
 
@@ -107,7 +113,7 @@ then.findings = [
 
 [[scenarios]]
 id = 'missing-release-proof'
-scenario = 'The workflow tests omit the green push and build-only release contract.'
+scenario = 'The workflow tests omit the manual release contract.'
 given.files.'ci/workflows_test.py' = '''
 """The repository's workflows."""
 
@@ -118,6 +124,10 @@ def test_every_workflow_runs_only_on_its_allowed_triggers() -> None:
 
 def test_every_workflow_checks_through_one_asymptote_call() -> None:
     """Every workflow is a thin edge over `asymptote check`."""
+
+
+def test_check_runs_one_job_per_crate_on_every_runner() -> None:
+    """One job per crate and platform."""
 
 
 def test_synchronize_uses_the_base_branch_even_with_a_before_sha() -> None:
@@ -146,7 +156,7 @@ def test_every_workflow_checks_through_one_asymptote_call() -> None:
     """Every workflow is a thin edge over `asymptote check`."""
 
 
-def test_release_only_builds_and_publishes_after_a_green_push() -> None:
+def test_manual_release_tags_verified_main_and_publishes_only_from_tags() -> None:
     """Release consumes the upstream verdict."""
 
 
@@ -172,13 +182,45 @@ def test_every_workflow_checks_through_one_asymptote_call() -> None:
     """Every workflow is a thin edge over `asymptote check`."""
 
 
+def test_check_runs_one_job_per_crate_on_every_runner() -> None:
+    """One job per crate and platform."""
+
+
 def test_synchronize_uses_the_base_branch_even_with_a_before_sha() -> None:
     """PR updates use the base branch."""
 
 
-def test_release_only_builds_and_publishes_after_a_green_push() -> None:
+def test_manual_release_tags_verified_main_and_publishes_only_from_tags() -> None:
     """Release consumes the upstream verdict."""
 '''
 then.findings = [
   { path = 'ci/workflows_test.py' },
 ]
+
+[[scenarios]]
+id = 'missing-crate-proof'
+scenario = 'The workflow tests omit the crate matrix proof.'
+given.files.'ci/workflows_test.py' = '''
+"""The repository's workflows."""
+
+
+def test_every_workflow_runs_only_on_its_allowed_triggers() -> None:
+    """Every workflow starts only on its allowed triggers."""
+
+
+def test_every_workflow_checks_through_one_asymptote_call() -> None:
+    """Every workflow is a thin edge over `asymptote check`."""
+
+
+def test_synchronize_uses_the_base_branch_even_with_a_before_sha() -> None:
+    """PR updates use the base branch."""
+
+
+def test_manual_release_tags_verified_main_and_publishes_only_from_tags() -> None:
+    """Release consumes the upstream verdict."""
+
+
+def test_shared_tastemaker_definitions_lint_every_product_and_build_only_tastemaker(monkeypatch) -> None:
+    """Shared definitions select lint for every product and full checks for Tastemaker."""
+'''
+then.findings = [{ path = 'ci/workflows_test.py' }]

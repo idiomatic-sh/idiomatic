@@ -1,5 +1,9 @@
 # workflows
 
+## 0.2.1
+
+Describe PR checks, manual releases and scheduled nightly jobs.
+
 ## 0.2.0
 
 The descriptions state the `ci` spec's 0.2.0 triggers: a workflow starts by hand, and may also start on a pull request to main or a push to main, as `ci/workflows_test.py` allows (0.1.0 said its one trigger was `workflow_dispatch`). The content is unchanged: a workflow still names itself and `workflow_dispatch`.

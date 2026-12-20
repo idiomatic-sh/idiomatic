@@ -44,8 +44,9 @@ def test_a_ryo_only_pull_request_selects_only_affected_ryo_crates(capsys, monkey
     assert printed.splitlines() == [
         'products=["ryo"]',
         'lint_products=["ryo"]',
-        'workspaces=[{"product":"ryo","msrv":"1.97","tests":"linux-check","macos":"cross-os","packages":"idiomatic-sh-ryo-engine,idiomatic-sh-ryo"}]',
-        'crates=[{"product":"ryo","groups":"crate/engine"},{"product":"ryo","groups":"crate/cli"}]',
+        'workspaces=[{"product":"ryo","msrv":"1.97","tests":"linux-check","packages":"idiomatic-sh-ryo-engine,idiomatic-sh-ryo"}]',
+        'crates=[{"product":"ryo","groups":"crate/engine","package":"idiomatic-sh-ryo-engine","macos_groups":"cross-os","first":true,"macos_writer":true},'
+        '{"product":"ryo","groups":"crate/cli","package":"idiomatic-sh-ryo","macos_groups":"cross-os","first":false,"macos_writer":false}]',
         'perf_products=["ryo"]',
         'skips=[]',
     ]
@@ -60,8 +61,9 @@ def test_on_github_actions_they_are_the_step_s_outputs(tmp_path, monkeypatch) ->
         "before=1",
         'products=["tastemaker"]',
         'lint_products=["tastemaker"]',
-        'workspaces=[{"product":"tastemaker","msrv":"1.97","tests":"linux-check","macos":"cross-os","packages":""}]',
-        'crates=[{"product":"tastemaker","groups":"crate/core"},{"product":"tastemaker","groups":"crate/cli"}]',
+        'workspaces=[{"product":"tastemaker","msrv":"1.97","tests":"linux-check","packages":""}]',
+        'crates=[{"product":"tastemaker","groups":"crate/core","package":"idiomatic-sh-tastemaker-core","macos_groups":"cross-os","first":true,"macos_writer":true},'
+        '{"product":"tastemaker","groups":"crate/cli","package":"idiomatic-sh-tastemaker","macos_groups":"cross-os","first":false,"macos_writer":false}]',
         "perf_products=[]",
         'skips=["check-perf"]',
     ]

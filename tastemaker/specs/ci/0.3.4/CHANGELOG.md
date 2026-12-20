@@ -1,3 +1,7 @@
+## 0.3.4
+
+Require one job per crate on every runner, cancellable PR checks and manual releases from verified commits.
+
 ## 0.3.3
 
 Require the package selection runner and its tests.
