@@ -22,6 +22,8 @@ enum Question {
     OtherBuild,
     FailedWrite,
     Corrupt,
+    ChangedMedian,
+    BlockedDiagnostics,
     Blocked,
     /// The mode of the store, beside a file `std::fs::write` makes there.
     Mode,
@@ -53,6 +55,18 @@ impl From<CheckStorePostcardError> for Refusal {
 
 type Failure = Refusal;
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("a_bit_flip_in_a_decodable_median_invalidates_the_report"),
+        word: Word::Succeeds,
+        input: || Question::ChangedMedian,
+        expect: Expect::Value(true),
+    },
+    Case {
+        name: CaseName("a_failed_diagnostics_rename_keeps_the_previous_report"),
+        word: Word::Succeeds,
+        input: || Question::BlockedDiagnostics,
+        expect: Expect::Value(true),
+    },
     Case {
         name: CaseName("current_failure_artifact_replaces_stale_output"),
         word: Word::Succeeds,
@@ -176,6 +190,34 @@ fn diagnostics(
     Ok(fresh["failures"].as_array().is_some_and(Vec::is_empty))
 }
 
+fn blocked_diagnostics(
+    adapter: &impl crate::outbound::check_store::interface::CheckStorePort,
+    cache: &std::path::Path,
+) -> Result<Value, Failure> {
+    let prior = checked();
+    adapter.keep(&prior)?;
+    let before = std::fs::read(cache.join(FILE)).expect("original report");
+    let target = cache.join(DIAGNOSTICS);
+    std::fs::remove_file(&target).expect("clear artifact");
+    std::fs::create_dir_all(&target).expect("block rename");
+    let attempt = || adapter.keep(&Stored::default());
+    let first = attempt();
+    assert!(
+        matches!(first, Err(CheckStoreError::Unwritable { .. })),
+        "rename must fail"
+    );
+    assert_eq!(attempt(), first, "same publication error on retry");
+    assert_eq!(
+        std::fs::read(cache.join(FILE)).expect("original report"),
+        before,
+        "failed publication changed the report"
+    );
+    assert_eq!(adapter.load(), prior, "previous report still readable");
+    std::fs::remove_dir(target).expect("clear obstruction");
+    attempt()?;
+    Ok(adapter.load() == Stored::default())
+}
+
 fn subject(question: Input) -> Result<Value, Failure> {
     let directory = tempfile::tempdir().expect("temporary product");
     let cache = directory.path().join("cache");
@@ -222,18 +264,14 @@ fn subject(question: Input) -> Result<Value, Failure> {
             } else {
                 cache.clone()
             };
-            let mut permissions = std::fs::metadata(&locked)
+            let original = std::fs::metadata(&locked)
                 .expect("the store's place")
                 .permissions();
+            let mut permissions = original.clone();
             permissions.set_readonly(true);
-            std::fs::set_permissions(&locked, permissions.clone()).expect("a read-only place");
+            std::fs::set_permissions(&locked, permissions).expect("a read-only place");
             let refused = adapter.keep(&Stored::default());
-            #[expect(
-                clippy::permissions_set_readonly_false,
-                reason = "the temporary directory is made writable again so it can be removed"
-            )]
-            permissions.set_readonly(false);
-            std::fs::set_permissions(&locked, permissions).expect("a writable place");
+            std::fs::set_permissions(&locked, original).expect("a writable place");
             assert!(
                 matches!(refused, Err(CheckStoreError::Unwritable { .. })),
                 "a store that cannot be written fails the write"
@@ -252,6 +290,20 @@ fn subject(question: Input) -> Result<Value, Failure> {
             let bytes = std::fs::read(cache.join(FILE)).expect("the store's bytes");
             Ok(super::schemas::read(&bytes, &Build("build-2".into()))? == checked())
         }
+        Question::ChangedMedian => {
+            adapter.keep(&checked())?;
+            let path = cache.join(FILE);
+            let mut bytes = std::fs::read(&path).expect("stored report");
+            let median = 12.5_f64.to_le_bytes();
+            let offset = bytes
+                .windows(median.len())
+                .position(|row| row == median)
+                .expect("fixture median");
+            *bytes.get_mut(offset).expect("mantissa") ^= 1;
+            std::fs::write(path, bytes).expect("flip a bit");
+            Ok(open("build-1").load() == Stored::default())
+        }
+        Question::BlockedDiagnostics => blocked_diagnostics(&adapter, &cache),
         Question::Corrupt => {
             adapter.keep(&checked())?;
             std::fs::write(cache.join(FILE), "corrupt").expect("damage the store");

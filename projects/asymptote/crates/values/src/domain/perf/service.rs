@@ -49,7 +49,24 @@ pub fn threshold(best: Number, tolerance: Percent, direction: Direction) -> Numb
     Number(value)
 }
 
-/// How the run stands against `best`: `Greater` when it regressed beyond `tolerance`, `Less` when even the conservative
+/// The measurement's range, provided every endpoint is usable and the range contains the median.
+/// A port can supply typed values without going through the wire format's validation.
+#[must_use]
+pub fn checked_range(measurement: &Measured) -> Option<std::ops::RangeInclusive<Number>> {
+    let bound = |spread: Spread| match spread {
+        Spread::Given(number) => number,
+        Spread::Absent => measurement.value,
+    };
+    let low = bound(measurement.lower);
+    let high = bound(measurement.upper);
+    (low.0 >= 0.0_f64
+        && low.0 <= measurement.value.0
+        && measurement.value.0 <= high.0
+        && high.0.is_finite())
+    .then_some(low..=high)
+}
+
+/// Returns `Greater` for an invalid sample or best, or a regression beyond `tolerance`. Returns `Less` when even the conservative
 /// end of its spread improved past `best`, `Equal` otherwise; a bound the tool did not report is the median.
 #[must_use]
 pub fn standing_of(
@@ -58,12 +75,14 @@ pub fn standing_of(
     tolerance: Percent,
     direction: Direction,
 ) -> std::cmp::Ordering {
-    let limit = threshold(best, tolerance, direction).0;
-    let bound = |spread: Spread| match spread {
-        Spread::Given(number) => number.0,
-        Spread::Absent => measurement.value.0,
+    let Some(range) = checked_range(measurement) else {
+        return std::cmp::Ordering::Greater;
     };
-    let (low, high) = (bound(measurement.lower), bound(measurement.upper));
+    if !best.0.is_finite() || best.0 < 0.0_f64 {
+        return std::cmp::Ordering::Greater;
+    }
+    let limit = threshold(best, tolerance, direction).0;
+    let (low, high) = (range.start().0, range.end().0);
     match direction {
         Direction::LowerIsBetter => {
             if low > limit {
@@ -183,18 +202,7 @@ pub fn judge(
         };
         let tolerance = allowed.get(&policy_key).copied().unwrap_or_default();
         let direction = oriented.get(&policy_key).copied().unwrap_or_default();
-        // Only `up` accepts a regression: whatever its spread says, a check rewrites a best only to a strictly better median.
-        let spread = standing_of(each, record.best, tolerance, direction);
-        let strictly_better = match direction {
-            Direction::LowerIsBetter => value.0 < record.best.0,
-            Direction::HigherIsBetter => value.0 > record.best.0,
-        };
-        let standing = if strictly_better {
-            spread
-        } else {
-            spread.max(std::cmp::Ordering::Equal)
-        };
-        match standing {
+        match standing_of(each, record.best, tolerance, direction) {
             std::cmp::Ordering::Greater => outcome.regressed.push(Regression {
                 record: record.clone(),
                 value,

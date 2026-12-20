@@ -158,9 +158,9 @@ pub struct ToolRun {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct TargetSelection {
     /// Target globs that matched changed files, mapped to the first matched file path.
-    pub(super) matched: MatchedTargets,
+    pub matched: MatchedTargets,
     /// Tools whose lock records changed across the active diff.
-    pub(super) lock_changed: LockChanges,
+    pub lock_changed: LockChanges,
 }
 
 /// The configured tools split into those this check runs and those whose records it excludes.

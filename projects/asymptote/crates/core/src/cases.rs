@@ -133,3 +133,26 @@ where
         );
     }
 }
+
+/// `SplitMix64` with a local state so replay needs only the failing seed.
+#[cfg(test)]
+#[derive(Debug)]
+pub(crate) struct Seed(pub u64);
+
+#[cfg(test)]
+impl Seed {
+    /// Draw the high half of the next mixed word.
+    pub(crate) fn draw(&mut self) -> Draw {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut word = self.0;
+        word = (word ^ (word >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        word = (word ^ (word >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        let [_, _, _, _, first, second, third, fourth] = (word ^ (word >> 31)).to_le_bytes();
+        Draw(u32::from_le_bytes([first, second, third, fourth]))
+    }
+}
+
+/// A generated sample independent of the machine word size.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Draw(pub u32);

@@ -13,7 +13,7 @@ pub(crate) enum CheckStorePostcardError {
     /// A row names a text or scan index the store does not hold.
     #[error("a row names a text or scan index the store does not hold")]
     Unnamed,
-    /// Trailing bytes follow the store.
-    #[error("trailing bytes follow the store")]
+    /// The store checksum or length is wrong.
+    #[error("damaged store bytes")]
     Damaged,
 }

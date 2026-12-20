@@ -164,7 +164,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     case(
         "lower_is_better_spread_bounds_and_malformed_spread_guard",
         || Question::LowerSpreadBounds,
-        "regressed 1 | held 1 | improved 1 | held 1",
+        "regressed 1 | held 1 | improved 1 | regressed 1",
     ),
     case(
         "tolerance_ceiling_holds_within_and_at_bound_and_regresses_beyond",
@@ -214,7 +214,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     case(
         "higher_is_better_spread_bounds_and_malformed_spread_guard",
         || Question::HigherSpreadBounds,
-        "regressed 1 | held 1 | improved 1 | held 1",
+        "regressed 1 | held 1 | improved 1 | regressed 1",
     ),
     case(
         "higher_is_better_zero_best_over_100_tolerance_and_directions",
@@ -256,11 +256,11 @@ fn higher_spread_bounds() -> String {
         high,
     );
     format!(
-        "regressed {} | held {} | improved {} | held {}",
+        "regressed {} | held {} | improved {} | regressed {}",
         reg.regressed.len(),
         held.held.0,
         imp.improved.len(),
-        guard.held.0
+        guard.regressed.len()
     )
 }
 
@@ -319,11 +319,11 @@ fn subject(question: Input) -> Result<Value, Failure> {
                 Spread::Given(Number(2.0)),
             );
             format!(
-                "regressed {} | held {} | improved {} | held {}",
+                "regressed {} | held {} | improved {} | regressed {}",
                 eval(between(105.0, 115.0), 100.0, 0, low).regressed.len(),
                 eval(between(90.0, 110.0), 100.0, 0, low).held.0,
                 eval(between(80.0, 95.0), 100.0, 0, low).improved.len(),
-                eval(guard, 100.0, 0, low).held.0,
+                eval(guard, 100.0, 0, low).regressed.len(),
             )
         }
         Question::ToleranceBounds => {

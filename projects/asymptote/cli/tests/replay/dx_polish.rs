@@ -23,31 +23,7 @@ fn non_default_root_hints_plan_footer_and_perf_only_summaries_work_end_to_end()
     git(repo, &["add", "."]);
     git(repo, &["commit", "-qm", "base"]);
 
-    // `up` before `check` suggests `asymptote check --root sub/proj`.
-    let up_before = asymptote(
-        repo,
-        &[
-            "up", "--root", "sub/proj", "--tool", "bench", "--reason", "seed",
-        ],
-    );
-    assert!(!up_before.status.success(), "up before check must fail");
-    assert!(
-        said(&up_before).contains("run `asymptote check --root sub/proj`"),
-        "remedy includes --root: {}",
-        said(&up_before)
-    );
-
-    // `check --plan` with non-default root prints the summary footer and JSON counts.
-    let plan = asymptote(
-        repo,
-        &["check", "--root", "sub/proj", "--tool", "bench", "--plan"],
-    );
-    assert!(plan.status.success(), "{}", said(&plan));
-    assert_eq!(
-        String::from_utf8_lossy(&plan.stdout),
-        "SKIP lint (outside --tool)\nRUN  bench (untargeted)\n1 to run, 1 skipped\n",
-        "plan footer shows 1 to run, 1 skipped"
-    );
+    check_root_hints(repo);
 
     // Perf-only `check` omits `0 new, 0 resolved; ` and includes `--root sub/proj` in the seed hint.
     let unseeded = asymptote(repo, &["check", "--root", "sub/proj", "--tool", "bench"]);
@@ -289,4 +265,32 @@ fn non_tty_progress_streams_to_stderr_honors_quiet_and_keeps_stdout_clean()
         String::from_utf8_lossy(&quiet.stderr)
     );
     Ok(())
+}
+
+fn check_root_hints(repo: &std::path::Path) {
+    // `up` before `check` suggests `asymptote check --root sub/proj`.
+    let up_before = asymptote(
+        repo,
+        &[
+            "up", "--root", "sub/proj", "--tool", "bench", "--reason", "seed",
+        ],
+    );
+    assert!(!up_before.status.success(), "up before check must fail");
+    assert!(
+        said(&up_before).contains("run `asymptote check --root sub/proj`"),
+        "remedy includes --root: {}",
+        said(&up_before)
+    );
+
+    // `check --plan` with non-default root prints the summary footer and JSON counts.
+    let plan = asymptote(
+        repo,
+        &["check", "--root", "sub/proj", "--tool", "bench", "--plan"],
+    );
+    assert!(plan.status.success(), "{}", said(&plan));
+    assert_eq!(
+        String::from_utf8_lossy(&plan.stdout),
+        "SKIP lint (outside --tool)\nRUN  bench (untargeted)\n1 to run, 1 skipped\n",
+        "plan footer shows 1 to run, 1 skipped"
+    );
 }

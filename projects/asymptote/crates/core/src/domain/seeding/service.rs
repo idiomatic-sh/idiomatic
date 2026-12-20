@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use asymptote_values::domain::manifest::types::{Direction, Percent};
 use asymptote_values::domain::operations::types::Reason;
 use asymptote_values::domain::operations::types::{PerfKey, PerfRecord};
-use asymptote_values::domain::perf::service::standing_of;
+use asymptote_values::domain::perf::service::{checked_range, standing_of};
 use asymptote_values::domain::perf::types::{Measured, ToleranceKey};
 use asymptote_values::domain::violations::types::ToolId;
 
@@ -29,6 +29,10 @@ pub fn seeding(
         .iter()
         .filter(|each| tools.is_empty() || tools.contains(&each.key.tool))
     {
+        // Invalid input breaks check, but can never be accepted as a baseline.
+        if checked_range(each).is_none() {
+            continue;
+        }
         let key = each.key.clone();
         let policy_key = ToleranceKey {
             tool: each.key.tool.clone(),

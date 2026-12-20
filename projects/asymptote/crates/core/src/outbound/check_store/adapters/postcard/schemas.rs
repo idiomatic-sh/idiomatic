@@ -809,7 +809,14 @@ pub(super) fn diagnostic_artifact(
 /// What the store's bytes hold; bytes that do not decode as a store, have trailing bytes, were written by another
 /// build, or whose rows name a text or scan they do not hold, are refused with the reason.
 pub(super) fn read(bytes: &[u8], build: &Build) -> Result<Stored, CheckStorePostcardError> {
-    let (store, remaining) = postcard::take_from_bytes::<StoreSchema>(bytes)
+    // Verify before decoding. A changed float or string index can still be valid postcard.
+    let (payload, checksum) = bytes
+        .split_last_chunk::<{ blake3::OUT_LEN }>()
+        .ok_or(CheckStorePostcardError::Damaged)?;
+    if blake3::hash(payload).as_bytes() != checksum {
+        return Err(CheckStorePostcardError::Damaged);
+    }
+    let (store, remaining) = postcard::take_from_bytes::<StoreSchema>(payload)
         .map_err(CheckStorePostcardError::Undecodable)?;
     if !remaining.is_empty() {
         return Err(CheckStorePostcardError::Damaged);
@@ -822,7 +829,14 @@ pub(super) fn read(bytes: &[u8], build: &Build) -> Result<Stored, CheckStorePost
 
 /// The store's bytes for `stored`, kept by `build`.
 pub(super) fn write(stored: &Stored, build: &Build) -> Result<Vec<u8>, postcard::Error> {
-    postcard::to_allocvec(&StoreSchema::from(KeptSchema(stored, build)))
+    encode(&StoreSchema::from(KeptSchema(stored, build)))
+}
+
+/// Bind the checksum to the same atomic replacement as the payload.
+fn encode(schema: &StoreSchema) -> Result<Vec<u8>, postcard::Error> {
+    let mut bytes = postcard::to_allocvec(schema)?;
+    bytes.extend_from_slice(blake3::hash(&bytes).as_bytes());
+    Ok(bytes)
 }
 
 #[cfg(test)]

@@ -93,15 +93,14 @@ impl CheckStorePort for CheckStorePostcardAdapter {
             .tempfile_in(&directory)
             .map_err(|error| failure(&error))?;
         writing.write_all(&bytes).map_err(|error| failure(&error))?;
-        // The open handle is not needed: the store is read back by its name.
-        drop(writing.persist(file).map_err(|error| failure(&error))?);
-        // Each artifact names the exact store digest. Even an interrupted two-file replacement cannot
-        // make an earlier artifact describe different store bytes. Empty current failures replace old ones.
+        // The store authorizes ratchet changes, so publish it last. If the second rename
+        // fails, the diagnostic artifact's digest identifies the mismatch.
         drop(
             artifact
                 .persist(directory.join(DIAGNOSTICS))
                 .map_err(|error| failure(&error))?,
         );
+        drop(writing.persist(file).map_err(|error| failure(&error))?);
         Ok(())
     }
 }

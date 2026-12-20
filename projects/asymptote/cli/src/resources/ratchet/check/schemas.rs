@@ -982,7 +982,7 @@ fn answer_for(
     root_flag: &str,
 ) -> (CheckReportSchema, Outcome) {
     let (mut schema, outcome) = answer(report);
-    schema.perf.root_flag = root_flag.to_owned();
+    root_flag.clone_into(&mut schema.perf.root_flag);
     schema.perf_only = bmf_tools.is_some_and(|bmf| {
         !report.runs.is_empty()
             && report.runs.iter().all(|ran| bmf.contains(&ran.run.tool))
