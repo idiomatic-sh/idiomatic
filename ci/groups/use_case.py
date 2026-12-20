@@ -5,7 +5,7 @@ A job that runs the same groups for every product asks each product for the ones
 group never leaves a check unseen; so are a product with no `asymptote.toml` and a product left with no group to run.
 On pull requests and manual dispatch, `check.yml` runs the full Linux suites and cross-OS
 `test-default` and `test-bdd`, plus `api` on macOS when applicable.
-`nightly.yml` runs only `nightly-32bit`, `cpu-instructions`, `bench` and `nightly-mutants`.
+`nightly.yml` runs only `tool-audit`, `nightly-32bit`, `cpu-instructions`, `bench` and `nightly-mutants`.
 """
 
 from __future__ import annotations
@@ -64,13 +64,21 @@ class UseCase:
         return kept
 
     def nightly_rows(self, product: str = "") -> tuple[dict[str, str], ...]:
-        """Select the nightly suites for all products or for the requested product."""
+        """Run root tool audits once alongside the selected product suites."""
         if product == "all":
             product = ""
         if product and product not in PRODUCTS:
             raise Refused(f"{product} is not a product: {', '.join(PRODUCTS)}")
         targets = (product,) if product else PRODUCTS
-        result: list[dict[str, str]] = []
+        result: list[dict[str, str]] = [
+            {
+                "label": "root",
+                "product": "root",
+                "runner": "ubuntu-26.04",
+                "group": "tool-audit",
+                "root": ".",
+            }
+        ]
         all_asked = tuple(dict.fromkeys(group for _, groups_csv, _ in NIGHTLY_ROWS for group in groups_csv.split(",")))
         for each in targets:
             # Validate every group referenced by NIGHTLY_ROWS through `self.run()`,

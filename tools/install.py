@@ -236,9 +236,6 @@ PROFILES: dict[str, Profile] = {
     ),
 }
 
-# Local development uses the complete toolchain.
-PROFILES["dev"] = PROFILES["full"]
-
 
 def declared_crates(root: Path = ROOT, shared: list[Crate] = ROOT_CRATES) -> list[Crate]:
     """Every tool a product declares in `[workspace.metadata.bin]`; one `shared` holds or another product declares is an error."""

@@ -113,14 +113,14 @@ id = "betterleaks"
 groups = ["repository"]
 target = "**"
 # Pre-commit runs this in Asymptote's staged checkout. Other runs scan the working tree.
-run = ["betterleaks", "filesystem", "--config", ".betterleaks.toml", "--redact", "--no-banner", "."]
+run = ["betterleaks", "filesystem", "--no-allow-signatures", "--config", ".betterleaks.toml", "--redact", "--no-banner", "."]
 timeout-seconds = 600
 
 [[tools]]
 id = "betterleaks-commits"
 groups = ["repository-check"]
-# Include merge patches and secrets removed before the tip. A shallow clone cannot prove the full history clean.
-run = ["bash", "-c", "test \"$(git rev-parse --is-shallow-repository)\" = false || { echo 'Betterleaks needs full history' >&2; exit 2; }; exec betterleaks git --revision HEAD --include merges --config .betterleaks.toml --redact --no-banner ."]
+# Scan commit messages and patches, including merges. A shallow clone cannot prove the full history clean.
+run = ["bash", "-c", "test \"$(git rev-parse --is-shallow-repository)\" = false || { echo 'Betterleaks needs full history' >&2; exit 2; }; exec betterleaks git --revision HEAD --include merges,commit-messages --no-allow-signatures --config .betterleaks.toml --redact --no-banner ."]
 timeout-seconds = 600
 
 [[tools]]
@@ -142,7 +142,7 @@ timeout-seconds = 1800
 [[tools]]
 id = "instrumentation-package"
 groups = ["tool-audit"]
-# This on-demand check uses Linux `bwrap` and upstream `cargo-public-api 0.52.0` ships no Linux prebuilt archive,
+# This nightly check uses Linux `bwrap` and upstream `cargo-public-api 0.52.0` ships no Linux prebuilt archive,
 # so `--allow-nightly-build` caches a locked build in `~/.cargo/bin` strictly outside PR CI.
 run = ["python3", "tools/perf/instrumentation/interface/checks/isolated.py", "--allow-nightly-build"]
 timeout-seconds = 1800

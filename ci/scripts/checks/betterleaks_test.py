@@ -63,6 +63,24 @@ def test_a_recorded_digest_is_let_through_only_in_a_record_folder(repo: Path) ->
     assert scan(repo) == 1
 
 
+@pytest.mark.parametrize("marker", ["# gitleaks:allow", "# betterleaks:allow"])
+@pytest.mark.parametrize("identity", ["betterleaks", "betterleaks-commits"])
+def test_inline_allow_markers_cannot_hide_a_secret(repo: Path, marker: str, identity: str) -> None:
+    (repo / "settings").write_text(f"token={TOKEN} {marker}\n")
+    git(repo, "add", "settings")
+    git(repo, "commit", "-qm", "feat: add settings")
+    assert scan(repo, identity) == 1
+
+
+def test_pr_checks_detect_and_redact_a_secret_only_in_a_commit_message(repo: Path, capfd: pytest.CaptureFixture[str]) -> None:
+    git(repo, "commit", "--allow-empty", "-qm", "chore: update settings", "-m", f"token={TOKEN}")
+    assert scan(repo) == 0
+    assert scan(repo, "betterleaks-commits") == 1
+    out, err = capfd.readouterr()
+    assert "github-pat" in out + err and "REDACTED" in out + err
+    assert TOKEN not in out + err
+
+
 def test_pr_checks_find_a_secret_deleted_before_the_tip(repo: Path) -> None:
     assert TOOLS["betterleaks-commits"]["groups"] == ["repository-check"]
     assert scan(repo, "betterleaks-commits") == 0

@@ -76,7 +76,14 @@ def test_nightly_rows_include_only_nightly_exclusive_checks() -> None:
         api_packages={"ryo": "idiomatic-sh-ryo-engine"},
     )
     nightly = UseCase(manifest).nightly_rows()
-    assert all(row["root"] == f"projects/{row['product']}" for row in nightly)
+    assert nightly[0] == {
+        "label": "root",
+        "product": "root",
+        "runner": "ubuntu-26.04",
+        "group": "tool-audit",
+        "root": ".",
+    }
+    assert all(row["root"] == f"projects/{row['product']}" for row in nightly[1:])
     assert any(row["product"] == "ryo" and row["group"] == "bench" for row in nightly)
     assert any(row["product"] == "ryo" and row["group"] == "cpu-instructions" and row["runner"] == "ubuntu-26.04-arm" for row in nightly)
     assert any(row["label"] == "ryo-nightly-32bit" and row["group"] == "nightly-32bit" for row in nightly)
@@ -85,6 +92,7 @@ def test_nightly_rows_include_only_nightly_exclusive_checks() -> None:
         assert mutant_tools == ["mutants/core", "mutants/cli"]
     assert not any(row["product"] in ("tastemaker", "asymptote") and row["group"] == "nightly-32bit" for row in nightly)
     assert {g for row in nightly for g in row["group"].split(",")} == {
+        "tool-audit",
         "nightly-32bit",
         "cpu-instructions",
         "bench",
@@ -92,7 +100,8 @@ def test_nightly_rows_include_only_nightly_exclusive_checks() -> None:
     }
 
     single = UseCase(FakeManifest({"ryo": every, "tastemaker": every, "asymptote": every})).nightly_rows("ryo")
-    assert all(row["product"] == "ryo" for row in single)
+    assert single[0] == nightly[0]
+    assert all(row["product"] == "ryo" for row in single[1:])
 
 
 def test_a_nightly_row_whose_group_no_product_declares_is_refused() -> None:

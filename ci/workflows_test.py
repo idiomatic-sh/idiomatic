@@ -620,6 +620,17 @@ def test_check_yml_is_a_parallel_product_scoped_gate() -> None:
     ]
 
 
+def test_nightly_runs_only_tool_audits_at_the_root() -> None:
+    rows = groups_composition.build().nightly_rows("all")
+    assert [(row["group"], row.get("tool")) for row in rows if row["root"] == "."] == [("tool-audit", None)]
+    tools = tomllib.loads(read(ROOT / "asymptote.toml"))["tools"]
+    assert {tool["id"] for tool in tools if "tool-audit" in tool["groups"]} == {
+        "global-tool-dependencies",
+        "instrumentation-package",
+        "instrumentation-off",
+    }
+
+
 def test_nightly_yml_covers_only_nightly_exclusive_checks() -> None:
     workflow = yaml.safe_load(read(DIRECTORY / "nightly.yml"))
     on = workflow["on" if "on" in workflow else True]
@@ -629,12 +640,13 @@ def test_nightly_yml_covers_only_nightly_exclusive_checks() -> None:
     assert [step["run"] for step in workflow["jobs"]["groups"]["steps"] if "run" in step] == [
         "uv run ci/groups/command.py --nightly-rows --product=${{ inputs.product || 'all' }}"
     ]
-    rows = groups_composition.build().nightly_rows()
-    assert {row["product"] for row in rows} == set(PRODUCTS)
+    rows = groups_composition.build().nightly_rows("all")
+    assert {row["product"] for row in rows} == {"root", *PRODUCTS}
     runners = {row["runner"] for row in rows}
     assert runners == {"ubuntu-26.04", "ubuntu-26.04-arm"}
     groups = {g for row in rows for g in row["group"].split(",")}
     assert groups == {
+        "tool-audit",
         "nightly-32bit",
         "cpu-instructions",
         "bench",
@@ -802,7 +814,7 @@ def test_root_runs_only_the_repository_s_own_groups_on_every_event() -> None:
         "asymptote check --format github --timings=tree --root . --groups repository,repository-check"
     ]
     root_groups = {g for tool in tomllib.loads(read(ROOT / "asymptote.toml"))["tools"] for g in tool["groups"]}
-    assert {"repository", "repository-check", "pull-request"} <= root_groups
+    assert {"repository", "repository-check", "tool-audit", "pull-request"} <= root_groups
     for manifest in sorted(ROOT.glob("projects/*/asymptote.toml")):
         product_groups = {g for tool in tomllib.loads(read(manifest))["tools"] for g in tool["groups"]}
         assert not root_groups & product_groups, manifest
@@ -1353,7 +1365,7 @@ def test_every_job_using_full_profile_sets_up_node_first() -> None:
 
 
 def test_instrumentation_package_nightly_build_is_strictly_outside_pr_groups() -> None:
-    """`isolated.py --allow-nightly-build` is only run on demand (cargo-public-api 0.52.0 ships no Linux prebuilt); PR groups never invoke it."""
+    """`isolated.py --allow-nightly-build` runs nightly (cargo-public-api 0.52.0 ships no Linux prebuilt); PR groups never invoke it."""
     root_tools = {t["id"]: t for t in tomllib.loads(read(ROOT / "asymptote.toml"))["tools"]}
     pkg = root_tools["instrumentation-package"]
     assert pkg["groups"] == ["tool-audit"]

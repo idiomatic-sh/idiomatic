@@ -447,7 +447,6 @@ def test_profiles_install_only_their_declared_subsets() -> None:
     assert not install.PROFILES["release-pr"].archives
     assert install.PROFILES["full"].archives is None
     assert install.PROFILES["full"].nightly
-    assert install.PROFILES["dev"] == install.PROFILES["full"]
 
 
 @pytest.mark.parametrize("profile, installed", [

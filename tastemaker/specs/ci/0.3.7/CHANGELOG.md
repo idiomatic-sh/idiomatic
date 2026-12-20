@@ -1,6 +1,6 @@
 ## 0.3.7
 
-Require the Betterleaks tests for staged files and committed history.
+Require tests for Betterleaks inline markers and commit messages. Keep dependency and instrumentation audits in the nightly matrix.
 
 ## 0.3.6
 

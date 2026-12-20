@@ -1,5 +1,5 @@
 description = "The repository root's asymptote configuration: the workspace whose members are the products, and the tools no product owns."
-why = "Makes the root the one place the repository's own checks are declared: the checks of its files, their text and the workflows, in the root-only groups `repository` (the git hook and CI), `repository-check` (CI) and `pull-request` (CI, from the event GitHub hands the run), which no product has, so `asymptote check --groups repository,repository-check` at the root runs these tools and no product's, and a check that is not here or in a product runs nowhere."
+why = "Makes the root the one place the repository's own checks are declared: the checks of its files, their text and the workflows, in the root-only groups `repository` (the git hook and CI), `repository-check` (CI), `tool-audit` (nightly) and `pull-request` (CI, from the event GitHub hands the run), which no product has, so `asymptote check --groups repository,repository-check` at the root runs these tools and no product's, and a check that is not here or in a product runs nowhere."
 content = '''
 # The repository root is the asymptote workspace: its members are the products, each with an asymptote.toml and a lock of its own,
 # and its own tools are the checks no product owns: the files, their text and the workflows. A product runs from its own directory.
@@ -77,14 +77,14 @@ id = "betterleaks"
 groups = ["repository"]
 target = "**"
 # Pre-commit runs this in Asymptote's staged checkout. Other runs scan the working tree.
-run = ["betterleaks", "filesystem", "--config", ".betterleaks.toml", "--redact", "--no-banner", "."]
+run = ["betterleaks", "filesystem", "--no-allow-signatures", "--config", ".betterleaks.toml", "--redact", "--no-banner", "."]
 timeout-seconds = 600
 
 [[tools]]
 id = "betterleaks-commits"
 groups = ["repository-check"]
-# Include merge patches and secrets removed before the tip. A shallow clone cannot prove the full history clean.
-run = ["bash", "-c", "test \"$(git rev-parse --is-shallow-repository)\" = false || { echo 'Betterleaks needs full history' >&2; exit 2; }; exec betterleaks git --revision HEAD --include merges --config .betterleaks.toml --redact --no-banner ."]
+# Scan commit messages and patches, including merges. A shallow clone cannot prove the full history clean.
+run = ["bash", "-c", "test \"$(git rev-parse --is-shallow-repository)\" = false || { echo 'Betterleaks needs full history' >&2; exit 2; }; exec betterleaks git --revision HEAD --include merges,commit-messages --no-allow-signatures --config .betterleaks.toml --redact --no-banner ."]
 timeout-seconds = 600
 
 [[tools]]
@@ -190,14 +190,14 @@ id = "betterleaks"
 groups = ["repository"]
 target = "**"
 # Pre-commit runs this in Asymptote's staged checkout. Other runs scan the working tree.
-run = ["betterleaks", "filesystem", "--config", ".betterleaks.toml", "--redact", "--no-banner", "."]
+run = ["betterleaks", "filesystem", "--no-allow-signatures", "--config", ".betterleaks.toml", "--redact", "--no-banner", "."]
 timeout-seconds = 600
 
 [[tools]]
 id = "betterleaks-commits"
 groups = ["repository-check"]
-# Include merge patches and secrets removed before the tip. A shallow clone cannot prove the full history clean.
-run = ["bash", "-c", "test \"$(git rev-parse --is-shallow-repository)\" = false || { echo 'Betterleaks needs full history' >&2; exit 2; }; exec betterleaks git --revision HEAD --include merges --config .betterleaks.toml --redact --no-banner ."]
+# Scan commit messages and patches, including merges. A shallow clone cannot prove the full history clean.
+run = ["bash", "-c", "test \"$(git rev-parse --is-shallow-repository)\" = false || { echo 'Betterleaks needs full history' >&2; exit 2; }; exec betterleaks git --revision HEAD --include merges,commit-messages --no-allow-signatures --config .betterleaks.toml --redact --no-banner ."]
 timeout-seconds = 600
 
 [[tools]]
@@ -306,14 +306,14 @@ id = "betterleaks"
 groups = ["repository"]
 target = "**"
 # Pre-commit runs this in Asymptote's staged checkout. Other runs scan the working tree.
-run = ["betterleaks", "filesystem", "--config", ".betterleaks.toml", "--redact", "--no-banner", "."]
+run = ["betterleaks", "filesystem", "--no-allow-signatures", "--config", ".betterleaks.toml", "--redact", "--no-banner", "."]
 timeout-seconds = 600
 
 [[tools]]
 id = "betterleaks-commits"
 groups = ["repository-check"]
-# Include merge patches and secrets removed before the tip. A shallow clone cannot prove the full history clean.
-run = ["bash", "-c", "test \"$(git rev-parse --is-shallow-repository)\" = false || { echo 'Betterleaks needs full history' >&2; exit 2; }; exec betterleaks git --revision HEAD --include merges --config .betterleaks.toml --redact --no-banner ."]
+# Scan commit messages and patches, including merges. A shallow clone cannot prove the full history clean.
+run = ["bash", "-c", "test \"$(git rev-parse --is-shallow-repository)\" = false || { echo 'Betterleaks needs full history' >&2; exit 2; }; exec betterleaks git --revision HEAD --include merges,commit-messages --no-allow-signatures --config .betterleaks.toml --redact --no-banner ."]
 timeout-seconds = 600
 
 [[tools]]
@@ -411,14 +411,14 @@ id = "betterleaks"
 groups = ["repository"]
 target = "**"
 # Pre-commit runs this in Asymptote's staged checkout. Other runs scan the working tree.
-run = ["betterleaks", "filesystem", "--config", ".betterleaks.toml", "--redact", "--no-banner", "."]
+run = ["betterleaks", "filesystem", "--no-allow-signatures", "--config", ".betterleaks.toml", "--redact", "--no-banner", "."]
 timeout-seconds = 600
 
 [[tools]]
 id = "betterleaks-commits"
 groups = ["repository-check"]
-# Include merge patches and secrets removed before the tip. A shallow clone cannot prove the full history clean.
-run = ["bash", "-c", "test \"$(git rev-parse --is-shallow-repository)\" = false || { echo 'Betterleaks needs full history' >&2; exit 2; }; exec betterleaks git --revision HEAD --include merges --config .betterleaks.toml --redact --no-banner ."]
+# Scan commit messages and patches, including merges. A shallow clone cannot prove the full history clean.
+run = ["bash", "-c", "test \"$(git rev-parse --is-shallow-repository)\" = false || { echo 'Betterleaks needs full history' >&2; exit 2; }; exec betterleaks git --revision HEAD --include merges,commit-messages --no-allow-signatures --config .betterleaks.toml --redact --no-banner ."]
 timeout-seconds = 600
 
 [[tools]]
@@ -521,14 +521,14 @@ id = "betterleaks"
 groups = ["repository"]
 target = "**"
 # Pre-commit runs this in Asymptote's staged checkout. Other runs scan the working tree.
-run = ["betterleaks", "filesystem", "--config", ".betterleaks.toml", "--redact", "--no-banner", "."]
+run = ["betterleaks", "filesystem", "--no-allow-signatures", "--config", ".betterleaks.toml", "--redact", "--no-banner", "."]
 timeout-seconds = 600
 
 [[tools]]
 id = "betterleaks-commits"
 groups = ["repository-check"]
-# Include merge patches and secrets removed before the tip. A shallow clone cannot prove the full history clean.
-run = ["bash", "-c", "test \"$(git rev-parse --is-shallow-repository)\" = false || { echo 'Betterleaks needs full history' >&2; exit 2; }; exec betterleaks git --revision HEAD --include merges --config .betterleaks.toml --redact --no-banner ."]
+# Scan commit messages and patches, including merges. A shallow clone cannot prove the full history clean.
+run = ["bash", "-c", "test \"$(git rev-parse --is-shallow-repository)\" = false || { echo 'Betterleaks needs full history' >&2; exit 2; }; exec betterleaks git --revision HEAD --include merges,commit-messages --no-allow-signatures --config .betterleaks.toml --redact --no-banner ."]
 timeout-seconds = 600
 
 [[tools]]
@@ -632,14 +632,14 @@ id = "betterleaks"
 groups = ["repository"]
 target = "**"
 # Pre-commit runs this in Asymptote's staged checkout. Other runs scan the working tree.
-run = ["betterleaks", "filesystem", "--config", ".betterleaks.toml", "--redact", "--no-banner", "."]
+run = ["betterleaks", "filesystem", "--no-allow-signatures", "--config", ".betterleaks.toml", "--redact", "--no-banner", "."]
 timeout-seconds = 600
 
 [[tools]]
 id = "betterleaks-commits"
 groups = ["repository-check"]
-# Include merge patches and secrets removed before the tip. A shallow clone cannot prove the full history clean.
-run = ["bash", "-c", "test \"$(git rev-parse --is-shallow-repository)\" = false || { echo 'Betterleaks needs full history' >&2; exit 2; }; exec betterleaks git --revision HEAD --include merges --config .betterleaks.toml --redact --no-banner ."]
+# Scan commit messages and patches, including merges. A shallow clone cannot prove the full history clean.
+run = ["bash", "-c", "test \"$(git rev-parse --is-shallow-repository)\" = false || { echo 'Betterleaks needs full history' >&2; exit 2; }; exec betterleaks git --revision HEAD --include merges,commit-messages --no-allow-signatures --config .betterleaks.toml --redact --no-banner ."]
 timeout-seconds = 600
 
 [[tools]]
@@ -740,14 +740,14 @@ id = "betterleaks"
 groups = ["repository"]
 target = "**"
 # Pre-commit runs this in Asymptote's staged checkout. Other runs scan the working tree.
-run = ["betterleaks", "filesystem", "--config", ".betterleaks.toml", "--redact", "--no-banner", "."]
+run = ["betterleaks", "filesystem", "--no-allow-signatures", "--config", ".betterleaks.toml", "--redact", "--no-banner", "."]
 timeout-seconds = 600
 
 [[tools]]
 id = "betterleaks-commits"
 groups = ["repository-check"]
-# Include merge patches and secrets removed before the tip. A shallow clone cannot prove the full history clean.
-run = ["bash", "-c", "test \"$(git rev-parse --is-shallow-repository)\" = false || { echo 'Betterleaks needs full history' >&2; exit 2; }; exec betterleaks git --revision HEAD --include merges --config .betterleaks.toml --redact --no-banner ."]
+# Scan commit messages and patches, including merges. A shallow clone cannot prove the full history clean.
+run = ["bash", "-c", "test \"$(git rev-parse --is-shallow-repository)\" = false || { echo 'Betterleaks needs full history' >&2; exit 2; }; exec betterleaks git --revision HEAD --include merges,commit-messages --no-allow-signatures --config .betterleaks.toml --redact --no-banner ."]
 timeout-seconds = 600
 
 [[tools]]
@@ -846,14 +846,14 @@ id = "betterleaks"
 groups = ["repository"]
 target = "**"
 # Pre-commit runs this in Asymptote's staged checkout. Other runs scan the working tree.
-run = ["betterleaks", "filesystem", "--config", ".betterleaks.toml", "--redact", "--no-banner", "."]
+run = ["betterleaks", "filesystem", "--no-allow-signatures", "--config", ".betterleaks.toml", "--redact", "--no-banner", "."]
 timeout-seconds = 600
 
 [[tools]]
 id = "betterleaks-commits"
 groups = ["repository-check"]
-# Include merge patches and secrets removed before the tip. A shallow clone cannot prove the full history clean.
-run = ["bash", "-c", "test \"$(git rev-parse --is-shallow-repository)\" = false || { echo 'Betterleaks needs full history' >&2; exit 2; }; exec betterleaks git --revision HEAD --include merges --config .betterleaks.toml --redact --no-banner ."]
+# Scan commit messages and patches, including merges. A shallow clone cannot prove the full history clean.
+run = ["bash", "-c", "test \"$(git rev-parse --is-shallow-repository)\" = false || { echo 'Betterleaks needs full history' >&2; exit 2; }; exec betterleaks git --revision HEAD --include merges,commit-messages --no-allow-signatures --config .betterleaks.toml --redact --no-banner ."]
 timeout-seconds = 600
 
 [[tools]]
@@ -952,14 +952,14 @@ id = "betterleaks"
 groups = ["repository"]
 target = "**"
 # Pre-commit runs this in Asymptote's staged checkout. Other runs scan the working tree.
-run = ["betterleaks", "filesystem", "--config", ".betterleaks.toml", "--redact", "--no-banner", "."]
+run = ["betterleaks", "filesystem", "--no-allow-signatures", "--config", ".betterleaks.toml", "--redact", "--no-banner", "."]
 timeout-seconds = 600
 
 [[tools]]
 id = "betterleaks-commits"
 groups = ["repository-check"]
-# Include merge patches and secrets removed before the tip. A shallow clone cannot prove the full history clean.
-run = ["bash", "-c", "test \"$(git rev-parse --is-shallow-repository)\" = false || { echo 'Betterleaks needs full history' >&2; exit 2; }; exec betterleaks git --revision HEAD --include merges --config .betterleaks.toml --redact --no-banner ."]
+# Scan commit messages and patches, including merges. A shallow clone cannot prove the full history clean.
+run = ["bash", "-c", "test \"$(git rev-parse --is-shallow-repository)\" = false || { echo 'Betterleaks needs full history' >&2; exit 2; }; exec betterleaks git --revision HEAD --include merges,commit-messages --no-allow-signatures --config .betterleaks.toml --redact --no-banner ."]
 timeout-seconds = 600
 
 [[tools]]
@@ -1061,14 +1061,14 @@ id = "betterleaks"
 groups = ["repository"]
 target = "**"
 # Pre-commit runs this in Asymptote's staged checkout. Other runs scan the working tree.
-run = ["betterleaks", "filesystem", "--config", ".betterleaks.toml", "--redact", "--no-banner", "."]
+run = ["betterleaks", "filesystem", "--no-allow-signatures", "--config", ".betterleaks.toml", "--redact", "--no-banner", "."]
 timeout-seconds = 600
 
 [[tools]]
 id = "betterleaks-commits"
 groups = ["repository-check"]
-# Include merge patches and secrets removed before the tip. A shallow clone cannot prove the full history clean.
-run = ["bash", "-c", "test \"$(git rev-parse --is-shallow-repository)\" = false || { echo 'Betterleaks needs full history' >&2; exit 2; }; exec betterleaks git --revision HEAD --include merges --config .betterleaks.toml --redact --no-banner ."]
+# Scan commit messages and patches, including merges. A shallow clone cannot prove the full history clean.
+run = ["bash", "-c", "test \"$(git rev-parse --is-shallow-repository)\" = false || { echo 'Betterleaks needs full history' >&2; exit 2; }; exec betterleaks git --revision HEAD --include merges,commit-messages --no-allow-signatures --config .betterleaks.toml --redact --no-banner ."]
 timeout-seconds = 600
 
 [[tools]]
@@ -1167,14 +1167,14 @@ id = "betterleaks"
 groups = ["repository"]
 target = "**"
 # Pre-commit runs this in Asymptote's staged checkout. Other runs scan the working tree.
-run = ["betterleaks", "filesystem", "--config", ".betterleaks.toml", "--redact", "--no-banner", "."]
+run = ["betterleaks", "filesystem", "--no-allow-signatures", "--config", ".betterleaks.toml", "--redact", "--no-banner", "."]
 timeout-seconds = 600
 
 [[tools]]
 id = "betterleaks-commits"
 groups = ["repository-check"]
-# Include merge patches and secrets removed before the tip. A shallow clone cannot prove the full history clean.
-run = ["bash", "-c", "test \"$(git rev-parse --is-shallow-repository)\" = false || { echo 'Betterleaks needs full history' >&2; exit 2; }; exec betterleaks git --revision HEAD --include merges --config .betterleaks.toml --redact --no-banner ."]
+# Scan commit messages and patches, including merges. A shallow clone cannot prove the full history clean.
+run = ["bash", "-c", "test \"$(git rev-parse --is-shallow-repository)\" = false || { echo 'Betterleaks needs full history' >&2; exit 2; }; exec betterleaks git --revision HEAD --include merges,commit-messages --no-allow-signatures --config .betterleaks.toml --redact --no-banner ."]
 timeout-seconds = 600
 
 [[tools]]
@@ -1281,14 +1281,14 @@ id = "betterleaks"
 groups = ["repository"]
 target = "**"
 # Pre-commit runs this in Asymptote's staged checkout. Other runs scan the working tree.
-run = ["betterleaks", "filesystem", "--config", ".betterleaks.toml", "--redact", "--no-banner", "."]
+run = ["betterleaks", "filesystem", "--no-allow-signatures", "--config", ".betterleaks.toml", "--redact", "--no-banner", "."]
 timeout-seconds = 600
 
 [[tools]]
 id = "betterleaks-commits"
 groups = ["repository-check"]
-# Include merge patches and secrets removed before the tip. A shallow clone cannot prove the full history clean.
-run = ["bash", "-c", "test \"$(git rev-parse --is-shallow-repository)\" = false || { echo 'Betterleaks needs full history' >&2; exit 2; }; exec betterleaks git --revision HEAD --include merges --config .betterleaks.toml --redact --no-banner ."]
+# Scan commit messages and patches, including merges. A shallow clone cannot prove the full history clean.
+run = ["bash", "-c", "test \"$(git rev-parse --is-shallow-repository)\" = false || { echo 'Betterleaks needs full history' >&2; exit 2; }; exec betterleaks git --revision HEAD --include merges,commit-messages --no-allow-signatures --config .betterleaks.toml --redact --no-banner ."]
 timeout-seconds = 600
 
 [[tools]]
@@ -1386,14 +1386,14 @@ id = "betterleaks"
 groups = ["repository"]
 target = "**"
 # Pre-commit runs this in Asymptote's staged checkout. Other runs scan the working tree.
-run = ["betterleaks", "filesystem", "--config", ".betterleaks.toml", "--redact", "--no-banner", "."]
+run = ["betterleaks", "filesystem", "--no-allow-signatures", "--config", ".betterleaks.toml", "--redact", "--no-banner", "."]
 timeout-seconds = 600
 
 [[tools]]
 id = "betterleaks-commits"
 groups = ["repository-check"]
-# Include merge patches and secrets removed before the tip. A shallow clone cannot prove the full history clean.
-run = ["bash", "-c", "test \"$(git rev-parse --is-shallow-repository)\" = false || { echo 'Betterleaks needs full history' >&2; exit 2; }; exec betterleaks git --revision HEAD --include merges --config .betterleaks.toml --redact --no-banner ."]
+# Scan commit messages and patches, including merges. A shallow clone cannot prove the full history clean.
+run = ["bash", "-c", "test \"$(git rev-parse --is-shallow-repository)\" = false || { echo 'Betterleaks needs full history' >&2; exit 2; }; exec betterleaks git --revision HEAD --include merges,commit-messages --no-allow-signatures --config .betterleaks.toml --redact --no-banner ."]
 timeout-seconds = 600
 
 [[tools]]
@@ -1496,14 +1496,14 @@ id = "other"
 groups = ["repository"]
 target = "**"
 # Pre-commit runs this in Asymptote's staged checkout. Other runs scan the working tree.
-run = ["betterleaks", "filesystem", "--config", ".betterleaks.toml", "--redact", "--no-banner", "."]
+run = ["betterleaks", "filesystem", "--no-allow-signatures", "--config", ".betterleaks.toml", "--redact", "--no-banner", "."]
 timeout-seconds = 600
 
 [[tools]]
 id = "betterleaks-commits"
 groups = ["repository-check"]
-# Include merge patches and secrets removed before the tip. A shallow clone cannot prove the full history clean.
-run = ["bash", "-c", "test \"$(git rev-parse --is-shallow-repository)\" = false || { echo 'Betterleaks needs full history' >&2; exit 2; }; exec betterleaks git --revision HEAD --include merges --config .betterleaks.toml --redact --no-banner ."]
+# Scan commit messages and patches, including merges. A shallow clone cannot prove the full history clean.
+run = ["bash", "-c", "test \"$(git rev-parse --is-shallow-repository)\" = false || { echo 'Betterleaks needs full history' >&2; exit 2; }; exec betterleaks git --revision HEAD --include merges,commit-messages --no-allow-signatures --config .betterleaks.toml --redact --no-banner ."]
 timeout-seconds = 600
 
 [[tools]]
@@ -1609,14 +1609,14 @@ id = "betterleaks"
 groups = ["repository"]
 target = "**"
 # Pre-commit runs this in Asymptote's staged checkout. Other runs scan the working tree.
-run = ["betterleaks", "filesystem", "--config", ".betterleaks.toml", "--redact", "--no-banner", "."]
+run = ["betterleaks", "filesystem", "--no-allow-signatures", "--config", ".betterleaks.toml", "--redact", "--no-banner", "."]
 timeout-seconds = 600
 
 [[tools]]
 id = "other"
 groups = ["repository-check"]
-# Include merge patches and secrets removed before the tip. A shallow clone cannot prove the full history clean.
-run = ["bash", "-c", "test \"$(git rev-parse --is-shallow-repository)\" = false || { echo 'Betterleaks needs full history' >&2; exit 2; }; exec betterleaks git --revision HEAD --include merges --config .betterleaks.toml --redact --no-banner ."]
+# Scan commit messages and patches, including merges. A shallow clone cannot prove the full history clean.
+run = ["bash", "-c", "test \"$(git rev-parse --is-shallow-repository)\" = false || { echo 'Betterleaks needs full history' >&2; exit 2; }; exec betterleaks git --revision HEAD --include merges,commit-messages --no-allow-signatures --config .betterleaks.toml --redact --no-banner ."]
 timeout-seconds = 600
 
 [[tools]]
