@@ -226,6 +226,8 @@ fn record_step_result(
             if Fallibility::from(&selection.condition) == Fallibility::Fallible)
     });
     if refusal.is_some() || fallible {
+        // No individual conjunct can screen out a row before its lazy faults run.
+        record.summary.tests = Box::new([]);
         if let Some(fault) = refusal.and_then(|fault| schema_fault(&record.call, id, fault)) {
             let _first = faults.entry(id).or_insert(fault);
         }

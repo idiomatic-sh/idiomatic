@@ -164,6 +164,14 @@ where
             &[(4, 6), (7, 8)],
         ),
         (
+            "adjacent.py",
+            b"#\xff\xffok\xe2\x82",
+            BindingAnnotationTiming::Immediate,
+            AnnotatedDeclarations::Unbound,
+            Some("#$$ok$$"),
+            &[(1, 2), (2, 3), (5, 7)],
+        ),
+        (
             "c.py",
             b"#c",
             BindingAnnotationTiming::Immediate,

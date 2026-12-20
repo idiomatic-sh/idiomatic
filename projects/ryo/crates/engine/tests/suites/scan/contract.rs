@@ -1619,9 +1619,7 @@ fn enabled_node_only_query_never_projects_the_token_suffix() {
     });
 }
 
-/// Compare ordinary demand with the full projection forced by requesting notes.
 fn token_fault(condition: PlanExpression, source: &[u8]) -> FileRefusal {
-    let log = PointLog::default();
     let rule = plan::local_planned_rule(
         0,
         vec![
@@ -1639,10 +1637,16 @@ fn token_fault(condition: PlanExpression, source: &[u8]) -> FileRefusal {
         &[rule],
         &KIND_NAMES,
     );
+    scan_fault(&programs, &[Relation::SyntaxTree], source)
+}
+
+/// Compare ordinary demand with the full projection forced by requesting notes.
+fn scan_fault(programs: &Programs, relations: &[Relation], source: &[u8]) -> FileRefusal {
+    let log = PointLog::default();
     let spec = ScanHarnessSpec {
-        programs: &programs,
-        supplied_relations: &[Relation::SyntaxTree],
-        offered_relations: &[Relation::SyntaxTree],
+        programs,
+        supplied_relations: relations,
+        offered_relations: relations,
         rule_count: 1,
         unclaimed_count: 0,
         paths: &[
@@ -1702,14 +1706,20 @@ fn token_fault_from_invalid_literal_precedes_kind_filter() {
 
 #[test]
 fn token_fault_from_dynamic_pattern_precedes_kind_filter() {
+    assert_dynamic_pattern_fault("root");
+}
+
+#[test]
+fn token_fault_from_dynamic_pattern_precedes_absent_kind_filter() {
+    assert_dynamic_pattern_fault("call");
+}
+
+fn assert_dynamic_pattern_fault(kind: &str) {
     let PlanExpression::Call(mut call) = rule::col_matches("text", "x") else {
         panic!("expected matches");
     };
     call.arguments.reverse();
-    let condition = rule::expr_and(
-        PlanExpression::Call(call),
-        rule::col_eq_text("kind", "root"),
-    );
+    let condition = rule::expr_and(PlanExpression::Call(call), rule::col_eq_text("kind", kind));
     assert!(matches!(
         token_fault(condition, b"["),
         FileRefusal::Operator(OperatorFault::InvalidPattern(_))
@@ -1720,6 +1730,49 @@ fn token_fault_from_dynamic_pattern_precedes_kind_filter() {
 fn token_fault_from_text_base_precedes_kind_filter() {
     assert_eq!(
         token_fault(rule::col_eq_text("kind", "root"), b"<invalid-span>"),
+        FileRefusal::Operator(OperatorFault::InvalidSpan)
+    );
+}
+
+#[test]
+fn partially_absent_split_still_reports_invalid_token_text() {
+    // The child crossing has a row and needs no spelling. Only the screened
+    // tree crossing reads the malformed token before filtering its text.
+    let relations = [Relation::SyntaxChild, Relation::SyntaxTree];
+    let file_shape = plan::catalog_shape(Relation::SyntaxTree)
+        .as_ref()
+        .iter()
+        .filter(|column| column.name.as_ref() == "file")
+        .cloned()
+        .collect::<Vec<_>>()
+        .into();
+    let split = rule::split_planned_rule(
+        0,
+        vec![
+            base(0),
+            project_cols(0, &["file"]),
+            base(1),
+            select_where(2, col_glob_any("text", "absent_kw")),
+            project_cols(3, &["file"]),
+            project_cols(1, &["file"]),
+        ],
+        &[0, 1, 2, 3, 4],
+        &[1, 4],
+        &file_shape,
+        SplitEmit {
+            step: 5,
+            subject: "file",
+            subject_col: 0,
+            key_cols: &[],
+        },
+    );
+    let programs = rule::build_mixed_programs(
+        &relations.map(plan::catalog_plan_relation),
+        &[split],
+        &KIND_NAMES,
+    );
+    assert_eq!(
+        scan_fault(&programs, &relations, b"<invalid-span>"),
         FileRefusal::Operator(OperatorFault::InvalidSpan)
     );
 }

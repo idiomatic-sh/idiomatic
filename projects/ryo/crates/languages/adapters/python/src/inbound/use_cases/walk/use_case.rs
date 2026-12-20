@@ -465,10 +465,11 @@ where
                 text.0.as_str()
             } else {
                 let checked = ValidatedSource::from(request.source);
-                if !checked.as_ref().is_empty() {
+                let prefix = <&str>::from(&checked);
+                if prefix.len() != <&[u8]>::from(request.source).len() {
                     return Err(WalkError::Library);
                 }
-                <&str>::from(&checked)
+                prefix
             };
             let mut walk_file = PythonWalkState {
                 file: WalkFileState {

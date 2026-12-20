@@ -369,7 +369,7 @@ pub(super) fn preserve_text_faults(
             })
     {
         for (binding, verdict) in request.binding_nums.iter().zip(&mut *request.verdicts) {
-            if group.walk.token_bindings.contains(binding) && *verdict != Verdict::Absent {
+            if group.walk.token_bindings.contains(binding) {
                 *verdict = Verdict::Run;
             }
         }

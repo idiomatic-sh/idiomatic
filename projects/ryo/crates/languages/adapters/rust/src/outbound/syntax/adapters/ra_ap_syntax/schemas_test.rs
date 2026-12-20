@@ -8,6 +8,13 @@ use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
 use ra_ap_parser::StrStep;
 use ra_ap_syntax::SyntaxKind;
+use ryo_language::author::types::ByteSlice;
+
+#[test]
+fn repairs_adjacent_and_trailing_invalid_bytes_at_original_offsets() {
+    let bytes = ByteSlice::from(&b"x\xff\xffok\xe2\x82"[..]);
+    assert_eq!(super::repaired(bytes).0, "x\x01\x01ok\x01\x01");
+}
 
 /// Which event of the parser is converted.
 #[derive(Clone, Copy, Debug)]

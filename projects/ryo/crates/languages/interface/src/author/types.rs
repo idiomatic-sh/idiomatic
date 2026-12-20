@@ -2,6 +2,8 @@
 //! `SourcePath`, `ManifestName`, `ObservedEntries`, `FixedNames`, `CheckedNames`, etc.).
 
 use ryo_table::table::types::NameText;
+use std::borrow::Cow;
+use std::slice::Iter;
 use std::sync::Arc;
 
 /// Original bytes borrowed for the duration of a parser visit.
@@ -18,8 +20,7 @@ pub struct ByteSlice<'a>(
     pub(super) Option<&'a ValidatedSource<'a>>,
 );
 
-/// Valid text after one malformed UTF-8 sequence. The gap from the preceding
-/// run is the exact diagnostic interval, even for consecutive malformed bytes.
+/// Nonempty valid text following one or more malformed UTF-8 sequences.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SourceRun<'a> {
     /// Offset of the first valid byte.
@@ -35,8 +36,10 @@ pub struct ValidatedSource<'a> {
     pub(super) bytes: SourceBytes<'a>,
     /// Longest valid prefix, normally the entire file.
     pub(super) prefix: SourceText<'a>,
-    /// Recovery runs allocated only for malformed input.
+    /// Valid runs after the prefix, indexed by original byte offset.
     pub(super) recovery: SourceRuns<'a>,
+    /// Widths in diagnostic order. All omitted trailing widths are one byte.
+    pub(super) widths: Cow<'a, [InvalidWidth]>,
 }
 
 /// Validation owns recovery ranges until the end of the visit.
@@ -46,6 +49,23 @@ pub(super) enum SourceRuns<'a> {
     Owned(Vec<SourceRun<'a>>),
     /// A subsequent reader borrowing the same ranges.
     Borrowed(&'a [SourceRun<'a>]),
+}
+
+/// A malformed UTF-8 sequence occupies at most three bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct InvalidWidth(pub(super) u8);
+
+/// One original byte range per UTF-8 diagnostic, including adjacent errors.
+#[derive(Debug)]
+pub struct InvalidSequences<'a> {
+    /// Next byte to inspect.
+    pub(super) at: SourceIndex,
+    /// End of input, including any invalid suffix.
+    pub(super) end: SourceIndex,
+    /// Remaining valid text to skip.
+    pub(super) runs: &'a [SourceRun<'a>],
+    /// Remaining explicit diagnostic widths.
+    pub(super) widths: Iter<'a, InvalidWidth>,
 }
 
 impl<'a> From<ByteSlice<'a>> for &'a [u8] {

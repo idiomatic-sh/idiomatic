@@ -97,10 +97,8 @@ fn script_bytes<'a>(
 /// Accept only complete UTF-8 hosts so extracted spans always refer to the original bytes.
 fn markup_of(source: ByteSlice<'_>) -> Option<Markup<'_>> {
     let checked = ValidatedSource::from(source);
-    checked
-        .as_ref()
-        .is_empty()
-        .then(|| Markup(<&str>::from(&checked)))
+    let prefix = <&str>::from(&checked);
+    (prefix.len() == <&[u8]>::from(source).len()).then_some(Markup(prefix))
 }
 
 /// Collaborators injected into the TypeScript walk use case.

@@ -4,7 +4,7 @@ Use this crate to register a language's parser and project reader with Ryo. The 
 
 ## Parser visits
 
-Use `ValidatedSource::from(request.source)` to borrow the numbered visit's validation. The conversion to `&str` includes the BOM and stops at the first invalid byte. For recovery, `source.as_ref()` gives the remaining `SourceRun` values. Each gap before a run is one invalid sequence, including consecutive and trailing sequences.
+Use `ValidatedSource::from(request.source)` to borrow the numbered visit's validation. The conversion to `&str` includes the BOM and stops at the first invalid byte. Compare its length with the original byte length to check completeness. For recovery, `source.as_ref()` gives the remaining nonempty valid text runs. `InvalidSequences::from(&source)` yields one byte range per malformed sequence, including adjacent and trailing errors.
 
 Defer tokens before opening each segment. After closing its nodes, materialize the requested tokens before calling `embed` or `finished`. A sibling classifier can still take and publish fields after materialization. Providers that interleave token and node IDs should set `WalkProviderServicePort::NODE_ID_DEMAND` to `TokenDemand::WithTokens` so an ID projection preserves their numbering.
 

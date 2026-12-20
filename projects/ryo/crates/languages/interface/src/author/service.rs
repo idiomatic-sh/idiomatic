@@ -1,13 +1,16 @@
 //! Freeze validated names into the worker's shared base dictionary.
 use super::interface::{AuthorServicePort, FrozenVocabulary};
 use super::types::{
-    ByteSlice, Bytes, EntryObservation, ObservedEntries, SourceRun, SourceRuns, ValidatedSource,
+    ByteSlice, Bytes, EntryObservation, InvalidSequences, InvalidWidth, ObservedEntries, SourceRun,
+    SourceRuns, ValidatedSource,
 };
 use crate::author::concepts::symbol_table::types::SymbolText;
 use crate::author::schema::CheckedNames;
 use crate::author::types::{FixedWord, ManifestName, NameNote, Why};
 use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
 use ryo_table::table::types::{ByteSpan, NameText};
+use std::borrow::Cow;
+use std::ops::Range;
 use std::sync::Arc;
 
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
@@ -155,38 +158,35 @@ impl<'a> From<ByteSlice<'a>> for ValidatedSource<'a> {
                 bytes: source.bytes,
                 prefix: source.prefix,
                 recovery: SourceRuns::Borrowed(source.recovery.as_ref()),
+                widths: Cow::Borrowed(&source.widths),
             };
         }
         let bytes = input.0;
-        let mut chunks = bytes.utf8_chunks();
+        let mut prefix = EMPTY_STR;
         let mut start = 0_usize;
-        let prefix = chunks.next().map_or(EMPTY_STR, |chunk| {
-            start = chunk.valid().len() + chunk.invalid().len();
-            chunk.valid()
-        });
         let mut recovery = Vec::new();
-        for chunk in chunks {
-            recovery.push(SourceRun {
-                start,
-                text: chunk.valid(),
-            });
-            start += chunk.valid().len() + chunk.invalid().len();
-        }
-        // A trailing malformed sequence has no following chunk.
-        if start > prefix.len()
-            && recovery
-                .last()
-                .is_none_or(|run| run.start + run.text.len() < start)
-        {
-            recovery.push(SourceRun {
-                start,
-                text: EMPTY_STR,
-            });
+        let mut widths = Vec::new();
+        for (index, chunk) in bytes.utf8_chunks().enumerate() {
+            let text = chunk.valid();
+            match index {
+                0 => prefix = text,
+                _ if !text.is_empty() => recovery.push(SourceRun { start, text }),
+                _ => {}
+            }
+            // Each chunk before this one ended with exactly one diagnostic.
+            // Materialize single-byte widths only before a wider sequence.
+            let width = chunk.invalid().len();
+            if width > 1 {
+                widths.resize(index, InvalidWidth(1));
+                widths.push(InvalidWidth(if width == 2 { 2 } else { 3 }));
+            }
+            start += text.len() + width;
         }
         Self {
             bytes,
             prefix,
             recovery: SourceRuns::Owned(recovery),
+            widths: Cow::Owned(widths),
         }
     }
 }
@@ -215,6 +215,36 @@ impl<'a> AsRef<[SourceRun<'a>]> for SourceRuns<'a> {
             Self::Owned(runs) => runs,
             Self::Borrowed(runs) => runs,
         }
+    }
+}
+
+impl<'a> From<&'a ValidatedSource<'_>> for InvalidSequences<'a> {
+    fn from(source: &'a ValidatedSource<'_>) -> Self {
+        Self {
+            at: source.prefix.len(),
+            end: source.bytes.len(),
+            runs: source.as_ref(),
+            widths: source.widths.iter(),
+        }
+    }
+}
+
+impl Iterator for InvalidSequences<'_> {
+    type Item = Range<usize>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if let Some((run, rest)) = self.runs.split_first()
+            && self.at == run.start
+        {
+            self.at += run.text.len();
+            self.runs = rest;
+        }
+        if self.at == self.end {
+            return None;
+        }
+        let start = self.at;
+        self.at += self.widths.next().map_or(1, |width| usize::from(width.0));
+        Some(start..self.at)
     }
 }
 

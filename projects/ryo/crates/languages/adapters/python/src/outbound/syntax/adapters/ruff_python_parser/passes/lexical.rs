@@ -124,15 +124,17 @@ pub(in super::super) fn covered(
 pub(in super::super) fn readable(bytes: ByteSlice<'_>) -> Readable<'_> {
     let source = ValidatedSource::from(bytes);
     let prefix = <&str>::from(&source);
-    if source.as_ref().is_empty() {
+    let length = <&[u8]>::from(bytes).len();
+    if prefix.len() == length {
         return Readable(Cow::Borrowed(prefix));
     }
-    let mut text = String::with_capacity(<&[u8]>::from(bytes).len());
+    let mut text = String::with_capacity(length);
     text.push_str(prefix);
     for run in source.as_ref() {
         text.extend((text.len()..run.start).map(|_| UNREADABLE));
         text.push_str(run.text);
     }
+    text.extend((text.len()..length).map(|_| UNREADABLE));
     Readable(Cow::Owned(text))
 }
 

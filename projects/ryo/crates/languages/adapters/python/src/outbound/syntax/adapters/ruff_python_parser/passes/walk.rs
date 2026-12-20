@@ -50,7 +50,7 @@ use ryo_language::SyntaxAcceptance;
 use ryo_language::TreeImpact;
 use ryo_language::TreeReadServicePort as TreeRead;
 use ryo_language::author::types::SyntaxCompleteness;
-use ryo_language::author::types::{ByteSlice, ValidatedSource};
+use ryo_language::author::types::{ByteSlice, InvalidSequences, ValidatedSource};
 use ryo_language::connection::types::FieldRequest;
 use ryo_language::{CountName, MeasurementCount};
 use std::borrow::Cow;
@@ -275,11 +275,11 @@ impl<
     /// Reports each interval of bytes that is not UTF-8, where the parser received replacement text; answers how many there are.
     fn report_invalid_utf8(&mut self, source: ByteSlice<'_>) -> Count {
         let checked = ValidatedSource::from(source);
-        let mut at = <&str>::from(&checked).len();
-        for run in checked.as_ref() {
+        let mut count = 0_usize;
+        for span in InvalidSequences::from(&checked) {
             self.builder.diagnose_with_metadata(
-                lexical::offset(ByteIndex(at)),
-                lexical::offset(ByteIndex(run.start)),
+                lexical::offset(ByteIndex(span.start)),
+                lexical::offset(ByteIndex(span.end)),
                 NameText::from(NOT_UTF8),
                 DiagnosticMetadata {
                     phase: DiagnosticPhase::Parse,
@@ -287,9 +287,9 @@ impl<
                     code: INVALID_UTF8,
                 },
             );
-            at = run.start + run.text.len();
+            count += 1;
         }
-        Count::from(checked.as_ref().len())
+        Count::from(count)
     }
 
     /// Emits parser, unsupported-syntax, semantic, and walker-refusal diagnostics into the bound table.
