@@ -10,7 +10,19 @@ let imported = select file, binding from "static-import" where matches(target, "
 let extrema = select occurrence as id, file, target from "reference" where matches(target, "^\w+::(MAX|MIN)$");
 let prefixes = replace(from=extrema, text="target", pattern="::.*", replacement="", output="prefix");
 let aliases = select r.id as id from prefixes as r join imported as i on r.file = i.file and r.prefix = i.binding;
-let limits = union(left=extreme-paths, right=aliases);
+let qualified-limits = union(left=extreme-paths, right=aliases);
+let constants = select occurrence as id, binding from "static-import" where matches(target, "^(::)?(std|core)::[iu](8|16|32|64|128|size)::(MAX|MIN)$");
+let modules = select id from "syntax-tree" where glob_any(kind, "{source-file,item-list}");
+let scopes = select id from "syntax-tree" where glob_any(kind, "{source-file,item-list,stmt-list}");
+let declared = axis(from=constants, relation="syntax-child", direction=nearest-ancestor, domain=scopes);
+let names = select id, binding, related as scope from declared;
+let origins = axis(from=names, relation="syntax-child", direction=nearest-ancestor, domain=modules);
+let references = select occurrence as id, target from "reference" where matches(target, "^\w+$");
+let constant-sites = axis(from=references, relation="syntax-child", direction=nearest-ancestor, domain=modules);
+let possible = select r.id as id, i.scope as scope from constant-sites as r join origins as i on r.related = i.related and r.target = i.binding;
+let visible = axis(from=possible, relation="syntax-child", direction=ancestor, domain=scopes);
+let bare = select id from visible where scope = related;
+let limits = union(left=qualified-limits, right=bare);
 let calls = select e.parent as id, c.target as target, c.file as file, c.span as span from "static-call" as c join "syntax-child" as e on c.occurrence = e.child;
 let records = select id from "syntax-tree" where kind = "record-expr";
 let paths = select e.child as path, r.id as id from records as r join "syntax-child" as e on r.id = e.parent where e.field = "path";
@@ -275,3 +287,24 @@ pub struct Position(pub f32);
 pub fn location() -> Position { Position(f32::MAX) }
 '''
 then.findings = [{ path = "src/lib.rs", line = 3 }]
+
+[[scenarios]]
+id = "bare-limits"
+scenario = "Imported integer limits remain sentinels outside ranges. A sibling float import is unrelated."
+given.files.'src/lib.rs' = '''
+#![expect(deprecated, reason = "Exercise bare imports of legacy integer and float limits")]
+use std::u32::MAX;
+pub struct RowIndex(pub u32);
+pub fn last() -> RowIndex { RowIndex(MAX) }
+pub fn first() -> RowIndex {
+    use core::u32::MIN;
+    RowIndex(MIN)
+}
+pub fn scan() -> std::ops::RangeTo<RowIndex> { ..RowIndex(MAX) }
+pub mod floats {
+    use std::f32::MAX;
+    pub struct Position(pub f32);
+    pub fn upper() -> Position { Position(MAX) }
+}
+'''
+then.findings = [{ path = "src/lib.rs", line = 4 }, { path = "src/lib.rs", line = 7 }]

@@ -49,7 +49,20 @@ let empty = select call from values where size = 2 and kind = "string" and match
 let positional = select v.call as id, v.text as name from values as v join empty as e on v.call = e.call where v.kind = "ident";
 let simple = union(left=named, right=positional);
 
-let strings = select occurrence as id, file, span from "static-call" where glob_any(target, "{to_string,ToString::to_string,*::ToString::to_string}");
+let direct-strings = select occurrence as id, file, span from "static-call" where glob_any(target, "{to_string,ToString::to_string,*::ToString::to_string}");
+let string-traits = select occurrence as id, binding from "static-import" where glob_any(target, "{,::}{std,alloc}::string::ToString");
+let associated = select occurrence as id, file, span, target from "static-call" where matches(target, "^\w+::to_string$");
+let qualifiers = replace(from=associated, text="target", pattern="::to_string$", replacement="", output="qualifier");
+let modules = select id from "syntax-tree" where glob_any(kind, "{source-file,item-list}");
+let import-scopes = select id from "syntax-tree" where glob_any(kind, "{source-file,item-list,stmt-list}");
+let declared = axis(from=string-traits, relation="syntax-child", direction=nearest-ancestor, domain=import-scopes);
+let aliases-in = select id, binding, related as scope from declared;
+let origins = axis(from=aliases-in, relation="syntax-child", direction=nearest-ancestor, domain=modules);
+let references = axis(from=qualifiers, relation="syntax-child", direction=nearest-ancestor, domain=modules);
+let conversions-in = select c.id as id, c.file as file, c.span as span, t.scope as scope from references as c join origins as t on c.related = t.related and c.qualifier = t.binding;
+let uses = axis(from=conversions-in, relation="syntax-child", direction=ancestor, domain=import-scopes);
+let via-trait = select id, file, span from uses where related = scope;
+let strings = union(left=direct-strings, right=via-trait);
 let receivers = select c.id as id, a.passes as name, a.expression as expr from strings as c join "call-argument" as a on c.id = a.call where a.position = 0;
 let methods = project(from=receivers, columns=["id","name"]);
 let conversions = union(left=simple, right=methods);
@@ -66,8 +79,10 @@ let sites = span-bounds(from=located, span="span", start-output="start", end-out
 let possible = select s.id as id, p.id as binding, p.start as pos from sites as s join positions as p on s.scope = p.related and s.name = p.name where p.end < s.start;
 let lets = select id from "syntax-tree" where kind = "let-stmt";
 let inside = axis(from=conversions, relation="syntax-child", direction=nearest-ancestor, domain=lets);
-let pending = axis(from=bindings, relation="syntax-child", direction=nearest-ancestor, domain=lets);
-let unbound = select i.id as id, p.id as binding from inside as i join pending as p on i.related = p.related;
+let let-patterns = select e.child as id, l.id as statement from lets as l join "syntax-child" as e on l.id = e.parent where e.field = "pat";
+let pending = axis(from=bindings, relation="syntax-child", direction=nearest-ancestor, domain=let-patterns);
+let initializing = select p.id as binding, l.statement as statement from pending as p join let-patterns as l on p.related = l.id;
+let unbound = select i.id as id, p.binding as binding from inside as i join initializing as p on i.related = p.statement;
 let available = antijoin(left=possible, right=unbound, left-on=["id","binding"], right-on=["id","binding"]);
 let hidden = select a.id as id, a.binding as binding from available as a join available as b on a.id = b.id where a.pos < b.pos;
 let current = antijoin(left=available, right=hidden, left-on=["id","binding"], right-on=["id","binding"]);
@@ -319,3 +334,31 @@ pub struct Label(pub u8);
 pub struct Data(pub u8);
 '''
 then.findings = [{ path = "src/kernels/lib.rs", line = 4 }]
+
+[[scenarios]]
+id = "closure-shadow"
+scenario = "A string parameter shadows the numeric input inside the closure only."
+given.files.'src/kernels/lib.rs' = '''
+pub fn label(row: u32) -> [String; 2] {
+    let render = |row: &str| format!("{row}");
+    [render("failure"), format!("{row}")]
+}
+'''
+then.findings = [{ path = "src/kernels/lib.rs", line = 2 }]
+
+[[scenarios]]
+id = "string-alias"
+scenario = "Renamed ToString renders diagnostics while still allowing decimal query values."
+given.files.'src/kernels/lib.rs' = '''
+use std::string::ToString as S;
+pub fn text(error: &str, row: u32) -> [String; 2] {
+    let message = S::to_string(&error);
+    [message, S::to_string(&row)]
+}
+pub mod data {
+    pub struct S;
+    impl S { pub fn to_string(value: &str) -> &str { value } }
+    pub fn name(value: &str) -> &str { S::to_string(value) }
+}
+'''
+then.findings = [{ path = "src/kernels/lib.rs", line = 3 }]

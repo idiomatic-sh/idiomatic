@@ -37,7 +37,29 @@ let collections = select id from types where matches(target, "(^|::)(Vec|VecDequ
 let storage = union(left=collections, right=sequences);
 let capabilities = select id from types where matches(target, "(^|::)([A-Z]\w*)?(Writer|Sink|Arena|Buffer|Builder)$");
 let resolved = select r.occurrence as id, s.id as target from "resolves" as r join structs as s on r.definition = s.id;
-let local = select e.child as id, r.target as target from resolved as r join "syntax-child" as e on r.id = e.parent where e.field = "path";
+let unqualified = select e.child as id, r.target as target from resolved as r join "syntax-child" as e on r.id = e.parent where e.field = "path";
+let modules = select id from "syntax-tree" where glob_any(kind, "{source-file,module}");
+let declared = axis(from=structs, relation="syntax-child", direction=nearest-ancestor, domain=modules);
+let qualified = select id, file, target from paths where matches(target, "^((self|super|crate)::)?\w+::\w+$");
+let here = axis(from=qualified, relation="syntax-child", direction=nearest-ancestor, domain=modules);
+let relative = select id, target, related as scope from here where not glob_any(target, "{super,crate}::*");
+let nested-paths = select related as id, id as path, target from here where glob_any(target, "super::*");
+let parents = axis(from=nested-paths, relation="syntax-child", direction=nearest-ancestor, domain=modules);
+let parent = select path as id, target, related as scope from parents;
+let files = select id, file from "syntax-tree" where kind = "source-file";
+let absolute = select q.id as id, q.target as target, f.id as scope from qualified as q join files as f on q.file = f.file where glob_any(q.target, "crate::*");
+let outer = union(left=parent, right=absolute);
+let anchored = union(left=relative, right=outer);
+let stripped = replace(from=anchored, text="target", pattern="^(self|super|crate)::", replacement="", output="path");
+let simple = select id, scope, path as leaf from stripped where not glob_any(path, "*::*");
+let prefixes = replace(from=stripped, text="path", pattern="::.*", replacement="", output="prefix");
+let leaves = replace(from=prefixes, text="path", pattern="^.*::", replacement="", output="leaf");
+let namespaces = select id, name from "defines" where kind = "namespace";
+let children = axis(from=namespaces, relation="syntax-child", direction=nearest-ancestor, domain=modules);
+let inside = select l.id as id, m.id as scope, l.leaf as leaf from leaves as l join children as m on l.scope = m.related and l.prefix = m.name where glob_any(l.path, "*::*");
+let scoped = union(left=simple, right=inside);
+let linked = select p.id as id, d.id as target from scoped as p join declared as d on p.scope = d.related and p.leaf = d.name;
+let local = union(left=unqualified, right=linked);
 let external = antijoin(left=capabilities, right=local, left-on=["id"], right-on=["id"]);
 let buffers = union(left=storage, right=external);
 let data = select id from types where glob_any(target, "{,*::}{String,HashMap}");
@@ -78,9 +100,11 @@ let traits = replace(from=impls, text="name", pattern=" for .*", replacement="",
 let aliased = select i.id as id, i.file as file, i.span as span, i.name as name from traits as i join clone-imports as a on i.file = a.file and i.contract = a.binding;
 let explicit = select id, file, span, name from traits where glob_any(contract, "{Clone,*::Clone}");
 let clones = union(left=explicit, right=aliased);
-let targets = replace(from=clones, text="name", pattern="^.*( for |::)", replacement="", output="leaf");
-let owners-by-name = select s.file as file, s.name as name from structs as s join mutable as m on s.id = m.id;
-let manual = select t.id as id, t.file as file, t.span as span from targets as t join owners-by-name as m on t.file = m.file and t.leaf = m.name;
+let self-types = select c.id as id, e.child as ty from clones as c join "syntax-child" as e on c.id = e.parent where e.field = "self-ty";
+let self-paths = select t.id as id, e.child as path from self-types as t join "syntax-child" as e on t.ty = e.parent where e.field = "path";
+let owning-paths = select l.id as id from local as l join mutable as m on l.target = m.id;
+let implementations = select p.id as id from self-paths as p join owning-paths as o on p.path = o.id;
+let manual = select c.id as id, c.file as file, c.span as span from clones as c join implementations as i on c.id = i.id;
 let candidates = union(left=derived, right=manual);
 
 let active = antijoin(left=candidates, right=tests, left-on=["id"], right-on=["id"]);
@@ -291,3 +315,31 @@ pub struct Store(pub Vec<u8>);
 #[cfg(test)]
 impl Clone for Store { fn clone(&self) -> Self { Self(self.0.clone()) } }
 '''
+
+[[scenarios]]
+id = "qualified-fields"
+scenario = "A self-qualified owning wrapper carries its storage. A local shared builder remains a handle."
+given.files.'src/lib.rs' = '''
+#[derive(Clone)] pub struct Rows(pub Vec<u8>);
+#[derive(Clone)] pub struct Store(pub self::Rows);
+#[derive(Clone)] pub struct SharedBuilder(pub std::sync::Arc<Vec<u8>>);
+#[derive(Clone)] pub struct Request(pub self::SharedBuilder);
+'''
+then.findings = [{ path = "src/lib.rs", line = 1 }, { path = "src/lib.rs", line = 2 }]
+
+[[scenarios]]
+id = "sibling-impls"
+scenario = "Manual Clone belongs to the resolved type even when two modules use the same name."
+given.files.'src/lib.rs' = '''
+pub mod owned {
+    pub struct Rows(pub Vec<u8>);
+}
+pub mod shared {
+    pub struct Rows(pub std::sync::Arc<Vec<u8>>);
+    impl Clone for Rows { fn clone(&self) -> Self { Self(self.0.clone()) } }
+}
+impl Clone for crate::owned::Rows { fn clone(&self) -> Self { Self(self.0.clone()) } }
+#[derive(Clone)] pub struct Handle(pub shared::Rows);
+#[derive(Clone)] pub struct Batch(pub self::owned::Rows);
+'''
+then.findings = [{ path = "src/lib.rs", line = 8 }, { path = "src/lib.rs", line = 10 }]

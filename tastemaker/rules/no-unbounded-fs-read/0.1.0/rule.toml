@@ -1,7 +1,7 @@
 description = "Read production files through a byte-limited reader."
 why = """
-Whole-file helpers allocate before the caller can enforce a byte limit. Check references including function values, grouped and wildcard imports, qualified paths and same-file std and fs aliases. Match import scope by module and enclosing block.
-Place across production sources including adapters. Re-exports, shadowing inside an import scope, macro expansion and other reader APIs require separate review. A reader must also enforce its byte limit.
+Whole-file helpers allocate before the caller can enforce a byte limit. Check references including function values, grouped and wildcard imports, qualified paths and same-file std, fs and helper aliases through self, super and crate imports. Match import scope by module and enclosing block.
+Place across production sources including adapters. Cross-file re-exports, shadowing inside an import scope, macro expansion and other reader APIs require separate review. A reader must also enforce its byte limit.
 """
 
 query = '''
@@ -24,7 +24,8 @@ let nested = select related as id, id as path, target from here where glob_any(t
 let parents = axis(from=nested, relation="syntax-child", direction=nearest-ancestor, domain=modules);
 let parent = select path as id, target, related as module from parents;
 let roots = select id, file from "syntax-tree" where kind = "source-file";
-let absolute = select r.id as id, r.target as target, s.id as module from refs as r join roots as s on r.file = s.file where glob_any(r.target, "crate::*");
+let rooted = select p.id as id, p.target as target, t.file as file from paths as p join "syntax-tree" as t on p.id = t.id where glob_any(p.target, "crate::*");
+let absolute = select r.id as id, r.target as target, s.id as module from rooted as r join roots as s on r.file = s.file;
 let outer = union(left=parent, right=absolute);
 let visible = union(left=local, right=outer);
 let within = axis(from=visible, relation="syntax-child", direction=ancestor, domain=scopes);
@@ -32,7 +33,7 @@ let eligible = select * from within where related = module or not glob_any(targe
 let cleaned = replace(from=eligible, text="target", pattern="^(self|crate|super)::", replacement="", output="path");
 let names = replace(from=cleaned, text="path", pattern="::.*", replacement="", output="head");
 let links = select n.id as id, n.path as path, b.id as origin from names as n join bindings as b on n.related = b.scope and n.module = b.module and n.head = b.binding;
-let std = select id from bindings where target = "std";
+let std = select id from bindings where glob_any(target, "{,::}std");
 let from-std = select l.id as id, l.path as path from links as l join std as s on l.origin = s.id;
 let disk = select id from bindings where glob_any(target, "{,::}std::fs");
 let renamed = select id from from-std where glob_any(path, "*::fs");
@@ -43,9 +44,12 @@ let short = select id from from-fs where matches(path, "^\w+::(read|read_to_stri
 let aliases = union(left=long, right=short);
 let helpers = select id from bindings where glob_any(target, "{,::}std::fs::{read,read_to_string,[*]}");
 let origins = union(left=helpers, right=aliases);
-let simple = select l.id as id from links as l join origins as o on l.origin = o.id where not glob_any(l.path, "*::*");
 let globs = select b.scope as scope, b.module as module from bindings as b join origins as o on b.id = o.id where b.binding = "*";
 let wildcard = select n.id as id from names as n join globs as g on n.related = g.scope and n.module = g.module where glob_any(n.path, "{read,read_to_string}");
+let sources = union(left=origins, right=wildcard);
+let bare-links = select id, origin from links where not glob_any(path, "*::*");
+let chains = closure(edges=bare-links, source="id", destination="origin");
+let simple = select l.id as id from chains as l join sources as o on l.origin = o.id;
 let bare = union(left=simple, right=wildcard);
 let uses = union(left=aliases, right=bare);
 let indirect = select r.id as id, r.file as file, r.span as span from refs as r join uses as u on r.id = u.id;
@@ -135,8 +139,12 @@ scenario = "A wildcard binds the bare helper."
 given.files.'src/lib.rs' = '''
 use std::fs::*;
 pub fn load(path: &str) -> std::io::Result<Vec<u8>> { read(path) }
+pub mod nested {
+    use super::read as bytes;
+    pub fn load(path: &str) -> std::io::Result<Vec<u8>> { bytes(path) }
+}
 '''
-then.findings = [{ path = "src/lib.rs", line = 2 }]
+then.findings = [{ path = "src/lib.rs", line = 2 }, { path = "src/lib.rs", line = 5 }]
 
 [[scenarios]]
 id = "limited"
@@ -221,5 +229,36 @@ pub mod custom {
 }
 #[cfg(test)]
 pub mod fixtures { pub fn sample() { let _ = std::fs::read("data"); } }
+'''
+then.findings = [{ path = "src/lib.rs", line = 2 }]
+
+[[scenarios]]
+id = "reimports"
+scenario = "Bare re-imports keep the helper identity through module boundaries and further renames."
+given.files.'src/lib.rs' = '''
+use std::fs::read;
+use self::read as load;
+pub fn bytes(p: &str) -> std::io::Result<Vec<u8>> { load(p) }
+pub mod child {
+    use super::read;
+    pub fn bytes(p: &str) -> std::io::Result<Vec<u8>> { read(p) }
+}
+pub mod nested {
+    use crate::read;
+    use super::load as fetch;
+    pub fn bytes(p: &str) -> std::io::Result<Vec<u8>> {
+        let _ = fetch(p)?;
+        read(p)
+    }
+}
+'''
+then.findings = [{ path = "src/lib.rs", line = 3 }, { path = "src/lib.rs", line = 6 }, { path = "src/lib.rs", line = 12 }, { path = "src/lib.rs", line = 13 }]
+
+[[scenarios]]
+id = "absolute-alias"
+scenario = "An absolute standard library import can rename the crate."
+given.files.'src/lib.rs' = '''
+use ::std as system;
+pub fn bytes(p: &str) -> std::io::Result<Vec<u8>> { system::fs::read(p) }
 '''
 then.findings = [{ path = "src/lib.rs", line = 2 }]

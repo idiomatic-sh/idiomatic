@@ -2,7 +2,7 @@
 
 ## 0.4.0
 
-Extend 0.3.0 to every field, variant and local input. Check both inputs and results on local traits and their implementations at every visibility. Retire internal-crates. Recognize raw Option paths, standard aliases, imported Serde derives and required test guards. Preserve private helper results, locals and standard or imported external contracts.
+Extend 0.3.0 to every field, variant and local input. Check both inputs and results on local traits and their implementations at every visibility. Retire internal-crates. Recognize raw Option paths, standard aliases, imported Serde derives and required test guards. Preserve private helper results, locals and standard, imported or qualified external contracts. Follow absolute Serde aliases and enclosing imports into local derives within the same module.
 
 Serde derives mark wire payloads by convention. Syntax cannot establish DTO placement. Clap Parser, SQLx FromRow and PyO3 arguments remain checked unless a future placement excludes those boundaries. Scenario exclusions for tests, fixtures, benches and dedicated sparse storage must be supplied by adopting specs.
 
