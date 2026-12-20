@@ -716,6 +716,7 @@ pub fn run_torture_gate(
             rss_budget_mb: cfg.max_rss_mb,
             det: det_label,
             sha256_all: Some(p1.sha256_all),
+            sha256_unsorted: p1.sha256_unsorted,
             unknowns: Some(p1.unknowns),
             unread: Some(p1.unread),
             ok: pack_ok,

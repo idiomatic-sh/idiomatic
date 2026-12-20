@@ -34,6 +34,23 @@ cargo build --manifest-path tools/perf/e2e-gate/runner/Cargo.toml --release --fe
 e2e-shootout gate --binary path/to/e2e-shootout --evidence-root path/to/build
 ```
 
+## Publication order
+
+The full gate compares the cold 1-worker and multi-worker JSONL streams byte
+for byte, including repeated findings. A mismatch reports the first zero-based
+index and both entries. Warm runs must also match the cold publication hash.
+These checks run independently of sorted oracle tolerances and deduplication.
+
+To capture an order baseline, run `e2e-shootout gate --full --report-dir <dir>`.
+After verifying the worker runs agree, copy the target's cold `sha256_unsorted`
+from `report.json` into its table in `budgets.toml`.
+
+For a row-level oracle, pass `--dump-unsorted-jsonl <path>` to a direct
+`e2e-shootout` invocation alongside `--dump-jsonl <sorted-path>`. Set
+`unsorted_oracle_rel` to the publication file's path relative to the evidence
+root. Both order pins are optional. The gate checks each configured pin and
+continues to use `oracle_rel` for the existing sorted comparison.
+
 ## Python benchmark coverage
 
 The Python corpus runs select every Ruff query in the pack for cold, warm and

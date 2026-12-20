@@ -4,6 +4,10 @@
 # Defaults are anchored to verified Wave-3 floors with ~20% headroom (plus sub-second
 # floor padding on fast runs) so any perf, memory, parity, or determinism regression
 # fails immediately with a non-zero exit code.
+#
+# sha256_unsorted pins the SDK publication order, including duplicates and JSONL
+# newlines. An optional unsorted_oracle_rel supplies the full stream under the
+# evidence root. Worker parity runs even when neither pin has been recorded.
 
 [defaults]
 workers = 10
@@ -133,6 +137,7 @@ mode = "tastemaker"
 repo_rel = "tastemaker-on-ryo/repo"
 tastemaker_pack_rel = "tastemaker-on-ryo/pack/request.json"
 oracle_rel = "tastemaker-on-ryo/pack/oracle-placed.canonical.jsonl"
+sha256_unsorted = "8a87a03081d591219758f160ab17433cff1f201a86bef6e5ef31252483fe6498"
 subset = "placed"
 expected_rules = 366
 expected_findings = 121
@@ -168,6 +173,7 @@ max_cold_1w_rss_mb = 160.0
 lang = "Rust (Clippy 70)"
 mode = "rust"
 repo_rel = "corpora/ruff"
+sha256_unsorted = "9aa961556c3e3d41040c0d5c9510deeb9bc29b4cbd750e6b29502c02a16a8847"
 use_rust_pack = true
 expected_rules = 70
 require_exact_oracle = false
@@ -183,6 +189,7 @@ max_cold_1w_rss_mb = 280.0
 lang = "Rust (Clippy 70)"
 mode = "rust"
 repo_rel = "corpora/polars"
+sha256_unsorted = "ad71404ebda0a6414e9c46514a018736ef6c9ab1b15ae5d14dd8272a104ef864"
 use_rust_pack = true
 expected_rules = 70
 require_exact_oracle = false
