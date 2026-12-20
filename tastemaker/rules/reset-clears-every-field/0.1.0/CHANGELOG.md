@@ -11,3 +11,6 @@ struct's field shape. Only tuple structs can use a constructor call as a complet
 
 Resolve method-local imports before accepting a tuple constructor. An unqualified impl can use
 the struct's own module path for a complete replacement.
+
+Accept a tuple constructor imported through `super` when the path names the declaring inline
+or file module and the struct.

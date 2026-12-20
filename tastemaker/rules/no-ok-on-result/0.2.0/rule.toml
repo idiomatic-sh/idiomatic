@@ -42,14 +42,21 @@ let result-patterns = select p.id as id from pattern-paths as p join members as 
 let qualified-ok = select p.id as id from result-patterns as p join constructors as c on p.id = c.id where glob_any(c.name, "{Ok,*::Ok}");
 let bare = select * from constructors where name = "Ok";
 let scopes-with-imports = select id from nodes where glob_any(kind, "{source-file,module,stmt-list}");
-let bindings = select occurrence as id, binding, path from imports;
-let via-result = select i.occurrence as id, i.binding as binding, i.path as target from imports as i join results as r on i.file = r.file where i.path = concat(r.binding,"::Ok") or i.path = concat(r.binding,"::Err");
-let expanded = replace(from=via-result, text="target", pattern="^[^:]+::", replacement="Result::", output="path");
-let variants = select id, binding, path from expanded;
-let all-bindings = union(left=bindings, right=variants);
-let import-owners = axis(from=all-bindings, relation="syntax-child", direction=nearest-ancestor, domain=scopes-with-imports);
 let modules = select id from nodes where kind = "source-file" or kind = "module";
 let blocks = select id from nodes where kind = "stmt-list";
+let bindings = select occurrence as id, binding, path from imports;
+let owners = axis(from=bindings, relation="syntax-child", direction=nearest-ancestor, domain=scopes-with-imports);
+let import-links = select related as scope, binding, path from owners;
+let import-chains = closure(edges=import-links, source="binding", destination="path", keys=["scope"]);
+let result-imports = select scope, binding from import-chains where glob_any(path, "{Result,*::Result}");
+let variant-imports = select * from bindings where glob_any(path, "*::{Ok,Err}");
+let import-modules = axis(from=variant-imports, relation="syntax-child", direction=nearest-ancestor, domain=modules);
+let import-blocks = axis(from=variant-imports, relation="syntax-child", direction=ancestor, domain=blocks);
+let import-scopes = union(left=import-modules, right=import-blocks);
+let via-result = select i.id as id, i.binding as binding, i.path as target from import-scopes as i join result-imports as r on i.related = r.scope where i.path = concat(r.binding,"::Ok") or i.path = concat(r.binding,"::Err");
+let expanded = replace(from=via-result, text="target", pattern="^[^:]+::", replacement="Result::", output="path");
+let variants = select e.id as id, e.binding as binding, e.path as path, o.related as related from expanded as e join owners as o on e.id = o.id;
+let import-owners = union(left=owners, right=variants);
 let module = axis(from=constructors, relation="syntax-child", direction=nearest-ancestor, domain=modules);
 let enclosing = axis(from=constructors, relation="syntax-child", direction=ancestor, domain=blocks);
 let enclosing-blocks = union(left=module, right=enclosing);
@@ -118,15 +125,26 @@ let variables = select id, name, span from "defines" where kind = "variable";
 let equals = select e.parent as id, t.span as span from "syntax-child" as e join "syntax-tree" as t on e.child = t.id where e.field = "op" and t.kind = "eq";
 let writes = select e.parent as id, p.name as name from path-values as p join "syntax-child" as e on p.expr = e.child where e.field = "lhs";
 let assignments = select w.id as id, w.name as name, e.span as span from writes as w join equals as e on w.id = e.id;
-let changes = union(left=variables, right=assignments);
-let locals = axis(from=changes, relation="syntax-child", direction=nearest-ancestor, domain=blocks);
-let handler-locals = axis(from=changes, relation="syntax-child", direction=nearest-ancestor, domain=handlers);
+let write-owners = axis(from=assignments, relation="syntax-child", direction=nearest-ancestor, domain=boundaries);
+let updates = select w.id as id, w.name as name, w.related as block, w.span as span from write-owners as w join original as o on w.related = o.block and w.name = o.name;
+let rhs = select u.id as id, u.name as name, e.child as expr from updates as u join "syntax-child" as e on u.id = e.parent where e.field = "rhs";
+let translated = select r.id as id, r.name as name, s.dst as expr from rhs as r join sources as s on r.expr = s.src;
+let origins = union(left=rhs, right=translated);
+let preserved = select o.id as id from origins as o join path-values as p on o.expr = p.expr and o.name = p.name;
+let overwrites = antijoin(left=updates, right=preserved, left-on=["id"], right-on=["id"]);
+let locals = axis(from=variables, relation="syntax-child", direction=nearest-ancestor, domain=blocks);
+let handler-locals = axis(from=variables, relation="syntax-child", direction=nearest-ancestor, domain=handlers);
 let local-scopes = select l.related as scope, l.name as name, l.span as span, h.related as block from locals as l join handler-locals as h on l.id = h.id;
 let declarations = span-bounds(from=local-scopes, span="span", start-output="start", end-output="end");
 let locations = select i.id as id, i.name as name, i.block as block, t.span as span from identical as i join "syntax-tree" as t on i.id = t.id;
-let positions = span-bounds(from=locations, span="span", start-output="start", end-output="end");
-let enclosing-returns = axis(from=positions, relation="syntax-child", direction=ancestor, domain=blocks);
-let replacements = select r.id as id from enclosing-returns as r join declarations as d on r.related = d.scope and r.block = d.block and r.name = d.name where d.end < r.start;
+let sites = union(left=locations, right=overwrites);
+let positions = span-bounds(from=sites, span="span", start-output="start", end-output="end");
+let enclosing-sites = axis(from=positions, relation="syntax-child", direction=ancestor, domain=blocks);
+let shadowed = select s.id as id from enclosing-sites as s join declarations as d on s.related = d.scope and s.block = d.block and s.name = d.name where d.end < s.start;
+let unshadowed = antijoin(left=positions, right=shadowed, left-on=["id"], right-on=["id"]);
+let mutations = select s.block as block, s.name as name, s.end as end from unshadowed as s join overwrites as w on s.id = w.id;
+let changed = select r.id as id from positions as r join mutations as m on r.block = m.block and r.name = m.name where m.end < r.start;
+let replacements = union(left=shadowed, right=changed);
 let unchanged = antijoin(left=identical, right=replacements, left-on=["id"], right-on=["id"]);
 let same = select id from unchanged;
 let explicit = union(left=errors, right=same);
@@ -604,3 +622,60 @@ fn propagate(r: Result<u8, ()>) -> Result<u8, ()> {
 }
 '''
 then.findings = [{ path = "src/code.rs", line = 2 }]
+
+[[scenarios]]
+id = "forwarded-reassignment"
+scenario = "Reassigning a translated error to its original binding preserves the failure."
+given.files.'src/code.rs' = '''
+fn translate(mut r: Result<u8, u8>) -> Result<u8, u8> {
+    let Ok(v) = r else {
+        r = r.map_err(|e| e.saturating_add(1));
+        r = (r.map(|x| x + 1)).and_then(Ok);
+        return r;
+    };
+    Ok(v)
+}
+'''
+
+[[scenarios]]
+id = "nested-reassignment"
+scenario = "A conditional write can replace the error unless a local binding shadows the input."
+given.files.'src/code.rs' = '''
+fn fallback(mut r: Result<u8, ()>, recover: bool) -> Result<u8, ()> {
+    let Ok(v) = r else {
+        if recover { r = Ok(0); }
+        return r;
+    };
+    Ok(v)
+}
+fn propagate(r: Result<u8, ()>, recover: bool) -> Result<u8, ()> {
+    let Ok(v) = r else {
+        if recover {
+            let mut r = r;
+            if r.is_err() { r = Ok(0); }
+            assert!(r.is_ok());
+        }
+        return r;
+    };
+    Ok(v)
+}
+'''
+then.findings = [{ path = "src/code.rs", line = 2 }]
+
+[[scenarios]]
+id = "sibling-constructor-alias"
+scenario = "A Result alias in one module leaves the other module's own enum constructors alone."
+given.files.'src/code.rs' = '''
+mod a {
+    use std::result::Result as R;
+    pub fn parse() -> R<u8, ()> { Ok(1) }
+}
+mod b {
+    enum R { Ok(u8), Err }
+    use R::Ok as Success;
+    fn read(r: R) -> u8 {
+        let Success(v) = r else { return 0 };
+        v
+    }
+}
+'''

@@ -103,9 +103,16 @@ let roots = select m.method as method, m.name as name, m.prefix as prefix from m
 let inline = select m.method as method, m.name as name, m.prefix as prefix, d.name as module from modules as m join "defines" as d on m.related = d.id where d.kind = "namespace";
 let file-calls = select c.method as method from constructors as c join roots as r on c.method = r.method where c.name = concat("crate::",r.prefix,r.name);
 let inline-calls = select c.method as method from constructors as c join inline as i on c.method = i.method where c.name = concat("crate::",i.prefix,i.module,"::",i.name);
+let file-paths = replace(from=roots, text="prefix", pattern="::$", replacement="", output="module-path");
+let file-leaves = replace(from=file-paths, text="module-path", pattern="^.*::", replacement="", output="module");
+let file-modules = select method, name, module from file-leaves where module != "";
+let inline-modules = select method, name, module from inline;
+let declaring-modules = union(left=file-modules, right=inline-modules);
+let parent-imports = select c.method as method from imported-calls as c join declaring-modules as d on c.method = d.method where c.name = concat("super::",d.module,"::",d.name);
 let self-calls = select c.method as method from constructors as c join declared as d on c.method = d.method where c.name = concat("self::",d.name);
 let absolute = union(left=file-calls, right=inline-calls);
-let relative-calls = union(left=self-calls, right=local-tuples);
+let relative-paths = union(left=self-calls, right=parent-imports);
+let relative-calls = union(left=relative-paths, right=local-tuples);
 let named-tuples = union(left=absolute, right=relative-calls);
 let tuples = union(left=qualified-tuples, right=named-tuples);
 let witnesses = union(left=patterns, right=records);
@@ -543,5 +550,31 @@ given.files.'src/frames/mod.rs' = '''
 pub struct Frame(pub u8);
 impl Frame {
     fn reset(&mut self) { *self = crate::frames::Frame(0); }
+}
+'''
+
+[[scenarios]]
+id = "parent-relative-constructor"
+scenario = "A method can import its tuple constructor through the parent of an inline or file module."
+given.files.'src/lib.rs' = '''
+#![allow(dead_code)]
+mod model {
+    pub struct Pair(pub u8);
+    impl Pair {
+        pub fn reset(&mut self) {
+            use super::model::Pair;
+            *self = Pair(0);
+        }
+    }
+}
+mod slots;
+'''
+given.files.'src/slots.rs' = '''
+pub struct Slot(pub u8);
+impl Slot {
+    pub fn clear(&mut self) {
+        use super::slots::Slot;
+        *self = Slot(0);
+    }
 }
 '''

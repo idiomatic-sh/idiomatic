@@ -17,3 +17,7 @@ and error propagation through `context`, `map` and `and_then`.
 
 Follow imports of both constructors through a Result alias. Check for reassignment in the failure
 block before treating a return of the original name as error propagation.
+
+Follow assignments in nested failure blocks. Ignore writes to shadowed bindings and preserve
+translations of the original result. Resolve constructor imports through aliases in the enclosing
+blocks and module.
