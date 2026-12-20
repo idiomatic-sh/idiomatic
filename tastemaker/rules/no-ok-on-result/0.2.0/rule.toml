@@ -50,7 +50,9 @@ let own-links = select related as scope, binding, path from owners;
 let block-modules = axis(from=blocks, relation="syntax-child", direction=nearest-ancestor, domain=modules);
 let inherited-from-module = select b.id as scope, o.binding as binding, o.path as path from block-modules as b join owners as o on b.related = o.related;
 let block-ancestors = axis(from=blocks, relation="syntax-child", direction=ancestor, domain=blocks);
-let inherited-from-block = select b.id as scope, o.binding as binding, o.path as path from block-ancestors as b join owners as o on b.related = o.related;
+let block-with-mod = select a.id as id, a.related as ancestor, m.related as module from block-ancestors as a join block-modules as m on a.id = m.id;
+let same-mod-ancestors = select a.id as id, a.ancestor as related from block-with-mod as a join block-modules as m on a.ancestor = m.id where a.module = m.related;
+let inherited-from-block = select b.id as scope, o.binding as binding, o.path as path from same-mod-ancestors as b join owners as o on b.related = o.related;
 let inherited-links = union(left=inherited-from-module, right=inherited-from-block);
 let import-links = union(left=own-links, right=inherited-links);
 let import-chains = closure(edges=import-links, source="binding", destination="path", keys=["scope"]);
@@ -721,5 +723,17 @@ fn read_sibling(v: Local) -> u8 {
     use Local::Ok as SiblingOk;
     let SiblingOk(x) = v else { return 0 };
     x
+}
+fn nested_mod() {
+    use std::result::Result as Local;
+    let _: Local<(), ()> = Ok(());
+    mod inner {
+        enum Local { Ok(u8), Err }
+        fn read(v: Local) -> u8 {
+            use Local::Ok as InnerOk;
+            let InnerOk(x) = v else { return 0 };
+            x
+        }
+    }
 }
 '''
