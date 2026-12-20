@@ -1102,11 +1102,15 @@ then.findings = [{ rule = "idiomatic.arch/layer-order", path = "tools/provider-f
 
 [[scenarios]]
 id = "retired-scalar-evaluation"
-scenario = "The workspace checks both declaration paths, including code in another crate."
+scenario = "The workspace rejects retired declarations, scalar projections and operator callbacks."
 given.files."crates/kernel/operators/src/schema.rs" = "pub enum FlatProjection { Fallback(Scalar) }"
 given.files."crates/engine/src/service.rs" = "pub struct ScalarEvaluationService;"
+given.files."crates/kernel/operators/src/kernels/concepts/flat_eval/schema.rs" = "enum Projection<'a> { Expr(&'a Scalar) }"
+given.files."crates/kernel/operators/src/compare/service.rs" = "fn run(f: impl FnMut(&Scalar)) {}"
 then.only = ["retired-scalar-evaluation"]
 then.findings = [
   { rule = "retired-scalar-evaluation", path = "crates/engine/src/service.rs", line = 1 },
   { rule = "retired-scalar-evaluation", path = "crates/kernel/operators/src/schema.rs", line = 1 },
+  { rule = "retired-scalar-evaluation", path = "crates/kernel/operators/src/kernels/concepts/flat_eval/schema.rs", line = 1 },
+  { rule = "retired-scalar-evaluation", path = "crates/kernel/operators/src/compare/service.rs", line = 1 },
 ]

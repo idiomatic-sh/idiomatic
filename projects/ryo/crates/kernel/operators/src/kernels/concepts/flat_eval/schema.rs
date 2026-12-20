@@ -32,7 +32,7 @@ pub enum EmptySymbols {
 
 /// Direct data or the address of a column in the active scan.
 #[derive(Clone, Copy, Debug)]
-pub(crate) enum FlatCol<'a> {
+pub enum FlatCol<'a> {
     /// Borrowed once at compile time, indexed directly in the row loop.
     Slice(&'a [CellWord]),
     /// Packed or translated data read by the scan's bound column service.
@@ -41,7 +41,7 @@ pub(crate) enum FlatCol<'a> {
 
 /// Cell register index. Operands occupy consecutive slots starting at the destination.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Register(pub(crate) usize);
+pub struct Register(pub usize);
 
 /// A translated read reached by the interpreter.
 pub(crate) struct ColumnRequest {
@@ -59,11 +59,11 @@ pub(crate) struct ColumnRequest {
 
 /// Absolute instruction offset, including the one-past-end return address.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct BranchTarget(pub(crate) usize);
+pub struct BranchTarget(pub usize);
 
 /// Column inequality inverts equality even when one of the columns is absent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ComparisonInputs {
+pub enum ComparisonInputs {
     /// Both operands are direct column reads.
     Columns,
     /// At least one operand is computed or literal.
@@ -72,7 +72,7 @@ pub(crate) enum ComparisonInputs {
 
 /// The program borrows immutable literals and contiguous slices, never expression nodes.
 #[derive(Clone, Copy, Debug)]
-pub(crate) enum Op<'a> {
+pub enum Op<'a> {
     /// Store a typed constant.
     Load(ScalarCell),
     /// Read the current source row from the specified column.
@@ -105,9 +105,9 @@ pub(crate) enum Op<'a> {
 #[derive(Clone, Copy, Debug)]
 pub struct Instruction<'a> {
     /// First operand and result slot.
-    pub(crate) dst: Register,
+    pub dst: Register,
     /// Operation on the current register window.
-    pub(crate) op: Op<'a>,
+    pub op: Op<'a>,
 }
 
 /// Output programs in authored order.

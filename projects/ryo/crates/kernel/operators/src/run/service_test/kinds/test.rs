@@ -10,6 +10,7 @@ use crate::compare::types::PlanExpression;
 use crate::compare::types::RowComparison;
 use crate::compare::types::SourceAlias;
 use crate::file_resources::interface::FileResourcesServicePort as _;
+use crate::file_run::interface::FileSessionServicePort as _;
 use crate::frame_owner::interface::FrameOwnerServicePort as _;
 use crate::operands::types::CountMark;
 use crate::operands::types::ProbeMark;
@@ -17,6 +18,7 @@ use crate::operands::types::RowCondition;
 use crate::operands::types::SelectItem;
 use crate::operands::types::SelectSource;
 use crate::operands::types::SelectedColumns;
+use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::operator_catalog::types::SelectArguments;
 use crate::prepare::types::PlanInput;
@@ -183,6 +185,34 @@ fn ids(
         NodeTable::Empty => Vec::new(),
         NodeTable::Absent => panic!("Elements filter was not evaluated"),
     }
+}
+
+#[test]
+fn absent_kind_cannot_hide_an_earlier_dynamic_pattern_fault() {
+    let pattern = PlanExpression::Call(FunctionCall {
+        function: Function::Matches,
+        arguments: vec![column("text"), column("kind")],
+    });
+    let absent = compared("kind", Comparator::Equal, "absent");
+    let mut work = prepared(both(pattern.clone(), absent.clone()), &["id"]);
+    file(&mut work, &["", "file", "["], &[2]);
+    assert_eq!(
+        work.worker.file()(&mut work.input, &mut work.context).stopped(&work.plan, work.node),
+        StopAnswer::Proceed
+    );
+    assert!(matches!(
+        test_worker::execute(&mut work),
+        Err(OperatorFault::InvalidPattern(detail)) if detail.pattern.as_ref() == "["
+    ));
+
+    let mut guarded = prepared(both(absent, pattern), &["id"]);
+    file(&mut guarded, &["", "file", "["], &[2]);
+    assert_eq!(
+        guarded.worker.file()(&mut guarded.input, &mut guarded.context)
+            .stopped(&guarded.plan, guarded.node),
+        StopAnswer::Empty
+    );
+    assert_eq!(ids(&mut guarded), Vec::<u64>::new());
 }
 
 #[test]

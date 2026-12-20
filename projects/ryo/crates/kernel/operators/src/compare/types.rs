@@ -329,6 +329,11 @@ pub enum Membership {
 /// One deduplicated constant word encoded from a literal scalar item.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct LiteralWord(pub(crate) u64);
+impl From<LiteralWord> for u64 {
+    fn from(word: LiteralWord) -> Self {
+        word.0
+    }
+}
 
 /// High 58-bit block identifier (`word / 64`) in a sparse [`SymbolSet`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -354,6 +359,11 @@ pub struct SymbolSet {
     pub(crate) blocks: Arc<[SymbolSetBlock]>,
     /// Distinct valid member words retained for postings/bucket/stops inspection and mixed-kind fallback.
     pub(crate) words: Arc<[LiteralWord]>,
+}
+impl AsRef<[LiteralWord]> for SymbolSet {
+    fn as_ref(&self) -> &[LiteralWord] {
+        &self.words
+    }
 }
 
 /// Only a bound test installed in a worker owns lookup results.

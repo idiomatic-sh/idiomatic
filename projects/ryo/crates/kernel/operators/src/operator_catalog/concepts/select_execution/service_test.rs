@@ -364,6 +364,45 @@ fn symbol_equality_cannot_restrict_candidates_by_raw_ids_at_bind_time() {
 }
 
 #[test]
+fn pure_calls_keep_later_index_constraints_eligible() {
+    let service = super::factory::new(Off);
+    let symbols = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
+    let text = || Scalar::Column(0.into(), 0.into(), CellKind::Symbol);
+    let lower = || Scalar::Call(Function::Lower, vec![text()]);
+    for function in [
+        Function::StartsWith,
+        Function::EndsWith,
+        Function::GlobAny,
+        Function::NaturalLess,
+    ] {
+        let predicate = Scalar::Call(
+            function,
+            vec![
+                Scalar::Call(Function::Concat, vec![lower(), text()]),
+                text(),
+            ],
+        );
+        let key = Scalar::Compare(
+            Comparator::Equal,
+            Box::new(Scalar::Column(0.into(), 2.into(), CellKind::Number)),
+            Box::new(Scalar::Value(CellKind::Number, 9.into())),
+        );
+        let condition = Scalar::And(Box::new(predicate), Box::new(key));
+        assert_eq!(Fallibility::from(&condition), Fallibility::Pure);
+        assert_eq!(
+            service.plan_candidates(&condition, 1.into(), &symbols),
+            Candidates::Literal {
+                column: 2.into(),
+                key: 9.into()
+            }
+        );
+    }
+    let pattern = Scalar::Call(Function::Matches, vec![text(), text()]);
+    let nested = Scalar::Call(Function::Concat, vec![lower(), pattern]);
+    assert_eq!(Fallibility::from(&nested), Fallibility::Fallible);
+}
+
+#[test]
 fn only_constraints_before_a_fallible_call_can_limit_the_scan() {
     let service = super::factory::new(Off);
     let symbols = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());

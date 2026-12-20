@@ -9,6 +9,7 @@ use ryo_operators::operator_catalog::concepts::operator_bindings;
 use ryo_operators::compare::concepts::scalar_vm::interface::{RegisterMachineServicePort as _, ScalarVmServicePort};
 use ryo_operators::compare::types::{AnswerBank, Scalar, SourceColumns};
 use ryo_operators::kernels::concepts::flat_eval::interface::{FlatCompilerServicePort as _, FlatEvalServicePort};
+use ryo_operators::kernels::concepts::flat_eval::schema::Register;
 use ryo_operators::operator_catalog::errors::OperatorFault;
 use ryo_table::column_read::interface::ColumnReadServicePort;
 use ryo_table::table::types::RowNumber;
@@ -86,6 +87,8 @@ fn check_rows<C: ColumnReadServicePort, F: FlatEvalServicePort>(
 ) -> Result<PredicateOutcome, OperatorFault> {
     let compiler = F::Compiler::from((flat, columns));
     let code = compiler.compile_value(predicate);
+    // A custom machine can inspect each instruction through the program's slice.
+    assert!(matches!(code.last().map(|step| step.dst), Some(Register(0))));
     let mut machine = vm.row_machine(answers)(columns);
     machine.execute_program(&code, rows).map(PredicateOutcome::from)
 }

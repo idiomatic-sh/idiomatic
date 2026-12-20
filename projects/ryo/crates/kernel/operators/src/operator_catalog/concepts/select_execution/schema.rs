@@ -57,7 +57,7 @@ pub(crate) struct SourceMask(pub u64);
 /// Whether scalar execution can raise a lazy binding or pattern fault.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Fallibility {
-    /// No unresolved calls or rejected patterns occur in the expression.
+    /// Neither the operation nor its operands can raise a pattern or binding fault.
     Pure,
     /// The first reached fault must remain in authored order.
     Fallible,
