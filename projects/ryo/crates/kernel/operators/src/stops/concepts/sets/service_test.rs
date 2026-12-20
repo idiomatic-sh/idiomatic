@@ -2,7 +2,7 @@
 use super::interface::SetsServicePort;
 use crate::compare::schema::MembershipHit;
 use crate::compare::types::{
-    BitMask, BlockIndex, LiteralWord, Membership, Scalar, SymbolSet, SymbolSetBlock,
+    BitMask, BlockIndex, Function, LiteralWord, Membership, Scalar, SymbolSet, SymbolSetBlock,
 };
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::{BoundNode, PreparedProgram};
@@ -167,19 +167,39 @@ fn check_probe(service: &impl SetsServicePort, plan: &PreparedProgram, node: &Bo
         ),
         StopAnswer::Proceed
     );
-    let empty = Scalar::Member(
-        Box::new(Scalar::Column(0.into(), 1.into(), CellKind::Symbol)),
-        Vec::new(),
-        Membership::Inside,
-    );
-    assert_eq!(
-        service.excludes_facts(
-            plan,
-            node,
-            FactPredicate::Select(&empty, TextLookup::Missing)
-        ),
-        StopAnswer::Empty
-    );
+    let empty = || {
+        Scalar::Member(
+            Box::new(Scalar::Column(0.into(), 1.into(), CellKind::Symbol)),
+            Vec::new(),
+            Membership::Inside,
+        )
+    };
+    let call = |function| {
+        Scalar::Call(
+            function,
+            vec![
+                Scalar::Column(0.into(), 2.into(), CellKind::Symbol),
+                Scalar::Column(0.into(), 1.into(), CellKind::Symbol),
+            ],
+        )
+    };
+    let before_empty = |term| Scalar::And(Box::new(term), Box::new(empty()));
+    let branch = Scalar::Or(Box::new(kind(7)), Box::new(call(Function::Matches)));
+    for (test, expected) in [
+        (before_empty(call(Function::Matches)), StopAnswer::Proceed),
+        (before_empty(branch), StopAnswer::Proceed),
+        (before_empty(call(Function::StartsWith)), StopAnswer::Empty),
+        (empty(), StopAnswer::Empty),
+    ] {
+        assert_eq!(
+            service.excludes_facts(
+                plan,
+                node,
+                FactPredicate::Select(&test, TextLookup::Missing)
+            ),
+            expected
+        );
+    }
 }
 
 fn probe<'a, B, S, P>(

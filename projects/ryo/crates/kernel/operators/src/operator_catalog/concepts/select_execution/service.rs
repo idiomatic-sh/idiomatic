@@ -6,7 +6,9 @@ use super::schema::{
 };
 use crate::compare::schema::WorkerFork;
 use crate::compare::types::BuiltScalar;
-use crate::compare::types::{BoundComparison, Comparator, LiteralWord, Membership, Scalar};
+use crate::compare::types::{
+    BoundComparison, Comparator, Function, LiteralWord, Membership, Scalar,
+};
 use crate::kernels::concepts::flat_eval::schema::EmptySymbols;
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::{CountMark, ProbeMark};
@@ -503,26 +505,38 @@ impl From<&Scalar> for Option<SourceMask> {
         }
     }
 }
+/// Literal regexes bind to a compiled test or a rejected pattern before selection.
+impl From<Function> for Fallibility {
+    fn from(function: Function) -> Self {
+        if function == Function::Matches {
+            Self::Fallible
+        } else {
+            Self::Pure
+        }
+    }
+}
+
 impl From<&Scalar> for Fallibility {
     fn from(term: &Scalar) -> Self {
+        Self::from((term, <Self as From<Function>>::from))
+    }
+}
+
+impl<F: Fn(Function) -> Fallibility + Copy> From<(&Scalar, F)> for Fallibility {
+    fn from((term, classify): (&Scalar, F)) -> Self {
+        let fails = |item: &Scalar| Self::from((item, classify)) == Self::Fallible;
         let fallible = match term {
-            // The worker can remap an unresolved call to a pattern or reject its binding.
-            Scalar::RejectedPattern(..) | Scalar::Call(..) => true,
+            Scalar::RejectedPattern(..) => true,
+            Scalar::Call(function, items) => {
+                classify(*function) == Self::Fallible || items.iter().any(fails)
+            }
             Scalar::Compare(_, left, right)
             | Scalar::And(left, right)
-            | Scalar::Or(left, right) => {
-                Self::from(left.as_ref()) == Fallibility::Fallible
-                    || Self::from(right.as_ref()) == Fallibility::Fallible
-            }
+            | Scalar::Or(left, right) => fails(left) || fails(right),
             Scalar::Not(inner) | Scalar::Test(_, inner, _) | Scalar::MemberSet(inner, ..) => {
-                Self::from(inner.as_ref()) == Fallibility::Fallible
+                fails(inner)
             }
-            Scalar::Member(inner, items, _) => {
-                Self::from(inner.as_ref()) == Fallibility::Fallible
-                    || items
-                        .iter()
-                        .any(|item| Self::from(item) == Fallibility::Fallible)
-            }
+            Scalar::Member(inner, items, _) => fails(inner) || items.iter().any(fails),
             Scalar::Column(..) | Scalar::Value(..) => false,
         };
         if fallible {

@@ -1,7 +1,7 @@
 //! Verify expression storage, text round trips and membership conversion.
 use super::types::{
-    AliasName, Comparator, FoldChain, LiteralWord, Membership, MembershipList, PlanExpression,
-    PlanNumber, PredicateChain, RegexReason, Scalar, SharedExpression,
+    AliasName, Comparator, FoldChain, Function, LiteralWord, Membership, MembershipList,
+    PlanExpression, PlanNumber, PredicateChain, RegexReason, Scalar, SharedExpression,
 };
 use crate::compare::types::BuiltScalar;
 use ryo_table::table::types::CellKind;
@@ -106,6 +106,46 @@ fn equalities_for_one_column_fold_without_absorbing_another_column() {
         matches!(*other, Scalar::Column(_, column, CellKind::Number) if u32::from(column) == 1)
     );
     assert!(matches!(*value, Scalar::Value(CellKind::Number, word) if u64::from(word) == 6));
+}
+
+#[test]
+fn disjunction_folds_across_pure_calls_but_preserves_dynamic_regex_order() {
+    let fold = |function| {
+        let arguments =
+            [1, 2].map(|column| Scalar::Column(0.into(), column.into(), CellKind::Symbol));
+        BuiltScalar::from(PredicateChain {
+            chain: FoldChain::Disjunction,
+            leaves: vec![
+                equals(0, 7),
+                Scalar::Call(function, arguments.into()),
+                equals(0, 4),
+            ],
+        })
+        .0
+    };
+    let Scalar::Or(left, right) = fold(Function::EndsWith) else {
+        panic!("expected the folded alternatives and the suffix test");
+    };
+    let Scalar::MemberSet(_, CellKind::Number, set, Membership::Inside) = *left else {
+        panic!("the pure call permits folding");
+    };
+    assert_eq!(
+        set.as_ref()
+            .iter()
+            .copied()
+            .map(u64::from)
+            .collect::<Vec<_>>(),
+        [4, 7]
+    );
+    assert!(matches!(*right, Scalar::Call(Function::EndsWith, _)));
+
+    let Scalar::Or(prefix, last) = fold(Function::Matches) else {
+        panic!("expected the original disjunction");
+    };
+    assert!(
+        matches!(*prefix, Scalar::Or(_, call) if matches!(*call, Scalar::Call(Function::Matches, _)))
+    );
+    assert!(matches!(*last, Scalar::Compare(..)));
 }
 
 #[test]
