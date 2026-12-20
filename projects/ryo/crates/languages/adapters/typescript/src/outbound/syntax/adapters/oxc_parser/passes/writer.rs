@@ -4,7 +4,7 @@ use super::super::schemas;
 use super::super::types::{Context, OpenNode, Ownership};
 use super::Binding;
 use super::SyntaxOxcWriterReader;
-use crate::domain::fields::types::{ChildFamily, ChildIndex};
+use crate::domain::fields::types::{ChildFamily, ChildIndex, Field, FieldStart};
 use crate::domain::nodes::types::Node;
 use crate::domain::numbered_fields::interface::NumberedFieldsServicePort;
 use crate::domain::syntax::constants::{
@@ -13,22 +13,24 @@ use crate::domain::syntax::constants::{
 };
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
+use core::cmp::Reverse;
 use oxc_ast::AstKind;
 use oxc_ast::ast::{
-    ArrowFunctionExpression, FormalParameter, FormalParameterRest, TSTemplateLiteralType,
-    TemplateLiteral, VariableDeclarator,
+    ArrowFunctionExpression, AssignmentTargetPropertyProperty, BindingProperty, FormalParameter,
+    FormalParameterRest, ObjectProperty, TSTemplateLiteralType, TemplateLiteral,
+    VariableDeclarator,
 };
 use oxc_ast_visit::Visit;
-use oxc_semantic::NodeId;
 use oxc_span::{GetSpan as _, Span};
 use ryo_language::author::concepts::decoded::interface::DecodedServicePort as Decoded;
 use ryo_language::author::concepts::decoded::types::{FloatBits, FloatBuffer};
+use ryo_language::connection::types::FieldRequest;
 use ryo_language::{
     FieldCode, Instruments, NameText, PointName, Position, TokenDemand,
     TreeReadServicePort as TreeRead,
 };
 
-impl<I, R, D: Decoded, Tree: TreeRead> SyntaxOxcWriterReader<'_, '_, I, R, D, Tree> {
+impl<'ast, I, R, D: Decoded, Tree: TreeRead> SyntaxOxcWriterReader<'_, 'ast, I, R, D, Tree> {
     /// Partition uncovered bytes between children. Equal-span shorthand siblings
     /// leave ownership with the first child, even if both have the same start.
     fn cover(&mut self, end: u32) {
@@ -44,17 +46,21 @@ impl<I, R, D: Decoded, Tree: TreeRead> SyntaxOxcWriterReader<'_, '_, I, R, D, Tr
     }
 
     /// Open a numbered node and bind its optional parser identity.
-    fn begin(&mut self, kind: Node, span: Span, native: Option<NodeId>, context: Context) {
-        self.cover(span.start);
+    fn begin(&mut self, kind: Node, span: Span, native: Option<AstKind<'ast>>, context: Context) {
+        // A parameter's decorators are children even when they start before its
+        // binding span. Leave their bytes available to the nested visitor.
+        let first = self
+            .binding
+            .as_ref()
+            .and_then(|binding| binding.decorators.first());
+        self.cover(first.map_or(span.start, |decorator| decorator.span.start));
         if let Some(parent) = self.projection.open.last_mut() {
             parent.owner.preceding_nodes += 1;
         }
         let parent =
             Position::from(u32::try_from(self.builder.kind_codes().len()).unwrap_or(u32::MAX));
-        if let Some(id) = native
-            && let Some(place) = self.projection.positions.get_mut(id.index())
-        {
-            *place = Some(parent);
+        if self.demand == TokenDemand::WithTokens || self.fields == FieldRequest::Wanted {
+            self.native.push(native);
         }
         self.builder.enter_node(
             syntax_types::kind_bits(Kind::Node(kind)),
@@ -215,17 +221,17 @@ impl<'ast, I, R, D: Decoded, Tree: TreeRead> Visit<'ast>
             span.end = span
                 .end
                 .saturating_add(if quasi.tail { 1 } else { 2 })
-                .min(self.length);
+                .min(u32::try_from(self.prefix.len()).unwrap_or(u32::MAX));
         }
-        let binding = self.binding.take();
-        if let Some(end) = binding.as_ref().and_then(|binding| binding.end) {
+        if let Some(end) = self.binding.as_ref().and_then(|binding| binding.end) {
             span.end = end;
         }
-        let (native, context) = match self.demand {
-            TokenDemand::NodesOnly => (None, Context::Ordinary),
-            TokenDemand::WithTokens => (Some(kind.node_id()), self.context(kind, node)),
+        let context = match self.demand {
+            TokenDemand::NodesOnly => Context::Ordinary,
+            TokenDemand::WithTokens => self.context(kind, node),
         };
-        self.begin(node, span, native, context);
+        self.begin(node, span, Some(kind), context);
+        let binding = self.binding.take();
         if let AstKind::Program(program) = kind {
             self.builder.node_property(
                 TYPESCRIPT_SYNTAX_FLAG,
@@ -263,6 +269,45 @@ impl<'ast, I, R, D: Decoded, Tree: TreeRead> Visit<'ast>
         }
     }
 
+    fn visit_binding_property(&mut self, it: &BindingProperty<'ast>) {
+        self.enter_node(AstKind::BindingProperty(self.alloc(it)));
+        if precedes(it.value.span(), it.key.span()) {
+            self.visit_binding_pattern(&it.value);
+            self.visit_property_key(&it.key);
+        } else {
+            self.visit_property_key(&it.key);
+            self.visit_binding_pattern(&it.value);
+        }
+        self.close();
+    }
+
+    fn visit_object_property(&mut self, it: &ObjectProperty<'ast>) {
+        self.enter_node(AstKind::ObjectProperty(self.alloc(it)));
+        if precedes(it.value.span(), it.key.span()) {
+            self.visit_expression(&it.value);
+            self.visit_property_key(&it.key);
+        } else {
+            self.visit_property_key(&it.key);
+            self.visit_expression(&it.value);
+        }
+        self.close();
+    }
+
+    fn visit_assignment_target_property_property(
+        &mut self,
+        it: &AssignmentTargetPropertyProperty<'ast>,
+    ) {
+        self.enter_node(AstKind::AssignmentTargetPropertyProperty(self.alloc(it)));
+        if precedes(it.binding.span(), it.name.span()) {
+            self.visit_assignment_target_maybe_default(&it.binding);
+            self.visit_property_key(&it.name);
+        } else {
+            self.visit_property_key(&it.name);
+            self.visit_assignment_target_maybe_default(&it.binding);
+        }
+        self.close();
+    }
+
     fn visit_variable_declarator(&mut self, it: &VariableDeclarator<'ast>) {
         let it = self.alloc(it);
         self.enter_node(AstKind::VariableDeclarator(it));
@@ -294,14 +339,22 @@ impl<'ast, I, R, D: Decoded, Tree: TreeRead> Visit<'ast>
             self.visit_decorators(&it.decorators);
         }
         if assignment {
+            if !property {
+                self.binding = Some(Binding {
+                    end: None,
+                    decorators: &it.decorators,
+                });
+            }
             self.begin(
                 Node::AssignmentPattern,
                 Span::new(it.pattern.span().start, it.span.end),
-                (self.demand == TokenDemand::WithTokens).then(|| it.node_id.get()),
+                Some(AstKind::FormalParameter(it)),
                 Context::Ordinary,
             );
-            if !property {
-                self.visit_decorators(&it.decorators);
+            if let Some(binding) = self.binding.take() {
+                for decorator in binding.decorators {
+                    self.visit_decorator(decorator);
+                }
             }
         }
         let end = it
@@ -398,6 +451,87 @@ impl<'ast, I, R, D: Decoded, Tree: TreeRead> Visit<'ast>
     }
 }
 
+/// Equal spans keep Oxc's property order. A shorthand default encloses its key.
+fn precedes(left: Span, right: Span) -> bool {
+    (left.start, Reverse(left.end)) < (right.start, Reverse(right.end))
+}
+
+/// Transparent wrappers can put the visible child inside its grammar clause.
+fn field_starts(kind: Option<AstKind<'_>>) -> [Option<FieldStart>; 3] {
+    let mut starts = [None; 3];
+    let start = |field, span: Span| FieldStart {
+        field,
+        start: span.start.into(),
+    };
+    match kind {
+        Some(AstKind::Function(it)) => starts[0] = Some(start(Field::Params, it.params.span)),
+        Some(AstKind::TSMethodSignature(it)) => {
+            starts[0] = Some(start(Field::Params, it.params.span));
+        }
+        Some(AstKind::ArrowFunctionExpression(it)) => {
+            starts[0] = Some(start(Field::Body, it.body.span));
+        }
+        Some(AstKind::Class(it)) => {
+            starts[0] = it
+                .super_class
+                .as_ref()
+                .map(|expr| start(Field::SuperClass, expr.span()));
+        }
+        Some(AstKind::SwitchCase(it)) => {
+            starts[0] = it
+                .consequent
+                .first()
+                .map(|stmt| start(Field::Consequent, stmt.span()));
+        }
+        Some(AstKind::ForStatement(it)) => {
+            starts[0] = it.test.as_ref().map(|expr| start(Field::Test, expr.span()));
+            starts[1] = it
+                .update
+                .as_ref()
+                .map(|expr| start(Field::Update, expr.span()));
+            starts[2] = Some(start(Field::Body, it.body.span()));
+        }
+        Some(AstKind::ExportNamedDeclaration(it)) => {
+            starts[0] = it
+                .source
+                .as_ref()
+                .map(|source| start(Field::Source, source.span));
+        }
+        Some(AstKind::ExportAllDeclaration(it)) => {
+            starts[0] = Some(start(Field::Source, it.source.span));
+        }
+        Some(AstKind::TSImportType(it)) => {
+            starts[0] = it
+                .qualifier
+                .as_ref()
+                .map(|name| start(Field::Qualifier, name.span()));
+        }
+        Some(AstKind::TSTypeParameter(it)) => {
+            starts[0] = it
+                .constraint
+                .as_ref()
+                .map(|ty| start(Field::Constraint, ty.span()));
+            starts[1] = it
+                .default
+                .as_ref()
+                .map(|ty| start(Field::Default, ty.span()));
+        }
+        Some(AstKind::TSMappedType(it)) => {
+            starts[0] = Some(start(Field::Constraint, it.constraint.span()));
+            starts[1] = it
+                .name_type
+                .as_ref()
+                .map(|ty| start(Field::NameType, ty.span()));
+            starts[2] = it
+                .type_annotation
+                .as_ref()
+                .map(|ty| start(Field::TypeAnnotation, ty.span()));
+        }
+        _ => {}
+    }
+    starts
+}
+
 /// Classify the merged node and token children.
 pub(in super::super) trait SiblingFieldsServicePort {
     /// Resolve sibling-dependent roles on the merged columns.
@@ -415,7 +549,7 @@ impl<I: Instruments, R: NumberedFieldsServicePort, D, Tree: TreeRead> SiblingFie
         )));
         let mut fields = self.builder.take_fields();
         let buffers = &mut *self.buffers;
-        for index in 0..usize::from(self.builder.node_count()) {
+        for (index, &native) in self.native.iter().enumerate() {
             let parent = Position::from(u32::try_from(index).unwrap_or(u32::MAX));
             let Kind::Node(holder) = syntax_types::kind_of(self.builder.kind_of(parent)) else {
                 continue;
@@ -434,6 +568,7 @@ impl<I: Instruments, R: NumberedFieldsServicePort, D, Tree: TreeRead> SiblingFie
             }
             let family = ChildFamily {
                 holder,
+                clauses: field_starts(native),
                 source,
                 kinds: &buffers.sibling_kinds,
                 starts: &buffers.sibling_starts,

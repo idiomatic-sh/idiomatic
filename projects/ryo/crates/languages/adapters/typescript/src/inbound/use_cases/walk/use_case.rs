@@ -23,7 +23,7 @@ use crate::domain::tokens::types::Token;
 use crate::outbound::embedded::interface::EmbeddedOutboundPort;
 use crate::outbound::embedded::types::Markup;
 use crate::outbound::notes::interface::NotesOutboundPort;
-use crate::outbound::syntax::interface::SyntaxOutboundPort;
+use crate::outbound::syntax::interface::{ScriptReadServicePort as _, SyntaxOutboundPort};
 use crate::types::{TypescriptPoint, WalkNotes};
 use ryo_language::author::types::{
     ByteSlice, Bytes, SourcePath, SyntaxCompleteness, ValidatedSource,
@@ -45,9 +45,7 @@ use ryo_language::connection::types::{
 };
 use ryo_language::walk::concepts::language::interface::LanguageServicePort;
 use ryo_language::walk::concepts::syntax::interface::SyntaxServicePort;
-use ryo_language::walk::concepts::syntax_read::interface::{
-    ReadServicePort as _, SyntaxReadServicePort,
-};
+use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::{
     WalkProviderServicePort, WalkServicePort as WalkUseCase,
 };
@@ -436,59 +434,56 @@ where
             .ports
             .instruments
             .enter(PointName::from(TypescriptPoint::Syntax));
-        let walk_result = S::Script::from((
+        let mut mark = Some(syntax_mark);
+        let mut report = |elements: u64| {
+            if let Some(start) = mark.take() {
+                provider.ports.instruments.leave(
+                    start,
+                    &[MeasurementCount {
+                        name: CountName::from(COUNT_ELEMENTS),
+                        value: elements.into(),
+                    }],
+                );
+            }
+        };
+        let result = S::Script::from((
             &provider.ports.syntax,
             &mut *tree,
             &mut scratch.parser,
             dialect,
         ))
-        .read(&WalkRequest {
-            source: script_bytes,
-            ..request
-        });
-        if let Err(err) = walk_result {
-            provider.ports.instruments.leave(
-                syntax_mark,
-                &[MeasurementCount {
-                    name: CountName::from(COUNT_ELEMENTS),
-                    value: 0_u64.into(),
-                }],
-            );
-            return Err(err);
-        }
-        let opened = provider.ports.views.open(tree.finished().as_ref());
-        let table = opened.table;
-        let elements = u64::try_from(usize::from(opened.elements)).unwrap_or(u64::MAX);
-        provider.ports.instruments.leave(
-            syntax_mark,
-            &[MeasurementCount {
-                name: CountName::from(COUNT_ELEMENTS),
-                value: elements.into(),
-            }],
+        .read_with(
+            &WalkRequest {
+                source: script_bytes,
+                ..request
+            },
+            |writer, buffers, program| {
+                let opened = provider.ports.views.open(writer.finished().as_ref());
+                let table = opened.table;
+                report(u64::try_from(usize::from(opened.elements)).unwrap_or(u64::MAX));
+                provider.ports.indexes.clear(&mut scratch.model);
+                let mut file = TypeScriptWalkState {
+                    table,
+                    source: request.source,
+                    script: script_bytes,
+                    file: request.file,
+                    model: &mut scratch.model,
+                    program,
+                    buffers,
+                    patterns_ready: PassState::Unloaded,
+                };
+                self.visit.visit(ParsedFile {
+                    tree: table,
+                    request,
+                    model: &mut file,
+                });
+                provider.ports.indexes.clear(&mut scratch.model);
+            },
         );
-        provider.ports.indexes.clear(&mut scratch.model);
-        {
-            let mut file = TypeScriptWalkState {
-                table,
-                source: request.source,
-                script: script_bytes,
-                file: request.file,
-                model: &mut scratch.model,
-                semantics_buf: &scratch.parser.walk.semantics,
-                flow_buf: &scratch.parser.walk.flow,
-                patterns_buf: &mut scratch.parser.walk.patterns,
-                patterns_ready: PassState::Unloaded,
-            };
-            self.visit.visit(ParsedFile {
-                tree: table,
-                request,
-                model: &mut file,
-            });
+        if result.is_err() {
+            report(0);
         }
-        // Only the infallible visitor can populate indexes. Release them here
-        // so scratch never retains a recorder or a previous worker's ports.
-        provider.ports.indexes.clear(&mut scratch.model);
-        Ok(())
+        result
     }
 }
 
@@ -515,7 +510,7 @@ where
     I: Instruments,
 {
     /// Extracts and encodes per-file project notes when requested by the engine.
-    fn write_notes(&self, state: &mut TypeScriptWalkState<'_>, out: &mut Bytes) {
+    fn write_notes(&self, state: &mut TypeScriptWalkState<'_, S::Analysis>, out: &mut Bytes) {
         let note = self.ports.notes.facts.noted(&TypeScriptFile {
             table: state.table,
             source: state.source,
@@ -531,15 +526,20 @@ where
     /// Runs any unloaded lazy passes required by `view` and borrows a `TypeScriptFile`.
     fn open_view<'v>(
         &self,
-        state: &'v mut TypeScriptWalkState<'_>,
+        state: &'v mut TypeScriptWalkState<'_, S::Analysis>,
         view: FileView,
     ) -> TypeScriptFile<'v> {
+        if !matches!(view, FileView::Syntax)
+            && let Some(program) = state.program.take()
+        {
+            self.ports.syntax.analyze(program, state.buffers);
+        }
         if matches!(view, FileView::Patterns) && state.patterns_ready == PassState::Unloaded {
             self.ports.syntax.read_patterns(
                 state.script,
                 state.table,
-                state.semantics_buf,
-                state.patterns_buf,
+                &state.buffers.semantics,
+                &mut state.buffers.patterns,
             );
             state.patterns_ready = PassState::Loaded;
         }
@@ -548,9 +548,9 @@ where
             source: state.source,
             file: state.file,
             model: state.model,
-            semantics: matches!(view, FileView::Semantics).then_some(state.semantics_buf),
-            flow: matches!(view, FileView::Flow).then_some(state.flow_buf),
-            patterns: matches!(view, FileView::Patterns).then_some(&*state.patterns_buf),
+            semantics: matches!(view, FileView::Semantics).then_some(&state.buffers.semantics),
+            flow: matches!(view, FileView::Flow).then_some(&state.buffers.flow),
+            patterns: matches!(view, FileView::Patterns).then_some(&state.buffers.patterns),
         }
     }
 }
@@ -611,7 +611,7 @@ where
         &self.ports.instruments
     }
     type File<'f>
-        = TypeScriptWalkState<'f>
+        = TypeScriptWalkState<'f, S::Analysis>
     where
         Self: 'f;
 

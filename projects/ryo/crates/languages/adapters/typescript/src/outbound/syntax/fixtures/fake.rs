@@ -1,11 +1,13 @@
 //! The fake of the `syntax` port: what tests stand in for it with.
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::types::{ParserScratch, PatternFacts, SemanticFacts};
+use crate::domain::file_view::types::{
+    FlowFacts, ParserScratch, PatternFacts, SemanticFacts, WalkBuffers,
+};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::{Dialect, Kind, ScriptPath};
 use crate::domain::tokens::types::Token;
-use crate::outbound::syntax::interface::SyntaxOutboundPort;
+use crate::outbound::syntax::interface::{ScriptReadServicePort, SyntaxOutboundPort};
 use ryo_language::FileColumns;
 use ryo_language::Instruments;
 use ryo_language::NameText;
@@ -166,7 +168,24 @@ impl IdentifierTest for FakeIdentifierTest {
     }
 }
 
+impl<Tree: TreeRead> ScriptReadServicePort<SyntaxFake, Tree> for SyntaxFakeReader<'_, Tree> {
+    fn read_with(
+        &mut self,
+        request: &WalkRequest<'_>,
+        visit: impl for<'f> FnOnce(&'f mut Tree, &'f mut WalkBuffers, Option<()>),
+    ) -> Result<(), WalkError> {
+        self.read(request)?;
+        visit(self.builder, &mut self.scratch.walk, Some(()));
+        Ok(())
+    }
+}
+
 impl SyntaxOutboundPort for SyntaxFake {
+    type Analysis = ();
+    fn analyze(&self, (): (), buffers: &mut WalkBuffers) {
+        buffers.semantics = SemanticFacts::default();
+        buffers.flow = FlowFacts::default();
+    }
     type Projection = ();
     type Script<'a, Tree: TreeRead> = SyntaxFakeReader<'a, Tree>;
     fn release(&self) -> fn(&mut Self::Projection) {

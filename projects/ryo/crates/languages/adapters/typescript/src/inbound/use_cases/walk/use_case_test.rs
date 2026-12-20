@@ -4,7 +4,7 @@ use super::fixtures::WalkQuietInstruments;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::buffers::constants::{SOFT_CAP_TEXT_BYTES, SOFT_CAP_WALK_ITEMS};
-use crate::domain::file_view::types::{PatternFacts, SemanticFacts};
+use crate::domain::file_view::types::{PatternFacts, SemanticFacts, WalkBuffers};
 use crate::domain::model::interface::ModelServicePort;
 use crate::domain::model::types::{ReadIndexes, ShapeTable};
 use crate::domain::syntax::types::ScriptStretches;
@@ -17,7 +17,7 @@ use crate::outbound::embedded::interface::EmbeddedOutboundPort;
 use crate::outbound::embedded::types::Markup;
 use crate::outbound::syntax::adapters::oxc_parser;
 use crate::outbound::syntax::fixtures::fake::SyntaxFake;
-use crate::outbound::syntax::interface::SyntaxOutboundPort;
+use crate::outbound::syntax::interface::{ScriptReadServicePort, SyntaxOutboundPort};
 use ryo_language::Dictionary;
 use ryo_language::connection::concepts::facts::interface::{
     CatalogFillServicePort as _, FileFactsServicePort,
@@ -122,6 +122,8 @@ enum Outcome {
     LazyCounts {
         /// Count of syntax-only `read()` calls.
         reads: usize,
+        /// Count of semantic and control-flow analyses.
+        analyses: usize,
         /// Count of lazy `read_patterns()` calls.
         patterns: usize,
         /// Whether every requested relation returned at least one row.
@@ -248,6 +250,27 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         input: || Given::LazyProbe(LAZY_CONSTRUCTOR_SAMPLE, &[]),
         expect: Expect::Value(Outcome::LazyCounts {
             reads: 1,
+            analyses: 0,
+            patterns: 0,
+            all_non_empty: true,
+        }),
+    },
+    Case {
+        name: CaseName("syntax_fills_skip_analysis_even_with_tokens_and_fields"),
+        word: Word::Succeeds,
+        input: || {
+            Given::LazyProbe(
+                LAZY_SAMPLE,
+                &[
+                    Relation::Function,
+                    Relation::Parameter,
+                    Relation::ExpressionShape,
+                ],
+            )
+        },
+        expect: Expect::Value(Outcome::LazyCounts {
+            reads: 1,
+            analyses: 0,
             patterns: 0,
             all_non_empty: true,
         }),
@@ -258,6 +281,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         input: || Given::LazyProbe(LAZY_SAMPLE, &[Relation::SourceLocation]),
         expect: Expect::Value(Outcome::LazyCounts {
             reads: 1,
+            analyses: 1,
             patterns: 1,
             all_non_empty: true,
         }),
@@ -277,6 +301,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         },
         expect: Expect::Value(Outcome::LazyCounts {
             reads: 1,
+            analyses: 1,
             patterns: 0,
             all_non_empty: true,
         }),
@@ -287,6 +312,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         input: || Given::LazyProbe(LAZY_SAMPLE, &[Relation::FlowBlock, Relation::FlowEdge]),
         expect: Expect::Value(Outcome::LazyCounts {
             reads: 1,
+            analyses: 1,
             patterns: 0,
             all_non_empty: true,
         }),
@@ -307,6 +333,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         },
         expect: Expect::Value(Outcome::LazyCounts {
             reads: 1,
+            analyses: 1,
             patterns: 0,
             all_non_empty: true,
         }),
@@ -326,6 +353,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         },
         expect: Expect::Value(Outcome::LazyCounts {
             reads: 1,
+            analyses: 1,
             patterns: 1,
             all_non_empty: true,
         }),
@@ -336,6 +364,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         input: || Given::LazyProbe(REGEXP_CALL_SAMPLE, &[Relation::PatternParse]),
         expect: Expect::Value(Outcome::LazyCounts {
             reads: 1,
+            analyses: 1,
             patterns: 1,
             all_non_empty: true,
         }),
@@ -346,6 +375,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         input: || Given::LazyProbe(LAZY_SAMPLE, &[Relation::FlowBlock, Relation::Resolves]),
         expect: Expect::Value(Outcome::LazyCounts {
             reads: 1,
+            analyses: 1,
             patterns: 0,
             all_non_empty: true,
         }),
@@ -356,6 +386,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         input: || Given::LazyProbe(LAZY_SAMPLE, &[Relation::Resolves, Relation::FlowBlock]),
         expect: Expect::Value(Outcome::LazyCounts {
             reads: 1,
+            analyses: 1,
             patterns: 0,
             all_non_empty: true,
         }),
@@ -382,6 +413,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         },
         expect: Expect::Value(Outcome::LazyCounts {
             reads: 1,
+            analyses: 1,
             patterns: 0,
             all_non_empty: true,
         }),
@@ -401,6 +433,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         },
         expect: Expect::Value(Outcome::LazyCounts {
             reads: 1,
+            analyses: 1,
             patterns: 0,
             all_non_empty: true,
         }),
@@ -420,6 +453,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         },
         expect: Expect::Value(Outcome::LazyCounts {
             reads: 1,
+            analyses: 1,
             patterns: 0,
             all_non_empty: true,
         }),
@@ -723,6 +757,8 @@ struct PassCounts {
     lines: AtomicUsize,
     /// Count of syntax-only `read()` calls.
     reads: AtomicUsize,
+    /// Count of semantic and control-flow analyses.
+    analyses: AtomicUsize,
     /// Count of lazy `read_patterns()` calls.
     patterns: AtomicUsize,
 }
@@ -782,11 +818,29 @@ impl<R: ReadServicePort> ReadServicePort for CountingReader<'_, R> {
     }
 }
 
+impl<Tree: TreeRead, S: SyntaxOutboundPort, R: ScriptReadServicePort<S, Tree>>
+    ScriptReadServicePort<CountingSyntax<S>, Tree> for CountingReader<'_, R>
+{
+    fn read_with(
+        &mut self,
+        request: &WalkRequest<'_>,
+        visit: impl for<'f> FnOnce(&'f mut Tree, &'f mut WalkBuffers, Option<S::Analysis>),
+    ) -> Result<(), WalkError> {
+        let _prev = self.counts.reads.fetch_add(1, Ordering::Relaxed);
+        self.inner.read_with(request, visit)
+    }
+}
+
 impl<S> SyntaxOutboundPort for CountingSyntax<S>
 where
     S: SyntaxOutboundPort,
 {
     type Projection = S::Projection;
+    type Analysis = S::Analysis;
+    fn analyze(&self, program: Self::Analysis, buffers: &mut WalkBuffers) {
+        let _prev = self.counts.analyses.fetch_add(1, Ordering::Relaxed);
+        self.inner.analyze(program, buffers);
+    }
     type Script<'a, Tree: TreeRead> = CountingReader<'a, S::Script<'a, Tree>>;
     fn release(&self) -> fn(&mut Self::Projection) {
         self.inner.release()
@@ -935,6 +989,7 @@ fn probe_lazy_walk(source: &str, relations: &[Relation]) -> Result<Outcome, Walk
     );
     Ok(Outcome::LazyCounts {
         reads: counts.reads.load(Ordering::Relaxed),
+        analyses: counts.analyses.load(Ordering::Relaxed),
         patterns: counts.patterns.load(Ordering::Relaxed),
         all_non_empty: row_counts.iter().all(|&rows| rows > 0_usize),
     })

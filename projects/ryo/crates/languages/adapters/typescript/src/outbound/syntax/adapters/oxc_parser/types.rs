@@ -1,10 +1,14 @@
 //! Worker storage and visit-local Oxc coordinates.
+use crate::domain::file_view::types::WalkBuffers;
 use crate::domain::nodes::types::Node;
 use core::fmt::{Debug, Formatter, Result as FmtResult};
 use oxc_allocator::Allocator;
 
+use oxc_ast::AstKind;
+use oxc_ast::ast::Program;
 use oxc_span::Span;
 use ryo_language::{NameText, Position};
+use std::sync::mpsc::SyncSender;
 
 /// Lexical interpretation of the bytes between a node's children.
 #[derive(Clone, Copy, Debug)]
@@ -41,6 +45,24 @@ pub(super) struct OpenNode {
     pub(super) kind: Node,
     /// Open interval and sibling count.
     pub(super) owner: Ownership,
+}
+
+/// Transfer reusable output buffers to the thread that owns the Oxc program.
+pub(crate) struct AnalysisRequest {
+    /// Empty buffers for this visit.
+    pub(super) buffers: WalkBuffers,
+    /// Return completed facts to the requesting fill.
+    pub(super) reply: SyncSender<WalkBuffers>,
+}
+
+/// Borrowed identities in writer order. Oxc assigns their IDs only when analysis starts.
+pub(crate) struct LiveProgram<'ast> {
+    /// Original syntax and source allocated for this visit.
+    pub(super) program: &'ast Program<'ast>,
+    /// Synthetic `ESTree` nodes have no Oxc identity.
+    pub(super) native: Vec<Option<AstKind<'ast>>>,
+    /// Worker storage for the inverse mapping from semantic ID to writer position.
+    pub(super) positions: &'ast mut Vec<Option<Position>>,
 }
 
 /// Parser allocations retained by one worker.

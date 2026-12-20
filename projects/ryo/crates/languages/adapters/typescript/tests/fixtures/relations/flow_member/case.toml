@@ -13,9 +13,11 @@ roles = ["expected"]
 sha256 = "85437f81e9175777ebdc98db5b99197d04a6979943ab5cd959eeade795f661d5"
 
 [components]
+"worker.reset.flow" = "src/domain/buffers/service.rs"
 "fill.flow_member" = "src/domain/relations/collections/relations/flow_member/item.rs"
 
 [operations]
+"worker.reset.flow" = 1
 "fill.flow_member" = 1
 
 [[points]]
@@ -25,6 +27,7 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"worker.reset.flow" = ["decoded-rows"]
 "fill.flow_member" = ["decoded-rows"]
 
 [[points]]
@@ -32,3 +35,12 @@ operation = "fill.flow_member"
 point = "relations.cells.encode-row"
 calls = 61
 counts = {}
+
+[entry_clocks]
+"worker.reset.flow" = "ryo_typescript::domain::buffers::service::BuffersService.reset_after_file"
+
+[[points]]
+operation = "worker.reset.flow"
+point = "ryo_typescript::domain::buffers::service::BuffersService.reset_after_file"
+calls = 1
+counts = { flow_members = 61, remaining_flow_members = 0, remaining_references = 0 }

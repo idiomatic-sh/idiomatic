@@ -1,5 +1,5 @@
 //! Capacity limits across file boundaries.
-/// Soft capacity retained in control-flow, decoded-entry, and sibling stacks between files.
+/// Soft capacity retained in semantic, control-flow, and sibling buffers between files.
 pub(crate) const SOFT_CAP_WALK_ITEMS: usize = 2_048;
 
 /// Soft capacity retained in parsed regex pattern carrier lists between files.

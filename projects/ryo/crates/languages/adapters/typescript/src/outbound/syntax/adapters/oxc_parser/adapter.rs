@@ -9,15 +9,15 @@ use super::passes::semantics::SemanticFactsServicePort as _;
 use super::passes::writer::SiblingFieldsServicePort as _;
 use super::passes::{SyntaxOxcPassReader, SyntaxOxcWriterReader};
 use super::schemas;
-use super::types::OxcBuffers;
-use crate::domain::file_view::types::{ParserScratch, PatternFacts, SemanticFacts};
+use super::types::{AnalysisRequest, LiveProgram, OxcBuffers};
+use crate::domain::file_view::types::{ParserScratch, PatternFacts, SemanticFacts, WalkBuffers};
 use crate::domain::numbered_fields::interface::NumberedFieldsServicePort;
 
 use crate::domain::syntax::types::{Dialect, ScriptPath};
-use crate::outbound::syntax::interface::SyntaxOutboundPort;
+use crate::outbound::syntax::interface::{ScriptReadServicePort, SyntaxOutboundPort};
 use oxc_allocator::Allocator;
 use oxc_ast_visit::Visit as _;
-use oxc_parser::config::TokensParserConfig;
+use oxc_parser::config::RuntimeParserConfig;
 use oxc_parser::{Parser, ParserReturn};
 use oxc_semantic::SemanticBuilder;
 use oxc_span::Span;
@@ -26,6 +26,7 @@ use ryo_language::Instruments;
 use ryo_language::NameText;
 use ryo_language::Offset;
 use ryo_language::PointName;
+use ryo_language::Position;
 use ryo_language::SyntaxAcceptance;
 use ryo_language::TokenDemand;
 use ryo_language::TreeReadServicePort as TreeRead;
@@ -35,10 +36,14 @@ use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::concepts::source_words::types::SourceWords;
 use ryo_language::connection::concepts::vocabulary::types::WordForm;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::connection::types::WalkRequest;
+use ryo_language::connection::types::{FieldRequest, WalkRequest};
 use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort as BoundSyntaxServicePort;
 use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort;
 use ryo_language::{TreeLookupServicePort as Lookup, author::types::ValidatedSource};
+
+use std::mem;
+use std::sync::mpsc::{self, SyncSender};
+use std::thread::{self, Builder};
 
 /// The Oxc syntax adapter.
 #[derive(Debug)]
@@ -151,6 +156,78 @@ impl<
 > BoundSyntaxServicePort for SyntaxOxcParserReader<'_, Tree, I, T, F, R, D>
 {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
+        self.parse(request, |_, _, _| {})
+    }
+}
+
+impl<
+    Tree: TreeRead,
+    I: Instruments,
+    D: Decoded + Send + Sync + 'static,
+    R: NumberedFieldsServicePort<Instruments = I>,
+    T: Trees + Send + Sync + 'static,
+    F: Lookup,
+> ScriptReadServicePort<SyntaxOxcParserAdapter<I, T, F, R, D>, Tree>
+    for SyntaxOxcParserReader<'_, Tree, I, T, F, R, D>
+{
+    fn read_with(
+        &mut self,
+        request: &WalkRequest<'_>,
+        visit: impl for<'f> FnOnce(
+            &'f mut Tree,
+            &'f mut WalkBuffers,
+            Option<SyncSender<AnalysisRequest>>,
+        ),
+    ) -> Result<(), WalkError> {
+        if self.builder.token_demand() == TokenDemand::NodesOnly {
+            self.read(request)?;
+            visit(self.builder, &mut self.buffers.walk, None);
+            return Ok(());
+        }
+        // File models must be Send. Oxc's arena and node cells stay together on
+        // the parsing thread until the visitor requests analysis or drops the sender.
+        thread::scope(|scope| {
+            let (ready, file) = mpsc::sync_channel(1);
+            let parser = self.parser;
+            let handle = Builder::new()
+                .spawn_scoped(scope, move || {
+                    self.parse(request, move |writer, buffers, live| {
+                        let (analyze, demand) = mpsc::sync_channel::<AnalysisRequest>(1);
+                        if ready.send((writer, buffers, analyze)).is_ok()
+                            && let Ok(mut fill) = demand.recv()
+                        {
+                            parser.analyze_program(live, &mut fill.buffers);
+                            assert!(
+                                fill.reply.send(fill.buffers).is_ok(),
+                                "fill is waiting for facts"
+                            );
+                        }
+                    })
+                })
+                .map_err(|_spawn| WalkError::Library)?;
+            if let Ok((writer, buffers, analyze)) = file.recv() {
+                visit(writer, buffers, Some(analyze));
+            }
+            handle.join().map_err(|_panic| WalkError::Library)?
+        })
+    }
+}
+
+impl<
+    Tree: TreeRead,
+    I: Instruments,
+    D: Decoded + Send + Sync + 'static,
+    R: NumberedFieldsServicePort<Instruments = I>,
+    T: Trees + Send + Sync + 'static,
+    F: Lookup,
+> SyntaxOxcParserReader<'_, Tree, I, T, F, R, D>
+{
+    /// Write syntax once and keep the program live until the visitor releases it.
+    fn parse<'file>(
+        &'file mut self,
+        request: &WalkRequest<'_>,
+        visit: impl FnOnce(&'file mut Tree, &'file mut WalkBuffers, LiveProgram<'_>),
+    ) -> Result<(), WalkError> {
         let dialect = self
             .dialect
             .or_else(|| ScriptPath(request.path).into())
@@ -170,32 +247,15 @@ impl<
         let source_type = schemas::source_type_of(dialect);
         let projection = &mut self.buffers.projection;
         release(projection);
-        let allocator = std::mem::take(&mut projection.allocator);
-        let parser =
-            Parser::new(&allocator, prefix, source_type).with_options(schemas::parse_options());
-        let parsed = match demand {
-            TokenDemand::NodesOnly => parser.parse(),
-            TokenDemand::WithTokens => parser.with_config(TokensParserConfig).parse(),
-        };
-        let semantic = (demand == TokenDemand::WithTokens).then(|| {
-            let analysis_mark = self.parser.instruments.enter(PointName::from(concat!(
-                module_path!(),
-                "::",
-                stringify!(SyntaxOxcParserAdapter.analyze)
-            )));
-            let analysis = SemanticBuilder::new()
-                .with_check_syntax_error(true)
-                .with_build_nodes(true)
-                .with_cfg(true)
-                .build(&parsed.program);
-            self.parser.instruments.leave(analysis_mark, &[]);
-            analysis
-        });
-        if let Some(semantic) = &semantic {
-            projection
-                .positions
-                .resize(semantic.semantic.nodes().len(), None);
-        }
+        let allocator = mem::take(&mut projection.allocator);
+        // A lone unfinished template has no complete lexemes. Oxc stops at
+        // Undetermined and its token collector requires a final EOF token.
+        // Keep the parser diagnostic and project the unlexed gap normally.
+        let collect = demand == TokenDemand::WithTokens && !unfinished_template(prefix);
+        let parsed = Parser::new(&allocator, prefix, source_type)
+            .with_options(schemas::parse_options())
+            .with_config(RuntimeParserConfig::new(collect))
+            .parse();
         let mut walk = SyntaxOxcWriterReader {
             instruments: &self.parser.instruments,
             roles: &self.parser.roles,
@@ -203,9 +263,11 @@ impl<
             builder: writer,
             buffers: &mut self.buffers.walk,
             projection,
+            native: Vec::with_capacity(parsed.tokens.len()),
             prefix,
             length,
             demand,
+            fields: request.fields,
             cursor: 0,
             binding: None,
             hold: None,
@@ -223,36 +285,79 @@ impl<
         )));
         walk.visit_program(&parsed.program);
         self.parser.instruments.leave(nodes, &[]);
-        if let Some(semantic) = &semantic {
-            let pass = SyntaxOxcPassReader {
-                instruments: &self.parser.instruments,
-                source: &self.parser.source,
-                lookup: &self.parser.lookup,
-            };
-            pass.semantic_facts(
-                semantic,
-                &walk.projection.positions,
-                &mut walk.buffers.semantics,
-            );
-            pass.project_graph(
-                &semantic.semantic,
-                &walk.projection.positions,
-                &mut walk.buffers.flow,
-            );
-        }
-        drop(semantic);
         if demand == TokenDemand::WithTokens {
-            walk.projection.positions.clear();
-            walk.projection.positions.shrink_to(ARENA_RETAIN_ITEMS);
             walk.project_tokens(&parsed);
         }
-        walk.classify(prefix.into());
+        if request.fields == FieldRequest::Wanted {
+            walk.classify(prefix.into());
+        }
+        self.parser.instruments.leave(mark, &[]);
+        let program = LiveProgram {
+            program: &parsed.program,
+            native: walk.native,
+            positions: &mut projection.positions,
+        };
+        visit(writer, &mut self.buffers.walk, program);
         drop(parsed);
         projection.allocator = allocator;
         release(projection);
-        self.parser.instruments.leave(mark, &[]);
         Ok(())
     }
+}
+
+impl<I: Instruments, T, F, R, D> SyntaxOxcParserAdapter<I, T, F, R, D> {
+    /// Resolve the writer positions after Oxc assigns semantic IDs.
+    fn analyze_program(&self, live: LiveProgram<'_>, buffers: &mut WalkBuffers) {
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            "::",
+            stringify!(SyntaxOxcParserAdapter.analyze)
+        )));
+        let analysis = SemanticBuilder::new()
+            .with_check_syntax_error(true)
+            .with_build_nodes(true)
+            .with_cfg(true)
+            .build(live.program);
+        self.instruments.leave(mark, &[]);
+        let positions = live.positions;
+        positions.resize(analysis.semantic.nodes().len(), None);
+        for (index, kind) in live.native.into_iter().enumerate() {
+            if let Some(kind) = kind
+                && let Some(slot) = positions.get_mut(kind.node_id().index())
+            {
+                *slot = Some(Position::from(u32::try_from(index).unwrap_or(u32::MAX)));
+            }
+        }
+        let pass = SyntaxOxcPassReader {
+            instruments: &self.instruments,
+            source: &self.source,
+            lookup: &self.lookup,
+        };
+        pass.semantic_facts(&analysis, positions, &mut buffers.semantics);
+        pass.project_graph(&analysis.semantic, positions, &mut buffers.flow);
+    }
+}
+
+/// Does the first template chunk consume all remaining text without a delimiter?
+fn unfinished_template(source: &str) -> bool {
+    let Some(chunk) = source
+        .trim_start_matches(|character: char| character.is_whitespace() || character == '\u{feff}')
+        .strip_prefix('`')
+    else {
+        return false;
+    };
+    let mut bytes = chunk.bytes().peekable();
+    while let Some(byte) = bytes.next() {
+        match byte {
+            b'\\' => {
+                let _escaped = bytes.next();
+            }
+            b'`' => return false,
+            b'$' if bytes.peek() == Some(&b'{') => return false,
+            _ => {}
+        }
+    }
+    true
 }
 
 /// Clear visit data and cap retained parser allocations.
@@ -280,6 +385,23 @@ impl<
 > SyntaxOutboundPort for SyntaxOxcParserAdapter<I, T, F, R, D>
 {
     type Projection = OxcBuffers;
+    type Analysis = SyncSender<AnalysisRequest>;
+
+    fn analyze(&self, program: SyncSender<AnalysisRequest>, buffers: &mut WalkBuffers) {
+        let (reply, result) = mpsc::sync_channel(1);
+        let sent = program.send(AnalysisRequest {
+            buffers: mem::take(buffers),
+            reply,
+        });
+        assert!(
+            sent.is_ok(),
+            "analysis requested within a live parser visit"
+        );
+        // A disconnect means the parser unwound. The enclosing join reports the failure.
+        if let Ok(facts) = result.recv() {
+            *buffers = facts;
+        }
+    }
     type Script<'a, Tree: TreeRead> = SyntaxOxcParserReader<'a, Tree, I, T, F, R, D>;
     fn release(&self) -> fn(&mut Self::Projection) {
         release

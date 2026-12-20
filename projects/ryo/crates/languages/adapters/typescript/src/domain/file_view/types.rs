@@ -191,7 +191,7 @@ pub(crate) struct TypeScriptFile<'f> {
 
 /// Per-file syntax tree and reusable lazy-pass buffers lent for the duration of a file visit.
 #[derive(Debug)]
-pub(crate) struct TypeScriptWalkState<'f> {
+pub(crate) struct TypeScriptWalkState<'f, P> {
     /// Finalized engine file tree (syntax-only walk output).
     pub table: &'f FileColumns,
     /// Original file bytes handed to `WalkRequest`.
@@ -202,13 +202,11 @@ pub(crate) struct TypeScriptWalkState<'f> {
     pub file: FileId,
     /// Reusable per-file reader indexes.
     pub model: &'f mut ReadIndexes,
-    /// Semantic and control-flow facts from this visit.
-    pub semantics_buf: &'f SemanticFacts,
-    /// Control flow from the same Oxc program.
-    pub flow_buf: &'f FlowFacts,
-    /// Reusable scratch buffer holding lazily computed `PatternFacts`.
-    pub patterns_buf: &'f mut PatternFacts,
-    /// Independent lazy state guarding `patterns_buf`.
+    /// Taken once when a fill needs semantic or control-flow facts.
+    pub program: Option<P>,
+    /// Facts shared by all fills during this visit.
+    pub buffers: &'f mut WalkBuffers,
+    /// Whether the pattern facts have already been extracted.
     pub patterns_ready: PassState,
 }
 

@@ -1,8 +1,10 @@
 //! Borrowed traversals of the current Oxc program.
 use super::types::OxcBuffers;
 use crate::domain::file_view::types::WalkBuffers;
+use oxc_ast::AstKind;
 use oxc_ast::ast::Decorator;
 use ryo_language::TokenDemand;
+use ryo_language::connection::types::FieldRequest;
 
 pub(super) mod flow;
 pub(super) mod patterns;
@@ -20,7 +22,7 @@ pub(super) struct SyntaxOxcPassReader<'a, I, T, L> {
     pub(super) lookup: &'a L,
 }
 
-/// A live visit emits nodes immediately. Only open ancestors and lexical ownership survive callbacks.
+/// Emit nodes immediately, retaining borrowed identities for fields and lazy analysis.
 pub(super) struct SyntaxOxcWriterReader<'a, 'ast, I, R, D, Tree> {
     /// Selected file observer.
     pub(super) instruments: &'a I,
@@ -34,12 +36,16 @@ pub(super) struct SyntaxOxcWriterReader<'a, 'ast, I, R, D, Tree> {
     pub(super) buffers: &'a mut WalkBuffers,
     /// Reusable parser state.
     pub(super) projection: &'a mut OxcBuffers,
+    /// Oxc nodes indexed by their assigned writer position.
+    pub(super) native: Vec<Option<AstKind<'ast>>>,
     /// Validated text for checking transformed names.
     pub(super) prefix: &'ast str,
     /// Original byte length including any malformed suffix.
     pub(super) length: u32,
     /// Projection selected for the current segment.
     pub(super) demand: TokenDemand,
+    /// Whether the engine needs grammar roles.
+    pub(super) fields: FieldRequest,
     /// End of the last covered source interval.
     pub(super) cursor: u32,
     /// Changes to the next binding node.

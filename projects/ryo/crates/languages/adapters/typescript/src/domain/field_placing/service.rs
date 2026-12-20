@@ -1,10 +1,10 @@
-//! Implementation of `FieldPlacingServicePort`: sibling positions, operator lookup, and marker matching.
+//! Implementation of `FieldPlacingServicePort`: sibling positions, operator lookup, and grammar clauses.
 use super::interface::FieldPlacingServicePort;
 use super::types::OperatorChild;
 use crate::domain::fields::constants::PARENTHESES;
 use crate::domain::fields::types::{
-    ChildFamily, ChildIndex, Field, KindRole, Lastness, Marker, MarkerRole, Operands, Ordinal,
-    Precedence, Returning, Setting, Sharing, Standing,
+    ChildFamily, ChildIndex, Field, KindRole, Lastness, Operands, Ordinal, Returning, Setting,
+    Sharing, Standing,
 };
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
@@ -61,21 +61,6 @@ where
             .map(|(index, _)| ChildIndex(index))
     }
 }
-/// Iterates indices of leaf children spelled `marker`.
-fn marker_tokens<'a>(
-    family: &'a ChildFamily<'_>,
-    marker: Marker,
-) -> impl Iterator<Item = ChildIndex> + 'a {
-    family
-        .kinds
-        .iter()
-        .enumerate()
-        .filter(move |&(index, &kind)| {
-            !matches!(kind, Kind::Node(_))
-                && <&str>::from(spelled(family, ChildIndex(index))) == marker.0
-        })
-        .map(|(index, _)| ChildIndex(index))
-}
 
 impl<I> FieldPlacingServicePort for FieldPlacingService<I>
 where
@@ -128,23 +113,17 @@ where
         self.nth(roles, Ordinal(ordinal))
     }
 
-    fn after(&self, family: &ChildFamily<'_>, at: ChildIndex, marker: Marker) -> Precedence {
-        if marker_tokens(family, marker)
-            .next()
-            .is_some_and(|token| token < at)
-        {
-            Precedence::Preceded
-        } else {
-            Precedence::Unpreceded
-        }
-    }
-
-    fn count_before(&self, family: &ChildFamily<'_>, at: ChildIndex, marker: Marker) -> Ordinal {
-        Ordinal(
-            marker_tokens(family, marker)
-                .take_while(|token| *token < at)
-                .count(),
-        )
+    fn by_clause(&self, family: &ChildFamily<'_>, at: ChildIndex, initial: Field) -> Field {
+        let Some(&start) = family.starts.get(at.0) else {
+            return Field::None;
+        };
+        family
+            .clauses
+            .iter()
+            .rev()
+            .flatten()
+            .find(|clause| clause.start <= start)
+            .map_or(initial, |clause| clause.field)
     }
 
     fn sharing(&self, family: &ChildFamily<'_>, at: ChildIndex) -> Sharing {
@@ -217,27 +196,10 @@ where
         KindRole { node, field }
     }
 
-    fn marked(&self, marker: Marker, field: Field) -> MarkerRole {
-        MarkerRole { marker, field }
-    }
-
     fn by_kind(&self, child: Kind, kinds: &[KindRole], otherwise: Field) -> Field {
         kinds
             .iter()
             .find(|each| child == Kind::Node(each.node))
-            .map_or(otherwise, |each| each.field)
-    }
-
-    fn by_marker(
-        &self,
-        family: &ChildFamily<'_>,
-        at: ChildIndex,
-        markers: &[MarkerRole],
-        otherwise: Field,
-    ) -> Field {
-        markers
-            .iter()
-            .find(|each| self.after(family, at, each.marker) == Precedence::Preceded)
             .map_or(otherwise, |each| each.field)
     }
 }

@@ -20,9 +20,7 @@ fn lexical_kind(owner: Ownership, kind: Kind) -> Kind {
         return kind;
     };
     let token = match (owner.context, token) {
-        (Context::JsxName, Token::Identifier | Token::Keyword | Token::Boolean | Token::Null) => {
-            Token::JsxIdentifier
-        }
+        (Context::JsxName, Token::Identifier | Token::Keyword) => Token::JsxIdentifier,
         (Context::JsxString, Token::String) => Token::JsxText,
         (Context::ImportOptions, Token::Identifier) => Token::Keyword,
         (Context::Identifier, Token::Keyword | Token::Boolean | Token::Null) => Token::Identifier,
@@ -113,7 +111,7 @@ impl<I: Instruments, R, D, Tree: TreeRead> TokenProjectionServicePort
                 };
                 (span, kind)
             };
-            cursor = span.end;
+            cursor = cursor.max(span.end);
             Some((span, kind))
         });
         let suffix = (readable < self.length)

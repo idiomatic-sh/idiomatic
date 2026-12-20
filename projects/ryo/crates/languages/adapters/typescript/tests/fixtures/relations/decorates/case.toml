@@ -10,7 +10,7 @@ sha256 = "eeeb58a989d7a833d4fc029fa12e13deb8b4eda979ad416acf30236315841402"
 [[files]]
 path = "expected.rs"
 roles = ["expected"]
-sha256 = "8ba548ebf38230730ac96e7b07b66e5a00b0e7752be85294c66e5ec298d1ebe7"
+sha256 = "c2ad5e7f1cb86edc072d8a6b29aaefe32e4cc3dcbef6691476173b4306bac6dd"
 
 [components]
 "words.selection" = "src/domain/word_assembly/service.rs"
@@ -76,5 +76,5 @@ counts = {}
 [[points]]
 operation = "fill.decorates"
 point = "tree.text.property"
-calls = 9
+calls = 10
 counts = {}

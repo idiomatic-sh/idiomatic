@@ -4,18 +4,23 @@ use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::extras::types::Extra;
 use crate::domain::fields::types::Field;
-use crate::domain::file_view::types::ParserScratch;
+use crate::domain::file_view::types::{ParserScratch, WalkBuffers};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::COOKED_VALUE;
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
 use crate::domain::syntax::types::{Dialect, PatternNode};
 use crate::domain::tokens::types::Token;
-use crate::fixtures::contract::QuietKit;
+use crate::fixtures::contract::{QuietKit, SampleText};
+use crate::fixtures::contracts;
+use crate::fixtures::reading::Cell;
 use crate::outbound::syntax::fixtures::contract;
-use crate::outbound::syntax::interface::SyntaxOutboundPort;
+use crate::outbound::syntax::interface::{ScriptReadServicePort as _, SyntaxOutboundPort};
 use ryo_language::Count;
+use ryo_language::ExpressionShape;
 use ryo_language::author::types::{ByteSlice, ValidatedSource};
+use ryo_language::connection::errors::WalkError;
+use ryo_language::connection::types::{FieldRequest, WalkRequest};
 use ryo_language::{
     FieldCode, Position, PropertyText, TokenState, TokenText, TreeEventsServicePort as _,
     TreeReportsServicePort as _,
@@ -120,7 +125,7 @@ fn subject(ask: Input) -> Value {
     let adapter = super::factory::new(
         QuietKit,
         ryo_language::author::concepts::decoded::factory::new(QuietKit),
-        crate::fixtures::contracts::numbered_fields(QuietKit),
+        contracts::numbered_fields(QuietKit),
         crate::lib_test::wiring::source(QuietKit),
         ryo_provider_fixtures::trees(QuietKit).lookup().clone(),
     );
@@ -168,10 +173,11 @@ fn subject(ask: Input) -> Value {
             let file_writer = TreeRead::writer(&mut tree, kind_count);
             let mut scratch = ParserScratch::default();
             let source = "let dup = 1;\nlet dup = 2;\n";
-            let walked = contract::read(
+            let walked = read_analyzed(
                 &adapter,
                 &mut *file_writer,
                 &mut scratch,
+                Dialect::TypeScript,
                 &contract::request(source.as_bytes(), "sample.ts"),
             );
             if let Err(err) = walked {
@@ -216,6 +222,25 @@ impl OxcPassLog {
     }
 }
 
+/// Ask for the live analysis exactly as a semantic or flow fill does.
+fn read_analyzed<S>(
+    adapter: &S,
+    writer: &mut impl TreeRead,
+    scratch: &mut ParserScratch<S::Projection>,
+    dialect: Dialect,
+    request: &WalkRequest<'_>,
+) -> Result<(), WalkError>
+where
+    S: SyntaxOutboundPort,
+{
+    S::Script::from((adapter, writer, scratch, dialect)).read_with(
+        request,
+        |_, buffers, program| {
+            adapter.analyze(program.expect("full visit"), buffers);
+        },
+    )
+}
+
 /// Check semantic positions across TS, TSX and JavaScript.
 fn check_live_positions() -> String {
     let log = OxcPassLog::default();
@@ -242,10 +267,11 @@ fn check_live_positions() -> String {
         let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(log.clone()));
         let file_writer = TreeRead::writer(&mut tree, kind_count);
         let mut scratch = ParserScratch::default();
-        if let Err(err) = contract::read(
+        if let Err(err) = read_analyzed(
             &adapter,
             &mut *file_writer,
             &mut scratch,
+            dialect,
             &contract::request(source.as_bytes(), path),
         ) {
             return format!("walk failed unexpectedly for {dialect:?}: {err:?}");
@@ -292,7 +318,7 @@ fn succeeds() {
     let adapter = super::factory::new(
         QuietKit,
         ryo_language::author::concepts::decoded::factory::new(QuietKit),
-        crate::fixtures::contracts::numbered_fields(QuietKit),
+        contracts::numbered_fields(QuietKit),
         crate::lib_test::wiring::source(QuietKit),
         ryo_provider_fixtures::trees(QuietKit).lookup().clone(),
     );
@@ -304,7 +330,7 @@ fn succeeds() {
     let measured = super::factory::new(
         QuietKit,
         ryo_language::author::concepts::decoded::factory::new(point.worker().at_point(formatter)),
-        crate::fixtures::contracts::numbered_fields(QuietKit),
+        contracts::numbered_fields(QuietKit),
         crate::lib_test::wiring::source(log.clone()),
         ryo_provider_fixtures::trees(QuietKit).lookup().clone(),
     );
@@ -328,49 +354,227 @@ fn recording_adapter(
     super::factory::new(
         log.clone(),
         ryo_language::author::concepts::decoded::factory::new(log.clone()),
-        crate::fixtures::contracts::numbered_fields(log.clone()),
+        contracts::numbered_fields(log.clone()),
         reader,
         ryo_provider_fixtures::trees(QuietKit).lookup().clone(),
     )
 }
 
 #[test]
-fn nodes_only_omits_leaf_collection_and_keeps_node_ids() {
+fn nodes_only_omits_leaf_collection_and_keeps_node_records() {
     let log = OxcPassLog::default();
     let adapter = recording_adapter(&log);
     let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
-    let mut scratch = ParserScratch::default();
-    let source = b"const answer = 'value'; // comment";
-    let mut prefix = Vec::new();
-    for demand in [TokenDemand::NodesOnly, TokenDemand::WithTokens] {
-        let writer = tree.projected_writer(
-            Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT),
-            demand,
-            source.len().into(),
-        );
-        contract::read(
-            &adapter,
-            writer,
-            &mut scratch,
-            &contract::request(source, "sample.ts"),
-        )
-        .expect("parse valid TypeScript");
-        let read = writer.finished();
-        let kinds = read.kind_codes();
-        if demand == TokenDemand::NodesOnly {
-            assert_eq!(read.node_count(), read.element_count());
+    let mut scratch = adapter.scratch();
+    let kinds = Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT);
+    for source in [
+        "const answer = 'value'; // comment",
+        "function f(x: number) { return x; }",
+        "const g = (x: number) => x;",
+        "class C extends B {}",
+        "const { x = 1 } = obj; const h = ({ a = 2 }) => (a);",
+        "class C { a(@dec('x') p: string) {} }",
+        "for (; x; y++) {} for (;;z()) break; switch (x) { case 1: f(); break; default: g(); }",
+        "export { x } from 'a'; export * as y from 'b'; type X = import('a').Y;",
+        "interface I { f<T extends X = Y>(p: T): T; } type M<T> = { [K in keyof T as K]: T[K] };",
+    ] {
+        let mut nodes = Vec::new();
+        for demand in [TokenDemand::NodesOnly, TokenDemand::WithTokens] {
+            let writer = tree.projected_writer(kinds, demand, source.len().into());
+            contract::read(
+                &adapter,
+                writer,
+                &mut scratch,
+                &contract::request(source.as_bytes(), "sample.ts"),
+            )
+            .expect("parse valid TypeScript");
+            let read = writer.finished();
+            let points = log.completed();
             assert!(
-                !log.completed()
+                !points
                     .iter()
-                    .any(|point| <&str>::from(*point).ends_with(".project_tokens"))
+                    .any(|point| <&str>::from(*point).ends_with(".analyze"))
             );
-            prefix.extend_from_slice(kinds);
-        } else {
-            assert!(kinds.len() > prefix.len());
-            assert_eq!(usize::from(read.node_count()), prefix.len());
-            assert!(kinds.starts_with(&prefix));
+            assert_eq!(
+                points
+                    .iter()
+                    .any(|point| <&str>::from(*point).ends_with(".project_tokens")),
+                demand == TokenDemand::WithTokens
+            );
+            let records = (0..usize::from(read.node_count()))
+                .map(|index| {
+                    let at = Position::from(u32::try_from(index).expect("small fixture"));
+                    (
+                        syntax_types::kind_of(read.kind_of(at)),
+                        read.span_of(at),
+                        read.parent_of(at),
+                        read.field_of(at),
+                    )
+                })
+                .collect::<Vec<_>>();
+            if demand == TokenDemand::NodesOnly {
+                assert_eq!(read.node_count(), read.element_count());
+                nodes = records;
+            } else {
+                assert!(usize::from(read.element_count()) > nodes.len());
+                assert_eq!(nodes, records, "{source}");
+            }
+        }
+        let expected = match source {
+            "function f(x: number) { return x; }" => &[(11, Field::Params)][..],
+            "const g = (x: number) => x;" => &[(11, Field::Params), (25, Field::Body)][..],
+            "class C extends B {}" => &[(16, Field::SuperClass)][..],
+            _ => &[],
+        };
+        for &(start, role) in expected {
+            assert!(
+                nodes.iter().any(
+                    |&(kind, span, _, field)| kind == Kind::Node(Node::Identifier)
+                        && u32::from(span.start) == start
+                        && field == FieldCode::from(role)
+                ),
+                "{source}: {nodes:?}"
+            );
         }
     }
+}
+
+#[test]
+fn unwanted_fields_skip_classification_in_both_modes() {
+    let log = OxcPassLog::default();
+    let adapter = recording_adapter(&log);
+    let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
+    let mut scratch = adapter.scratch();
+    let kinds = Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT);
+    let source = b"function f(x: number) { return x + 1; }";
+    let mut request = contract::request(source, "sample.ts");
+    request.fields = FieldRequest::Unwanted;
+    for demand in [TokenDemand::WithTokens, TokenDemand::NodesOnly] {
+        let writer = tree.projected_writer(kinds, demand, source.len().into());
+        contract::read(&adapter, writer, &mut scratch, &request).expect("function");
+        let read = writer.finished();
+        assert_eq!(read.field_of(1.into()), FieldCode::from(Field::None));
+        assert!(
+            !log.completed()
+                .iter()
+                .any(|point| <&str>::from(*point).ends_with(".classify"))
+        );
+    }
+}
+
+#[test]
+fn shorthand_default_has_canonical_nodes_tokens_and_flow() {
+    let adapter = recording_adapter(&OxcPassLog::default());
+    let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
+    let mut scratch = adapter.scratch();
+    let kinds = Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT);
+    let source = b"const { x = 1 } = obj;";
+    let writer = tree.projected_writer(kinds, TokenDemand::WithTokens, source.len().into());
+    read_analyzed(
+        &adapter,
+        writer,
+        &mut scratch,
+        Dialect::TypeScript,
+        &contract::request(source, "sample.ts"),
+    )
+    .expect("binding");
+    let read = writer.finished();
+    let nodes = [
+        (Node::Program, 0, 22, 0, 0, Field::None),
+        (Node::VariableDeclaration, 0, 22, 0, 0, Field::Body),
+        (Node::VariableDeclarator, 6, 21, 1, 2, Field::Declarations),
+        (Node::ObjectPattern, 6, 15, 2, 0, Field::Id),
+        (Node::Property, 8, 13, 3, 2, Field::Properties),
+        (Node::AssignmentPattern, 8, 13, 4, 0, Field::Value),
+        (Node::Identifier, 8, 9, 5, 0, Field::Left),
+        (Node::Literal, 12, 13, 5, 4, Field::Right),
+        (Node::Identifier, 8, 9, 4, 1, Field::Key),
+        (Node::Identifier, 18, 21, 2, 4, Field::Init),
+    ];
+    assert_eq!(usize::from(read.node_count()), nodes.len());
+    for (index, (kind, start, end, parent, ordinal, field)) in nodes.into_iter().enumerate() {
+        let at = Position::from(u32::try_from(index).expect("small fixture"));
+        assert_eq!(
+            syntax_types::kind_of(read.kind_of(at)),
+            Kind::Node(kind),
+            "{index}"
+        );
+        assert_eq!(read.span_of(at), contracts::span(start, end), "{index}");
+        assert_eq!(read.parent_of(at), parent.into(), "{index}");
+        assert_eq!(read.ordinal_of(at), ordinal.into(), "{index}");
+        assert_eq!(read.field_of(at), FieldCode::from(field), "{index}");
+    }
+    let tokens = [
+        (0, 5, 1, 0),
+        (5, 6, 1, 1),
+        (6, 7, 3, 0),
+        (7, 8, 3, 1),
+        (8, 9, 6, 0),
+        (9, 10, 5, 1),
+        (10, 11, 5, 2),
+        (11, 12, 5, 3),
+        (12, 13, 7, 0),
+        (13, 14, 3, 3),
+        (14, 15, 3, 4),
+        (15, 16, 2, 1),
+        (16, 17, 2, 2),
+        (17, 18, 2, 3),
+        (18, 21, 9, 0),
+        (21, 22, 1, 3),
+    ];
+    assert_eq!(
+        usize::from(read.element_count()),
+        nodes.len() + tokens.len()
+    );
+    for (index, (start, end, parent, ordinal)) in tokens.into_iter().enumerate() {
+        let at = Position::from(u32::try_from(nodes.len() + index).expect("small fixture"));
+        assert_eq!(read.span_of(at), contracts::span(start, end), "{index}");
+        assert_eq!(read.parent_of(at), parent.into(), "{index}");
+        assert_eq!(read.ordinal_of(at), ordinal.into(), "{index}");
+    }
+    assert_shorthand_flow(&scratch.walk);
+}
+
+/// Oxc emits the key before the default, so semantic ID order differs from writer order.
+fn assert_shorthand_flow(walk: &WalkBuffers) {
+    let flow = &walk.flow;
+    assert_eq!(
+        flow.members
+            .iter()
+            .map(|member| (u32::from(member.node), u32::from(member.block)))
+            .collect::<Vec<_>>(),
+        [
+            (0, 1),
+            (1, 1),
+            (2, 1),
+            (3, 1),
+            (4, 1),
+            (8, 1),
+            (5, 1),
+            (6, 1),
+            (7, 1),
+            (9, 1)
+        ]
+    );
+    assert_eq!(
+        flow.steps
+            .iter()
+            .map(|step| (
+                u32::from(step.node),
+                u32::from(step.block),
+                u32::from(step.ordinal)
+            ))
+            .collect::<Vec<_>>(),
+        [(1, 1, 0)]
+    );
+    assert_eq!(
+        walk.semantics
+            .references
+            .iter()
+            .map(|reference| u32::from(reference.at))
+            .collect::<Vec<_>>(),
+        [9]
+    );
 }
 
 #[test]
@@ -415,10 +619,7 @@ fn mixed_children_have_exact_positions_and_fields() {
         assert_eq!(read.parent_of(at), parent.into());
         assert_eq!(read.ordinal_of(at), ordinal.into());
         assert_eq!(read.field_of(at), FieldCode::from(field));
-        assert_eq!(
-            read.span_of(at),
-            crate::fixtures::contracts::span(start, start + 1)
-        );
+        assert_eq!(read.span_of(at), contracts::span(start, start + 1));
         assert_eq!(read.decoded_of(at), TokenText::AsWritten);
     }
 }
@@ -482,4 +683,159 @@ fn interrupted_write_and_malformed_suffix_do_not_leak_into_the_next_file() {
     assert_eq!(usize::from(read.element_count()), 1);
     assert_eq!(read.diagnostics().len(), 0);
     assert_eq!(scratch.walk.semantics.references.len(), 0);
+}
+
+#[test]
+fn parameter_decorators_keep_literal_and_identifier_owners() {
+    let adapter = recording_adapter(&OxcPassLog::default());
+    let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
+    let mut scratch = adapter.scratch();
+    let kinds = Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT);
+    let source = r#"class C { a(@dec('x') p: string) {} b(@dec("x") p: string) {} c(@d\u0065c('x') p = 1) {} }"#;
+    let writer = tree.projected_writer(kinds, TokenDemand::WithTokens, source.len().into());
+    contract::read(
+        &adapter,
+        writer,
+        &mut scratch,
+        &contract::request(source.as_bytes(), "a.ts"),
+    )
+    .expect("decorators");
+    let read = writer.finished();
+    let mut seen = Vec::new();
+    for index in usize::from(read.node_count())..usize::from(read.element_count()) {
+        let at = Position::from(u32::try_from(index).expect("small fixture"));
+        let span = read.span_of(at);
+        let start = usize::try_from(u32::from(span.start)).expect("start");
+        let end = usize::try_from(u32::from(span.end)).expect("end");
+        let text = source.get(start..end).expect("token");
+        let parent = read.parent_of(at);
+        let kind = syntax_types::kind_of(read.kind_of(parent));
+        match text {
+            "@" => assert_eq!(kind, Kind::Node(Node::Decorator)),
+            "dec" | r"d\u0065c" => {
+                assert_eq!(kind, Kind::Node(Node::Identifier));
+                if text != "dec" {
+                    assert_eq!(
+                        read.property_of(parent, COOKED_VALUE),
+                        PropertyText::Recorded("dec".into())
+                    );
+                }
+            }
+            "'x'" | "\"x\"" => {
+                assert_eq!(kind, Kind::Node(Node::Literal));
+                assert_eq!(
+                    read.property_of(parent, COOKED_VALUE),
+                    PropertyText::Recorded("x".into())
+                );
+            }
+            _ => continue,
+        }
+        seen.push(text);
+    }
+    assert_eq!(
+        seen,
+        [
+            "@",
+            "dec",
+            "'x'",
+            "@",
+            "dec",
+            "\"x\"",
+            "@",
+            r"d\u0065c",
+            "'x'"
+        ]
+    );
+}
+
+#[test]
+fn equivalent_decorators_share_expression_shapes() {
+    let source = r#"class C { a(@dec('x') p: string) {} b(@dec("x") p: string) {} c(@d\u0065c('x') p: string) {} d(@dec('y') p: string) {} }"#;
+    let reading = contracts::probe(QuietKit, QuietKit)
+        .reading::<ExpressionShape>("sample.ts".into(), SampleText(source))
+        .expect("shape rows");
+    let shape = |text: &str| {
+        let start = u32::try_from(source.find(text).expect("decorator")).expect("offset") + 1;
+        let end = start + u32::try_from(text.len()).expect("length");
+        reading
+            .rows
+            .iter()
+            .find_map(|row| match row.as_slice() {
+                [_, Cell::Node(class), _, Cell::Span(from, to)]
+                    if from.column == start && to.column == end =>
+                {
+                    Some(*class)
+                }
+                _ => None,
+            })
+            .expect("decorator class")
+    };
+    let first = shape("@dec('x')");
+    assert_eq!(first, shape("@dec(\"x\")"));
+    assert_eq!(first, shape(r"@d\u0065c('x')"));
+    assert_ne!(first, shape("@dec('y')"));
+}
+
+#[test]
+fn jsx_attribute_names_preserve_boolean_and_null_tokens() {
+    let adapter = recording_adapter(&OxcPassLog::default());
+    let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
+    let mut scratch = adapter.scratch();
+    let kinds = Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT);
+    let source = b"const el = <div true false null class />;";
+    let writer = tree.projected_writer(kinds, TokenDemand::WithTokens, source.len().into());
+    contract::read(
+        &adapter,
+        writer,
+        &mut scratch,
+        &contract::request(source, "a.tsx"),
+    )
+    .expect("JSX");
+    let read = writer.finished();
+    let names = (usize::from(read.node_count())..usize::from(read.element_count()))
+        .map(|index| Position::from(u32::try_from(index).expect("small fixture")))
+        .filter(|&at| {
+            syntax_types::kind_of(read.kind_of(read.parent_of(at)))
+                == Kind::Node(Node::JSXIdentifier)
+        })
+        .map(|at| syntax_types::kind_of(read.kind_of(at)))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        names,
+        [
+            Token::JsxIdentifier,
+            Token::Boolean,
+            Token::Boolean,
+            Token::Null,
+            Token::JsxIdentifier
+        ]
+        .map(Kind::Token)
+    );
+}
+
+#[test]
+fn incomplete_template_cannot_own_invalid_utf8_suffix() {
+    let adapter = recording_adapter(&OxcPassLog::default());
+    let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
+    let mut scratch = adapter.scratch();
+    let kinds = Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT);
+    let source = b"`hello\xff";
+    let writer = tree.projected_writer(kinds, TokenDemand::WithTokens, source.len().into());
+    contract::read(
+        &adapter,
+        writer,
+        &mut scratch,
+        &contract::request(source, "a.ts"),
+    )
+    .expect("malformed template");
+    let read = writer.finished();
+    let last =
+        Position::from(u32::try_from(usize::from(read.element_count()) - 1).expect("suffix"));
+    assert_eq!(
+        syntax_types::kind_of(read.kind_of(last)),
+        Kind::Extra(Extra::Error)
+    );
+    assert_eq!(read.span_of(last), contracts::span(6, 7));
+    assert_eq!(read.parent_of(last), 0.into());
+    assert_eq!(read.span_of(0.into()), contracts::span(0, 7));
 }

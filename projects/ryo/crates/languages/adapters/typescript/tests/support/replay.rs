@@ -184,6 +184,7 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
     );
     register_writers(&mut suite, &root)?;
     ryo_replay::row_cases!(suite,root,Provider,Relation;
+    FlowMember at "ryo_typescript::domain::buffers::service::BuffersService.reset_after_file" => ("worker.reset.flow", "flow_member", "input.ts"),
     StringLiteral at "ryo_typescript::domain::buffers::service::BuffersService.reset_after_file" => ("worker.reset","string_literal","input.ts"),
     );
     suite.finish()
