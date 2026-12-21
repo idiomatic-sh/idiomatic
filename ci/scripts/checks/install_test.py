@@ -643,8 +643,8 @@ def check_selections(planner, name, product, profile, groups):
     if name in {"check-release-tests", "crate"}:
         plan = planner.run(Request("workflow_dispatch", product))
         if name == "crate":
-            return [(profile, row["groups"] + ",test-benches,test-bdd,test-default") for row in plan.shards()]
-        return [(profile, planner.workspace_rows(plan)[0]["tests"]), (profile, "smoke")]
+            return [(profile, row["groups"] + ",test-benches,test-bdd") for row in plan.shards()]
+        return [(profile, row["suite"]) for row in planner.release_test_rows(plan)]
     return [(profile, groups)]
 
 

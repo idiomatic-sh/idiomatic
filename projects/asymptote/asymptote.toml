@@ -95,7 +95,7 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "check-all-targets"
-groups = ["check", "cross-os"]
+groups = ["check"]
 run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "check-all-targets"]
 timeout-seconds = 3600
 

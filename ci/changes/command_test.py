@@ -22,6 +22,7 @@ def test_a_pull_request_s_products_and_skips_are_printed(capsys, monkeypatch) ->
         "products=[]",
         "lint_products=[]",
         "workspaces=[]",
+        "release_tests=[]",
         "crates=[]",
         "perf_products=[]",
         'skips=["check-lint","check-dylint","check-cross-os","check-coverage","check-release-gates","check-release-tests","check-msrv","crate","check-perf"]',
@@ -31,8 +32,8 @@ def test_a_pull_request_s_products_and_skips_are_printed(capsys, monkeypatch) ->
 def test_product_prose_reaches_only_the_lint_matrix(capsys, monkeypatch) -> None:
     monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
     assert command.run(["--event=pull_request"], job("projects/ryo/docs/guide.md")) == 0
-    assert capsys.readouterr().out.splitlines()[:5] == [
-        "products=[]", 'lint_products=["ryo"]', "workspaces=[]", "crates=[]", "perf_products=[]",
+    assert capsys.readouterr().out.splitlines()[:6] == [
+        "products=[]", 'lint_products=["ryo"]', "workspaces=[]", "release_tests=[]", "crates=[]", "perf_products=[]",
     ]
 
 
@@ -44,7 +45,8 @@ def test_a_ryo_only_pull_request_selects_only_affected_ryo_crates(capsys, monkey
     assert printed.splitlines() == [
         'products=["ryo"]',
         'lint_products=["ryo"]',
-        'workspaces=[{"product":"ryo","msrv":"1.97","tests":"linux-check","packages":"idiomatic-sh-ryo-engine,idiomatic-sh-ryo"}]',
+        'workspaces=[{"product":"ryo","msrv":"1.97","packages":"idiomatic-sh-ryo-engine,idiomatic-sh-ryo"}]',
+        'release_tests=[{"product":"ryo","suite":"linux-check"},{"product":"ryo","suite":"smoke"}]',
         'crates=[{"product":"ryo","groups":"crate/engine","package":"idiomatic-sh-ryo-engine","macos_groups":"cross-os","first":true,"macos_writer":true},'
         '{"product":"ryo","groups":"crate/cli","package":"idiomatic-sh-ryo","macos_groups":"cross-os","first":false,"macos_writer":false}]',
         'perf_products=["ryo"]',
@@ -61,7 +63,8 @@ def test_on_github_actions_they_are_the_step_s_outputs(tmp_path, monkeypatch) ->
         "before=1",
         'products=["tastemaker"]',
         'lint_products=["tastemaker"]',
-        'workspaces=[{"product":"tastemaker","msrv":"1.97","tests":"linux-check","packages":""}]',
+        'workspaces=[{"product":"tastemaker","msrv":"1.97","packages":""}]',
+        'release_tests=[{"product":"tastemaker","suite":"linux-check"},{"product":"tastemaker","suite":"smoke"}]',
         'crates=[{"product":"tastemaker","groups":"crate/core","package":"idiomatic-sh-tastemaker-core","macos_groups":"cross-os","first":true,"macos_writer":true},'
         '{"product":"tastemaker","groups":"crate/cli","package":"idiomatic-sh-tastemaker","macos_groups":"cross-os","first":false,"macos_writer":false}]',
         "perf_products=[]",

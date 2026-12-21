@@ -9,7 +9,7 @@ It runs the same on a laptop and in CI: `uv run ci/changes/command.py --help`.
     uv run ci/changes/command.py --event=pull_request --product= --base=main
     uv run ci/changes/command.py --event=workflow_dispatch --product=tastemaker
 
-It emits JSON for the product, workspace, crate shard and performance matrices and allowed skips.
+It emits JSON for the product, workspace, release test, crate shard and performance matrices and allowed skips.
 On GitHub Actions it writes the same lines as the step's outputs.
 """
 
@@ -56,6 +56,7 @@ def run(argv: list[str], job: UseCase) -> int:
         ("products", list(plan.products)),
         ("lint_products", list(plan.lint_products)),
         ("workspaces", job.workspace_rows(plan)),
+        ("release_tests", job.release_test_rows(plan)),
         ("crates", job.crate_rows(plan)),
         ("perf_products", list(plan.perf_products)),
         ("skips", list(plan.skips)),

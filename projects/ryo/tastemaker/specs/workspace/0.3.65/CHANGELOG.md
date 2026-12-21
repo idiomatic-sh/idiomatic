@@ -1,3 +1,7 @@
+## 0.3.65
+
+Use rust-product 0.2.8 for cross-platform testing.
+
 ## 0.3.64
 
 Bump ryo workspace version to 0.3.4.

@@ -11,7 +11,7 @@ templates = [
   { template = "idiomatic.arch/unchecked@0.1.0", file = "release-plz.toml", description = "The release pull request's configuration." },
   { template = "idiomatic.arch/tastemaker-lock@0.1.0", file = "tastemaker.lock", description = "The product manifest's resolved lockfile." },
   { template = "idiomatic.arch/product-readme@0.1.0", file = "README.md", params = { product = { param = "product" } }, description = "The product's README: what it is for, how to install it and one checked command line example." },
-  { template = "idiomatic.arch/asymptote-config@0.17.0", file = "asymptote.toml", params = { cli = { param = "cli" } }, description = "The tools whose findings the product's asymptote lock ratchets." },
+  { template = "idiomatic.arch/asymptote-config@0.18.0", file = "asymptote.toml", params = { cli = { param = "cli" } }, description = "The tools whose findings the product's asymptote lock ratchets." },
   { template = "idiomatic.arch/asymptote-lock@0.1.0", file = ".asymptote/operations/{operation}.lock", count = { min = 0 }, description = "One of the lock files asymptote writes: the findings accepted for one operation." },
 ]
 
