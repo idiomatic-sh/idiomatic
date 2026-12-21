@@ -42,18 +42,12 @@ spec = "idiomatic.ryo.kernel/kernel"
 include = ["crates/kernel"]
 
 [[specs]]
-spec = "idiomatic.arch/domain-crate"
-params = { surface = "domain" }
-include = ["crates/engine"]
+spec = "idiomatic.ryo/execution"
+include = ["crates"]
 
 [[specs]]
 spec = "idiomatic.ryo.language/language-contract"
 include = ["crates/languages/interface"]
-
-[[specs]]
-spec = "idiomatic.arch/nu-hex"
-params = { adapter-packages = [], domain-libraries = [] }
-include = ["crates/workflows/{workflow}"]
 
 [[specs]]
 spec = "idiomatic.ryo.language/language-crate"

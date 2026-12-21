@@ -1,0 +1,47 @@
+description = "The execution engine and the workflows that expose it to the SDK."
+why = """
+The engine is a domain crate. Every workflow owns a hexagonal boundary.
+Choose the two designs together because the workflows compose the engine's services.
+Adopt domain-crate 0.4.56 and nu-hex 0.7.27 once the engine and workflows use small
+environment witnesses. The product workspace selects the matching Rust policy.
+"""
+closed = false
+specs = [
+  { spec = "idiomatic.arch/domain-crate@0.4.55", params = { surface = "domain" }, include = ["engine"], description = "Keep the execution engine independent of workflow policy." },
+  { spec = "idiomatic.arch/nu-hex@0.7.26", params = { adapter-packages = [], domain-libraries = [] }, include = ["workflows/{workflow}"], description = "Discover every workflow with its own contracts, components and proofs." },
+]
+
+[given]
+at = "crates"
+files.'crates/engine/src/lib.rs' = 'pub mod factory;'
+files.'crates/workflows/query/src/lib.rs' = 'pub mod factory;'
+
+[[scenarios]]
+id = "new-workflow"
+scenario = "The engine and every workflow require their own package manifest."
+given.files.'crates/workflows/inspect/src/lib.rs' = 'pub mod factory;'
+then.only = ["idiomatic.arch/rust-crate/cargo-package#count"]
+then.findings = [
+  { rule = "idiomatic.arch/rust-crate/cargo-package#count", path = "crates/engine" },
+  { rule = "idiomatic.arch/rust-crate/cargo-package#count", path = "crates/workflows/query" },
+  { rule = "idiomatic.arch/rust-crate/cargo-package#count", path = "crates/workflows/inspect" },
+]
+
+[[scenarios]]
+id = "closed-concepts"
+scenario = "Both kinds of concept retain their closed roles."
+given.files.'crates/engine/src/evaluate/helper.rs' = 'struct Helper;'
+given.files.'crates/workflows/query/src/domain/text/helper.rs' = 'struct Helper;'
+then.only = ["idiomatic.arch/domain-structure/role-filenames", "idiomatic.arch/nu-hex/role-filenames"]
+then.findings = [
+  { rule = "idiomatic.arch/domain-structure/role-filenames", path = "crates/engine/src/evaluate/helper.rs" },
+  { rule = "idiomatic.arch/nu-hex/role-filenames", path = "crates/workflows/query/src/domain/text/helper.rs" },
+]
+
+[[scenarios]]
+id = "domain-roles"
+scenario = "Named concepts organize their data in types.rs under the appropriate domain."
+given.files.'crates/engine/src/evaluate/types.rs' = 'pub struct Value;'
+given.files.'crates/workflows/query/src/domain/text/types.rs' = 'pub struct Text;'
+then.only = ["idiomatic.arch/domain-structure/role-filenames", "idiomatic.arch/nu-hex/role-filenames"]
+then.findings = []
