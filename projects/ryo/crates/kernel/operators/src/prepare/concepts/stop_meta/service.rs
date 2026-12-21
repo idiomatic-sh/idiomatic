@@ -3,7 +3,6 @@ use super::interface::StopMetaServicePort;
 use crate::compare::types::{Comparator, Membership, Scalar};
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::{CountMark, CountedRows, FileDomain};
-use crate::operator_catalog::concepts::select_execution::schema::Fallibility;
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::constants::{
     STOP_FLAG_BASE_FACT, STOP_FLAG_FACT_WORDS, STOP_FLAG_FILE, STOP_FLAG_KIND,
@@ -271,10 +270,7 @@ fn compute_stop_flags(nodes: &[BoundNode], bound: &BoundNode) -> StopFlags {
     {
         flags.0 |= STOP_FLAG_BASE_FACT.0;
     }
-    // A missing word cannot prove emptiness before a fallible operand runs.
-    if let Some(test) = select_condition(bound)
-        && Fallibility::from(test) == Fallibility::Pure
-    {
+    if let Some(test) = select_condition(bound) {
         if has_file_stop(test, bound.profile.file_domain) == Presence::Present {
             flags.0 |= STOP_FLAG_FILE.0;
         }
