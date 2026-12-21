@@ -59,6 +59,18 @@ phase-diagnostic = []
 workspace = true
 
 [[test]]
+name = "command_line"
+
+[[test]]
+name = "command_tree"
+
+[[test]]
+name = "readme"
+
+[[test]]
+name = "replay"
+
+[[test]]
 name = "smoke"
 test = false   # installs the crate with Cargo: run when named (tool `smoke`)
 

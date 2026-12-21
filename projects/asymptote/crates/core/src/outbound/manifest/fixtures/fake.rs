@@ -2,7 +2,7 @@
 
 use crate::outbound::manifest::errors::ManifestError;
 use crate::outbound::manifest::interface::ManifestPort;
-use crate::outbound::manifest::types::{HookTable, Products};
+use crate::outbound::manifest::types::{HookTable, ManifestText, Products};
 use asymptote_values::domain::manifest::types::{
     Argument, Argv, Fix, Group, Hook, HookName, Manifest, Output, ProductRoot, Seconds, Tool,
 };
@@ -67,6 +67,22 @@ impl ManifestPort for ManifestFake {
 
     fn read(&self, _root: &ProductRoot) -> Result<Manifest, ManifestError> {
         Ok(self.manifest.clone())
+    }
+
+    fn parse(&self, text: &ManifestText) -> Result<Manifest, ManifestError> {
+        let table: toml::Table = toml::from_str(&text.0).map_err(|error| ManifestError::Shape {
+            path: "<in-memory>".into(),
+            reason: error.to_string(),
+        })?;
+        let mut parsed = self.manifest.clone();
+        if let Some(entries) = table.get("members").and_then(toml::Value::as_array) {
+            parsed.members = entries
+                .iter()
+                .filter_map(toml::Value::as_str)
+                .map(|item| asymptote_values::domain::manifest::types::Member(item.into()))
+                .collect();
+        }
+        Ok(parsed)
     }
 
     fn members(&self, _root: &ProductRoot) -> Result<Products, ManifestError> {

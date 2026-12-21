@@ -211,7 +211,9 @@ fn rewritten(root: &ProductRoot, operations: &std::path::Path) -> Result<Value, 
                 .into(),
         );
         let text = std::fs::read_to_string(&path).expect("its text");
-        let operation = adapter(root).parse(&id, &OperationText(text.as_str().into()))?;
+        let input = OperationText(text.as_str().into());
+        same &= adapter(root).address(&input) == id;
+        let operation = adapter(root).parse(&id, &input)?;
         adapter(root).append(&operation)?;
         same &= std::fs::read_to_string(operations.join(format!("{}.lock", id.0)))
             .is_ok_and(|again| again == text);

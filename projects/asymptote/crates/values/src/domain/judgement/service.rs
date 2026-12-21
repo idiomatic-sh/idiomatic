@@ -34,7 +34,8 @@ pub fn compare(violations: &[Violation], accepted: &[Record], runs: &[Run]) -> J
     // Each key's allowance, summed over its records, and the first record that accepts it.
     let mut allowance: BTreeMap<&Key, (u32, &Record)> = BTreeMap::new();
     for record in accepted {
-        allowance.entry(&record.key).or_insert((0_u32, record)).0 += record.count.0;
+        let entry = allowance.entry(&record.key).or_insert((0_u32, record));
+        entry.0 = entry.0.saturating_add(record.count.0);
     }
     // First at the record's own path: the allowance a key's sightings use, the sightings beyond it, and the records
     // reported fewer times than they accept.

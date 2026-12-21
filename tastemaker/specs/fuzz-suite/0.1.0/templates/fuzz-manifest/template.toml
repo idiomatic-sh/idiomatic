@@ -1,0 +1,56 @@
+description = "The isolated, unpublished cargo-fuzz package."
+why = "Every target is a binary outside the product workspace and has no Cargo test, documentation or benchmark harness."
+content = '''
+[package]
+{% if scaffold | default(false) %}
+name = "parser-fuzz"
+version = "0.0.0"
+edition = "2024"
+{% endif %}
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+{% for target in captures.target | default([]) %}
+[[bin]]
+name = "{{ target }}"
+path = "fuzz_targets/{{ target }}.rs"
+test = false
+doc = false
+bench = false
+{% endfor %}
+'''
+
+[given]
+file = "Cargo.toml"
+
+[[scenarios]]
+id = "isolated"
+scenario = "The package owns a workspace."
+given.files.'Cargo.toml' = '''
+[package]
+publish = false
+[package.metadata]
+cargo-fuzz = true
+[workspace]
+[dependencies]
+libfuzzer-sys = "0.4"
+'''
+
+[[scenarios]]
+id = "leaked"
+scenario = "Omitting the workspace boundary fails."
+given.files.'Cargo.toml' = '''
+[package]
+publish = false
+[package.metadata]
+cargo-fuzz = true
+[dependencies]
+libfuzzer-sys = "0.4"
+'''
+then.findings = [{ rule = "#template", path = "Cargo.toml" }]

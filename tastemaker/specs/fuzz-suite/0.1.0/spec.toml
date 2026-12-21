@@ -1,0 +1,61 @@
+description = "A standalone cargo-fuzz workspace with one binary per parser or protocol under test."
+why = "Fuzzer instrumentation and libFuzzer belong only to nightly runs. The product builds and tests without their dependencies."
+rules = [
+  { rule = "fuzz-entry", include = ["fuzz_targets/*.rs"], description = "Each binary registers a parser with libFuzzer." },
+]
+templates = [
+  { template = "fuzz-manifest", file = "Cargo.toml", description = "An unpublished Cargo workspace registering every discovered target." },
+  { template = "idiomatic.arch/cargo-lock@0.1.0", file = "Cargo.lock", count = { min = 0 }, description = "Cargo writes the lock on the first fuzz build." },
+  { template = "fuzz-target", file = "fuzz_targets/{target}.rs", description = "One in-memory libFuzzer entry point." },
+]
+
+[given]
+files.'Cargo.toml' = '''
+[package]
+name = "demo-fuzz"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+
+[[bin]]
+name = "parser"
+path = "fuzz_targets/parser.rs"
+test = false
+doc = false
+bench = false
+'''
+
+[[scenarios]]
+id = "standalone"
+scenario = "An independent fuzz workspace declares its binary."
+given.files.'fuzz_targets/parser.rs' = '''
+#![no_main]
+use libfuzzer_sys::fuzz_target;
+fuzz_target!(|data: &[u8]| { drop(parse(data)); });
+'''
+
+[[scenarios]]
+id = "empty"
+scenario = "Every suite has at least one target."
+then.findings = [{ rule = "#count", path = "." }]
+
+[[scenarios]]
+id = "unregistered"
+scenario = "A second target must also have a Cargo binary."
+given.files.'fuzz_targets/parser.rs' = '''
+#![no_main]
+use libfuzzer_sys::fuzz_target;
+fuzz_target!(|data: &[u8]| { drop(parse(data)); });
+'''
+given.files.'fuzz_targets/other.rs' = '''
+#![no_main]
+use libfuzzer_sys::fuzz_target;
+fuzz_target!(|data: &[u8]| { drop(read(data)); });
+'''
+then.findings = [{ rule = "#template", path = "Cargo.toml" }, { rule = "#template", path = "Cargo.toml" }]

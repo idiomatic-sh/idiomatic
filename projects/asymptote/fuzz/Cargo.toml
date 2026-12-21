@@ -1,0 +1,36 @@
+[package]
+name = "asymptote-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+asymptote_core = { package = "idiomatic-sh-asymptote-core", path = "../crates/core" }
+asymptote_values = { package = "idiomatic-sh-asymptote-values", path = "../crates/values" }
+
+[[bin]]
+name = "lock_toml"
+path = "fuzz_targets/lock_toml.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "manifest_toml"
+path = "fuzz_targets/manifest_toml.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "wire_reports"
+path = "fuzz_targets/wire_reports.rs"
+test = false
+doc = false
+bench = false

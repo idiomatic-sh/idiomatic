@@ -57,6 +57,32 @@ pub const CASES: &[Case<Input, Value, Failure>] = &[
 ///
 /// When the implementation breaks the contract.
 pub fn check(adapter: &impl LockPort) {
+    let lf = OperationText("version = 1\n".into());
+    let crlf = OperationText("version = 1\r\n".into());
+    assert_eq!(
+        adapter.address(&lf),
+        adapter.address(&crlf),
+        "checkout line endings preserve the address"
+    );
+    assert_ne!(
+        adapter.address(&lf),
+        adapter.address(&OperationText::default()),
+        "different operation text changes the address"
+    );
+    let empty_op = OperationText("version = 1\nparents = []\n".into());
+    let empty_id = adapter.address(&empty_op);
+    assert_eq!(
+        adapter.parse(&empty_id, &empty_op),
+        Ok(Operation {
+            parents: Vec::new(),
+            covers: Vec::new(),
+            accepted: Vec::new(),
+            removed: Vec::new(),
+            perf: Vec::new(),
+            perf_removed: Vec::new(),
+        }),
+        "parsing an operation at its own content address succeeds"
+    );
     run(
         CASES,
         Word::Succeeds,

@@ -23,3 +23,8 @@ __pycache__/
 /projects/ryo/crates/benchmark/results/
 /tools/perf/e2e-gate/runner/Cargo.lock
 /tools/perf/e2e-gate/runner/target/
+
+# Nightly cargo-fuzz output. Minimized regressions live with the crate fixtures.
+/projects/*/fuzz/artifacts/
+/projects/*/fuzz/corpus/
+/projects/*/fuzz/coverage/

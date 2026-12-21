@@ -53,6 +53,11 @@ fn id_of(hash: &blake3::Hash) -> Id {
     Id(hex.get(..ID_BYTES * 2).unwrap_or(hex.as_str()).into())
 }
 
+/// Git can check out CRLF, but the lock addresses and parses LF bytes.
+fn canonical(text: &OperationText) -> OperationText {
+    OperationText(text.0.replace(CRLF, LF).into())
+}
+
 /// The content address of `text`.
 fn address(text: &OperationText) -> OperationId {
     OperationId(blake3::hash(text.0.as_bytes()).to_hex().as_str().into())
@@ -111,8 +116,7 @@ impl LockTomlAdapter {
 
     /// The operation `text` holds, refused unless its LF bytes hash to the `id` it was found under.
     fn named(&self, id: &OperationId, text: &OperationText) -> Result<Operation, LockError> {
-        // Git may check a text file out with CRLF; an operation is addressed by its LF bytes whatever the checkout.
-        let canonical = OperationText(text.0.replace(CRLF, LF).into());
+        let canonical = canonical(text);
         let actual = address(&canonical);
         if &actual != id {
             return Err(LockError::Address {
@@ -202,6 +206,10 @@ impl LockPort for LockTomlAdapter {
             })
             .collect::<Result<BTreeMap<_, _>, LockError>>()?;
         Ok(Operations(operations))
+    }
+
+    fn address(&self, text: &OperationText) -> OperationId {
+        address(&canonical(text))
     }
 
     fn parse(&self, id: &OperationId, text: &OperationText) -> Result<Operation, LockError> {

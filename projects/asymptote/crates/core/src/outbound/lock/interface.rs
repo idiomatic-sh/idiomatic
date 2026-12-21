@@ -22,6 +22,9 @@ pub trait LockPort: std::fmt::Debug + Send + Sync {
     /// `Unreadable`, `Malformed` or `Address` when one cannot be read, parsed or verified.
     fn read(&self) -> Result<Operations, LockError>;
 
+    /// The BLAKE3 address of the operation text after normalizing CRLF to LF.
+    fn address(&self, text: &OperationText) -> OperationId;
+
     /// One operation as another revision holds it, verified against `id`.
     ///
     /// # Errors

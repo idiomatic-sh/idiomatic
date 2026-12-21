@@ -202,7 +202,7 @@ pub fn relocate(
                     ..relocated.record.clone()
                 })
         });
-        target.count.0 += relocated.count.0;
+        target.count.0 = target.count.0.saturating_add(relocated.count.0);
         let original = originals
             .get(&relocated.record.id)
             .map_or_else(|| relocated.record.clone(), |original| (*original).clone());

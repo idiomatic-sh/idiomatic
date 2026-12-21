@@ -44,6 +44,7 @@ tracing-subscriber = { version = "=0.3.23", default-features = false, features =
 trycmd = "=0.15.11"
 
 [workspace.lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }
 unsafe_code = "forbid"
 # An unknown lint is reported without a source span, which clippy-sarif drops; fail instead.
 unknown_lints = "deny"
