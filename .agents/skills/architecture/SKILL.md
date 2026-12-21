@@ -18,6 +18,8 @@ Start in the workspace that owns the change. Read its `tastemaker.toml` and run 
 
 **Keep designs canonical and closed.** Only domain needs determine which features exist. A crate may have no collections. Once a collection exists its contract, items and proofs follow the spec. Never offer a choice of architecture, wiring path or test obligation.
 
+**Name concepts, never tools, libraries, or infrastructure.** Name modules, ports, services, suites, and jobs after the capability or domain concept (`diff`, `unit_test`, `fuzz`, `mutation`, `model_check`, `secrets`), never after the tool or infrastructure backing it today; tool names live solely inside the implementing adapter. See [interface ownership](../interface-ownership/SKILL.md#define-the-contract).
+
 **Let related implementations evolve independently.** Use TM to repeat the required structure. Similar factories can stay local. Share Rust code only when it represents one concept with a common owner and a reason to change together. Before extracting it, name the invariant every consumer must preserve.
 
 **The final caller chooses the graph.** Depend on the consumer's contract (DIP). Supply the chosen instance through `factory::new` (DI). The domain or domain-adapter entry forwards every argument unchanged to one crate-private component factory. Expose each independently selected dependency through its contract and its own `factory::new`, including nested services and executable items. Keep concrete implementations private. Only the composition root chooses which implementations, settings and instruments to inject.
