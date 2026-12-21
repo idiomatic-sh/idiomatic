@@ -296,7 +296,7 @@ fn scope_files(
         }
         let covered = |list: &[Item<'_>]| {
             list.iter().any(|item| match item {
-                // ignore: idiomatic.arch/no-unwrap-or-on-lookup - `hit` holds one flag per glob of the same compiled set that gives `position`, so the lookup never misses; the flag table is the hot loop of reaching, and a set in its place would cost every file
+                // tastemaker-ignore[idiomatic.arch/no-unwrap-or-on-lookup]: `hit` holds one flag per glob of the same compiled set that gives `position`, so the lookup never misses; the flag table is the hot loop of reaching, and a set in its place would cost every file
                 Item::Glob(position) => hit.get(position.0).copied().unwrap_or(false),
                 Item::Whole => true,
                 Item::Alone(resolved) => {

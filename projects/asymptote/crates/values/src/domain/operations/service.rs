@@ -1,4 +1,4 @@
-// ignore: idiomatic.arch/file-length - the concept spec places one service.rs per concept, and the steps of the fold (links, validate, reconcile, descends, snapshot) read one operation graph; perf's service imports this concept's types, so moving a step there is an import cycle between the two concepts
+// tastemaker-ignore[idiomatic.arch/file-length]: the concept spec places one service.rs per concept, and the steps of the fold (links, validate, reconcile, descends, snapshot) read one operation graph; perf's service imports this concept's types, so moving a step there is an import cycle between the two concepts
 //! The `operations` service: the fold of an operation graph, with no IO and no ports.
 //!
 //! Descendant decisions supersede ancestor ones; a concurrent removal beats an acceptance, so uncertainty fails

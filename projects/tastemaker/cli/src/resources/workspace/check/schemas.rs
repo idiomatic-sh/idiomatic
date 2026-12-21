@@ -1,4 +1,4 @@
-// ignore: idiomatic.arch/file-length - the command's wire shapes of one report: its arguments into the request, and the report out as text, JSON and a SARIF 2.1.0 log, each converted from the same findings with the same suppressions and fingerprints; the command spec places one schemas.rs for a command, the one file its wire shapes are converted in.
+// tastemaker-ignore[idiomatic.arch/file-length]: the command's wire shapes of one report: its arguments into the request, and the report out as text, JSON and a SARIF 2.1.0 log, each converted from the same findings with the same suppressions and fingerprints; the command spec places one schemas.rs for a command, the one file its wire shapes are converted in.
 //! The shape of the data this command does not control: its arguments become the service's request, and the service's
 //! report becomes the answer printed, as text, JSON, or a SARIF 2.1.0 log that reads as the first Tastemaker's did: every
 //! finding an error, and the same in-source suppressions. The log carries no `partialFingerprints`: GitHub's
@@ -174,7 +174,7 @@ pub(super) struct FindingSchema {
     /// What to do, in the JSON, when the finding says other than its rule's `rules` entry; a finding that says what its rule says
     /// carries none.
     #[serde(rename = "help", skip_serializing_if = "Option::is_none")]
-    // ignore: idiomatic.arch/pub-item-unreferenced-elsewhere - a serialized field: only this file's serializer reads it, and the schema is the JSON key `help`
+    // tastemaker-ignore[idiomatic.arch/pub-item-unreferenced-elsewhere]: a serialized field: only this file's serializer reads it, and the schema is the JSON key `help`
     pub own_help: Option<String>,
     /// What identifies it: Tastemaker's own fingerprint, which a SARIF log leaves out, so GitHub's `primaryLocationLineHash` is
     /// only ever computed by the reader, from the line, with one algorithm.

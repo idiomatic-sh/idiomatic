@@ -1,4 +1,4 @@
-// ignore: idiomatic.arch/file-length - Cohesive SDK composition root: under sdk-crate rules src/factory.rs is the sole non-test file permitted to call downstream crate factories across relations, table, store, tree, ryoql, plan, operators, programs, engine, language, validate, and query.
+// tastemaker-ignore[idiomatic.arch/file-length]: Cohesive SDK composition root: under sdk-crate rules src/factory.rs is the sole non-test file permitted to call downstream crate factories across relations, table, store, tree, ryoql, plan, operators, programs, engine, language, validate, and query.
 
 //! Bind caller-selected workflows and assemble the registered SDK query services.
 

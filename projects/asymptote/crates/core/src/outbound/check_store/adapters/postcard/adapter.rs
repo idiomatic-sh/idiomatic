@@ -65,7 +65,7 @@ impl CheckStorePostcardAdapter {
 impl CheckStorePort for CheckStorePostcardAdapter {
     fn load(&self) -> Stored {
         std::fs::read(self.settings.directory.join(FILE))
-            .ok() // ignore: idiomatic.arch/no-ok-on-result - a store that cannot be read is no store: the run finds nothing kept and writes it anew
+            .ok() // tastemaker-ignore[idiomatic.arch/no-ok-on-result]: a store that cannot be read is no store: the run finds nothing kept and writes it anew
             .map_or_else(Stored::default, |bytes| {
                 // Bytes that are no store of this build are a cold miss whatever the reason: the run writes the store anew.
                 read(&bytes, &self.settings.build).unwrap_or_default()

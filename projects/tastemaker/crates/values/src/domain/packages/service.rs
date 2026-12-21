@@ -1,4 +1,4 @@
-// ignore: idiomatic.arch/file-length - `packages` is one concept, the layout of a package and its lock: where each kind and release sits, how versions compare, what the lock pins and what a package holds; its names are in constants.rs and its values in types.rs, and every function left is a pure read over the same release and lock types that the use cases call by this one path.
+// tastemaker-ignore[idiomatic.arch/file-length]: `packages` is one concept, the layout of a package and its lock: where each kind and release sits, how versions compare, what the lock pins and what a package holds; its names are in constants.rs and its values in types.rs, and every function left is a pure read over the same release and lock types that the use cases call by this one path.
 //! The `packages` service: free functions named by verb over packages, releases and the lock, with no IO and no ports.
 
 use std::collections::{BTreeMap, BTreeSet};

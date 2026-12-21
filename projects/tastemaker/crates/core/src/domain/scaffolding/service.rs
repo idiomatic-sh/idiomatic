@@ -1,4 +1,4 @@
-// ignore: idiomatic.arch/file-length - scaffolding is one concept: a placed file's name, its first render context and the text written, each a free function over the same template entry; the discards `unused_results` asks for, which rustfmt writes over several lines, took it past the limit.
+// tastemaker-ignore[idiomatic.arch/file-length]: scaffolding is one concept: a placed file's name, its first render context and the text written, each a free function over the same template entry; the discards `unused_results` asks for, which rustfmt writes over several lines, took it past the limit.
 //! The `scaffolding` service: free functions named by verb that name the file an entry places at an instance and build the
 //! context its template is rendered with when the file is first written, with no IO and no ports.
 

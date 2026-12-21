@@ -6,12 +6,12 @@ use tastemaker_values::domain::files::types::MachinePath;
 use tastemaker_values::domain::paths::types::RepoPath;
 
 /// The concurrency and memory budget for workspace lint calls.
-// ignore: idiomatic.arch/port/plain-port-types - the settings hold the invocation's thread pool, which has no value to compare: two pools are the same only by identity, and a contract row compares requests and answers, never settings
+// tastemaker-ignore[idiomatic.arch/port/plain-port-types]: the settings hold the invocation's thread pool, which has no value to compare: two pools are the same only by identity, and a contract row compares requests and answers, never settings
 #[derive(Clone, Debug)]
 pub struct AnalysisSettings {
     /// The scheduler pool built from the invocation's `WorkerCount`. Ryo uses its thread count
     /// to configure `LinterPool::Workers`, or `LinterPool::CurrentThread` for a single worker.
-    pub pool: crate::outbound::scheduler::types::WorkerPool, // ignore: idiomatic.arch/import-directions - the invocation runs on one pool, built once by the edge and shared by the scheduler and ryo's engine: the analysis settings carry the scheduler's own pool rather than a second pool or a copy of its type
+    pub pool: crate::outbound::scheduler::types::WorkerPool, // tastemaker-ignore[idiomatic.arch/import-directions]: the invocation runs on one pool, built once by the edge and shared by the scheduler and ryo's engine: the analysis settings carry the scheduler's own pool rather than a second pool or a copy of its type
     /// The most memory a call may use.
     pub memory: Memory,
 }

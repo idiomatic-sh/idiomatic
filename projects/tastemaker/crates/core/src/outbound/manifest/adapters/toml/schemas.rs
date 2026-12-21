@@ -1,4 +1,4 @@
-// ignore: idiomatic.arch/file-length - the adapter's one wire format: every definition file Tastemaker reads (`tastemaker.toml`, `spec.toml`, `rule.toml`, `template.toml`, `package.toml`, `tastemaker.lock`) is one family of TOML schemas, read through serde and written through toml_edit with the same keys; the adapter spec places one schemas.rs for them.
+// tastemaker-ignore[idiomatic.arch/file-length]: the adapter's one wire format: every definition file Tastemaker reads (`tastemaker.toml`, `spec.toml`, `rule.toml`, `template.toml`, `package.toml`, `tastemaker.lock`) is one family of TOML schemas, read through serde and written through toml_edit with the same keys; the adapter spec places one schemas.rs for them.
 //! The shape of the data this adapter does not control: each wire shape is a `<Name>Schema`, read by serde, and its
 //! checked conversion into the core's type is an `impl TryFrom`. Every definition is one file, its `[[scenarios]]` and its
 //! inline `content` in it.
@@ -357,7 +357,7 @@ fn imports(schema: Option<ImportsSchema>) -> Result<Imports, ManifestError> {
 /// Every key any entry may carry; which of them each list allows is checked after.
 #[derive(Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-// ignore: idiomatic.arch/no-deep-stored-types - the shape is the tables of the definition file a user writes (`tastemaker.toml`, `rule.toml`, `spec.toml`, `template.toml`), read table for table: a flatter shape reads a different file
+// tastemaker-ignore[idiomatic.arch/no-deep-stored-types]: the shape is the tables of the definition file a user writes (`tastemaker.toml`, `rule.toml`, `spec.toml`, `template.toml`), read table for table: a flatter shape reads a different file
 pub(super) struct EntrySchema {
     /// The name the entry is known by in its list.
     alias: Option<String>,
@@ -603,7 +603,7 @@ fn template_entry(
 /// A condition as written.
 #[derive(Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-// ignore: idiomatic.arch/no-deep-stored-types - the shape is the tables of the definition file a user writes (`tastemaker.toml`, `rule.toml`, `spec.toml`, `template.toml`), read table for table: a flatter shape reads a different file
+// tastemaker-ignore[idiomatic.arch/no-deep-stored-types]: the shape is the tables of the definition file a user writes (`tastemaker.toml`, `rule.toml`, `spec.toml`, `template.toml`), read table for table: a flatter shape reads a different file
 pub(super) struct ConditionSchema {
     /// What the condition is for.
     description: Option<String>,
@@ -804,7 +804,7 @@ pub(super) struct WorkspaceSchema {
 /// A `tastemaker.toml` as written.
 #[derive(Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-// ignore: idiomatic.arch/no-deep-stored-types - the shape is the tables of the definition file a user writes (`tastemaker.toml`, `rule.toml`, `spec.toml`, `template.toml`), read table for table: a flatter shape reads a different file
+// tastemaker-ignore[idiomatic.arch/no-deep-stored-types]: the shape is the tables of the definition file a user writes (`tastemaker.toml`, `rule.toml`, `spec.toml`, `template.toml`), read table for table: a flatter shape reads a different file
 pub(super) struct WorkspaceFileSchema {
     /// The version of Tastemaker the workspace needs, in a root file.
     tastemaker: Option<String>,
@@ -994,7 +994,7 @@ impl From<ExpectedSchema> for ExpectedFinding {
 /// A scenario as any definition writes it, an entry of `[[scenarios]]`; which keys each kind allows is checked after.
 #[derive(Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-// ignore: idiomatic.arch/no-deep-stored-types - the shape is the tables of the definition file a user writes (`tastemaker.toml`, `rule.toml`, `spec.toml`, `template.toml`), read table for table: a flatter shape reads a different file
+// tastemaker-ignore[idiomatic.arch/no-deep-stored-types]: the shape is the tables of the definition file a user writes (`tastemaker.toml`, `rule.toml`, `spec.toml`, `template.toml`), read table for table: a flatter shape reads a different file
 pub(super) struct ScenarioSchema {
     /// The scenario's id.
     id: String,
@@ -1012,7 +1012,7 @@ pub(super) struct ScenarioSchema {
 /// definition's own `[given]` is what every one of its scenarios starts from.
 #[derive(Clone, Debug, Default, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-// ignore: idiomatic.arch/no-deep-stored-types - the shape is the tables of the definition file a user writes (`tastemaker.toml`, `rule.toml`, `spec.toml`, `template.toml`), read table for table: a flatter shape reads a different file
+// tastemaker-ignore[idiomatic.arch/no-deep-stored-types]: the shape is the tables of the definition file a user writes (`tastemaker.toml`, `rule.toml`, `spec.toml`, `template.toml`), read table for table: a flatter shape reads a different file
 pub(super) struct GivenSchema {
     /// The path the definition is placed at.
     at: Option<String>,
@@ -1223,7 +1223,7 @@ fn read_scenario(
 /// A `rule.toml` as written.
 #[derive(Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-// ignore: idiomatic.arch/no-deep-stored-types - the shape is the tables of the definition file a user writes (`tastemaker.toml`, `rule.toml`, `spec.toml`, `template.toml`), read table for table: a flatter shape reads a different file
+// tastemaker-ignore[idiomatic.arch/no-deep-stored-types]: the shape is the tables of the definition file a user writes (`tastemaker.toml`, `rule.toml`, `spec.toml`, `template.toml`), read table for table: a flatter shape reads a different file
 pub(super) struct RuleFileSchema {
     /// What the rule is for.
     description: String,
@@ -1326,7 +1326,7 @@ impl TryFrom<RuleFileSchema> for RuleFile {
 /// A `spec.toml` as written.
 #[derive(Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-// ignore: idiomatic.arch/no-deep-stored-types - the shape is the tables of the definition file a user writes (`tastemaker.toml`, `rule.toml`, `spec.toml`, `template.toml`), read table for table: a flatter shape reads a different file
+// tastemaker-ignore[idiomatic.arch/no-deep-stored-types]: the shape is the tables of the definition file a user writes (`tastemaker.toml`, `rule.toml`, `spec.toml`, `template.toml`), read table for table: a flatter shape reads a different file
 pub(super) struct SpecFileSchema {
     /// What the spec is for.
     description: String,
@@ -1480,7 +1480,7 @@ pub(super) enum MatchSchema {
 /// A `template.toml` as written: its `content` is the text and `match` says how much of it a placed file holds.
 #[derive(Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-// ignore: idiomatic.arch/no-deep-stored-types - the shape is the tables of the definition file a user writes (`tastemaker.toml`, `rule.toml`, `spec.toml`, `template.toml`), read table for table: a flatter shape reads a different file
+// tastemaker-ignore[idiomatic.arch/no-deep-stored-types]: the shape is the tables of the definition file a user writes (`tastemaker.toml`, `rule.toml`, `spec.toml`, `template.toml`), read table for table: a flatter shape reads a different file
 pub(super) struct TemplateFileSchema {
     /// What the template is for.
     description: String,

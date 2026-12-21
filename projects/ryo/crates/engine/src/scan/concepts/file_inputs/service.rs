@@ -1,4 +1,4 @@
-// ignore: idiomatic.arch/file-length - Cohesive worker FileInputsService pairing all 8 scoped role structs (Screen, Eval, Plan, PlanFill, Resources, Reset, Fill, LazyFill) with their port impls and FileFactCache/WordSlice trait impls in one lexical module as required by role-construction-at-root, transparent-types, and subconcept/service-operations.
+// tastemaker-ignore[idiomatic.arch/file-length]: Cohesive worker FileInputsService pairing all 8 scoped role structs (Screen, Eval, Plan, PlanFill, Resources, Reset, Fill, LazyFill) with their port impls and FileFactCache/WordSlice trait impls in one lexical module as required by role-construction-at-root, transparent-types, and subconcept/service-operations.
 //! Worker `FileInputsService`, `FileFactCache` lifecycle, and scoped `Screen`/`Eval`/`Plan` sessions.
 use super::interface::{
     CacheResetServicePort, CatalogFillServicePort, FileCacheServicePort,

@@ -168,7 +168,7 @@ impl StoreSchema {
     /// The text numbered `number`.
     fn text(&self, number: Text) -> Option<&str> {
         self.strings
-            .get(usize::try_from(number).ok()?) // ignore: idiomatic.arch/no-ok-on-result - a number past what usize holds names no text, and a row naming none reads the whole store as none
+            .get(usize::try_from(number).ok()?) // tastemaker-ignore[idiomatic.arch/no-ok-on-result]: a number past what usize holds names no text, and a row naming none reads the whole store as none
             .map(|text| &**text)
     }
 
@@ -371,7 +371,7 @@ pub(super) fn checked(
     bytes: &[u8],
     build: &tastemaker_values::domain::settings::types::Build,
 ) -> Option<Checked> {
-    Checked::try_from(ReadSchema { bytes, build }).ok() // ignore: idiomatic.arch/no-ok-on-result - a store another build wrote, or that does not read, holds nothing for this run (the doc above)
+    Checked::try_from(ReadSchema { bytes, build }).ok() // tastemaker-ignore[idiomatic.arch/no-ok-on-result]: a store another build wrote, or that does not read, holds nothing for this run (the doc above)
 }
 
 /// The bytes of the store of `build` holding `checked`, each text kept once.

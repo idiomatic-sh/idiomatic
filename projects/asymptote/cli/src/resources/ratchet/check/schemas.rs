@@ -1,4 +1,4 @@
-// ignore: idiomatic.arch/file-length - the command spec places one schemas.rs per command, the only file of a command that holds wire shapes and validation, and gives no second one: check's answer is three schema families (the findings, the perf medians, the products of a workspace), and splitting them needs a file role the spec does not have.
+// tastemaker-ignore[idiomatic.arch/file-length]: the command spec places one schemas.rs per command, the only file of a command that holds wire shapes and validation, and gives no second one: check's answer is three schema families (the findings, the perf medians, the products of a workspace), and splitting them needs a file role the spec does not have.
 //! The shape of the data this command does not control: its arguments become the service's request, and the service's
 //! report becomes the answer printed: one compiler-style line per violation, `path:line:column: tool/rule: message`,
 //! sorted by path and line, then the summary; JSON of the same fields; or the SARIF log the service wrote. Each
@@ -447,7 +447,7 @@ pub(super) struct FailureSchema {
     pub code: Option<i32>,
     /// The timeout, for `timed-out`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    // ignore: idiomatic.arch/pub-item-unreferenced-elsewhere - a field of the printed wire shape: serde reads it, and the shape keeps one visibility for every field (clippy::partial_pub_fields)
+    // tastemaker-ignore[idiomatic.arch/pub-item-unreferenced-elsewhere]: a field of the printed wire shape: serde reads it, and the shape keeps one visibility for every field (clippy::partial_pub_fields)
     pub after_seconds: Option<u64>,
     /// What it last said, or why it could not start or be read.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1369,7 +1369,7 @@ pub(super) fn sarif_report(
     if format != Format::Sarif || mode == CheckMode::Plan {
         return None;
     }
-    checked.first()?.1.as_ref().ok() // ignore: idiomatic.arch/no-ok-on-result - a product whose check failed has no SARIF log to render: its error is said in the answer (`answered`)
+    checked.first()?.1.as_ref().ok() // tastemaker-ignore[idiomatic.arch/no-ok-on-result]: a product whose check failed has no SARIF log to render: its error is said in the answer (`answered`)
 }
 
 /// One configured tool's planned action under `check --plan`, as JSON reads it.

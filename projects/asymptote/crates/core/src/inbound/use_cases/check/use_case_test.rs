@@ -1,4 +1,4 @@
-// ignore: idiomatic.arch/file-length - the use-case spec places one use_case_test.rs per use case and no second one: its case table proves every promise of check over the fakes, the store's lifecycle among them (unchanged inputs still run each command, fresh checks observe edits, a refused write keeps the store), and the rows share one scenario and one runner.
+// tastemaker-ignore[idiomatic.arch/file-length]: the use-case spec places one use_case_test.rs per use case and no second one: its case table proves every promise of check over the fakes, the store's lifecycle among them (unchanged inputs still run each command, fresh checks observe edits, a refused write keeps the store), and the rows share one scenario and one runner.
 //! What the `check` use case promises, against the fakes of the ports it calls.
 
 use super::errors::CheckError;

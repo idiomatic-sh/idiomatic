@@ -1,4 +1,4 @@
-// ignore: idiomatic.arch/file-length - `update` is one use case: read each entry's latest version, select the moves, relock and verify the prospective lock, each step an orchestration over the ports the use case holds.
+// tastemaker-ignore[idiomatic.arch/file-length]: `update` is one use case: read each entry's latest version, select the moves, relock and verify the prospective lock, each step an orchestration over the ports the use case holds.
 //! The `update` use case: each entry's latest version read from its package, and the lock, which pins each entry's
 //! version, moved to it.
 

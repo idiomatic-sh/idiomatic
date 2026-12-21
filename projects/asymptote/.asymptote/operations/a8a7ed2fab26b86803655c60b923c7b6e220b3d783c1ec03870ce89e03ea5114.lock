@@ -1,0 +1,32 @@
+version = 1
+parents = ["d4b998c89c04258bf02524ca5b402f85bb94a3ee2605636a4697ff45a4c1f820"]
+
+removed = [
+  { tool = "tastemaker", rule = "idiomatic.arch/no-language-names#outdated", path = "tastemaker.toml", level = "error", fingerprint = "b38a6c348fd3539f" },
+]
+
+suppressed = [
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/outbound/sarif/adapters/serde_sarif/schemas.rs", level = "error", fingerprint = "6da9b8b8442dd16a", count = 1, message = "`ok` drops this error", since_rev = "2f60f2c3780939faad1df9752c0240e11b8398af", since = "2026-12-21" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "cli/src/resources/ratchet/check/schemas.rs", level = "error", fingerprint = "5ca96348a4494614", count = 1, message = "`ok` drops this error", since_rev = "2f60f2c3780939faad1df9752c0240e11b8398af", since = "2026-12-21" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/outbound/sarif/adapters/serde_sarif/schemas.rs", level = "error", fingerprint = "22c555ed84bd3554", count = 1, message = "`ok` drops this error", since_rev = "2f60f2c3780939faad1df9752c0240e11b8398af", since = "2026-12-21" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/values/src/domain/manifest/service.rs", level = "error", fingerprint = "ed903e05244a4398", count = 1, message = "`ok` drops this error", since_rev = "2f60f2c3780939faad1df9752c0240e11b8398af", since = "2026-12-21" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "cli/src/resources/ratchet/up/schemas.rs", level = "error", fingerprint = "d46c3b233ed2c49f", count = 1, message = "`ok` drops this error", since_rev = "2f60f2c3780939faad1df9752c0240e11b8398af", since = "2026-12-21" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/application/accepted_state/service.rs", level = "error", fingerprint = "c20ceb3d71306049", count = 1, message = "`ok` drops this error", since_rev = "2f60f2c3780939faad1df9752c0240e11b8398af", since = "2026-12-21" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/outbound/check_store/adapters/postcard/adapter.rs", level = "error", fingerprint = "70c82f48b6f2eb79", count = 1, message = "`ok` drops this error", since_rev = "2f60f2c3780939faad1df9752c0240e11b8398af", since = "2026-12-21" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/outbound/sarif/adapters/serde_sarif/schemas.rs", level = "error", fingerprint = "bc592d99ff4ee07a", count = 1, message = "`ok` drops this error", since_rev = "2f60f2c3780939faad1df9752c0240e11b8398af", since = "2026-12-21" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/outbound/check_store/adapters/postcard/schemas.rs", level = "error", fingerprint = "9de38ae042ac0104", count = 1, message = "`ok` drops this error", since_rev = "2f60f2c3780939faad1df9752c0240e11b8398af", since = "2026-12-21" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/outbound/sarif/adapters/serde_sarif/schemas.rs", level = "error", fingerprint = "ee1caa654e50cec2", count = 1, message = "`ok` drops this error", since_rev = "2f60f2c3780939faad1df9752c0240e11b8398af", since = "2026-12-21" },
+]
+
+suppressed-removed = [
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/outbound/sarif/adapters/serde_sarif/schemas.rs", level = "error", fingerprint = "1cfa9de50b2410fd" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/outbound/check_store/adapters/postcard/adapter.rs", level = "error", fingerprint = "da3fb2691b80adc8" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/outbound/check_store/adapters/postcard/schemas.rs", level = "error", fingerprint = "c1e98f115d18bb28" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/outbound/sarif/adapters/serde_sarif/schemas.rs", level = "error", fingerprint = "67cdf43ecd25693b" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/application/accepted_state/service.rs", level = "error", fingerprint = "0b77d5d73b66c476" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "cli/src/resources/ratchet/up/schemas.rs", level = "error", fingerprint = "d88bbc51decdbde5" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/outbound/sarif/adapters/serde_sarif/schemas.rs", level = "error", fingerprint = "27071459d7d46d34" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/outbound/sarif/adapters/serde_sarif/schemas.rs", level = "error", fingerprint = "78fe84ffb88161c0" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "cli/src/resources/ratchet/check/schemas.rs", level = "error", fingerprint = "e8ffe0625c413bad" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/values/src/domain/manifest/service.rs", level = "error", fingerprint = "bd133efccc91ee31" },
+]

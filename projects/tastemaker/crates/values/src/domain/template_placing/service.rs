@@ -1,4 +1,4 @@
-// ignore: idiomatic.arch/file-length - placing templates is one matching pass: each entry's files matched, the most specific entry kept and a file placed twice reported, over one shared set of candidate files.
+// tastemaker-ignore[idiomatic.arch/file-length]: placing templates is one matching pass: each entry's files matched, the most specific entry kept and a file placed twice reported, over one shared set of candidate files.
 //! The `template_placing` service: free functions named by verb that place the files of every template entry of a
 //! placement's scopes, and find the files a `rules-exclude` covers, with no IO and no ports.
 

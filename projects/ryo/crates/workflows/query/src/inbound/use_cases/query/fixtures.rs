@@ -1,4 +1,4 @@
-// ignore: idiomatic.arch/file-length - Cohesive unit-proof test doubles (FakeScan, CountingKernelLoad, and HarnessOptions/UseCaseParts builders) for the unified `query` use case (nu-hex closes inbound/use_cases/query/fixtures/ to contract.rs only).
+// tastemaker-ignore[idiomatic.arch/file-length]: Cohesive unit-proof test doubles (FakeScan, CountingKernelLoad, and HarnessOptions/UseCaseParts builders) for the unified `query` use case (nu-hex closes inbound/use_cases/query/fixtures/ to contract.rs only).
 
 //! Self-contained test doubles and builders for unified `query` use-case unit proofs.
 use super::constants::{

@@ -1,4 +1,4 @@
-// ignore: idiomatic.arch/file-length - the reporting service is one pass over one lint answer: compare, locate, ignore, identify, each step reading the sources the previous one leased; the steps are already domain functions, and what is left is their order over shared leases.
+// tastemaker-ignore[idiomatic.arch/file-length]: the reporting service is one pass over one lint answer: compare, locate, ignore, identify, each step reading the sources the previous one leased; the steps are already domain functions, and what is left is their order over shared leases.
 //! Builds a check report using injected source loading, pattern compilation and fingerprinting.
 
 use super::types::{SourceFile, SourceFiles};
@@ -493,7 +493,7 @@ impl ReportingService {
             paths
                 .par_iter()
                 .filter_map(|path| {
-                    let text = repository.read(path).ok()?; // ignore: idiomatic.arch/no-ok-on-result - a file that does not read is not a source (the doc above): it has no text to show beside a finding, and the run that reads it reports why
+                    let text = repository.read(path).ok()?; // tastemaker-ignore[idiomatic.arch/no-ok-on-result]: a file that does not read is not a source (the doc above): it has no text to show beside a finding, and the run that reads it reports why
                     Some((path.clone(), source(text)))
                 })
                 .collect(),

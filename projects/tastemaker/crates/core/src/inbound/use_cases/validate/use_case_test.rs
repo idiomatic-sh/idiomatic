@@ -1,4 +1,4 @@
-// ignore: idiomatic.arch/file-length - the validation table and its nested-fixture reader harness prove one workflow, including exact diagnostics and finish-before-publication ordering; separating the event recorder from its cases would hide the lifecycle assertions.
+// tastemaker-ignore[idiomatic.arch/file-length]: the validation table and its nested-fixture reader harness prove one workflow, including exact diagnostics and finish-before-publication ordering; separating the event recorder from its cases would hide the lifecycle assertions.
 //! What the `validate` use case promises, against the fakes of the ports it calls.
 
 use std::sync::Arc;

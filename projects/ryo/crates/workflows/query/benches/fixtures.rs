@@ -1,4 +1,4 @@
-// ignore: idiomatic.arch/file-length - Cohesive shared replay harness, real program loaders, scripted FileLend sessions, and language doubles backing all 49 component replays and provider variant benchmarks.
+// tastemaker-ignore[idiomatic.arch/file-length]: Cohesive shared replay harness, real program loaders, scripted FileLend sessions, and language doubles backing all 49 component replays and provider variant benchmarks.
 
 //! Shared replay harness builders, real program loaders, and corpus language doubles for `ryo_query`
 //! component replays and provider variant benchmarks.

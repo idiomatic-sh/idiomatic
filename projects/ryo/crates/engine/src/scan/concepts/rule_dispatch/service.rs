@@ -1,4 +1,4 @@
-// ignore: idiomatic.arch/file-length - Cohesive per-rule dispatch service combining fast-path screening, certified publication, bounded split-rule carry, and file-local rule dispatch for one resolved binding.
+// tastemaker-ignore[idiomatic.arch/file-length]: Cohesive per-rule dispatch service combining fast-path screening, certified publication, bounded split-rule carry, and file-local rule dispatch for one resolved binding.
 //! Constructed [`RuleDispatchService`] owning fast-path screening, certified publication,
 //! cut-rule carry, and file-local rule dispatch.
 use super::interface::{RuleDispatchServicePort, RuleTurnServicePort};

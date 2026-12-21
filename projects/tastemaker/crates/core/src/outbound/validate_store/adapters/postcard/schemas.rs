@@ -109,7 +109,7 @@ impl StoreSchema {
     /// The text numbered `number`.
     fn text(&self, number: Text) -> Option<&str> {
         self.strings
-            .get(usize::try_from(number).ok()?) // ignore: idiomatic.arch/no-ok-on-result - a number past what usize holds names no text, and a row naming none reads the whole store as none
+            .get(usize::try_from(number).ok()?) // tastemaker-ignore[idiomatic.arch/no-ok-on-result]: a number past what usize holds names no text, and a row naming none reads the whole store as none
             .map(|text| &**text)
     }
 
@@ -128,7 +128,7 @@ impl StoreSchema {
     fn definitions(&self) -> Option<Vec<ProvenVersion>> {
         let mut uses = vec![Vec::new(); self.definitions.len()];
         for row in &self.definition_uses {
-            uses.get_mut(usize::try_from(row.definition).ok()?)? // ignore: idiomatic.arch/no-ok-on-result - a row past what usize holds names no definition, and a row that does not read reads the whole store as none (the doc above)
+            uses.get_mut(usize::try_from(row.definition).ok()?)? // tastemaker-ignore[idiomatic.arch/no-ok-on-result]: a row past what usize holds names no definition, and a row that does not read reads the whole store as none (the doc above)
                 .push(self.release(&row.uses)?);
         }
         self.definitions
@@ -225,7 +225,7 @@ pub(super) fn definitions(
     bytes: &[u8],
     build: &tastemaker_values::domain::settings::types::Build,
 ) -> Option<Vec<ProvenVersion>> {
-    Vec::<ProvenVersion>::try_from(ReadSchema { bytes, build }).ok() // ignore: idiomatic.arch/no-ok-on-result - a store another build wrote, or that does not read, holds nothing for this run (the doc above)
+    Vec::<ProvenVersion>::try_from(ReadSchema { bytes, build }).ok() // tastemaker-ignore[idiomatic.arch/no-ok-on-result]: a store another build wrote, or that does not read, holds nothing for this run (the doc above)
 }
 
 /// The bytes of the store of `build` holding `rows`, each text kept once.

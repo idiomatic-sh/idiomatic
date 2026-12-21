@@ -211,7 +211,7 @@ fn release(version: &Version) -> Option<Release> {
     };
     let numbers = numbers
         .split('.')
-        .map(|part| part.parse().map(VersionPart).ok()) // ignore: idiomatic.arch/no-ok-on-result - a part that is no number makes the text no version, which is answered by no match
+        .map(|part| part.parse().map(VersionPart).ok()) // tastemaker-ignore[idiomatic.arch/no-ok-on-result]: a part that is no number makes the text no version, which is answered by no match
         .collect::<Option<Vec<_>>>()?;
     Some(Release { numbers, pre })
 }

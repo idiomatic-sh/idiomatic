@@ -1,4 +1,4 @@
-// ignore: idiomatic.arch/file-length - these step bindings build and inspect one check acceptance world across package placement, reporting and injected source inventory; the shared world and step vocabulary remain together so feature scenarios exercise the same workflow.
+// tastemaker-ignore[idiomatic.arch/file-length]: these step bindings build and inspect one check acceptance world across package placement, reporting and injected source inventory; the shared world and step vocabulary remain together so feature scenarios exercise the same workflow.
 //! The steps of the `check` feature: each a cucumber expression over the world, asserting the use case's own results.
 
 use crate::Behavior;

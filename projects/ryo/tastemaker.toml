@@ -1,4 +1,4 @@
-tastemaker = "0.1.12"
+tastemaker = "0.3.0"
 
 [workspace]
 name = "ryo"

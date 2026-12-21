@@ -1,4 +1,4 @@
-// ignore: idiomatic.arch/file-length - the adapter spec places one schemas.rs for an adapter's wire forms, the only file that names serde-sarif's model: a SARIF log's checked conversion is one reading (version, rules, locations, URIs and their bases, coordinates), each refusal beside the field it guards, and the printed log is that model built back, so no other role could take half of it
+// tastemaker-ignore[idiomatic.arch/file-length]: the adapter spec places one schemas.rs for an adapter's wire forms, the only file that names serde-sarif's model: a SARIF log's checked conversion is one reading (version, rules, locations, URIs and their bases, coordinates), each refusal beside the field it guards, and the printed log is that model built back, so no other role could take half of it
 //! The shape of a tool's SARIF log, read through `serde_sarif`'s model of it, and its checked conversion into the
 //! core's results: every located result of every run, its URI resolved through `originalUriBaseIds` and decoded.
 
@@ -213,7 +213,7 @@ fn reported(
         .as_ref()
         .and_then(|prints| prints.get(LINE_HASH))
         .and_then(|hash| hash.split(':').next())
-        .and_then(|hex| u64::from_str_radix(hex, 16).ok()) // ignore: idiomatic.arch/no-ok-on-result - a lineHash that is no hexadecimal number is no fingerprint the tool gave: the result is fingerprinted by its place
+        .and_then(|hex| u64::from_str_radix(hex, 16).ok()) // tastemaker-ignore[idiomatic.arch/no-ok-on-result]: a lineHash that is no hexadecimal number is no fingerprint the tool gave: the result is fingerprinted by its place
         .map_or(Fingerprinted::Unknown, |raw| {
             Fingerprinted::Known(Fingerprint(raw))
         });
@@ -268,7 +268,7 @@ fn rule_id(result: &SarifResult, tool: &Tool) -> Result<Option<String>, SarifErr
                 .iter()
                 .flatten()
                 .enumerate()
-                .map(|(position, tool)| (i64::try_from(position).ok(), tool)); // ignore: idiomatic.arch/no-ok-on-result - a position past what i64 holds is one no toolComponent index names, so it matches none
+                .map(|(position, tool)| (i64::try_from(position).ok(), tool)); // tastemaker-ignore[idiomatic.arch/no-ok-on-result]: a position past what i64 holds is one no toolComponent index names, so it matches none
             std::iter::once((None, &tool.driver))
                 .chain(extensions)
                 .find_map(|(position, tool)| {
@@ -281,7 +281,7 @@ fn rule_id(result: &SarifResult, tool: &Tool) -> Result<Option<String>, SarifErr
         }
     };
     let descriptor = usize::try_from(index)
-        .ok() // ignore: idiomatic.arch/no-ok-on-result - an index no usize holds is outside the component's rules, which the next line refuses
+        .ok() // tastemaker-ignore[idiomatic.arch/no-ok-on-result]: an index no usize holds is outside the component's rules, which the next line refuses
         .and_then(|index| component.rules.as_ref()?.get(index))
         .ok_or_else(|| invalid("result rule index is outside the component's rules"))?;
     if direct
@@ -307,7 +307,7 @@ fn path(
         .index
         .map(|index| {
             let artifact = usize::try_from(index)
-                .ok() // ignore: idiomatic.arch/no-ok-on-result - an index no usize holds is outside run.artifacts, which the next line refuses
+                .ok() // tastemaker-ignore[idiomatic.arch/no-ok-on-result]: an index no usize holds is outside run.artifacts, which the next line refuses
                 .and_then(|position| artifacts.get(position))
                 .ok_or_else(|| format!("index {index} is outside run.artifacts"))?;
             let inner = artifact

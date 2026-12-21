@@ -74,7 +74,7 @@ impl ValidateStorePort for ValidateStorePostcardAdapter {
         }
         ProvenVersions(
             std::fs::read(&self.file)
-                .ok() // ignore: idiomatic.arch/no-ok-on-result - a store that cannot be read is no store: validation proves again and writes it anew
+                .ok() // tastemaker-ignore[idiomatic.arch/no-ok-on-result]: a store that cannot be read is no store: validation proves again and writes it anew
                 .and_then(|kept| definitions(&kept, &self.store.build))
                 .unwrap_or_default(),
         )

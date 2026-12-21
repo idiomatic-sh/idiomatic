@@ -183,7 +183,7 @@ fn number_of<N>(answer: &LintAnswer, name: &ColumnName) -> Option<N>
 where
     N: std::str::FromStr,
 {
-    // ignore: idiomatic.arch/no-ok-on-result - a cell that is no number is no row of the verdict queries, which the caller says reads not
+    // tastemaker-ignore[idiomatic.arch/no-ok-on-result]: a cell that is no number is no row of the verdict queries, which the caller says reads not
     cell_of(answer, name)?.0.parse().ok()
 }
 

@@ -1,4 +1,4 @@
-// ignore: idiomatic.arch/file-length - the report operation is exercised with the same injected port harness across template mismatches, imports, suppressions, fingerprints and late source failures; keeping the case setup and observations together makes substitutions auditable.
+// tastemaker-ignore[idiomatic.arch/file-length]: the report operation is exercised with the same injected port harness across template mismatches, imports, suppressions, fingerprints and late source failures; keeping the case setup and observations together makes substitutions auditable.
 //! What the `reporting` service makes of the lint call's answer, on values alone.
 
 use std::collections::BTreeSet;

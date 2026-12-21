@@ -39,7 +39,7 @@ fn main() -> std::process::ExitCode {
                     time.duration_since(std::time::UNIX_EPOCH)
                         .map_or(0, |since| since.as_nanos())
                 });
-                // ignore: idiomatic.arch/digest-not-stamp-alone - the key is of the running program, not of a file it reads: its version, size and time part one build from another, and digesting the binary would read it whole on every command
+                // tastemaker-ignore[idiomatic.arch/digest-not-stamp-alone]: the key is of the running program, not of a file it reads: its version, size and time part one build from another, and digesting the binary would read it whole on every command
                 format!("{}:{}:{modified}", env!("CARGO_PKG_VERSION"), meta.len())
             },
         );

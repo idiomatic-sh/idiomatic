@@ -1,4 +1,4 @@
-// ignore: idiomatic.arch/file-length - Cohesive SDK query-lint public vocabulary: under sdk@0.3.20 entry layout, all public request, report, cell, slot, corpus, host-relation, parameter, and Linter types for query::lint live in this single types.rs file.
+// tastemaker-ignore[idiomatic.arch/file-length]: Cohesive SDK query-lint public vocabulary: under sdk@0.3.20 entry layout, all public request, report, cell, slot, corpus, host-relation, parameter, and Linter types for query::lint live in this single types.rs file.
 
 //! Public SDK lint vocabulary, request/report types, and reusable `Linter` handle.
 

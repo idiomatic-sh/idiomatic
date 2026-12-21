@@ -1,4 +1,4 @@
-// ignore: idiomatic.arch/file-length - Single-file Cargo build script generating the closed 9-language static-dispatch registry (`src/languages.rs`) and validating provider manifests.
+// tastemaker-ignore[idiomatic.arch/file-length]: Single-file Cargo build script generating the closed 9-language static-dispatch registry (`src/languages.rs`) and validating provider manifests.
 //! Generate the CLI's private registration code from the provider directories.
 use std::collections::BTreeSet;
 use std::fmt::Write as _;

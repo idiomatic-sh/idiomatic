@@ -1,4 +1,4 @@
-// ignore: idiomatic.arch/file-length - Cohesive witness compiler combining WitnessProgram operations, algebra simplification, node compilation, and root preparation under one CompileService impl.
+// tastemaker-ignore[idiomatic.arch/file-length]: Cohesive witness compiler combining WitnessProgram operations, algebra simplification, node compilation, and root preparation under one CompileService impl.
 //! Step-level witness compiler, inherent `WitnessProgram` operations, and root compilation.
 use super::interface::CompileServicePort;
 use super::types::CertificateFacts;

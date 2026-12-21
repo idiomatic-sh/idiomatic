@@ -1,0 +1,101 @@
+description = "Report an in-source ignore for a rule selected by the spec."
+why = "A suppression on an enforced rule would remove its finding. Check the directive itself in single-line Rust comments, including file-wide, item and trailing directives. A quoted example or a different rule's reason has no effect."
+query = '''
+param rules: set<string>;
+let comments = select file, span, text from "comment" where matches(text, "^.*$");
+let marked = select * from comments where matches(text, "^\s*tastemaker-ignore\[[^\]\s]+\]:\s*\S");
+let bodies = replace(from=marked, text="text", pattern="^\s*tastemaker-ignore\[", replacement="", output="body");
+let targets = replace(from=bodies, text="body", pattern="\]:.*$", replacement="", output="target");
+let forbidden = select file, span, target from targets where target in $rules;
+emit forbidden subject "file" key("span");
+'''
+
+[diagnostic]
+primary = "span"
+message = "An enforced rule cannot be ignored here."
+help = "Remove the ignore and correct the underlying code."
+
+[params.rules]
+type = "set<string>"
+description = "Exact fully qualified rule identifiers protected against in-source ignores."
+
+[given]
+params = { rules = ["example.policy/mandatory", "example.policy/another"] }
+include = ["src/**/*.rs"]
+
+[[scenarios]]
+id = "legacy-comments"
+scenario = "Legacy file, item and trailing comments have no suppression effect."
+given.files.'src/lib.rs' = '''
+// ignore: example.policy/mandatory - whole file
+mod a;
+//ignore:example.policy/another   - on this item
+mod b;
+mod c; // ignore: example.policy/mandatory - one line
+'''
+then.only = ["forbidden-suppression"]
+then.findings = []
+
+[[scenarios]]
+id = "quoted-example"
+scenario = "Strings, explanatory comments and unrelated targets do not suppress a rule."
+given.files.'src/lib.rs' = '''
+const MESSAGE: &str = "// ignore: example.policy/mandatory - demo";
+const EXAMPLE: &str = "// tastemaker-ignore[example.policy/mandatory]: demo";
+// See tastemaker-ignore[example.policy/mandatory]: demo
+// tastemaker-ignore[example.policy/mandatory-else]: example.policy/mandatory
+/* tastemaker-ignore[example.policy/mandatory]: more
+   than one line */
+// See ignore: example.policy/mandatory - demo
+// ignore: example.policy/mandatory-else - example.policy/mandatory
+'''
+then.only = ["forbidden-suppression"]
+then.findings = []
+
+[[scenarios]]
+id = "invalid-directives"
+scenario = "Only exact loaded rule identifiers with a nonempty reason are suppressions."
+given.files.'src/lib.rs' = '''
+// tastemaker-ignore[example.policy/mandatory]:
+// tastemaker-ignore[example.policy/mandatory] missing colon
+// tastemaker-ignore[example.policy/mandatory@0.1.0]: version not part of rule identifier
+// ignore: example.policy/mandatory
+// ignore: example.policy/mandatory -
+// ignore: example.policy/mandatory -no separator
+// ignore: example.policy/mandatory@0.1.0 - version not part of rule identifier
+'''
+then.only = ["forbidden-suppression"]
+then.findings = []
+
+[[scenarios]]
+id = "bracketed-directives"
+scenario = "File, item and trailing directives identify the protected rule once per comment."
+given.files.'src/lib.rs' = '''
+// tastemaker-ignore[example.policy/mandatory]: whole file
+mod a;
+//tastemaker-ignore[example.policy/another]: item - with details
+mod b;
+mod c; // tastemaker-ignore[example.policy/mandatory]: one line
+'''
+then.only = ["forbidden-suppression"]
+then.findings = [
+  { path = "src/lib.rs", line = 1 },
+  { path = "src/lib.rs", line = 3 },
+  { path = "src/lib.rs", line = 5 },
+]
+
+[[scenarios]]
+id = "single-line-comments"
+scenario = "Only bracketed directives in one-line block and documentation comments target a rule."
+given.files.'src/lib.rs' = '''
+/* ignore: example.policy/mandatory - legacy block */
+/// ignore: example.policy/mandatory - legacy documentation
+/* tastemaker-ignore[example.policy/mandatory]: block */
+/// tastemaker-ignore[example.policy/mandatory]: documentation
+pub fn run() {}
+'''
+then.only = ["forbidden-suppression"]
+then.findings = [
+  { path = "src/lib.rs", line = 3 },
+  { path = "src/lib.rs", line = 4 },
+]

@@ -1,4 +1,4 @@
-// ignore: idiomatic.arch/file-length - Cohesive per-file evaluation service combining EvaluationService, project layout population, named relation reads, carry/frontier flushing, and scoped lazy-fill refusal propagation.
+// tastemaker-ignore[idiomatic.arch/file-length]: Cohesive per-file evaluation service combining EvaluationService, project layout population, named relation reads, carry/frontier flushing, and scoped lazy-fill refusal propagation.
 
 //! Constructed [`EvaluationService`] driving per-file screening, project layout population,
 //! rule dispatch, carry/frontier flushing, and scoped lazy-fill refusal propagation.

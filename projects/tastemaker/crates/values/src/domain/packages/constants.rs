@@ -24,7 +24,7 @@ pub const TEMPLATE_WORD: &str = "template";
 pub const FIRST_VERSION: &str = "0.1.0";
 /// A new rule: what it checks, why, its query and diagnostic, and the two cases every rule ships. Its scenarios'
 /// files end in [`SCENARIO_EXTENSION`], which `create` writes as the extension the person names.
-// ignore: idiomatic.arch/serialize-dont-format - the skeleton `create` writes is fixed example text for a person to edit, with comments, aligned columns and placeholders a serializer would drop; the written file is the person's to edit
+// tastemaker-ignore[idiomatic.arch/serialize-dont-format]: the skeleton `create` writes is fixed example text for a person to edit, with comments, aligned columns and placeholders a serializer would drop; the written file is the person's to edit
 pub const RULE_SKELETON: &str = r#"description = "What the rule checks, on one line."
 why         = "Why it matters, and what a reader does about a finding."
 
@@ -59,7 +59,7 @@ given.files."docs/one.<extension>" = ""
 /// What the rule's and the template's skeleton scenario files end in, until `create` writes the extension the person names.
 pub const SCENARIO_EXTENSION: &str = "<extension>";
 /// A new spec.
-// ignore: idiomatic.arch/serialize-dont-format - the skeleton `create` writes is fixed example text for a person to edit, with comments, aligned columns and placeholders a serializer would drop; the written file is the person's to edit
+// tastemaker-ignore[idiomatic.arch/serialize-dont-format]: the skeleton `create` writes is fixed example text for a person to edit, with comments, aligned columns and placeholders a serializer would drop; the written file is the person's to edit
 pub const SPEC_SKELETON: &str = r##"description = "What kind of directory the spec describes, on one line."
 why         = "What the spec is for, and why that kind of directory has this shape."
 closed      = false
@@ -81,7 +81,7 @@ given.files."other/notes.txt" = "A file.\n"
 then.findings = [{ rule = "#count", path = "tastemaker.toml" }]
 "##;
 /// A new template, its content inline.
-// ignore: idiomatic.arch/serialize-dont-format - the skeleton `create` writes is fixed example text for a person to edit, with comments, aligned columns and placeholders a serializer would drop; the written file is the person's to edit
+// tastemaker-ignore[idiomatic.arch/serialize-dont-format]: the skeleton `create` writes is fixed example text for a person to edit, with comments, aligned columns and placeholders a serializer would drop; the written file is the person's to edit
 pub const TEMPLATE_SKELETON: &str = r##"description = "What the file is, on one line."
 why         = "What the file is for, and what someone needs before placing or filling it."
 content     = ''
@@ -123,7 +123,7 @@ description = "Project-owned assets."
     ),
     (
         "tastemaker/templates/unchecked/0.1.0/template.toml",
-        // ignore: idiomatic.arch/serialize-dont-format - the local package `init` writes is fixed text with comments a serializer would drop; the written file is the person's to edit
+        // tastemaker-ignore[idiomatic.arch/serialize-dont-format]: the local package `init` writes is fixed text with comments a serializer would drop; the written file is the person's to edit
         r#"description = "A file placed as it is: Tastemaker accounts for it and checks none of its contents."
 why = "A closed directory accounts for every file in it. A file or a whole directory whose contents are its owner's (notes, tooling, dotfiles) is placed by this template, so it is accounted for without a template per file; anything else in that directory stays a `#closed` finding."
 content = ''
@@ -152,7 +152,7 @@ then.findings = [
     ),
     (
         "tastemaker.lock",
-        // ignore: idiomatic.arch/serialize-dont-format - the local package `init` writes is fixed text with comments a serializer would drop; the written file is the person's to edit
+        // tastemaker-ignore[idiomatic.arch/serialize-dont-format]: the local package `init` writes is fixed text with comments a serializer would drop; the written file is the person's to edit
         r#"# Written by Tastemaker: the packages this workspace resolved,
 # direct and transitive, and the definition releases it uses. Do not edit it by hand.
 version = 1
@@ -172,7 +172,7 @@ pub const TASTEMAKER_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const INIT_WORKSPACE: &str = concat!(
     "tastemaker = \"",
     env!("CARGO_PKG_VERSION"),
-    // ignore: idiomatic.arch/serialize-dont-format - the workspace file `init` writes is fixed text with one placeholder for the project's entries and a description that quotes commands; the written file is the person's to edit
+    // tastemaker-ignore[idiomatic.arch/serialize-dont-format]: the workspace file `init` writes is fixed text with one placeholder for the project's entries and a description that quotes commands; the written file is the person's to edit
     r#""
 workspace = { name = "local", dependencies = [{ package = "local", path = "tastemaker" }] }
 templates = [

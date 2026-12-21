@@ -1,4 +1,4 @@
-// ignore: idiomatic.arch/file-length - Cohesive binary wire encoder and decoder for ProgramsSnapshot sharing wire-codec macros and versioned framing across all 13 snapshot tables.
+// tastemaker-ignore[idiomatic.arch/file-length]: Cohesive binary wire encoder and decoder for ProgramsSnapshot sharing wire-codec macros and versioned framing across all 13 snapshot tables.
 
 //! Direct binary wire encoding and decoding for [`ProgramsSnapshot`].
 
