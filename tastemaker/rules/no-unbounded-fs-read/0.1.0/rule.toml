@@ -61,9 +61,13 @@ let tokens = select e.parent as id,t.text as name,t.span as span from "syntax-ch
 let variables = select n.id as id,t.name as name,t.span as span from identifiers as n join tokens as t on n.id=t.id;
 let bindings = axis(from=variables,relation="syntax-child",direction=nearest-ancestor,domain=scopes);
 let declarations = span-bounds(from=bindings,span="span",start-output="pos",end-output="end");
-let sites = span-bounds(from=bare,span="span",start-output="pos",end-output="end");
+let alternatives = select child as id,parent as scope from "syntax-child" where field="else-branch";
+let in-else = axis(from=possible,relation="syntax-child",direction=ancestor,domain=alternatives);
+let excluded = select u.id as id,a.scope as scope from in-else as u join alternatives as a on u.related=a.id;
+let applicable = antijoin(left=bare,right=excluded,left-on=["id","related"],right-on=["id","scope"]);
+let sites = span-bounds(from=applicable,span="span",start-output="pos",end-output="end");
 let prior = select u.id as id,b.id as binding from sites as u join declarations as b on u.related=b.related and u.target=b.name where b.pos<u.pos;
-let lets = select id from "syntax-tree" where kind="let-stmt";
+let lets = select id from "syntax-tree" where glob_any(kind,"{let-stmt,let-expr}");
 let boundaries = union(left=lets,right=scopes);
 let owners-of-patterns = axis(from=variables,relation="syntax-child",direction=nearest-ancestor,domain=boundaries);
 let initializers = axis(from=candidates,relation="syntax-child",direction=ancestor,domain=lets);
@@ -310,3 +314,33 @@ fn run() {
 }
 '''
 then.findings = [{ path = "src/lib.rs", line = 6 }]
+
+[[scenarios]]
+id = "if-let-else"
+scenario = "Only the successful match shadows the imported read helper. The else branch uses std::fs::read."
+given.files."src/lib.rs" = '''
+use std::fs::read;
+fn load(opt: Option<fn(&str)>, path: &str) {
+    if let Some(read) = opt {
+        read(path);
+    } else {
+        read(path);
+    }
+}
+'''
+then.findings = [{ path = "src/lib.rs", line = 6 }]
+
+[[scenarios]]
+id = "if-let-chain"
+scenario = "The initializer and the next condition see the import. Each successful branch has its own reader."
+given.files."src/lib.rs" = '''
+use std::fs::read;
+fn load() {
+    if let Some(read) = choose(read) {
+        read(path);
+    } else if let Some(read) = fallback(read) {
+        read(path);
+    }
+}
+'''
+then.findings = [{ path = "src/lib.rs", line = 3 }, { path = "src/lib.rs", line = 5 }]

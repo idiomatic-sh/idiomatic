@@ -1,7 +1,7 @@
 description = "Keep diagnostic formatting out of kernel execution."
 why = """
 Kernel services and executable items should return typed failures so the cold reporting path pays for text only when needed. This covers service and item implementations under a kernel tree, kernel modules within a domain and operator collection items. The placement excludes cold renderers and test support.
-Query keys can convert numbers, string slices, booleans and characters to text. Recognize primitive literals, casts, conversions and simple bindings with explicit types or primitive initializers. Rust syntax does not infer arbitrary expression types.
+Query keys can convert numbers, string slices, booleans and characters to text. Recognize primitive literals, casts, conversions and simple bindings with explicit types or primitive initializers. A Some pattern can also bind a primitive from a variable with an explicit Option type. Rust syntax does not infer arbitrary expression types.
 """
 
 query = '''
@@ -107,13 +107,27 @@ let variables = select t.id as id,t.name as name,t.span as span from names as n 
 let scopes = select id from nodes where glob_any(kind,"{fn,closure-expr,stmt-list,if-expr,while-expr,for-expr,match-arm}");
 let owners = axis(from=variables,relation="syntax-child",direction=nearest-ancestor,domain=scopes);
 let paths = select e.parent as id,r.target as name from "reference" as r join "syntax-child" as e on r.occurrence=e.child where e.field="path";
-let named = select r.id as id,p.name as name from receivers as r join paths as p on r.id=p.id;
+
+let matches-some = select id from paths where glob_any(name,"{Some,Option::Some}");
+let conditions = select id from hot where kind="let-expr";
+let matched = axis(from=conditions,relation="syntax-child",direction=child,domain=matches-some);
+let path-exprs = select id from hot where kind="path-expr";
+let inputs = axis(from=conditions,relation="syntax-child",direction=child,domain=path-exprs);
+let scrutinees = select i.related as id,m.related as pattern from inputs as i join matched as m on i.id=m.id;
+let subjects = select id from scrutinees;
+let receiver-ids = select id from receivers;
+let lookups = union(left=receiver-ids,right=subjects);
+let named = select r.id as id,p.name as name from lookups as r join paths as p on r.id=p.id;
 let uses = select r.id as id,r.name as name,n.span as span from named as r join nodes as n on r.id=n.id;
 let enclosing = axis(from=uses,relation="syntax-child",direction=ancestor,domain=scopes);
-let sites = span-bounds(from=enclosing,span="span",start-output="pos",end-output="end");
+let alternatives = select child as id,parent as scope from "syntax-child" where field="else-branch";
+let in-else = axis(from=uses,relation="syntax-child",direction=ancestor,domain=alternatives);
+let excluded = select u.id as id,a.scope as scope from in-else as u join alternatives as a on u.related=a.id;
+let applicable = antijoin(left=enclosing,right=excluded,left-on=["id","related"],right-on=["id","scope"]);
+let sites = span-bounds(from=applicable,span="span",start-output="pos",end-output="end");
 let declarations = span-bounds(from=owners,span="span",start-output="pos",end-output="end");
 let prior = select u.id as id,b.id as binding,b.pos as pos from sites as u join declarations as b on u.related=b.related and u.name=b.name where b.pos<u.pos;
-let lets = select id from nodes where kind="let-stmt";
+let lets = select id from nodes where glob_any(kind,"{let-stmt,let-expr}");
 let boundaries = union(left=lets,right=scopes);
 let introduced = axis(from=variables,relation="syntax-child",direction=nearest-ancestor,domain=boundaries);
 let initializing = axis(from=uses,relation="syntax-child",direction=ancestor,domain=lets);
@@ -121,7 +135,20 @@ let pending = select u.id as id,b.id as binding from initializing as u join intr
 let visible = antijoin(left=prior,right=pending,left-on=["id","binding"],right-on=["id","binding"]);
 let shadowed = select a.id as id,a.binding as binding from visible as a join visible as b on a.id=b.id where a.pos<b.pos;
 let nearest = antijoin(left=visible,right=shadowed,left-on=["id","binding"],right-on=["id","binding"]);
-let bound = select u.id as id from nearest as u join bindings as b on u.binding=b.id;
+
+let type-args = select id from nodes where kind="type-arg";
+let arguments-of-types = axis(from=primitive-types,relation="syntax-child",direction=parent,domain=type-args);
+let primitive-args = select related as id from arguments-of-types;
+let path-types = select id from nodes where kind="path-type";
+let containers = axis(from=primitive-args,relation="syntax-child",direction=nearest-ancestor,domain=path-types);
+let options = select p.id as id from paths as p join containers as c on p.id=c.related where glob_any(p.name,"{Option,std::option::Option,core::option::Option}");
+let typed-options = select a.owner as id from "annotates" as a join options as o on a.occurrence=o.id;
+let primitive-inputs = select u.id as id from nearest as u join typed-options as o on u.binding=o.id;
+let some-patterns = select s.pattern as id from scrutinees as s join primitive-inputs as i on s.id=i.id;
+let fields = axis(from=some-patterns,relation="syntax-child",direction=child,domain=identifiers);
+let payloads = select e.child as id from fields as f join "syntax-child" as e on f.related=e.parent where e.field="name";
+let primitive-bindings = union(left=bindings,right=payloads);
+let bound = select u.id as id from nearest as u join primitive-bindings as b on u.binding=b.id;
 let primitive-impls = select id from typed where field="self-ty";
 let self-uses = select id from named where name="self";
 let self-owners = axis(from=self-uses,relation="syntax-child",direction=nearest-ancestor,domain=primitive-impls);
@@ -525,3 +552,31 @@ then.findings = [
   { path = "src/kernel.rs", line = 6 },
   { path = "src/kernel.rs", line = 7 },
 ]
+
+[[scenarios]]
+id = "if-let-else"
+scenario = "Only the successful match binds a string slice. The else branch formats the outer fault."
+given.files."src/kernel.rs" = '''
+fn key(v: Fault, opt_str: Option<&str>) {
+    if let Some(v) = opt_str {
+        v.to_string();
+    } else {
+        v.to_string();
+    }
+}
+'''
+then.findings = [{ path = "src/kernel.rs", line = 5 }]
+
+[[scenarios]]
+id = "if-let-outer-key"
+scenario = "A matched fault shadows the numeric key only in the then branch."
+given.files."src/kernel.rs" = '''
+fn key(v: usize, fault: Option<Fault>) {
+    if let Some(v) = fault {
+        v.to_string();
+    } else if ready() {
+        v.to_string();
+    }
+}
+'''
+then.findings = [{ path = "src/kernel.rs", line = 3 }]
