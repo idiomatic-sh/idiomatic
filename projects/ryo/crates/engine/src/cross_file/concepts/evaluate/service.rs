@@ -1,4 +1,4 @@
-// ignore: idiomatic.arch/file-length - Cohesive cross-file shard evaluation service pairing EvaluateService with its Shard/Work/Ready/Publish role writers in one module as required by role-construction-at-root.
+// tastemaker-ignore[idiomatic.arch/file-length]: Cohesive cross-file shard evaluation service pairing EvaluateService with its Shard/Work/Ready/Publish role writers in one module as required by role-construction-at-root.
 //! Interleaved shard execution, per-request cross-file rule evaluation, repeat/node memo
 //! seeding, and `AnswerTable::publish` driver.
 use super::interface::{

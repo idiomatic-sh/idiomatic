@@ -1,4 +1,4 @@
-// ignore: idiomatic.arch/file-length - the ryo adapter's one case table holds its validations and both query families tm hosts relations for (the verdict and the counts) run through ryo itself, and the counts' rows again through the fake so it answers as ryo does; the rows share the adapter's settings and subject.
+// tastemaker-ignore[idiomatic.arch/file-length]: the ryo adapter's one case table holds its validations and both query families tm hosts relations for (the verdict and the counts) run through ryo itself, and the counts' rows again through the fake so it answers as ryo does; the rows share the adapter's settings and subject.
 //! The ryo adapter of the analysis port: the contract with no language linked, then a validation it refuses, then the
 //! verdict and count queries over the relations tm hosts.
 

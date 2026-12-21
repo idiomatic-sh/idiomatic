@@ -17,29 +17,12 @@ const CONFIGURATION: &str = "tastemaker.toml";
 /// findings on standard output.
 pub(crate) const CHECK: &str = "check --format json";
 
-/// Adapt the isolated copy of the shared 0.1.0 rule for Ryo 0.3.4. Capture
-/// appends columns, so the basename must not shadow the declaration's full
-/// `file` path used by the joins and the diagnostic.
-fn prepare_scattered_dispatch(project: &Path) -> std::io::Result<()> {
-    let path = project.join(".benchmarks/rules/scattered-dispatch/0.1.0/rule.toml");
-    let rule = std::fs::read_to_string(&path)?;
-    let corrected = rule.replace(
-        r#"pattern="{*directory}/{file}", captures=["directory", "file"]"#,
-        r#"pattern="{*directory}/{basename}", captures=["directory", "basename"]"#,
-    );
-    if corrected != rule {
-        std::fs::write(path, corrected)?;
-    }
-    Ok(())
-}
-
 /// Prepares the existing policy used by Tastemaker and the SARIF ratchet target.
 fn prepare_policy(command: &Path, project: &Path) -> std::io::Result<()> {
     if !project.join(".policy").is_dir() {
         return Ok(());
     }
 
-    prepare_scattered_dispatch(project)?;
     let tastemaker = command;
 
     run(Command::new(tastemaker)

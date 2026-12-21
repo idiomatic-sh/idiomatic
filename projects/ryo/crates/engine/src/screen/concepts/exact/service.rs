@@ -1,4 +1,4 @@
-// ignore: idiomatic.arch/file-length - Cohesive exact-certificate derivation, column provenance tracing, and rule clause extraction service.
+// tastemaker-ignore[idiomatic.arch/file-length]: Cohesive exact-certificate derivation, column provenance tracing, and rule clause extraction service.
 //! Exact-certificate derivation and catalog-backed column provenance analysis.
 use super::constants::{EMPTY_NAME, INLINE_EXACT_COLUMNS, INLINE_WORD_CLASSIFY_CAP};
 use super::interface::{

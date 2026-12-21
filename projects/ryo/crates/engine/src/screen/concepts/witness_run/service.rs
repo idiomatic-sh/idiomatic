@@ -1,4 +1,4 @@
-// ignore: idiomatic.arch/file-length - Cohesive per-file witness evaluator combining domain/need evaluation, bitset/cache primitives, and WitnessRunService after schema-shape and types-shape consolidation.
+// tastemaker-ignore[idiomatic.arch/file-length]: Cohesive per-file witness evaluator combining domain/need evaluation, bitset/cache primitives, and WitnessRunService after schema-shape and types-shape consolidation.
 //! Per-file witness evaluator, bitset/cache primitives, and `WitnessRunService`.
 use super::constants::INLINE_LITERAL_IDS;
 use super::constants::{

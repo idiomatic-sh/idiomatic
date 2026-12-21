@@ -1,0 +1,50 @@
+version = 1
+parents = ["7c015e38c1f48a8ab83b6549d01a81eaa1c8bed4df6f0ba1c1d1be3cda314a8d"]
+
+removed = [
+  { tool = "tastemaker", rule = "idiomatic.arch/no-language-names#outdated", path = "tastemaker.toml", level = "error", fingerprint = "b38a6c348fd3539f" },
+]
+
+suppressed = [
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/outbound/validate_store/adapters/postcard/schemas.rs", level = "error", fingerprint = "a1402673f52c0d35", count = 1, message = "`ok` drops this error", since_rev = "2f60f2c3780939faad1df9752c0240e11b8398af", since = "2026-12-21" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/outbound/repository/adapters/memory/adapter.rs", level = "error", fingerprint = "5e471f7b2d6f6be0", count = 1, message = "`ok` drops this error", since_rev = "2f60f2c3780939faad1df9752c0240e11b8398af", since = "2026-12-21" },
+  { tool = "tastemaker", rule = "idiomatic.arch/import-directions", path = "crates/core/src/outbound/analysis/types.rs", level = "error", fingerprint = "4c6f3cc14038110b", count = 1, message = "this import belongs to another port: a port names no other port", since_rev = "2f60f2c3780939faad1df9752c0240e11b8398af", since = "2026-12-21" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/outbound/validate_store/adapters/postcard/schemas.rs", level = "error", fingerprint = "ad3fac6229e461d1", count = 1, message = "`ok` drops this error", since_rev = "2f60f2c3780939faad1df9752c0240e11b8398af", since = "2026-12-21" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/outbound/check_store/adapters/postcard/adapter.rs", level = "error", fingerprint = "209cd643e4f0b927", count = 1, message = "`ok` drops this error", since_rev = "2f60f2c3780939faad1df9752c0240e11b8398af", since = "2026-12-21" },
+  { tool = "tastemaker", rule = "idiomatic.arch/stable-ids", path = "crates/core/src/inbound/use_cases/validate/use_case.rs", level = "error", fingerprint = "acf8c9ec38b65732", count = 1, message = "`\"{{}}/project-{{number}}\"` makes an id from a position", since_rev = "2f60f2c3780939faad1df9752c0240e11b8398af", since = "2026-12-21" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/inbound/use_cases/validate/use_case.rs", level = "error", fingerprint = "ed3025c30fb03772", count = 1, message = "`ok` drops this error", since_rev = "2f60f2c3780939faad1df9752c0240e11b8398af", since = "2026-12-21" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/outbound/validate_store/adapters/postcard/schemas.rs", level = "error", fingerprint = "4ff8d21a23f97b86", count = 1, message = "`ok` drops this error", since_rev = "2f60f2c3780939faad1df9752c0240e11b8398af", since = "2026-12-21" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/inbound/use_cases/validate/use_case.rs", level = "error", fingerprint = "51da6adf07919c41", count = 1, message = "`ok` drops this error", since_rev = "2f60f2c3780939faad1df9752c0240e11b8398af", since = "2026-12-21" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/inbound/use_cases/validate/use_case.rs", level = "error", fingerprint = "6dadcaeac7fe35bc", count = 1, message = "`ok` drops this error", since_rev = "2f60f2c3780939faad1df9752c0240e11b8398af", since = "2026-12-21" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/application/reporting/service.rs", level = "error", fingerprint = "658cc591f2918329", count = 1, message = "`ok` drops this error", since_rev = "2f60f2c3780939faad1df9752c0240e11b8398af", since = "2026-12-21" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/inbound/use_cases/check/use_case.rs", level = "error", fingerprint = "540aad36d43a9f64", count = 1, message = "`ok` drops this error", since_rev = "2f60f2c3780939faad1df9752c0240e11b8398af", since = "2026-12-21" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/outbound/check_store/adapters/postcard/schemas.rs", level = "error", fingerprint = "07d746c234e60219", count = 1, message = "`ok` drops this error", since_rev = "2f60f2c3780939faad1df9752c0240e11b8398af", since = "2026-12-21" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/outbound/validate_store/adapters/postcard/adapter.rs", level = "error", fingerprint = "bb92dfb300b14ef5", count = 1, message = "`ok` drops this error", since_rev = "2f60f2c3780939faad1df9752c0240e11b8398af", since = "2026-12-21" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/inbound/use_cases/validate/use_case.rs", level = "error", fingerprint = "73080867d89a16d5", count = 1, message = "`ok` drops this error", since_rev = "2f60f2c3780939faad1df9752c0240e11b8398af", since = "2026-12-21" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/outbound/check_store/adapters/postcard/schemas.rs", level = "error", fingerprint = "4ff8d21a23f97b86", count = 1, message = "`ok` drops this error", since_rev = "2f60f2c3780939faad1df9752c0240e11b8398af", since = "2026-12-21" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/inbound/use_cases/check/use_case.rs", level = "error", fingerprint = "c9911674b5127fdb", count = 1, message = "`ok` drops this error", since_rev = "2f60f2c3780939faad1df9752c0240e11b8398af", since = "2026-12-21" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/inbound/use_cases/check/use_case.rs", level = "error", fingerprint = "3ac29949b1eb58bb", count = 1, message = "`ok` drops this error", since_rev = "2f60f2c3780939faad1df9752c0240e11b8398af", since = "2026-12-21" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/inbound/use_cases/check/use_case.rs", level = "error", fingerprint = "bda0e16afff7acf5", count = 1, message = "`ok` drops this error", since_rev = "2f60f2c3780939faad1df9752c0240e11b8398af", since = "2026-12-21" },
+]
+
+suppressed-removed = [
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/outbound/validate_store/adapters/postcard/schemas.rs", level = "error", fingerprint = "3a3a3743e45a7e07" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/inbound/use_cases/check/use_case.rs", level = "error", fingerprint = "c00fcaa945a5f9ff" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/inbound/use_cases/validate/use_case.rs", level = "error", fingerprint = "0b70a516ebdd567b" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/inbound/use_cases/validate/use_case.rs", level = "error", fingerprint = "c4fcabc777bae90e" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/outbound/check_store/adapters/postcard/schemas.rs", level = "error", fingerprint = "a425c83b3653e534" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/outbound/validate_store/adapters/postcard/schemas.rs", level = "error", fingerprint = "8df4faae3c3a65f9" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/inbound/use_cases/validate/use_case.rs", level = "error", fingerprint = "5c9a0ced8393744e" },
+  { tool = "tastemaker", rule = "idiomatic.arch/import-directions", path = "crates/core/src/outbound/analysis/types.rs", level = "error", fingerprint = "226679258b0fc5fb" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/outbound/check_store/adapters/postcard/schemas.rs", level = "error", fingerprint = "19a09739f3f26810" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/outbound/repository/adapters/memory/adapter.rs", level = "error", fingerprint = "12d619f2489020f5" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/inbound/use_cases/check/use_case.rs", level = "error", fingerprint = "a27eabcc70e94504" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/outbound/check_store/adapters/postcard/adapter.rs", level = "error", fingerprint = "9058c658edbfeacb" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/outbound/validate_store/adapters/postcard/schemas.rs", level = "error", fingerprint = "19a09739f3f26810" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/application/reporting/service.rs", level = "error", fingerprint = "9292e6d2b46f1667" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/inbound/use_cases/check/use_case.rs", level = "error", fingerprint = "920e2c5792effdb3" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/outbound/validate_store/adapters/postcard/adapter.rs", level = "error", fingerprint = "d408c9aa49192d7d" },
+  { tool = "tastemaker", rule = "idiomatic.arch/stable-ids", path = "crates/core/src/inbound/use_cases/validate/use_case.rs", level = "error", fingerprint = "bdfa2992605065b7" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/inbound/use_cases/check/use_case.rs", level = "error", fingerprint = "2629c4999d6761ef" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/inbound/use_cases/validate/use_case.rs", level = "error", fingerprint = "1cda602aa94ea2c9" },
+]

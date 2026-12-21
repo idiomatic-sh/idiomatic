@@ -1,4 +1,4 @@
-// ignore: idiomatic.arch/file-length - the command spec places one schemas_test.rs beside check's one schemas.rs: its case table proves each schema family that file holds (the request, the perf lines, a workspace's answer, the groups and hooks refused, the lines said on stderr), and no second test file role exists.
+// tastemaker-ignore[idiomatic.arch/file-length]: the command spec places one schemas_test.rs beside check's one schemas.rs: its case table proves each schema family that file holds (the request, the perf lines, a workspace's answer, the groups and hooks refused, the lines said on stderr), and no second test file role exists.
 //! What the schemas of `check` accept and refuse, and the lines its answer prints: the request its arguments become,
 //! the perf lines, and what a workspace prints.
 

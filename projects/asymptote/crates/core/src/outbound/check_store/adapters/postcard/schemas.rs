@@ -1,4 +1,4 @@
-// ignore: idiomatic.arch/file-length - the adapter spec places one schemas.rs for an adapter's wire forms: the store's tables are one postcard format, each table's writing beside its reading and every row naming the one strings table, so a column changes in both directions at once, and no other role could take half of it.
+// tastemaker-ignore[idiomatic.arch/file-length]: the adapter spec places one schemas.rs for an adapter's wire forms: the store's tables are one postcard format, each table's writing beside its reading and every row naming the one strings table, so a column changes in both directions at once, and no other role could take half of it.
 //! The tables of `check`'s store, written with postcard: flat rows whose shared texts live once in `strings` and are
 //! named by index, while failure details, captured streams, and `JUnit` test failures live inline on their rows.
 //! `tools` holds each tool's run, `test_failures` the failing test cases of `JUnit` runs bound by scan index, `rules`
@@ -675,7 +675,7 @@ impl TryFrom<StoreSchema> for Stored {
         let text = |at: u32| -> Option<Box<str>> {
             Some(
                 strings
-                    .get(usize::try_from(at).ok()?)? // ignore: idiomatic.arch/no-ok-on-result - a place past what usize holds names no text, and a row naming none refuses the whole store
+                    .get(usize::try_from(at).ok()?)? // tastemaker-ignore[idiomatic.arch/no-ok-on-result]: a place past what usize holds names no text, and a row naming none refuses the whole store
                     .as_str()
                     .into(),
             )

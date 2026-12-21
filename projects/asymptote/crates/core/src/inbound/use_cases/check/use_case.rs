@@ -71,7 +71,7 @@ impl CheckUseCaseImpl {
             Fingerprinted::Known(print) => Fingerprinted::Known(print),
             Fingerprinted::Unknown => {
                 let entry = read.entry(path.clone()).or_insert_with(|| {
-                    // ignore: idiomatic.arch/no-ok-on-result - a source that cannot be read leaves its finding's fingerprint unknown, which the lock matches by place
+                    // tastemaker-ignore[idiomatic.arch/no-ok-on-result]: a source that cannot be read leaves its finding's fingerprint unknown, which the lock matches by place
                     self.ports.sources.read(&path).ok().map(|text| ReadFile {
                         lines: self.ports.digest.lines(&text),
                     })

@@ -1,4 +1,4 @@
-// ignore: idiomatic.arch/file-length - the test data of the check, up and down use cases, which share one scenario over fakes and one measured product on disk; the use-case spec keeps a non-contract use case's fixtures in this one file (a `fixtures/` directory is refused by contract-only-files), so it cannot be split one fixture per file.
+// tastemaker-ignore[idiomatic.arch/file-length]: the test data of the check, up and down use cases, which share one scenario over fakes and one measured product on disk; the use-case spec keeps a non-contract use case's fixtures in this one file (a `fixtures/` directory is refused by contract-only-files), so it cannot be split one fixture per file.
 //! The test data of the use cases: a product over the fakes of every port, its one tool `lint` printing a SARIF log
 //! of two violations in `src/a.rs`, its lock empty.
 

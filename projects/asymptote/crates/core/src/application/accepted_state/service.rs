@@ -52,7 +52,7 @@ impl AcceptedState {
     /// `folded`'s records where they are, when every one is at a path the working tree holds: then no rename moved
     /// one, and git's rename detection is not asked. None when one's file is gone, or the tree cannot be listed.
     fn unmoved(&self, folded: &Folded) -> Option<Projection> {
-        let files = self.repository.files(&[Pathspec(ROOT.into())]).ok()?; // ignore: idiomatic.arch/no-ok-on-result - a tree that cannot be listed is the answer that records may have moved: the caller asks git for the renames instead
+        let files = self.repository.files(&[Pathspec(ROOT.into())]).ok()?; // tastemaker-ignore[idiomatic.arch/no-ok-on-result]: a tree that cannot be listed is the answer that records may have moved: the caller asks git for the renames instead
         let held: BTreeSet<&RepoPath> = files.0.iter().collect();
         folded
             .records

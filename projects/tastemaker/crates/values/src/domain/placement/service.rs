@@ -1,4 +1,4 @@
-// ignore: idiomatic.arch/file-length - placement is one fixed point over the scopes: specs applied, instances nested, templates placed, counts and closed directories judged from the same working state, which the concept holds as one service.
+// tastemaker-ignore[idiomatic.arch/file-length]: placement is one fixed point over the scopes: specs applied, instances nested, templates placed, counts and closed directories judged from the same working state, which the concept holds as one service.
 //! The `placement` service: free functions named by verb that place a workspace's entries, with no IO and no ports. Each
 //! spec entry's directories become scopes, a nested instance owns its directory, and each template entry places its
 //! files; counts that read a condition wait for it.

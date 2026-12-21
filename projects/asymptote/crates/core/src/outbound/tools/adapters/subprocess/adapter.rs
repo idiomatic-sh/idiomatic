@@ -346,7 +346,7 @@ fn found(program: &Argument) -> std::path::PathBuf {
     if named.components().nth(1).is_some() || named.extension().is_some() {
         return named.to_path_buf();
     }
-    // ignore: idiomatic.arch/no-env-reads - the convention every shell shares for finding a program: the directories `PATH` lists
+    // tastemaker-ignore[idiomatic.arch/no-env-reads]: the convention every shell shares for finding a program: the directories `PATH` lists
     let directories = std::env::var_os(PATH).unwrap_or_default();
     std::env::split_paths(&directories)
         .flat_map(|directory| {

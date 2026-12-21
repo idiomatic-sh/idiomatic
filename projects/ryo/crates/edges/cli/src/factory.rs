@@ -1,4 +1,4 @@
-// ignore: idiomatic.arch/file-length - CLI composition root wiring downstream query, validate, engine, kernel, and compact static language adapters at the single crate factory boundary.
+// tastemaker-ignore[idiomatic.arch/file-length]: CLI composition root wiring downstream query, validate, engine, kernel, and compact static language adapters at the single crate factory boundary.
 //! Bind startup settings and the language and presentation factories for this executable.
 use crate::edge::{Edge, QueryProject, WiredEdge};
 use crate::outcome::Outcome;

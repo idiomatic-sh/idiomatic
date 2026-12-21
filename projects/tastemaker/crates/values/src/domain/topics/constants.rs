@@ -166,7 +166,7 @@ variables | table | optional | values named once and referred to (`explain varia
     KeyTable {
         title: TopicText("entry of `rules`, `specs`, `templates`"),
         keys: TopicText(
-            // ignore: idiomatic.arch/serialize-dont-format - a documentation table of a topic's keys (`name | type | note`), shown as help, never parsed or written as a document
+            // tastemaker-ignore[idiomatic.arch/serialize-dont-format]: a documentation table of a topic's keys (`name | type | note`), shown as help, never parsed or written as a document
             "alias | string | optional | the entry's own name, when a definition is placed twice
 description | string | optional | what the entry is here
 rule | string | optional | a rule entry's rule: a bare `name` the spec owns, or another package's `package/name@version`

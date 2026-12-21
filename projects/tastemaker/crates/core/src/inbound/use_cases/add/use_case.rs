@@ -1,4 +1,4 @@
-// ignore: idiomatic.arch/file-length - `add` is one use case: find the definition, resolve where it goes, draft the entry and relock, each step an orchestration over the ports the use case holds.
+// tastemaker-ignore[idiomatic.arch/file-length]: `add` is one use case: find the definition, resolve where it goes, draft the entry and relock, each step an orchestration over the ports the use case holds.
 //! The `add` use case: the definition found in the workspace's packages, and its entry written.
 
 use super::errors::AddError;

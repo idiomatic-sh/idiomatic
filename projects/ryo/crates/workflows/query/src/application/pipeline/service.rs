@@ -1,4 +1,4 @@
-// ignore: idiomatic.arch/file-length - Cohesive nine-step PipelineService<E> orchestration after extracting key_inputs, engine_plan, and batch_decode domain concepts (nu-hex closes application/pipeline, forbids collaborator parameters on free functions, forbids sibling application imports, and clippy::multiple_inherent_impl forbids splitting inherent impls).
+// tastemaker-ignore[idiomatic.arch/file-length]: Cohesive nine-step PipelineService<E> orchestration after extracting key_inputs, engine_plan, and batch_decode domain concepts (nu-hex closes application/pipeline, forbids collaborator parameters on free functions, forbids sibling application imports, and clippy::multiple_inherent_impl forbids splitting inherent impls).
 
 //! Nine-step query execution pipeline (`PipelineService<E>`) owning bounded `SessionCache`,
 //! disk-observation recording project bridges, and full scan/cross-file/cache orchestration.

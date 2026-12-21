@@ -1,4 +1,4 @@
-// ignore: idiomatic.arch/file-length - the adapter is the in-memory twin of the disk adapter: it answers every method of the repository port over one tree type, git's ignore files included, as a disk would; its plain types are in types.rs and its names in constants.rs, and what is left would split only by port method, which the adapter layout refuses.
+// tastemaker-ignore[idiomatic.arch/file-length]: the adapter is the in-memory twin of the disk adapter: it answers every method of the repository port over one tree type, git's ignore files included, as a disk would; its plain types are in types.rs and its names in constants.rs, and what is left would split only by port method, which the adapter layout refuses.
 //! The repository port in memory: each scratch directory a tree of texts, used as the disk adapter uses a disk.
 
 use std::collections::BTreeMap;
@@ -105,7 +105,7 @@ fn matcher(tree: &Tree, directory: &RepoPath, file: IgnoreFile) -> Option<Gitign
     for line in held.text.0.lines() {
         drop(builder.add_line(None, line));
     }
-    builder.build().ok() // ignore: idiomatic.arch/no-ok-on-result - an ignore file whose patterns do not build ignores nothing, as git skips a pattern it cannot read
+    builder.build().ok() // tastemaker-ignore[idiomatic.arch/no-ok-on-result]: an ignore file whose patterns do not build ignores nothing, as git skips a pattern it cannot read
 }
 
 /// Whether `path` is ignored as `ignore` decides it: by the nearest `.ignore` that matches, else by the nearest

@@ -29,7 +29,7 @@ pub struct RepositoryFake {
     /// The workspace `find` answers.
     pub workspace: FakeWorkspace,
     /// Where the nearest `tastemaker.toml` is, once `find` bound the fake, and where the search began; empty otherwise.
-    // ignore: idiomatic.arch/pub-item-unreferenced-elsewhere - read only by this fake's own `FoundRepository` methods; the fields are all `pub` for clippy's partial_pub_fields
+    // tastemaker-ignore[idiomatic.arch/pub-item-unreferenced-elsewhere]: read only by this fake's own `FoundRepository` methods; the fields are all `pub` for clippy's partial_pub_fields
     pub found_in: RepoPath,
     /// The directories the fake says its walks skip beside `.git` (it lists the files it holds as given).
     pub skipped: Vec<SkippedDirectory>,

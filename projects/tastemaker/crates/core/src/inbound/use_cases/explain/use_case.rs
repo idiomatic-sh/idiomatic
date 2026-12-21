@@ -1,4 +1,4 @@
-// ignore: idiomatic.arch/file-length - explain is one flow over four ports: it finds the workspace, reads its files and packages, loads every definition its entries name, and writes the pages it answers with; each step reads or writes through a port and hands its result to the next, while what the steps decide (placement, planning, selection, the pages' text) is in the domain concepts it calls, so what is left is the order of the port calls, which no domain concept can hold.
+// tastemaker-ignore[idiomatic.arch/file-length]: explain is one flow over four ports: it finds the workspace, reads its files and packages, loads every definition its entries name, and writes the pages it answers with; each step reads or writes through a port and hands its result to the next, while what the steps decide (placement, planning, selection, the pages' text) is in the domain concepts it calls, so what is left is the order of the port calls, which no domain concept can hold.
 //! The `explain` use case: the workspace read and placed as `check` places it, and what applies to one path said; or a
 //! definition, a topic, or the workspace's scopes.
 

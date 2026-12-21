@@ -1,4 +1,4 @@
-// ignore: idiomatic.arch/file-length - validate is one flow over eight ports: it reads every version in use of every package's definitions and the store's proofs, writes each scenario's files to a project held in memory and checks it there, and keeps the proofs; what the steps decide (a scenario's workspace, rules and params, what a scenario found against what it expects, a version's subject and entry heads, and, for a scenario's project, placement, planning, governance, linting, rendering and reporting) is in the domain concepts it calls, so what is left is the order of the port calls and the state one call hands the next, which no domain concept can hold.
+// tastemaker-ignore[idiomatic.arch/file-length]: validate is one flow over eight ports: it reads every version in use of every package's definitions and the store's proofs, writes each scenario's files to a project held in memory and checks it there, and keeps the proofs; what the steps decide (a scenario's workspace, rules and params, what a scenario found against what it expects, a version's subject and entry heads, and, for a scenario's project, placement, planning, governance, linting, rendering and reporting) is in the domain concepts it calls, so what is left is the order of the port calls and the state one call hands the next, which no domain concept can hold.
 //! The `validate` use case: every version in use of every definition of the workspace's packages proved, each proof kept
 //! under the digest of the version's files and of the versions it uses, so an unchanged version is a lookup.
 
@@ -333,8 +333,8 @@ impl ValidateUseCaseImpl {
         };
         self.packages
             .read(&file.directory, &PackageFile(file.path.0.clone()))
-            .ok() // ignore: idiomatic.arch/no-ok-on-result - a definition whose file does not read composes nothing here: validating that definition reports why
-            .and_then(|text| self.manifest.definition(kind, &DefinitionText(text.0)).ok()) // ignore: idiomatic.arch/no-ok-on-result - a definition that does not parse composes nothing here: validating that definition reports why
+            .ok() // tastemaker-ignore[idiomatic.arch/no-ok-on-result]: a definition whose file does not read composes nothing here: validating that definition reports why
+            .and_then(|text| self.manifest.definition(kind, &DefinitionText(text.0)).ok()) // tastemaker-ignore[idiomatic.arch/no-ok-on-result]: a definition that does not parse composes nothing here: validating that definition reports why
             .map(|definition| DefinitionReading {
                 composed: match &definition {
                     Definition::Spec(spec) => shared_releases(&spec.composition),
@@ -1448,7 +1448,7 @@ impl ValidateUseCaseImpl {
         scenario: &ProjectScenario<'_>,
     ) -> Result<ProjectJudged, ValidateError> {
         let number = self.made.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let root = MachinePath(format!("{}/project-{number}", self.settings.directory.0).into()); // ignore: idiomatic.arch/stable-ids - a scenario's project is named for no item and lives only as long as its case: the run's counter makes each root its own, and no name is kept past the run
+        let root = MachinePath(format!("{}/project-{number}", self.settings.directory.0).into()); // tastemaker-ignore[idiomatic.arch/stable-ids]: a scenario's project is named for no item and lives only as long as its case: the run's counter makes each root its own, and no name is kept past the run
         let held = self.fixtures.project(&root)?;
         let mut written = BTreeMap::new();
         let outcome = (|| {
@@ -2436,8 +2436,8 @@ impl ValidateUseCaseImpl {
         let lock = lock_file(located.workspace());
         repository
             .read(&lock)
-            .ok() // ignore: idiomatic.arch/no-ok-on-result - a lock that does not read pins none (the doc above), and `check` says why
-            .and_then(|written| self.manifest.lock(&DefinitionText(written.0)).ok()) // ignore: idiomatic.arch/no-ok-on-result - a lock that does not parse pins none (the doc above), and `check` says why
+            .ok() // tastemaker-ignore[idiomatic.arch/no-ok-on-result]: a lock that does not read pins none (the doc above), and `check` says why
+            .and_then(|written| self.manifest.lock(&DefinitionText(written.0)).ok()) // tastemaker-ignore[idiomatic.arch/no-ok-on-result]: a lock that does not parse pins none (the doc above), and `check` says why
             .map(|read| {
                 read.packages
                     .into_iter()

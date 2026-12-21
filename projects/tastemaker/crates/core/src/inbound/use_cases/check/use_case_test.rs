@@ -1,4 +1,4 @@
-// ignore: idiomatic.arch/file-length - the check case matrix and its subject jointly specify complete reports, refusal context, and cache effects for one public workflow.
+// tastemaker-ignore[idiomatic.arch/file-length]: the check case matrix and its subject jointly specify complete reports, refusal context, and cache effects for one public workflow.
 //! What the `check` use case promises, against the fakes of the ports it calls.
 
 use crate::outbound::analysis::errors::AnalysisError;

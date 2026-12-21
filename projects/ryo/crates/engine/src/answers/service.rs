@@ -1,4 +1,4 @@
-// ignore: idiomatic.arch/file-length - Cohesive answer publication, certified location emission, and persistent 32-way radix chunk-tree dictionary service (`service/` groups are prohibited at top-level concept tier).
+// tastemaker-ignore[idiomatic.arch/file-length]: Cohesive answer publication, certified location emission, and persistent 32-way radix chunk-tree dictionary service (`service/` groups are prohibited at top-level concept tier).
 //! Publish retained materialized rows and certified locations.
 use super::constants::{CHUNK_BITS, CHUNK_MASK, CHUNK_WIDTH};
 use super::interface::{AnswersServicePort, AnswersSessionServicePort, LocationsServicePort};

@@ -1,4 +1,4 @@
-# ignore: idiomatic.arch/file-length - frozen build-139 SHA-256 digest table covering all 4,067 sample-relation pairs as one cohesive fixture
+# tastemaker-ignore[idiomatic.arch/file-length]: frozen build-139 SHA-256 digest table covering all 4,067 sample-relation pairs as one cohesive fixture
 # the digest of the sorted rows of every sample and relation of python, recorded from the old reader (routes-rerecord.sh); reason: annotation-evaluation joins the catalog: its metadata line, and for python its rows
 # lines: 4067
 allocation/annotated_metadata.py	Function	1	9888b9cc8c1a8587de500f91d5c76880

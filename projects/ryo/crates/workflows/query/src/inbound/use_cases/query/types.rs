@@ -1,4 +1,4 @@
-// ignore: idiomatic.arch/file-length - Cohesive public boundary DTO, newtype, and internal conversion module for the unified `query` use case (nu-hex closes inbound/use_cases/query/ to a single types.rs file and requires every public request, configuration, and report type at the workflow boundary).
+// tastemaker-ignore[idiomatic.arch/file-length]: Cohesive public boundary DTO, newtype, and internal conversion module for the unified `query` use case (nu-hex closes inbound/use_cases/query/ to a single types.rs file and requires every public request, configuration, and report type at the workflow boundary).
 
 //! Public boundary data types, configuration selections, and internal conversions for the
 //! unified `query` use case.

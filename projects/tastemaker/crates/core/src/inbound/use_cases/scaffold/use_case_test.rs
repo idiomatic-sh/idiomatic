@@ -1,4 +1,4 @@
-// ignore: idiomatic.arch/file-length - one scaffold case matrix covers placement, rendering, filesystem refusals, and complete error context against its shared subject.
+// tastemaker-ignore[idiomatic.arch/file-length]: one scaffold case matrix covers placement, rendering, filesystem refusals, and complete error context against its shared subject.
 //! What the `scaffold` use case promises, against the fakes of the ports it calls.
 
 use std::collections::BTreeMap;

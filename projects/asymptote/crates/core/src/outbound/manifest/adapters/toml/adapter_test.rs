@@ -1,4 +1,4 @@
-// ignore: idiomatic.arch/file-length - the adapter spec places one adapter_test.rs per adapter and no second one: its case table holds every answer of the manifest port, the members and hooks of a workspace and the tools a capture in inputs expands to, refusals included, over one temporary product each.
+// tastemaker-ignore[idiomatic.arch/file-length]: the adapter spec places one adapter_test.rs per adapter and no second one: its case table holds every answer of the manifest port, the members and hooks of a workspace and the tools a capture in inputs expands to, refusals included, over one temporary product each.
 //! The TOML adapter of the manifest port: the contract over a product in a temporary directory, found from beneath
 //! it, a file of another shape and a file it cannot read.
 

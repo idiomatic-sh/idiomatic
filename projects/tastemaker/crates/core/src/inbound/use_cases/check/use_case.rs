@@ -1,4 +1,4 @@
-// ignore: idiomatic.arch/file-length - check is one flow over eleven ports and services whose stages hand each other the one `Inputs` they read once, and what the steps decide (placement, planning, governance, linting, rendering, reporting) is already in the domain concepts it calls, so what is left is the order of the port calls and the state one call hands the next. The cuts that need fewer of the ports were measured: consulting validation's proofs (`consulted`, `stamp_of`, `content`: 140 lines over three ports) and digesting the files the kept answer rests on (`files`, `answered`: 175 lines) each fit an application service of their own, and with both out the use case still holds about 900 lines, so no one extraction reaches the limit; the rest splits only into a service for each stage of the flow, which is a redesign of this use case into stage services with a service test each, not a move of code.
+// tastemaker-ignore[idiomatic.arch/file-length]: check is one flow over eleven ports and services whose stages hand each other the one `Inputs` they read once, and what the steps decide (placement, planning, governance, linting, rendering, reporting) is already in the domain concepts it calls, so what is left is the order of the port calls and the state one call hands the next. The cuts that need fewer of the ports were measured: consulting validation's proofs (`consulted`, `stamp_of`, `content`: 140 lines over three ports) and digesting the files the kept answer rests on (`files`, `answered`: 175 lines) each fit an application service of their own, and with both out the use case still holds about 900 lines, so no one extraction reaches the limit; the rest splits only into a service for each stage of the flow, which is a redesign of this use case into stage services with a service test each, not a move of code.
 //! The `check` use case: it reads the workspace's definitions once, places them, sends one lint call over its rules and,
 //! when the plan holds counts or pairs, a second that judges them, and judges the answers. The answer is kept in the store with the digest of every file it rests on, so a run where none changed is a
 //! lookup.
@@ -974,7 +974,7 @@ impl CheckUseCaseImpl {
             .iter()
             .filter(|file| file.0.starts_with(&prefix))
             .map(|file| {
-                let text = self.packages.read(&directory, file).ok()?; // ignore: idiomatic.arch/no-ok-on-result - a version whose file does not read has no digest (the doc above), so its proof is not reused and validation reads it again
+                let text = self.packages.read(&directory, file).ok()?; // tastemaker-ignore[idiomatic.arch/no-ok-on-result]: a version whose file does not read has no digest (the doc above), so its proof is not reused and validation reads it again
                 Some((
                     &*file.0,
                     self.digest.digest(DigestParts(&[text.0.as_bytes()])),
@@ -1050,7 +1050,7 @@ impl CheckUseCaseImpl {
                     }
                 } else {
                     digested(location, *stamp, &|| {
-                        repository.read(path).ok() // ignore: idiomatic.arch/no-ok-on-result - a file that does not read digests as no file, so the kept answer is not reused and the check reads it again
+                        repository.read(path).ok() // tastemaker-ignore[idiomatic.arch/no-ok-on-result]: a file that does not read digests as no file, so the kept answer is not reused and the check reads it again
                     })
                 }
             })
@@ -1078,7 +1078,7 @@ impl CheckUseCaseImpl {
                             path: CheckedPath(read_file.file.0.clone()),
                         },
                         *stamp,
-                        &|| self.packages.read(&packaged.directory, &packaged.file).ok(), // ignore: idiomatic.arch/no-ok-on-result - a package file that does not read digests as no file, so the kept answer is not reused and the check reads it again
+                        &|| self.packages.read(&packaged.directory, &packaged.file).ok(), // tastemaker-ignore[idiomatic.arch/no-ok-on-result]: a package file that does not read digests as no file, so the kept answer is not reused and the check reads it again
                     )
                 }),
         );
@@ -1098,7 +1098,7 @@ impl CheckUseCaseImpl {
         let packages = if kept.files.is_empty() {
             None
         } else {
-            self.packages(inputs).ok() // ignore: idiomatic.arch/no-ok-on-result - packages that do not resolve leave no kept answer to reuse: the check runs, and resolving them there reports why
+            self.packages(inputs).ok() // tastemaker-ignore[idiomatic.arch/no-ok-on-result]: packages that do not resolve leave no kept answer to reuse: the check runs, and resolving them there reports why
         };
         let Some(packages) = packages else {
             return Ok(None);

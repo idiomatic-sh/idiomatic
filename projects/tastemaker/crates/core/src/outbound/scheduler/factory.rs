@@ -8,7 +8,7 @@ pub fn rayon(pool: super::types::WorkerPool) -> impl super::interface::Scheduler
 }
 
 /// Builds the scheduler's pool with the requested worker count.
-// ignore: idiomatic.arch/port/factory-name - the edge constructs this resource for the scheduler and the Rayon adapter sets its workers' stack size
+// tastemaker-ignore[idiomatic.arch/port/factory-name]: the edge constructs this resource for the scheduler and the Rayon adapter sets its workers' stack size
 #[must_use]
 pub fn pool(workers: super::types::WorkerCount) -> super::types::WorkerPool {
     super::adapters::rayon::adapter::built(workers)

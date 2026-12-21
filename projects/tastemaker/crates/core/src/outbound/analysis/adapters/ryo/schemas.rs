@@ -1,4 +1,4 @@
-// ignore: idiomatic.arch/file-length - the adapter spec places one schemas.rs per adapter: every conversion between the core's types and the SDK's is in it, the request, the placed rows, the params, the report with its typed cells and the errors, each beside the others it shares the SDK's types with.
+// tastemaker-ignore[idiomatic.arch/file-length]: the adapter spec places one schemas.rs per adapter: every conversion between the core's types and the SDK's is in it, the request, the placed rows, the params, the report with its typed cells and the errors, each beside the others it shares the SDK's types with.
 //! The shape of the data this adapter does not control: the core's request becomes the SDK's, and the SDK's report and
 //! errors become the core's. Each refusal of a conversion is the port's own error.
 

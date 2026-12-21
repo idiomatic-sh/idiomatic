@@ -1,4 +1,4 @@
-// ignore: idiomatic.arch/file-length - Cohesive owner preparation and worker opening service combining FileVisitService::share, FileVisitService::open_core, ScanScratch lifecycle, and WorkerLocator helpers.
+// tastemaker-ignore[idiomatic.arch/file-length]: Cohesive owner preparation and worker opening service combining FileVisitService::share, FileVisitService::open_core, ScanScratch lifecycle, and WorkerLocator helpers.
 
 //! Owner call preparation (`FileVisitService::share`), worker opening
 //! (`FileVisitService::open_core`), worker scratch lifecycle, and locator helpers.

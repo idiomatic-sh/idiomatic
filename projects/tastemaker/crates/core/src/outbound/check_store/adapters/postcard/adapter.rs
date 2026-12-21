@@ -53,7 +53,7 @@ impl CheckStorePostcardAdapter {
 impl CheckStorePort for CheckStorePostcardAdapter {
     fn checked(&self) -> Checked {
         std::fs::read(&self.file)
-            .ok() // ignore: idiomatic.arch/no-ok-on-result - a store that cannot be read is no store: the check runs and writes it anew
+            .ok() // tastemaker-ignore[idiomatic.arch/no-ok-on-result]: a store that cannot be read is no store: the check runs and writes it anew
             .and_then(|kept| checked(&kept, &self.store.build))
             .unwrap_or_default()
     }

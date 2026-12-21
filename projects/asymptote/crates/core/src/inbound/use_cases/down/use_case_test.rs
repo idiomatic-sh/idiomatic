@@ -1,4 +1,4 @@
-// ignore: idiomatic.arch/file-length - the use-case spec places one use_case_test.rs per use case and no second one: its case table proves every promise of down over the fakes, the lock's bound over 200 operations among them, and the rows share one scenario, one setup and one runner.
+// tastemaker-ignore[idiomatic.arch/file-length]: the use-case spec places one use_case_test.rs per use case and no second one: its case table proves every promise of down over the fakes, the lock's bound over 200 operations among them, and the rows share one scenario, one setup and one runner.
 //! What the `down` use case promises, against the fakes of the ports it calls: after a check, an `up`, a fix and a
 //! check again.
 

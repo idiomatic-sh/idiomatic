@@ -1,4 +1,4 @@
-// ignore: idiomatic.arch/file-length - the adapter spec places one adapter_test.rs per adapter and no second one: its case table holds every answer of the repository port over a temporary repository (the walk, its skips, the workspace search, reads and writes, and a path whose metadata cannot be read), each a scene of its own.
+// tastemaker-ignore[idiomatic.arch/file-length]: the adapter spec places one adapter_test.rs per adapter and no second one: its case table holds every answer of the repository port over a temporary repository (the walk, its skips, the workspace search, reads and writes, and a path whose metadata cannot be read), each a scene of its own.
 //! The disk adapter of the repository port: the contract over a temporary repository, then the search for a workspace.
 
 use super::adapter::RepositoryDiskAdapter;

@@ -1,4 +1,4 @@
-// ignore: idiomatic.arch/file-length - the `--timings` tree is one presentation concern: it collects the spans, attributes them to crate, hex and part, prints one table over one private model, and writes the Chrome trace where no product reads it; the cli spec gives `timings` one file.
+// tastemaker-ignore[idiomatic.arch/file-length]: the `--timings` tree is one presentation concern: it collects the spans, attributes them to crate, hex and part, prints one table over one private model, and writes the Chrome trace where no product reads it; the cli spec gives `timings` one file.
 //! `--timings`: entered wall time attributed to crate, hex and port method.
 //!
 //! Busy time is the union of one span's entries; self wall time excludes the union

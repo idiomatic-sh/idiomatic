@@ -1,4 +1,4 @@
-// ignore: idiomatic.arch/file-length - the schemas are one wire format read in both directions, and their test holds the rows of both beside the probe deserializer that reads which fields a struct declares.
+// tastemaker-ignore[idiomatic.arch/file-length]: the schemas are one wire format read in both directions, and their test holds the rows of both beside the probe deserializer that reads which fields a struct declares.
 //! What the schemas accept and refuse: selectors, counts and param values as written.
 
 use super::super::constants::SPEC_DROPPED;
@@ -636,7 +636,7 @@ fn refuses() {
 }
 
 /// Why the reading deserializer stopped: it was told the struct's fields, a field it left out was required, or else.
-// ignore: idiomatic.arch/crate/thiserror-in-errors - the probe deserializer's stop is test machinery, not a failure of the adapter: it lives beside the probe that raises it
+// tastemaker-ignore[idiomatic.arch/crate/thiserror-in-errors]: the probe deserializer's stop is test machinery, not a failure of the adapter: it lives beside the probe that raises it
 #[derive(Debug, thiserror::Error)]
 enum Stop {
     #[error("the fields {0:?}")]
@@ -647,7 +647,7 @@ enum Stop {
     Other(String),
 }
 
-// ignore: idiomatic.arch/crate/error-shape - serde's deserializer contract requires its own `de::Error` impl; this is that trait, not a hand-written `std::error::Error`
+// tastemaker-ignore[idiomatic.arch/crate/error-shape]: serde's deserializer contract requires its own `de::Error` impl; this is that trait, not a hand-written `std::error::Error`
 impl serde::de::Error for Stop {
     fn custom<T>(msg: T) -> Self
     where

@@ -21,7 +21,7 @@ pub struct SourcesFake {
     /// The paths that lead outside the product once their links are followed, with where.
     pub outside: BTreeMap<RepoPath, RepoPath>,
     /// How many times each file was written since the fake was made: its modification time.
-    // ignore: idiomatic.arch/pub-item-unreferenced-elsewhere - the fake's own record of each write, which `write` keeps and `stamps` reads as a modification time; the fake keeps one visibility for every field (clippy::partial_pub_fields)
+    // tastemaker-ignore[idiomatic.arch/pub-item-unreferenced-elsewhere]: the fake's own record of each write, which `write` keeps and `stamps` reads as a modification time; the fake keeps one visibility for every field (clippy::partial_pub_fields)
     pub writes: Mutex<BTreeMap<RepoPath, u128>>,
     /// How many file contents were read for their digests.
     pub reads: AtomicUsize,
