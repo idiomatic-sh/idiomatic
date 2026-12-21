@@ -1,3 +1,7 @@
+## 0.3.7
+
+Require tests for Betterleaks inline markers and commit messages. Keep dependency and instrumentation audits in the nightly matrix.
+
 ## 0.3.6
 
 Require independent release test suites and run default-feature tests in the cross-platform matrix.

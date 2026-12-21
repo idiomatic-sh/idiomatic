@@ -201,7 +201,7 @@ PROFILES: dict[str, Profile] = {
     ),
     "root": Profile(
         crates=frozenset({"idiomatic-sh-asymptote", "idiomatic-sh-tastemaker"}),
-        archives=frozenset({"taplo", "gitleaks"}),
+        archives=frozenset({"taplo", "betterleaks"}),
         python_tools=frozenset({"yamllint", "ec", "typos", "actionlint", "zizmor", "shellcheck", "pytest", "cz"}),
         node_tools=False,
         gh_extensions=False,
@@ -534,18 +534,17 @@ ARCHIVES = {
             "aarch64-pc-windows-msvc": ("windows-aarch64", "c16a9a1248bdd746fde657b0196bfc47c8bede1e50ae73b7d9d33088a6682180"),
         },
     },
-    # The secret scanner of the root's lint group. Its release ships each executable in a tar.gz (a zip on Windows), beside the
-    # LICENSE and README; each SHA-256 is the one its `gitleaks_<version>_checksums.txt` names.
-    "gitleaks": {
-        "version": "8.30.1",
-        "url": "https://github.com/gitleaks/gitleaks/releases/download/v{version}/gitleaks_{version}_{asset}",
+    # Betterleaks release archives contain a single scanner executable alongside the license and README.
+    "betterleaks": {
+        "version": "2.0.3",
+        "url": "https://github.com/betterleaks/betterleaks/releases/download/v{version}/betterleaks_{version}_{asset}",
         "assets": {
-            "x86_64-unknown-linux-gnu": ("linux_x64.tar.gz", "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"),
-            "aarch64-unknown-linux-gnu": ("linux_arm64.tar.gz", "e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080"),
-            "aarch64-apple-darwin": ("darwin_arm64.tar.gz", "b40ab0ae55c505963e365f271a8d3846efbc170aa17f2607f13df610a9aeb6a5"),
-            "x86_64-apple-darwin": ("darwin_x64.tar.gz", "dfe101a4db2255fc85120ac7f3d25e4342c3c20cf749f2c20a18081af1952709"),
-            "x86_64-pc-windows-msvc": ("windows_x64.zip", "d29144deff3a68aa93ced33dddf84b7fdc26070add4aa0f4513094c8332afc4e"),
-            "aarch64-pc-windows-msvc": ("windows_arm64.zip", "b95f5e4f5c425cedca7ee203d9afd29597e692c4924a12ed42f970537c72cc0f"),
+            "x86_64-unknown-linux-gnu": ("linux_x64.tar.gz", "08300905d9c526a19712779ba05084a734ed9fdcc633da72a8ec4a708a6ba2ac"),
+            "aarch64-unknown-linux-gnu": ("linux_arm64.tar.gz", "8790663ed57553f56aa8b750773c745fc900a5bf88055a224317fea37f096927"),
+            "aarch64-apple-darwin": ("darwin_arm64.tar.gz", "66b4ee570aeb0a8183503c89f39c5f619a526756ddc07ceaf67e7903754b7fce"),
+            "x86_64-apple-darwin": ("darwin_x64.tar.gz", "3a6dd8b2ccef0d6afedb5cffa32b5fcdafd19dda249f4df6a7366ab3f3c364a4"),
+            "x86_64-pc-windows-msvc": ("windows_x64.zip", "16a54819cfa171e42f71ff2814ae88c4bd6d29761b53d2c62b0d0b50f059b2f6"),
+            "aarch64-pc-windows-msvc": ("windows_arm64.zip", "c53585ba82ebcf6e04a02e9e0fa79b9742038c8d64d0449659c2ab3559aa95be"),
         },
     },
     # The TypeScript benchmark's reference linter (projects/ryo/languages/typescript/benchmarks/linters/oxlint). Its release ships the

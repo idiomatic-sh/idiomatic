@@ -1,6 +1,6 @@
 # On pull requests and manual dispatch, `check.yml` runs the full Linux suites and cross-OS
 # `test-default` and `test-bdd`, plus `api` on macOS when applicable.
-# `nightly.yml` runs only `repository-nightly`, `nightly-32bit`, `cpu-instructions`, `bench` and `nightly-mutants`.
+# `nightly.yml` runs only `tool-audit`, `nightly-32bit`, `cpu-instructions`, `bench` and `nightly-mutants`.
 name: nightly
 on:
   schedule:

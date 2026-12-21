@@ -1,3 +1,7 @@
+## 0.6.0
+
+Scan staged files at pre-commit and the full history in repository checks with Betterleaks.
+
 # 0.5.0
 
 - Migrate to Asymptote 0.2.0 schema (`groups = [...]`, no `inputs`).

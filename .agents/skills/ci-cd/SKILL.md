@@ -39,7 +39,7 @@ Crates are the unit of change, caching, and verification.
 
 ## 4. Zero duplication across workflows (`nightly.yml` is strictly nightly-only)
 
-- **[nightly.yml](../../../.github/workflows/nightly.yml) runs only slow suites that do not belong on every PR:** per-crate `nightly-mutants` (`cargo-mutants`), deterministic Valgrind Callgrind `cpu-instructions`, nightly ecosystem `bench`, `nightly-32bit`, and root `repository-nightly`.
+- **[nightly.yml](../../../.github/workflows/nightly.yml) runs only slow suites that do not belong on every PR:** root `tool-audit` (dependency and instrumentation checks), per-crate `nightly-mutants` (`cargo-mutants`), deterministic Valgrind Callgrind `cpu-instructions`, nightly ecosystem `bench`, and `nightly-32bit`. Secret scanning runs on every PR and in pre-commit via `betterleaks`.
 - **Never repeat PR or release checks in `nightly.yml`.** When a check moves into `check.yml`, remove it (and any dead cache or setup steps) from `nightly.yml` in the same PR.
 
 ## 5. Fast by construction

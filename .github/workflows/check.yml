@@ -69,11 +69,11 @@ jobs:
           path: ~/.cargo/bin
           key: cargo-bin-pull-request-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml') }}
       - run: asymptote check --format github --root . --groups pull-request
+  # Scan every PR, including drafts, independently of product selection.
   root:
     env:
       RUSTC_WRAPPER: ""
       CARGO_BUILD_RUSTC_WRAPPER: ""
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

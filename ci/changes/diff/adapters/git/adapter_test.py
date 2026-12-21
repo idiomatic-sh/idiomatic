@@ -56,6 +56,20 @@ def test_a_moved_product_is_classified_at_its_new_root_only_for_the_paired_delet
     assert GitDiff(Path("/repo")).paths() == ("projects/ryo/file.rs", "crates/other/file.rs", "crates/mystery/new.rs")
 
 
+def test_a_retired_top_level_file_is_omitted_when_use_case_reclassifies_in_the_same_pr(monkeypatch) -> None:
+    listed = (
+        "D\0.gitleaks.toml\0A\0.betterleaks.toml\0M\0ci/changes/use_case.py\0"
+        "D\0projects/ryo/old.rs\0A\0unclassified.txt\0"
+    )
+    monkeypatch.setattr(subprocess, "run", lambda argv, **_: subprocess.CompletedProcess(argv, 0, listed))
+    assert GitDiff(Path("/repo")).paths() == (
+        ".betterleaks.toml",
+        "ci/changes/use_case.py",
+        "projects/ryo/old.rs",
+        "unclassified.txt",
+    )
+
+
 def test_a_stacked_pr_selects_only_its_own_changed_paths_in_a_real_git_repo(tmp_path: Path) -> None:
     def git(cwd: Path, *args: str) -> None:
         subprocess.run(

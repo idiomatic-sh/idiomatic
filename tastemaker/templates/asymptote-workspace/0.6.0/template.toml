@@ -1,5 +1,5 @@
 description = "The repository root's asymptote configuration: the workspace whose members are the products, and the tools no product owns."
-why = "Makes the root the one place the repository's own checks are declared: the checks of its files, their text and the workflows, in the root-only groups `repository` (the git hook and CI), `repository-check` (CI) and `pull-request` (CI, from the event GitHub hands the run), which no product has, so `asymptote check --groups repository,repository-check` at the root runs these tools and no product's, and a check that is not here or in a product runs nowhere."
+why = "Makes the root the one place the repository's own checks are declared: the checks of its files, their text and the workflows, in the root-only groups `repository` (the git hook and CI), `repository-check` (CI), `tool-audit` (nightly) and `pull-request` (CI, from the event GitHub hands the run), which no product has, so `asymptote check --groups repository,repository-check` at the root runs these tools and no product's, and a check that is not here or in a product runs nowhere."
 content = '''
 # The repository root is the asymptote workspace: its members are the products, each with an asymptote.toml and a lock of its own,
 # and its own tools are the checks no product owns: the files, their text and the workflows. A product runs from its own directory.
@@ -73,6 +73,21 @@ run = ["actionlint"]
 timeout-seconds = 600
 
 [[tools]]
+id = "betterleaks"
+groups = ["repository"]
+target = "**"
+# Pre-commit runs this in Asymptote's staged checkout. Other runs scan the working tree.
+run = ["betterleaks", "filesystem", "--no-allow-signatures", "--config", ".betterleaks.toml", "--redact", "--no-banner", "."]
+timeout-seconds = 600
+
+[[tools]]
+id = "betterleaks-commits"
+groups = ["repository-check"]
+# Scan commit messages and patches, including merges. A shallow clone cannot prove the full history clean.
+run = ["bash", "-c", "test \"$(git rev-parse --is-shallow-repository)\" = false || { echo 'Betterleaks needs full history' >&2; exit 2; }; exec betterleaks git --revision HEAD --include merges,commit-messages --no-allow-signatures --config .betterleaks.toml --redact --no-banner ."]
+timeout-seconds = 600
+
+[[tools]]
 id = "commitizen"
 groups = ["pull-request"]
 # The message main keeps is a conventional commit (cz.toml). Main takes squash merges alone, so a pull request lands as its title:
@@ -87,8 +102,30 @@ id = "ci-tests"
 groups = ["repository-check"]
 # The CI code's own tests. They read the workflows, every product's manifests, the secret scanner's and commit checker's
 # settings, and cargo's metadata of every workspace: the whole tree is their input, so no file they read can change unseen.
-run = ["pytest", "--quiet", "-p", "no:cacheprovider", "--import-mode=importlib", "-o", "pythonpath=.", "-o", "python_files=*_test.py", "-o", "python_classes=", "-o", "norecursedirs=.* __pycache__", "ci"]
+run = ["python3", "ci/scripts/checks/junit_run.py", "pytest", "--quiet", "ci"]
+output = "junit"
 timeout-seconds = 1800
+
+[[tools]]
+id = "global-tool-dependencies"
+groups = ["tool-audit"]
+# Native Rust transitive dependency, Cargo.lock checksum, 40-char Git rev, .cargo/config override, and symlink audit for tools/.
+run = ["cargo", "run", "--locked", "--manifest-path", "projects/ryo/Cargo.toml", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "tool-deps", "--fetch"]
+timeout-seconds = 1800
+
+[[tools]]
+id = "instrumentation-package"
+groups = ["tool-audit"]
+# This nightly check uses Linux `bwrap` and upstream `cargo-public-api 0.52.0` ships no Linux prebuilt archive,
+# so `--allow-nightly-build` caches a locked build in `~/.cargo/bin` strictly outside PR CI.
+run = ["python3", "tools/perf/instrumentation/interface/checks/isolated.py", "--allow-nightly-build"]
+timeout-seconds = 1800
+
+[[tools]]
+id = "instrumentation-off"
+groups = ["tool-audit"]
+run = ["python3", "tools/perf/instrumentation/interface/checks/off.py"]
+timeout-seconds = 900
 '''
 
 [given]
@@ -170,6 +207,21 @@ run = ["actionlint"]
 timeout-seconds = 600
 
 [[tools]]
+id = "betterleaks"
+groups = ["repository"]
+target = "**"
+# Pre-commit runs this in Asymptote's staged checkout. Other runs scan the working tree.
+run = ["betterleaks", "filesystem", "--no-allow-signatures", "--config", ".betterleaks.toml", "--redact", "--no-banner", "."]
+timeout-seconds = 600
+
+[[tools]]
+id = "betterleaks-commits"
+groups = ["repository-check"]
+# Scan commit messages and patches, including merges. A shallow clone cannot prove the full history clean.
+run = ["bash", "-c", "test \"$(git rev-parse --is-shallow-repository)\" = false || { echo 'Betterleaks needs full history' >&2; exit 2; }; exec betterleaks git --revision HEAD --include merges,commit-messages --no-allow-signatures --config .betterleaks.toml --redact --no-banner ."]
+timeout-seconds = 600
+
+[[tools]]
 id = "commitizen"
 groups = ["pull-request"]
 # The message main keeps is a conventional commit (cz.toml). Main takes squash merges alone, so a pull request lands as its title:
@@ -184,8 +236,30 @@ id = "ci-tests"
 groups = ["repository-check"]
 # The CI code's own tests. They read the workflows, every product's manifests, the secret scanner's and commit checker's
 # settings, and cargo's metadata of every workspace: the whole tree is their input, so no file they read can change unseen.
-run = ["pytest", "--quiet", "-p", "no:cacheprovider", "--import-mode=importlib", "-o", "pythonpath=.", "-o", "python_files=*_test.py", "-o", "python_classes=", "-o", "norecursedirs=.* __pycache__", "ci"]
+run = ["python3", "ci/scripts/checks/junit_run.py", "pytest", "--quiet", "ci"]
+output = "junit"
 timeout-seconds = 1800
+
+[[tools]]
+id = "global-tool-dependencies"
+groups = ["tool-audit"]
+# Native Rust transitive dependency, Cargo.lock checksum, 40-char Git rev, .cargo/config override, and symlink audit for tools/.
+run = ["cargo", "run", "--locked", "--manifest-path", "projects/ryo/Cargo.toml", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "tool-deps", "--fetch"]
+timeout-seconds = 1800
+
+[[tools]]
+id = "instrumentation-package"
+groups = ["tool-audit"]
+# This nightly check uses Linux `bwrap` and upstream `cargo-public-api 0.52.0` ships no Linux prebuilt archive,
+# so `--allow-nightly-build` caches a locked build in `~/.cargo/bin` strictly outside PR CI.
+run = ["python3", "tools/perf/instrumentation/interface/checks/isolated.py", "--allow-nightly-build"]
+timeout-seconds = 1800
+
+[[tools]]
+id = "instrumentation-off"
+groups = ["tool-audit"]
+run = ["python3", "tools/perf/instrumentation/interface/checks/off.py"]
+timeout-seconds = 900
 '''
 
 [[scenarios]]
@@ -270,6 +344,21 @@ run = ["actionlint"]
 timeout-seconds = 600
 
 [[tools]]
+id = "betterleaks"
+groups = ["repository"]
+target = "**"
+# Pre-commit runs this in Asymptote's staged checkout. Other runs scan the working tree.
+run = ["betterleaks", "filesystem", "--no-allow-signatures", "--config", ".betterleaks.toml", "--redact", "--no-banner", "."]
+timeout-seconds = 600
+
+[[tools]]
+id = "betterleaks-commits"
+groups = ["repository-check"]
+# Scan commit messages and patches, including merges. A shallow clone cannot prove the full history clean.
+run = ["bash", "-c", "test \"$(git rev-parse --is-shallow-repository)\" = false || { echo 'Betterleaks needs full history' >&2; exit 2; }; exec betterleaks git --revision HEAD --include merges,commit-messages --no-allow-signatures --config .betterleaks.toml --redact --no-banner ."]
+timeout-seconds = 600
+
+[[tools]]
 id = "commitizen"
 groups = ["pull-request"]
 # The message main keeps is a conventional commit (cz.toml). Main takes squash merges alone, so a pull request lands as its title:
@@ -284,8 +373,30 @@ id = "ci-tests"
 groups = ["repository-check"]
 # The CI code's own tests. They read the workflows, every product's manifests, the secret scanner's and commit checker's
 # settings, and cargo's metadata of every workspace: the whole tree is their input, so no file they read can change unseen.
-run = ["pytest", "--quiet", "-p", "no:cacheprovider", "--import-mode=importlib", "-o", "pythonpath=.", "-o", "python_files=*_test.py", "-o", "python_classes=", "-o", "norecursedirs=.* __pycache__", "ci"]
+run = ["python3", "ci/scripts/checks/junit_run.py", "pytest", "--quiet", "ci"]
+output = "junit"
 timeout-seconds = 1800
+
+[[tools]]
+id = "global-tool-dependencies"
+groups = ["tool-audit"]
+# Native Rust transitive dependency, Cargo.lock checksum, 40-char Git rev, .cargo/config override, and symlink audit for tools/.
+run = ["cargo", "run", "--locked", "--manifest-path", "projects/ryo/Cargo.toml", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "tool-deps", "--fetch"]
+timeout-seconds = 1800
+
+[[tools]]
+id = "instrumentation-package"
+groups = ["tool-audit"]
+# This nightly check uses Linux `bwrap` and upstream `cargo-public-api 0.52.0` ships no Linux prebuilt archive,
+# so `--allow-nightly-build` caches a locked build in `~/.cargo/bin` strictly outside PR CI.
+run = ["python3", "tools/perf/instrumentation/interface/checks/isolated.py", "--allow-nightly-build"]
+timeout-seconds = 1800
+
+[[tools]]
+id = "instrumentation-off"
+groups = ["tool-audit"]
+run = ["python3", "tools/perf/instrumentation/interface/checks/off.py"]
+timeout-seconds = 900
 '''
 then.findings = [
   { rule = 'asymptote-workspace#template', path = 'asymptote.toml' },
@@ -359,6 +470,21 @@ run = ["actionlint"]
 timeout-seconds = 600
 
 [[tools]]
+id = "betterleaks"
+groups = ["repository"]
+target = "**"
+# Pre-commit runs this in Asymptote's staged checkout. Other runs scan the working tree.
+run = ["betterleaks", "filesystem", "--no-allow-signatures", "--config", ".betterleaks.toml", "--redact", "--no-banner", "."]
+timeout-seconds = 600
+
+[[tools]]
+id = "betterleaks-commits"
+groups = ["repository-check"]
+# Scan commit messages and patches, including merges. A shallow clone cannot prove the full history clean.
+run = ["bash", "-c", "test \"$(git rev-parse --is-shallow-repository)\" = false || { echo 'Betterleaks needs full history' >&2; exit 2; }; exec betterleaks git --revision HEAD --include merges,commit-messages --no-allow-signatures --config .betterleaks.toml --redact --no-banner ."]
+timeout-seconds = 600
+
+[[tools]]
 id = "commitizen"
 groups = ["pull-request"]
 # The message main keeps is a conventional commit (cz.toml). Main takes squash merges alone, so a pull request lands as its title:
@@ -373,8 +499,30 @@ id = "ci-tests"
 groups = ["repository-check"]
 # The CI code's own tests. They read the workflows, every product's manifests, the secret scanner's and commit checker's
 # settings, and cargo's metadata of every workspace: the whole tree is their input, so no file they read can change unseen.
-run = ["pytest", "--quiet", "-p", "no:cacheprovider", "--import-mode=importlib", "-o", "pythonpath=.", "-o", "python_files=*_test.py", "-o", "python_classes=", "-o", "norecursedirs=.* __pycache__", "ci"]
+run = ["python3", "ci/scripts/checks/junit_run.py", "pytest", "--quiet", "ci"]
+output = "junit"
 timeout-seconds = 1800
+
+[[tools]]
+id = "global-tool-dependencies"
+groups = ["tool-audit"]
+# Native Rust transitive dependency, Cargo.lock checksum, 40-char Git rev, .cargo/config override, and symlink audit for tools/.
+run = ["cargo", "run", "--locked", "--manifest-path", "projects/ryo/Cargo.toml", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "tool-deps", "--fetch"]
+timeout-seconds = 1800
+
+[[tools]]
+id = "instrumentation-package"
+groups = ["tool-audit"]
+# This nightly check uses Linux `bwrap` and upstream `cargo-public-api 0.52.0` ships no Linux prebuilt archive,
+# so `--allow-nightly-build` caches a locked build in `~/.cargo/bin` strictly outside PR CI.
+run = ["python3", "tools/perf/instrumentation/interface/checks/isolated.py", "--allow-nightly-build"]
+timeout-seconds = 1800
+
+[[tools]]
+id = "instrumentation-off"
+groups = ["tool-audit"]
+run = ["python3", "tools/perf/instrumentation/interface/checks/off.py"]
+timeout-seconds = 900
 '''
 then.findings = [
   { rule = 'asymptote-workspace#template', path = 'asymptote.toml' },
@@ -453,6 +601,21 @@ run = ["actionlint"]
 timeout-seconds = 600
 
 [[tools]]
+id = "betterleaks"
+groups = ["repository"]
+target = "**"
+# Pre-commit runs this in Asymptote's staged checkout. Other runs scan the working tree.
+run = ["betterleaks", "filesystem", "--no-allow-signatures", "--config", ".betterleaks.toml", "--redact", "--no-banner", "."]
+timeout-seconds = 600
+
+[[tools]]
+id = "betterleaks-commits"
+groups = ["repository-check"]
+# Scan commit messages and patches, including merges. A shallow clone cannot prove the full history clean.
+run = ["bash", "-c", "test \"$(git rev-parse --is-shallow-repository)\" = false || { echo 'Betterleaks needs full history' >&2; exit 2; }; exec betterleaks git --revision HEAD --include merges,commit-messages --no-allow-signatures --config .betterleaks.toml --redact --no-banner ."]
+timeout-seconds = 600
+
+[[tools]]
 id = "commitizen"
 groups = ["pull-request"]
 # The message main keeps is a conventional commit (cz.toml). Main takes squash merges alone, so a pull request lands as its title:
@@ -467,8 +630,30 @@ id = "ci-tests"
 groups = ["repository-check"]
 # The CI code's own tests. They read the workflows, every product's manifests, the secret scanner's and commit checker's
 # settings, and cargo's metadata of every workspace: the whole tree is their input, so no file they read can change unseen.
-run = ["pytest", "--quiet", "-p", "no:cacheprovider", "--import-mode=importlib", "-o", "pythonpath=.", "-o", "python_files=*_test.py", "-o", "python_classes=", "-o", "norecursedirs=.* __pycache__", "ci"]
+run = ["python3", "ci/scripts/checks/junit_run.py", "pytest", "--quiet", "ci"]
+output = "junit"
 timeout-seconds = 1800
+
+[[tools]]
+id = "global-tool-dependencies"
+groups = ["tool-audit"]
+# Native Rust transitive dependency, Cargo.lock checksum, 40-char Git rev, .cargo/config override, and symlink audit for tools/.
+run = ["cargo", "run", "--locked", "--manifest-path", "projects/ryo/Cargo.toml", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "tool-deps", "--fetch"]
+timeout-seconds = 1800
+
+[[tools]]
+id = "instrumentation-package"
+groups = ["tool-audit"]
+# This nightly check uses Linux `bwrap` and upstream `cargo-public-api 0.52.0` ships no Linux prebuilt archive,
+# so `--allow-nightly-build` caches a locked build in `~/.cargo/bin` strictly outside PR CI.
+run = ["python3", "tools/perf/instrumentation/interface/checks/isolated.py", "--allow-nightly-build"]
+timeout-seconds = 1800
+
+[[tools]]
+id = "instrumentation-off"
+groups = ["tool-audit"]
+run = ["python3", "tools/perf/instrumentation/interface/checks/off.py"]
+timeout-seconds = 900
 '''
 then.findings = [
   { rule = 'asymptote-workspace#template', path = 'asymptote.toml' },
@@ -548,6 +733,21 @@ run = ["actionlint"]
 timeout-seconds = 600
 
 [[tools]]
+id = "betterleaks"
+groups = ["repository"]
+target = "**"
+# Pre-commit runs this in Asymptote's staged checkout. Other runs scan the working tree.
+run = ["betterleaks", "filesystem", "--no-allow-signatures", "--config", ".betterleaks.toml", "--redact", "--no-banner", "."]
+timeout-seconds = 600
+
+[[tools]]
+id = "betterleaks-commits"
+groups = ["repository-check"]
+# Scan commit messages and patches, including merges. A shallow clone cannot prove the full history clean.
+run = ["bash", "-c", "test \"$(git rev-parse --is-shallow-repository)\" = false || { echo 'Betterleaks needs full history' >&2; exit 2; }; exec betterleaks git --revision HEAD --include merges,commit-messages --no-allow-signatures --config .betterleaks.toml --redact --no-banner ."]
+timeout-seconds = 600
+
+[[tools]]
 id = "commitizen"
 groups = ["pull-request"]
 # The message main keeps is a conventional commit (cz.toml). Main takes squash merges alone, so a pull request lands as its title:
@@ -562,8 +762,30 @@ id = "ci-tests"
 groups = ["repository-check"]
 # The CI code's own tests. They read the workflows, every product's manifests, the secret scanner's and commit checker's
 # settings, and cargo's metadata of every workspace: the whole tree is their input, so no file they read can change unseen.
-run = ["pytest", "--quiet", "-p", "no:cacheprovider", "--import-mode=importlib", "-o", "pythonpath=.", "-o", "python_files=*_test.py", "-o", "python_classes=", "-o", "norecursedirs=.* __pycache__", "ci"]
+run = ["python3", "ci/scripts/checks/junit_run.py", "pytest", "--quiet", "ci"]
+output = "junit"
 timeout-seconds = 1800
+
+[[tools]]
+id = "global-tool-dependencies"
+groups = ["tool-audit"]
+# Native Rust transitive dependency, Cargo.lock checksum, 40-char Git rev, .cargo/config override, and symlink audit for tools/.
+run = ["cargo", "run", "--locked", "--manifest-path", "projects/ryo/Cargo.toml", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "tool-deps", "--fetch"]
+timeout-seconds = 1800
+
+[[tools]]
+id = "instrumentation-package"
+groups = ["tool-audit"]
+# This nightly check uses Linux `bwrap` and upstream `cargo-public-api 0.52.0` ships no Linux prebuilt archive,
+# so `--allow-nightly-build` caches a locked build in `~/.cargo/bin` strictly outside PR CI.
+run = ["python3", "tools/perf/instrumentation/interface/checks/isolated.py", "--allow-nightly-build"]
+timeout-seconds = 1800
+
+[[tools]]
+id = "instrumentation-off"
+groups = ["tool-audit"]
+run = ["python3", "tools/perf/instrumentation/interface/checks/off.py"]
+timeout-seconds = 900
 '''
 then.findings = [
   { rule = 'asymptote-workspace#template', path = 'asymptote.toml' },
@@ -640,6 +862,21 @@ run = ["actionlint"]
 timeout-seconds = 600
 
 [[tools]]
+id = "betterleaks"
+groups = ["repository"]
+target = "**"
+# Pre-commit runs this in Asymptote's staged checkout. Other runs scan the working tree.
+run = ["betterleaks", "filesystem", "--no-allow-signatures", "--config", ".betterleaks.toml", "--redact", "--no-banner", "."]
+timeout-seconds = 600
+
+[[tools]]
+id = "betterleaks-commits"
+groups = ["repository-check"]
+# Scan commit messages and patches, including merges. A shallow clone cannot prove the full history clean.
+run = ["bash", "-c", "test \"$(git rev-parse --is-shallow-repository)\" = false || { echo 'Betterleaks needs full history' >&2; exit 2; }; exec betterleaks git --revision HEAD --include merges,commit-messages --no-allow-signatures --config .betterleaks.toml --redact --no-banner ."]
+timeout-seconds = 600
+
+[[tools]]
 id = "commitizen"
 groups = ["pull-request"]
 # The message main keeps is a conventional commit (cz.toml). Main takes squash merges alone, so a pull request lands as its title:
@@ -654,8 +891,30 @@ id = "ci-tests"
 groups = ["repository-check"]
 # The CI code's own tests. They read the workflows, every product's manifests, the secret scanner's and commit checker's
 # settings, and cargo's metadata of every workspace: the whole tree is their input, so no file they read can change unseen.
-run = ["pytest", "--quiet", "-p", "no:cacheprovider", "--import-mode=importlib", "-o", "pythonpath=.", "-o", "python_files=*_test.py", "-o", "python_classes=", "-o", "norecursedirs=.* __pycache__", "ci"]
+run = ["python3", "ci/scripts/checks/junit_run.py", "pytest", "--quiet", "ci"]
+output = "junit"
 timeout-seconds = 1800
+
+[[tools]]
+id = "global-tool-dependencies"
+groups = ["tool-audit"]
+# Native Rust transitive dependency, Cargo.lock checksum, 40-char Git rev, .cargo/config override, and symlink audit for tools/.
+run = ["cargo", "run", "--locked", "--manifest-path", "projects/ryo/Cargo.toml", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "tool-deps", "--fetch"]
+timeout-seconds = 1800
+
+[[tools]]
+id = "instrumentation-package"
+groups = ["tool-audit"]
+# This nightly check uses Linux `bwrap` and upstream `cargo-public-api 0.52.0` ships no Linux prebuilt archive,
+# so `--allow-nightly-build` caches a locked build in `~/.cargo/bin` strictly outside PR CI.
+run = ["python3", "tools/perf/instrumentation/interface/checks/isolated.py", "--allow-nightly-build"]
+timeout-seconds = 1800
+
+[[tools]]
+id = "instrumentation-off"
+groups = ["tool-audit"]
+run = ["python3", "tools/perf/instrumentation/interface/checks/off.py"]
+timeout-seconds = 900
 '''
 then.findings = [
   { rule = 'asymptote-workspace#template', path = 'asymptote.toml' },
@@ -730,6 +989,21 @@ run = ["actionlint"]
 timeout-seconds = 600
 
 [[tools]]
+id = "betterleaks"
+groups = ["repository"]
+target = "**"
+# Pre-commit runs this in Asymptote's staged checkout. Other runs scan the working tree.
+run = ["betterleaks", "filesystem", "--no-allow-signatures", "--config", ".betterleaks.toml", "--redact", "--no-banner", "."]
+timeout-seconds = 600
+
+[[tools]]
+id = "betterleaks-commits"
+groups = ["repository-check"]
+# Scan commit messages and patches, including merges. A shallow clone cannot prove the full history clean.
+run = ["bash", "-c", "test \"$(git rev-parse --is-shallow-repository)\" = false || { echo 'Betterleaks needs full history' >&2; exit 2; }; exec betterleaks git --revision HEAD --include merges,commit-messages --no-allow-signatures --config .betterleaks.toml --redact --no-banner ."]
+timeout-seconds = 600
+
+[[tools]]
 id = "commitizen"
 groups = ["pull-request"]
 # The message main keeps is a conventional commit (cz.toml). Main takes squash merges alone, so a pull request lands as its title:
@@ -744,8 +1018,30 @@ id = "ci-tests"
 groups = ["repository-check"]
 # The CI code's own tests. They read the workflows, every product's manifests, the secret scanner's and commit checker's
 # settings, and cargo's metadata of every workspace: the whole tree is their input, so no file they read can change unseen.
-run = ["pytest", "--quiet", "-p", "no:cacheprovider", "--import-mode=importlib", "-o", "pythonpath=.", "-o", "python_files=*_test.py", "-o", "python_classes=", "-o", "norecursedirs=.* __pycache__", "ci"]
+run = ["python3", "ci/scripts/checks/junit_run.py", "pytest", "--quiet", "ci"]
+output = "junit"
 timeout-seconds = 1800
+
+[[tools]]
+id = "global-tool-dependencies"
+groups = ["tool-audit"]
+# Native Rust transitive dependency, Cargo.lock checksum, 40-char Git rev, .cargo/config override, and symlink audit for tools/.
+run = ["cargo", "run", "--locked", "--manifest-path", "projects/ryo/Cargo.toml", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "tool-deps", "--fetch"]
+timeout-seconds = 1800
+
+[[tools]]
+id = "instrumentation-package"
+groups = ["tool-audit"]
+# This nightly check uses Linux `bwrap` and upstream `cargo-public-api 0.52.0` ships no Linux prebuilt archive,
+# so `--allow-nightly-build` caches a locked build in `~/.cargo/bin` strictly outside PR CI.
+run = ["python3", "tools/perf/instrumentation/interface/checks/isolated.py", "--allow-nightly-build"]
+timeout-seconds = 1800
+
+[[tools]]
+id = "instrumentation-off"
+groups = ["tool-audit"]
+run = ["python3", "tools/perf/instrumentation/interface/checks/off.py"]
+timeout-seconds = 900
 '''
 then.findings = [
   { rule = 'asymptote-workspace#template', path = 'asymptote.toml' },
@@ -820,6 +1116,21 @@ run = ["actionlint"]
 timeout-seconds = 600
 
 [[tools]]
+id = "betterleaks"
+groups = ["repository"]
+target = "**"
+# Pre-commit runs this in Asymptote's staged checkout. Other runs scan the working tree.
+run = ["betterleaks", "filesystem", "--no-allow-signatures", "--config", ".betterleaks.toml", "--redact", "--no-banner", "."]
+timeout-seconds = 600
+
+[[tools]]
+id = "betterleaks-commits"
+groups = ["repository-check"]
+# Scan commit messages and patches, including merges. A shallow clone cannot prove the full history clean.
+run = ["bash", "-c", "test \"$(git rev-parse --is-shallow-repository)\" = false || { echo 'Betterleaks needs full history' >&2; exit 2; }; exec betterleaks git --revision HEAD --include merges,commit-messages --no-allow-signatures --config .betterleaks.toml --redact --no-banner ."]
+timeout-seconds = 600
+
+[[tools]]
 id = "commitizen"
 groups = ["pull-request"]
 # The message main keeps is a conventional commit (cz.toml). Main takes squash merges alone, so a pull request lands as its title:
@@ -834,8 +1145,30 @@ id = "ci-tests"
 groups = ["repository-check"]
 # The CI code's own tests. They read the workflows, every product's manifests, the secret scanner's and commit checker's
 # settings, and cargo's metadata of every workspace: the whole tree is their input, so no file they read can change unseen.
-run = ["pytest", "--quiet", "-p", "no:cacheprovider", "--import-mode=importlib", "-o", "pythonpath=.", "-o", "python_files=*_test.py", "-o", "python_classes=", "-o", "norecursedirs=.* __pycache__", "ci"]
+run = ["python3", "ci/scripts/checks/junit_run.py", "pytest", "--quiet", "ci"]
+output = "junit"
 timeout-seconds = 1800
+
+[[tools]]
+id = "global-tool-dependencies"
+groups = ["tool-audit"]
+# Native Rust transitive dependency, Cargo.lock checksum, 40-char Git rev, .cargo/config override, and symlink audit for tools/.
+run = ["cargo", "run", "--locked", "--manifest-path", "projects/ryo/Cargo.toml", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "tool-deps", "--fetch"]
+timeout-seconds = 1800
+
+[[tools]]
+id = "instrumentation-package"
+groups = ["tool-audit"]
+# This nightly check uses Linux `bwrap` and upstream `cargo-public-api 0.52.0` ships no Linux prebuilt archive,
+# so `--allow-nightly-build` caches a locked build in `~/.cargo/bin` strictly outside PR CI.
+run = ["python3", "tools/perf/instrumentation/interface/checks/isolated.py", "--allow-nightly-build"]
+timeout-seconds = 1800
+
+[[tools]]
+id = "instrumentation-off"
+groups = ["tool-audit"]
+run = ["python3", "tools/perf/instrumentation/interface/checks/off.py"]
+timeout-seconds = 900
 '''
 then.findings = [
   { rule = 'asymptote-workspace#template', path = 'asymptote.toml' },
@@ -913,6 +1246,21 @@ run = ["bash", "-c", "git ls-files -z -- '*.sh' | LC_ALL=C.UTF-8 xargs -0 -r she
 timeout-seconds = 600
 
 [[tools]]
+id = "betterleaks"
+groups = ["repository"]
+target = "**"
+# Pre-commit runs this in Asymptote's staged checkout. Other runs scan the working tree.
+run = ["betterleaks", "filesystem", "--no-allow-signatures", "--config", ".betterleaks.toml", "--redact", "--no-banner", "."]
+timeout-seconds = 600
+
+[[tools]]
+id = "betterleaks-commits"
+groups = ["repository-check"]
+# Scan commit messages and patches, including merges. A shallow clone cannot prove the full history clean.
+run = ["bash", "-c", "test \"$(git rev-parse --is-shallow-repository)\" = false || { echo 'Betterleaks needs full history' >&2; exit 2; }; exec betterleaks git --revision HEAD --include merges,commit-messages --no-allow-signatures --config .betterleaks.toml --redact --no-banner ."]
+timeout-seconds = 600
+
+[[tools]]
 id = "commitizen"
 groups = ["pull-request"]
 # The message main keeps is a conventional commit (cz.toml). Main takes squash merges alone, so a pull request lands as its title:
@@ -927,8 +1275,30 @@ id = "ci-tests"
 groups = ["repository-check"]
 # The CI code's own tests. They read the workflows, every product's manifests, the secret scanner's and commit checker's
 # settings, and cargo's metadata of every workspace: the whole tree is their input, so no file they read can change unseen.
-run = ["pytest", "--quiet", "-p", "no:cacheprovider", "--import-mode=importlib", "-o", "pythonpath=.", "-o", "python_files=*_test.py", "-o", "python_classes=", "-o", "norecursedirs=.* __pycache__", "ci"]
+run = ["python3", "ci/scripts/checks/junit_run.py", "pytest", "--quiet", "ci"]
+output = "junit"
 timeout-seconds = 1800
+
+[[tools]]
+id = "global-tool-dependencies"
+groups = ["tool-audit"]
+# Native Rust transitive dependency, Cargo.lock checksum, 40-char Git rev, .cargo/config override, and symlink audit for tools/.
+run = ["cargo", "run", "--locked", "--manifest-path", "projects/ryo/Cargo.toml", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "tool-deps", "--fetch"]
+timeout-seconds = 1800
+
+[[tools]]
+id = "instrumentation-package"
+groups = ["tool-audit"]
+# This nightly check uses Linux `bwrap` and upstream `cargo-public-api 0.52.0` ships no Linux prebuilt archive,
+# so `--allow-nightly-build` caches a locked build in `~/.cargo/bin` strictly outside PR CI.
+run = ["python3", "tools/perf/instrumentation/interface/checks/isolated.py", "--allow-nightly-build"]
+timeout-seconds = 1800
+
+[[tools]]
+id = "instrumentation-off"
+groups = ["tool-audit"]
+run = ["python3", "tools/perf/instrumentation/interface/checks/off.py"]
+timeout-seconds = 900
 '''
 then.findings = [
   { rule = 'asymptote-workspace#template', path = 'asymptote.toml' },
@@ -1003,6 +1373,21 @@ run = ["actionlint"]
 timeout-seconds = 600
 
 [[tools]]
+id = "betterleaks"
+groups = ["repository"]
+target = "**"
+# Pre-commit runs this in Asymptote's staged checkout. Other runs scan the working tree.
+run = ["betterleaks", "filesystem", "--no-allow-signatures", "--config", ".betterleaks.toml", "--redact", "--no-banner", "."]
+timeout-seconds = 600
+
+[[tools]]
+id = "betterleaks-commits"
+groups = ["repository-check"]
+# Scan commit messages and patches, including merges. A shallow clone cannot prove the full history clean.
+run = ["bash", "-c", "test \"$(git rev-parse --is-shallow-repository)\" = false || { echo 'Betterleaks needs full history' >&2; exit 2; }; exec betterleaks git --revision HEAD --include merges,commit-messages --no-allow-signatures --config .betterleaks.toml --redact --no-banner ."]
+timeout-seconds = 600
+
+[[tools]]
 id = "commitizen"
 groups = ["pull-request"]
 # The message main keeps is a conventional commit (cz.toml). Main takes squash merges alone, so a pull request lands as its title:
@@ -1017,8 +1402,30 @@ id = "ci-tests"
 groups = ["repository-check"]
 # The CI code's own tests. They read the workflows, every product's manifests, the secret scanner's and commit checker's
 # settings, and cargo's metadata of every workspace: the whole tree is their input, so no file they read can change unseen.
-run = ["pytest", "--quiet", "-p", "no:cacheprovider", "--import-mode=importlib", "-o", "pythonpath=.", "-o", "python_files=*_test.py", "-o", "python_classes=", "-o", "norecursedirs=.* __pycache__", "ci"]
+run = ["python3", "ci/scripts/checks/junit_run.py", "pytest", "--quiet", "ci"]
+output = "junit"
 timeout-seconds = 1800
+
+[[tools]]
+id = "global-tool-dependencies"
+groups = ["tool-audit"]
+# Native Rust transitive dependency, Cargo.lock checksum, 40-char Git rev, .cargo/config override, and symlink audit for tools/.
+run = ["cargo", "run", "--locked", "--manifest-path", "projects/ryo/Cargo.toml", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "tool-deps", "--fetch"]
+timeout-seconds = 1800
+
+[[tools]]
+id = "instrumentation-package"
+groups = ["tool-audit"]
+# This nightly check uses Linux `bwrap` and upstream `cargo-public-api 0.52.0` ships no Linux prebuilt archive,
+# so `--allow-nightly-build` caches a locked build in `~/.cargo/bin` strictly outside PR CI.
+run = ["python3", "tools/perf/instrumentation/interface/checks/isolated.py", "--allow-nightly-build"]
+timeout-seconds = 1800
+
+[[tools]]
+id = "instrumentation-off"
+groups = ["tool-audit"]
+run = ["python3", "tools/perf/instrumentation/interface/checks/off.py"]
+timeout-seconds = 900
 '''
 then.findings = [
   { rule = 'asymptote-workspace#template', path = 'asymptote.toml' },
@@ -1101,12 +1508,49 @@ run = ["actionlint"]
 timeout-seconds = 600
 
 [[tools]]
+id = "betterleaks"
+groups = ["repository"]
+target = "**"
+# Pre-commit runs this in Asymptote's staged checkout. Other runs scan the working tree.
+run = ["betterleaks", "filesystem", "--no-allow-signatures", "--config", ".betterleaks.toml", "--redact", "--no-banner", "."]
+timeout-seconds = 600
+
+[[tools]]
+id = "betterleaks-commits"
+groups = ["repository-check"]
+# Scan commit messages and patches, including merges. A shallow clone cannot prove the full history clean.
+run = ["bash", "-c", "test \"$(git rev-parse --is-shallow-repository)\" = false || { echo 'Betterleaks needs full history' >&2; exit 2; }; exec betterleaks git --revision HEAD --include merges,commit-messages --no-allow-signatures --config .betterleaks.toml --redact --no-banner ."]
+timeout-seconds = 600
+
+[[tools]]
 id = "ci-tests"
 groups = ["repository-check"]
 # The CI code's own tests. They read the workflows, every product's manifests, the secret scanner's and commit checker's
 # settings, and cargo's metadata of every workspace: the whole tree is their input, so no file they read can change unseen.
-run = ["pytest", "--quiet", "-p", "no:cacheprovider", "--import-mode=importlib", "-o", "pythonpath=.", "-o", "python_files=*_test.py", "-o", "python_classes=", "-o", "norecursedirs=.* __pycache__", "ci"]
+run = ["python3", "ci/scripts/checks/junit_run.py", "pytest", "--quiet", "ci"]
+output = "junit"
 timeout-seconds = 1800
+
+[[tools]]
+id = "global-tool-dependencies"
+groups = ["tool-audit"]
+# Native Rust transitive dependency, Cargo.lock checksum, 40-char Git rev, .cargo/config override, and symlink audit for tools/.
+run = ["cargo", "run", "--locked", "--manifest-path", "projects/ryo/Cargo.toml", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "tool-deps", "--fetch"]
+timeout-seconds = 1800
+
+[[tools]]
+id = "instrumentation-package"
+groups = ["tool-audit"]
+# This nightly check uses Linux `bwrap` and upstream `cargo-public-api 0.52.0` ships no Linux prebuilt archive,
+# so `--allow-nightly-build` caches a locked build in `~/.cargo/bin` strictly outside PR CI.
+run = ["python3", "tools/perf/instrumentation/interface/checks/isolated.py", "--allow-nightly-build"]
+timeout-seconds = 1800
+
+[[tools]]
+id = "instrumentation-off"
+groups = ["tool-audit"]
+run = ["python3", "tools/perf/instrumentation/interface/checks/off.py"]
+timeout-seconds = 900
 '''
 then.findings = [
   { rule = 'asymptote-workspace#template', path = 'asymptote.toml' },
@@ -1190,6 +1634,21 @@ run = ["actionlint"]
 timeout-seconds = 600
 
 [[tools]]
+id = "betterleaks"
+groups = ["repository"]
+target = "**"
+# Pre-commit runs this in Asymptote's staged checkout. Other runs scan the working tree.
+run = ["betterleaks", "filesystem", "--no-allow-signatures", "--config", ".betterleaks.toml", "--redact", "--no-banner", "."]
+timeout-seconds = 600
+
+[[tools]]
+id = "betterleaks-commits"
+groups = ["repository-check"]
+# Scan commit messages and patches, including merges. A shallow clone cannot prove the full history clean.
+run = ["bash", "-c", "test \"$(git rev-parse --is-shallow-repository)\" = false || { echo 'Betterleaks needs full history' >&2; exit 2; }; exec betterleaks git --revision HEAD --include merges,commit-messages --no-allow-signatures --config .betterleaks.toml --redact --no-banner ."]
+timeout-seconds = 600
+
+[[tools]]
 id = "commitizen"
 groups = ["pull-request"]
 # The message main keeps is a conventional commit (cz.toml). Main takes squash merges alone, so a pull request lands as its title:
@@ -1198,6 +1657,27 @@ groups = ["pull-request"]
 # store (check.yml's pull-request job) and it checks the live event every time. A run with no event has no message to check.
 run = ["bash", "-c", "uv run ci/scripts/checks/commitizen.py \"${GITHUB_EVENT_PATH:-}\""]
 timeout-seconds = 300
+
+[[tools]]
+id = "global-tool-dependencies"
+groups = ["tool-audit"]
+# Native Rust transitive dependency, Cargo.lock checksum, 40-char Git rev, .cargo/config override, and symlink audit for tools/.
+run = ["cargo", "run", "--locked", "--manifest-path", "projects/ryo/Cargo.toml", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "tool-deps", "--fetch"]
+timeout-seconds = 1800
+
+[[tools]]
+id = "instrumentation-package"
+groups = ["tool-audit"]
+# This nightly check uses Linux `bwrap` and upstream `cargo-public-api 0.52.0` ships no Linux prebuilt archive,
+# so `--allow-nightly-build` caches a locked build in `~/.cargo/bin` strictly outside PR CI.
+run = ["python3", "tools/perf/instrumentation/interface/checks/isolated.py", "--allow-nightly-build"]
+timeout-seconds = 1800
+
+[[tools]]
+id = "instrumentation-off"
+groups = ["tool-audit"]
+run = ["python3", "tools/perf/instrumentation/interface/checks/off.py"]
+timeout-seconds = 900
 '''
 then.findings = [
   { rule = 'asymptote-workspace#template', path = 'asymptote.toml' },
@@ -1206,14 +1686,272 @@ then.findings = [
   { rule = 'asymptote-workspace#template', path = 'asymptote.toml' },
   { rule = 'asymptote-workspace#template', path = 'asymptote.toml' },
   { rule = 'asymptote-workspace#template', path = 'asymptote.toml' },
+]
+
+[[scenarios]]
+id = 'no-betterleaks'
+scenario = 'The root omits betterleaks.'
+given.files.'asymptote.toml' = '''
+# The repository root is the asymptote workspace: its members are the products, each with an asymptote.toml and a lock of its own,
+# and its own tools are the checks no product owns: the files, their text and the workflows. A product runs from its own directory.
+members = ["projects/*"]
+
+# The git hooks `asymptote init` installs, each running the groups named: the commit gate is the products' lint groups and the
+# root's `repository` group; CI runs `repository` and `repository-check`, which no product has, in a job of their own.
+[hooks]
+pre-commit = ["lint", "repository"]
+
+[[tools]]
+id = "tastemaker"
+groups = ["repository"]
+# The repository root is a Tastemaker workspace of its own, closed over every top-level file and directory beside the
+# products: the whole tree is its input.
+run = ["tm", "check", "--format", "sarif"]
+output = "sarif"
+timeout-seconds = 1800
+
+[[tools]]
+id = "taplo"
+groups = ["repository"]
+# Every TOML file parses and is formatted as taplo.toml says (taplo-cli, pinned in the root Cargo.toml).
+run = ["taplo", "fmt", "--check"]
+fix = ["taplo", "fmt"]
+timeout-seconds = 600
+
+[[tools]]
+id = "yamllint"
+groups = ["repository"]
+# Every YAML file parses (.yamllint.yaml).
+run = ["yamllint", "."]
+timeout-seconds = 600
+
+[[tools]]
+id = "editorconfig"
+groups = ["repository"]
+# Every text file ends with a newline and has no trailing whitespace (.editorconfig, .editorconfig-checker.json).
+run = ["ec"]
+timeout-seconds = 600
+
+[[tools]]
+id = "merge-conflict"
+groups = ["repository"]
+# No file holds a leftover conflict marker, tracked or not: `git grep --untracked` reads the files an add would stage as well as the
+# tracked ones, so a new file with a marker cannot pass and then be staged unchanged. Exit 1 is no match; any other exit is a failure.
+run = ["bash", "-c", "git grep -n -I --untracked -E '^(<{7}|>{7}|[|]{7})( |$)|^={7}$' -- . ':(exclude,glob)**/snapshots/**' ':(exclude,glob)**/resources/**' ':(exclude,glob)projects/ryo/crates/languages/adapters/*/tests/fixtures/suite/**' ':(exclude,glob)projects/ryo/crates/languages/adapters/*/tests/fixtures/corpus/**'; [ $? -eq 1 ]"]
+timeout-seconds = 300
+
+[[tools]]
+id = "typos"
+groups = ["repository"]
+# Spelling (_typos.toml).
+run = ["typos"]
+fix = ["typos", "--write-changes"]
+timeout-seconds = 600
+
+[[tools]]
+id = "shellcheck"
+groups = ["repository"]
+# Every tracked shell script. Exit 1 is a finding; shellcheck writes no SARIF, so the run passes only when it finds none.
+# shellcheck writes its messages as UTF-8 and fails under another locale.
+run = ["bash", "-c", "git ls-files -z -- '*.sh' | LC_ALL=C.UTF-8 xargs -0 -r shellcheck"]
+timeout-seconds = 600
+
+[[tools]]
+id = "actionlint"
+groups = ["repository"]
+# GitHub's own schema and expressions in the workflows.
+run = ["actionlint"]
+timeout-seconds = 600
+
+[[tools]]
+id = "other"
+groups = ["repository"]
+target = "**"
+# Pre-commit runs this in Asymptote's staged checkout. Other runs scan the working tree.
+run = ["betterleaks", "filesystem", "--no-allow-signatures", "--config", ".betterleaks.toml", "--redact", "--no-banner", "."]
+timeout-seconds = 600
+
+[[tools]]
+id = "betterleaks-commits"
+groups = ["repository-check"]
+# Scan commit messages and patches, including merges. A shallow clone cannot prove the full history clean.
+run = ["bash", "-c", "test \"$(git rev-parse --is-shallow-repository)\" = false || { echo 'Betterleaks needs full history' >&2; exit 2; }; exec betterleaks git --revision HEAD --include merges,commit-messages --no-allow-signatures --config .betterleaks.toml --redact --no-banner ."]
+timeout-seconds = 600
+
+[[tools]]
+id = "commitizen"
+groups = ["pull-request"]
+# The message main keeps is a conventional commit (cz.toml). Main takes squash merges alone, so a pull request lands as its title:
+# a pull request's run checks the title, and a push to main the commits it added. Both are read from the event GitHub hands the run
+# ($GITHUB_EVENT_PATH), which is no file of the repository and no stamp holds, so its group is run by a job that keeps no asymptote
+# store (check.yml's pull-request job) and it checks the live event every time. A run with no event has no message to check.
+run = ["bash", "-c", "uv run ci/scripts/checks/commitizen.py \"${GITHUB_EVENT_PATH:-}\""]
+timeout-seconds = 300
+
+[[tools]]
+id = "ci-tests"
+groups = ["repository-check"]
+# The CI code's own tests. They read the workflows, every product's manifests, the secret scanner's and commit checker's
+# settings, and cargo's metadata of every workspace: the whole tree is their input, so no file they read can change unseen.
+run = ["python3", "ci/scripts/checks/junit_run.py", "pytest", "--quiet", "ci"]
+output = "junit"
+timeout-seconds = 1800
+
+[[tools]]
+id = "global-tool-dependencies"
+groups = ["tool-audit"]
+# Native Rust transitive dependency, Cargo.lock checksum, 40-char Git rev, .cargo/config override, and symlink audit for tools/.
+run = ["cargo", "run", "--locked", "--manifest-path", "projects/ryo/Cargo.toml", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "tool-deps", "--fetch"]
+timeout-seconds = 1800
+
+[[tools]]
+id = "instrumentation-package"
+groups = ["tool-audit"]
+# This nightly check uses Linux `bwrap` and upstream `cargo-public-api 0.52.0` ships no Linux prebuilt archive,
+# so `--allow-nightly-build` caches a locked build in `~/.cargo/bin` strictly outside PR CI.
+run = ["python3", "tools/perf/instrumentation/interface/checks/isolated.py", "--allow-nightly-build"]
+timeout-seconds = 1800
+
+[[tools]]
+id = "instrumentation-off"
+groups = ["tool-audit"]
+run = ["python3", "tools/perf/instrumentation/interface/checks/off.py"]
+timeout-seconds = 900
+'''
+then.findings = [
   { rule = 'asymptote-workspace#template', path = 'asymptote.toml' },
-  { rule = 'asymptote-workspace#template', path = 'asymptote.toml' },
-  { rule = 'asymptote-workspace#template', path = 'asymptote.toml' },
-  { rule = 'asymptote-workspace#template', path = 'asymptote.toml' },
-  { rule = 'asymptote-workspace#template', path = 'asymptote.toml' },
-  { rule = 'asymptote-workspace#template', path = 'asymptote.toml' },
-  { rule = 'asymptote-workspace#template', path = 'asymptote.toml' },
-  { rule = 'asymptote-workspace#template', path = 'asymptote.toml' },
-  { rule = 'asymptote-workspace#template', path = 'asymptote.toml' },
+]
+
+[[scenarios]]
+id = 'no-betterleaks-commits'
+scenario = 'The root omits betterleaks-commits.'
+given.files.'asymptote.toml' = '''
+# The repository root is the asymptote workspace: its members are the products, each with an asymptote.toml and a lock of its own,
+# and its own tools are the checks no product owns: the files, their text and the workflows. A product runs from its own directory.
+members = ["projects/*"]
+
+# The git hooks `asymptote init` installs, each running the groups named: the commit gate is the products' lint groups and the
+# root's `repository` group; CI runs `repository` and `repository-check`, which no product has, in a job of their own.
+[hooks]
+pre-commit = ["lint", "repository"]
+
+[[tools]]
+id = "tastemaker"
+groups = ["repository"]
+# The repository root is a Tastemaker workspace of its own, closed over every top-level file and directory beside the
+# products: the whole tree is its input.
+run = ["tm", "check", "--format", "sarif"]
+output = "sarif"
+timeout-seconds = 1800
+
+[[tools]]
+id = "taplo"
+groups = ["repository"]
+# Every TOML file parses and is formatted as taplo.toml says (taplo-cli, pinned in the root Cargo.toml).
+run = ["taplo", "fmt", "--check"]
+fix = ["taplo", "fmt"]
+timeout-seconds = 600
+
+[[tools]]
+id = "yamllint"
+groups = ["repository"]
+# Every YAML file parses (.yamllint.yaml).
+run = ["yamllint", "."]
+timeout-seconds = 600
+
+[[tools]]
+id = "editorconfig"
+groups = ["repository"]
+# Every text file ends with a newline and has no trailing whitespace (.editorconfig, .editorconfig-checker.json).
+run = ["ec"]
+timeout-seconds = 600
+
+[[tools]]
+id = "merge-conflict"
+groups = ["repository"]
+# No file holds a leftover conflict marker, tracked or not: `git grep --untracked` reads the files an add would stage as well as the
+# tracked ones, so a new file with a marker cannot pass and then be staged unchanged. Exit 1 is no match; any other exit is a failure.
+run = ["bash", "-c", "git grep -n -I --untracked -E '^(<{7}|>{7}|[|]{7})( |$)|^={7}$' -- . ':(exclude,glob)**/snapshots/**' ':(exclude,glob)**/resources/**' ':(exclude,glob)projects/ryo/crates/languages/adapters/*/tests/fixtures/suite/**' ':(exclude,glob)projects/ryo/crates/languages/adapters/*/tests/fixtures/corpus/**'; [ $? -eq 1 ]"]
+timeout-seconds = 300
+
+[[tools]]
+id = "typos"
+groups = ["repository"]
+# Spelling (_typos.toml).
+run = ["typos"]
+fix = ["typos", "--write-changes"]
+timeout-seconds = 600
+
+[[tools]]
+id = "shellcheck"
+groups = ["repository"]
+# Every tracked shell script. Exit 1 is a finding; shellcheck writes no SARIF, so the run passes only when it finds none.
+# shellcheck writes its messages as UTF-8 and fails under another locale.
+run = ["bash", "-c", "git ls-files -z -- '*.sh' | LC_ALL=C.UTF-8 xargs -0 -r shellcheck"]
+timeout-seconds = 600
+
+[[tools]]
+id = "actionlint"
+groups = ["repository"]
+# GitHub's own schema and expressions in the workflows.
+run = ["actionlint"]
+timeout-seconds = 600
+
+[[tools]]
+id = "betterleaks"
+groups = ["repository"]
+target = "**"
+# Pre-commit runs this in Asymptote's staged checkout. Other runs scan the working tree.
+run = ["betterleaks", "filesystem", "--no-allow-signatures", "--config", ".betterleaks.toml", "--redact", "--no-banner", "."]
+timeout-seconds = 600
+
+[[tools]]
+id = "other"
+groups = ["repository-check"]
+# Scan commit messages and patches, including merges. A shallow clone cannot prove the full history clean.
+run = ["bash", "-c", "test \"$(git rev-parse --is-shallow-repository)\" = false || { echo 'Betterleaks needs full history' >&2; exit 2; }; exec betterleaks git --revision HEAD --include merges,commit-messages --no-allow-signatures --config .betterleaks.toml --redact --no-banner ."]
+timeout-seconds = 600
+
+[[tools]]
+id = "commitizen"
+groups = ["pull-request"]
+# The message main keeps is a conventional commit (cz.toml). Main takes squash merges alone, so a pull request lands as its title:
+# a pull request's run checks the title, and a push to main the commits it added. Both are read from the event GitHub hands the run
+# ($GITHUB_EVENT_PATH), which is no file of the repository and no stamp holds, so its group is run by a job that keeps no asymptote
+# store (check.yml's pull-request job) and it checks the live event every time. A run with no event has no message to check.
+run = ["bash", "-c", "uv run ci/scripts/checks/commitizen.py \"${GITHUB_EVENT_PATH:-}\""]
+timeout-seconds = 300
+
+[[tools]]
+id = "ci-tests"
+groups = ["repository-check"]
+# The CI code's own tests. They read the workflows, every product's manifests, the secret scanner's and commit checker's
+# settings, and cargo's metadata of every workspace: the whole tree is their input, so no file they read can change unseen.
+run = ["python3", "ci/scripts/checks/junit_run.py", "pytest", "--quiet", "ci"]
+output = "junit"
+timeout-seconds = 1800
+
+[[tools]]
+id = "global-tool-dependencies"
+groups = ["tool-audit"]
+# Native Rust transitive dependency, Cargo.lock checksum, 40-char Git rev, .cargo/config override, and symlink audit for tools/.
+run = ["cargo", "run", "--locked", "--manifest-path", "projects/ryo/Cargo.toml", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "tool-deps", "--fetch"]
+timeout-seconds = 1800
+
+[[tools]]
+id = "instrumentation-package"
+groups = ["tool-audit"]
+# This nightly check uses Linux `bwrap` and upstream `cargo-public-api 0.52.0` ships no Linux prebuilt archive,
+# so `--allow-nightly-build` caches a locked build in `~/.cargo/bin` strictly outside PR CI.
+run = ["python3", "tools/perf/instrumentation/interface/checks/isolated.py", "--allow-nightly-build"]
+timeout-seconds = 1800
+
+[[tools]]
+id = "instrumentation-off"
+groups = ["tool-audit"]
+run = ["python3", "tools/perf/instrumentation/interface/checks/off.py"]
+timeout-seconds = 900
+'''
+then.findings = [
   { rule = 'asymptote-workspace#template', path = 'asymptote.toml' },
 ]

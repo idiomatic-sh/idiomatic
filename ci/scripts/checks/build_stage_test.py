@@ -66,17 +66,6 @@ def test_ci_tests_runs_the_workspace_templates_pytest_line():
         "ci/scripts/checks/junit_run.py",
         "pytest",
         "--quiet",
-        "-p",
-        "no:cacheprovider",
-        "--import-mode=importlib",
-        "-o",
-        "pythonpath=.",
-        "-o",
-        "python_files=*_test.py",
-        "-o",
-        "python_classes=",
-        "-o",
-        "norecursedirs=.* __pycache__",
         "ci",
     ]
 

@@ -49,8 +49,7 @@ ROOT_ONLY = (
     ".yamllint.yaml",
     ".editorconfig",
     ".editorconfig-checker.json",
-    ".gitleaks.toml",
-    ".gitleaksignore",
+    ".betterleaks.toml",
     "cz.toml",
 )
 

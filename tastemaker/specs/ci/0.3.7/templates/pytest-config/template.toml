@@ -1,0 +1,32 @@
+description = "Pytest settings for ci/."
+why = "Import test modules with repeated filenames by their full paths and keep the repository root on the Python path."
+content = '''
+[pytest]
+addopts = --import-mode=importlib -p no:cacheprovider
+pythonpath = ..
+python_files = *_test.py
+python_classes =
+norecursedirs = .* __pycache__
+'''
+
+[given]
+file = 'ci/pytest.ini'
+
+[[scenarios]]
+id = 'configured'
+scenario = 'The CI suite has its import and collection settings.'
+given.files.'ci/pytest.ini' = '''
+[pytest]
+addopts = --import-mode=importlib -p no:cacheprovider
+pythonpath = ..
+python_files = *_test.py
+python_classes =
+norecursedirs = .* __pycache__
+'''
+
+[[scenarios]]
+id = 'missing'
+scenario = 'The CI suite needs its configuration.'
+then.findings = [
+  { rule = 'pytest-config#count', path = '.' },
+]

@@ -66,7 +66,7 @@ def decided(name: str) -> str:
     return f"({READY}) && !contains(fromJSON(needs.changes.outputs.skips), '{name}')"
 
 
-CONDITIONS = {CHANGES: READY, "root": READY, "pull-request": READY} | {name: decided(name) for name in DECIDED}
+CONDITIONS = {CHANGES: READY, "pull-request": READY} | {name: decided(name) for name in DECIDED}
 VERDICT = "gate"
 GATE_CONDITION = "always()"
 ALLOWED_SKIPS = "${{ needs.changes.outputs.skips }}"
@@ -457,13 +457,16 @@ def draft_problems(name: str, workflow: dict) -> list[str]:
                 found.append(f"{name} skips {job_name} on a draft pull request, which GitHub counts as a pass")
             elif CHANGES not in needs(defined) or defined["steps"][-1]["with"]["allowed-skips"] != ALLOWED_SKIPS:
                 found.append(f"{name} must reject a draft with a skipped changes job")
+        elif job_name == "root":
+            if condition is not None:
+                found.append(f"{name} must scan the repository on drafts")
         elif condition != READY and not str(condition or "").startswith(f"({READY}) && "):
             found.append(f"{name} runs {job_name} on a draft pull request")
     return found
 
 
 @pytest.mark.parametrize("path", WORKFLOWS, ids=lambda path: path.name)
-def test_every_job_a_pull_request_starts_skips_a_draft_and_the_gate_fails_it(path: Path) -> None:
+def test_drafts_run_repository_checks_and_still_fail_the_gate(path: Path) -> None:
     assert draft_problems(path.name, yaml.safe_load(read(path))) == []
 
 
@@ -617,6 +620,17 @@ def test_check_yml_is_a_parallel_product_scoped_gate() -> None:
     ]
 
 
+def test_nightly_runs_only_tool_audits_at_the_root() -> None:
+    rows = groups_composition.build().nightly_rows("all")
+    assert [(row["group"], row.get("tool")) for row in rows if row["root"] == "."] == [("tool-audit", None)]
+    tools = tomllib.loads(read(ROOT / "asymptote.toml"))["tools"]
+    assert {tool["id"] for tool in tools if "tool-audit" in tool["groups"]} == {
+        "global-tool-dependencies",
+        "instrumentation-package",
+        "instrumentation-off",
+    }
+
+
 def test_nightly_yml_covers_only_nightly_exclusive_checks() -> None:
     workflow = yaml.safe_load(read(DIRECTORY / "nightly.yml"))
     on = workflow["on" if "on" in workflow else True]
@@ -626,13 +640,13 @@ def test_nightly_yml_covers_only_nightly_exclusive_checks() -> None:
     assert [step["run"] for step in workflow["jobs"]["groups"]["steps"] if "run" in step] == [
         "uv run ci/groups/command.py --nightly-rows --product=${{ inputs.product || 'all' }}"
     ]
-    rows = groups_composition.build().nightly_rows()
-    assert rows[0]["group"] == "repository-nightly"
+    rows = groups_composition.build().nightly_rows("all")
+    assert {row["product"] for row in rows} == {"root", *PRODUCTS}
     runners = {row["runner"] for row in rows}
     assert runners == {"ubuntu-26.04", "ubuntu-26.04-arm"}
     groups = {g for row in rows for g in row["group"].split(",")}
     assert groups == {
-        "repository-nightly",
+        "tool-audit",
         "nightly-32bit",
         "cpu-instructions",
         "bench",
@@ -775,14 +789,16 @@ def test_product_scoped_pr_selection() -> None:
 
 
 def test_every_top_level_path_is_shared_or_the_root_s_alone() -> None:
-    tracked = [path for path in subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, check=True, capture_output=True, text=True).stdout.split("\0") if path]
-    tops = sorted({path.split("/")[0] for path in tracked})
+    # Include new settings and omit removed ones when running against unstaged changes.
+    tracked = set(subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, check=True, capture_output=True, text=True).stdout.split("\0"))
+    untracked = subprocess.run(["git", "ls-files", "-oz", "--exclude-standard"], cwd=ROOT, check=True, capture_output=True, text=True)
+    names = {path.partition("/")[0] for path in tracked.union(untracked.stdout.split("\0")) if path}
+    tops = sorted(name for name in names if (ROOT / name).exists())
     assert [top for top in tops if top != "projects" and top not in SHARED and top not in ROOT_ONLY] == []
     assert [each for each in (*SHARED, *ROOT_ONLY) if each not in tops] == []
     assert not set(SHARED) & set(ROOT_ONLY)
     assert [prefix for prefix in ROOT_ONLY_CI_PREFIXES if not any(path.startswith(prefix) for path in tracked)] == []
-    tracked_set = set(tracked)
-    assert [path for path in sorted(ROOT_ONLY_CI_FILES) if path not in tracked_set] == []
+    assert [path for path in sorted(ROOT_ONLY_CI_FILES) if path not in tracked] == []
     gate = changes_composition.build()
     for product in PRODUCTS:
         declared = {group for tool in tomllib.loads(read(ROOT / "projects" / product / "asymptote.toml"))["tools"] for group in tool["groups"]}
@@ -793,12 +809,12 @@ def test_every_top_level_path_is_shared_or_the_root_s_alone() -> None:
 def test_root_runs_only_the_repository_s_own_groups_on_every_event() -> None:
     jobs = yaml.safe_load(read(DIRECTORY / "check.yml"))["jobs"]
     root = jobs["root"]
-    assert root.get("if") == READY and "needs" not in root
+    assert "if" not in root and "needs" not in root
     assert [step["run"] for step in root["steps"] if "asymptote check" in step.get("run", "")] == [
         "asymptote check --format github --timings=tree --root . --groups repository,repository-check"
     ]
     root_groups = {g for tool in tomllib.loads(read(ROOT / "asymptote.toml"))["tools"] for g in tool["groups"]}
-    assert {"repository", "repository-check", "repository-nightly", "pull-request"} <= root_groups
+    assert {"repository", "repository-check", "tool-audit", "pull-request"} <= root_groups
     for manifest in sorted(ROOT.glob("projects/*/asymptote.toml")):
         product_groups = {g for tool in tomllib.loads(read(manifest))["tools"] for g in tool["groups"]}
         assert not root_groups & product_groups, manifest
@@ -1349,10 +1365,10 @@ def test_every_job_using_full_profile_sets_up_node_first() -> None:
 
 
 def test_instrumentation_package_nightly_build_is_strictly_outside_pr_groups() -> None:
-    """`isolated.py --allow-nightly-build` is strictly nightly-only (cargo-public-api 0.52.0 ships no Linux prebuilt); PR groups never invoke it."""
+    """`isolated.py --allow-nightly-build` runs nightly (cargo-public-api 0.52.0 ships no Linux prebuilt); PR groups never invoke it."""
     root_tools = {t["id"]: t for t in tomllib.loads(read(ROOT / "asymptote.toml"))["tools"]}
     pkg = root_tools["instrumentation-package"]
-    assert pkg["groups"] == ["repository-nightly"]
+    assert pkg["groups"] == ["tool-audit"]
     assert "--allow-nightly-build" in pkg["run"]
 
 

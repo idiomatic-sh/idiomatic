@@ -17,7 +17,8 @@ def test_nightly_rows_prints_full_matrix(capsys, monkeypatch, tmp_path) -> None:
     assert command.run(["--nightly-rows", "--product", "ryo"], composed) == 0
     rows = json.loads(capsys.readouterr().out)
     assert json.loads(output.read_text().removeprefix("rows=")) == rows
-    assert rows[0]["label"] == "root"
+    assert {row["product"] for row in rows} == {"root", "ryo"}
+    assert [row["group"] for row in rows if row["root"] == "."] == ["tool-audit"]
     assert any(row["label"] == "ryo-bench" for row in rows)
     assert any(row["label"] == "ryo-cpu-instructions" for row in rows)
     assert any(row["group"] == "nightly-mutants" and row["tool"] == "mutants/core" for row in rows)

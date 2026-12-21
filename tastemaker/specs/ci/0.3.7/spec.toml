@@ -13,6 +13,7 @@ templates = [
   # An adapter: one tool or registry behind a step's port.
   { template = "step-adapter", file = "{job}/{step}/adapters/{adapter}/adapter.py", description = "One adapter of a step: the step done through one tool or registry, implementing the step's port." },
   { template = "step-adapter-test", file = "{job}/{step}/adapters/{adapter}/adapter_test.py", description = "What one adapter promises beside the port's contract, proven without running the tool it wraps." },
+  { template = "pytest-config", file = "pytest.ini", description = "Use the same test discovery and imports for local and CI runs." },
   # The scripts: explicitly closed CI glue scripts (no wildcard escape hatch!), their tests, and test fixtures.
   { alias = "cargo-scope-script", template = "script", file = "scripts/checks/cargo_scope.py", description = "Select workspace packages and matching Cargo targets for checks and tests." },
   { alias = "cargo-scope-test", template = "script", file = "scripts/checks/cargo_scope_test.py", description = "Tests for Cargo package resolution and target selection." },
@@ -31,7 +32,7 @@ templates = [
   { alias = "commitizen-test", template = "script", file = "scripts/checks/commitizen_test.py", count = { min = 0, max = 1 }, description = "Unit tests for commitizen.py." },
   { alias = "component-timings-test", template = "script", file = "scripts/checks/component_timings_test.py", count = { min = 0, max = 1 }, description = "Unit tests for component_timings.py." },
   { alias = "dhat-bmf-test", template = "script", file = "scripts/checks/dhat_bmf_test.py", count = { min = 0, max = 1 }, description = "Unit tests for dhat_bmf.py." },
-  { alias = "gitleaks-test", template = "script", file = "scripts/checks/gitleaks_test.py", count = { min = 0, max = 1 }, description = "Unit tests for gitleaks settings." },
+  { alias = "betterleaks-test", template = "script", file = "scripts/checks/betterleaks_test.py", description = "Prove that Betterleaks blocks secrets despite inline allow markers and redacts secrets in commit messages." },
   { alias = "inputs-test", template = "script", file = "scripts/checks/inputs_test.py", count = { min = 0, max = 1 }, description = "Unit tests for workflow inputs." },
   { alias = "install-test", template = "script", file = "scripts/checks/install_test.py", count = { min = 0, max = 1 }, description = "Unit tests for tools/install.py." },
   { alias = "junit-run-test", template = "script", file = "scripts/checks/junit_run_test.py", count = { min = 0, max = 1 }, description = "Unit tests for junit_run.py." },
@@ -46,12 +47,21 @@ templates = [
 rules = [
   { rule = "step-adapter-present", include = ["**"], description = "Every step's port has at least one adapter, which the adapter count cannot say for a step with none." },
   { rule = "command-entry", include = ["*/command.py"], description = "The job's command defines `run` and `main`, the two functions its intent test and every CI host call." },
-  { rule = "workflow-test", include = ["workflows_test.py"], description = "The workflow test enforces allowed triggers, one Asymptote call per checking job, shared Tastemaker routing, sccache setup and credential handling, parallel Clippy gates and release tests, one job per crate on every runner and manual releases of verified products." },
+  { rule = "workflow-test", include = ["workflows_test.py"], description = "The workflow test enforces allowed triggers, nightly tool audits, one Asymptote call per checking job, shared Tastemaker routing, sccache setup and credential handling, parallel Clippy gates and release tests, one job per crate on every runner and manual releases of verified products." },
   { rule = "no-crate-auditing-scripts", include = ["scripts/**/*.py"], exclude = ["scripts/checks/sdk_api.py"], description = "CI glue scripts and their tests must not import tree-sitter, parse tastemaker.toml/lock, invoke rustdoc JSON, or scrape cargo-test contract receipts." },
 ]
 
 [given]
 at = 'ci'
+files.'ci/pytest.ini' = '''
+[pytest]
+addopts = --import-mode=importlib -p no:cacheprovider
+pythonpath = ..
+python_files = *_test.py
+python_classes =
+norecursedirs = .* __pycache__
+'''
+files.'ci/scripts/checks/betterleaks_test.py' = ''
 files.'ci/scripts/checks/cargo_scope.py' = ''
 files.'ci/scripts/checks/cargo_scope_test.py' = ''
 files.'ci/scripts/checks/test_benches.py' = ''
@@ -264,6 +274,7 @@ from __future__ import annotations
 import re
 import shutil
 import subprocess
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -271,8 +282,10 @@ import yaml
 
 from ci.changes import composition as changes_composition
 from ci.changes.use_case import Request as ChangesRequest
+from ci.groups import composition as groups_composition
 
-DIRECTORY = Path(__file__).resolve().parents[1] / ".github/workflows"
+ROOT = Path(__file__).resolve().parents[1]
+DIRECTORY = ROOT / ".github/workflows"
 WORKFLOWS = sorted(DIRECTORY.glob("*.yml"))
 
 NIGHTLY_CHECK = 'asymptote check --format github --root "$ROOT" --groups "$GROUP" ${TOOL:+--tool "$TOOL"}'
@@ -470,6 +483,10 @@ def test_sccache_action_skips_incomplete_settings(tmp_path, settings) -> None:
 @pytest.mark.parametrize("newline", ["\r", "\n"])
 def test_sccache_action_rejects_newlines_without_leaking_credentials(tmp_path, name, newline) -> None:
     """Reject multiline settings without logging credentials."""
+
+
+def test_nightly_runs_only_tool_audits_at_the_root() -> None:
+    """Run only dependency and instrumentation audits at the root."""
 
 
 def test_sccache_gha_setup() -> None:
@@ -720,6 +737,7 @@ from __future__ import annotations
 import re
 import shutil
 import subprocess
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -727,8 +745,10 @@ import yaml
 
 from ci.changes import composition as changes_composition
 from ci.changes.use_case import Request as ChangesRequest
+from ci.groups import composition as groups_composition
 
-DIRECTORY = Path(__file__).resolve().parents[1] / ".github/workflows"
+ROOT = Path(__file__).resolve().parents[1]
+DIRECTORY = ROOT / ".github/workflows"
 WORKFLOWS = sorted(DIRECTORY.glob("*.yml"))
 
 NIGHTLY_CHECK = 'asymptote check --format github --root "$ROOT" --groups "$GROUP" ${TOOL:+--tool "$TOOL"}'
@@ -926,6 +946,10 @@ def test_sccache_action_skips_incomplete_settings(tmp_path, settings) -> None:
 @pytest.mark.parametrize("newline", ["\r", "\n"])
 def test_sccache_action_rejects_newlines_without_leaking_credentials(tmp_path, name, newline) -> None:
     """Reject multiline settings without logging credentials."""
+
+
+def test_nightly_runs_only_tool_audits_at_the_root() -> None:
+    """Run only dependency and instrumentation audits at the root."""
 
 
 def test_sccache_gha_setup() -> None:
@@ -1233,6 +1257,7 @@ from __future__ import annotations
 import re
 import shutil
 import subprocess
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -1240,8 +1265,10 @@ import yaml
 
 from ci.changes import composition as changes_composition
 from ci.changes.use_case import Request as ChangesRequest
+from ci.groups import composition as groups_composition
 
-DIRECTORY = Path(__file__).resolve().parents[1] / ".github/workflows"
+ROOT = Path(__file__).resolve().parents[1]
+DIRECTORY = ROOT / ".github/workflows"
 WORKFLOWS = sorted(DIRECTORY.glob("*.yml"))
 
 NIGHTLY_CHECK = 'asymptote check --format github --root "$ROOT" --groups "$GROUP" ${TOOL:+--tool "$TOOL"}'
@@ -1439,6 +1466,10 @@ def test_sccache_action_skips_incomplete_settings(tmp_path, settings) -> None:
 @pytest.mark.parametrize("newline", ["\r", "\n"])
 def test_sccache_action_rejects_newlines_without_leaking_credentials(tmp_path, name, newline) -> None:
     """Reject multiline settings without logging credentials."""
+
+
+def test_nightly_runs_only_tool_audits_at_the_root() -> None:
+    """Run only dependency and instrumentation audits at the root."""
 
 
 def test_sccache_gha_setup() -> None:
@@ -1717,6 +1748,7 @@ from __future__ import annotations
 import re
 import shutil
 import subprocess
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -1724,8 +1756,10 @@ import yaml
 
 from ci.changes import composition as changes_composition
 from ci.changes.use_case import Request as ChangesRequest
+from ci.groups import composition as groups_composition
 
-DIRECTORY = Path(__file__).resolve().parents[1] / ".github/workflows"
+ROOT = Path(__file__).resolve().parents[1]
+DIRECTORY = ROOT / ".github/workflows"
 WORKFLOWS = sorted(DIRECTORY.glob("*.yml"))
 
 NIGHTLY_CHECK = 'asymptote check --format github --root "$ROOT" --groups "$GROUP" ${TOOL:+--tool "$TOOL"}'
@@ -1923,6 +1957,10 @@ def test_sccache_action_skips_incomplete_settings(tmp_path, settings) -> None:
 @pytest.mark.parametrize("newline", ["\r", "\n"])
 def test_sccache_action_rejects_newlines_without_leaking_credentials(tmp_path, name, newline) -> None:
     """Reject multiline settings without logging credentials."""
+
+
+def test_nightly_runs_only_tool_audits_at_the_root() -> None:
+    """Run only dependency and instrumentation audits at the root."""
 
 
 def test_sccache_gha_setup() -> None:
@@ -2236,6 +2274,7 @@ from __future__ import annotations
 import re
 import shutil
 import subprocess
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -2243,8 +2282,10 @@ import yaml
 
 from ci.changes import composition as changes_composition
 from ci.changes.use_case import Request as ChangesRequest
+from ci.groups import composition as groups_composition
 
-DIRECTORY = Path(__file__).resolve().parents[1] / ".github/workflows"
+ROOT = Path(__file__).resolve().parents[1]
+DIRECTORY = ROOT / ".github/workflows"
 WORKFLOWS = sorted(DIRECTORY.glob("*.yml"))
 
 NIGHTLY_CHECK = 'asymptote check --format github --root "$ROOT" --groups "$GROUP" ${TOOL:+--tool "$TOOL"}'
@@ -2442,6 +2483,10 @@ def test_sccache_action_skips_incomplete_settings(tmp_path, settings) -> None:
 @pytest.mark.parametrize("newline", ["\r", "\n"])
 def test_sccache_action_rejects_newlines_without_leaking_credentials(tmp_path, name, newline) -> None:
     """Reject multiline settings without logging credentials."""
+
+
+def test_nightly_runs_only_tool_audits_at_the_root() -> None:
+    """Run only dependency and instrumentation audits at the root."""
 
 
 def test_sccache_gha_setup() -> None:
@@ -2746,6 +2791,7 @@ from __future__ import annotations
 import re
 import shutil
 import subprocess
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -2753,8 +2799,10 @@ import yaml
 
 from ci.changes import composition as changes_composition
 from ci.changes.use_case import Request as ChangesRequest
+from ci.groups import composition as groups_composition
 
-DIRECTORY = Path(__file__).resolve().parents[1] / ".github/workflows"
+ROOT = Path(__file__).resolve().parents[1]
+DIRECTORY = ROOT / ".github/workflows"
 WORKFLOWS = sorted(DIRECTORY.glob("*.yml"))
 
 NIGHTLY_CHECK = 'asymptote check --format github --root "$ROOT" --groups "$GROUP" ${TOOL:+--tool "$TOOL"}'
@@ -2952,6 +3000,10 @@ def test_sccache_action_skips_incomplete_settings(tmp_path, settings) -> None:
 @pytest.mark.parametrize("newline", ["\r", "\n"])
 def test_sccache_action_rejects_newlines_without_leaking_credentials(tmp_path, name, newline) -> None:
     """Reject multiline settings without logging credentials."""
+
+
+def test_nightly_runs_only_tool_audits_at_the_root() -> None:
+    """Run only dependency and instrumentation audits at the root."""
 
 
 def test_sccache_gha_setup() -> None:

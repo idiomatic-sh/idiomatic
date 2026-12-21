@@ -8,6 +8,7 @@ from __future__ import annotations
 import re
 import shutil
 import subprocess
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -15,8 +16,10 @@ import yaml
 
 from ci.changes import composition as changes_composition
 from ci.changes.use_case import Request as ChangesRequest
+from ci.groups import composition as groups_composition
 
-DIRECTORY = Path(__file__).resolve().parents[1] / ".github/workflows"
+ROOT = Path(__file__).resolve().parents[1]
+DIRECTORY = ROOT / ".github/workflows"
 WORKFLOWS = sorted(DIRECTORY.glob("*.yml"))
 
 NIGHTLY_CHECK = 'asymptote check --format github --root "$ROOT" --groups "$GROUP" ${TOOL:+--tool "$TOOL"}'
@@ -170,6 +173,17 @@ def test_shared_tastemaker_definitions_lint_every_product_and_build_only_tastema
     assert plan.products == ("tastemaker",)
     assert plan.crates == selection.run(ChangesRequest("workflow_dispatch", "tastemaker")).crates
     assert {"product": "tastemaker", "suite": "memory"} in selection.release_test_rows(plan)
+
+
+def test_nightly_runs_only_tool_audits_at_the_root() -> None:
+    rows = groups_composition.build().nightly_rows("all")
+    assert [(row["group"], row.get("tool")) for row in rows if row["root"] == "."] == [("tool-audit", None)]
+    tools = tomllib.loads(read(ROOT / "asymptote.toml"))["tools"]
+    assert {tool["id"] for tool in tools if "tool-audit" in tool["groups"]} == {
+        "global-tool-dependencies",
+        "instrumentation-package",
+        "instrumentation-off",
+    }
 
 
 def test_sccache_gha_setup() -> None:
@@ -481,6 +495,7 @@ from __future__ import annotations
 import re
 import shutil
 import subprocess
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -488,8 +503,10 @@ import yaml
 
 from ci.changes import composition as changes_composition
 from ci.changes.use_case import Request as ChangesRequest
+from ci.groups import composition as groups_composition
 
-DIRECTORY = Path(__file__).resolve().parents[1] / ".github/workflows"
+ROOT = Path(__file__).resolve().parents[1]
+DIRECTORY = ROOT / ".github/workflows"
 WORKFLOWS = sorted(DIRECTORY.glob("*.yml"))
 
 NIGHTLY_CHECK = 'asymptote check --format github --root "$ROOT" --groups "$GROUP" ${TOOL:+--tool "$TOOL"}'
@@ -643,6 +660,17 @@ def test_shared_tastemaker_definitions_lint_every_product_and_build_only_tastema
     assert plan.products == ("tastemaker",)
     assert plan.crates == selection.run(ChangesRequest("workflow_dispatch", "tastemaker")).crates
     assert {"product": "tastemaker", "suite": "memory"} in selection.release_test_rows(plan)
+
+
+def test_nightly_runs_only_tool_audits_at_the_root() -> None:
+    rows = groups_composition.build().nightly_rows("all")
+    assert [(row["group"], row.get("tool")) for row in rows if row["root"] == "."] == [("tool-audit", None)]
+    tools = tomllib.loads(read(ROOT / "asymptote.toml"))["tools"]
+    assert {tool["id"] for tool in tools if "tool-audit" in tool["groups"]} == {
+        "global-tool-dependencies",
+        "instrumentation-package",
+        "instrumentation-off",
+    }
 
 
 def test_sccache_gha_setup() -> None:

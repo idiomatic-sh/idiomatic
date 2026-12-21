@@ -1,0 +1,16 @@
+# Git objects lose their source paths in a filesystem scan. The Git scan reads them as commits.
+prefilter = 'attributes["path"] matches `(^|/)\.git(/|$)`'
+
+# The workflow cache key and recorded SHA-256 values are public identifiers.
+filter = '''
+(attributes["path"] matches `(^|/)\.github/workflows/(benchmarks|check)\.yml$`
+ && finding["line"] matches `^\s*shared-key: ubuntu-26\.04-bench-ryo\s*$`)
+|| (attributes["path"] matches `(^|/)(projects/ryo/crates/languages/adapters|crates/ryo/languages)/python/(benchmarks/linters/ruff/(results|profiles)/|tests/fixtures/compiler-features/provenance\.json$)`
+ && finding["secret"] matches `^[0-9a-f]{64}$`
+ && (finding["line"] matches `^\s*"/?([\w.@+-]+/)*[\w.@+-]+\.(py|rs|ryoql|toml)":\s*"[0-9a-f]{64}",?\s*$`
+     || finding["line"] matches `^\s*"python/ruff/sequence-index-accesses":\s*"[0-9a-f]{64}",?\s*$`
+     || finding["match"] matches `^(api\.patch|access-[\d.rc]+\.json)":\s*\{\s*"sha256":\s*"[0-9a-f]{64}"$`))
+'''
+
+[extend]
+useDefault = true
