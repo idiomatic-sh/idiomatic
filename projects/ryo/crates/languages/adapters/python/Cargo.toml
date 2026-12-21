@@ -32,10 +32,10 @@ ruff_python_ast = "=0.0.18"
 ruff_text_size = "=0.0.18"
 unicode-ident = "=1.0.24"
 unicode-properties = { version = "=0.1.4", default-features = false, features = ["general-category"] }
-ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", version = "0.3.3" }
+ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", version = "0.3.4" }
 
 [dev-dependencies]
-ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", version = "0.3.3", features = ["testing"] }
+ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", version = "0.3.4", features = ["testing"] }
 ryo_provider_fixtures = { package = "idiomatic-sh-ryo-provider-fixtures", path = "../../../../tools/provider-fixtures" }
 ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../../tools/perf/runners/replay" }
 dhat.workspace = true

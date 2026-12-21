@@ -1,3 +1,7 @@
+## 0.3.64
+
+Bump ryo workspace version to 0.3.4.
+
 ## 0.3.63
 
 Use rust-product 0.2.7 for crate coverage and scoped feature checks.

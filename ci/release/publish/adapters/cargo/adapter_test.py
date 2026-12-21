@@ -43,6 +43,7 @@ def dependency(name: str, kind: str | None = None, req: str = "^1.0.0", path: bo
 
 def package(name: str, *dependencies: dict, publish: list[str] | None = None, source: str | None = None) -> dict:
     return {
+        "id": f"path+file:///checkout/{name}#{name}@1.0.0",
         "name": name,
         "version": "1.0.0",
         "source": source,
@@ -56,7 +57,7 @@ def names(order: list[dict]) -> list[str]:
     return [each["name"] for each in order]
 
 
-# cli needs core and, through it, base; a feature-only language needs base; `unused` is not reached.
+# cli needs core and, through it, base; a feature-only language needs base; `unused` is publish = false.
 METADATA = {
     "workspace_root": "/checkout",
     "packages": [
@@ -64,9 +65,9 @@ METADATA = {
         package("core", dependency("base"), dependency("core", "dev", "*")),
         package("base"),
         package("language", dependency("base")),
-        package("unused", dependency("base")),
+        package("unused", dependency("base"), publish=[]),
         package("serde", source="registry+https://github.com/rust-lang/crates.io-index"),
-    ]
+    ],
 }
 
 
@@ -74,9 +75,13 @@ def test_the_dependencies_come_before_the_package_that_needs_them() -> None:
     assert names(publication_order(METADATA, "cli")) == ["base", "core", "language", "cli"]
 
 
-def test_only_the_packages_the_command_line_reaches_are_published() -> None:
+def test_unpublishable_siblings_are_excluded_while_publishable_sibling_edges_are_included() -> None:
     assert "unused" not in names(publication_order(METADATA, "cli"))
-    assert names(publication_order(METADATA, "base")) == ["base"]
+    with_sdk = {
+        "workspace_root": "/checkout",
+        "packages": [*METADATA["packages"], package("sdk", dependency("core"))],
+    }
+    assert names(publication_order(with_sdk, "cli")) == ["base", "core", "language", "sdk", "cli"]
 
 
 def test_a_registry_dependency_is_not_published() -> None:
@@ -335,6 +340,15 @@ def test_each_products_real_order_holds_every_crate_of_this_checkout_the_command
         ]
     published = set(names(publication_order(metadata, package)))
     assert {local[identity] for identity in reached} <= published
+    workspace_members = set(metadata.get("workspace_members", ()))
+    publishable_members = {
+        each["name"]
+        for each in metadata["packages"]
+        if each["id"] in workspace_members and each["publish"] != []
+    }
+    assert publishable_members <= published
+    if package == "idiomatic-sh-ryo":
+        assert "idiomatic-sh-ryo-sdk" in published
 
 
 @pytest.mark.parametrize(("product", "package"), COMMAND_LINES.items())

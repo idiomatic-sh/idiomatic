@@ -37,14 +37,29 @@ def local_dependencies(package: dict, local: dict[str, dict]) -> set[str]:
     }
 
 
+def workspace_roots(metadata: dict, local: dict[str, dict], package: str) -> list[str]:
+    """Every publishable crate owned by the workspace, starting with `package`: sibling edges such
+    as a product's SDK are published alongside its command line crate, while `publish = false`
+    workspace members (distribution/tooling crates) are excluded."""
+    members = set(metadata.get("workspace_members", ()))
+    siblings = sorted(
+        name
+        for name, each in local.items()
+        if name != package
+        and each["publish"] != []
+        and (each["id"] in members if members else owned(metadata, each) if "workspace_root" in metadata else False)
+    )
+    return [package, *siblings]
+
+
 def publication_order(metadata: dict, package: str) -> list[dict]:
-    """Every package that must be published for `package` to be, itself last: the checkout's
-    packages it reaches through the dependencies Cargo reports, each after the ones it
-    depends on, ties broken by name so that the order is the same on every machine. A
-    package that cannot be published, or a cycle, is refused."""
+    """Every publishable crate in the product's workspace plus every local dependency they reach,
+    each after the ones it depends on, ties broken by name (`package` last among equally ready
+    roots) so that the order is the same on every machine. A needed package that cannot be
+    published, or a cycle, is refused."""
     local = {each["name"]: each for each in metadata["packages"] if each["source"] is None}
     needs: dict[str, set[str]] = {}
-    pending = [package]
+    pending = workspace_roots(metadata, local, package)
     while pending:
         name = pending.pop()
         if name in needs:
@@ -56,7 +71,10 @@ def publication_order(metadata: dict, package: str) -> list[dict]:
     order: list[dict] = []
     done: set[str] = set()
     while len(done) < len(needs):
-        ready = sorted(name for name in needs if name not in done and needs[name] <= done)
+        ready = sorted(
+            (name for name in needs if name not in done and needs[name] <= done),
+            key=lambda name: (name == package, name),
+        )
         if not ready:
             raise ValueError(f"{package} has a dependency cycle among {sorted(set(needs) - done)}")
         done.add(ready[0])

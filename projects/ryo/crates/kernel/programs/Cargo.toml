@@ -16,17 +16,17 @@ name = "ryo_programs"
 
 [dependencies]
 instrumentation = { package = "idiomatic-instrumentation", path = "../../../../../tools/perf/instrumentation/interface", version = "0.1.0" }
-ryo_table = { package = "idiomatic-sh-ryo-table", path = "../table/interface", version = "0.3.3" }
-ryo_symbols = { package = "idiomatic-sh-ryo-symbols", path = "../symbols", version = "0.3.3" }
-ryo_relations = { package = "idiomatic-sh-ryo-relations", path = "../relations", version = "0.3.3" }
-ryo_operators = { package = "idiomatic-sh-ryo-operators", path = "../operators", version = "0.3.3" }
-ryo_ryoql = { package = "idiomatic-sh-ryo-ryoql", path = "../ryoql", version = "0.3.3" }
-ryo_plan = { package = "idiomatic-sh-ryo-plan", path = "../plan", version = "0.3.3" }
+ryo_table = { package = "idiomatic-sh-ryo-table", path = "../table/interface", version = "0.3.4" }
+ryo_symbols = { package = "idiomatic-sh-ryo-symbols", path = "../symbols", version = "0.3.4" }
+ryo_relations = { package = "idiomatic-sh-ryo-relations", path = "../relations", version = "0.3.4" }
+ryo_operators = { package = "idiomatic-sh-ryo-operators", path = "../operators", version = "0.3.4" }
+ryo_ryoql = { package = "idiomatic-sh-ryo-ryoql", path = "../ryoql", version = "0.3.4" }
+ryo_plan = { package = "idiomatic-sh-ryo-plan", path = "../plan", version = "0.3.4" }
 thiserror.workspace = true
 
 [dev-dependencies]
 dhat.workspace = true
-ryo_tree = { package = "idiomatic-sh-ryo-tree", path = "../tree", version = "0.3.3" }
+ryo_tree = { package = "idiomatic-sh-ryo-tree", path = "../tree", version = "0.3.4" }
 divan.workspace = true
 ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../tools/perf/runners/replay", features = ["paired-inputs"] }
 
