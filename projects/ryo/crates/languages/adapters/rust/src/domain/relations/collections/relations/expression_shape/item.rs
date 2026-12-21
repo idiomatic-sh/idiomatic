@@ -2,7 +2,7 @@
 //! it, from the file's shapes. The root is the file, which no other node equals.
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::{FileParts, VisitScope};
-use crate::domain::model::types::ShapeClass;
+use crate::domain::model::types::RustShapeClass;
 use crate::domain::nodes::types::Node;
 use crate::domain::rust_shapes::interface::RustShapesServicePort;
 use crate::domain::syntax::constants::SHAPES_INCOMPLETE;
@@ -63,7 +63,7 @@ ryo_language::fills! {
                         if Leaf::from(owner.elements.form(tree.elements, expression)) != Leaf::Node || expression == at {
                             continue;
                         }
-                        let ShapeClass::Representative(shape) =
+                        let RustShapeClass::Representative(shape) =
                             owner.shapes.class_at(model, expression)
                         else {
                             continue;

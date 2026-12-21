@@ -33,12 +33,11 @@ use crate::scan::constants::{
 use crate::scan::errors::{BindingRefusal, FileRefusal};
 use crate::scan::types::{
     BindingLayout, CarriedInput, EnabledRule, FileAnswers, FileBytes, FileLanguage, PartialRead,
-    RuleAnswer, RuleCount, RuleOutcome, ScanCount, ScanCounters, ScanOutcome, ScanPoint,
-    SyntaxGate,
+    RuleAnswer, RuleCount, RuleOutcome, ScanCounters, ScanOutcome, ScanPoint, SyntaxGate,
 };
 use crate::screen::types::{LocatedNodesIter, ScreenScratch, Verdict};
 use core::fmt::{Debug, Formatter, Result as FmtResult};
-use instrumentation::{CountAmount, Instruments, MeasurementCount};
+use instrumentation::Instruments;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::author::types::SourcePath;
 use ryo_language::connection::concepts::facts::interface::FileFactsServicePort as FactAccess;
@@ -726,15 +725,9 @@ where
 {
     fn evaluate_enabled_rule(mut self, rule_idx: Count, enabled: &EnabledRule) {
         let owner = self.owner;
-        owner.instruments.measure_leaf_with_counts(
-            ScanPoint::RuleBinding.into(),
-            &[MeasurementCount {
-                name: ScanCount::RuleOrdinal.into(),
-                value: CountAmount::from(
-                    u64::try_from(usize::from(enabled.binding.0)).unwrap_or(u64::MAX),
-                ),
-            }],
-            || {
+        owner
+            .instruments
+            .measure_leaf(ScanPoint::RuleBinding.into(), || {
                 let frame_start = owner.instruments.enter(ScanPoint::RuleFrame.into());
                 let EvalStep {
                     next: prepared,
@@ -818,8 +811,7 @@ where
                     loop_state.carried,
                     partials,
                 );
-            },
-        );
+            });
     }
 }
 

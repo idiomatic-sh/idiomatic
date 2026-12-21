@@ -1,6 +1,6 @@
 //! Build structural keys from canonical children and spellings.
 use super::interface::StructuralKeysServicePort;
-use crate::domain::model::types::ShapeClass;
+use crate::domain::model::types::RustShapeClass;
 use crate::domain::syntax::types::{DecodedLiteral, LiteralBuffer};
 
 use crate::domain::nodes::types::Node;
@@ -60,7 +60,7 @@ impl<I: Instruments, E: Columns, T: SymbolTableServicePort, S: KeysServicePort>
         symbols: &mut Symbols,
         at: Position,
         key: &mut RetainedKeyIndex<Position, ShapeWord>,
-        classes: &[ShapeClass],
+        classes: &[RustShapeClass],
         buffer: &mut LiteralBuffer,
     ) -> ShapeStep {
         self.instruments.measure_leaf(
@@ -144,7 +144,7 @@ impl<I: Instruments, E: Columns, T: SymbolTableServicePort, S: KeysServicePort>
         at: Position,
         symbols: &mut Symbols,
         key: &mut RetainedKeyIndex<Position, ShapeWord>,
-        classes: &[ShapeClass],
+        classes: &[RustShapeClass],
         buffer: &mut LiteralBuffer,
     ) -> Option<()> {
         let _growth = self.shapes.push_key_word(
@@ -182,8 +182,8 @@ impl<I: Instruments, E: Columns, T: SymbolTableServicePort, S: KeysServicePort>
                             return None;
                         };
                         match classes.get(index).copied() {
-                            Some(ShapeClass::Representative(rep)) => rep,
-                            Some(ShapeClass::Unclassified) | None => return None,
+                            Some(RustShapeClass::Representative(rep)) => rep,
+                            Some(RustShapeClass::Unclassified) | None => return None,
                         }
                     },
                 },

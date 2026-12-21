@@ -110,8 +110,6 @@ pub(crate) enum ScanCount {
     RowsIn,
     /// Output rules or items.
     RowsOut,
-    /// Canonical binding index.
-    RuleOrdinal,
 }
 
 /// Closed vocabulary of per-file scanning rule outcome labels mapped to `OutcomeName`.

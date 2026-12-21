@@ -9,10 +9,6 @@ fn binding_profile_names() {
         PointName::from(CrossFilePoint::EvaluateBinding),
         const { instrumentation::point_literal(b"cross_file.evaluate.binding") }
     );
-    assert_eq!(
-        CountName::from(CrossFileCount::RuleOrdinal),
-        const { instrumentation::count_literal(b"rule_ordinal") }
-    );
 }
 
 #[test]

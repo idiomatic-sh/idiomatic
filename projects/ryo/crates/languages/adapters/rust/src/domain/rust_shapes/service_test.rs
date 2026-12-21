@@ -3,7 +3,7 @@ use super::interface::RustShapesServicePort;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::file_view::types::RustTree;
-use crate::domain::model::types::{ReadIndexes, ShapeClass};
+use crate::domain::model::types::{ReadIndexes, RustShapeClass};
 use crate::domain::rust_columns::interface::RustColumnsServicePort;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contracts;
@@ -117,18 +117,18 @@ fn check(service: &impl RustShapesServicePort) {
         file: FileId::from(0_u32),
     };
     let mut indexes = ReadIndexes::default();
-    let twin = ShapeClass::Representative(Position::from(2_u32));
+    let twin = RustShapeClass::Representative(Position::from(2_u32));
     for _ in 0_u32..2 {
         assert_eq!(service.prepare(&tree, &mut indexes), KeyBatch::Complete);
         let actual = [0_u32, 1, 2, 3, 4].map(|at| service.class_at(&indexes, Position::from(at)));
         assert_eq!(
             actual,
             [
-                ShapeClass::Representative(Position::from(0_u32)),
+                RustShapeClass::Representative(Position::from(0_u32)),
                 twin,
                 twin,
-                ShapeClass::Unclassified,
-                ShapeClass::Unclassified,
+                RustShapeClass::Unclassified,
+                RustShapeClass::Unclassified,
             ]
         );
     }

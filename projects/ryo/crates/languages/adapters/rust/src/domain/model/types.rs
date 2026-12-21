@@ -6,7 +6,7 @@ use ryo_language::{Offset, Position};
 
 /// Representative node for a classified syntax element.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ShapeClass {
+pub(crate) enum RustShapeClass {
     /// Representative position of the element's structural equivalence class.
     Representative(Position),
     /// Element has not been assigned a structural class.
@@ -21,7 +21,7 @@ pub(crate) struct ReadIndexes {
     /// Reusable structural keys.
     pub(crate) keys: RetainedKeyIndex<Position, ShapeWord>,
     /// Representative for each outer node.
-    pub(crate) classes: Vec<ShapeClass>,
+    pub(crate) classes: Vec<RustShapeClass>,
     /// Cached completion status for this file.
     pub(crate) prepared: Option<KeyBatch>,
     /// Local words for structural equality.

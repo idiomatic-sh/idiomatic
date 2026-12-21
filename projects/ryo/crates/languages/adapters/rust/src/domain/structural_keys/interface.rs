@@ -1,6 +1,6 @@
 //! Classify each element after its children.
 
-use crate::domain::model::types::ShapeClass;
+use crate::domain::model::types::RustShapeClass;
 use crate::domain::syntax::types::LiteralBuffer;
 use ryo_language::Position;
 
@@ -19,7 +19,7 @@ pub(crate) trait StructuralKeysServicePort {
         symbols: &mut Symbols,
         at: Position,
         key: &mut RetainedKeyIndex<Position, ShapeWord>,
-        classes: &[ShapeClass],
+        classes: &[RustShapeClass],
         buffer: &mut LiteralBuffer,
     ) -> ShapeStep;
 }

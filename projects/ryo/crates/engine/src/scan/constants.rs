@@ -210,6 +210,3 @@ pub(crate) const POINT_EXECUTE_FACTS_FILL: &[u8] = b"execute.facts.fill";
 
 /// Optional profiling boundary around a single rule binding.
 pub(crate) const POINT_EXECUTE_RULE_BINDING: &[u8] = b"execute.rule.binding";
-
-/// Dense binding index shared by file and coordinator work.
-pub(crate) const COUNT_RULE_ORDINAL: &[u8] = b"rule_ordinal";

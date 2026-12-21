@@ -4,7 +4,9 @@ use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::domain::syntax::types::Repaired;
-use crate::domain::syntax::types::{LexemeText, LiteralBuffer, LiteralInput, LiteralValue};
+use crate::domain::syntax::types::{
+    DecodedLiteral, LexemeText, LiteralBuffer, LiteralInput, LiteralValue,
+};
 use crate::domain::tokens::types::Token;
 use ra_ap_syntax::SyntaxKind;
 use ryo_language::author::types::ValidatedSource;
@@ -374,15 +376,17 @@ pub(super) fn repaired<'a>(source: &ValidatedSource<'a>, length: usize) -> Repai
 }
 
 /// Syntax words retain quotes and escapes. Only literal readers request the value.
-pub(super) fn string_value(input: LiteralInput<'_>) -> Option<LiteralValue<'_>> {
+pub(super) fn string_value(input: LiteralInput<'_>) -> DecodedLiteral<'_> {
     LiteralSchema(input).into()
 }
 
 /// A Rust token with its original delimiters and a destination for normalized text.
 struct LiteralSchema<'a>(LiteralInput<'a>);
-impl<'a> From<LiteralSchema<'a>> for Option<LiteralValue<'a>> {
+impl<'a> From<LiteralSchema<'a>> for DecodedLiteral<'a> {
     fn from(LiteralSchema(LiteralInput(LexemeText(written), buffer)): LiteralSchema<'a>) -> Self {
-        unescaped(written, buffer).map(|text| LiteralValue(Cow::Borrowed(text)))
+        unescaped(written, buffer).map_or(Self::Missing, |text| {
+            Self::Value(LiteralValue(Cow::Borrowed(text)))
+        })
     }
 }
 

@@ -147,10 +147,6 @@ fn closed_vocabulary_mappings_cover_all_scan_points_counts_and_outcomes() {
     }
 
     assert_eq!(
-        <&'static str>::from(CountName::from(ScanCount::RuleOrdinal)).as_bytes(),
-        b"rule_ordinal"
-    );
-    assert_eq!(
         <&'static str>::from(CountName::from(ScanCount::RowsIn)).as_bytes(),
         b"rows_in"
     );

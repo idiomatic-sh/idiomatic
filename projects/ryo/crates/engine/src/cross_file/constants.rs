@@ -196,6 +196,3 @@ pub(crate) const MSG_ALL_EXCLUDED_INVENTORY: &str =
 
 /// Optional profiling boundary around a single rule binding.
 pub(crate) const POINT_CROSS_FILE_EVALUATE_BINDING: &[u8] = b"cross_file.evaluate.binding";
-
-/// Dense binding index shared by file and coordinator work.
-pub(crate) const COUNT_RULE_ORDINAL: &[u8] = b"rule_ordinal";

@@ -85,18 +85,13 @@ impl<I: Instruments, L: TreeLookupServicePort> RustColumnsServicePort for RustCo
         let span = Element::from((file, at)).span;
         let source = ValidatedSource::from(source);
         match Repaired::from((&source, span)).0 {
-            Cow::Borrowed(written) => {
-                match (self.decode)(LiteralInput(LexemeText(written), buffer)) {
-                    Some(value) => DecodedLiteral::Value(value),
-                    None => DecodedLiteral::Missing,
-                }
-            }
+            Cow::Borrowed(written) => (self.decode)(LiteralInput(LexemeText(written), buffer)),
             Cow::Owned(written) => {
                 match (self.decode)(LiteralInput(LexemeText(&written), buffer)) {
-                    Some(value) => {
+                    DecodedLiteral::Value(value) => {
                         DecodedLiteral::Value(LiteralValue(Cow::Owned(value.0.into_owned())))
                     }
-                    None => DecodedLiteral::Missing,
+                    DecodedLiteral::Missing => DecodedLiteral::Missing,
                 }
             }
         }

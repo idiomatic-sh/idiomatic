@@ -161,7 +161,7 @@ pub(crate) struct LiteralBuffer(pub(crate) String);
 pub(crate) struct LiteralInput<'a>(pub(crate) LexemeText<'a>, pub(crate) &'a mut LiteralBuffer);
 
 /// The string conversion selected with the syntax worker.
-pub(crate) type LiteralDecoder = fn(LiteralInput<'_>) -> Option<LiteralValue<'_>>;
+pub(crate) type LiteralDecoder = fn(LiteralInput<'_>) -> DecodedLiteral<'_>;
 
 /// Original source text, with one replacement byte per malformed byte.
 pub(crate) struct Repaired<'a>(pub(crate) Cow<'a, str>);
