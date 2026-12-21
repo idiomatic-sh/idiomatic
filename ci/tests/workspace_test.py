@@ -94,8 +94,9 @@ def test_every_scheduled_row_dispatches_its_declared_selection(monkeypatch: pyte
 
     calls = []
 
-    def run(command, *, check):
+    def run(command, *, check, env):
         assert not check
+        assert isinstance(env, dict)
         calls.append(command)
         return subprocess.CompletedProcess(command, 31)
 

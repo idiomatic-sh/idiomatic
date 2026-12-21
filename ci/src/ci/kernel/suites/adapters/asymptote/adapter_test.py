@@ -1,3 +1,4 @@
+import os
 import subprocess
 
 import pytest
@@ -10,8 +11,9 @@ from . import factory
 def test_contract(monkeypatch):
     calls = []
 
-    def run(command, *, check):
+    def run(command, *, check, env):
         assert not check
+        assert isinstance(env, dict)
         calls.append(command)
         return subprocess.CompletedProcess(command, 17 if "--tool" in command else 0)
 
@@ -33,6 +35,27 @@ def test_contract(monkeypatch):
         ],
         ["asymptote", "check", "--root", ".", "--tool", "mutants/cli"],
     ]
+
+
+def test_strips_ci_python_environment(monkeypatch):
+    from ...fixtures.contract import GROUP
+
+    seen = {}
+    monkeypatch.setenv("VIRTUAL_ENV", "/repo/ci/.venv")
+    monkeypatch.setenv("UV_NO_DEV", "1")
+    monkeypatch.setenv("UV_RUN_RECURSION_DEPTH", "1")
+    monkeypatch.setenv("PATH", f"/repo/ci/.venv/bin{os.pathsep}/usr/bin")
+
+    def run(command, *, check, env):
+        seen.update(env)
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    assert factory.new().run(GROUP).status == 0
+    assert "VIRTUAL_ENV" not in seen
+    assert "UV_NO_DEV" not in seen
+    assert "UV_RUN_RECURSION_DEPTH" not in seen
+    assert seen["PATH"] == "/usr/bin"
 
 
 def test_launch_failure(monkeypatch):
@@ -62,7 +85,7 @@ def test_group_translation(monkeypatch, name, group):
 
     from ...fixtures.contract import GROUP
 
-    def run(command, *, check):
+    def run(command, *, check, env):
         assert command[command.index("--groups") + 1] == group
         return subprocess.CompletedProcess(command, 19)
 
