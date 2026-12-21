@@ -1,0 +1,23 @@
+tastemaker = "0.3.0"
+workspace = { name = "ci", dependencies = [
+  { package = "idiomatic.arch", path = "../tastemaker" },
+  { package = "idiomatic.ci", path = "tastemaker" },
+] }
+
+
+specs = [
+  { spec = "idiomatic.arch/ci", include = ["."], description = "Prove the repository workflow contract." },
+  { spec = "idiomatic.ci/workspace", include = ["."], description = "Portable Python CI package." },
+]
+
+rules = [
+  { rule = "idiomatic.ci/feature-pair", include = ["src/ci/core/*/__init__.py", "src/ci/cli/*/command.py"], description = "Provide the command for this core feature." },
+  { rule = "idiomatic.ci/command-core", include = ["src/ci/cli/*/command.py", "src/ci/core/*/__init__.py"], description = "Provide a matching core feature." },
+  { rule = "idiomatic.ci/feature-job", include = ["src/ci/core/*/__init__.py", "src/ci/core/*/inbound/use_cases/*/use_case.py"], description = "Provide an inbound operation for this feature." },
+  { rule = "idiomatic.ci/feature-port", include = ["src/ci/core/*/__init__.py", "src/ci/core/*/outbound/*/interface.py"], description = "Provide a consumer-owned port for this feature." },
+  { rule = "idiomatic.ci/feature-policy", include = ["src/ci/core/*/__init__.py", "src/ci/core/*/domain/*/service.py"], description = "Put feature policy or typed inputs in the domain." },
+  { rule = "idiomatic.ci/job-service", include = ["src/ci/core/*/inbound/use_cases/*/use_case.py", "src/ci/core/*/application/*/service.py"], description = "Supply the application service behind this use case." },
+  { rule = "idiomatic.ci/job-proof", include = ["src/ci/core/**/service_test.py", "src/ci/core/**/use_case_test.py"], description = "Require executable behavior proofs." },
+  { rule = "idiomatic.ci/provider-present", include = ["src/ci/core/*/outbound/*/interface.py", "src/ci/core/*/outbound/*/adapters/*/adapter.py"], description = "Implement this contract in an adapter." },
+  { rule = "idiomatic.ci/provider-proof", include = ["src/ci/core/*/outbound/*/adapters/*/adapter_test.py", "src/ci/core/*/outbound/*/fixtures/fake_test.py"], description = "Exercise every provider with its own port checker." },
+]

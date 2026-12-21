@@ -1,0 +1,6 @@
+# Limit discovery from the repository root to the CI package.
+[pytest]
+testpaths = ["ci"]
+pythonpath = ["."]
+addopts = ["--import-mode=importlib", "-p", "no:cacheprovider"]
+python_classes = []

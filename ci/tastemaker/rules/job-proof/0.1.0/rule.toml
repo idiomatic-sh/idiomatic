@@ -1,0 +1,71 @@
+description = "Exercise the sibling service or use case from an active behavior test."
+why = "A test name or unrelated assertion cannot establish that the operation works."
+query = '''
+let files = select path as file from "filesystem.file" where matches(path, "/(service|use_case)_test[.]py$");
+let paths = replace(from=files, text="file", pattern="^src/|_test[.]py$", replacement="", output="source");
+let modules = replace(from=paths, text="source", pattern="/", replacement=".", output="module");
+let imports = select i.file as file, i.binding as binding, i.target as target from "static-import" as i join modules as m on i.file = m.file
+    where i.target = m.module or starts_with(i.target, concat(m.module, "."))
+    or (ends_with(m.module, ".service") and (i.target = ".service" or starts_with(i.target, ".service.")))
+    or (ends_with(m.module, ".use_case") and (i.target = ".use_case" or starts_with(i.target, ".use_case.")));
+let roots = select child from "scope" where parent = child;
+let outermost = select s.child as id from "scope" as s join roots as r on s.parent = r.child;
+let tests = select f.id as id, f.file as file from "function" as f join outermost as s on f.id = s.id where starts_with(f.name, "test_");
+let calls = select c.file as file, c.target as target, c.owner as owner from "static-call" as c join tests as t on c.owner = t.id;
+let exercised = select c.file as file, c.owner as owner from calls as c join imports as i on c.file = i.file where c.target = i.binding or starts_with(c.target, concat(i.binding, ".")) or c.target = i.target or starts_with(c.target, concat(i.target, "."));
+let assertions = select id from "semantic-syntax" where kind = "assert";
+let subjects = select e.child as id, a.id as assertion from "semantic-child" as e join assertions as a on e.parent = a.id where e.field = "test";
+let edges = select parent, child from "semantic-child";
+let descendants = closure(edges=edges, source="parent", destination="child");
+let expressions = select s.assertion as assertion, d.child as id from subjects as s join descendants as d on s.id = d.parent;
+let nodes = union(left=subjects, right=expressions);
+let meaningful = select s.assertion as id from nodes as s join "semantic-syntax" as n on s.id = n.id where n.kind = "name" or n.kind = "call";
+let checks = select s.parent as owner from meaningful as m join "semantic-child" as s on m.id = s.child;
+let proven = select e.file as file from exercised as e join checks as a on e.owner = a.owner;
+let violations = antijoin(left=files, right=proven, left-on=["file"], right-on=["file"]);
+emit violations subject "file" key("file");
+'''
+
+[diagnostic]
+primary = "file"
+message = "Missing behavior proof in `{file}`."
+help = "Call the sibling implementation in a module-level test and assert a variable or call result."
+
+[given]
+include = ["src/ci/core/**/service_test.py", "src/ci/core/**/use_case_test.py"]
+
+[[scenarios]]
+id = "complete"
+scenario = "The proof invokes the operation imported from its sibling."
+given.files."src/ci/core/reviews/inbound/use_cases/plan/use_case_test.py" = "from .use_case import Plan as Run\ndef test_behavior(): assert Run(fake).run() == 7"
+given.files."src/ci/core/reviews/application/plan/service_test.py" = "from ci.core.reviews.application.plan import service\ndef test_plan(): result = service.plan(7); assert result == 8"
+
+[[scenarios]]
+id = "trivial"
+scenario = "A constant assertion, unused import, unrelated service and disconnected helper prove nothing."
+given.files."src/ci/core/reviews/inbound/use_cases/plan/use_case_test.py" = "def test_behavior(): assert True"
+given.files."src/ci/core/reviews/application/plan/service_test.py" = "from .service import Plan\ndef test_behavior(): assert unrelated()"
+given.files."src/ci/core/reviews/domain/plan/service_test.py" = "from ci.core.other.domain.plan import service\ndef test_behavior(): assert service.plan()"
+given.files."src/ci/core/reviews/domain/checks/service_test.py" = "from . import service\ndef helper(): assert service.check()\ndef test_behavior(): pass"
+then.findings = [
+  { path = "src/ci/core/reviews/inbound/use_cases/plan/use_case_test.py" },
+  { path = "src/ci/core/reviews/application/plan/service_test.py" },
+  { path = "src/ci/core/reviews/domain/plan/service_test.py" },
+  { path = "src/ci/core/reviews/domain/checks/service_test.py" },
+]
+
+[[scenarios]]
+id = "unrelated-assertions"
+scenario = "Calling the sibling cannot justify a constant assertion or a check in a separate test."
+given.files."src/ci/core/reviews/domain/plan/service_test.py" = "from . import service\ndef test_behavior(): service.plan(); assert True"
+given.files."src/ci/core/reviews/application/plan/service_test.py" = "from . import service\ndef test_behavior(): service.plan()\ndef test_other(): assert another()"
+then.findings = [
+  { path = "src/ci/core/reviews/domain/plan/service_test.py" },
+  { path = "src/ci/core/reviews/application/plan/service_test.py" },
+]
+
+[[scenarios]]
+id = "literal-comparison"
+scenario = "A constant comparison is still vacuous even when the assertion message references the result."
+given.files."src/ci/core/reviews/domain/plan/service_test.py" = "from . import service\ndef test_behavior(): result = service.plan(); assert 1 == 1, result"
+then.findings = [{ path = "src/ci/core/reviews/domain/plan/service_test.py" }]

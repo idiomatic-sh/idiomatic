@@ -1,0 +1,62 @@
+description = "A reusable library with an outbound protocol, a factory, adapters and a fake."
+why = "A provider can be replaced without changing the contract or the caller."
+params.library.type = "string"
+templates = [
+  { alias = "library", template = "idiomatic.ci/package@0.1.0", file = "__init__.py", params = { role = "Shared kernel library." }, description = "Shared kernel library." },
+  { alias = "domain", template = "idiomatic.ci/package@0.1.0", file = "domain/__init__.py", params = { role = "Immutable domain values." }, description = "Immutable domain values." },
+  { alias = "adapters", template = "idiomatic.ci/package@0.1.0", file = "adapters/__init__.py", params = { role = "Driven port implementations." }, description = "Driven port implementations." },
+  { alias = "provider", template = "idiomatic.ci/package@0.1.0", file = "adapters/{adapter}/__init__.py", params = { role = "Concrete adapter." }, description = "Concrete adapter." },
+  { alias = "fixtures", template = "idiomatic.ci/package@0.1.0", file = "fixtures/__init__.py", params = { role = "Shared contract and in-memory implementation." }, description = "Shared contract and in-memory implementation." },
+  { template = "domain-types", file = "domain/types.py", description = "Immutable library values." },
+  { template = "interface", file = "interface.py", params = { library = { param = "library" } }, description = "The consumer-owned outbound port." },
+  { template = "errors", file = "errors.py", params = { library = { param = "library" } }, description = "Typed failures shared by providers." },
+  { template = "types", file = "types.py", params = { library = { param = "library" } }, description = "The immutable port result." },
+  { template = "factory", file = "adapters/{adapter}/factory.py", params = { library = { param = "library" } }, description = "Construct an adapter through the port." },
+  { template = "adapter", file = "adapters/{adapter}/adapter.py", params = { library = { param = "library" } }, description = "Implement the outbound port." },
+  { template = "fake", file = "fixtures/fake.py", params = { library = { param = "library" } }, description = "An in-memory port implementation." },
+  { template = "contract", file = "fixtures/contract.py", params = { library = { param = "library" } }, description = "One behavioral checker for every implementation." },
+  { template = "contract-test", file = "fixtures/fake_test.py", params = { contract = ".contract" }, description = "Exercise the provider through the shared contract." },
+  { alias = "adapter-test", template = "contract-test", file = "adapters/{adapter}/adapter_test.py", params = { contract = "...fixtures.contract" }, description = "Check each adapter against the shared contract." },
+]
+
+rules = [
+  { rule = "idiomatic.ci/concept-vocabulary@0.1.0", include = ["domain/**/*.py", "types.py", "errors.py"], description = "Keep shared port values independent of the provider." },
+  { rule = "port-implementation", include = ["interface.py", "fixtures/fake.py", "adapters/*/adapter.py"], description = "Implement the declared outbound protocol." },
+  { rule = "frozen-values", include = ["domain/types.py", "types.py"], description = "Keep domain and port values immutable." },
+  { rule = "shared-contract", params = { library = { param = "library" } }, include = ["fixtures/fake_test.py", "adapters/*/adapter_test.py"], description = "Run the port contract on both kinds of provider." },
+]
+
+[given]
+at = "."
+params.library = "store"
+files."__init__.py" = ""
+files."domain/__init__.py" = ""
+files."adapters/__init__.py" = ""
+files."adapters/disk/__init__.py" = ""
+files."fixtures/__init__.py" = ""
+files."domain/types.py" = "@dataclass(frozen=True)\nclass Key: pass"
+files."interface.py" = "class StoreOutboundPort(Protocol): pass"
+files."errors.py" = "class StoreError(Exception): pass"
+files."types.py" = "@dataclass(frozen=True, slots=True)\nclass StoreResult: pass"
+files."adapters/disk/factory.py" = "def new(): pass"
+files."adapters/disk/adapter.py" = "class DiskAdapter(StoreOutboundPort): pass"
+files."fixtures/fake.py" = "class FakeStore(StoreOutboundPort): pass"
+files."fixtures/fake_test.py" = "from .contract import assert_contract\ndef test_contract(): assert_contract(port)"
+files."adapters/disk/adapter_test.py" = "from ...fixtures.contract import assert_contract\ndef test_contract(): assert_contract(port)"
+
+[[scenarios]]
+id = "complete"
+scenario = "Every role has its own module."
+given.files."fixtures/contract.py" = "def assert_contract(port): pass"
+
+[[scenarios]]
+id = "missing-role"
+scenario = "A partial package fails at its missing role."
+then.findings = [{ rule = "contract#count", path = "." }]
+
+[[scenarios]]
+id = "closed"
+scenario = "An extra module cannot become another entry point."
+given.files."fixtures/contract.py" = "def assert_contract(port): pass"
+given.files."helper.py" = ""
+then.findings = [{ rule = "#closed", path = "helper.py" }]

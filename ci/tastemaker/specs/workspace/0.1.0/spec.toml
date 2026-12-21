@@ -1,0 +1,191 @@
+description = "The Python CI workspace and its independent features."
+why = "Keep shared capabilities in the kernel and compose each feature at its own CLI edge."
+templates = [
+  { template = "project", file = "pyproject.toml", description = "Build and test the src package." },
+  { template = "idiomatic.ci/unchecked@0.1.0", alias = "uv-lock", file = "uv.lock", description = "Resolved Python dependencies." },
+  { template = "idiomatic.ci/unchecked@0.1.0", alias = "tm-lock", file = "tastemaker.lock", description = "Resolved workspace definitions." },
+  { template = "smoke-test", file = "tests/workspace_test.py", description = "Check imports and command help." },
+  { template = "dispatcher", file = "src/ci/cli/main.py", description = "Dispatch local features." },
+  { alias = "ci", template = "idiomatic.ci/package@0.1.0", file = "src/ci/__init__.py", params = { role = "Continuous integration." }, description = "Continuous integration." },
+  { template = "entry", file = "src/ci/cli/__main__.py", description = "Delegate module execution to the dispatcher." },
+  { alias = "core", template = "idiomatic.ci/package@0.1.0", file = "src/ci/core/__init__.py", params = { role = "Independent CI features." }, description = "Independent CI features." },
+  { alias = "cli", template = "idiomatic.ci/package@0.1.0", file = "src/ci/cli/__init__.py", params = { role = "Portable command line." }, description = "Portable command line." },
+]
+specs = [
+  { spec = "idiomatic.ci/kernel-lib@0.1.0", include = ["src/ci/kernel"], description = "Shared capabilities and immutable product identities." },
+  { spec = "idiomatic.ci/feature-core@0.1.0", include = ["src/ci/core/{feature}"], count = { min = 0 }, description = "Discover each independent feature core." },
+  { spec = "idiomatic.ci/feature-cli@0.1.0", include = ["src/ci/cli/{feature}"], count = { min = 0 }, description = "Discover each feature command and its composition root." },
+]
+rules = [
+  { rule = "idiomatic.ci/concept-vocabulary@0.1.0", include = ["src/ci/core/*/domain/**/*.py", "src/ci/core/*/application/**/*.py", "src/ci/core/*/inbound/**/*.py", "src/ci/**/interface.py", "src/ci/core/*/outbound/*/types.py", "src/ci/core/*/outbound/*/errors.py", "src/ci/cli/*/command.py"], exclude = ["**/*_test.py"], description = "Use concept names in policy, contracts and commands." },
+  { rule = "operation-names", include = ["src/ci/cli/*/command.py"], description = "Keep tool and schedule names off the command line." },
+  { rule = "feature-names", include = ["src/ci/core/**/*.py", "src/ci/cli/**/*.py"], description = "Reserve schedule and dispatcher names in both feature trees." },
+  { rule = "domain-io", include = ["src/ci/**/domain/**/*.py"], description = "Keep built-in I/O out of domain policy." },
+  { rule = "layer-imports", include = ["src/ci/**/*.py"], exclude = ["**/*_test.py"], description = "Keep dependencies flowing from the CLI through core to kernel." },
+  { rule = "hex-layer-imports", include = ["src/ci/**/*.py"], description = "Let jobs reuse application flows and consume outbound contracts without selecting adapters." },
+  { rule = "feature-adapter", include = ["src/ci/core/*/outbound/*/interface.py", "src/ci/core/*/outbound/*/adapters/*/adapter.py"], description = "Each tool implements its own capability’s outbound protocol." },
+  { rule = "adapter-construction", include = ["src/ci/**/*.py"], description = "Construct feature adapters only in adapter factories." },
+  { rule = "feature-imports", include = ["src/ci/**/*.py"], exclude = ["**/*_test.py"], description = "Keep dependencies within a feature or the kernel." },
+]
+
+[given]
+at = "."
+files."tastemaker.lock" = ""
+files."uv.lock" = ""
+files."pyproject.toml" = '''
+[project]
+name = "ci"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = []
+
+[project.scripts]
+ci = "ci.cli.main:main"
+
+[dependency-groups]
+dev = ["pytest", "pyyaml"]
+lint = ["ruff"]
+
+[build-system]
+requires = ["uv_build>=0.12,<0.13"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "ci"
+module-root = "src"
+
+[tool.pytest.ini_options]
+testpaths = ["tests", "src/ci"]
+python_files = ["*_test.py"]
+addopts = "--import-mode=importlib -p no:cacheprovider"
+pythonpath = ["src", ".."]
+python_classes = []
+'''
+files."tests/workspace_test.py" = '''
+def test_workspace_imports(): pass
+def test_command_help(): pass
+def test_feature_dispatch(): pass
+'''
+files."src/ci/cli/main.py" = "def main(): pass"
+files."src/ci/cli/__main__.py" = "from ci.cli.main import main\nraise SystemExit(main())"
+files."src/ci/kernel/products/domain/types.py" = "ARCHITECTURE_PRODUCT = 'demo'\nPRODUCTS = (ARCHITECTURE_PRODUCT,)\ndef tag(product, version): pass"
+files."src/ci/__init__.py" = ""
+files."src/ci/kernel/__init__.py" = ""
+files."src/ci/core/__init__.py" = ""
+files."src/ci/cli/__init__.py" = ""
+files."src/ci/kernel/diff/__init__.py" = ""
+files."src/ci/kernel/diff/domain/__init__.py" = ""
+files."src/ci/kernel/diff/adapters/__init__.py" = ""
+files."src/ci/kernel/diff/adapters/git/__init__.py" = ""
+files."src/ci/kernel/diff/fixtures/__init__.py" = ""
+files."src/ci/kernel/diff/domain/types.py" = "@dataclass(frozen=True)\nclass Key: pass"
+files."src/ci/kernel/diff/interface.py" = "class DiffOutboundPort(Protocol): pass"
+files."src/ci/kernel/diff/errors.py" = "class DiffError(Exception): pass"
+files."src/ci/kernel/diff/types.py" = "@dataclass(frozen=True, slots=True)\nclass DiffResult: pass"
+files."src/ci/kernel/diff/adapters/git/factory.py" = "def new(): pass"
+files."src/ci/kernel/diff/adapters/git/adapter.py" = "class GitAdapter(DiffOutboundPort): pass"
+files."src/ci/kernel/diff/fixtures/fake.py" = "class FakeDiff(DiffOutboundPort): pass"
+files."src/ci/kernel/diff/fixtures/contract.py" = "def assert_contract(port): pass"
+files."src/ci/kernel/diff/fixtures/fake_test.py" = "from .contract import assert_contract\ndef test_contract(): assert_contract(port)"
+files."src/ci/kernel/diff/adapters/git/adapter_test.py" = "from ...fixtures.contract import assert_contract\ndef test_contract(): assert_contract(port)"
+
+files."src/ci/kernel/packages/__init__.py" = ""
+files."src/ci/kernel/packages/domain/__init__.py" = ""
+files."src/ci/kernel/packages/adapters/__init__.py" = ""
+files."src/ci/kernel/packages/adapters/cargo/__init__.py" = ""
+files."src/ci/kernel/packages/fixtures/__init__.py" = ""
+files."src/ci/kernel/packages/domain/types.py" = "@dataclass(frozen=True)\nclass Key: pass"
+files."src/ci/kernel/packages/interface.py" = "class PackagesOutboundPort(Protocol): pass"
+files."src/ci/kernel/packages/errors.py" = "class PackagesError(Exception): pass"
+files."src/ci/kernel/packages/types.py" = "@dataclass(frozen=True, slots=True)\nclass PackagesResult: pass"
+files."src/ci/kernel/packages/adapters/cargo/factory.py" = "def new(): pass"
+files."src/ci/kernel/packages/adapters/cargo/adapter.py" = "class CargoAdapter(PackagesOutboundPort): pass"
+files."src/ci/kernel/packages/fixtures/fake.py" = "class FakePackages(PackagesOutboundPort): pass"
+files."src/ci/kernel/packages/fixtures/contract.py" = "def assert_contract(port): pass"
+files."src/ci/kernel/packages/fixtures/fake_test.py" = "from .contract import assert_contract\ndef test_contract(): assert_contract(port)"
+files."src/ci/kernel/packages/adapters/cargo/adapter_test.py" = "from ...fixtures.contract import assert_contract\ndef test_contract(): assert_contract(port)"
+
+files."src/ci/kernel/suites/__init__.py" = ""
+files."src/ci/kernel/suites/domain/__init__.py" = ""
+files."src/ci/kernel/suites/adapters/__init__.py" = ""
+files."src/ci/kernel/suites/adapters/asymptote/__init__.py" = ""
+files."src/ci/kernel/suites/fixtures/__init__.py" = ""
+files."src/ci/kernel/suites/domain/types.py" = "@dataclass(frozen=True)\nclass Key: pass"
+files."src/ci/kernel/suites/interface.py" = "class SuitesOutboundPort(Protocol): pass"
+files."src/ci/kernel/suites/errors.py" = "class SuitesError(Exception): pass"
+files."src/ci/kernel/suites/types.py" = "@dataclass(frozen=True, slots=True)\nclass SuitesResult: pass"
+files."src/ci/kernel/suites/adapters/asymptote/factory.py" = "def new(): pass"
+files."src/ci/kernel/suites/adapters/asymptote/adapter.py" = "class AsymptoteAdapter(SuitesOutboundPort): pass"
+files."src/ci/kernel/suites/fixtures/fake.py" = "class FakeSuites(SuitesOutboundPort): pass"
+files."src/ci/kernel/suites/fixtures/contract.py" = "def assert_contract(port): pass"
+files."src/ci/kernel/suites/fixtures/fake_test.py" = "from .contract import assert_contract\ndef test_contract(): assert_contract(port)"
+files."src/ci/kernel/suites/adapters/asymptote/adapter_test.py" = "from ...fixtures.contract import assert_contract\ndef test_contract(): assert_contract(port)"
+
+files."src/ci/kernel/context/__init__.py" = ""
+files."src/ci/kernel/context/domain/__init__.py" = ""
+files."src/ci/kernel/context/adapters/__init__.py" = ""
+files."src/ci/kernel/context/adapters/github/__init__.py" = ""
+files."src/ci/kernel/context/fixtures/__init__.py" = ""
+files."src/ci/kernel/context/domain/types.py" = "@dataclass(frozen=True)\nclass Key: pass"
+files."src/ci/kernel/context/interface.py" = "class ContextOutboundPort(Protocol): pass"
+files."src/ci/kernel/context/errors.py" = "class ContextError(Exception): pass"
+files."src/ci/kernel/context/types.py" = "@dataclass(frozen=True, slots=True)\nclass ContextResult: pass"
+files."src/ci/kernel/context/adapters/github/factory.py" = "def new(): pass"
+files."src/ci/kernel/context/adapters/github/adapter.py" = "class GithubAdapter(ContextOutboundPort): pass"
+files."src/ci/kernel/context/fixtures/fake.py" = "class FakeContext(ContextOutboundPort): pass"
+files."src/ci/kernel/context/fixtures/contract.py" = "def assert_contract(port): pass"
+files."src/ci/kernel/context/fixtures/fake_test.py" = "from .contract import assert_contract\ndef test_contract(): assert_contract(port)"
+files."src/ci/kernel/context/adapters/github/adapter_test.py" = "from ...fixtures.contract import assert_contract\ndef test_contract(): assert_contract(port)"
+
+[[scenarios]]
+id = "empty"
+scenario = "The dispatcher and kernel stand alone before the first feature migrates."
+
+[[scenarios]]
+id = "closed"
+scenario = "The workspace rejects stray scripts and undeclared feature data."
+given.files."src/ci/tools/local.py" = ""
+given.files."src/ci/core/unit_test/__init__.py" = ""
+given.files."src/ci/core/unit_test/domain/__init__.py" = ""
+given.files."src/ci/core/unit_test/inbound/__init__.py" = ""
+given.files."src/ci/core/unit_test/application/__init__.py" = ""
+given.files."src/ci/core/unit_test/outbound/__init__.py" = ""
+given.files."src/ci/core/unit_test/data.json" = "{}"
+then.findings = [
+  { rule = "#closed", path = "src/ci/tools/local.py" },
+  { rule = "#closed", path = "src/ci/core/unit_test/data.json" },
+]
+
+[[scenarios]]
+id = "dependencies"
+scenario = "The assembled workspace enforces each boundary on newly discovered features."
+given.files."src/ci/kernel/diff/adapters/git/adapter.py" = "import ci.core.unit_test\nclass GitAdapter(DiffOutboundPort): pass"
+given.files."src/ci/cli/publish/__init__.py" = ""
+given.files."src/ci/cli/publish/command.py" = "def configure(parser): pass"
+given.files."src/ci/cli/publish/composition.py" = "from ci.core.unit_test import inbound"
+given.files."src/ci/core/unit_test/__init__.py" = ""
+given.files."src/ci/core/unit_test/domain/__init__.py" = "from .. import outbound\nprint(1)"
+given.files."src/ci/core/unit_test/inbound/__init__.py" = "from .. import application"
+given.files."src/ci/core/unit_test/application/__init__.py" = ""
+given.files."src/ci/core/unit_test/application/unit_test/service.py" = "from ... import inbound\nLocalAdapter()\nfrom dataclasses import dataclass\n\n\n@dataclass(frozen=True, slots=True)\nclass Service:\n    def execute(self, request):\n        pass"
+given.files."src/ci/core/unit_test/outbound/__init__.py" = ""
+given.files."src/ci/core/unit_test/application/unit_test/service_test.py" = ""
+given.files."src/ci/core/unit_test/application/unit_test/interface.py" = "from typing import Protocol\n\n\nclass ServicePort(Protocol):\n    def execute(self, request): ..."
+given.files."src/ci/core/unit_test/application/unit_test/factory.py" = "def new(): pass"
+given.files."src/ci/core/unit_test/outbound/secrets/errors.py" = "class NightlyError(Exception): pass"
+given.files."src/ci/core/unit_test/outbound/secrets/types.py" = "SUITE = 'repository-check'"
+given.files."src/ci/core/unit_test/outbound/secrets/fixtures/contract.py" = "def check(port): pass"
+given.files."src/ci/core/unit_test/outbound/secrets/fixtures/fake.py" = ""
+given.files."src/ci/core/unit_test/outbound/secrets/fixtures/fake_test.py" = ""
+given.files."src/ci/core/unit_test/outbound/secrets/interface.py" = "class SecretsOutboundPort: pass"
+then.findings = [
+  { rule = "idiomatic.ci/workspace/layer-imports", path = "src/ci/kernel/diff/adapters/git/adapter.py", line = 1 },
+  { rule = "feature-imports", path = "src/ci/cli/publish/composition.py", line = 1 },
+  { rule = "hex-layer-imports", path = "src/ci/core/unit_test/application/unit_test/service.py", line = 1 },
+  { rule = "adapter-construction", path = "src/ci/core/unit_test/application/unit_test/service.py", line = 2 },
+  { rule = "hex-layer-imports", path = "src/ci/core/unit_test/domain/__init__.py", line = 1 },
+  { rule = "domain-io", path = "src/ci/core/unit_test/domain/__init__.py", line = 2 },
+  { rule = "idiomatic.ci/concept-vocabulary", path = "src/ci/core/unit_test/outbound/secrets/errors.py", line = 1 },
+  { rule = "idiomatic.ci/concept-vocabulary", path = "src/ci/core/unit_test/outbound/secrets/types.py", line = 1 },
+  { rule = "feature-adapter", path = "src/ci/core/unit_test/outbound/secrets/interface.py" },
+]

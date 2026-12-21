@@ -1,0 +1,22 @@
+description = "The ServicePort operation."
+why = "Keep every operation on one interface and method convention."
+content = '''
+from typing import Protocol
+
+
+class ServicePort(Protocol):
+    def execute(self, request): ...
+'''
+
+[given]
+file = "interface.py"
+
+[[scenarios]]
+id = "canonical"
+scenario = "The operation declares its role."
+given.files."interface.py" = "from typing import Protocol\n\n\nclass ServicePort(Protocol):\n    def execute(self, request): ..."
+
+[[scenarios]]
+id = "absent"
+scenario = "Reject a missing role."
+then.findings = [{ rule = "#count", path = "tastemaker.toml" }]

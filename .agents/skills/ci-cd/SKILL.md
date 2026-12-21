@@ -5,17 +5,17 @@ description: Design, edit, and verify CI/CD workflows, local CI commands, crate-
 
 # CI/CD
 
-Keep exactly three files in [.github/workflows](../../../.github/workflows). Use [check.yml](../../../.github/workflows/check.yml) for the merge gate, [release.yml](../../../.github/workflows/release.yml) for manual releases and [nightly.yml](../../../.github/workflows/nightly.yml) for slow suites. Enforce this set in [the workflows spec](../../../tastemaker/specs/workflows), [the CI spec](../../../tastemaker/specs/ci) and [ci/workflows_test.py](../../../ci/workflows_test.py).
+Keep exactly three files in [.github/workflows](../../../.github/workflows). Use [check.yml](../../../.github/workflows/check.yml) for the merge gate, [release.yml](../../../.github/workflows/release.yml) for manual releases and [nightly.yml](../../../.github/workflows/nightly.yml) for slow suites. Enforce this set in [the workflows spec](../../../tastemaker/specs/workflows), [the CI spec](../../../tastemaker/specs/ci) and [ci/src/ci/core/changed_scope/workflows_test.py](../../../ci/src/ci/core/changed_scope/workflows_test.py).
 
 ## 1. Zero logic in GitHub Actions — portable local `ci/` commands
 
 Assume the repository may move off GitHub Actions to another runner at any moment.
 
 - **All CI logic lives in `ci/` and `asymptote.toml`.** Every workflow file in [.github/workflows](../../../.github/workflows) is an ultra-thin caller:
-  - A checking job ends in **one** `asymptote check` invocation.
-  - A non-checking job runs **one** hexagonal command (`ci/<job>/command.py`) or official setup/cache/upload action. A pinned `actions/github-script` step may load the cache adapter with a single `require()` call.
+  - A checking job ends in **one** `uv run --project ci ci <feature> suite` invocation.
+  - A non-checking job runs **one** hexagonal command (`uv run --project ci ci <feature> <operation>`) or official setup/cache/upload action. A pinned `actions/github-script` step may load the cache adapter with a single `require()` call.
   - Never put branching shell scripts, loops, filtering, version logic, or matrix computation inline in workflow YAML.
-- **Portable and locally runnable:** Every check and helper script under `ci/` must run directly from a local shell without GitHub-only APIs, environment assumptions, or runner-specific hacks. Inject external services (GitHub API, git diff, manifests) through ports in `ci/<job>/` with unit tests over fakes.
+- **Portable and locally runnable:** Every check and helper script under `ci/` must run directly from a local shell without GitHub-only APIs, environment assumptions, or runner-specific hacks. Inject external services (GitHub API, git diff, manifests) through ports in `ci/src/ci/core/<feature>/outbound/` with unit tests over fakes.
 - **Name CI ports, suites, and jobs after the check concept, never the tool:** Name outbound ports, suites, and workflow jobs for the verification or release capability (`unit_test`, `bdd`, `fuzz`, `mutation`, `model_check`, `secrets`, `lint_architecture`), never after the backing runner or tool (`asymptote`, `kani`, `cargo-fuzz`, `betterleaks`, `tm`). The tool name belongs solely inside the concrete adapter implementing that capability. See [interface ownership](../interface-ownership/SKILL.md#define-the-contract).
 - **Keep structural checks out of Python:** Never write ad-hoc Python or shell scripts in `ci/` to parse Rust code or enforce architecture rules; structural invariants belong in Tastemaker and behavioral proofs belong in Rust.
 
@@ -30,12 +30,12 @@ Assume the repository may move off GitHub Actions to another runner at any momen
 
 Crates are the unit of change, caching, and verification.
 
-- **Use one row per affected crate.** [ci/changes/](../../../ci/changes/) computes the Cargo reverse-dependency closure. Use the same rows for `crate`, `check-coverage` and `check-cross-os`. Run the last matrix once per crate on each of `ubuntu-26.04-arm`, `macos-26` and `windows-2025`. Skip all three matrices when empty. Never bundle crates or cap matrix parallelism.
-- **Set `CI_PACKAGES` to the exact Cargo package on each row.** On x86-64 Linux, run all-feature Clippy, Nextest, stable doctests, crate proofs, `test-benches`, and `test-bdd` in the same build directory (without repeating `test-default`, which cross-OS covers). Skip benches or BDD only when Cargo reports no matching target. Run `coverage` separately for each package. Local [cargo_scope.py](../../../ci/scripts/checks/cargo_scope.py) commands without `CI_PACKAGES` cover the workspace.
+- **Use one row per affected crate.** [ci/src/ci/core/changed_scope/](../../../ci/src/ci/core/changed_scope/) computes the Cargo reverse-dependency closure. Use the same rows for `crate`, `check-coverage` and `check-cross-os`. Run the last matrix once per crate on each of `ubuntu-26.04-arm`, `macos-26` and `windows-2025`. Skip all three matrices when empty. Never bundle crates or cap matrix parallelism.
+- **Set `CI_PACKAGES` to the exact Cargo package on each row.** On x86-64 Linux, run all-feature Clippy, Nextest, stable doctests, crate proofs, `test-benches`, and `test-bdd` in the same build directory (without repeating `test-default`, which cross-OS covers). Skip benches or BDD only when Cargo reports no matching target. Run `coverage` separately for each package. Local [package selection](../../../ci/src/ci/kernel/packages/) commands without `CI_PACKAGES` cover the workspace.
 - **Run default-feature Nextest and BDD in `cross-os`.** Linux `crate` and `check-gates` already compile and lint all targets, so cross-OS skips redundant `check-all-targets` and bench compilation. Only the API package adds `api` on macOS. Split `check-tests` into independent parallel rows for stable documentation (`linux-check`), `smoke`, outstanding `memory` checks, and `python-release`.
 - **Split the workspace gates.** Run four independent jobs per workspace. Use `clippy` for the all-feature SARIF ratchet, `clippy-all` for default features, `hack` for affected packages and `resolution` for publishable workspace siblings. Keep strict per-crate Clippy as well.
 - The `workspace-tests` group combines default and smoke tests locally. CI runs them separately.
-- **Keep the required `gate` stable.** Keep the job IDs in [the change planner](../../../ci/changes/use_case.py) aligned with the skip conditions and the gate’s `needs` list. Pass all dependencies and the planner’s allowed skips to `re-actors/alls-green`.
+- **Keep the required `gate` stable.** Keep the job IDs in [the change planner](../../../ci/src/ci/core/changed_scope/domain/changes/service.py) aligned with the skip conditions and the gate’s `needs` list. Pass all dependencies and the planner’s allowed skips to `re-actors/alls-green`.
 - Expand workspace suites for manual checks, shared infrastructure edits (`SHARED`), workspace manifests/lockfiles, or cross-product readers.
 - **Keep documentation changes scoped.** Root prose, skills, root-only CI paths and root-only settings run just the repository checks. Product documentation (`projects/<product>/docs/**` and product changelogs) runs only that product’s lint job. Neither requires a Rust build.
 

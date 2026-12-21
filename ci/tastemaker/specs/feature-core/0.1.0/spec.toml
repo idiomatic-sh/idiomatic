@@ -1,0 +1,122 @@
+description = "One feature core with domain, inbound, application and outbound packages."
+why = "Each CI job can reuse services over injected capabilities while domain rules stay independent of tools."
+templates = [
+  { alias = "integration", template = "idiomatic.ci/proof@0.1.0", file = "{proof}_test.py", count = { min = 0 }, description = "Behavioral proof and inputs for this role." },
+  { alias = "feature", template = "idiomatic.ci/package@0.1.0", file = "__init__.py", params = { role = "Feature core." }, description = "Feature core." },
+  { alias = "domain", template = "idiomatic.ci/package@0.1.0", file = "domain/__init__.py", params = { role = "Immutable values and pure planning and verdict rules." }, description = "Immutable value types and pure planning and verdict rules with no I/O." },
+  { alias = "inbound", template = "idiomatic.ci/package@0.1.0", file = "inbound/__init__.py", params = { role = "One inbound use case per CI job." }, description = "One use case per CI job." },
+  { alias = "application", template = "idiomatic.ci/package@0.1.0", file = "application/__init__.py", params = { role = "Reusable services such as lint and test compose outbound ports using domain values." }, description = "Reusable services such as lint and test orchestrate multiple outbound capabilities using domain types." },
+  { alias = "outbound", template = "idiomatic.ci/package@0.1.0", file = "outbound/__init__.py", params = { role = "Driven ports named for capabilities and their concrete tool adapters." }, description = "Name ports for capabilities such as unit_test or lint_architecture." },
+  { alias = "use-cases", template = "idiomatic.ci/package@0.1.0", file = "inbound/use_cases/__init__.py", count = { min = 0 }, params = { role = "Inbound use cases." }, description = "Use case namespace." },
+]
+specs = [
+  { spec = "concept", include = ["domain/{concept}"], count = { min = 0 }, description = "Discover each concept." },
+  { spec = "application-service", include = ["application/{operation}"], count = { min = 0 }, description = "Discover each application-service." },
+  { spec = "use-case", include = ["inbound/use_cases/{operation}"], count = { min = 0 }, description = "Discover each use-case." },
+  { spec = "port", include = ["outbound/{port}"], count = { min = 0 }, description = "Discover each port." },
+  { spec = "provider", include = ["outbound/{port}/adapters/{tool}"], count = { min = 0 }, description = "Discover each provider." },
+]
+
+rules = [
+  { rule = "operation-shape", include = ["application/*/interface.py", "application/*/service.py", "inbound/use_cases/*/interface.py", "inbound/use_cases/*/use_case.py"], description = "Use one service and use case shape for every operation." },
+]
+
+[given]
+at = "."
+files."__init__.py" = ""
+files."domain/__init__.py" = ""
+files."outbound/__init__.py" = ""
+files."application/__init__.py" = ""
+files."inbound/__init__.py" = ""
+
+files."application/count/service.py" = "from dataclasses import dataclass\n\n\n@dataclass(frozen=True, slots=True)\nclass Service:\n    def execute(self, request):\n        return request"
+files."application/count/service_test.py" = "from .service import Service\ndef test_count(): assert Service().execute(3) == 3"
+files."application/count/interface.py" = "from typing import Protocol\n\n\nclass ServicePort(Protocol):\n    def execute(self, request): ..."
+files."application/count/factory.py" = "from .service import Service\ndef new(): return Service()"
+
+[[scenarios]]
+id = "complete"
+scenario = "A discovered operation has all four roles."
+
+[[scenarios]]
+id = "closed"
+scenario = "Reject loose policies, obsolete operations and extra data."
+given.files."domain/plan.py" = ""
+given.files."application/count/flow.py" = ""
+given.files."data.json" = ""
+then.findings = [
+  { rule = "#closed", path = "domain/plan.py" },
+  { rule = "#closed", path = "application/count/flow.py" },
+  { rule = "#closed", path = "data.json" },
+]
+
+[[scenarios]]
+id = "missing-concept-service-test"
+scenario = "Reject a concept without service_test.py."
+given.files."domain/ledger/service.py" = ""
+given.files."domain/ledger/types.py" = ""
+given.files."domain/ledger/errors.py" = ""
+then.findings = [{ rule = "idiomatic.ci/proof(service-test)#count", path = "domain/ledger" }]
+
+[[scenarios]]
+id = "missing-use-case-use-case-test"
+scenario = "Reject a use-case without use_case_test.py."
+given.files."inbound/use_cases/record/interface.py" = "from typing import Protocol\n\n\nclass UseCasePort(Protocol):\n    def run(self, request): ..."
+given.files."inbound/use_cases/record/factory.py" = "def new(): pass"
+given.files."inbound/use_cases/record/use_case.py" = "from dataclasses import dataclass\n\n\n@dataclass(frozen=True, slots=True)\nclass UseCase:\n    service: ServicePort\n\n    def run(self, request):\n        return self.service.execute(request)"
+given.files."inbound/use_cases/record/types.py" = ""
+given.files."inbound/use_cases/record/errors.py" = ""
+then.findings = [{ rule = "idiomatic.ci/proof(use-case-test)#count", path = "inbound/use_cases/record" }]
+
+[[scenarios]]
+id = "missing-application-service-service-test"
+scenario = "Reject an application-service without service_test.py."
+given.files."application/write/interface.py" = "from typing import Protocol\n\n\nclass ServicePort(Protocol):\n    def execute(self, request): ..."
+given.files."application/write/factory.py" = "def new(): pass"
+given.files."application/write/service.py" = "from dataclasses import dataclass\n\n\n@dataclass(frozen=True, slots=True)\nclass Service:\n    def execute(self, request):\n        pass"
+given.files."application/write/types.py" = ""
+given.files."application/write/errors.py" = ""
+then.findings = [{ rule = "idiomatic.ci/proof(service-test)#count", path = "application/write" }]
+
+[[scenarios]]
+id = "missing-port-fake-test"
+scenario = "Reject a port without fixtures/fake_test.py."
+given.files."outbound/records/interface.py" = "class RecordsOutboundPort(Protocol): pass"
+given.files."outbound/records/types.py" = ""
+given.files."outbound/records/errors.py" = ""
+given.files."outbound/records/fixtures/contract.py" = "def check(port): pass"
+given.files."outbound/records/fixtures/fake.py" = ""
+then.findings = [{ rule = "idiomatic.ci/proof(fake-test)#count", path = "outbound/records" }]
+
+[[scenarios]]
+id = "missing-port-fake"
+scenario = "Reject a port without fixtures/fake.py."
+given.files."outbound/records/interface.py" = "class RecordsOutboundPort(Protocol): pass"
+given.files."outbound/records/types.py" = ""
+given.files."outbound/records/errors.py" = ""
+given.files."outbound/records/fixtures/contract.py" = "def check(port): pass"
+given.files."outbound/records/fixtures/fake_test.py" = ""
+then.findings = [{ rule = "idiomatic.ci/package(fake)#count", path = "outbound/records" }]
+
+[[scenarios]]
+id = "missing-port-contract"
+scenario = "Reject a port without fixtures/contract.py."
+given.files."outbound/records/interface.py" = "class RecordsOutboundPort(Protocol): pass"
+given.files."outbound/records/types.py" = ""
+given.files."outbound/records/errors.py" = ""
+given.files."outbound/records/fixtures/fake.py" = ""
+given.files."outbound/records/fixtures/fake_test.py" = ""
+then.findings = [{ rule = "idiomatic.ci/behavior(contract)#count", path = "outbound/records" }]
+
+[[scenarios]]
+id = "missing-provider-factory"
+scenario = "Reject a provider without factory.py."
+given.files."outbound/records/adapters/local/adapter_test.py" = ""
+given.files."outbound/records/adapters/local/adapter.py" = "class LocalAdapter: pass"
+given.files."outbound/records/interface.py" = "class RecordsOutboundPort(Protocol): pass"
+given.files."outbound/records/types.py" = ""
+given.files."outbound/records/errors.py" = ""
+given.files."outbound/records/fixtures/contract.py" = "def check(port): pass"
+given.files."outbound/records/fixtures/fake.py" = ""
+given.files."outbound/records/fixtures/fake_test.py" = ""
+then.findings = [{ rule = "idiomatic.ci/factory(factory)#count", path = "outbound/records/adapters/local" }]

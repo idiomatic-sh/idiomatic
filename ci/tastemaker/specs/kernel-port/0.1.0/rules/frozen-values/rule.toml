@@ -1,0 +1,44 @@
+description = "Define domain and port values as frozen dataclasses."
+why = "Inputs and results must remain stable across calls to different providers."
+
+query = '''
+let files = select path as file from "filesystem.file";
+let classes = select file, id from "defines" where kind = "class";
+let frozen = select declaration as id from "decorates" where matches(target, "^(dataclasses[.])?dataclass$") and matches(arguments, "(^|[(,])\s*frozen\s*=\s*True\s*([,)]|$)");
+let mutable = antijoin(left=classes, right=frozen, left-on=["id"], right-on=["id"]);
+let violations = select file from mutable;
+let empty = antijoin(left=files, right=classes, left-on=["file"], right-on=["file"]);
+let missing = union(left=violations, right=empty);
+emit missing subject "file" key("file");
+'''
+
+[diagnostic]
+primary = "file"
+message = "Domain or port values are missing or mutable."
+help = "Declare domain and port values with @dataclass(frozen=True)."
+
+[given]
+include = ["domain/types.py", "types.py"]
+
+[[scenarios]]
+id = "immutable"
+scenario = "Frozen values can use slots."
+given.files."domain/types.py" = "@dataclass(slots=True, frozen=True)\nclass Key: pass"
+
+[[scenarios]]
+id = "mutable"
+scenario = "A frozen class does not excuse a mutable one."
+given.files."domain/types.py" = "@dataclass(frozen=True)\nclass Key: pass\n@dataclass\nclass Index: pass"
+then.findings = [{ path = "domain/types.py" }]
+
+[[scenarios]]
+id = "empty"
+scenario = "A marker cannot stand in for values."
+given.files."domain/types.py" = ""
+then.findings = [{ path = "domain/types.py" }]
+
+[[scenarios]]
+id = "literal"
+scenario = "The port result requires literal True, even when an expression starts with True."
+given.files."types.py" = "@dataclass(frozen=True and False)\nclass StoreResult: pass"
+then.findings = [{ path = "types.py" }]

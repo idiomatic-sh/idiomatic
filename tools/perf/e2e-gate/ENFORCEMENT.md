@@ -88,7 +88,7 @@ Run the same commands as the product checks from the repository root. Use the ac
 asymptote check --format github --root projects/ryo --groups pr --diff "origin/$BASE_REF"
 ```
 
-Run `python3 ci/scripts/checks/collection_contracts.py --base "origin/$BASE_REF"` for the operator, scalar, Rust link, manifest reader and CLI renderer suites. During iteration, run `python3 ci/scripts/checks/port_contracts.py --package "$PACKAGE"` for an outbound owner or `python3 ci/scripts/checks/component_replays.py --package "$PACKAGE" --case "$OPERATION"` for a single captured path. The unfiltered commands cover their full inventories. For timings use `python3 ci/scripts/checks/component_timings.py --base "origin/$BASE_REF"`. The complete workload command is in the [gate guide](README.md).
+Run `tm check` in the owning workspace to verify collection and port contract placement. Exercise the implementations with `cargo nextest run --locked --all-features -p "$PACKAGE"`. From the repository root, replay a captured operation with `cargo run --locked --manifest-path projects/ryo/Cargo.toml -p idiomatic-sh-ryo-replay --bin ryo-replay -- check --package "$PACKAGE" --case "$OPERATION"`. Compare timings with `uv run --project ci ci performance timings --base "origin/$BASE_REF"`. The complete workload command is in the [gate guide](README.md).
 
 ## What is still open
 

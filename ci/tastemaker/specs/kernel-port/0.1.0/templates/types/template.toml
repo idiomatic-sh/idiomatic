@@ -1,0 +1,31 @@
+description = "The immutable port result."
+why = "The same output type crosses every adapter boundary."
+params.library.type = "string"
+content = '''
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True, slots=True)
+class {{ library | pascal }}Result:
+    # tastemaker-delete: Define the result fields.
+    """Result of the {{ library }} operation."""
+'''
+
+[given]
+file = "types.py"
+params.library = "store"
+
+[[scenarios]]
+id = "present"
+scenario = "The required declaration is present."
+given.files."types.py" = '''
+@dataclass(frozen=True, slots=True)
+class StoreResult: pass
+'''
+
+[[scenarios]]
+id = "missing"
+scenario = "The role cannot be omitted."
+then.findings = [{ rule = "#count", path = "." }]

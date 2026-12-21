@@ -1,0 +1,30 @@
+description = "A feature command and its composition root."
+why = "The command owns arguments. Composition alone will inject selected adapters into inbound use cases."
+templates = [
+  { alias = "intent", template = "idiomatic.ci/proof@0.1.0", file = "{job}_test.py", count = { min = 0 }, description = "Behavioral proof and inputs for this role." },
+  { alias = "edge", template = "idiomatic.ci/package@0.1.0", file = "__init__.py", params = { role = "Feature command line." }, description = "Feature command line." },
+  { alias = "composition", template = "idiomatic.ci/package@0.1.0", file = "composition.py", params = { role = "Select adapters and build the feature here once it has use cases." }, description = "Select adapters and build the feature here once it has use cases." },
+  { template = "command", file = "command.py", description = "Register feature arguments." },
+]
+
+[given]
+at = "."
+files."__init__.py" = ""
+files."command.py" = "def configure(parser): pass"
+
+[[scenarios]]
+id = "complete"
+scenario = "Every role has its own module."
+given.files."composition.py" = ""
+
+[[scenarios]]
+id = "missing-role"
+scenario = "A partial package fails at its missing role."
+then.findings = [{ rule = "idiomatic.ci/package(composition)#count", path = "." }]
+
+[[scenarios]]
+id = "closed"
+scenario = "An extra module cannot become another entry point."
+given.files."composition.py" = ""
+given.files."factory.py" = ""
+then.findings = [{ rule = "#closed", path = "factory.py" }]

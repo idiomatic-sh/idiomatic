@@ -119,8 +119,8 @@ From the repository root, select the package and operation as declared. For exam
 
 ```sh
 cargo test --locked --manifest-path projects/ryo/Cargo.toml -p demo-engine --test contracts --test allocations
-python3 ci/scripts/checks/component_replays.py --package demo-engine --case ledger.boundary
-python3 ci/scripts/checks/replay_audit.py --package demo-engine --case ledger.boundary
+cargo run --locked --manifest-path projects/ryo/Cargo.toml -p idiomatic-sh-ryo-replay --bin ryo-replay -- check --package demo-engine --case ledger.boundary
+cargo run --locked --manifest-path projects/ryo/Cargo.toml -p idiomatic-sh-ryo-replay --bin ryo-replay -- audit --package demo-engine --case ledger.boundary
 ```
 
 The first replay command checks the operation in isolation. The audit repeats it with a changed decoded answer. A missing selector, disconnected production point or accepted wrong answer fails verification.

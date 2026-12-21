@@ -14,6 +14,7 @@ on:
 permissions:
   contents: read
 env:
+  UV_NO_DEV: "1"
   NEXTEST_PROFILE: ci
 concurrency:
   group: check-${{ github.event.pull_request.number || github.ref }}-${{ inputs.product }}
@@ -37,9 +38,10 @@ jobs:
           persist-credentials: false
       - id: changes
         env:
+          PYTHONPATH: ci/src
           INPUT_PRODUCT: ${{ inputs.product }}
           BASE_REF: ${{ github.base_ref }}
-        run: python3 ci/changes/command.py --event=${{ github.event_name }} --product="$INPUT_PRODUCT" --base="$BASE_REF"
+        run: python3 -m ci.cli changed_scope changes --event=${{ github.event_name }} --product="$INPUT_PRODUCT" --base="$BASE_REF"
   pull-request:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-26.04
@@ -68,10 +70,11 @@ jobs:
         with:
           path: ~/.cargo/bin
           key: cargo-bin-pull-request-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml') }}
-      - run: asymptote check --format github --root . --groups pull-request
+      - run: uv run --project ci --locked ci lint_code suite --hosted --root . --groups pull-request
   # Scan every PR, including drafts, independently of product selection.
   root:
     env:
+      UV_NO_DEV: "0"
       RUSTC_WRAPPER: ""
       CARGO_BUILD_RUSTC_WRAPPER: ""
     runs-on: ubuntu-26.04
@@ -100,7 +103,7 @@ jobs:
         with:
           path: ~/.cargo/bin
           key: cargo-bin-root-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml', 'tastemaker.toml') }}
-      - run: asymptote check --format github --timings=tree --root . --groups repository,repository-check
+      - run: uv run --project ci --locked ci lint_architecture suite --hosted --timings --root . --groups repository-verification
   check-lint:
     name: check-lint (${{ matrix.product }})
     needs: changes
@@ -152,11 +155,11 @@ jobs:
           script: require('./.github/scripts/sccache-gha.js')
       - env:
           PRODUCT: ${{ matrix.product }}
-        run: asymptote check --format github --timings=tree --root "projects/$PRODUCT" --groups lint
-  check-dylint:
-    name: check-dylint (${{ matrix.product }})
+        run: uv run --project ci --locked ci lint_architecture suite --hosted --timings --root "projects/$PRODUCT" --groups lint
+  check-architecture:
+    name: check-architecture (${{ matrix.product }})
     needs: changes
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !contains(fromJSON(needs.changes.outputs.skips), 'check-dylint')
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !contains(fromJSON(needs.changes.outputs.skips), 'check-architecture')
     strategy:
       fail-fast: false
       matrix:
@@ -233,7 +236,7 @@ jobs:
           script: require('./.github/scripts/sccache-gha.js')
       - env:
           PRODUCT: ${{ matrix.product }}
-        run: asymptote check --format github --timings=tree --root "projects/$PRODUCT" --groups dylint
+        run: uv run --project ci --locked ci lint_architecture suite --hosted --timings --root "projects/$PRODUCT" --groups architecture-rules
   check-cross-os:
     name: check-cross-os (${{ matrix.crate.package }}, ${{ matrix.runner }})
     needs: changes
@@ -308,7 +311,7 @@ jobs:
           PRODUCT: ${{ matrix.crate.product }}
           CI_PACKAGES: ${{ matrix.crate.package }}
           CHECK_GROUPS: ${{ matrix.runner == 'macos-26' && matrix.crate.macos_groups || 'cross-os' }}
-        run: asymptote check --format github --timings=tree --root "projects/$PRODUCT" --groups "$CHECK_GROUPS"
+        run: uv run --project ci --locked ci acceptance_test suite --hosted --timings --root "projects/$PRODUCT" --groups "$CHECK_GROUPS"
   check-coverage:
     name: check-coverage (${{ matrix.package }})
     needs: changes
@@ -376,7 +379,7 @@ jobs:
       - env:
           PRODUCT: ${{ matrix.product }}
           CI_PACKAGES: ${{ matrix.package }}
-        run: asymptote check --format github --timings=tree --root "projects/$PRODUCT" --groups coverage
+        run: uv run --project ci --locked ci coverage suite --hosted --timings --root "projects/$PRODUCT" --groups coverage
   check-gates:
     name: check-gates (${{ matrix.workspace.product }}, ${{ matrix.suite }})
     needs: changes
@@ -385,7 +388,7 @@ jobs:
       fail-fast: false
       matrix:
         workspace: ${{ fromJSON(needs.changes.outputs.workspaces) }}
-        suite: [clippy, clippy-all, hack, resolution]
+        suite: [diagnostics, diagnostics-all, feature-matrix, resolution]
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -436,7 +439,7 @@ jobs:
           PRODUCT: ${{ matrix.workspace.product }}
           CI_PACKAGES: ${{ matrix.workspace.packages }}
           CHECK_GROUPS: ${{ matrix.suite }}
-        run: asymptote check --format github --timings=tree --root "projects/$PRODUCT" --groups "$CHECK_GROUPS"
+        run: uv run --project ci --locked ci lint_code suite --hosted --timings --root "projects/$PRODUCT" --groups "$CHECK_GROUPS"
   check-tests:
     name: check-tests (${{ matrix.product }}, ${{ matrix.suite }})
     needs: changes
@@ -504,7 +507,7 @@ jobs:
       - env:
           PRODUCT: ${{ matrix.product }}
           CHECK_GROUPS: ${{ matrix.suite }}
-        run: asymptote check --format github --timings=tree --root "projects/$PRODUCT" --groups "$CHECK_GROUPS"
+        run: uv run --project ci --locked ci unit_test suite --hosted --timings --root "projects/$PRODUCT" --groups "$CHECK_GROUPS"
   check-msrv:
     name: check-msrv (${{ matrix.product }})
     needs: changes
@@ -561,7 +564,7 @@ jobs:
           script: require('./.github/scripts/sccache-gha.js')
       - env:
           PRODUCT: ${{ matrix.product }}
-        run: asymptote check --format github --timings=tree --root "projects/$PRODUCT" --groups msrv
+        run: uv run --project ci --locked ci lint_code suite --hosted --timings --root "projects/$PRODUCT" --groups msrv
   crate:
     name: crate (${{ matrix.product }}, ${{ matrix.groups }})
     needs: changes
@@ -631,7 +634,7 @@ jobs:
           PRODUCT: ${{ matrix.product }}
           CI_PACKAGES: ${{ matrix.package }}
           CHECK_GROUPS: ${{ matrix.groups }},test-benches,test-bdd
-        run: asymptote check --format github --timings=tree --root "projects/$PRODUCT" --groups "$CHECK_GROUPS"
+        run: uv run --project ci --locked ci unit_test suite --hosted --timings --root "projects/$PRODUCT" --groups "$CHECK_GROUPS"
   check-perf:
     name: check-perf (${{ matrix.product }})
     needs: changes
@@ -691,9 +694,9 @@ jobs:
       - env:
           BASE_REF: ${{ github.base_ref }}
           PRODUCT: ${{ matrix.product }}
-        run: asymptote check --format github --timings=tree --root "projects/$PRODUCT" --groups ${{ github.event_name == 'pull_request' && 'pr-perf --diff "origin/$BASE_REF"' || 'pr-perf-main' }}
+        run: uv run --project ci --locked ci performance suite --hosted --timings --root "projects/$PRODUCT" --groups ${{ github.event_name == 'pull_request' && 'pr-perf --diff "origin/$BASE_REF"' || 'pr-perf-main' }}
   gate:
-    needs: [changes, pull-request, root, check-lint, check-dylint, check-cross-os, check-coverage, check-gates, check-tests, check-msrv, crate, check-perf]
+    needs: [changes, pull-request, root, check-lint, check-architecture, check-cross-os, check-coverage, check-gates, check-tests, check-msrv, crate, check-perf]
     if: always()
     runs-on: ubuntu-26.04
     steps:

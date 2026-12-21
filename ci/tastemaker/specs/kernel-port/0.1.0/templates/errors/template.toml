@@ -1,0 +1,26 @@
+description = "Typed failures shared by providers."
+why = "Callers handle failures without knowing which adapter ran."
+params.library.type = "string"
+content = '''
+from __future__ import annotations
+
+
+class {{ library | pascal }}Error(Exception):
+    """The {{ library }} operation failed."""
+'''
+
+[given]
+file = "errors.py"
+params.library = "store"
+
+[[scenarios]]
+id = "present"
+scenario = "The required declaration is present."
+given.files."errors.py" = '''
+class StoreError(Exception): pass
+'''
+
+[[scenarios]]
+id = "missing"
+scenario = "The role cannot be omitted."
+then.findings = [{ rule = "#count", path = "." }]

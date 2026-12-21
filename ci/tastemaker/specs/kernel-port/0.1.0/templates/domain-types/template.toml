@@ -1,0 +1,22 @@
+description = "Immutable library values."
+why = "Keep domain invariants separate from I/O."
+content = '''
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+# tastemaker-delete: Define the frozen domain values.
+'''
+
+[given]
+file = "domain/types.py"
+
+[[scenarios]]
+id = "present"
+scenario = "The required declaration is present."
+given.files."domain/types.py" = "@dataclass(frozen=True)\nclass Key: pass"
+
+[[scenarios]]
+id = "missing"
+scenario = "The role cannot be omitted."
+then.findings = [{ rule = "#count", path = "." }]

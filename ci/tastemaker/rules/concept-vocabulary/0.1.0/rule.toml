@@ -1,0 +1,64 @@
+# model_check is a verification concept, including its model-check selector and ModelCheck type spelling.
+description = "Name contracts and policies for the capabilities they expose."
+why = "Only implementing adapters translate verification concepts into provider and schedule identifiers."
+query = '''
+let identifiers = select file, span, name as value from "identifier";
+let literals = select file, span, value from "string-literal";
+let vocabulary = union(left=identifiers, right=literals);
+let concepts = replace(from=vocabulary, text="value", pattern="model_check|model-check|model check|ModelCheck", replacement="proof", output="term");
+let forbidden = select file, span, value from concepts where
+    matches(term, "(?i)(^|[^a-z0-9])check([^a-z0-9]|$)|ubuntu-[0-9]|release[.]yml") or matches(term, "(^|[a-z])Check([A-Z]|$)")
+    or matches(value, "(?i)(^|[^a-z0-9.])(nightly|uv|tm|clippy|dylint|hack|asymptote|cargo|betterleaks|kani|nextest|tastemaker|github|commitizen|dhat|git|pytest|ruff|pypi|npm|rustup|sccache|zizmor|mutants)([^a-z0-9.]|$)")
+    or matches(value, "(^|[a-z])(Nightly|Clippy|Dylint|Hack|Asymptote|Cargo|Betterleaks|Kani|Nextest|Tastemaker|GitHub|Commitizen|Dhat|Git|Pytest|Ruff|Pypi|Npm|Rustup|Sccache|Zizmor|Mutants)([A-Z]|$)");
+emit forbidden subject "file" key("span");
+'''
+
+[diagnostic]
+primary = "span"
+message = "Provider or schedule name in `{value}`."
+help = "Use a capability here and translate it in the implementing adapter."
+
+[given]
+include = ["src/ci/core/*/domain/**/*.py", "src/ci/**/interface.py", "src/ci/cli/*/command.py"]
+
+[[scenarios]]
+id = "concept"
+scenario = "File paths used to route diffs and names inside providers are valid."
+given.files."src/ci/core/review/domain/plan/service.py" = "SUITE_ROWS = ('model_check', 'model-check', 'clippy.toml', '.github/workflows/nightly.yml')"
+given.files."src/ci/core/review/outbound/suite/adapters/local/adapter.py" = "GROUP = 'dylint'"
+
+[[scenarios]]
+id = "provider"
+scenario = "Reject provider and schedule vocabulary in declarations, selectors and contract documentation."
+given.files."src/ci/core/review/domain/plan/service.py" = '''
+class CargoPlan: pass
+def nightly_rows(): pass
+NIGHTLY_ROWS = ("check-coverage", "ubuntu-26.04", "check-dylint", "clippy-all", "hack")
+'''
+given.files."src/ci/core/review/outbound/manifest/interface.py" = '''
+class Manifest:
+    "Read the Asymptote manifest."
+'''
+given.files."src/ci/cli/review/command.py" = "help = 'List nightly suites'"
+then.findings = [
+  { path = "src/ci/core/review/domain/plan/service.py", line = 3 },
+  { path = "src/ci/core/review/domain/plan/service.py", line = 3 },
+  { path = "src/ci/core/review/domain/plan/service.py", line = 1 },
+  { path = "src/ci/core/review/domain/plan/service.py", line = 2 },
+  { path = "src/ci/core/review/domain/plan/service.py", line = 3 },
+  { path = "src/ci/core/review/domain/plan/service.py", line = 3 },
+  { path = "src/ci/core/review/domain/plan/service.py", line = 3 },
+  { path = "src/ci/core/review/domain/plan/service.py", line = 3 },
+  { path = "src/ci/core/review/outbound/manifest/interface.py", line = 2 },
+  { path = "src/ci/cli/review/command.py", line = 1 },
+]
+
+[[scenarios]]
+id = "workflow-settings"
+scenario = "Reject job and workflow file names even alongside the model_check concept."
+given.files."src/ci/core/review/domain/plan/service.py" = "job = 'model_check linux-check'\nworkflow = 'release.yml'\nclass CheckPlan: pass"
+then.findings = [
+  { path = "src/ci/core/review/domain/plan/service.py", line = 1 },
+  { path = "src/ci/core/review/domain/plan/service.py", line = 2 },
+  { path = "src/ci/core/review/domain/plan/service.py", line = 3 },
+]

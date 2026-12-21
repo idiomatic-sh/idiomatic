@@ -1,0 +1,74 @@
+description = "Implement the library's outbound protocol on every provider."
+why = "Explicit inheritance makes the same type contract visible on the fake and each adapter."
+
+query = '''
+let ports = select id, name from "defines" where kind = "class" and ends_with(name, "OutboundPort") and ends_with(file, "interface.py");
+let bases = replace(from="inherits", text="target", pattern="^.*[.]", replacement="", output="base");
+let named = select declaration from bases where base = "Protocol";
+let aliases = select file, binding from "static-import" where target = "typing.Protocol" or target = "typing_extensions.Protocol";
+let imported = select b.declaration as declaration from bases as b join aliases as a on b.file = a.file and b.target = a.binding;
+let protocols = union(left=named, right=imported);
+let contracts = select p.name as name from ports as p join protocols as b on p.id = b.declaration;
+let providers = select id, file, span, name from "defines" where kind = "class" and (ends_with(name, "Adapter") or starts_with(name, "Fake"));
+let derived = select b.declaration as id from bases as b join contracts as c on b.base = c.name;
+let implementations = antijoin(left=derived, right=protocols, left-on=["id"], right-on=["declaration"]);
+let missing = antijoin(left=providers, right=implementations, left-on=["id"], right-on=["id"]);
+emit missing subject "file" key("span", "name");
+'''
+
+[diagnostic]
+primary = "span"
+message = "`{name}` does not implement the library's outbound protocol."
+help = "Define an OutboundPort using Protocol in interface.py and inherit it without Protocol in the concrete provider."
+
+[given]
+include = ["interface.py", "adapters/*/adapter.py", "fixtures/fake.py"]
+
+[[scenarios]]
+id = "one-contract"
+scenario = "The fake and a new provider implement the same protocol."
+given.files."interface.py" = "class StoreOutboundPort(Protocol): pass"
+given.files."fixtures/fake.py" = "class FakeStore(StoreOutboundPort): pass"
+given.files."adapters/disk/adapter.py" = "class DiskAdapter(StoreOutboundPort): pass"
+
+[[scenarios]]
+id = "wrong-contract"
+scenario = "Another base or a missing base does not implement this port."
+given.files."interface.py" = "class StoreOutboundPort(Protocol): pass"
+given.files."fixtures/fake.py" = "class FakeStore: pass"
+given.files."adapters/disk/adapter.py" = "class DiskAdapter(OtherOutboundPort): pass"
+then.findings = [
+  { path = "fixtures/fake.py", line = 1 },
+  { path = "adapters/disk/adapter.py", line = 1 },
+]
+
+[[scenarios]]
+id = "concrete-base"
+scenario = "The consumer owns a protocol even when a provider inherits the right name."
+given.files."interface.py" = "class StoreOutboundPort: pass"
+given.files."fixtures/fake.py" = "class FakeStore(StoreOutboundPort): pass"
+then.findings = [{ path = "fixtures/fake.py", line = 1 }]
+
+[[scenarios]]
+id = "qualified"
+scenario = "An adapter may qualify the interface it implements."
+given.files."interface.py" = "class StoreOutboundPort(typing.Protocol): pass"
+given.files."adapters/disk/adapter.py" = "class DiskAdapter(interface.StoreOutboundPort): pass"
+
+[[scenarios]]
+id = "protocol-provider"
+scenario = "Extending the contract with another protocol supplies no concrete provider."
+given.files."interface.py" = "class StoreOutboundPort(Protocol): pass"
+given.files."adapters/disk/adapter.py" = "class DiskAdapter(StoreOutboundPort, Protocol): pass"
+given.files."fixtures/fake.py" = "class FakeStore(interface.StoreOutboundPort, typing.Protocol): pass"
+then.findings = [
+  { path = "adapters/disk/adapter.py", line = 1 },
+  { path = "fixtures/fake.py", line = 1 },
+]
+
+[[scenarios]]
+id = "renamed-protocol"
+scenario = "An import alias still declares a protocol."
+given.files."interface.py" = "class StoreOutboundPort(Protocol): pass"
+given.files."fixtures/fake.py" = "from typing import Protocol as P\nclass FakeStore(StoreOutboundPort, P): pass"
+then.findings = [{ path = "fixtures/fake.py", line = 2 }]

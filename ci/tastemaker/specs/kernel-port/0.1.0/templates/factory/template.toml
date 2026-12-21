@@ -1,0 +1,29 @@
+description = "Construct an adapter through the port."
+why = "Bind configuration once at construction."
+params.library.type = "string"
+content = '''
+from __future__ import annotations
+
+from ...interface import {{ library | pascal }}OutboundPort
+
+
+def new() -> {{ library | pascal }}OutboundPort:
+    # tastemaker-delete: Accept configuration and import and construct the adapter inside new.
+    """Build the configured adapter."""
+'''
+
+[given]
+file = "factory.py"
+params.library = "store"
+
+[[scenarios]]
+id = "present"
+scenario = "The required declaration is present."
+given.files."factory.py" = '''
+def new(): pass
+'''
+
+[[scenarios]]
+id = "missing"
+scenario = "The role cannot be omitted."
+then.findings = [{ rule = "#count", path = "." }]

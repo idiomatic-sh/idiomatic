@@ -16,7 +16,7 @@ timeout-seconds = 1800
 [[tools]]
 id = "cargo-deny"
 groups = ["lint", "pr"]
-run = ["cargo-deny", "check", "bans", "licenses", "sources"]
+run = ["uv", "run", "--project", "../../ci", "--locked", "ci", "security", "dependencies"]
 timeout-seconds = 1800
 
 [[tools]]
@@ -24,7 +24,7 @@ id = "cargo-clippy"
 groups = ["clippy"]
 # Every clippy and compiler warning is a SARIF result the lock ratchets (clippy-sarif,
 # pinned in tools/install.py); a compile error or a denied lint fails the run, never clean.
-run = ["bash", "-c", "set -o pipefail; clippy-sarif --version </dev/null >&2 && CARGO_BUILD_JOBS=6 cargo clippy --workspace --all-targets --all-features --locked --message-format=json -- --cap-lints warn | python3 ../../ci/scripts/checks/cargo_diagnostics.py | clippy-sarif"]
+run = ["bash", "-c", "set -o pipefail; clippy-sarif --version </dev/null >&2 && CARGO_BUILD_JOBS=6 cargo clippy --workspace --all-targets --all-features --locked --message-format=json -- --cap-lints warn | uv run --project ../../ci --locked ci lint_code diagnostics | clippy-sarif"]
 output = "sarif"
 timeout-seconds = 3600
 
@@ -32,7 +32,7 @@ timeout-seconds = 3600
 id = "sdk-api"
 groups = ["api"]
 # The SDK's public API under [workspace.metadata.api]: what it leaks, what it records and what it breaks; a product that names none passes.
-run = ["uv", "run", "../../ci/scripts/checks/sdk_api.py"]
+run = ["uv", "run", "--project", "../../ci", "--locked", "ci", "lint_architecture", "compatibility"]
 timeout-seconds = 3600
 
 # --- values (crates/values) ---
@@ -96,20 +96,20 @@ timeout-seconds = 3600
 [[tools]]
 id = "check-all-targets"
 groups = ["check"]
-run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "check-all-targets"]
+run = ["uv", "run", "--project", "../../ci", "--locked", "ci", "lint_code", "targets", "all"]
 timeout-seconds = 3600
 
 [[tools]]
 id = "test-benches"
 groups = ["check", "test-benches"]
-run = ["python3", "../../ci/scripts/checks/test_benches.py"]
+run = ["uv", "run", "--project", "../../ci", "--locked", "ci", "performance", "benches"]
 timeout-seconds = 3600
 
 [[tools]]
 id = "test-bdd"
 groups = ["check", "cross-os", "test-bdd"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
-run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-bdd"]
+run = ["uv", "run", "--project", "../../ci", "--locked", "ci", "acceptance_test", "scenarios"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -129,7 +129,7 @@ timeout-seconds = 3600
 id = "cargo-clippy-default"
 groups = ["clippy-all"]
 # The same, with the default features: code a feature turns off is compiled and linted as a user builds it.
-run = ["bash", "-c", "set -o pipefail; clippy-sarif --version </dev/null >&2 && CARGO_BUILD_JOBS=6 cargo clippy --workspace --all-targets --locked --message-format=json -- --cap-lints warn | python3 ../../ci/scripts/checks/cargo_diagnostics.py | clippy-sarif"]
+run = ["bash", "-c", "set -o pipefail; clippy-sarif --version </dev/null >&2 && CARGO_BUILD_JOBS=6 cargo clippy --workspace --all-targets --locked --message-format=json -- --cap-lints warn | uv run --project ../../ci --locked ci lint_code diagnostics | clippy-sarif"]
 output = "sarif"
 timeout-seconds = 3600
 
@@ -138,14 +138,14 @@ id = "test-default"
 groups = ["workspace-tests", "default-tests", "cross-os", "test-default"]
 # Tests are strictly pass or fail: no lock holds a failing test. nextest runs every libtest target; the BDD runners and the
 # doctests, which it cannot list, run in `test-bdd` and `test-doc`.
-run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-default"]
+run = ["uv", "run", "--project", "../../ci", "--locked", "ci", "unit_test", "defaults"]
 timeout-seconds = 3600
 
 [[tools]]
 id = "cargo-hack"
 groups = ["hack"]
 # Each package with no features, each feature alone and the default: one of the slowest checks, so CI's.
-run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "hack"]
+run = ["uv", "run", "--project", "../../ci", "--locked", "ci", "lint_code", "targets", "features"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -158,7 +158,7 @@ timeout-seconds = 3600
 id = "coverage"
 groups = ["coverage"]
 # Line coverage, a report with no threshold: the run fails only when a test does.
-run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "coverage"]
+run = ["uv", "run", "--project", "../../ci", "--locked", "ci", "coverage", "measurement"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -187,19 +187,19 @@ timeout-seconds = 7200
 [[tools]]
 id = "mutants/values"
 groups = ["mutants"]
-run = ["cargo", "mutants", "--package", "idiomatic-sh-asymptote-values", "--test-tool=nextest", "--timeout=60", "--build-timeout=300", "--cap-lints=true", "--cargo-arg=--locked", "--output", "target/checks/mutants/values"]
+run = ["uv", "run", "--project", "../../ci", "--locked", "ci", "mutation_test", "campaign", "--package", "idiomatic-sh-asymptote-values", "--output", "target/checks/mutants/values"]
 timeout-seconds = 10800
 
 [[tools]]
 id = "mutants/core"
 groups = ["mutants"]
-run = ["cargo", "mutants", "--package", "idiomatic-sh-asymptote-core", "--test-tool=nextest", "--timeout=60", "--build-timeout=300", "--cap-lints=true", "--cargo-arg=--locked", "--output", "target/checks/mutants/core"]
+run = ["uv", "run", "--project", "../../ci", "--locked", "ci", "mutation_test", "campaign", "--package", "idiomatic-sh-asymptote-core", "--output", "target/checks/mutants/core"]
 timeout-seconds = 10800
 
 [[tools]]
 id = "mutants/cli"
 groups = ["mutants"]
-run = ["cargo", "mutants", "--package", "idiomatic-sh-asymptote", "--test-tool=nextest", "--timeout=60", "--build-timeout=300", "--cap-lints=true", "--cargo-arg=--locked", "--output", "target/checks/mutants/cli"]
+run = ["uv", "run", "--project", "../../ci", "--locked", "ci", "mutation_test", "campaign", "--package", "idiomatic-sh-asymptote", "--output", "target/checks/mutants/cli"]
 timeout-seconds = 10800
 
 [[tools]]

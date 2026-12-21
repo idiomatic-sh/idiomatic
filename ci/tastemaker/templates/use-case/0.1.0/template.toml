@@ -1,0 +1,27 @@
+description = "The UseCase operation."
+why = "Keep every operation on one interface and method convention."
+content = '''
+from dataclasses import dataclass
+
+# tastemaker-delete: Import the matching application ServicePort and request type.
+
+@dataclass(frozen=True, slots=True)
+class UseCase:
+    service: ServicePort
+
+    def run(self, request):
+        return self.service.execute(request)
+'''
+
+[given]
+file = "use_case.py"
+
+[[scenarios]]
+id = "canonical"
+scenario = "The operation declares its role."
+given.files."use_case.py" = "from dataclasses import dataclass\n\n\n@dataclass(frozen=True, slots=True)\nclass UseCase:\n    service: ServicePort\n\n    def run(self, request):\n        return self.service.execute(request)"
+
+[[scenarios]]
+id = "absent"
+scenario = "Reject a missing role."
+then.findings = [{ rule = "#count", path = "tastemaker.toml" }]

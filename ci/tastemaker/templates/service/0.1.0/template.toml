@@ -1,0 +1,25 @@
+description = "The Service operation."
+why = "Keep every operation on one interface and method convention."
+content = '''
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True, slots=True)
+class Service:
+    def execute(self, request):
+        # tastemaker-delete: Supply typed dependencies and implement the operation.
+        pass
+'''
+
+[given]
+file = "service.py"
+
+[[scenarios]]
+id = "canonical"
+scenario = "The operation declares its role."
+given.files."service.py" = "from dataclasses import dataclass\n\n\n@dataclass(frozen=True, slots=True)\nclass Service:\n    def execute(self, request):\n        pass"
+
+[[scenarios]]
+id = "absent"
+scenario = "Reject a missing role."
+then.findings = [{ rule = "#count", path = "tastemaker.toml" }]

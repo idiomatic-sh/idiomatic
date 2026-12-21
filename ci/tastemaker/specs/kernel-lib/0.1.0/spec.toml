@@ -1,0 +1,90 @@
+description = "Shared CI contracts and product identities."
+why = "A product catalog is pure data. Capabilities require independently replaceable providers."
+templates = [
+  { template = "idiomatic.ci/package@0.1.0", file = "__init__.py", params = { role = "Shared CI capabilities." }, description = "Shared CI capabilities." },
+  { template = "products", file = "products/domain/types.py", description = "The shared catalog and tag function." },
+]
+specs = [
+  { spec = "idiomatic.ci/kernel-port@0.1.0", include = ["diff"], params = { library = "diff" }, description = "Shared diff capability." },
+  { spec = "idiomatic.ci/kernel-port@0.1.0", include = ["packages"], params = { library = "packages" }, description = "Shared packages capability." },
+  { spec = "idiomatic.ci/kernel-port@0.1.0", include = ["suites"], params = { library = "suites" }, description = "Shared suites capability." },
+  { spec = "idiomatic.ci/kernel-port@0.1.0", include = ["context"], params = { library = "context" }, description = "Shared context capability." },
+]
+
+[given]
+at = "."
+files."__init__.py" = ""
+files."diff/__init__.py" = ""
+files."diff/domain/__init__.py" = ""
+files."diff/adapters/__init__.py" = ""
+files."diff/adapters/git/__init__.py" = ""
+files."diff/fixtures/__init__.py" = ""
+files."diff/domain/types.py" = "@dataclass(frozen=True)\nclass Key: pass"
+files."diff/interface.py" = "class DiffOutboundPort(Protocol): pass"
+files."diff/errors.py" = "class DiffError(Exception): pass"
+files."diff/types.py" = "@dataclass(frozen=True, slots=True)\nclass DiffResult: pass"
+files."diff/adapters/git/factory.py" = "def new(): pass"
+files."diff/adapters/git/adapter.py" = "class GitAdapter(DiffOutboundPort): pass"
+files."diff/fixtures/fake.py" = "class FakeDiff(DiffOutboundPort): pass"
+files."diff/fixtures/contract.py" = "def assert_contract(port): pass"
+files."diff/fixtures/fake_test.py" = "from .contract import assert_contract\ndef test_contract(): assert_contract(port)"
+files."diff/adapters/git/adapter_test.py" = "from ...fixtures.contract import assert_contract\ndef test_contract(): assert_contract(port)"
+
+files."packages/__init__.py" = ""
+files."packages/domain/__init__.py" = ""
+files."packages/adapters/__init__.py" = ""
+files."packages/adapters/cargo/__init__.py" = ""
+files."packages/fixtures/__init__.py" = ""
+files."packages/domain/types.py" = "@dataclass(frozen=True)\nclass Key: pass"
+files."packages/interface.py" = "class PackagesOutboundPort(Protocol): pass"
+files."packages/errors.py" = "class PackagesError(Exception): pass"
+files."packages/types.py" = "@dataclass(frozen=True, slots=True)\nclass PackagesResult: pass"
+files."packages/adapters/cargo/factory.py" = "def new(): pass"
+files."packages/adapters/cargo/adapter.py" = "class CargoAdapter(PackagesOutboundPort): pass"
+files."packages/fixtures/fake.py" = "class FakePackages(PackagesOutboundPort): pass"
+files."packages/fixtures/contract.py" = "def assert_contract(port): pass"
+files."packages/fixtures/fake_test.py" = "from .contract import assert_contract\ndef test_contract(): assert_contract(port)"
+files."packages/adapters/cargo/adapter_test.py" = "from ...fixtures.contract import assert_contract\ndef test_contract(): assert_contract(port)"
+
+files."suites/__init__.py" = ""
+files."suites/domain/__init__.py" = ""
+files."suites/adapters/__init__.py" = ""
+files."suites/adapters/asymptote/__init__.py" = ""
+files."suites/fixtures/__init__.py" = ""
+files."suites/domain/types.py" = "@dataclass(frozen=True)\nclass Key: pass"
+files."suites/interface.py" = "class SuitesOutboundPort(Protocol): pass"
+files."suites/errors.py" = "class SuitesError(Exception): pass"
+files."suites/types.py" = "@dataclass(frozen=True, slots=True)\nclass SuitesResult: pass"
+files."suites/adapters/asymptote/factory.py" = "def new(): pass"
+files."suites/adapters/asymptote/adapter.py" = "class AsymptoteAdapter(SuitesOutboundPort): pass"
+files."suites/fixtures/fake.py" = "class FakeSuites(SuitesOutboundPort): pass"
+files."suites/fixtures/contract.py" = "def assert_contract(port): pass"
+files."suites/fixtures/fake_test.py" = "from .contract import assert_contract\ndef test_contract(): assert_contract(port)"
+files."suites/adapters/asymptote/adapter_test.py" = "from ...fixtures.contract import assert_contract\ndef test_contract(): assert_contract(port)"
+
+files."context/__init__.py" = ""
+files."context/domain/__init__.py" = ""
+files."context/adapters/__init__.py" = ""
+files."context/adapters/github/__init__.py" = ""
+files."context/fixtures/__init__.py" = ""
+files."context/domain/types.py" = "@dataclass(frozen=True)\nclass Key: pass"
+files."context/interface.py" = "class ContextOutboundPort(Protocol): pass"
+files."context/errors.py" = "class ContextError(Exception): pass"
+files."context/types.py" = "@dataclass(frozen=True, slots=True)\nclass ContextResult: pass"
+files."context/adapters/github/factory.py" = "def new(): pass"
+files."context/adapters/github/adapter.py" = "class GithubAdapter(ContextOutboundPort): pass"
+files."context/fixtures/fake.py" = "class FakeContext(ContextOutboundPort): pass"
+files."context/fixtures/contract.py" = "def assert_contract(port): pass"
+files."context/fixtures/fake_test.py" = "from .contract import assert_contract\ndef test_contract(): assert_contract(port)"
+files."context/adapters/github/adapter_test.py" = "from ...fixtures.contract import assert_contract\ndef test_contract(): assert_contract(port)"
+
+
+[[scenarios]]
+id = "catalog"
+scenario = "Every capability and the shared catalog are present."
+given.files."products/domain/types.py" = "ARCHITECTURE_PRODUCT = 'demo'\nPRODUCTS = (ARCHITECTURE_PRODUCT,)\ndef tag(product, version): pass"
+
+[[scenarios]]
+id = "missing-catalog"
+scenario = "The shared catalog cannot go missing."
+then.findings = [{ rule = "products#count", path = "." }]

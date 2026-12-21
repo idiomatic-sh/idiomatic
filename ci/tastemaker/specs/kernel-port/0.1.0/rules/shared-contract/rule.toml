@@ -1,0 +1,170 @@
+description = "Every adapter and fake test exercises the shared contract."
+why = "An implementation with only provider-specific tests can silently diverge from the port."
+
+params.library.type = "string"
+
+query = '''
+param library: string;
+let files = select path as file from "filesystem.file";
+let modules = select parent from "scope" where parent = child;
+let outermost = select s.child as id, s.parent as module from "scope" as s join modules as m on s.parent = m.parent;
+let tests = select f.file as file, f.id as id, s.module as module from "function" as f join outermost as s on f.id = s.id where f.name = "test_contract";
+let calls = select t.file as file, t.module as module, t.id as id, c.target as target, c.occurrence as call from tests as t join "static-call" as c on t.id = c.owner;
+let sources = replace(from="static-import", text="target", pattern="[.]assert_contract$", replacement="", output="source");
+let imports = select file, owner, binding, target from sources where
+    (ends_with(file, "fixtures/fake_test.py") and (source = ".contract" or source = "..fixtures.contract"))
+    or (ends_with(file, "/adapter_test.py") and source = "...fixtures.contract")
+    or source = concat("ci.kernel.", $library, ".fixtures.contract");
+let invoked = select c.file as file, c.call as call from calls as c join imports as i on c.file = i.file
+    where (i.owner = c.module or i.owner = c.id)
+    and ((ends_with(i.target, ".assert_contract") and c.target = i.binding)
+      or (ends_with(i.target, ".contract") and (c.target = concat(i.binding, ".assert_contract")
+          or c.target = concat(i.target, ".assert_contract"))));
+let providers = select i.file as file, a.expression as id from invoked as i join "call-argument" as a on i.call = a.call;
+
+let named = select occurrence as id from "static-call" where matches(target, "(^|[.])Fake");
+let imported = select id from "qualified-name" where matches(path, "^([.]{2,3}|ci[.]kernel[.][^.]+[.])fixtures[.]fake([.]|$)|[.]Fake");
+let aliased = select e.parent as id from "semantic-child" as e join imported as i on e.child = i.id where e.field = "func";
+let constructors = union(left=named, right=aliased);
+let fakes = union(left=constructors, right=imported);
+
+let assignments = select e.parent as id from "semantic-child" as e join fakes as f on e.child = f.id where e.field = "value";
+let bindings = select e.child as id from "semantic-child" as e join assignments as a on e.parent = a.id where e.field = "targets" or e.field = "target";
+let references = select u.reference as id from "binding-use" as u join bindings as b on u.binding = b.id;
+let substitutes = union(left=fakes, right=references);
+let substituted = select p.file as file from providers as p join substitutes as s on p.id = s.id where ends_with(p.file, "/adapter_test.py");
+let checked = antijoin(left=providers, right=substituted, left-on=["file"], right-on=["file"]);
+let missing = antijoin(left=files, right=checked, left-on=["file"], right-on=["file"]);
+emit missing subject "file" key("file");
+'''
+
+[diagnostic]
+primary = "file"
+message = "Missing a module-level test_contract that runs the imported contract on this provider."
+help = "Pass the configured adapter to fixtures.contract.assert_contract in adapter_test.py. Test the fake in fake_test.py."
+
+[given]
+params.library = "store"
+include = ["**/*_test.py"]
+
+[[scenarios]]
+id = "shared"
+scenario = "A new implementation runs the same checks."
+given.files."adapters/disk/adapter_test.py" = "from ...fixtures.contract import assert_contract\ndef test_contract(): assert_contract(port)"
+
+[[scenarios]]
+id = "missing-provider"
+scenario = "Invoking the checker without a provider leaves the adapter untested."
+given.files."adapters/disk/adapter_test.py" = "from ...fixtures.contract import assert_contract\ndef test_contract(): assert_contract()"
+then.findings = [{ path = "adapters/disk/adapter_test.py" }]
+
+[[scenarios]]
+id = "fake-dependency"
+scenario = "The adapter under test can have a fake dependency."
+given.files."adapters/disk/adapter_test.py" = """
+from ...fixtures.contract import assert_contract
+def test_contract(): assert_contract(DiskAdapter(FakeClock()))
+"""
+
+[[scenarios]]
+id = "fake-instead-of-adapter"
+scenario = "FakeDiff belongs in the fake's contract test. The Git test must exercise the adapter."
+given.params.library = "diff"
+given.files."adapters/git/adapter_test.py" = """
+from ...fixtures.contract import assert_contract
+from ...fixtures.fake import FakeDiff
+def test_contract(): assert_contract(FakeDiff({}))
+"""
+given.files."fixtures/fake_test.py" = """
+from .contract import assert_contract
+from .fake import FakeDiff
+def test_contract(): assert_contract(FakeDiff({}))
+"""
+then.findings = [{ path = "adapters/git/adapter_test.py" }]
+
+[[scenarios]]
+id = "disguised-fakes"
+scenario = "Aliases and local fake constructors cannot stand in for a real adapter."
+given.files."adapters/disk/adapter_test.py" = """
+from ...fixtures.contract import assert_contract as check
+from ..fixtures.fake import new as make_store
+def test_contract():
+    port = make_store()
+    check(port)
+"""
+given.files."adapters/cloud/adapter_test.py" = """
+from ...fixtures import contract
+import ci.kernel.store.fixtures.fake as provider
+def test_contract(): contract.assert_contract(provider.new())
+"""
+given.files."adapters/local/adapter_test.py" = """
+from ...fixtures.contract import assert_contract
+def test_contract(): assert_contract(FakeStore())
+"""
+given.files."adapters/cache/adapter_test.py" = """
+from ...fixtures.contract import assert_contract
+from ...fixtures.fake import new as build
+def test_contract(): assert_contract(build())
+"""
+then.findings = [
+  { path = "adapters/disk/adapter_test.py" },
+  { path = "adapters/cloud/adapter_test.py" },
+  { path = "adapters/local/adapter_test.py" },
+  { path = "adapters/cache/adapter_test.py" },
+]
+
+[[scenarios]]
+id = "disconnected"
+scenario = "An unrelated call cannot stand in for the check in the test."
+given.files."fixtures/fake_test.py" = """
+from .contract import assert_contract
+def helper(): assert_contract(fake)
+def test_contract(): pass
+"""
+then.findings = [{ path = "fixtures/fake_test.py" }]
+
+[[scenarios]]
+id = "aliases"
+scenario = "The checker can be imported by alias or called through its module."
+given.files."fixtures/fake_test.py" = "from .contract import assert_contract as check\ndef test_contract(): check(fake)"
+given.files."adapters/disk/adapter_test.py" = "from ...fixtures import contract\ndef test_contract(): contract.assert_contract(port)"
+
+[[scenarios]]
+id = "nested"
+scenario = "Pytest cannot collect a nested function."
+given.files."fixtures/fake_test.py" = """
+from .contract import assert_contract
+def helper():
+    def test_contract(): assert_contract(fake)
+"""
+then.findings = [{ path = "fixtures/fake_test.py" }]
+
+[[scenarios]]
+id = "method"
+scenario = "A method cannot substitute for a module-level contract test."
+given.files."fixtures/fake_test.py" = """
+from .contract import assert_contract
+class Suite:
+    def test_contract(self): assert_contract(fake)
+"""
+then.findings = [{ path = "fixtures/fake_test.py" }]
+
+[[scenarios]]
+id = "missing"
+scenario = "An unrelated test cannot replace test_contract."
+given.files."fixtures/fake_test.py" = "from .contract import assert_contract\ndef test_other(): assert_contract(fake)"
+then.findings = [{ path = "fixtures/fake_test.py" }]
+
+[[scenarios]]
+id = "unimported"
+scenario = "A local stand-in and an unrelated import cannot supply the checker."
+given.files."fixtures/fake_test.py" = "def assert_contract(port): pass\ndef test_contract(): assert_contract(fake)"
+given.files."adapters/disk/adapter_test.py" = "from other import assert_contract\ndef test_contract(): assert_contract(port)"
+then.findings = [{ path = "fixtures/fake_test.py" }, { path = "adapters/disk/adapter_test.py" }]
+
+[[scenarios]]
+id = "own-library"
+scenario = "An absolute import must use this library's checker."
+given.files."fixtures/fake_test.py" = "from ci.kernel.store.fixtures.contract import assert_contract\ndef test_contract(): assert_contract(fake)"
+given.files."adapters/disk/adapter_test.py" = "from ci.kernel.other.fixtures.contract import assert_contract\ndef test_contract(): assert_contract(port)"
+then.findings = [{ path = "adapters/disk/adapter_test.py" }]

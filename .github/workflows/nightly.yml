@@ -13,6 +13,7 @@ on:
 permissions:
   contents: read
 env:
+  UV_NO_DEV: "1"
   NEXTEST_PROFILE: ci
 jobs:
   groups:
@@ -32,7 +33,7 @@ jobs:
       - id: groups
         env:
           INPUT_PRODUCT: ${{ inputs.product }}
-        run: uv run ci/groups/command.py --nightly-rows --product="$INPUT_PRODUCT"
+        run: uv run --project ci --locked ci changed_scope suites --product="$INPUT_PRODUCT"
   check:
     name: nightly (${{ matrix.label }}, ${{ matrix.runner }})
     needs: groups
@@ -78,7 +79,7 @@ jobs:
           cache-workspace-crates: true
           shared-key: ${{ runner.os }}-${{ runner.arch }}-nightly-${{ matrix.label }}
           add-job-id-key: false
-          save-if: ${{ matrix.group != 'mutants' }}
+          save-if: ${{ matrix.group != 'mutations' }}
           cache-on-failure: true
           workspaces: ${{ matrix.root }} -> ../../target
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -118,8 +119,9 @@ jobs:
           script: require('./.github/scripts/sccache-gha.js')
       - env:
           ROOT: ${{ matrix.root }}
+          FEATURE: ${{ matrix.feature }}
           SELECTOR: ${{ matrix.selector }}
-        run: asymptote check --format github --root "$ROOT" "$SELECTOR"
+        run: uv run --project ci --locked ci "$FEATURE" suite --hosted --root "$ROOT" "$SELECTOR"
       - name: Preserve fuzz crash reproducers
         if: failure() && matrix.group == 'fuzz'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

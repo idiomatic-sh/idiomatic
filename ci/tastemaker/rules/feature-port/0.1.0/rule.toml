@@ -1,0 +1,28 @@
+description = "Provide a consumer-owned port for this feature."
+why = "Every discovered instance must be independently complete."
+query = '''
+let roles = capture(from="filesystem.file", path="path", pattern="src/ci/core/{feature}/__init__.py", captures=["feature"]);
+let required = capture(from="filesystem.file", path="path", pattern="src/ci/core/{feature}/outbound/{port}/interface.py", captures=["feature", "port"]);
+let violations = antijoin(left=roles, right=required, left-on=["feature"], right-on=["feature"]);
+emit violations subject "path" key("path");
+'''
+
+[diagnostic]
+primary = "path"
+message = "Incomplete feature at `{path}`."
+help = "Provide a consumer-owned port for this feature."
+
+[given]
+include = ["src/ci/core/*/__init__.py", "src/ci/core/*/outbound/*/interface.py"]
+files."src/ci/core/reviews/__init__.py" = ""
+
+[[scenarios]]
+id = "complete"
+scenario = "The matching role fulfills the requirement."
+given.files."src/ci/core/reviews/outbound/history/interface.py" = "def test_behavior(): assert True"
+
+[[scenarios]]
+id = "missing"
+scenario = "Another feature cannot supply this obligation."
+given.files."src/ci/core/reports/outbound/history/interface.py" = "def test_behavior(): assert True"
+then.findings = [{ path = "src/ci/core/reviews/__init__.py" }]

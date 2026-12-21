@@ -1,0 +1,47 @@
+description = "A manual workflow with jobs delegated through the portable feature CLI."
+why = "The workflow contract tests verify the trigger, setup, cache, artifact and CLI boundaries for all three files."
+params = { workflow = { type = "string", description = "The workflow name matching the filename." } }
+content = '''
+name: {{ workflow }}
+on:
+  workflow_dispatch:
+{% if workflow == "release" %}    inputs:
+      product:
+        description: The one product this run releases (publish ryo before tastemaker, which depends on its crates)
+        type: choice
+        required: true
+        options: [ryo, tastemaker, asymptote]
+{% endif %}
+'''
+
+[[scenarios]]
+id = 'rendered-template-passes'
+scenario = 'The rendered template passes.'
+given.file = '.github/workflows/demo.yml'
+given.params = { workflow = "demo" }
+given.count = { min = 1 }
+given.files.'.github/workflows/demo.yml' = '''
+name: demo
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  demo:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: uv run --project ci --locked ci lint_architecture suite --groups lint
+'''
+
+[[scenarios]]
+id = 'file-missing'
+scenario = 'The file is missing.'
+given.file = '.github/workflows/demo.yml'
+given.params = { workflow = "demo" }
+given.count = { min = 1 }
+then.findings = [
+  { rule = 'thin-workflow#count', path = '.' },
+]

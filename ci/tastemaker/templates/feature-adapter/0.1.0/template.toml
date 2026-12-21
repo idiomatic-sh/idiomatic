@@ -1,0 +1,28 @@
+description = "Implement the outbound port."
+why = "Keep external operations behind the protocol."
+content = '''
+from __future__ import annotations
+
+from ...interface import {{ port | pascal }}OutboundPort
+
+
+class {{ tool | pascal }}Adapter({{ port | pascal }}OutboundPort):
+{% if scaffold | default(false) %}    # tastemaker-delete: Implement the port against the provider.
+{% endif %}    """The {{ tool }} implementation."""
+'''
+
+[given]
+file = "outbound/{port}/adapters/{tool}/adapter.py"
+
+[[scenarios]]
+id = "present"
+scenario = "The required declaration is present."
+given.files."outbound/secrets/adapters/disk/adapter.py" = '''
+class DiskAdapter: pass
+'''
+
+[[scenarios]]
+id = "wrong-name"
+scenario = "The declaration must match its directory."
+given.files."outbound/secrets/adapters/disk/adapter.py" = "class Other: pass"
+then.findings = [{ rule = "#template", path = "outbound/secrets/adapters/disk/adapter.py" }]

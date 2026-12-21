@@ -1,0 +1,50 @@
+description = "Every fake and adapter runs its own port contract."
+why = "The same checker proves substitutability for each provider."
+query = '''
+let files = capture(from="filesystem.file", path="path", pattern="src/ci/core/{feature}/outbound/{port}/{*rest}", captures=["feature", "port", "rest"]);
+let roots = select child from "scope" where parent = child;
+let outermost = select s.child as id from "scope" as s join roots as r on s.parent = r.child;
+let tests = select f.id as id, f.file as file from "function" as f join outermost as s on f.id = s.id where starts_with(f.name, "test_");
+let imports = select i.file as file, i.binding as binding, i.target as target from "static-import" as i join files as p on i.file = p.path
+    where i.target = concat("ci.core.", p.feature, ".outbound.", p.port, ".fixtures.contract")
+    or (p.rest = "fixtures/fake_test.py" and i.target = ".contract")
+    or (starts_with(p.rest, "adapters/") and i.target = "...fixtures.contract");
+let calls = select c.file as file, c.target as target, c.occurrence as id from "static-call" as c join tests as t on c.owner = t.id;
+let invoked = select c.file as file, c.id as id from calls as c join imports as i on c.file = i.file where c.target = concat(i.binding, ".check") or c.target = concat(i.target, ".check");
+let providers = select i.file as file, a.expression as id from invoked as i join "call-argument" as a on i.id = a.call where a.position = 0;
+let doubles = select occurrence as id from "static-call" where matches(target, "(^|[.])Fake");
+let substituted = select p.file as file from providers as p join doubles as d on p.id = d.id where ends_with(p.file, "/adapter_test.py");
+let proven = antijoin(left=providers, right=substituted, left-on=["file"], right-on=["file"]);
+let violations = antijoin(left=files, right=proven, left-on=["path"], right-on=["file"]);
+emit violations subject "path" key("path");
+'''
+
+[diagnostic]
+primary = "path"
+message = "A provider test in `{path}` must exercise the port checker."
+help = "Import fixtures.contract from this port and run contract.check(provider) in a test."
+
+[given]
+include = ["src/ci/core/*/outbound/*/adapters/*/adapter_test.py", "src/ci/core/*/outbound/*/fixtures/fake_test.py"]
+
+[[scenarios]]
+id = "complete"
+scenario = "Both providers exercise the shared contract."
+given.files."src/ci/core/reviews/outbound/history/adapters/local/adapter_test.py" = "from ...fixtures import contract\ndef test_behavior(): contract.check(factory.new())"
+given.files."src/ci/core/reviews/outbound/history/fixtures/fake_test.py" = "from . import contract\ndef test_behavior(): contract.check(Fake())"
+
+[[scenarios]]
+id = "trivial"
+scenario = "A dummy assertion and a checker from another port do not qualify."
+given.files."src/ci/core/reviews/outbound/history/adapters/local/adapter_test.py" = "def test_behavior(): assert True"
+given.files."src/ci/core/reviews/outbound/history/fixtures/fake_test.py" = "from ci.core.reviews.outbound.other.fixtures import contract\ndef test_behavior(): contract.check(Fake())"
+then.findings = [
+  { path = "src/ci/core/reviews/outbound/history/adapters/local/adapter_test.py" },
+  { path = "src/ci/core/reviews/outbound/history/fixtures/fake_test.py" },
+]
+
+[[scenarios]]
+id = "fake-substitution"
+scenario = "An adapter proof cannot exercise a fake instead."
+given.files."src/ci/core/reviews/outbound/history/adapters/local/adapter_test.py" = "from ...fixtures import contract\ndef test_behavior(): contract.check(FakeHistory())"
+then.findings = [{ path = "src/ci/core/reviews/outbound/history/adapters/local/adapter_test.py" }]

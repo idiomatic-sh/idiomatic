@@ -1,0 +1,28 @@
+description = "Implement this contract in an adapter."
+why = "Every discovered instance must be independently complete."
+query = '''
+let roles = capture(from="filesystem.file", path="path", pattern="src/ci/core/{feature}/outbound/{port}/interface.py", captures=["feature", "port"]);
+let required = capture(from="filesystem.file", path="path", pattern="src/ci/core/{feature}/outbound/{port}/adapters/{tool}/adapter.py", captures=["feature", "port", "tool"]);
+let violations = antijoin(left=roles, right=required, left-on=["feature", "port"], right-on=["feature", "port"]);
+emit violations subject "path" key("path");
+'''
+
+[diagnostic]
+primary = "path"
+message = "Incomplete feature at `{path}`."
+help = "Implement this contract in an adapter."
+
+[given]
+include = ["src/ci/core/*/outbound/*/interface.py", "src/ci/core/*/outbound/*/adapters/*/adapter.py"]
+files."src/ci/core/reviews/outbound/history/interface.py" = ""
+
+[[scenarios]]
+id = "complete"
+scenario = "The matching role fulfills the requirement."
+given.files."src/ci/core/reviews/outbound/history/adapters/local/adapter.py" = "def test_behavior(): assert True"
+
+[[scenarios]]
+id = "missing"
+scenario = "Another feature cannot supply this obligation."
+given.files."src/ci/core/reports/outbound/history/adapters/local/adapter.py" = "def test_behavior(): assert True"
+then.findings = [{ path = "src/ci/core/reviews/outbound/history/interface.py" }]

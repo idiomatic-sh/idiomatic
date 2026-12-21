@@ -1,5 +1,6 @@
 # Git objects lose their source paths in a filesystem scan. The Git scan reads them as commits.
-prefilter = 'attributes["path"] matches `(^|/)\.git(/|$)`'
+# Virtual environments contain downloaded binaries and are recreated from the lockfile.
+prefilter = 'attributes["path"] matches `(^|/)(\.git|\.venv)(/|$)`'
 
 # The workflow cache key and recorded SHA-256 values are public identifiers.
 filter = '''
