@@ -16,6 +16,7 @@ Assume the repository may move off GitHub Actions to another runner at any momen
   - A non-checking job runs **one** hexagonal command (`ci/<job>/command.py`) or official setup/cache/upload action. A pinned `actions/github-script` step may load the cache adapter with a single `require()` call.
   - Never put branching shell scripts, loops, filtering, version logic, or matrix computation inline in workflow YAML.
 - **Portable and locally runnable:** Every check and helper script under `ci/` must run directly from a local shell without GitHub-only APIs, environment assumptions, or runner-specific hacks. Inject external services (GitHub API, git diff, manifests) through ports in `ci/<job>/` with unit tests over fakes.
+- **Name CI ports, suites, and jobs after the check concept, never the tool:** Name outbound ports, suites, and workflow jobs for the verification or release capability (`unit_test`, `bdd`, `fuzz`, `mutation`, `model_check`, `secrets`, `lint_architecture`), never after the backing runner or tool (`asymptote`, `kani`, `cargo-fuzz`, `betterleaks`, `tm`). The tool name belongs solely inside the concrete adapter implementing that capability. See [interface ownership](../interface-ownership/SKILL.md#define-the-contract).
 - **Keep structural checks out of Python:** Never write ad-hoc Python or shell scripts in `ci/` to parse Rust code or enforce architecture rules; structural invariants belong in Tastemaker and behavioral proofs belong in Rust.
 
 ## 2. Prove changes before merge and release manually
