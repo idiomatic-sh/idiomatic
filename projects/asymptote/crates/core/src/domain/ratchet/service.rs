@@ -21,7 +21,7 @@ pub fn accepting(
     revision: &Provenance,
     since: &Day,
     reason: Option<&Reason>,
-    id_of: &dyn Fn(&Key) -> Id,
+    id_of: &(impl Fn(&Key) -> Id + ?Sized),
 ) -> Accepting {
     let before: BTreeMap<&Id, Count> = existing
         .iter()
@@ -31,15 +31,15 @@ pub fn accepting(
     let mut unkeyed = 0_u32;
     for violation in new {
         let Keyed::Key(key) = key(violation) else {
-            unkeyed += 1;
+            unkeyed = unkeyed.saturating_add(1);
             continue;
         };
         let id = id_of(&key);
         let _: &mut Record = records
             .entry(id.clone())
-            .and_modify(|record| record.count.0 += 1)
+            .and_modify(|record| record.count.0 = record.count.0.saturating_add(1))
             .or_insert_with(|| Record {
-                count: Count(before.get(&id).map_or(0, |count| count.0) + 1),
+                count: Count(before.get(&id).map_or(0, |count| count.0).saturating_add(1)),
                 id,
                 reasons: match key.standing {
                     Standing::Reported => reason.into_iter().cloned().collect(),
@@ -69,10 +69,11 @@ pub fn lowering(outcome: &Judgement, carried: &Carried) -> Lowering {
         .collect();
     let mut moved: BTreeMap<&Id, (&Record, u32)> = BTreeMap::new();
     for relocated in &outcome.relocated {
-        moved
+        let total = &mut moved
             .entry(&relocated.record.id)
             .or_insert((&relocated.record, 0))
-            .1 += relocated.count.0;
+            .1;
+        *total = total.saturating_add(relocated.count.0);
     }
     let mut lowered_records = Vec::new();
     let mut gone: Vec<Resolved> = Vec::new();
@@ -92,7 +93,7 @@ pub fn lowering(outcome: &Judgement, carried: &Carried) -> Lowering {
         match lowered(&here) {
             Some(record) => lowered_records.push(Lowered {
                 record,
-                from: Count(resolved.count.0 + resolved.remaining.0),
+                from: Count(resolved.count.0.saturating_add(resolved.remaining.0)),
             }),
             None => gone.push(here),
         }

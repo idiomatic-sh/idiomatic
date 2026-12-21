@@ -5,8 +5,10 @@
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::outbound::manifest::errors::ManifestError;
 use crate::outbound::manifest::interface::ManifestPort;
-use crate::outbound::manifest::types::Products;
-use asymptote_values::domain::manifest::types::{Group, Hook, HookName, Manifest, ProductRoot};
+use crate::outbound::manifest::types::{ManifestText, Products};
+use asymptote_values::domain::manifest::types::{
+    Group, Hook, HookName, Manifest, Member, ProductRoot,
+};
 
 /// Where the search starts: at the root, or a missing place.
 type Input = Start;
@@ -59,6 +61,19 @@ pub fn check(
     nowhere: &ProductRoot,
     blank: &ProductRoot,
 ) {
+    let text = ManifestText("members = ['sub']".into());
+    assert_eq!(
+        adapter.parse(&text).map(|parsed| parsed.members),
+        Ok(vec![Member("sub".into())]),
+        "parsing retains member patterns without expanding them"
+    );
+    assert!(
+        matches!(
+            adapter.parse(&ManifestText("[".into())),
+            Err(ManifestError::Shape { .. })
+        ),
+        "malformed text is a shape error"
+    );
     let subject = |start: Start| -> Result<Value, Failure> {
         let place = match start {
             Start::Root => root,

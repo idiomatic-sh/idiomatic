@@ -2,7 +2,7 @@
 
 use super::service::{accepting, lowering};
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use asymptote_values::domain::judgement::types::{Judgement, Resolution, Resolved};
+use asymptote_values::domain::judgement::types::{Judgement, Relocated, Resolution, Resolved};
 use asymptote_values::domain::operations::types::{Count, Day, Provenance, Reason, Record};
 use asymptote_values::domain::renames::types::Carried;
 use asymptote_values::domain::violations::types::{
@@ -13,12 +13,14 @@ use asymptote_values::domain::violations::types::{
 /// Which question is asked.
 #[derive(Clone, Copy, Debug)]
 enum Question {
-    /// Two new violations of a key already accepted once.
-    Accept,
+    /// Two new violations of a key with an existing count.
+    Accept(u32),
     /// One new violation with no fingerprint.
     Unkeyed,
     /// One record fully resolved, one partly.
     Lower,
+    /// Relocations and original counts that exceed the representable count.
+    Saturated,
 }
 
 type Input = Question;
@@ -29,8 +31,20 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("new_violations_of_an_accepted_key_raise_its_count"),
         word: Word::Succeeds,
-        input: || Question::Accept,
+        input: || Question::Accept(1),
         expect: Expect::Value(std::borrow::Cow::Borrowed("k:3:why")),
+    },
+    Case {
+        name: CaseName("an_acceptance_saturates_even_on_the_first_finding"),
+        word: Word::Succeeds,
+        input: || Question::Accept(u32::MAX),
+        expect: Expect::Value(std::borrow::Cow::Borrowed("k:4294967295:why")),
+    },
+    Case {
+        name: CaseName("lowering_saturates_the_total_and_drops_a_fully_relocated_record"),
+        word: Word::Succeeds,
+        input: || Question::Saturated,
+        expect: Expect::Value(std::borrow::Cow::Borrowed("4294967295:1 dropped moved")),
     },
     Case {
         name: CaseName("a_violation_with_no_key_cannot_be_accepted"),
@@ -92,10 +106,10 @@ fn told(question: Input) -> String {
     let since = Day("2026-10-19".into());
     let reason = Reason("why".into());
     match question {
-        Question::Accept => {
+        Question::Accept(count) => {
             let known = violation(Fingerprinted::Known(Fingerprint(1)));
             let made = accepting(
-                &[record("k", 1)],
+                &[record("k", count)],
                 &[known.clone(), known],
                 &Provenance::Unknown,
                 &since,
@@ -118,6 +132,32 @@ fn told(question: Input) -> String {
                 &id_of,
             );
             format!("unkeyed {}", made.unkeyed.0)
+        }
+        Question::Saturated => {
+            let resolved = |path| Resolved {
+                record: record(path, u32::MAX),
+                count: Count(u32::MAX),
+                remaining: Count(1),
+                resolution: Resolution::NotReported,
+            };
+            let relocated = |count| Relocated {
+                record: record("moved", u32::MAX),
+                to: key("elsewhere"),
+                count: Count(count),
+            };
+            let outcome = Judgement {
+                resolved: vec![resolved("part"), resolved("moved")],
+                relocated: vec![relocated(u32::MAX), relocated(1)],
+                ..Judgement::default()
+            };
+            let down = lowering(&outcome, &Carried::default());
+            match (down.lowered.as_slice(), down.dropped.as_slice()) {
+                ([part], [gone]) => format!(
+                    "{}:{} dropped {}",
+                    part.from.0, part.record.count.0, gone.record.id.0
+                ),
+                _ => format!("{down:?}"),
+            }
         }
         Question::Lower => {
             let resolved = |path: &str, count: u32, remaining: u32| Resolved {

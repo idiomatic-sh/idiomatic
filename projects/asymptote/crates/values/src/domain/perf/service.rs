@@ -214,7 +214,7 @@ pub fn judge(
                 value,
                 direction,
             }),
-            std::cmp::Ordering::Equal => outcome.held = Count(outcome.held.0 + 1),
+            std::cmp::Ordering::Equal => outcome.held = Count(outcome.held.0.saturating_add(1)),
         }
     }
     outcome.resolved = resolved(measured, records, ran);

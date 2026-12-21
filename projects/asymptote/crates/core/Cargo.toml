@@ -43,8 +43,15 @@ tokio.workspace = true
 idiomatic-sh-asymptote-core = { path = ".", features = ["fixtures"] }
 
 [[test]]
+name = "allocations"
+
+[[test]]
 name = "bdd"
 harness = false
+
+[[test]]
+name = "kani"
+path = "tests/kani/main.rs"
 
 [features]
 fixtures = []

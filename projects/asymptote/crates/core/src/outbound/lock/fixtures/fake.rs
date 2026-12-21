@@ -43,14 +43,37 @@ impl LockPort for LockFake {
         Ok(Operations(self.held()))
     }
 
-    fn parse(&self, id: &OperationId, _text: &OperationText) -> Result<Operation, LockError> {
-        self.elsewhere
-            .get(id)
-            .cloned()
-            .ok_or_else(|| LockError::Address {
+    fn address(&self, text: &OperationText) -> OperationId {
+        let normalized = text.0.replace("\r\n", "\n");
+        OperationId(blake3::hash(normalized.as_bytes()).to_hex().as_str().into())
+    }
+
+    fn parse(&self, id: &OperationId, text: &OperationText) -> Result<Operation, LockError> {
+        if let Some(operation) = self.elsewhere.get(id) {
+            return Ok(operation.clone());
+        }
+        let actual = self.address(text);
+        if *id != actual {
+            return Err(LockError::Address {
                 expected: id.0.to_string(),
-                actual: String::new(),
-            })
+                actual: actual.0.to_string(),
+            });
+        }
+        let normalized = text.0.replace("\r\n", "\n");
+        if normalized.trim() == "version = 1\nparents = []" {
+            return Ok(Operation {
+                parents: Vec::new(),
+                covers: Vec::new(),
+                accepted: Vec::new(),
+                removed: Vec::new(),
+                perf: Vec::new(),
+                perf_removed: Vec::new(),
+            });
+        }
+        Err(LockError::Address {
+            expected: id.0.to_string(),
+            actual: actual.0.to_string(),
+        })
     }
 
     fn append(&self, operation: &Operation) -> Result<(), LockError> {

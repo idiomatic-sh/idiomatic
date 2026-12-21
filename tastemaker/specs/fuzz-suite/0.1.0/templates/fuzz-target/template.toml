@@ -1,0 +1,30 @@
+description = "A cargo-fuzz binary with a libFuzzer entry point."
+why = "The fuzzer supplies the main function and calls the target for each input."
+content = '''
+#![no_main]
+
+use libfuzzer_sys::fuzz_target;
+{% if scaffold | default(false) %}
+fuzz_target!(|data: &[u8]| {
+    compile_error!("Exercise the production parser on data");
+});
+{% endif %}
+'''
+
+[given]
+file = "fuzz_targets/parser.rs"
+
+[[scenarios]]
+id = "parser"
+scenario = "The target invokes a parser."
+given.files.'fuzz_targets/parser.rs' = '''
+#![no_main]
+use libfuzzer_sys::fuzz_target;
+fuzz_target!(|data: &[u8]| { drop(parse(data)); });
+'''
+
+[[scenarios]]
+id = "no-target"
+scenario = "A plain executable is rejected."
+given.files.'fuzz_targets/parser.rs' = 'fn main() {}'
+then.findings = [{ rule = "#template", path = "fuzz_targets/parser.rs" }]

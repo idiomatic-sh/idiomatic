@@ -1,7 +1,7 @@
 //! What the `manifest` port asks of the outside, in the core's own vocabulary.
 
 use super::errors::ManifestError;
-use super::types::{HookTable, Products};
+use super::types::{HookTable, ManifestText, Products};
 use asymptote_values::domain::manifest::types::{Manifest, ProductRoot};
 
 /// What every `manifest` adapter implements.
@@ -19,6 +19,13 @@ pub trait ManifestPort: std::fmt::Debug + Send + Sync {
     ///
     /// `Unreadable` when it cannot be read, `Shape` when it is not the shape asymptote reads.
     fn read(&self, root: &ProductRoot) -> Result<Manifest, ManifestError>;
+
+    /// Parses the supplied manifest without looking up a product or reading any files.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Shape` for malformed text or an invalid manifest.
+    fn parse(&self, text: &ManifestText) -> Result<Manifest, ManifestError>;
 
     /// The member products the workspace rooted at `root` names, sorted by path: each directory its `members` globs
     /// match, each holding an `asymptote.toml` of its own that declares no `members`.

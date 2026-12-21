@@ -11,7 +11,7 @@ use super::constants::{
 use super::schemas::{manifest, written};
 use crate::outbound::manifest::errors::ManifestError;
 use crate::outbound::manifest::interface::ManifestPort;
-use crate::outbound::manifest::types::{HookTable, Products};
+use crate::outbound::manifest::types::{HookTable, ManifestText, Products};
 use asymptote_values::domain::inputs::constants::SEPARATOR;
 use asymptote_values::domain::manifest::service::{member_validity, pinned};
 use asymptote_values::domain::manifest::types::{
@@ -178,6 +178,13 @@ impl ManifestPort for ManifestTomlAdapter {
             reason,
         })?;
         Ok(read)
+    }
+
+    fn parse(&self, text: &ManifestText) -> Result<Manifest, ManifestError> {
+        manifest(&text.0).map_err(|reason| ManifestError::Shape {
+            path: FILE.to_owned(),
+            reason,
+        })
     }
 
     fn members(&self, root: &ProductRoot) -> Result<Products, ManifestError> {

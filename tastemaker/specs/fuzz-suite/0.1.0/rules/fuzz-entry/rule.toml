@@ -1,0 +1,55 @@
+description = "Each fuzz binary invokes fuzz_target! at the crate root with a closure body that calls into a parser."
+why = "An import alone or an empty fuzz_target! closure leaves no libFuzzer entry point exercising the parser."
+
+query = '''
+let files = select path as file from "filesystem.file" where glob_any(path, "{fuzz_targets/*.rs,**/fuzz_targets/*.rs}");
+let tree = select id, file, kind from "syntax-tree";
+let roots = select id, file from tree where kind = "source-file";
+let items = select l.file as file, r.child as id from roots as l join "syntax-child" as r on l.id = r.parent;
+let calls = select l.file as file, l.id as id from items as l join tree as r on l.id = r.id where r.kind = "macro-call";
+let children = select l.file as file, l.id as id, r.child as child from calls as l join "syntax-child" as r on l.id = r.parent;
+let matched = select l.file as file, l.id as id from children as l join "reference" as r on l.child = r.occurrence where r.target = "fuzz_target" or r.target = "libfuzzer_sys::fuzz_target";
+let outer = select l.file as file, r.child as id from matched as l join children as r on l.id = r.id;
+let outer-tt = select l.file as file, l.id as id from outer as l join tree as r on l.id = r.id where r.kind = "token-tree";
+let nested = select l.file as file, r.child as id from outer-tt as l join "syntax-child" as r on l.id = r.parent;
+let nested-tt = select l.file as file, l.id as id from nested as l join tree as r on l.id = r.id where r.kind = "token-tree";
+let l-curly = select id from tree where kind = "l-curly";
+let l-paren = select id from tree where kind = "l-paren";
+let nested-children = select l.file as file, l.id as id, r.child as child from nested-tt as l join "syntax-child" as r on l.id = r.parent;
+let curly-bodies = select l.file as file, l.id as id from nested-children as l join l-curly as c on l.child = c.id;
+let body-calls = axis(from=curly-bodies, relation="syntax-child", direction=descendant, domain=l-paren);
+let targets = select file from body-calls;
+let missing = antijoin(left=files, right=targets, left-on=["file"], right-on=["file"]);
+emit missing subject "file" key("file");
+'''
+
+[diagnostic]
+primary = "file"
+message = "this fuzz binary has no fuzz_target! entry point calling a parser"
+help = "Call fuzz_target! at the crate root with a closure body that invokes the production parser."
+
+[given]
+include = ["fuzz_targets/*.rs"]
+
+[[scenarios]]
+id = "registered"
+scenario = "An imported macro registers the parser."
+given.files.'fuzz_targets/parser.rs' = '''
+use libfuzzer_sys::fuzz_target;
+fuzz_target!(|data: &[u8]| { drop(parse(data)); });
+'''
+
+[[scenarios]]
+id = "missing"
+scenario = "Importing the macro without calling it leaves the target unregistered."
+given.files.'fuzz_targets/parser.rs' = 'use libfuzzer_sys::fuzz_target;'
+then.findings = [{ path = "fuzz_targets/parser.rs" }]
+
+[[scenarios]]
+id = "empty-body"
+scenario = "An empty fuzz_target! closure exercises no parser."
+given.files.'fuzz_targets/parser.rs' = '''
+use libfuzzer_sys::fuzz_target;
+fuzz_target!(|_data: &[u8]| {});
+'''
+then.findings = [{ path = "fuzz_targets/parser.rs" }]
