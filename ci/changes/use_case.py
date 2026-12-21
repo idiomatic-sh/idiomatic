@@ -17,7 +17,8 @@ if typing.TYPE_CHECKING:
     from ci.changes.manifest.interface import Manifest
     from ci.groups.manifest.interface import Manifest as Groups
 
-# Top-level inputs read by every product. Shared Tastemaker definitions have a narrower build scope.
+# Shared by default. Root-only CI paths and product-owned tools are listed below.
+# The root asymptote.toml pins the CLI that tools/install.py installs for product jobs.
 SHARED = (
     ".github",
     "ci",
@@ -55,6 +56,18 @@ ROOT_ONLY = (
 
 # Root-only directories: any file nested beneath one of these routes cleanly to root-only checks without product fan-out.
 ROOT_ONLY_DIRS = (".agents", "docs")
+# Root checks cover these release/nightly CI jobs, workflow tests and workflows without running product builds.
+# Keep trailing slashes on directories and match files exactly so new CI paths stay shared by default.
+# Keep `ci/groups/` (feeds `ci/changes/composition.py`) and `ci/tag/` (feeds `PRODUCTS` and `sdk_api.py`) shared.
+ROOT_ONLY_CI_PREFIXES = ("ci/dispatch/", "ci/release/", "ci/release_pr/")
+ROOT_ONLY_CI_FILES = frozenset({
+    "ci/workflows_test.py",
+    ".github/actionlint.yaml",
+    ".github/workflows/nightly.yml",
+    ".github/workflows/release.yml",
+    ".github/workflows/release-pr.yml",
+    ".github/workflows/benchmarks.yml",
+})
 # Product-owned prefixes outside `projects/<product>/`: these route strictly to their owning product instead of `SHARED`.
 # General `tools/` paths (`tools/install.py`, `tools/lints/`, `tools/perf/instrumentation/`, `tools/perf/runners/`) remain `SHARED`.
 PRODUCT_SCOPED_PREFIXES = (("tools/perf/e2e-gate/", "ryo"),)
@@ -145,7 +158,12 @@ def place(path: str) -> str | None:
 
 def shared(path: str) -> bool:
     """Whether every product's check reads `path`."""
-    return owned_product(path) is None and path.partition("/")[0] in SHARED
+    return (
+        path.partition("/")[0] in SHARED
+        and owned_product(path) is None
+        and not path.startswith(ROOT_ONLY_CI_PREFIXES)
+        and path not in ROOT_ONLY_CI_FILES
+    )
 
 
 def _reverse_closure(starts: set[str], rdeps: dict[str, frozenset[str]]) -> set[str]:

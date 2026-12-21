@@ -7,7 +7,7 @@ import pytest
 from ci.changes.builds.interface import Builds, WorkspaceCrates
 from ci.changes.diff.interface import Diff
 from ci.changes.manifest.interface import Manifest
-from ci.changes.use_case import DECIDED, CrateTarget, Plan, Refused, Request, UseCase
+from ci.changes.use_case import DECIDED, CrateTarget, Plan, Refused, Request, UseCase, shared
 from ci.groups.use_case_test import FakeManifest as FakeGroups
 
 DEFAULT_GRAPHS: dict[str, WorkspaceCrates] = {
@@ -148,6 +148,27 @@ def test_a_change_to_root_only_documents_runs_no_products() -> None:
     assert plan.skips == DECIDED
 
 
+@pytest.mark.parametrize(
+    "path",
+    [
+        "ci/dispatch/use_case.py",
+        "ci/release/publish/adapters/cargo/adapter.py",
+        "ci/release_pr/command.py",
+        "ci/workflows_test.py",
+        ".github/actionlint.yaml",
+        ".github/workflows/nightly.yml",
+        ".github/workflows/release.yml",
+        ".github/workflows/release-pr.yml",
+        ".github/workflows/benchmarks.yml",
+    ],
+)
+def test_root_only_ci_paths_skip_product_jobs_and_preserve_crate_scope(path: str) -> None:
+    assert not shared(path)
+    assert pull_request(path) == Plan(products=(), crates=(), perf_products=(), skips=DECIDED)
+    cli = "projects/ryo/crates/edges/cli/src/main.rs"
+    assert pull_request(path, cli) == pull_request(cli)
+
+
 def test_agent_instructions_are_root_documents_and_preserve_product_changes() -> None:
     instructions = ("AGENTS.md", "CLAUDE.md")
     assert pull_request(*instructions) == pull_request("README.md")
@@ -252,18 +273,30 @@ def test_the_readers_are_closed_over_local_builds_and_manifest_targets() -> None
     "path",
     [
         ".github/workflows/check.yml",
+        ".github/scripts/sccache-gha.js",
         "ci/changes/use_case.py",
+        "ci/groups/manifest/adapters/file/adapter.py",
+        "ci/tag/use_case.py",
+        "ci/scripts/checks/cargo_scope.py",
+        "ci/release_tools/command.py",
+        ".github/workflows/nightly.yml.bak",
         "tools/install.py",
         "tools/lints/src/lib.rs",
         "tools/perf/instrumentation/interface/src/lib.rs",
         "tools/perf/runners/replay/src/lib.rs",
         "rust-toolchain.toml",
         ".cargo/config.toml",
+        "clippy.toml",
+        "rustfmt.toml",
+        ".gitattributes",
+        ".gitignore",
         "tastemaker.toml",
+        "tastemaker.lock",
         "asymptote.toml",
     ],
 )
 def test_a_shared_path_checks_every_product_and_crate(path: str) -> None:
+    assert shared(path)
     plan = pull_request(path)
     assert plan.products == ("ryo", "tastemaker", "asymptote")
     assert plan.crates == (

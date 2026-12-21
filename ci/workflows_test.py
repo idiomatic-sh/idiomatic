@@ -16,7 +16,7 @@ import yaml
 from ci.changes import composition as changes_composition
 from ci.changes.builds.adapters.file.adapter import FileBuilds
 from ci.changes.manifest.adapters.file.adapter import FileManifest
-from ci.changes.use_case import DECIDED, PERF_PRODUCTS, ROOT_ONLY, SHARED
+from ci.changes.use_case import DECIDED, PERF_PRODUCTS, ROOT_ONLY, ROOT_ONLY_CI_FILES, ROOT_ONLY_CI_PREFIXES, SHARED
 from ci.changes.use_case import CrateTarget as ChangesCrateTarget
 from ci.changes.use_case import Plan as ChangesPlan
 from ci.changes.use_case import Request as ChangesRequest
@@ -734,10 +734,20 @@ def test_product_scoped_pr_selection() -> None:
         perf_products=(),
         skips=("check-perf",),
     )
+    assert changed("ci/dispatch/use_case.py", ".github/workflows/nightly.yml", ".github/actionlint.yaml") == ChangesPlan(
+        products=(), crates=(), perf_products=(), skips=DECIDED
+    )
+    assert changed("ci/release/publish/adapters/cargo/adapter.py", "projects/ryo/Cargo.toml") == ChangesPlan(
+        products=("ryo",), crates=all_ryo, perf_products=("ryo",), skips=()
+    )
     # Shared paths fan out to all products and all crates.
     all_crates = (*all_ryo, *all_tm, *all_asy)
     for shared_path in (
         ".github/workflows/check.yml",
+        "ci/scripts/checks/cargo_scope.py",
+        "ci/changes/use_case.py",
+        "ci/groups/manifest/adapters/file/adapter.py",
+        "ci/tag/use_case.py",
         "asymptote.toml",
         "tools/install.py",
         "tools/lints/src/lib.rs",
@@ -765,11 +775,19 @@ def test_product_scoped_pr_selection() -> None:
 
 
 def test_every_top_level_path_is_shared_or_the_root_s_alone() -> None:
-    tracked = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, check=True, capture_output=True, text=True).stdout.split("\0")
-    tops = sorted({path.split("/")[0] for path in tracked if path})
+    tracked = [path for path in subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, check=True, capture_output=True, text=True).stdout.split("\0") if path]
+    tops = sorted({path.split("/")[0] for path in tracked})
     assert [top for top in tops if top != "projects" and top not in SHARED and top not in ROOT_ONLY] == []
     assert [each for each in (*SHARED, *ROOT_ONLY) if each not in tops] == []
     assert not set(SHARED) & set(ROOT_ONLY)
+    assert [prefix for prefix in ROOT_ONLY_CI_PREFIXES if not any(path.startswith(prefix) for path in tracked)] == []
+    tracked_set = set(tracked)
+    assert [path for path in sorted(ROOT_ONLY_CI_FILES) if path not in tracked_set] == []
+    gate = changes_composition.build()
+    for product in PRODUCTS:
+        declared = {group for tool in tomllib.loads(read(ROOT / "projects" / product / "asymptote.toml"))["tools"] for group in tool["groups"]}
+        emitted = {row["suite"] for row in gate.release_test_rows(changed(event="workflow_dispatch", product=product))}
+        assert emitted <= declared, (product, sorted(emitted - declared))
 
 
 def test_root_runs_only_the_repository_s_own_groups_on_every_event() -> None:
