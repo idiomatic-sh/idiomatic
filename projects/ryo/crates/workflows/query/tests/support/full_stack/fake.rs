@@ -83,6 +83,7 @@ use ryo_relations::cells::interface::CellsServicePort as _;
 use ryo_relations::cells::types::FileId;
 use ryo_relations::description::interface::DescriptionServicePort as _;
 use ryo_relations::description::types::{KindVocabularies, LanguageName, RelationName};
+use ryo_relations::row_writer::types::{Missing, ReportText};
 use ryo_relations::rows::interface::RowsServicePort as Rows;
 use ryo_relations::terms::types::{AbsenceCause, Symbol, UnknownName};
 use ryo_ryoql::parse::types::RuleText;
@@ -168,6 +169,10 @@ ryo_language::fills! {
             let start = usize::try_from(u32::from(span.start)).unwrap_or(0_usize);
             let end = usize::try_from(u32::from(span.end)).unwrap_or(start);
             let text = file.source.get(start..end).unwrap_or(&[]);
+            if text == b"..." {
+                rows.partial(ReportText::from("incomplete function list"), Missing::Any);
+                continue;
+            }
             let sym = Symbol::from(u32::from(worker.dictionaries.intern(words, TextBytes::from(text))));
             rows.write(FunctionRow {
                 id: ryo_relations::cells::factory::new(Off).node_id(file.file, at),
@@ -215,9 +220,13 @@ impl<D: Dictionaries<Instruments = Off>> Fillers for ExtWalk<D> {
         )
     }
 
-    fn completeness(&self, _file: &Self::File<'_>) -> FileCompleteness {
+    fn completeness(&self, file: &Self::File<'_>) -> FileCompleteness {
         FileCompleteness {
-            syntax: SyntaxCompleteness::Complete,
+            syntax: if file.source.ends_with(b"(") {
+                SyntaxCompleteness::Incomplete
+            } else {
+                SyntaxCompleteness::Complete
+            },
             lexical: SyntaxCompleteness::Complete,
         }
     }

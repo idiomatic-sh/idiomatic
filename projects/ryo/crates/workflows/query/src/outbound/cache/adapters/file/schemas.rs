@@ -27,8 +27,6 @@ struct CacheFileBytesSchema(KeptRecord);
 /// Decoded wire contents of `findings.bin` before domain cap validation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct KeptFileSchema {
-    /// Build identity header read from the file.
-    build: BuildIdentity,
     /// Ordered scopes decoded from the payload.
     scopes: Vec<KeptEntry>,
 }
@@ -54,7 +52,6 @@ impl TryFrom<KeptFileSchema> for Kept {
     type Error = KeptFileSchemaError;
 
     fn try_from(schema: KeptFileSchema) -> Result<Self, Self::Error> {
-        drop(schema.build);
         let mut scopes = schema.scopes;
         if scopes.len() > MAX_KEPT_SCOPES {
             let excess = scopes.len() - MAX_KEPT_SCOPES;
@@ -79,10 +76,7 @@ pub(super) fn decode_file_bytes(
     raw: RecordBytes<'_>,
     expected_build: &BuildIdentity,
 ) -> Result<Kept, KeptFileSchemaError> {
-    let schema = decode_file_schema(
-        &CacheFileBytesSchema(KeptRecord::from(raw.0.to_vec())),
-        expected_build,
-    )?;
+    let schema = decode_file_schema(raw, expected_build)?;
     Kept::try_from(schema)
 }
 
@@ -152,11 +146,10 @@ fn encode_file_schema(build: &BuildIdentity, kept: &Kept) -> CacheFileBytesSchem
 
 /// Decodes checksummed wire bytes and verifies `expected_build`.
 fn decode_file_schema(
-    raw: &CacheFileBytesSchema,
+    raw: RecordBytes<'_>,
     expected_build: &BuildIdentity,
 ) -> Result<KeptFileSchema, KeptFileSchemaError> {
-    let bytes = raw.0.as_ref();
-    let Some((checksum, tail)) = bytes.split_at_checked(CHECKSUM_BYTES) else {
+    let Some((checksum, tail)) = raw.0.split_at_checked(CHECKSUM_BYTES) else {
         return Err(KeptFileSchemaError::TooShort);
     };
     let actual_digest = blake3::hash(tail);
@@ -174,30 +167,34 @@ fn decode_file_schema(
     let build_slice = take_slice(&mut cursor, build_len)?;
     let build_str =
         std::str::from_utf8(build_slice.0).map_err(|_utf8| KeptFileSchemaError::InvalidUtf8)?;
-    let build = BuildIdentity::from(build_str);
-    if &build != expected_build {
-        return Err(KeptFileSchemaError::BuildMismatch);
-    }
-
     let scope_count = take_len(&mut cursor)?;
-    let mut scopes = Vec::with_capacity(scope_count.0.min(MAX_KEPT_SCOPES));
+    // Only an intact foreign frame may be replaced. Walk the same slices for
+    // both builds, but allocate entries only for the active build.
+    let mut scopes = (build_str == expected_build.as_ref())
+        .then(|| Vec::with_capacity(scope_count.0.min(MAX_KEPT_SCOPES)));
     for _index in 0_usize..scope_count.0 {
-        let key = take_key(&mut cursor)?;
+        let Some((key, after_key)) = cursor.0.split_first_chunk::<KEPT_KEY_BYTES>() else {
+            return Err(KeptFileSchemaError::Truncated);
+        };
+        cursor.0 = after_key;
         let whole_len = take_len(&mut cursor)?;
         let whole_bytes = take_slice(&mut cursor, whole_len)?;
-        scopes.push(KeptEntry {
-            key,
-            scope: KeptScope {
-                whole: KeptRecord::from(whole_bytes.0.to_vec()),
-            },
-        });
+        if let Some(entries) = &mut scopes {
+            entries.push(KeptEntry {
+                key: KeptKey(*key),
+                scope: KeptScope {
+                    whole: KeptRecord::from(whole_bytes.0.to_vec()),
+                },
+            });
+        }
     }
 
     if !cursor.0.is_empty() {
         return Err(KeptFileSchemaError::Truncated);
     }
-
-    Ok(KeptFileSchema { build, scopes })
+    Ok(KeptFileSchema {
+        scopes: scopes.ok_or(KeptFileSchemaError::BuildMismatch)?,
+    })
 }
 
 /// Appends `length` encoded as an 8-byte little-endian unsigned integer.
@@ -218,16 +215,6 @@ fn take_len(cursor: &mut CursorSchema<'_>) -> Result<LengthSchema, KeptFileSchem
     let raw = usize::try_from(u64::from_le_bytes(array))
         .map_err(|_err| KeptFileSchemaError::Truncated)?;
     Ok(LengthSchema(raw))
-}
-
-/// Reads a fixed-size 16-byte [`KeptKey`] from `cursor`.
-fn take_key(cursor: &mut CursorSchema<'_>) -> Result<KeptKey, KeptFileSchemaError> {
-    let bytes = take_slice(cursor, LengthSchema(KEPT_KEY_BYTES))?;
-    let array: [u8; KEPT_KEY_BYTES] = bytes
-        .0
-        .try_into()
-        .map_err(|_err| KeptFileSchemaError::Truncated)?;
-    Ok(KeptKey(array))
 }
 
 /// Reads `length` bytes from `cursor`, returning [`KeptFileSchemaError::Truncated`] past the end.

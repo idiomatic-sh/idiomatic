@@ -1,15 +1,18 @@
 //! Unit tests for pure batched decoding of per-file outcomes and cross-file answers.
 use super::interface::{BatchDecodeServicePort, SlotDecodeServicePort as _};
 use super::types::{DecodeRefusal, FileOutcomes};
+use crate::cases_test::tables::TestTable;
 use crate::domain::admit::types::{AdmittedRuleSpec, QueryApplicability};
 use crate::domain::decode::factory as decode_factory;
-use crate::domain::decode::types::SkipReason;
+use crate::domain::decode::types::{CellNode, DecodedCell, NodeFile, SkipReason, Slot};
 use instrumentation::Off;
 use ryo_engine::answers::factory as answers_factory;
+use ryo_engine::answers::interface::AnswersServicePort as _;
+use ryo_engine::answers::types::{AnswerWords, AnswerWordsIndex};
 use ryo_engine::cross_file::types::CrossFileAnswer;
 use ryo_engine::scan::errors::FileRefusal;
 use ryo_engine::scan::types::{BindingPlace, RequestPlace, RuleAnswer, RuleOutcome};
-use ryo_language::author::types::{FilePath, ToolMessage};
+use ryo_language::author::types::{FilePath, SourcePath, ToolMessage};
 use ryo_operators::operator_catalog::types::OperatorCall;
 use ryo_operators::prepare::interface::PrepareServicePort as _;
 use ryo_operators::prepare::types::{RuleOrdinal, StepScope};
@@ -27,6 +30,7 @@ use ryo_programs::load::types::{
     ProgramParts, Programs, RuleCoverage,
 };
 use ryo_relations::catalog::types::Relation;
+use ryo_relations::cells::types::NodeId;
 use ryo_relations::description::types::RelationName;
 use ryo_ryoql::query_tokens::types::QueryView;
 use ryo_ryoql::ryo_ql_syntax::schema::RyoQlQuery;
@@ -61,10 +65,10 @@ impl StoredReadServicePort for StubTable {
 }
 
 /// Builds a minimal admitted `Programs` table for one rule.
-fn sample_programs() -> Programs {
+fn sample_programs(kind: CellKind) -> Programs {
     let shape = Shape::from(vec![ShapeColumn {
         name: ColumnName::from("path".to_owned()),
-        kind: CellKind::File,
+        kind,
     }]);
     let planned = PlannedRule {
         rule: RuleOrdinal::from(0_u32),
@@ -161,7 +165,7 @@ fn check<B>(batch: &B)
 where
     B: BatchDecodeServicePort,
 {
-    let programs = sample_programs();
+    let programs = sample_programs(CellKind::File);
     let specs = [sample_spec()];
     let paths = [FilePath::from("src/a.txt".to_owned())];
     let file_outcomes = [FileOutcomes::<StubTable> {
@@ -217,4 +221,72 @@ fn decodes_slot_outcomes_and_propagates_refusals() {
     let decode = decode_factory::new(answers_factory::new(Off), Off);
     let batch = super::factory::new(decode, Off);
     check(&batch);
+}
+
+#[test]
+fn node_ids_in_subject_keys_and_columns_use_slot_order_and_preserve_positions() {
+    let answers = answers_factory::new(Off);
+    let mut words = AnswerWordsIndex::default();
+    let paths = [
+        FilePath::from("z.ext".to_owned()),
+        FilePath::from("a.ext".to_owned()),
+    ];
+    for path in paths.iter().rev() {
+        let _ordinal = answers
+            .intern_path(&mut words, SourcePath::from(path.as_ref()))
+            .expect("worker path");
+    }
+    let rows = TestTable::from_rows(
+        vec![CellKind::Node],
+        vec![
+            (vec![CellWord::from(17_u64)], 1_u32, 1_u32),
+            (
+                vec![CellWord::from(0x0000_0001_ffff_fffe_u64)],
+                1_u32,
+                1_u32,
+            ),
+            (
+                vec![CellWord::from(0x0000_0002_0000_002a_u64)],
+                1_u32,
+                1_u32,
+            ),
+        ],
+    );
+    let outcome = FileOutcomes {
+        file_index: Count::from(0_usize),
+        outcomes: vec![RuleOutcome {
+            binding: BindingPlace(Count::from(0_usize)),
+            answer: RuleAnswer::Rows {
+                rows,
+                words: AnswerWords::from(&words),
+                partial: Vec::new(),
+            },
+        }],
+    };
+    let batch = super::factory::new(decode_factory::new(answers, Off), Off);
+    check_node_ids(&batch, &paths, &[outcome]);
+}
+
+fn check_node_ids<B>(batch: &B, paths: &[FilePath], outcomes: &[FileOutcomes<TestTable>])
+where
+    B: BatchDecodeServicePort,
+{
+    let decoded = B::Session::from((batch, outcomes, &[][..]))
+        .decode_slot_answers(paths, &[sample_spec()], &sample_programs(CellKind::Node))
+        .expect("decode packed nodes");
+    let expected = [
+        (NodeFile::Known(paths[1].clone()), 0x0000_0001_0000_0011_u64),
+        (NodeFile::Known(paths[0].clone()), 0xffff_fffe_u64),
+        (NodeFile::Unknown, 0x0000_0002_0000_002a_u64),
+    ];
+    assert_eq!(decoded.rows.len(), expected.len());
+    for (row, (file, raw)) in decoded.rows.iter().zip(expected) {
+        let node = Slot::Value(DecodedCell::Node(CellNode {
+            file,
+            id: NodeId::from(raw),
+        }));
+        assert_eq!(row.subject, node);
+        assert_eq!(row.columns[0].value, node);
+        assert_eq!(row.key.0, [node]);
+    }
 }
