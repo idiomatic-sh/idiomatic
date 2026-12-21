@@ -8,10 +8,6 @@ use crate::output::Format;
 
 /// The arguments of `check`.
 #[derive(Debug, clap::Args)]
-#[expect(
-    clippy::field_scoped_visibility_modifiers,
-    reason = "clap fills these fields, the command hands them to the sibling `schemas` module and that module's tests read them; `pub` would publish them through the library's public arguments struct, and private fields would hide them from those tests"
-)]
 #[command(
     after_help = "Examples:\n  tm check\n  tm check crates/core --format sarif\n  tm check crates/core --rule module-cycles\n  tm check --fix"
 )]

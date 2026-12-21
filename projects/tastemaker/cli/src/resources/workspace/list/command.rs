@@ -6,10 +6,6 @@ use crate::outcome::Outcome;
 
 /// The arguments of `list`.
 #[derive(Debug, clap::Args)]
-#[expect(
-    clippy::field_scoped_visibility_modifiers,
-    reason = "clap fills these fields, the command hands them to the sibling `schemas` module and that module's tests read them; `pub` would publish them through the library's public arguments struct, and private fields would hide them from those tests"
-)]
 #[command(after_help = "Examples:\n  tm list\n  tm list rules length\n  tm list relations")]
 pub struct ListArguments {
     /// Which kind: `rules`, `specs`, `templates`, or ryo's `relations` or `operators`; every definition when left out.
