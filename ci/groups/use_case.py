@@ -3,9 +3,7 @@
 A job that runs the same groups for every product asks each product for the ones its tools declare, since asymptote refuses a
 `--groups` naming a group no tool of the product declares. A group no product declares is refused, not dropped, so a misspelt
 group never leaves a check unseen; so are a product with no `asymptote.toml` and a product left with no group to run.
-On pull requests and manual dispatch, `check.yml` runs the full Linux suites and cross-OS
-`test-default` and `test-bdd`, plus `api` on macOS when applicable.
-`nightly.yml` runs only `tool-audit`, `32bit`, `cpu-instructions`, `benchmarks` and `mutants`.
+Nightly verification suites opt in product by product. Their groups may be absent from every manifest.
 """
 
 from __future__ import annotations
@@ -19,13 +17,16 @@ if typing.TYPE_CHECKING:
     from ci.groups.manifest.interface import Manifest
 
 
-# Only slow product suites run here. The merge gate runs in `check.yml`.
-NIGHTLY_ROWS: tuple[tuple[str, str, str], ...] = (
-    ("ubuntu-26.04", "32bit", "32bit"),
+# Runner, Asymptote group and installer profile. Each suite gets an independent row.
+NIGHTLY_ROWS = (
+    ("ubuntu-26.04", "32bit", "full"),
     ("ubuntu-26.04-arm", "cpu-instructions", "cpu-instructions"),
-    ("ubuntu-26.04", "benchmarks", "benchmarks"),
-    ("ubuntu-26.04", "mutants", "mutants"),
+    ("ubuntu-26.04", "benchmarks", "full"),
+    ("ubuntu-26.04", "mutants", "full"),
+    ("ubuntu-26.04", "model-check", "model-check"),
+    ("ubuntu-26.04", "fuzz", "fuzz"),
 )
+OPT_IN = {"model-check", "fuzz"}
 
 
 class Refused(Exception):
@@ -70,46 +71,31 @@ class UseCase:
         if product and product not in PRODUCTS:
             raise Refused(f"{product} is not a product: {', '.join(PRODUCTS)}")
         targets = (product,) if product else PRODUCTS
-        result: list[dict[str, str]] = [
+        result = [
             {
                 "label": "root",
                 "product": "root",
                 "runner": "ubuntu-26.04",
                 "group": "tool-audit",
                 "root": ".",
+                "profile": "full",
+                "selector": "--groups=tool-audit",
             }
         ]
-        all_asked = tuple(dict.fromkeys(group for _, groups_csv, _ in NIGHTLY_ROWS for group in groups_csv.split(",")))
         for each in targets:
-            # Validate every group referenced by NIGHTLY_ROWS through `self.run()`,
-            # so a typo in the table raises `Refused` instead of silently dropping checks.
-            kept = set(self.run(Request(each, all_asked)))
-            for runner, groups_csv, label in NIGHTLY_ROWS:
-                requested = tuple(groups_csv.split(","))
-                matched = tuple(group for group in requested if group in kept)
-                if matched == ("mutants",):
-                    tools = self.manifest.tools(each, "mutants")
-                    if not tools or not all(tools) or len(tools) != len(set(tools)):
-                        raise Refused(f"{each} needs distinct tool ids in mutants")
-                    for tool in tools:
-                        result.append(
-                            {
-                                "label": f"{each}-{tool.replace('/', '-')}",
-                                "product": each,
-                                "runner": runner,
-                                "group": "mutants",
-                                "tool": tool,
-                                "root": f"projects/{each}",
-                            }
-                        )
-                elif matched:
-                    result.append(
-                        {
-                            "label": f"{each}-{label}",
-                            "product": each,
-                            "runner": runner,
-                            "group": ",".join(matched),
-                            "root": f"projects/{each}",
-                        }
-                    )
+            declared = self.manifest.groups(each) or ()
+            asked = tuple(group for _, group, _ in NIGHTLY_ROWS if group not in OPT_IN or group in declared)
+            kept = self.run(Request(each, asked))
+            for runner, group, profile in NIGHTLY_ROWS:
+                if group not in kept:
+                    continue
+                row = {"product": each, "runner": runner, "group": group, "root": f"projects/{each}", "profile": profile}
+                if group != "mutants":
+                    result.append(dict(row, label=f"{each}-{group}", selector=f"--groups={group}"))
+                    continue
+                tools = self.manifest.tools(each, group)
+                if not tools or not all(tools) or len(tools) != len(set(tools)):
+                    raise Refused(f"{each} needs distinct tool ids in mutants")
+                for tool in tools:
+                    result.append(dict(row, label=f"{each}-{tool.replace('/', '-')}", tool=tool, selector=f"--tool={tool}"))
         return tuple(result)

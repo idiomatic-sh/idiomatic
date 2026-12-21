@@ -1,3 +1,7 @@
+## 0.3.9
+
+Require the `model-check` and `fuzz` runners and their tests. Check that each suite runs only for products that declare it.
+
 ## 0.3.8
 
 Require exactly check.yml, nightly.yml and release.yml. Keep the independent test suites and nightly audits, and remove workflow baseline seeding.

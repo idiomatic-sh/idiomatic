@@ -10,7 +10,7 @@ path = "tastemaker"
 global-tool-dependencies = "0.1.1"
 
 [packages."idiomatic.arch".specs]
-ci = "0.3.8"
+ci = "0.3.9"
 global-instrumentation = "0.1.1"
 profiler-tool = "0.1.0"
 replay-runner = "0.2.6"

@@ -28,7 +28,8 @@ ROOT = Path(__file__).resolve().parents[1]
 DIRECTORY = ROOT / ".github/workflows"
 WORKFLOWS = sorted(DIRECTORY.glob("*.yml"))
 
-NIGHTLY_CHECK = 'asymptote check --format github --root "$ROOT" --groups "$GROUP" ${TOOL:+--tool "$TOOL"}'
+NIGHTLY_INSTALL = 'uv run --script tools/install.py --profile "$PROFILE" --no-build'
+NIGHTLY_CHECK = 'asymptote check --format github --root "$ROOT" "$SELECTOR"'
 
 # The one command a job's checks are, with optional format, timings, root, groups (plain or quoted), and --diff <rev>.
 CHECK = re.compile(
@@ -270,6 +271,15 @@ def test_every_cargo_step_has_sccache_or_disables_the_wrapper() -> None:
             for step in job["steps"]:
                 command = step.get("run", "")
                 action = step.get("uses", "")
+                if command == NIGHTLY_INSTALL:
+                    assert path.name == "nightly.yml" and step["env"]["PROFILE"] == "${{ matrix.profile }}"
+                    profiles = {row["profile"] for row in groups_composition.build().nightly_rows()} | {"model-check", "fuzz"}
+                    assert "if" not in step and not step.get("continue-on-error")
+                    for profile in profiles:
+                        archives = install.PROFILES[profile].archives
+                        assert archives is None or "sccache" in archives
+                    installed = True
+                    continue
                 if SETUP.fullmatch(command) and "tools/install.py" in command:
                     args = install.parse(command.split()[4:])
                     profile = install.PROFILES[args.profile]
@@ -610,6 +620,24 @@ def test_check_yml_is_a_parallel_product_scoped_gate() -> None:
     ]
 
 
+def test_nightly_verification_requires_product_opt_in() -> None:
+    rows = groups_composition.build().nightly_rows("all")
+    for product in PRODUCTS:
+        tools = tomllib.loads(read(ROOT / "projects" / product / "asymptote.toml"))["tools"]
+        for group, script in (("model-check", "model_check.py"), ("fuzz", "fuzz_check.py")):
+            declared = [tool for tool in tools if group in tool["groups"]]
+            runners = [tool for tool in tools if any(Path(arg).name == script for arg in tool["run"])]
+            assert declared == runners, (product, group)
+            selected = [row for row in rows if row["product"] == product and row["group"] == group]
+            assert len(selected) == len(declared) <= 1
+            if declared:
+                assert declared[0]["groups"] == [group]
+                assert declared[0]["run"] == ["python3", f"../../ci/scripts/checks/{script}"]
+                assert selected[0]["profile"] == group
+                assert selected[0]["selector"] == f"--groups={group}"
+                assert selected[0]["runner"] == "ubuntu-26.04"
+
+
 def test_nightly_runs_only_tool_audits_at_the_root() -> None:
     rows = groups_composition.build().nightly_rows("all")
     assert [(row["group"], row.get("tool")) for row in rows if row["root"] == "."] == [("tool-audit", None)]
@@ -627,8 +655,13 @@ def test_nightly_yml_covers_only_nightly_exclusive_checks() -> None:
     assert on["schedule"] == [{"cron": "0 3 * * *"}]
     assert "workflow_dispatch" in on
     assert list(workflow["jobs"]) == ["groups", "check"]
-    assert [step["run"] for step in workflow["jobs"]["groups"]["steps"] if "run" in step] == [
-        "uv run ci/groups/command.py --nightly-rows --product=${{ inputs.product || 'all' }}"
+    planner, = [step for step in workflow["jobs"]["groups"]["steps"] if "run" in step]
+    assert planner["run"] == 'uv run ci/groups/command.py --nightly-rows --product="$INPUT_PRODUCT"'
+    assert planner["env"] == {"INPUT_PRODUCT": "${{ inputs.product }}"}
+    job = workflow["jobs"]["check"]
+    assert job["strategy"] == {"fail-fast": False, "matrix": {"include": "${{ fromJSON(needs.groups.outputs.rows) }}"}}
+    assert [step["run"] for step in job["steps"] if "run" in step] == [
+        "rustup toolchain install", NIGHTLY_INSTALL, NIGHTLY_CHECK,
     ]
     rows = groups_composition.build().nightly_rows("all")
     assert {row["product"] for row in rows} == {"root", *PRODUCTS}
@@ -636,8 +669,8 @@ def test_nightly_yml_covers_only_nightly_exclusive_checks() -> None:
     assert runners == {"ubuntu-26.04", "ubuntu-26.04-arm"}
     cache, = [step for step in workflow["jobs"]["check"]["steps"] if step.get("uses", "").startswith("Swatinem/rust-cache@")]
     assert cache["with"]["save-if"] == "${{ matrix.group != 'mutants' }}"
-    groups = {g for row in rows for g in row["group"].split(",")}
-    assert groups == {
+    groups = {row["group"] for row in rows}
+    assert groups - {"model-check", "fuzz"} == {
         "tool-audit",
         "32bit",
         "cpu-instructions",
@@ -648,7 +681,9 @@ def test_nightly_yml_covers_only_nightly_exclusive_checks() -> None:
     assert ryo_32bit["group"] == "32bit"
     ryo_cpu = next(row for row in rows if row["label"] == "ryo-cpu-instructions")
     assert ryo_cpu["runner"] == "ubuntu-26.04-arm"
-    assert ryo_cpu["group"] == "cpu-instructions"
+    assert ryo_cpu["group"] == ryo_cpu["profile"] == "cpu-instructions"
+    for row in rows:
+        assert row["selector"] == (f"--tool={row['tool']}" if row["group"] == "mutants" else f"--groups={row['group']}")
     for product in PRODUCTS:
         product_mutants = [row["tool"] for row in rows if row["product"] == product and row["group"] == "mutants"]
         declared_mutants = [
@@ -661,13 +696,36 @@ def test_nightly_yml_covers_only_nightly_exclusive_checks() -> None:
         {
             "env": {
                 "ROOT": "${{ matrix.root }}",
-                "GROUP": "${{ matrix.group }}",
-                "TOOL": "${{ matrix.tool }}",
+                "SELECTOR": "${{ matrix.selector }}",
             },
             "run": NIGHTLY_CHECK,
         }
     ]
-    assert any("valgrind" in str(step.get("run", "")) for step in workflow["jobs"]["check"]["steps"])
+
+
+def test_nightly_verification_caches_and_crash_upload_are_scoped() -> None:
+    job = yaml.safe_load(read(DIRECTORY / "nightly.yml"))["jobs"]["check"]
+    steps = job["steps"]
+    setup, = [step for step in steps if step.get("run") == NIGHTLY_INSTALL]
+    caches = {step["with"]["path"]: step for step in steps if step.get("uses", "").startswith("actions/cache@")}
+    assert job["env"]["MODEL_CHECK_HOME"] == "~/.cache/idiomatic/model-check"
+    model_check = caches["${{ env.MODEL_CHECK_HOME }}"]
+    assert model_check["if"] == "matrix.group == 'model-check'"
+    assert model_check["with"]["key"].startswith("model-check-")
+    assert "hashFiles('tools/install.py')" in model_check["with"]["key"]
+    assert "restore-keys" not in model_check["with"]
+    assert steps.index(model_check) < steps.index(setup)
+    corpus = caches["${{ matrix.root }}/fuzz/corpus"]
+    assert corpus["if"] == "matrix.group == 'fuzz'"
+    prefix = corpus["with"]["restore-keys"]
+    assert prefix == "fuzz-corpus-${{ matrix.product }}-"
+    assert corpus["with"]["key"] == prefix + "${{ github.run_id }}-${{ github.run_attempt }}"
+    upload, = [step for step in steps if step.get("with", {}).get("path") == "${{ matrix.root }}/fuzz/artifacts"]
+    assert upload["uses"].startswith(UPLOAD)
+    assert upload["if"] == "failure() && matrix.group == 'fuzz'"
+    assert "matrix.product" in upload["with"]["name"]
+    check, = [step for step in steps if step.get("run") == NIGHTLY_CHECK]
+    assert steps.index(corpus) < steps.index(check) < steps.index(upload)
 
 
 class Changed:
@@ -1303,7 +1361,7 @@ def test_every_job_using_full_profile_sets_up_node_first() -> None:
         workflow = yaml.safe_load(read(path))
         for name, defined in workflow["jobs"].items():
             steps = defined.get("steps", [])
-            has_full = any("--profile full" in str(step.get("run", "")) for step in steps)
+            has_full = any("--profile full" in step.get("run", "") or step.get("run") == NIGHTLY_INSTALL for step in steps)
             if has_full:
                 assert any(step.get("uses", "").startswith("actions/setup-node@") for step in steps), f"{path.name}:{name}"
 
