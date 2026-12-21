@@ -1,4 +1,4 @@
-description = "Limit the type parameters of production structs by role and name."
+description = "Limit the type parameters of production structs and enums by role and name."
 why = "Each generic collaborator multiplies the nested concrete type in caller symbols and debug information. Put dependencies behind associated types on one environment. Count direct Rust type parameters, including defaults, independently of lifetimes, const parameters and bounds."
 
 query = '''
@@ -7,11 +7,11 @@ param max-data-params: integer;
 let tree-nodes = select id, kind from "syntax-tree" where text = "";
 let generic-lists = select * from tree-nodes where kind = "generic-param-list";
 let type-param-nodes = select * from tree-nodes where kind = "type-param";
-let struct-list-edges = select l."id" as "struct", r."child" as "child" from "defines" as l join "syntax-child" as r on l."id" = r."parent" where l."kind" = "struct";
+let declarations = select id, file, span, name from "defines" where glob_any(kind, "{struct,enum}");
+let struct-list-edges = select l."id" as "struct", r."child" as "child" from declarations as l join "syntax-child" as r on l."id" = r."parent";
 let struct-lists = select l."struct" as "struct", r."id" as "list" from struct-list-edges as l join generic-lists as r on l."child" = r."id";
 let struct-param-edges = select l."struct" as "struct", r."child" as "child" from struct-lists as l join "syntax-child" as r on l."list" = r."parent";
 let type-params = select l."struct" as "struct", r."id" as "param" from struct-param-edges as l join type-param-nodes as r on l."child" = r."id";
-let declarations = select id, file, span, name from "defines" where kind = "struct";
 let test-only = select declaration as id from "decorates" where target = "cfg" and matches(arguments, "^\s*test\s*$");
 let nested = axis(from=test-only, relation="syntax-child", direction=descendant, domain=declarations);
 let test-items = select related as id from nested;
@@ -19,7 +19,7 @@ let excluded = union(left=test-only, right=test-items);
 let production = antijoin(left=declarations, right=excluded, left-on=["id"], right-on=["id"]);
 let counts = group-count(from=type-params, keys=["struct"], count="params", distinct="param");
 let measured = select l.id as id, l.file as file, l.span as span, l.name as name, r.params as params from production as l join counts as r on l.id = r."struct";
-let components = select * from measured where matches(file, "(^|/)(service|use_case|adapter|factory)[.]rs$") or glob_any(name, "{*Service,*UseCaseImpl,*Adapter,*Env,*Kit,*Ports,*Parts,*Wiring,*Policies}");
+let components = select * from measured where matches(file, "(^|/)(service|use_case|adapter|factory|composition)[.]rs$") or glob_any(name, "{*Service,*UseCaseImpl,*Adapter,*Env,*Kit,*Ports,*Parts,*Wiring,*Policies}");
 let data = antijoin(left=measured, right=components, left-on=["id"], right-on=["id"]);
 let services = extend(from=components, values={"maximum": $max-service-params});
 let values = extend(from=data, values={"maximum": $max-data-params});
@@ -30,7 +30,7 @@ emit findings subject "file" key("span");
 
 [params]
 max-service-params = { type = "integer", description = "Maximum for component roles and collaborator bundles." }
-max-data-params = { type = "integer", description = "Maximum for other structs, including passive data." }
+max-data-params = { type = "integer", description = "Maximum for other structs and enums, including passive data." }
 
 [diagnostic]
 primary = "span"
@@ -39,7 +39,7 @@ help = "Group collaborators under one E: <Stem>Env with associated types. Bind t
 
 [given]
 include = ["**/src/**/*.rs"]
-exclude = ["**/*_test.rs", "**/test.rs", "**/*_test/**", "**/tests/**", "**/fixtures.rs", "**/fixtures/**", "**/benches/**"]
+exclude = ["**/*_test.rs", "**/test.rs", "**/*_test/**", "**/tests/**", "**/benches/**"]
 params = { max-service-params = 2, max-data-params = 3 }
 
 [[scenarios]]
@@ -124,11 +124,34 @@ then.findings = [{ path = "src/types.rs", line = 1 }]
 
 [[scenarios]]
 id = "test-scope"
-scenario = "Production placement excludes fixtures, benches, sibling proofs and inline test items."
+scenario = "Production placement excludes test fixtures, benches, sibling proofs and inline test items."
 given.files.'src/service_test.rs' = 'struct FakeService<A, B, C>(A, B, C);'
-given.files.'src/fixtures/service.rs' = 'struct Fake<A, B, C>(A, B, C);'
+given.files.'src/tree_test/fixtures/service.rs' = 'struct Fake<A, B, C>(A, B, C);'
 given.files.'benches/src/service.rs' = 'struct Bench<A, B, C>(A, B, C);'
 given.files.'src/service.rs' = '''
 #[cfg(test)] struct Fake<A, B, C>(A, B, C);
 #[cfg(test)] mod tests { struct Other<A, B, C>(A, B, C); }
 '''
+
+[[scenarios]]
+id = "enum-bundles"
+scenario = "Component and data limits apply to enums too."
+given.files.'src/types.rs' = '''
+enum QueryPorts<P, H, F, D, B, I> { All(P, H, F, D, B, I) }
+enum Row<A, B, C, D> { Data(A, B, C, D) }
+enum Value<A, B, C> { Data(A, B, C) }
+'''
+then.findings = [{ path = "src/types.rs", line = 1 }, { path = "src/types.rs", line = 2 }]
+
+[[scenarios]]
+id = "composition-and-production-fixtures"
+scenario = "Composition and production fixture modules cannot hide collaborator bundles."
+given.files.'src/run/composition.rs' = 'struct Inputs<A, B, C>(A, B, C);'
+given.files.'src/fixtures/adapter.rs' = 'struct Inputs<A, B, C>(A, B, C);'
+given.files.'src/fixtures.rs' = 'enum InputsKit<A, B, C> { All(A, B, C) }'
+given.files.'src/tests/fixtures/adapter.rs' = 'struct Inputs<A, B, C>(A, B, C);'
+then.findings = [
+  { path = "src/run/composition.rs", line = 1 },
+  { path = "src/fixtures/adapter.rs", line = 1 },
+  { path = "src/fixtures.rs", line = 1 },
+]

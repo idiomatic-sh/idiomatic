@@ -1,7 +1,7 @@
 description = "Views expose immutable reads on data without collaborators, shared state or host access."
 why = """
 A view can project a field, index a slice or search borrowed data directly. Effects, caches, instrumentation and reusable buffers belong in a service.
-Use &self on existing data. For self by value, derive or implement Copy on the view struct here so the receiver can be checked against its own declaration.
+Use &self on existing data. For self by value, unconditionally derive or implement Copy on the view struct here so the receiver can be checked against its own declaration.
 Checks written Rust syntax, including names at import sites. Macro expansion, remote aliases and the effects of called code require separate review.
 """
 
@@ -20,10 +20,13 @@ let shared = select l.method as method from plain as l join words as r on l.id =
 let derives = select occurrence as id, declaration from "decorates" where target = "derive";
 let copy-tokens = select id from tokens where text = "Copy" and kind = "ident";
 let copies = axis(from=derives, relation="syntax-child", direction=descendant, domain=copy-tokens);
-let structs = select id, file, name from "defines" where kind = "struct";
+let conditional = select declaration as id from "decorates" where glob_any(target, "{cfg,cfg_attr}");
+let struct-sites = select id, file, name from "defines" where kind = "struct";
+let structs = antijoin(left=struct-sites, right=conditional, left-on=["id"], right-on=["id"]);
 let derived = select l.file as file, l.name as name from structs as l join copies as r on l.id = r.declaration;
 let implementations = select id, file, name from "defines" where kind = "implementation";
-let manual = select file, name from implementations where matches(name, "^((::)?(core|std)::marker::)?Copy for ");
+let unconditional = antijoin(left=implementations, right=conditional, left-on=["id"], right-on=["id"]);
+let manual = select file, name from unconditional where matches(name, "^((::)?(core|std)::marker::)?Copy for ");
 let stripped = replace(from=manual, text="name", pattern="^.* for ", replacement="", output="target");
 let implemented = select l.file as file, l.name as name from structs as l join stripped as r on l.file = r.file and l.name = r.target;
 let copy-types = union(left=derived, right=implemented);
@@ -40,36 +43,49 @@ let mutable = select l.file as file, l.span as span from nodes as l join words a
 let bad-borrows = extend(from=mutable, values={"problem": "exposes a mutable reference"});
 let traits = select file, span from nodes where kind = "trait";
 let bad-traits = extend(from=traits, values={"problem": "defines a trait"});
-let identifiers = select file, span, text from tokens where kind = "ident";
-let names = replace(from=identifiers, text="text", pattern="^r#", replacement="", output="name");
-let ports = select file, span from names where glob_any(name, "{*ServicePort,*OutboundPort,*UseCase,*Service,*Adapter,Instruments}");
+let identifiers = select id, file, span, text from tokens where kind = "ident";
+let names-by-id = replace(from=identifiers, text="text", pattern="^r#", replacement="", output="name");
+let ports = select file, span from names-by-id where glob_any(name, "{*ServicePort,*OutboundPort,*UseCase,*UseCaseImpl,*Env,*Kit,*Service,*Adapter,Instruments}");
 let bad-ports = extend(from=ports, values={"problem": "mentions a collaborator or instrumentation"});
-let state = select file, span from names where glob_any(name, "{Cell,RefCell,OnceCell,OnceLock,LazyCell,LazyLock,Mutex,RwLock,UnsafeCell,Atomic*,Arc,Rc}");
+let state = select file, span from names-by-id where glob_any(name, "{Cell,RefCell,OnceCell,OnceLock,LazyCell,LazyLock,Mutex,RwLock,UnsafeCell,Atomic*,Arc,Rc}");
 let bad-state = extend(from=state, values={"problem": "mentions interior mutability, synchronization or shared ownership"});
 let unsafe-code = select file, span from tokens where text = "unsafe";
 let bad-unsafe = extend(from=unsafe-code, values={"problem": "uses unsafe Rust"});
 let globals = select file, span from nodes where kind = "static";
-let global-macros = select file, span from names where glob_any(name, "{thread_local,lazy_static}");
+let global-macros = select file, span from names-by-id where glob_any(name, "{thread_local,lazy_static}");
 let global-state = union(left=globals, right=global-macros);
 let bad-globals = extend(from=global-state, values={"problem": "introduces global state"});
 
+let name-tokens = select l.parent as parent, r.name as name from "syntax-child" as l join names-by-id as r on l.child = r.id;
+let method-refs = select l.id as call, r.id as id from nodes as l join children as r on l.id = r.parent where l.kind = "method-call-expr" and r.kind = "name-ref";
+let mutators = select l.call as id from method-refs as l join name-tokens as r on l.id = r.parent where glob_any(r.name, "{set,replace,take,borrow_mut,lock,write,fetch_*,store,swap}");
+let receivers-of-mutations = select r.child as id, l.id as call from mutators as l join "syntax-child" as r on l.id = r.parent where r.field = "receiver";
+let self-tokens = select id from tokens where text = "self";
+let self-mutations = axis(from=receivers-of-mutations, relation="syntax-child", direction=descendant, domain=self-tokens);
+let mutations = select r.file as file, r.span as span from self-mutations as l join nodes as r on l.call = r.id;
+let bad-mutations = extend(from=mutations, values={"problem": "mutates or synchronizes state through a shared receiver"});
+
 let refs = select file, span, target from "reference";
 let imports = select file, span, target from "static-import";
+let imported-paths = replace(from=imports, text="target", pattern="r#", replacement="", output="path");
+let hidden = select file, span from imported-paths where matches(path, "^(::)?std(::[*])?$");
 let mentions = union(left=refs, right=imports);
 let paths = replace(from=mentions, text="target", pattern="r#", replacement="", output="path");
-let host = select file, span from paths where matches(path, "^(::)?std::(fs|io|net|process|env|time|thread)(::|$)");
-let hidden = select file, span from "static-import" where matches(target, "^(::)?std(::[*])?$");
-let effects = union(left=host, right=hidden);
-let macros = select id, file, span from nodes where kind = "macro-call";
-let host-names = select id from tokens where kind = "ident" and glob_any(text, "{println,print,eprintln,eprint,dbg,include,include_str,include_bytes,env,option_env}");
-let host-in-macros = axis(from=macros, relation="syntax-child", direction=descendant, domain=host-names);
-let macro-sites = project(from=host-in-macros, columns=["file", "span"]);
+let host = select file, span from paths where matches(path, "^(::)?std::(fs|io|net|process|env|time|thread|path|os|sync::(Once|Condvar|Barrier|mpsc|Weak))(::|$)");
+let externs = select file, span from nodes where kind = "extern-crate";
+let aliases = union(left=hidden, right=externs);
+let effects = union(left=host, right=aliases);
+let macro-paths = select l.file as file, l.span as span, r.id as path from nodes as l join children as r on l.id = r.parent where l.kind = "macro-call" and r.kind = "path";
+let segments = select l.file as file, l.span as span, r.id as segment from macro-paths as l join children as r on l.path = r.parent where r.kind = "path-segment";
+let callees = select l.file as file, l.span as span, r.id as id from segments as l join children as r on l.segment = r.parent where r.kind = "name-ref";
+let macro-sites = select l.file as file, l.span as span from callees as l join name-tokens as r on l.id = r.parent where glob_any(r.name, "{println,print,eprintln,eprint,dbg,include,include_str,include_bytes,env,option_env}");
 let host-effects = union(left=effects, right=macro-sites);
 let bad-host = extend(from=host-effects, values={"problem": "uses or aliases host facilities"});
 let signatures = union(left=bad-receivers, right=bad-borrows);
 let contracts = union(left=bad-traits, right=bad-ports);
 let dependencies = union(left=contracts, right=bad-state);
-let hazards = union(left=bad-unsafe, right=bad-globals);
+let state-effects = union(left=bad-globals, right=bad-mutations);
+let hazards = union(left=bad-unsafe, right=state-effects);
 let external = union(left=hazards, right=bad-host);
 let shape = union(left=signatures, right=dependencies);
 let findings = union(left=shape, right=external);
@@ -497,3 +513,120 @@ id = "print"
 scenario = "A standard output macro is also I/O."
 given.files.'src/tree/view.rs' = 'impl Tree { fn read(&self) { println!("read"); } }'
 then.findings = [{ path = "src/tree/view.rs", line = 1 }]
+
+[[scenarios]]
+id = "pure-macro-arguments"
+scenario = "Only the callee names a host macro. Fields, locals and path qualifiers may share its spelling."
+given.files.'src/tree/view.rs' = '''
+impl Tree {
+    fn render(&self) -> String { format!("{}", self.env) }
+    fn labels(&self, env: usize) -> Vec<usize> { vec![env] }
+    fn keys(&self) { env::list!(print, dbg); }
+}
+'''
+
+[[scenarios]]
+id = "pure-names"
+scenario = "Unrelated paths, similar names, field reads and local iterator operations are pure."
+given.files.'src/tree/view.rs' = '''
+use r#std::cmp::Ordering;
+use crate::path::Key;
+struct Kitten(Envoy, UseCaseInput);
+impl Tree {
+    fn label(&self) -> &str { self.set.get() }
+    fn sample(&self, items: &[u8]) -> usize { items.iter().take(3).count() }
+}
+'''
+
+[[scenarios]]
+id = "conditional-copy"
+scenario = "A conditional implementation cannot prove that a receiver is Copy in every build."
+given.files.'src/tree/view.rs' = '''
+struct Never;
+#[cfg(any())] impl Copy for Never {}
+impl Never { fn read(self) {} }
+struct Sometimes;
+#[cfg(not(test))] impl Copy for Sometimes {}
+impl Sometimes { fn read(self) {} }
+'''
+then.findings = [{ path = "src/tree/view.rs", line = 3 }, { path = "src/tree/view.rs", line = 6 }]
+
+[[scenarios]]
+id = "hidden-host"
+scenario = "Extern crates and raw identifiers cannot hide host access."
+given.files.'src/tree/view.rs' = '''
+extern crate std as host;
+use r#std as system;
+use r#std::r#path::Path;
+impl Tree { fn dump(&self) { r#println!("read"); } }
+impl Tree { fn log(&self) { ::std::r#eprintln!("read"); } }
+'''
+then.findings = [
+  { path = "src/tree/view.rs", line = 1 },
+  { path = "src/tree/view.rs", line = 2 },
+  { path = "src/tree/view.rs", line = 3 },
+  { path = "src/tree/view.rs", line = 4 },
+  { path = "src/tree/view.rs", line = 5 },
+]
+
+[[scenarios]]
+id = "collaborators"
+scenario = "Use case implementations, environments and kits carry capabilities."
+given.files.'src/tree/view.rs' = '''
+struct Runner(ReadUseCaseImpl);
+struct Query<E: ReadEnv>(E);
+use other::ProdKit as Inputs;
+'''
+then.findings = [
+  { path = "src/tree/view.rs", line = 1 },
+  { path = "src/tree/view.rs", line = 2 },
+  { path = "src/tree/view.rs", line = 3 },
+]
+
+[[scenarios]]
+id = "host-paths"
+scenario = "Filesystem paths, operating system APIs and synchronization belong outside views."
+given.files.'src/tree/view.rs' = '''
+use std::path::Path;
+use std::os::unix::fs::MetadataExt;
+use std::sync::Once as LocalOnce;
+use std::sync::Condvar as LocalCondvar;
+use std::sync::Barrier as LocalBarrier;
+use std::sync::mpsc as Localmpsc;
+use std::sync::Weak as LocalWeak;
+'''
+then.findings = [
+  { path = "src/tree/view.rs", line = 1 },
+  { path = "src/tree/view.rs", line = 2 },
+  { path = "src/tree/view.rs", line = 3 },
+  { path = "src/tree/view.rs", line = 4 },
+  { path = "src/tree/view.rs", line = 5 },
+  { path = "src/tree/view.rs", line = 6 },
+  { path = "src/tree/view.rs", line = 7 },
+]
+
+[[scenarios]]
+id = "shared-mutation"
+scenario = "A shared borrow does not make hidden state changes or synchronization pure."
+given.files.'src/tree/view.rs' = '''
+impl Tree { fn run(&self) { self.data.set(1); } }
+impl Tree { fn run(&self) { self.data.replace(1); } }
+impl Tree { fn run(&self) { self.data.take(); } }
+impl Tree { fn run(&self) { self.data.borrow_mut(); } }
+impl Tree { fn run(&self) { self.data.lock(); } }
+impl Tree { fn run(&self) { self.data.write(); } }
+impl Tree { fn run(&self) { self.data.fetch_add(1, order); } }
+impl Tree { fn run(&self) { self.data.store(1, order); } }
+impl Tree { fn run(&self) { self.data.swap(1, order); } }
+'''
+then.findings = [
+  { path = "src/tree/view.rs", line = 1 },
+  { path = "src/tree/view.rs", line = 2 },
+  { path = "src/tree/view.rs", line = 3 },
+  { path = "src/tree/view.rs", line = 4 },
+  { path = "src/tree/view.rs", line = 5 },
+  { path = "src/tree/view.rs", line = 6 },
+  { path = "src/tree/view.rs", line = 7 },
+  { path = "src/tree/view.rs", line = 8 },
+  { path = "src/tree/view.rs", line = 9 },
+]

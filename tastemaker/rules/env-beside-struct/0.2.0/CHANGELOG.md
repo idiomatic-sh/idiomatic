@@ -1,12 +1,12 @@
+# env-beside-struct
+
 ## 0.2.0
 
-Support adapters and limit environment witnesses to two type parameters, including PhantomData carriers.
+Support adapters and limit generic witnesses to two type parameters on declarations and implementations. Reject tuple and nested generic targets. Limit each environment to six associated types by default.
 
 ## 0.1.1
 
 - Replace RyoQL `in [...]` list membership with `glob_any` for published tm 0.1.4 compatibility.
-
-# env-beside-struct
 
 ## 0.1.0
 

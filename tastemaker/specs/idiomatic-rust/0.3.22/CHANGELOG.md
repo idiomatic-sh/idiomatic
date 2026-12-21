@@ -1,6 +1,6 @@
 ## 0.3.22
 
-Limit production structs to two component parameters or three data parameters. Check environment witnesses and prevent inline modules in view roles.
+Allow integration tests to import public views. Limit production structs and enums to two component parameters or three data parameters. Cap environments at six associated types, check witnesses and prevent inline modules in view roles.
 
 ### Adoption
 

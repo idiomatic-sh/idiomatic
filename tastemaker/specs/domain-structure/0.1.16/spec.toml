@@ -5,12 +5,12 @@ specs = [
   { spec = "idiomatic.arch/concept@0.3.20", include = ["src/{concept}"], description = "Each concept contributes its own named responsibilities." },
 ]
 templates = [
-  { template = "idiomatic.arch/concept-module@0.1.2", file = "src/{concept:dir}.rs", description = "The concept declares its role modules." },
+  { template = "idiomatic.arch/concept-module@0.1.3", file = "src/{concept:dir}.rs", description = "The concept declares its role modules." },
 ]
 rules = [
-  { rule = "idiomatic.arch/max-struct-type-params@0.1.0", include = ["src/**/*.rs"], exclude = ["**/*_test.rs", "**/test.rs", "**/*_test/**", "**/tests/**", "**/fixtures.rs", "**/fixtures/**", "**/benches/**"], params = { max-service-params = 2, max-data-params = 3 }, description = "Bound collaborator lists and passive data generics in production." },
+  { rule = "idiomatic.arch/max-struct-type-params@0.1.0", include = ["src/**/*.rs"], exclude = ["**/*_test.rs", "**/test.rs", "**/*_test/**", "**/tests/**", "**/benches/**"], params = { max-service-params = 2, max-data-params = 3 }, description = "Bound collaborator lists and passive data generics in production." },
   { rule = "idiomatic.arch/view-purity@0.1.0", include = ["src/**/view.rs"], description = "Views read immutable data without capabilities, shared state or effects." },
-  { rule = "idiomatic.arch/env-beside-struct@0.2.0", include = ["src/**/*.rs"], exclude = ["**/tests/fixtures/**"], description = "Place one environment beside its owner and keep witnesses small." },
+  { rule = "idiomatic.arch/env-beside-struct@0.2.0", include = ["src/**/*.rs"], exclude = ["**/*_test.rs", "**/test.rs", "**/*_test/**", "**/tests/**", "**/benches/**"], params = { max-env-members = 6 }, description = "Place one environment beside its owner and keep witnesses small." },
   { rule = "idiomatic.arch/unfilled-scaffold@0.1.1", include = [{ placed-by = "concept-module" }], description = "Remove scaffold guidance from each concept module." },
   { rule = "idiomatic.arch/factory-calls@0.1.0", include = ["src/*/factory.rs", "src/*/concepts/*/factory.rs", "src/*/collections/*/*/factory.rs"], description = "Bind the supplied collaborators without constructing another component." },
   { rule = "idiomatic.arch/factory-forwarding@0.1.0", include = ["src/factory.rs"], description = "Only the external caller selects collaborators. Forward every input to the owning component factory." },
