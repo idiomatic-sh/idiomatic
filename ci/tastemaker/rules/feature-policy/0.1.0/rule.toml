@@ -1,0 +1,29 @@
+description = "Put feature policy or typed inputs in the domain."
+why = "Every discovered instance must be independently complete."
+query = '''
+let roles = capture(from="filesystem.file", path="path", pattern="src/ci/core/{feature}/__init__.py", captures=["feature"]);
+let candidates = capture(from="filesystem.file", path="path", pattern="src/ci/core/{feature}/domain/{policy}/service.py", captures=["feature", "policy"]);
+let required = select * from candidates where policy != "__init__";
+let violations = antijoin(left=roles, right=required, left-on=["feature"], right-on=["feature"]);
+emit violations subject "path" key("path");
+'''
+
+[diagnostic]
+primary = "path"
+message = "Incomplete feature at `{path}`."
+help = "Put feature policy or typed inputs in the domain."
+
+[given]
+include = ["src/ci/core/*/__init__.py", "src/ci/core/*/domain/*/service.py"]
+files."src/ci/core/reviews/__init__.py" = ""
+
+[[scenarios]]
+id = "complete"
+scenario = "The matching role fulfills the requirement."
+given.files."src/ci/core/reviews/domain/plan/service.py" = "def test_behavior(): assert True"
+
+[[scenarios]]
+id = "missing"
+scenario = "Another feature cannot supply this obligation."
+given.files."src/ci/core/reports/domain/plan/service.py" = "def test_behavior(): assert True"
+then.findings = [{ path = "src/ci/core/reviews/__init__.py" }]

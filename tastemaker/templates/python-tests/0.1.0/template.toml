@@ -1,0 +1,30 @@
+description = "Discover the packaged CI tests from the repository root."
+why = "Repository-wide pytest runs must collect the feature proofs without collecting unrelated fixture code."
+content = '''
+# Limit discovery from the repository root to the CI package.
+[pytest]
+testpaths = ["ci"]
+pythonpath = ["."]
+addopts = ["--import-mode=importlib", "-p", "no:cacheprovider"]
+python_classes = []
+'''
+
+[given]
+file = "pytest.toml"
+
+[[scenarios]]
+id = "configured"
+scenario = "The repository collects CI tests."
+given.files."pytest.toml" = '''
+# Limit discovery from the repository root to the CI package.
+[pytest]
+testpaths = ["ci"]
+pythonpath = ["."]
+addopts = ["--import-mode=importlib", "-p", "no:cacheprovider"]
+python_classes = []
+'''
+
+[[scenarios]]
+id = "missing"
+scenario = "Require the root discovery configuration."
+then.findings = [{ rule = "#count", path = "tastemaker.toml" }]

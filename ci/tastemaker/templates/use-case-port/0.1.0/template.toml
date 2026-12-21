@@ -1,0 +1,22 @@
+description = "The UseCasePort operation."
+why = "Keep every operation on one interface and method convention."
+content = '''
+from typing import Protocol
+
+
+class UseCasePort(Protocol):
+    def run(self, request): ...
+'''
+
+[given]
+file = "interface.py"
+
+[[scenarios]]
+id = "canonical"
+scenario = "The operation declares its role."
+given.files."interface.py" = "from typing import Protocol\n\n\nclass UseCasePort(Protocol):\n    def run(self, request): ..."
+
+[[scenarios]]
+id = "absent"
+scenario = "Reject a missing role."
+then.findings = [{ rule = "#count", path = "tastemaker.toml" }]

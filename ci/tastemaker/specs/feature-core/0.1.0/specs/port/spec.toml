@@ -1,0 +1,13 @@
+description = "One outbound capability."
+why = "Every capability owns its contract, even before a provider exists."
+templates = [
+  { template = "idiomatic.ci/feature-interface@0.1.0", file = "interface.py", description = "Contract owned by the feature." },
+  { alias = "port", template = "idiomatic.ci/package@0.1.0", file = "__init__.py", count = { min = 0, max = 1 }, params = { role = "Outbound capability." }, description = "A capability package." },
+  { alias = "adapters", template = "idiomatic.ci/package@0.1.0", file = "adapters/__init__.py", count = { min = 0, max = 1 }, params = { role = "Tool adapters." }, description = "Implementations of one port." },
+  { alias = "types", template = "idiomatic.ci/package@0.1.0", file = "types.py", params = { role = "Implement types." }, description = "The types role." },
+  { alias = "errors", template = "idiomatic.ci/package@0.1.0", file = "errors.py", params = { role = "Implement errors." }, description = "The errors role." },
+  { alias = "contract", template = "idiomatic.ci/behavior@0.1.0", file = "fixtures/contract.py", description = "The contract role." },
+  { alias = "fake", template = "idiomatic.ci/package@0.1.0", file = "fixtures/fake.py", params = { role = "Implement fake." }, description = "The fake role." },
+  { alias = "fake-test", template = "idiomatic.ci/proof@0.1.0", file = "fixtures/fake_test.py", description = "The fake-test role." },
+  { alias = "init", template = "idiomatic.ci/package@0.1.0", file = "fixtures/__init__.py", params = { role = "Implement init." }, count = { min = 0, max = 1 }, description = "The init role." },
+]

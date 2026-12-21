@@ -1,0 +1,30 @@
+description = "Exercise the provider through the shared contract."
+why = "Both the fake and each adapter must pass the same checker."
+params.contract.type = "string"
+content = '''
+from __future__ import annotations
+
+from {{ contract }} import assert_contract
+
+
+def test_contract() -> None:
+    # tastemaker-delete: Construct the provider and run assert_contract.
+    """Run the port contract."""
+'''
+
+[given]
+params.contract = ".contract"
+file = "fixtures/fake_test.py"
+
+[[scenarios]]
+id = "present"
+scenario = "The required declaration is present."
+given.files."fixtures/fake_test.py" = '''
+from .contract import assert_contract
+def test_contract(): assert_contract(port)
+'''
+
+[[scenarios]]
+id = "missing"
+scenario = "The role cannot be omitted."
+then.findings = [{ rule = "#count", path = "." }]

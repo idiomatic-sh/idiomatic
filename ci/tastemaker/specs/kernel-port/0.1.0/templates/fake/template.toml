@@ -1,0 +1,29 @@
+description = "An in-memory port implementation."
+why = "Use controlled inputs with the same failure behavior."
+params.library.type = "string"
+content = '''
+from __future__ import annotations
+
+from ..interface import {{ library | pascal }}OutboundPort
+
+
+class Fake{{ library | pascal }}({{ library | pascal }}OutboundPort):
+    # tastemaker-delete: Implement the port in memory.
+    """In-memory {{ library }}."""
+'''
+
+[given]
+file = "fixtures/fake.py"
+params.library = "store"
+
+[[scenarios]]
+id = "present"
+scenario = "The required declaration is present."
+given.files."fixtures/fake.py" = '''
+class FakeStore: pass
+'''
+
+[[scenarios]]
+id = "missing"
+scenario = "The role cannot be omitted."
+then.findings = [{ rule = "#count", path = "." }]

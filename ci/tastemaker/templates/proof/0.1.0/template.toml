@@ -1,0 +1,19 @@
+description = "A behavioral proof beside the production role."
+why = "A missing or empty test cannot establish substitutability."
+content = '''
+{% if scaffold | default(false) %}# tastemaker-delete: Exercise the real entry with independent expectations and failure cases.
+{% endif %}"""Behavioral tests."""
+'''
+
+[given]
+file = "proof_test.py"
+
+[[scenarios]]
+id = "present"
+scenario = "The role can contain a behavior test."
+given.files."proof_test.py" = "def test_contract(): assert True"
+
+[[scenarios]]
+id = "missing"
+scenario = "A missing file is rejected."
+then.findings = [{ rule = "#count", path = "tastemaker.toml" }]

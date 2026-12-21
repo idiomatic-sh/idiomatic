@@ -1,0 +1,33 @@
+description = "Name command operations for the user's intent."
+why = "Names in the public command vocabulary must remain portable across providers."
+
+query = '''
+let reserved = select file, span, text from "syntax-tree" where matches(text, "^[^a-zA-Z0-9](?:[a-z0-9]+[_-])*(?i:check|nightly|asymptote|kani|betterleaks|cargo|nextest|dylint|tastemaker|github|pytest|clippy|commitizen|dhat|git|tm|uv|ruff|pypi|npm|rustup|sccache|zizmor)(?:[_-][a-z0-9]+)*[^a-zA-Z0-9]$");
+emit reserved subject "file" key("span");
+'''
+
+[diagnostic]
+primary = "span"
+message = "Command exposes a provider or schedule name in {text}."
+help = "Name the operation for the capability it provides."
+
+[given]
+include = ["src/ci/cli/*/command.py"]
+
+[[scenarios]]
+id = "portable"
+scenario = "Commands name operations, adapters name providers."
+given.files."src/ci/cli/unit_test/command.py" = "jobs.add_parser('affected')"
+given.files."src/ci/core/unit_test/outbound/results/adapters/nextest/adapter.py" = "run('nextest')"
+
+[[scenarios]]
+id = "reserved"
+scenario = "An operation may not advertise a schedule or a tool."
+given.files."src/ci/cli/unit_test/command.py" = '''
+jobs.add_parser('nightly')
+jobs.add_parser("cargo-test")
+'''
+then.findings = [
+  { path = "src/ci/cli/unit_test/command.py", line = 1 },
+  { path = "src/ci/cli/unit_test/command.py", line = 2 },
+]

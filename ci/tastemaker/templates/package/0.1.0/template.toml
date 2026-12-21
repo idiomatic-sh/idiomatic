@@ -1,0 +1,20 @@
+description = "A Python package or reserved module with a single responsibility."
+why = "Make the role visible without inventing an API."
+params.role.type = "string"
+content = '''
+"""{{ role }}"""
+'''
+
+[given]
+file = "__init__.py"
+params.role = "CI."
+
+[[scenarios]]
+id = "empty-package"
+scenario = "The package has no implementation."
+given.files."__init__.py" = '"""CI."""'
+
+[[scenarios]]
+id = "missing-package"
+scenario = "The package marker is required."
+then.findings = [{ rule = "#count", path = "tastemaker.toml" }]

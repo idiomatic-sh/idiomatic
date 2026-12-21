@@ -1,0 +1,29 @@
+description = "The consumer-owned outbound port."
+why = "Both providers implement one protocol."
+params.library.type = "string"
+content = '''
+from __future__ import annotations
+
+from typing import Protocol
+
+
+class {{ library | pascal }}OutboundPort(Protocol):
+    # tastemaker-delete: Declare the required operations.
+    """Driven port for {{ library }}."""
+'''
+
+[given]
+file = "interface.py"
+params.library = "store"
+
+[[scenarios]]
+id = "present"
+scenario = "The required declaration is present."
+given.files."interface.py" = '''
+class StoreOutboundPort: pass
+'''
+
+[[scenarios]]
+id = "missing"
+scenario = "The role cannot be omitted."
+then.findings = [{ rule = "#count", path = "." }]

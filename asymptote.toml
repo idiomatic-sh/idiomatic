@@ -105,7 +105,7 @@ groups = ["pull-request"]
 # The message main keeps is a conventional commit (cz.toml). Main takes squash merges alone, so a pull request lands as its title:
 # a pull request's run checks the title, and a push to main the commits it added. Both are read from the event GitHub hands the run
 # ($GITHUB_EVENT_PATH). A run with no event has no message to check.
-run = ["bash", "-c", "uv run ci/scripts/checks/commitizen.py \"${GITHUB_EVENT_PATH:-}\""]
+run = ["uv", "run", "--project", "ci", "--locked", "ci", "lint_code", "messages"]
 timeout-seconds = 300
 
 [[tools]]
@@ -113,22 +113,30 @@ id = "betterleaks"
 groups = ["repository"]
 target = "**"
 # Pre-commit runs this in Asymptote's staged checkout. Other runs scan the working tree.
-run = ["betterleaks", "filesystem", "--no-allow-signatures", "--config", ".betterleaks.toml", "--redact", "--no-banner", "."]
+run = ["uv", "run", "--project", "ci", "--locked", "--quiet", "ci", "secrets", "scan"]
 timeout-seconds = 600
 
 [[tools]]
 id = "betterleaks-commits"
 groups = ["repository-check"]
 # Scan commit messages and patches, including merges. A shallow clone cannot prove the full history clean.
-run = ["bash", "-c", "test \"$(git rev-parse --is-shallow-repository)\" = false || { echo 'Betterleaks needs full history' >&2; exit 2; }; exec betterleaks git --revision HEAD --include merges,commit-messages --no-allow-signatures --config .betterleaks.toml --redact --no-banner ."]
+run = ["uv", "run", "--project", "ci", "--locked", "--quiet", "ci", "secrets", "scan", "--history"]
 timeout-seconds = 600
+
+[[tools]]
+id = "ci-architecture"
+groups = ["repository"]
+target = "**"
+run = ["tm", "check", "--root", "ci", "--format", "sarif"]
+output = "sarif"
+timeout-seconds = 1800
 
 [[tools]]
 id = "ci-tests"
 groups = ["repository-check"]
 # The CI code's own tests. They read the workflows, every product's manifests, the secret scanner's and commit checker's
 # settings, and cargo's metadata of every workspace: the whole tree is their input, so no file they read can change unseen.
-run = ["python3", "ci/scripts/checks/junit_run.py", "pytest", "--quiet", "ci"]
+run = ["uv", "run", "--project", "ci", "--locked", "ci", "unit_test", "results", "python", "--quiet", "ci"]
 output = "junit"
 timeout-seconds = 1800
 

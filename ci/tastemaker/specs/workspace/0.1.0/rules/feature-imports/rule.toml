@@ -1,0 +1,105 @@
+description = "Only a feature and its command can import that feature."
+why = "The source path identifies the owner. Only the dispatcher can select several commands."
+
+# Each component below the feature contributes one allowed dot, including the filename. Two more dots reach ci.
+query = '''
+let sources = capture(from="filesystem.file", path="path", pattern="src/ci/{layer}/{feature}/{*rest}", captures=["layer", "feature", "rest"]);
+let depths = replace(from=sources, text="rest", pattern="[^/]+/?", replacement=".", output="depth");
+let candidates = select file, span, target from "static-import"
+    where matches(file, "^src/ci/(core|cli)/") and file != "src/ci/cli/main.py" and file != "src/ci/cli/__main__.py"
+    and (matches(target, "^ci[.](cli|core)([.]|$)")
+       or matches(target, "^[.]{2,}")
+       or (matches(file, "^src/ci/(core|cli)/__init__[.]py$") and starts_with(target, ".")));
+let imports = replace(from=candidates, text="target", pattern="[^.].*$", replacement="", output="dots");
+let local = select i.file as file, i.span as span from imports as i join depths as s on i.file = s.path
+    where i.target = concat("ci.core.", s.feature) or starts_with(i.target, concat("ci.core.", s.feature, "."))
+       or (starts_with(i.target, ".") and starts_with(s.depth, i.dots))
+       or starts_with(i.target, concat(s.depth, "..kernel."))
+       or (s.layer = "cli" and (i.target = concat("ci.cli.", s.feature) or starts_with(i.target, concat("ci.cli.", s.feature, "."))));
+let forbidden = antijoin(left=imports, right=local, left-on=["file", "span"], right-on=["file", "span"]);
+emit forbidden subject "file" key("span", "target");
+'''
+
+[diagnostic]
+primary = "span"
+message = "Import of `{target}` crosses a feature boundary."
+help = "Use the matching ci.core or ci.cli feature by its absolute name. Share reusable code through ci.kernel."
+
+[given]
+include = ["src/ci/**/*.py"]
+
+[[scenarios]]
+id = "owner"
+scenario = "Any feature can use its own roles and shared kernel contracts."
+given.files."src/ci/cli/publish/command.py" = """
+from . import composition
+from ci.cli.publish import composition as root
+from ci.core.publish import inbound
+"""
+given.files."src/ci/core/publish/inbound/__init__.py" = """
+from ci.core.publish.domain import types
+from ..domain import types
+from ....kernel.diff import interface
+"""
+given.files."src/ci/cli/main.py" = "from ci.cli.publish import command"
+
+[[scenarios]]
+id = "core-siblings"
+scenario = "A relative import, a parent export and a similarly named sibling are all foreign."
+given.files."src/ci/core/unit_test/__init__.py" = "from ci.core import publish as other"
+given.files."src/ci/core/publish/inbound/__init__.py" = "from ...fuzz import domain"
+given.files."src/ci/core/fuzz/__init__.py" = "import ci.core.fuzz_extra"
+given.files."src/ci/core/__init__.py" = "from . import unit_test"
+then.findings = [
+  { path = "src/ci/core/unit_test/__init__.py", line = 1 },
+  { path = "src/ci/core/publish/inbound/__init__.py", line = 1 },
+  { path = "src/ci/core/fuzz/__init__.py", line = 1 },
+  { path = "src/ci/core/__init__.py", line = 1 },
+]
+
+[[scenarios]]
+id = "edge-siblings"
+scenario = "Neither command nor composition may call a sibling edge or wire another core."
+given.files."src/ci/cli/fuzz/command.py" = """
+from .. import unit_test
+import ci.cli.publish.command as publish
+"""
+given.files."src/ci/cli/unit_test/composition.py" = """
+from ci.core.publish import inbound
+from ...core.fuzz import outbound
+"""
+then.findings = [
+  { path = "src/ci/cli/fuzz/command.py", line = 1 },
+  { path = "src/ci/cli/fuzz/command.py", line = 2 },
+  { path = "src/ci/cli/unit_test/composition.py", line = 1 },
+  { path = "src/ci/cli/unit_test/composition.py", line = 2 },
+]
+
+[[scenarios]]
+id = "nested-adapter"
+scenario = "Relative paths may climb to the step or feature but cannot reach a sibling feature."
+given.files."src/ci/core/unit_test/outbound/secrets/adapters/disk/adapter.py" = """
+from ...interface import SecretsOutboundPort
+from ...types import Result
+from ....lint_architecture.errors import LintError
+from .....domain import Key
+from ......publish import domain
+"""
+then.findings = [{ path = "src/ci/core/unit_test/outbound/secrets/adapters/disk/adapter.py", line = 5 }]
+
+[[scenarios]]
+id = "application"
+scenario = "Jobs and services can share operations only within their feature."
+given.files."src/ci/core/fuzz/inbound/use_cases/unit_test/use_case.py" = """
+from ...application.lint_architecture import service
+from ci.core.unit_test.application.lint_architecture import service as other_lint
+"""
+given.files."src/ci/core/unit_test/application/lint_architecture/service.py" = """
+from ci.core.unit_test.application.report import service
+from ...outbound.secrets import interface
+from ....publish.application import report as publish
+"""
+then.findings = [
+  { path = "src/ci/core/fuzz/inbound/use_cases/unit_test/use_case.py", line = 2 },
+  { path = "src/ci/core/unit_test/application/lint_architecture/service.py", line = 3 },
+]

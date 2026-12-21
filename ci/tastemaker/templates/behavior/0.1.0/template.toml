@@ -1,0 +1,21 @@
+description = "Declare the check entry point."
+why = "One predictable entry point keeps configuration and proof discoverable."
+content = """
+def check():
+    # tastemaker-delete: Supply typed inputs and implement check.
+    pass
+"""
+
+[given]
+file = "behavior.py"
+
+[[scenarios]]
+id = "present"
+scenario = "The required entry exists."
+given.files."behavior.py" = "def check(inputs): return inputs"
+
+[[scenarios]]
+id = "missing"
+scenario = "Another name cannot replace the entry."
+given.files."behavior.py" = "def other(): pass"
+then.findings = [{ rule = "#template", path = "behavior.py" }]

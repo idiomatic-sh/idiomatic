@@ -1,0 +1,31 @@
+import pytest
+
+from ci.core.release.domain.publish import service
+from ci.core.release.domain.publish.errors import Refused
+from ci.core.release.domain.publish.types import Product
+
+
+def test_sdk_publication_requires_the_library_package():
+    sdk = Product("demo", "idiomatic-sh-demo-sdk", "1.0.0", "MIT", "", True, None, ())
+    assert service.verified_product([sdk], "refs/tags/idiomatic-sh-demo-v1.0.0") == sdk
+
+
+def test_command_package_is_not_a_library():
+    cmd = Product("demo", "idiomatic-sh-demo", "1.0.0", "MIT", "", True, None, ())
+    with pytest.raises(Refused, match="requires the manifest tag"):
+        service.verified_product([cmd], "refs/tags/idiomatic-sh-demo-v1.0.0")
+
+
+@pytest.mark.parametrize(
+    ("printed", "matches"),
+    [
+        ("tm 0.1.0 (python 0.1.0)\n", True),
+        ("tm 0.1.0 ()\n", True),
+        ("tm 0.1.1 (python 0.1.0)\n", False),
+        ("tm 0.1.0 (python 0.1.0\n", False),
+        ("tm 0.1.0\n", False),
+    ],
+)
+def test_tastemaker_reports_its_version_with_its_provider_catalog(printed, matches) -> None:
+    product = Product("tastemaker", "idiomatic-sh-tastemaker", "0.1.0", "MIT", "", False, "tm", (), True)
+    assert service.version_matches(product, printed) is matches

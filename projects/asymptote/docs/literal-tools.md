@@ -93,7 +93,7 @@ sed -E -i 's/^group = "([^"]+)"$/groups = ["\1"]/' \
 @@ -75 +74,0 @@
 -inputs = [".github"]
 @@ -86 +84,0 @@
--inputs = ["cz.toml", "ci/scripts/checks/commitizen.py"]
+-inputs = ["cz.toml", "ci/src/ci/core/lint_code/outbound/messages/adapters/commitizen/adapter.py"]
 @@ -114 +111,0 @@
 -inputs = ["."]
 --- a/crates/asymptote/asymptote.toml
@@ -103,12 +103,12 @@ sed -E -i 's/^group = "([^"]+)"$/groups = ["\1"]/' \
 @@ -17 +15,0 @@
 -inputs = [".", "../../tastemaker", "../.."]
 @@ -39 +36,0 @@
--inputs = [".", "../../clippy.toml", "../../rust-toolchain.toml", "../../.cargo", "../../ci/scripts/checks/cargo_diagnostics.py"]
+-inputs = [".", "../../clippy.toml", "../../rust-toolchain.toml", "../../.cargo", "../../ci/src/ci/core/lint_code/outbound/diagnostics/adapters/cargo/adapter.py"]
 @@ -47 +43,0 @@
--inputs = [".", "../../clippy.toml", "../../rust-toolchain.toml", "../../.cargo", "../../ci/scripts/checks"]
+-inputs = [".", "../../clippy.toml", "../../rust-toolchain.toml", "../../.cargo", "../../ci/src/ci"]
 @@ -53 +49 @@
--# beyond the workspace (ci/workflows_test.py RUN_TIME_READS), so its inputs name all of that. The BDD runners and the doctests,
-+# beyond the workspace (ci/workflows_test.py RUN_TIME_READS). The BDD runners and the doctests,
+-# beyond the workspace (ci/src/ci/core/changed_scope/workflows_test.py RUN_TIME_READS), so its inputs name all of that. The BDD runners and the doctests,
++# beyond the workspace (ci/src/ci/core/changed_scope/workflows_test.py RUN_TIME_READS). The BDD runners and the doctests,
 @@ -57 +52,0 @@
 -inputs = ["Cargo.toml", "Cargo.lock", ".config", "crates", "../../rust-toolchain.toml", "../../.cargo", ".", "../tastemaker", "../.."]
 @@ -65 +59,0 @@
@@ -120,7 +120,7 @@ sed -E -i 's/^group = "([^"]+)"$/groups = ["\1"]/' \
 @@ -88 +79,0 @@
 -inputs = [".", "../../rust-toolchain.toml", "../../.cargo"]
 @@ -97 +87,0 @@
--inputs = [".", "../../clippy.toml", "../../rust-toolchain.toml", "../../.cargo", "../../ci/scripts/checks/cargo_diagnostics.py"]
+-inputs = [".", "../../clippy.toml", "../../rust-toolchain.toml", "../../.cargo", "../../ci/src/ci/core/lint_code/outbound/diagnostics/adapters/cargo/adapter.py"]
 @@ -106 +95,0 @@
 -inputs = [".", "../../rust-toolchain.toml", "../../.cargo", "../tastemaker", "../.."]
 @@ -114 +102,0 @@
@@ -146,12 +146,12 @@ sed -E -i 's/^group = "([^"]+)"$/groups = ["\1"]/' \
 @@ -26 +23,0 @@
 -inputs = [".", "../ryo"]
 @@ -36 +32,0 @@
--inputs = [".", "../ryo", "../../clippy.toml", "../../rust-toolchain.toml", "../../.cargo", "../../ci/scripts/checks/cargo_diagnostics.py"]
+-inputs = [".", "../ryo", "../../clippy.toml", "../../rust-toolchain.toml", "../../.cargo", "../../ci/src/ci/core/lint_code/outbound/diagnostics/adapters/cargo/adapter.py"]
 @@ -44 +39,0 @@
--inputs = [".", "../ryo", "../../clippy.toml", "../../rust-toolchain.toml", "../../.cargo", "../../ci/scripts/checks"]
+-inputs = [".", "../ryo", "../../clippy.toml", "../../rust-toolchain.toml", "../../.cargo", "../../ci/src/ci"]
 @@ -50 +45 @@
--# beyond the workspace (ci/workflows_test.py RUN_TIME_READS), so its inputs name all of that. The BDD runners and the doctests,
-+# beyond the workspace (ci/workflows_test.py RUN_TIME_READS). The BDD runners and the doctests,
+-# beyond the workspace (ci/src/ci/core/changed_scope/workflows_test.py RUN_TIME_READS), so its inputs name all of that. The BDD runners and the doctests,
++# beyond the workspace (ci/src/ci/core/changed_scope/workflows_test.py RUN_TIME_READS). The BDD runners and the doctests,
 @@ -54 +48,0 @@
 -inputs = ["Cargo.toml", "Cargo.lock", ".config", "crates", "../ryo/Cargo.toml", "../ryo/crates", "../../tastemaker", "../../rust-toolchain.toml", "../../.cargo", "../.."]
 @@ -62 +55,0 @@
@@ -163,7 +163,7 @@ sed -E -i 's/^group = "([^"]+)"$/groups = ["\1"]/' \
 @@ -87 +77,0 @@
 -inputs = [".", "../ryo", "../../tastemaker", "../../rust-toolchain.toml", "../../.cargo"]
 @@ -96 +85,0 @@
--inputs = [".", "../ryo", "../../clippy.toml", "../../rust-toolchain.toml", "../../.cargo", "../../ci/scripts/checks/cargo_diagnostics.py"]
+-inputs = [".", "../ryo", "../../clippy.toml", "../../rust-toolchain.toml", "../../.cargo", "../../ci/src/ci/core/lint_code/outbound/diagnostics/adapters/cargo/adapter.py"]
 @@ -105 +93,0 @@
 -inputs = [".", "../ryo", "../../tastemaker", "../../rust-toolchain.toml", "../../.cargo", "../.."]
 @@ -113 +100,0 @@
@@ -189,9 +189,9 @@ sed -E -i 's/^group = "([^"]+)"$/groups = ["\1"]/' \
 @@ -17 +15,0 @@
 -inputs = [".", "../../tastemaker", "../.."]
 @@ -43 +40,0 @@
--inputs = [".", "../../clippy.toml", "../../rust-toolchain.toml", "../../.cargo", "../../ci/scripts/checks/cargo_diagnostics.py"]
+-inputs = [".", "../../clippy.toml", "../../rust-toolchain.toml", "../../.cargo", "../../ci/src/ci/core/lint_code/outbound/diagnostics/adapters/cargo/adapter.py"]
 @@ -51 +47,0 @@
--inputs = [".", "../../clippy.toml", "../../rust-toolchain.toml", "../../.cargo", "../../ci/scripts/checks"]
+-inputs = [".", "../../clippy.toml", "../../rust-toolchain.toml", "../../.cargo", "../../ci/src/ci"]
 @@ -56,3 +52 @@
 -# The tests of every package under crates/, every feature on. `--workspace` builds every member whatever the filter names, so
 -# the inputs are the whole workspace (`.`), with what ryo's tests read beyond it (../tastemaker, ../../tastemaker) and the
@@ -242,7 +242,7 @@ sed -E -i 's/^group = "([^"]+)"$/groups = ["\1"]/' \
 @@ -140 +135,0 @@
 -inputs = [".", "../../tastemaker", "../../rust-toolchain.toml", "../../.cargo", "../tastemaker"]
 @@ -149 +143,0 @@
--inputs = [".", "../../clippy.toml", "../../rust-toolchain.toml", "../../.cargo", "../../ci/scripts/checks/cargo_diagnostics.py"]
+-inputs = [".", "../../clippy.toml", "../../rust-toolchain.toml", "../../.cargo", "../../ci/src/ci/core/lint_code/outbound/diagnostics/adapters/cargo/adapter.py"]
 @@ -158 +151,0 @@
 -inputs = [".", "../../tastemaker", "../../rust-toolchain.toml", "../../.cargo", "../tastemaker"]
 @@ -166 +158,0 @@

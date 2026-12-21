@@ -793,8 +793,8 @@ impl ReplayCase<RecordingKit> for WeighReplay {
 Register the case with the package's existing suite. Use the selector to run the operation and its negative control from the repository root.
 
 ```sh
-python3 ci/scripts/checks/component_replays.py --package atlas --case atlas.weigh
-python3 ci/scripts/checks/replay_audit.py --package atlas --case atlas.weigh
+cargo run --locked --manifest-path projects/ryo/Cargo.toml -p idiomatic-sh-ryo-replay --bin ryo-replay -- check --package atlas --case atlas.weigh
+cargo run --locked --manifest-path projects/ryo/Cargo.toml -p idiomatic-sh-ryo-replay --bin ryo-replay -- audit --package atlas --case atlas.weigh
 ```
 
 In the disposable Atlas package, all three selectors recorded one expected point and rejected a changed weight. Selecting `archive.read` for `atlas.weigh` still returned 84, but failed the checks for the expected point, count, unexpected point and production entry. The rule checks visible calls and follows uniquely identifiable service contracts. It cannot tell which receiver was used from a Rust method name alone. The replay runner checks the actual recorded execution.

@@ -1,0 +1,24 @@
+description = "A file placed as it is: Tastemaker accounts for it and checks none of its contents."
+why = "A closed directory accounts for every file in it. A file or a whole directory whose contents are its owner's (notes, tooling, dotfiles) is placed by this template, so it is accounted for without a template per file; anything else in that directory stays a `#closed` finding."
+content = ''
+
+[[scenarios]]
+id = 'any-file'
+scenario = 'A file is placed whatever it holds.'
+given.file = 'notes/{*path}'
+given.count = { min = 1 }
+given.files.'notes/plan.md' = '''
+# plan
+'''
+given.files.'notes/tools/run.sh' = '''
+#!/bin/sh
+echo anything goes
+'''
+
+[[scenarios]]
+id = 'file-missing'
+scenario = 'A listed file that is not there is a count finding.'
+given.file = 'LICENSE'
+then.findings = [
+  { rule = 'unchecked#count', path = 'tastemaker.toml' },
+]

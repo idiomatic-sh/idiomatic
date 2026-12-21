@@ -11,6 +11,8 @@ on:
         options: [ryo, tastemaker, asymptote]
 permissions:
   contents: read
+env:
+  UV_NO_DEV: "1"
 jobs:
   tag:
     if: github.ref == 'refs/heads/main' && vars.RELEASE_MAINTAINER != '' && github.triggering_actor == vars.RELEASE_MAINTAINER
@@ -30,7 +32,7 @@ jobs:
       - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
         with:
           enable-cache: false
-      - run: uv run ci/tag/command.py --push --product="$PRODUCT"
+      - run: uv run --project ci --locked ci release tag --push --product="$PRODUCT"
         env:
           PRODUCT: ${{ inputs.product }}
           GH_TOKEN: ${{ github.token }}
@@ -52,7 +54,7 @@ jobs:
       - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
         with:
           enable-cache: false
-      - run: uv run ci/dispatch/command.py --commit="$COMMIT" --product="$PRODUCT"
+      - run: uv run --project ci --locked ci release dispatch --commit="$COMMIT" --product="$PRODUCT"
         env:
           COMMIT: ${{ github.sha }}
           GH_TOKEN: ${{ github.token }}
@@ -152,7 +154,7 @@ jobs:
           path: dist
       - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
         id: crates-io
-      - run: uv run ci/release/command.py --dist dist --product="$PRODUCT" --publish
+      - run: uv run --project ci --locked ci release publish --dist dist --product="$PRODUCT" --publish
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.crates-io.outputs.token }}
           GH_TOKEN: ${{ github.token }}

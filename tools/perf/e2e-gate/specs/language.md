@@ -205,7 +205,7 @@ mod paths;
 include!("../../../tests/fixtures/relations/paths/expected.rs");
 ```
 
-The [registry rule](../../../../projects/ryo/crates/languages/interface/tastemaker/specs/language/0.5.76/rules/external-oracles/rule.toml) rejects inline modules and redirects through `path` or `cfg_attr`. Keep the fixture folder as the key. Two fixtures can exercise one catalog relation. Rust's `extern_crate` input exercises `Defines` and has its own row set. During fixture updates, the bundle omits pinned rows. Unit cases still compile the typed answers and require valid source files.
+The [registry rule](../../../../projects/ryo/crates/languages/interface/tastemaker/specs/language/0.5.77/rules/external-oracles/rule.toml) rejects inline modules and redirects through `path` or `cfg_attr`. Keep the fixture folder as the key. Two fixtures can exercise one catalog relation. Rust's `extern_crate` input exercises `Defines` and has its own row set. During fixture updates, the bundle omits pinned rows. Unit cases still compile the typed answers and require valid source files.
 
 The local proof exercises the collection contract and checks the member's expected rows. The production replay and its independent oracle remain separate obligations. An unknown sibling, a missing local proof and a constructor returning the concrete item fail separate checks.
 
@@ -256,7 +256,7 @@ Each directory has `factory.rs`, `item.rs` and `item_test.rs`. These names illus
 
 ### Comparing syntax rows
 
-Each parser adapter implements `fixtures/oracle.rs`. Its [template](../../../../projects/ryo/crates/languages/interface/tastemaker/specs/language/0.5.76/templates/language-outbound-syntax-adapters-library-fixtures-oracle/template.toml) requires the same function in the completed adapter. The provider can choose the independent reference and row representations.
+Each parser adapter implements `fixtures/oracle.rs`. Its [template](../../../../projects/ryo/crates/languages/interface/tastemaker/specs/language/0.5.77/templates/language-outbound-syntax-adapters-library-fixtures-oracle/template.toml) requires the same function in the completed adapter. The provider can choose the independent reference and row representations.
 
 ```rust
 pub(crate) fn oracle(text: &str, rows: &OracleRows) -> Vec<String> {
@@ -265,7 +265,7 @@ pub(crate) fn oracle(text: &str, rows: &OracleRows) -> Vec<String> {
 }
 ```
 
-The [input check](../../../../projects/ryo/crates/languages/interface/tastemaker/specs/language/0.5.76/rules/oracle-inputs/rule.toml) looks for two distinct unshadowed inputs in this function. It rejects discarding them together and simple unconditional empty results. Check a known match and a deliberately incorrect row through the real comparator. Only the latter demonstrates that the comparison can report a difference.
+The [input check](../../../../projects/ryo/crates/languages/interface/tastemaker/specs/language/0.5.77/rules/oracle-inputs/rule.toml) looks for two distinct unshadowed inputs in this function. It rejects discarding them together and simple unconditional empty results. Check a known match and a deliberately incorrect row through the real comparator. Only the latter demonstrates that the comparison can report a difference.
 
 ### Outbound ports and test ownership
 
@@ -391,7 +391,7 @@ The [implementation](../../../../projects/ryo/crates/languages/adapters/json/src
 
 Providers that read manifests bind additional collaborators at the same boundary. Their factory can expose a constraint such as `impl ProjectUseCase<Derived = Linked>` so the compiler can check the selected manifest readers against the provider’s model. The concrete use case stays private. The nine existing replays retain the historical `ProjectContract.primary_role` clock name so comparisons across the rename keep the same measurement.
 
-The [project forwarding rule](../../../../projects/ryo/crates/languages/interface/tastemaker/specs/language/0.5.76/rules/project-construction/rule.toml) rejects a discarded or substituted input. The Rust contract requires a borrowed receipt even when no requested relation needs resolution.
+The [project forwarding rule](../../../../projects/ryo/crates/languages/interface/tastemaker/specs/language/0.5.77/rules/project-construction/rule.toml) rejects a discarded or substituted input. The Rust contract requires a borrowed receipt even when no requested relation needs resolution.
 
 ```rust
 // Inside the project use case
@@ -441,7 +441,7 @@ let connection = ryo_python::factory::new(
 )?;
 ```
 
-A fixed grammar needs no settings file. For a configurable grammar, scaffold `provider-settings` and declare `pub mod settings;` in `src/lib.rs`. The [record rule](../../../../projects/ryo/crates/languages/interface/tastemaker/specs/language/0.5.76/rules/provider-settings/rule.toml) requires a public `Settings` struct with typed fields and a derived default. The [input rule](../../../../projects/ryo/crates/languages/interface/tastemaker/specs/language/0.5.76/rules/settings-input/rule.toml) checks the last type argument of the worker’s `TextRoles` return value in both `factory::new` and `build_walk`. A missing binding, another type in that slot or a fifth factory parameter fails TM. The caller chooses the settings value. Provider tests must prove the configured behavior.
+A fixed grammar needs no settings file. For a configurable grammar, scaffold `provider-settings` and declare `pub mod settings;` in `src/lib.rs`. The [record rule](../../../../projects/ryo/crates/languages/interface/tastemaker/specs/language/0.5.77/rules/provider-settings/rule.toml) requires a public `Settings` struct with typed fields and a derived default. The [input rule](../../../../projects/ryo/crates/languages/interface/tastemaker/specs/language/0.5.77/rules/settings-input/rule.toml) checks the last type argument of the worker’s `TextRoles` return value in both `factory::new` and `build_walk`. A missing binding, another type in that slot or a fifth factory parameter fails TM. The caller chooses the settings value. Provider tests must prove the configured behavior.
 
 ```rust
 // Both functions take dependencies: D and have these bounds.
@@ -478,7 +478,7 @@ pub(crate) fn linked() -> Result<ryo_language::LanguageConnection, ryo_language:
 }
 ```
 
-The [fixture rule](../../../../projects/ryo/crates/languages/interface/tastemaker/specs/language/0.5.76/rules/fixture-registration/rule.toml) requires the returned connection to come from the provider factory. A different registrar is allowed. Dropping the factory result and returning a separate connection fails.
+The [fixture rule](../../../../projects/ryo/crates/languages/interface/tastemaker/specs/language/0.5.77/rules/fixture-registration/rule.toml) requires the returned connection to come from the provider factory. A different registrar is allowed. Dropping the factory result and returning a separate connection fails.
 
 ### Checked worker construction
 
@@ -558,12 +558,12 @@ reader.visit(visit, symbols, &mut |file, syms| {
 
 The typed reader clears its tree after a successful or failed visit. The erased reader keeps the file until the next read or an explicit `release_tree()`. Both readers retain their own parser scratch.
 
-Implementors must accept both source forms. The lifetime and relaxed size bound are part of the public contract. The [provider benchmark scaffold](../../../../projects/ryo/crates/languages/interface/tastemaker/specs/benchmark/0.2.26/templates/language-bench-provider/template.toml) shows the complete implementation.
+Implementors must accept both source forms. The lifetime and relaxed size bound are part of the public contract. The [provider benchmark scaffold](../../../../projects/ryo/crates/languages/interface/tastemaker/specs/benchmark/0.2.27/templates/language-bench-provider/template.toml) shows the complete implementation.
 
 The [visitor test](../../../../projects/ryo/crates/languages/interface/src/connection/concepts/parsed_file_visit/service_test.rs) checks the injected sink before and after delivery. It also checks the second delivery leaves the sink unchanged. Run the visitor independently from the Ryo workspace with the saved [operation and expected outputs](../../../../projects/ryo/crates/languages/interface/tests/fixtures/language/vscode/case.toml).
 
 ```sh
-python3 ../../ci/scripts/checks/replay_audit.py --package idiomatic-sh-ryo-language --case language.numbered_visit
+cargo run --locked -p idiomatic-sh-ryo-replay --bin ryo-replay -- audit --package idiomatic-sh-ryo-language --case language.numbered_visit
 ```
 
 The `language.numbered_visit` point covers the complete callback. It includes spelling, on-demand notes and the nested `language.consume` call. The `language.walk` point encloses the provider and visitor. These times overlap. The four captures check the path notes, the ordered numbered elements, one successful delivery and the measured element count.
@@ -917,7 +917,7 @@ ryo_language::kinds!(@names pub(super));
 ```
 
 Use the provider's actual variants and fallback. A sibling that consumes the conversion may
-require crate visibility. The [placement rule](../../../../projects/ryo/crates/languages/interface/tastemaker/specs/language/0.5.76/rules/provider-syntax-kinds/rule.toml)
+require crate visibility. The [placement rule](../../../../projects/ryo/crates/languages/interface/tastemaker/specs/language/0.5.77/rules/provider-syntax-kinds/rule.toml)
 checks both declarations. The vocabulary replay checks the exact ordered names and one call
 to the service point.
 
@@ -984,8 +984,8 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
 Supply the provider's `ProjectRole` binding and captured input with an independent classification. Register each additional operation before returning the suite result. TM checks the route and registration structure. The replay tools verify dispatch, the recorded operation and rejection of a wrong expected value. For CSS, run both checks from the repository root.
 
 ```sh
-python3 ci/scripts/checks/component_replays.py --package idiomatic-sh-ryo-css --case project.primary_role
-python3 ci/scripts/checks/replay_audit.py --package idiomatic-sh-ryo-css --case project.primary_role
+cargo run --locked --manifest-path projects/ryo/Cargo.toml -p idiomatic-sh-ryo-replay --bin ryo-replay -- check --package idiomatic-sh-ryo-css --case project.primary_role
+cargo run --locked --manifest-path projects/ryo/Cargo.toml -p idiomatic-sh-ryo-replay --bin ryo-replay -- audit --package idiomatic-sh-ryo-css --case project.primary_role
 ```
 
 ## Constructor checks

@@ -1,0 +1,36 @@
+description = "Share product identities and release tag formatting."
+why = "Keep the shared workspace entry explicit."
+content = '''
+"""Product identities shared by change selection, compatibility and releases."""
+
+ARCHITECTURE_PRODUCT = "tastemaker"
+PRODUCTS = ("ryo", ARCHITECTURE_PRODUCT, "asymptote")
+
+
+def tag(product: str, version: str) -> str:
+    """The release tag for this product version."""
+    return f"idiomatic-sh-{product}-v{version}"
+'''
+
+[given]
+file = "products/domain/types.py"
+
+[[scenarios]]
+id = "present"
+scenario = "The entry has its required declaration."
+given.files."products/domain/types.py" = '''
+"""Product identities shared by change selection, compatibility and releases."""
+
+ARCHITECTURE_PRODUCT = "tastemaker"
+PRODUCTS = ("ryo", ARCHITECTURE_PRODUCT, "asymptote")
+
+
+def tag(product: str, version: str) -> str:
+    """The release tag for this product version."""
+    return f"idiomatic-sh-{product}-v{version}"
+'''
+
+[[scenarios]]
+id = "missing"
+scenario = "The file is required."
+then.findings = [{ rule = "#count", path = "." }]

@@ -1,0 +1,28 @@
+description = "Supply the application service behind this use case."
+why = "Every discovered instance must be independently complete."
+query = '''
+let roles = capture(from="filesystem.file", path="path", pattern="src/ci/core/{feature}/inbound/use_cases/{operation}/use_case.py", captures=["feature", "operation"]);
+let required = capture(from="filesystem.file", path="path", pattern="src/ci/core/{feature}/application/{operation}/service.py", captures=["feature", "operation"]);
+let violations = antijoin(left=roles, right=required, left-on=["feature", "operation"], right-on=["feature", "operation"]);
+emit violations subject "path" key("path");
+'''
+
+[diagnostic]
+primary = "path"
+message = "Incomplete feature at `{path}`."
+help = "Supply the application service behind this use case."
+
+[given]
+include = ["src/ci/core/*/inbound/use_cases/*/use_case.py", "src/ci/core/*/application/*/service.py"]
+files."src/ci/core/reviews/inbound/use_cases/plan/use_case.py" = ""
+
+[[scenarios]]
+id = "complete"
+scenario = "The matching role fulfills the requirement."
+given.files."src/ci/core/reviews/application/plan/service.py" = "def test_behavior(): assert True"
+
+[[scenarios]]
+id = "missing"
+scenario = "Another feature cannot supply this obligation."
+given.files."src/ci/core/reports/application/plan/service.py" = "def test_behavior(): assert True"
+then.findings = [{ path = "src/ci/core/reviews/inbound/use_cases/plan/use_case.py" }]

@@ -154,8 +154,8 @@ cargo check --locked --workspace --all-targets --all-features
 cargo clippy --locked --all-features --all-targets --no-deps -p "$pkg" -- -D warnings
 cargo test --locked --all-features -p "$pkg" --lib --tests
 cargo test --locked --all-features -p "$pkg" --doc
-(cd ../.. && python3 ci/scripts/checks/component_replays.py --package "$pkg")
-(cd ../.. && python3 ci/scripts/checks/replay_audit.py --package "$pkg")
+(cd ../.. && cargo run --locked --manifest-path projects/ryo/Cargo.toml -p idiomatic-sh-ryo-replay --bin ryo-replay -- check --package "$pkg")
+(cd ../.. && cargo run --locked --manifest-path projects/ryo/Cargo.toml -p idiomatic-sh-ryo-replay --bin ryo-replay -- audit --package "$pkg")
 GITHUB_BASE_REF="$PR_BASE" asymptote check --groups pr --diff "origin/$PR_BASE" --format github
 ```
 

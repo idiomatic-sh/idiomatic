@@ -1,0 +1,1 @@
+VerifiedProducts = frozenset[str]

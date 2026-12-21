@@ -1,0 +1,27 @@
+description = "Configure one feature subcommand."
+why = "Keep parsing at the edge and dependency selection in composition.py."
+content = '''
+from __future__ import annotations
+
+from argparse import ArgumentParser, Namespace
+
+
+def configure(parser: ArgumentParser) -> None:
+{% if scaffold | default(false) %}    # tastemaker-delete: Bind typed arguments and the composed use case.
+{% endif %}    """Register this feature."""
+'''
+
+[given]
+file = "command.py"
+
+[[scenarios]]
+id = "present"
+scenario = "The required declaration is present."
+given.files."command.py" = '''
+def configure(parser): pass
+'''
+
+[[scenarios]]
+id = "missing"
+scenario = "The role cannot be omitted."
+then.findings = [{ rule = "#count", path = "." }]

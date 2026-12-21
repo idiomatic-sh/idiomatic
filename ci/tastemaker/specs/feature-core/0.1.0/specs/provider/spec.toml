@@ -1,0 +1,9 @@
+description = "One implementation of an outbound capability."
+why = "Each provider supplies its own adapter."
+templates = [
+  { alias = "factory", template = "idiomatic.ci/factory@0.1.0", file = "factory.py", description = "The factory role." },
+  { alias = "artifact", template = "idiomatic.ci/unchecked@0.1.0", file = "fixtures/{artifact}.jsonl", count = { min = 0 }, description = "Behavioral proof and inputs for this role." },
+  { alias = "adapter-test", template = "idiomatic.ci/proof@0.1.0", file = "adapter_test.py", description = "Behavioral proof and inputs for this role." },
+  { template = "idiomatic.ci/feature-adapter@0.1.0", file = "adapter.py", description = "Concrete implementation of this port." },
+  { alias = "tool", template = "idiomatic.ci/package@0.1.0", file = "__init__.py", count = { min = 0, max = 1 }, params = { role = "Tool implementation." }, description = "One concrete provider." },
+]

@@ -1,0 +1,28 @@
+description = "The consumer-owned outbound port."
+why = "Each tool implements the capability chosen by the feature."
+content = '''
+from __future__ import annotations
+
+from typing import Protocol
+
+
+class {{ port | pascal }}OutboundPort(Protocol):
+{% if scaffold | default(false) %}    # tastemaker-delete: Declare the required operations.
+{% endif %}    """Driven port for {{ port }}."""
+'''
+
+[given]
+file = "outbound/{port}/interface.py"
+
+[[scenarios]]
+id = "present"
+scenario = "The required declaration is present."
+given.files."outbound/secrets/interface.py" = '''
+class SecretsOutboundPort: pass
+'''
+
+[[scenarios]]
+id = "wrong-name"
+scenario = "The declaration must match its directory."
+given.files."outbound/secrets/interface.py" = "class Other: pass"
+then.findings = [{ rule = "#template", path = "outbound/secrets/interface.py" }]
