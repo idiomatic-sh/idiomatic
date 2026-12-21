@@ -378,7 +378,7 @@ def test_shared_definitions_lint_every_product_and_run_all_tastemaker_checks(pat
     assert plan.skips == ("check-perf",)
     row, = selection.workspace_rows(plan)
     assert row["product"] == "tastemaker"
-    assert "memory" in row["tests"].split(",")
+    assert {"product": "tastemaker", "suite": "memory"} in selection.release_test_rows(plan)
 
 
 def test_shared_definitions_keep_full_tastemaker_checks_alongside_narrow_crate_changes():
@@ -394,9 +394,29 @@ def test_only_an_api_package_adds_the_macos_group():
     plan = selection.run(Request("pull_request", ""))
     assert [row["macos_groups"] for row in selection.crate_rows(plan)] == ["cross-os", "cross-os,api", "cross-os"]
     assert selection.workspace_rows(plan) == [{
-        "product": "ryo", "msrv": "1.97", "tests": "linux-check,memory,python-release",
-        "packages": "",
+        "product": "ryo", "msrv": "1.97", "packages": "",
     }]
+    assert selection.release_test_rows(plan) == [
+        {"product": "ryo", "suite": suite} for suite in ("linux-check", "smoke", "memory", "python-release")
+    ]
+
+
+def test_memory_is_deduplicated_only_within_the_owning_product():
+    selection = job("projects/tastemaker/crates/core/src/lib.rs", "projects/asymptote/cli/src/main.rs")
+    selection.groups = FakeGroups({"tastemaker": {"memory", "crate/core"}, "asymptote": {"memory", "crate/core"}})
+    plan = selection.run(Request("pull_request", ""))
+    assert plan.crates == (
+        CrateTarget("tastemaker", "core"),
+        CrateTarget("tastemaker", "cli"),
+        CrateTarget("asymptote", "cli"),
+    )
+    assert selection.release_test_rows(plan) == [
+        {"product": "tastemaker", "suite": "linux-check"},
+        {"product": "tastemaker", "suite": "smoke"},
+        {"product": "asymptote", "suite": "linux-check"},
+        {"product": "asymptote", "suite": "smoke"},
+        {"product": "asymptote", "suite": "memory"},
+    ]
 
 
 @pytest.mark.parametrize(("api", "macos"), [

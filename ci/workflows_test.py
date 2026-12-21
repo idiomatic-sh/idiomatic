@@ -54,7 +54,7 @@ SETUP = re.compile(r"^(rustup toolchain install|uv run --script tools/install\.p
 CHANGES = "changes"
 CHANGES_RUN = 'python3 ci/changes/command.py --event=${{ github.event_name }} --product="$INPUT_PRODUCT" --base="$BASE_REF"'
 CHANGES_ENV = {"INPUT_PRODUCT": "${{ inputs.product }}", "BASE_REF": "${{ github.base_ref }}"}
-CHANGES_OUTPUTS = {name: "${{ steps.changes.outputs." + name + " }}" for name in ("products", "lint_products", "workspaces", "crates", "perf_products", "skips")}
+CHANGES_OUTPUTS = {name: "${{ steps.changes.outputs." + name + " }}" for name in ("products", "lint_products", "workspaces", "release_tests", "crates", "perf_products", "skips")}
 PRODUCTS_MATRIX = "${{ fromJSON(needs.changes.outputs.products) }}"
 WORKSPACES_MATRIX = "${{ fromJSON(needs.changes.outputs.workspaces) }}"
 PERF_PRODUCTS_MATRIX = "${{ fromJSON(needs.changes.outputs.perf_products) }}"
@@ -500,7 +500,7 @@ def gate_problems(workflow: dict) -> list[str]:
         found.append("check-msrv must run each changed workspace")
     if jobs["check-release-tests"]["strategy"] != {
         "fail-fast": False,
-        "matrix": {"workspace": WORKSPACES_MATRIX, "suite": ["linux-check", "smoke"]},
+        "matrix": {"include": "${{ fromJSON(needs.changes.outputs.release_tests) }}"},
     }:
         found.append("check-release-tests must run every Linux suite independently for each changed workspace")
     if jobs.get("check-perf", {}).get("strategy", {}).get("matrix") != {"product": PERF_PRODUCTS_MATRIX}:
@@ -580,21 +580,20 @@ def test_check_yml_is_a_parallel_product_scoped_gate() -> None:
     for rust_job in ("check-release-gates", "check-msrv", "check-perf"):
         steps = jobs[rust_job]["steps"]
         assert not any(step.get("uses", "").startswith(("actions/setup-node@", "actions/setup-go@")) for step in steps)
-    # crate installs Node and Go strictly for tastemaker/cli (sample builds), leaving all other crates Node/Go-free,
-    # and passes PRODUCT to --profile pr-crate --no-build so only ryo crates install the pinned nightly for `<crate>/doc`.
+    # Only the Tastemaker CLI sample builds need Node and Go.
     crate_steps = jobs["crate"]["steps"]
     node_steps = [step for step in crate_steps if step.get("uses", "").startswith("actions/setup-node@")]
     go_steps = [step for step in crate_steps if step.get("uses", "").startswith("actions/setup-go@")]
     assert len(node_steps) == 1 and node_steps[0].get("if") == "matrix.product == 'tastemaker' && matrix.groups == 'crate/cli'"
     assert len(go_steps) == 1 and go_steps[0].get("if") == "matrix.product == 'tastemaker' && matrix.groups == 'crate/cli'"
     crate_install = next(step for step in crate_steps if step.get("run") == "uv run --script tools/install.py --profile pr-crate --no-build")
-    assert crate_install["env"]["PRODUCT"] == "${{ matrix.product }}"
+    assert "PRODUCT" not in crate_install["env"]
     assert [step for step in crate_steps if "asymptote check" in step.get("run", "")] == [
         {
             "env": {
                 "PRODUCT": "${{ matrix.product }}",
                 "CI_PACKAGES": "${{ matrix.package }}",
-                "CHECK_GROUPS": "${{ matrix.groups }},test-benches,test-bdd,test-default",
+                "CHECK_GROUPS": "${{ matrix.groups }},test-benches,test-bdd",
             },
             "run": 'asymptote check --format github --timings=tree --root "projects/$PRODUCT" --groups "$CHECK_GROUPS"',
         }
@@ -828,8 +827,23 @@ def test_shared_tastemaker_definitions_lint_every_product_and_build_only_tastema
     assert set(plan.lint_products) == {"ryo", "tastemaker", "asymptote"}
     assert plan.products == ("tastemaker",)
     assert plan.crates == selection.run(ChangesRequest("workflow_dispatch", "tastemaker")).crates
-    row, = selection.workspace_rows(plan)
-    assert "memory" in row["tests"].split(",")
+    assert {"product": "tastemaker", "suite": "memory"} in selection.release_test_rows(plan)
+
+
+def test_release_tests_run_independent_suites() -> None:
+    job = yaml.safe_load(read(DIRECTORY / "check.yml"))["jobs"]["check-release-tests"]
+    assert job["strategy"] == {
+        "fail-fast": False,
+        "matrix": {"include": "${{ fromJSON(needs.changes.outputs.release_tests) }}"},
+    }
+    assert job["steps"][-1]["env"] == {"PRODUCT": "${{ matrix.product }}", "CHECK_GROUPS": "${{ matrix.suite }}"}
+    selection = changes_composition.build()
+    plan = selection.run(ChangesRequest("workflow_dispatch", "tastemaker"))
+    assert selection.release_test_rows(plan) == [
+        {"product": "tastemaker", "suite": "linux-check"},
+        {"product": "tastemaker", "suite": "smoke"},
+        {"product": "tastemaker", "suite": "memory"},
+    ]
 
 
 def test_check_runs_one_job_per_crate_on_every_runner() -> None:
@@ -846,8 +860,7 @@ def test_check_runs_one_job_per_crate_on_every_runner() -> None:
     for name in ("crate", "check-coverage"):
         assert jobs[name]["steps"][-1]["env"]["CI_PACKAGES"] == "${{ matrix.package }}"
     assert jobs["crate"]["runs-on"] == "ubuntu-26.04"
-    assert jobs["crate"]["steps"][-1]["env"]["CHECK_GROUPS"] == "${{ matrix.groups }},test-benches,test-bdd,test-default"
-    assert jobs["check-release-tests"]["strategy"]["matrix"]["suite"] == ["linux-check", "smoke"]
+    assert jobs["crate"]["steps"][-1]["env"]["CHECK_GROUPS"] == "${{ matrix.groups }},test-benches,test-bdd"
     assert jobs["check-release-gates"]["strategy"]["matrix"]["suite"] == [
         "clippy", "release-clippy", "release-hack", "release-resolution"
     ]
@@ -924,9 +937,6 @@ def test_cached_merge_checks_select_their_profiles_and_groups() -> None:
     assert cross["defaults"]["run"]["shell"] == "bash"
     assert cross["steps"][-1]["env"]["CHECK_GROUPS"] == "${{ matrix.runner == 'macos-26' && matrix.crate.macos_groups || 'cross-os' }}"
     assert jobs["check-release-gates"]["steps"][-1]["env"]["CHECK_GROUPS"] == "${{ matrix.suite }}"
-    assert jobs["check-release-tests"]["steps"][-1]["env"]["CHECK_GROUPS"] == (
-        "${{ matrix.suite == 'linux-check' && matrix.workspace.tests || matrix.suite }}"
-    )
     for name, profile, groups, key in [
         ("check-cross-os", "pr-cross", '"$CHECK_GROUPS"', ""),
         ("check-release-gates", "pr-release-gates", '"$CHECK_GROUPS"', "release-gates-${{ matrix.suite }}-"),
@@ -1098,12 +1108,14 @@ def test_release_plz_releases_every_published_crate_of_the_product(product: str)
 def test_ryo_ownership_contracts_and_bench_tool() -> None:
     ryo_root = ROOT / "projects/ryo"
     ryo_manifest = tomllib.loads(read(ryo_root / "Cargo.toml"))
-    pinned_nightly = ryo_manifest["workspace"]["metadata"]["api"]["nightly"]
     tools = tomllib.loads(read(ryo_root / "asymptote.toml"))["tools"]
     by_id = {tool["id"]: tool for tool in tools}
     assert "check" in by_id["test-benches"]["groups"]
     assert "check" in by_id["test-operators-doc"]["groups"]
-    assert "set -euo pipefail" in " ".join(by_id["test-operators-doc"]["run"])
+    listing = by_id["test-operators-doc"]["run"][-1]
+    assert "set -euo pipefail" in listing
+    assert "cargo test --locked --all-features --doc -p idiomatic-sh-ryo-operators -- --list" in listing
+    assert "grep -Eq ': test$'" in listing
     check_32bit = by_id["check-32bit"]
     assert check_32bit["groups"] == ["nightly-32bit"]
     check_32bit_cmd = " ".join(check_32bit["run"])
@@ -1151,7 +1163,6 @@ def test_ryo_ownership_contracts_and_bench_tool() -> None:
         "replay-audit",
         "cargo-clippy-pr",
         "clippy-benches",
-        "test-doc",
     )
     for retired in retired_buckets:
         assert retired not in by_id, retired
@@ -1179,7 +1190,7 @@ def test_ryo_ownership_contracts_and_bench_tool() -> None:
         assert test_tool["target"] == expected_target
         assert {f"crate/{short}", "crate-test", "check", "pr", "pr-test"} <= set(test_tool["groups"])
         doc_tool = by_id[f"{short}/doc"]
-        assert doc_tool["run"] == ["cargo", f"+{pinned_nightly}", "test", "--locked", "--all-features", "--doc", "-p", pkg]
+        assert doc_tool["run"] == ["cargo", "test", "--locked", "--all-features", "--doc", "-p", pkg]
         assert doc_tool["target"] == expected_target
         assert {f"crate/{short}", "crate-doc", "check", "pr", "pr-test"} <= set(doc_tool["groups"])
         if is_product_crate:
@@ -1438,15 +1449,19 @@ def test_upfront_groups_prove_each_platform_and_partition_linux_without_duplicat
     for group in ("test-benches", "test-bdd", "test-default"):
         assert members(group) == {group}
     assert members("clippy") == {"cargo-clippy"}
-    assert members("cross-os") == {"check-all-targets", "test-default", "test-bdd"}
+    assert members("cross-os") == {"test-default", "test-bdd"}
     by_id = {tool["id"]: tool for tool in tools}
-    for check in members("cross-os"):
+    assert by_id["check-all-targets"]["groups"] == ["check"]
+    for check in members("cross-os") | {"check-all-targets"}:
         assert by_id[check]["run"] == ["python3", "../../ci/scripts/checks/cargo_scope.py", check]
     assert by_id["test-benches"]["run"] == ["python3", "../../ci/scripts/checks/test_benches.py"]
     assert members("release-coverage") == {"coverage"}
     assert members("release-hack") == {"cargo-hack"}
     assert members("release-resolution") == {"fresh-resolution"}
     assert members("release-clippy") == {"cargo-clippy-default"}
+    assert by_id["test-doc"]["run"] == ["cargo", "test", "--workspace", "--locked", "--all-features", "--doc"]
+    if product == "ryo":
+        assert by_id["test-doc"]["groups"] == ["test-doc"]  # PRs run each <crate>/doc on its shard.
     assert members("linux-check") == {"cargo-doc", "test-operators-doc" if product == "ryo" else "test-doc"}
     for tool, command in [("coverage", "coverage"), ("cargo-hack", "hack")]:
         assert by_id[tool]["run"] == ["python3", "../../ci/scripts/checks/cargo_scope.py", command]
@@ -1460,8 +1475,9 @@ def test_upfront_groups_prove_each_platform_and_partition_linux_without_duplicat
     assert row["msrv"] == tomllib.loads(read(ROOT / "projects" / product / "Cargo.toml"))["workspace"]["package"]["rust-version"]
     for perf in ("pr-perf", "pr-perf-main"):
         buckets = [members("lint"), members("release-dylint"), members("release-coverage"), members("release-msrv"),
-                   members("clippy", "release-clippy", "release-hack", "release-resolution"), members(*row["tests"].split(",")),
-                   members("test-benches", "test-bdd", "test-default"), members("smoke")]
+                   members("clippy", "release-clippy", "release-hack", "release-resolution"),
+                   members("test-benches", "test-bdd")]
+        buckets.extend(members(test["suite"]) for test in gate.release_test_rows(plan))
         buckets.extend(members(*shard["groups"].split(",")) for shard in plan.shards())
         if plan.perf_products:
             buckets.append(members(perf))
@@ -1472,14 +1488,16 @@ def test_upfront_groups_prove_each_platform_and_partition_linux_without_duplicat
         expected = members("lint", "check", "clippy", "memory", "python-release")
         expected |= {tool["id"] for tool in tools if any(group.startswith("release-") for group in tool["groups"])}
         assert len(expected) == (102 if product == "ryo" else 21)
-        assert seen & members("cross-os") == {"test-bdd", "test-default"}
-        assert seen | members("cross-os") == expected | members(perf, "crate-clippy"), product
+        assert seen & members("cross-os") == {"test-bdd"}
+        # Default-feature Nextest compiles all targets on each platform in one pass.
+        assert seen | members("cross-os") == (expected - {"check-all-targets"}) | members(perf, "crate-clippy"), product
 
 
 def test_linux_runs_memory_even_when_the_owning_crate_is_unaffected() -> None:
     plan = changed("projects/ryo/crates/edges/cli/src/main.rs")
-    row, = changes_composition.build().workspace_rows(plan)
-    assert row["tests"] == "linux-check,memory,python-release"
+    assert changes_composition.build().release_test_rows(plan) == [
+        {"product": "ryo", "suite": suite} for suite in ("linux-check", "smoke", "memory", "python-release")
+    ]
 
 
 @pytest.mark.parametrize("product", PRODUCTS)
@@ -1553,11 +1571,8 @@ def test_check_caches_have_one_writer_per_key_and_no_automatic_uv_saves():
                     "((matrix.runner == 'macos-26' && matrix.crate.macos_writer) || "
                     "(matrix.runner != 'macos-26' && matrix.crate.first)) && steps.cargo_bin_cache.outputs.cache-hit != 'true'"
                 )
-            elif name in {"crate", "check-coverage", "check-release-gates"}:
+            elif name in {"crate", "check-coverage", "check-release-gates", "check-release-tests"}:
                 assert step["if"] == "strategy.job-index == 0 && steps.cargo_bin_cache.outputs.cache-hit != 'true'"
-            elif name == "check-release-tests":
-                assert "matrix.suite == 'linux-check'" in step["if"]
-                assert "matrix.workspace.product == fromJSON(needs.changes.outputs.workspaces)[0].product" in step["if"]
             elif "strategy" in job:
                 matrix = job["strategy"]["matrix"]
                 rows = matrix.get("product", matrix.get("include"))

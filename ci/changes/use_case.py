@@ -258,7 +258,7 @@ class UseCase:
         return rows
 
     def workspace_rows(self, plan: Plan) -> list[dict[str, str]]:
-        """Scope Cargo to a strict subset, select applicable groups and avoid repeating DHAT on Linux."""
+        """Scope Cargo to a strict subset for release gates while keeping MSRV workspace-wide."""
         rows = []
         for product in plan.products:
             declared = dict(self.manifest.crates(product))
@@ -266,22 +266,29 @@ class UseCase:
             packages = []
             if product not in plan.lock_products and len(affected) < len(declared):
                 packages = [declared[crate] for crate in affected]
-            groups = ["linux-check"]
-            memory = set(self.groups.tools(product, "memory"))
-            for crate in affected:
-                if not memory:
-                    break
-                memory.difference_update(self.groups.tools(product, f"crate/{crate}"))
-            if memory:
-                groups.append("memory")
-            if self.groups.tools(product, "python-release"):
-                groups.append("python-release")
             rows.append({
                 "product": product,
                 "msrv": self.builds.msrv(product),
-                "tests": ",".join(groups),
                 "packages": ",".join(packages),
             })
+        return rows
+
+    def release_test_rows(self, plan: Plan) -> list[dict[str, str]]:
+        """Run independent Linux suites in parallel, leaving crate-owned memory proofs on their shards."""
+        rows = []
+        for product in plan.products:
+            suites = ["linux-check", "smoke"]
+            memory = set(self.groups.tools(product, "memory"))
+            for item in plan.crates:
+                if not memory:
+                    break
+                if item.product == product:
+                    memory.difference_update(self.groups.tools(product, f"crate/{item.crate}"))
+            if memory:
+                suites.append("memory")
+            if self.groups.tools(product, "python-release"):
+                suites.append("python-release")
+            rows.extend({"product": product, "suite": suite} for suite in suites)
         return rows
 
     def affected_crates(self, product: str, paths: tuple[str, ...]) -> tuple[CrateTarget, ...]:

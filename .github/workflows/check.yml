@@ -26,6 +26,7 @@ jobs:
       products: ${{ steps.changes.outputs.products }}
       lint_products: ${{ steps.changes.outputs.lint_products }}
       workspaces: ${{ steps.changes.outputs.workspaces }}
+      release_tests: ${{ steps.changes.outputs.release_tests }}
       crates: ${{ steps.changes.outputs.crates }}
       perf_products: ${{ steps.changes.outputs.perf_products }}
       skips: ${{ steps.changes.outputs.skips }}
@@ -437,14 +438,13 @@ jobs:
           CHECK_GROUPS: ${{ matrix.suite }}
         run: asymptote check --format github --timings=tree --root "projects/$PRODUCT" --groups "$CHECK_GROUPS"
   check-release-tests:
-    name: check-release-tests (${{ matrix.workspace.product }}, ${{ matrix.suite }})
+    name: check-release-tests (${{ matrix.product }}, ${{ matrix.suite }})
     needs: changes
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !contains(fromJSON(needs.changes.outputs.skips), 'check-release-tests')
     strategy:
       fail-fast: false
       matrix:
-        workspace: ${{ fromJSON(needs.changes.outputs.workspaces) }}
-        suite: [linux-check, smoke]
+        include: ${{ fromJSON(needs.changes.outputs.release_tests) }}
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -453,11 +453,11 @@ jobs:
           persist-credentials: false
       - uses: rui314/setup-mold@10ca16bf91dc22e05ebdc935cad9c75ea248f621 # v1
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        if: matrix.workspace.product != 'ryo'
+        if: matrix.product != 'ryo'
         with:
           node-version: "24.22.2"
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        if: matrix.workspace.product == 'tastemaker'
+        if: matrix.product == 'tastemaker'
         with:
           go-version: "1.26.5"
           cache: false
@@ -475,10 +475,10 @@ jobs:
         with:
           cache-bin: false
           cache-workspace-crates: true
-          shared-key: ${{ runner.os }}-${{ runner.arch }}-release-tests-${{ matrix.suite }}-${{ matrix.workspace.product }}
+          shared-key: ${{ runner.os }}-${{ runner.arch }}-release-tests-${{ matrix.suite }}-${{ matrix.product }}
           add-job-id-key: false
           save-if: true
-          workspaces: projects/${{ matrix.workspace.product }} -> ../../target
+          workspaces: projects/${{ matrix.product }} -> ../../target
       - id: cargo_bin_cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -490,7 +490,7 @@ jobs:
       - run: uv run --script tools/install.py --profile pr-release-tests --no-build
         env:
           GH_TOKEN: ${{ github.token }}
-      - if: matrix.suite == 'linux-check' && matrix.workspace.product == fromJSON(needs.changes.outputs.workspaces)[0].product && steps.cargo_bin_cache.outputs.cache-hit != 'true'
+      - if: strategy.job-index == 0 && steps.cargo_bin_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -502,8 +502,8 @@ jobs:
         with:
           script: require('./.github/scripts/sccache-gha.js')
       - env:
-          PRODUCT: ${{ matrix.workspace.product }}
-          CHECK_GROUPS: ${{ matrix.suite == 'linux-check' && matrix.workspace.tests || matrix.suite }}
+          PRODUCT: ${{ matrix.product }}
+          CHECK_GROUPS: ${{ matrix.suite }}
         run: asymptote check --format github --timings=tree --root "projects/$PRODUCT" --groups "$CHECK_GROUPS"
   check-msrv:
     name: check-msrv (${{ matrix.product }})
@@ -615,7 +615,6 @@ jobs:
           key: cargo-bin-pr-crate-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml', 'tastemaker.toml') }}
       - run: uv run --script tools/install.py --profile pr-crate --no-build
         env:
-          PRODUCT: ${{ matrix.product }}
           GH_TOKEN: ${{ github.token }}
       - if: strategy.job-index == 0 && steps.cargo_bin_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -631,7 +630,7 @@ jobs:
       - env:
           PRODUCT: ${{ matrix.product }}
           CI_PACKAGES: ${{ matrix.package }}
-          CHECK_GROUPS: ${{ matrix.groups }},test-benches,test-bdd,test-default
+          CHECK_GROUPS: ${{ matrix.groups }},test-benches,test-bdd
         run: asymptote check --format github --timings=tree --root "projects/$PRODUCT" --groups "$CHECK_GROUPS"
   check-perf:
     name: check-perf (${{ matrix.product }})

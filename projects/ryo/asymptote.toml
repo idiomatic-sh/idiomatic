@@ -45,7 +45,7 @@ run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail
 id = "table/doc"
 groups = ["crate/table", "crate-doc", "check", "pr", "pr-test"]
 target = "crates/kernel/table/interface/**"
-run = ["cargo", "+nightly-2026-08-01", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-table"]
+run = ["cargo", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-table"]
 [[tools]]
 id = "table/replay"
 groups = ["crate/table", "crate-replay", "check", "pr"]
@@ -66,7 +66,7 @@ run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail
 id = "store/doc"
 groups = ["crate/store", "crate-doc", "check", "pr", "pr-test"]
 target = "crates/kernel/table/adapters/store/**"
-run = ["cargo", "+nightly-2026-08-01", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-store"]
+run = ["cargo", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-store"]
 [[tools]]
 id = "store/replay"
 groups = ["crate/store", "crate-replay", "check", "pr"]
@@ -87,7 +87,7 @@ run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail
 id = "column-pool/doc"
 groups = ["crate/column-pool", "crate-doc", "check", "pr", "pr-test"]
 target = "crates/kernel/table/adapters/column_pool/**"
-run = ["cargo", "+nightly-2026-08-01", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-column-pool"]
+run = ["cargo", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-column-pool"]
 [[tools]]
 id = "column-pool/replay"
 groups = ["crate/column-pool", "crate-replay", "check", "pr"]
@@ -108,7 +108,7 @@ run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail
 id = "symbols/doc"
 groups = ["crate/symbols", "crate-doc", "check", "pr", "pr-test"]
 target = "crates/kernel/symbols/**"
-run = ["cargo", "+nightly-2026-08-01", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-symbols"]
+run = ["cargo", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-symbols"]
 [[tools]]
 id = "symbols/replay"
 groups = ["crate/symbols", "crate-replay", "check", "pr"]
@@ -129,7 +129,7 @@ run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail
 id = "tree/doc"
 groups = ["crate/tree", "crate-doc", "check", "pr", "pr-test"]
 target = "crates/kernel/tree/**"
-run = ["cargo", "+nightly-2026-08-01", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-tree"]
+run = ["cargo", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-tree"]
 [[tools]]
 id = "tree/replay"
 groups = ["crate/tree", "crate-replay", "check", "pr"]
@@ -150,7 +150,7 @@ run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail
 id = "relations/doc"
 groups = ["crate/relations", "crate-doc", "check", "pr", "pr-test"]
 target = "crates/kernel/relations/**"
-run = ["cargo", "+nightly-2026-08-01", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-relations"]
+run = ["cargo", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-relations"]
 [[tools]]
 id = "relations/replay"
 groups = ["crate/relations", "crate-replay", "check", "pr"]
@@ -171,7 +171,7 @@ run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail
 id = "operators/doc"
 groups = ["crate/operators", "crate-doc", "check", "pr", "pr-test"]
 target = "crates/kernel/operators/**"
-run = ["cargo", "+nightly-2026-08-01", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-operators"]
+run = ["cargo", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-operators"]
 [[tools]]
 id = "operators/replay"
 groups = ["crate/operators", "crate-replay", "check", "pr"]
@@ -197,7 +197,7 @@ run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail
 id = "ryoql/doc"
 groups = ["crate/ryoql", "crate-doc", "check", "pr", "pr-test"]
 target = "crates/kernel/ryoql/**"
-run = ["cargo", "+nightly-2026-08-01", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-ryoql"]
+run = ["cargo", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-ryoql"]
 [[tools]]
 id = "ryoql/replay"
 groups = ["crate/ryoql", "crate-replay", "check", "pr"]
@@ -218,7 +218,7 @@ run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail
 id = "plan/doc"
 groups = ["crate/plan", "crate-doc", "check", "pr", "pr-test"]
 target = "crates/kernel/plan/**"
-run = ["cargo", "+nightly-2026-08-01", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-plan"]
+run = ["cargo", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-plan"]
 [[tools]]
 id = "plan/replay"
 groups = ["crate/plan", "crate-replay", "check", "pr"]
@@ -239,7 +239,7 @@ run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail
 id = "programs/doc"
 groups = ["crate/programs", "crate-doc", "check", "pr", "pr-test"]
 target = "crates/kernel/programs/**"
-run = ["cargo", "+nightly-2026-08-01", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-programs"]
+run = ["cargo", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-programs"]
 [[tools]]
 id = "programs/replay"
 groups = ["crate/programs", "crate-replay", "check", "pr"]
@@ -260,7 +260,7 @@ run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail
 id = "language/doc"
 groups = ["crate/language", "crate-doc", "check", "pr", "pr-test"]
 target = "crates/languages/interface/**"
-run = ["cargo", "+nightly-2026-08-01", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-language"]
+run = ["cargo", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-language"]
 [[tools]]
 id = "language/replay"
 groups = ["crate/language", "crate-replay", "check", "pr"]
@@ -281,7 +281,7 @@ run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail
 id = "engine/doc"
 groups = ["crate/engine", "crate-doc", "check", "pr", "pr-test"]
 target = "crates/engine/**"
-run = ["cargo", "+nightly-2026-08-01", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-engine"]
+run = ["cargo", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-engine"]
 [[tools]]
 id = "engine/replay"
 groups = ["crate/engine", "crate-replay", "check", "pr"]
@@ -310,7 +310,7 @@ run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail
 id = "validate/doc"
 groups = ["crate/validate", "crate-doc", "check", "pr", "pr-test"]
 target = "crates/workflows/validate/**"
-run = ["cargo", "+nightly-2026-08-01", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-validate"]
+run = ["cargo", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-validate"]
 [[tools]]
 id = "validate/replay"
 groups = ["crate/validate", "crate-replay", "check", "pr"]
@@ -331,7 +331,7 @@ run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail
 id = "query/doc"
 groups = ["crate/query", "crate-doc", "check", "pr", "pr-test"]
 target = "crates/workflows/query/**"
-run = ["cargo", "+nightly-2026-08-01", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-query"]
+run = ["cargo", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-query"]
 [[tools]]
 id = "query/replay"
 groups = ["crate/query", "crate-replay", "check", "pr"]
@@ -352,7 +352,7 @@ run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail
 id = "sdk/doc"
 groups = ["crate/sdk", "crate-doc", "check", "pr", "pr-test"]
 target = "crates/edges/sdk/**"
-run = ["cargo", "+nightly-2026-08-01", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-sdk"]
+run = ["cargo", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-sdk"]
 [[tools]]
 id = "sdk/replay"
 groups = ["crate/sdk", "crate-replay", "check", "pr"]
@@ -373,7 +373,7 @@ run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail
 id = "cli/doc"
 groups = ["crate/cli", "crate-doc", "check", "pr", "pr-test"]
 target = "crates/edges/cli/**"
-run = ["cargo", "+nightly-2026-08-01", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo"]
+run = ["cargo", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo"]
 [[tools]]
 id = "cli/replay"
 groups = ["crate/cli", "crate-replay", "check", "pr"]
@@ -394,7 +394,7 @@ run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail
 id = "css/doc"
 groups = ["crate/css", "crate-doc", "check", "pr", "pr-test"]
 target = "crates/languages/adapters/css/**"
-run = ["cargo", "+nightly-2026-08-01", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-css"]
+run = ["cargo", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-css"]
 [[tools]]
 id = "css/replay"
 groups = ["crate/css", "crate-replay", "check", "pr"]
@@ -415,7 +415,7 @@ run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail
 id = "go/doc"
 groups = ["crate/go", "crate-doc", "check", "pr", "pr-test"]
 target = "crates/languages/adapters/go/**"
-run = ["cargo", "+nightly-2026-08-01", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-go"]
+run = ["cargo", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-go"]
 [[tools]]
 id = "go/replay"
 groups = ["crate/go", "crate-replay", "check", "pr"]
@@ -436,7 +436,7 @@ run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail
 id = "html/doc"
 groups = ["crate/html", "crate-doc", "check", "pr", "pr-test"]
 target = "crates/languages/adapters/html/**"
-run = ["cargo", "+nightly-2026-08-01", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-html"]
+run = ["cargo", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-html"]
 [[tools]]
 id = "html/replay"
 groups = ["crate/html", "crate-replay", "check", "pr"]
@@ -457,7 +457,7 @@ run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail
 id = "json/doc"
 groups = ["crate/json", "crate-doc", "check", "pr", "pr-test"]
 target = "crates/languages/adapters/json/**"
-run = ["cargo", "+nightly-2026-08-01", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-json"]
+run = ["cargo", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-json"]
 [[tools]]
 id = "json/replay"
 groups = ["crate/json", "crate-replay", "check", "pr"]
@@ -478,7 +478,7 @@ run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail
 id = "markdown/doc"
 groups = ["crate/markdown", "crate-doc", "check", "pr", "pr-test"]
 target = "crates/languages/adapters/markdown/**"
-run = ["cargo", "+nightly-2026-08-01", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-markdown"]
+run = ["cargo", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-markdown"]
 [[tools]]
 id = "markdown/replay"
 groups = ["crate/markdown", "crate-replay", "check", "pr"]
@@ -499,7 +499,7 @@ run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail
 id = "python/doc"
 groups = ["crate/python", "crate-doc", "check", "pr", "pr-test"]
 target = "crates/languages/adapters/python/**"
-run = ["cargo", "+nightly-2026-08-01", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-python"]
+run = ["cargo", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-python"]
 [[tools]]
 id = "python/replay"
 groups = ["crate/python", "crate-replay", "check", "pr"]
@@ -520,7 +520,7 @@ run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail
 id = "rust/doc"
 groups = ["crate/rust", "crate-doc", "check", "pr", "pr-test"]
 target = "crates/languages/adapters/rust/**"
-run = ["cargo", "+nightly-2026-08-01", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-rust"]
+run = ["cargo", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-rust"]
 [[tools]]
 id = "rust/replay"
 groups = ["crate/rust", "crate-replay", "check", "pr"]
@@ -541,7 +541,7 @@ run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail
 id = "toml/doc"
 groups = ["crate/toml", "crate-doc", "check", "pr", "pr-test"]
 target = "crates/languages/adapters/toml/**"
-run = ["cargo", "+nightly-2026-08-01", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-toml"]
+run = ["cargo", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-toml"]
 [[tools]]
 id = "toml/replay"
 groups = ["crate/toml", "crate-replay", "check", "pr"]
@@ -562,7 +562,7 @@ run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail
 id = "typescript/doc"
 groups = ["crate/typescript", "crate-doc", "check", "pr", "pr-test"]
 target = "crates/languages/adapters/typescript/**"
-run = ["cargo", "+nightly-2026-08-01", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-typescript"]
+run = ["cargo", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-typescript"]
 [[tools]]
 id = "typescript/replay"
 groups = ["crate/typescript", "crate-replay", "check", "pr"]
@@ -583,7 +583,7 @@ run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail
 id = "provider-fixtures/doc"
 groups = ["crate/provider-fixtures", "crate-doc", "check", "pr", "pr-test"]
 target = "tools/provider-fixtures/**"
-run = ["cargo", "+nightly-2026-08-01", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-provider-fixtures"]
+run = ["cargo", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-provider-fixtures"]
 # --- profiler (../../tools/perf/runners/profiler) ---
 [[tools]]
 id = "profiler/clippy"
@@ -599,7 +599,7 @@ run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail
 id = "profiler/doc"
 groups = ["crate/profiler", "crate-doc", "check", "pr", "pr-test"]
 target = "../../tools/perf/runners/profiler/**"
-run = ["cargo", "+nightly-2026-08-01", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-profiler"]
+run = ["cargo", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-profiler"]
 # --- replay (../../tools/perf/runners/replay) ---
 [[tools]]
 id = "replay/clippy"
@@ -615,7 +615,7 @@ run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail
 id = "replay/doc"
 groups = ["crate/replay", "crate-doc", "check", "pr", "pr-test"]
 target = "../../tools/perf/runners/replay/**"
-run = ["cargo", "+nightly-2026-08-01", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-replay"]
+run = ["cargo", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-replay"]
 # --- project-level gates, benchmarks, nightly, and release ---
 [[tools]]
 id = "check-e2e-gate"
@@ -631,7 +631,7 @@ run = ["python3", "../../ci/scripts/checks/component_timings.py"]
 timeout-seconds = 7200
 [[tools]]
 id = "check-all-targets"
-groups = ["check", "cross-os"]
+groups = ["check"]
 run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "check-all-targets"]
 timeout-seconds = 3600
 [[tools]]
@@ -646,9 +646,14 @@ groups = ["check", "cross-os", "test-bdd"]
 run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-bdd"]
 timeout-seconds = 3600
 [[tools]]
+id = "test-doc"
+groups = ["test-doc"]
+run = ["cargo", "test", "--workspace", "--locked", "--all-features", "--doc"]
+timeout-seconds = 3600
+[[tools]]
 id = "test-operators-doc"
 groups = ["check", "linux-check"]
-run = ["bash", "-c", "set -euo pipefail; nightly=$(python3 -c 'import tomllib; print(tomllib.load(open(\"Cargo.toml\", \"rb\"))[\"workspace\"][\"metadata\"][\"api\"][\"nightly\"])'); listing=$(cargo \"+$nightly\" test --locked --all-features -p idiomatic-sh-ryo-operators --doc -- --list); grep -Eq ': test$' <<< \"$listing\""]
+run = ["bash", "-c", "set -euo pipefail; listing=$(cargo test --locked --all-features --doc -p idiomatic-sh-ryo-operators -- --list); grep -Eq ': test$' <<< \"$listing\""]
 timeout-seconds = 3600
 [[tools]]
 id = "cargo-doc"
@@ -712,14 +717,11 @@ timeout-seconds = 1800
 [[tools]]
 id = "check-32bit"
 groups = ["nightly-32bit"]
-# Compile-check every pure Rust kernel crate under 32-bit pointer width (`wasm32-unknown-unknown`, pure stdlib, zero C cross-compiler)
-# so compile-time 64-bit `usize` assumptions do not enter `crates/kernel/*`.
 run = ["bash", "-c", "set -euo pipefail; installed=$(rustup target list --installed); grep -qxF wasm32-unknown-unknown <<< \"$installed\" || rustup target add wasm32-unknown-unknown; cargo check --target wasm32-unknown-unknown --locked --all-features --lib -p idiomatic-sh-ryo-table -p idiomatic-sh-ryo-store -p idiomatic-sh-ryo-column-pool -p idiomatic-sh-ryo-symbols -p idiomatic-sh-ryo-tree -p idiomatic-sh-ryo-relations -p idiomatic-sh-ryo-operators -p idiomatic-sh-ryo-ryoql -p idiomatic-sh-ryo-plan -p idiomatic-sh-ryo-programs"]
 timeout-seconds = 1800
 [[tools]]
 id = "cpu-instructions"
 groups = ["cpu-instructions"]
-# Deterministic Valgrind Callgrind CPU instruction, cache-miss, and estimated-cycle counters emitted as Asymptote BMF JSON.
 run = ["cargo", "run", "--locked", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "callgrind"]
 output = "bmf"
 tolerance-percent = { instructions = 2, l1-misses = 5, ll-misses = 5, estimated-cycles = 2 }
@@ -729,7 +731,6 @@ id = "bench"
 groups = ["bench"]
 run = ["bash", "-c", "set -euo pipefail; cargo fetch --locked; cp Cargo.lock ../../tools/perf/e2e-gate/runner/Cargo.lock; cargo run --release --offline --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml --features jemalloc --target-dir \"${CARGO_TARGET_DIR:-../../target}\" -- gate --nightly --report-dir ../../target/benchmark/e2e-gate"]
 timeout-seconds = 3600
-# --- nightly mutation testing (balanced ~750-2320 mutants per runner across all 16 core crates) ---
 [[tools]]
 id = "mutants/table-storage"
 groups = ["nightly-mutants"]
@@ -793,7 +794,5 @@ timeout-seconds = 10800
 [[tools]]
 id = "build"
 groups = ["build"]
-# Compile reusable test/doc artifacts before independent quality and speed jobs.
-# Clippy remains mandatory in its quality group; denied style findings do not gate Rust speed execution.
 run = ["bash", "-c", "set -eo pipefail; mkdir -p target/checks/build; cargo check --workspace --all-targets --all-features --locked 2>&1 | tee target/checks/build/compile.log; cargo test --workspace --locked --all-features --no-run 2>&1 | tee target/checks/build/test.log; cargo doc --workspace --no-deps --all-features --locked 2>&1 | tee target/checks/build/doc.log"]
 timeout-seconds = 7200

@@ -188,7 +188,6 @@ def check(directory: Path) -> None:
     # Only this check owns these names. Never publish a previous run's comparison after an earlier tool failure.
     for name in ("actual.txt", "recorded.txt", "diff.txt", "metadata.json"):
         (evidence / name).unlink(missing_ok=True)
-    # The SDK is its `package`: a product with no SDK may still pin `nightly` there, for `test-doc` (asymptote-config 0.9.0).
     if "package" not in api:
         return
     root = toplevel(directory)

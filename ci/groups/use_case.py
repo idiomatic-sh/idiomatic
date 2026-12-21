@@ -3,8 +3,8 @@
 A job that runs the same groups for every product asks each product for the ones its tools declare, since asymptote refuses a
 `--groups` naming a group no tool of the product declares. A group no product declares is refused, not dropped, so a misspelt
 group never leaves a check unseen; so are a product with no `asymptote.toml` and a product left with no group to run.
-On pull requests and pushes to main, `check.yml` runs the full Linux suites and cross-OS
-`check-all-targets`, `test-default` and `test-bdd`, plus `api` on macOS when applicable.
+On pull requests and manual dispatch, `check.yml` runs the full Linux suites and cross-OS
+`test-default` and `test-bdd`, plus `api` on macOS when applicable.
 `nightly.yml` runs only `repository-nightly`, `nightly-32bit`, `cpu-instructions`, `bench` and `nightly-mutants`.
 """
 

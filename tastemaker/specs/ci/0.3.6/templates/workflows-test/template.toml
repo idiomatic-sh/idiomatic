@@ -169,8 +169,7 @@ def test_shared_tastemaker_definitions_lint_every_product_and_build_only_tastema
     assert set(plan.lint_products) == {"ryo", "tastemaker", "asymptote"}
     assert plan.products == ("tastemaker",)
     assert plan.crates == selection.run(ChangesRequest("workflow_dispatch", "tastemaker")).crates
-    row, = selection.workspace_rows(plan)
-    assert "memory" in row["tests"].split(",")
+    assert {"product": "tastemaker", "suite": "memory"} in selection.release_test_rows(plan)
 
 
 def test_sccache_gha_setup() -> None:
@@ -257,6 +256,22 @@ def test_sccache_action_rejects_newlines_without_leaking_credentials(tmp_path, n
     assert not output.exists()
 
 
+def test_release_tests_run_independent_suites() -> None:
+    job = yaml.safe_load(read(DIRECTORY / "check.yml"))["jobs"]["check-release-tests"]
+    assert job["strategy"] == {
+        "fail-fast": False,
+        "matrix": {"include": "${{ fromJSON(needs.changes.outputs.release_tests) }}"},
+    }
+    assert job["steps"][-1]["env"] == {"PRODUCT": "${{ matrix.product }}", "CHECK_GROUPS": "${{ matrix.suite }}"}
+    selection = changes_composition.build()
+    plan = selection.run(ChangesRequest("workflow_dispatch", "tastemaker"))
+    assert selection.release_test_rows(plan) == [
+        {"product": "tastemaker", "suite": "linux-check"},
+        {"product": "tastemaker", "suite": "smoke"},
+        {"product": "tastemaker", "suite": "memory"},
+    ]
+
+
 def test_check_runs_one_job_per_crate_on_every_runner() -> None:
     check = yaml.safe_load(read(DIRECTORY / "check.yml"))
     assert triggers(check) == {"pull_request", "workflow_dispatch"}
@@ -271,8 +286,7 @@ def test_check_runs_one_job_per_crate_on_every_runner() -> None:
     for name in ("crate", "check-coverage"):
         assert jobs[name]["steps"][-1]["env"]["CI_PACKAGES"] == "${{ matrix.package }}"
     assert jobs["crate"]["runs-on"] == "ubuntu-26.04"
-    assert jobs["crate"]["steps"][-1]["env"]["CHECK_GROUPS"] == "${{ matrix.groups }},test-benches,test-bdd,test-default"
-    assert jobs["check-release-tests"]["strategy"]["matrix"]["suite"] == ["linux-check", "smoke"]
+    assert jobs["crate"]["steps"][-1]["env"]["CHECK_GROUPS"] == "${{ matrix.groups }},test-benches,test-bdd"
     assert jobs["check-release-gates"]["strategy"]["matrix"]["suite"] == [
         "clippy", "release-clippy", "release-hack", "release-resolution"
     ]
@@ -628,8 +642,7 @@ def test_shared_tastemaker_definitions_lint_every_product_and_build_only_tastema
     assert set(plan.lint_products) == {"ryo", "tastemaker", "asymptote"}
     assert plan.products == ("tastemaker",)
     assert plan.crates == selection.run(ChangesRequest("workflow_dispatch", "tastemaker")).crates
-    row, = selection.workspace_rows(plan)
-    assert "memory" in row["tests"].split(",")
+    assert {"product": "tastemaker", "suite": "memory"} in selection.release_test_rows(plan)
 
 
 def test_sccache_gha_setup() -> None:
@@ -716,6 +729,22 @@ def test_sccache_action_rejects_newlines_without_leaking_credentials(tmp_path, n
     assert not output.exists()
 
 
+def test_release_tests_run_independent_suites() -> None:
+    job = yaml.safe_load(read(DIRECTORY / "check.yml"))["jobs"]["check-release-tests"]
+    assert job["strategy"] == {
+        "fail-fast": False,
+        "matrix": {"include": "${{ fromJSON(needs.changes.outputs.release_tests) }}"},
+    }
+    assert job["steps"][-1]["env"] == {"PRODUCT": "${{ matrix.product }}", "CHECK_GROUPS": "${{ matrix.suite }}"}
+    selection = changes_composition.build()
+    plan = selection.run(ChangesRequest("workflow_dispatch", "tastemaker"))
+    assert selection.release_test_rows(plan) == [
+        {"product": "tastemaker", "suite": "linux-check"},
+        {"product": "tastemaker", "suite": "smoke"},
+        {"product": "tastemaker", "suite": "memory"},
+    ]
+
+
 def test_check_runs_one_job_per_crate_on_every_runner() -> None:
     check = yaml.safe_load(read(DIRECTORY / "check.yml"))
     assert triggers(check) == {"pull_request", "workflow_dispatch"}
@@ -730,8 +759,7 @@ def test_check_runs_one_job_per_crate_on_every_runner() -> None:
     for name in ("crate", "check-coverage"):
         assert jobs[name]["steps"][-1]["env"]["CI_PACKAGES"] == "${{ matrix.package }}"
     assert jobs["crate"]["runs-on"] == "ubuntu-26.04"
-    assert jobs["crate"]["steps"][-1]["env"]["CHECK_GROUPS"] == "${{ matrix.groups }},test-benches,test-bdd,test-default"
-    assert jobs["check-release-tests"]["strategy"]["matrix"]["suite"] == ["linux-check", "smoke"]
+    assert jobs["crate"]["steps"][-1]["env"]["CHECK_GROUPS"] == "${{ matrix.groups }},test-benches,test-bdd"
     assert jobs["check-release-gates"]["strategy"]["matrix"]["suite"] == [
         "clippy", "release-clippy", "release-hack", "release-resolution"
     ]

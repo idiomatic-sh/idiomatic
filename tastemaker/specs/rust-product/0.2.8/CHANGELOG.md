@@ -1,3 +1,7 @@
+## 0.2.8
+
+Use asymptote-config 0.18.0 for cross-platform testing.
+
 ## 0.2.7
 
 Use asymptote-config 0.17.0 for crate coverage and scoped feature checks.

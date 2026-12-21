@@ -1,3 +1,7 @@
+## 0.3.6
+
+Require independent release test suites and run default-feature tests in the cross-platform matrix.
+
 ## 0.3.5
 
 Require sccache setup and credential handling tests. Check per-crate Linux benches, BDD and default features alongside parallel Clippy and release gates.

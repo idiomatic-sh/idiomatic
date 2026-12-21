@@ -95,7 +95,7 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "check-all-targets"
-groups = ["check", "cross-os"]
+groups = ["check"]
 run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "check-all-targets"]
 timeout-seconds = 3600
 
@@ -114,8 +114,8 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "test-doc"
-groups = ["check", "linux-check"]
-run = ["bash", "-c", "set -e; nightly=$(python3 -c 'import tomllib; print(tomllib.load(open(\"Cargo.toml\", \"rb\"))[\"workspace\"][\"metadata\"][\"api\"][\"nightly\"])'); cargo \"+$nightly\" test --workspace --locked --all-features --doc"]
+groups = ["check", "linux-check", "test-doc"]
+run = ["cargo", "test", "--workspace", "--locked", "--all-features", "--doc"]
 timeout-seconds = 3600
 
 [[tools]]

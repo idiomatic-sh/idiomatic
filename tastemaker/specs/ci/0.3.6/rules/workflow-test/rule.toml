@@ -1,4 +1,4 @@
-description = "Require module-level pytest tests for workflow triggers, thin checking jobs, shared Tastemaker routing, crate and Clippy gates, cache credentials and the separate release workflow."
+description = "Require module-level pytest tests for workflow triggers, thin checking jobs, shared Tastemaker routing, independent release suites, crate and Clippy gates, cache credentials and the separate release workflow."
 why = "No YAML provider exists, so Tastemaker cannot read a workflow's steps or triggers; the repository's own test reads them, and the root's `ci-tests` tool runs it. Hosted runs start only on the triggers the test allows, and Asymptote decides what a check runs, so no workflow holds logic of its own. These tests must be defined at module level for pytest to collect them."
 
 query = '''
@@ -20,8 +20,10 @@ let routing = select * from module-functions where name = "test_shared_tastemake
 let covered = select l."file" as "file" from synchronized as l join routing as r on l."file" = r."file";
 let matrices = select * from module-functions where name = "test_check_runs_one_job_per_crate_on_every_runner";
 let scoped = select l."file" as "file" from covered as l join matrices as r on l."file" = r."file";
+let suites = select * from module-functions where name = "test_release_tests_run_independent_suites";
+let parallel = select l."file" as "file" from scoped as l join suites as r on l."file" = r."file";
 let cache-tests = select * from module-functions where name = "test_sccache_gha_setup";
-let setup = select l."file" as "file" from scoped as l join cache-tests as r on l."file" = r."file";
+let setup = select l."file" as "file" from parallel as l join cache-tests as r on l."file" = r."file";
 let export-tests = select * from module-functions where name = "test_sccache_action_exports_only_masked_cache_settings";
 let exports-checked = select l."file" as "file" from setup as l join export-tests as r on l."file" = r."file";
 let skip-tests = select * from module-functions where name = "test_sccache_action_skips_incomplete_settings";
@@ -35,7 +37,7 @@ emit findings subject "file" key("file");
 [diagnostic]
 primary = "file"
 message = "`ci/workflows_test.py` does not test the workflows"
-help = "Define `test_sccache_gha_setup`, `test_sccache_action_exports_only_masked_cache_settings`, `test_sccache_action_skips_incomplete_settings`, `test_sccache_action_rejects_newlines_without_leaking_credentials`, `test_check_runs_one_job_per_crate_on_every_runner`, `test_shared_tastemaker_definitions_lint_every_product_and_build_only_tastemaker`, `test_synchronize_uses_the_base_branch_even_with_a_before_sha`, `test_every_workflow_runs_only_on_its_allowed_triggers`, `test_every_workflow_checks_through_one_asymptote_call` and `test_manual_release_tags_verified_main_and_publishes_only_from_tags` at module level in `ci/workflows_test.py`, as the `workflows-test` template writes them: they read every `.github/workflows/*.yml` and assert that it starts only on its allowed triggers and that each job that checks ends in one `asymptote check` call. An ignore is never the fix."
+help = "Define `test_release_tests_run_independent_suites`, `test_sccache_gha_setup`, `test_sccache_action_exports_only_masked_cache_settings`, `test_sccache_action_skips_incomplete_settings`, `test_sccache_action_rejects_newlines_without_leaking_credentials`, `test_check_runs_one_job_per_crate_on_every_runner`, `test_shared_tastemaker_definitions_lint_every_product_and_build_only_tastemaker`, `test_synchronize_uses_the_base_branch_even_with_a_before_sha`, `test_every_workflow_runs_only_on_its_allowed_triggers`, `test_every_workflow_checks_through_one_asymptote_call` and `test_manual_release_tags_verified_main_and_publishes_only_from_tags` at module level in `ci/workflows_test.py`, as the `workflows-test` template writes them: they read every `.github/workflows/*.yml` and assert that it starts only on its allowed triggers and that each job that checks ends in one `asymptote check` call. An ignore is never the fix."
 
 [given]
 include = ['ci/**']
@@ -62,6 +64,8 @@ def test_sccache_action_rejects_newlines_without_leaking_credentials() -> None:
 def test_sccache_gha_setup() -> None:
     """Compiling jobs enable the hosted compiler cache."""
 
+
+def test_release_tests_run_independent_suites() -> None: pass
 
 def test_every_workflow_runs_only_on_its_allowed_triggers() -> None:
     """Every workflow starts only on its allowed triggers."""
@@ -111,6 +115,8 @@ given.files.'ci/workflows_test.py' = '''
 def helper() -> None:
     """Hides the workflow tests."""
 
+    def test_release_tests_run_independent_suites() -> None: pass
+
     def test_every_workflow_runs_only_on_its_allowed_triggers() -> None:
         """Never run."""
 
@@ -144,6 +150,8 @@ def test_sccache_gha_setup() -> None:
     """Compiling jobs enable the hosted compiler cache."""
 
 
+def test_release_tests_run_independent_suites() -> None: pass
+
 def test_every_workflow_runs_only_on_its_allowed_triggers() -> None:
     """Every workflow starts only on its allowed triggers."""
 '''
@@ -173,6 +181,8 @@ def test_sccache_action_rejects_newlines_without_leaking_credentials() -> None:
 def test_sccache_gha_setup() -> None:
     """Compiling jobs enable the hosted compiler cache."""
 
+
+def test_release_tests_run_independent_suites() -> None: pass
 
 def test_every_workflow_runs_only_on_its_allowed_triggers() -> None:
     """Every workflow starts only on its allowed triggers."""
@@ -220,6 +230,8 @@ def test_sccache_gha_setup() -> None:
     """Compiling jobs enable the hosted compiler cache."""
 
 
+def test_release_tests_run_independent_suites() -> None: pass
+
 def test_every_workflow_runs_only_on_its_allowed_triggers() -> None:
     """Every workflow starts only on its allowed triggers."""
 
@@ -261,6 +273,8 @@ def test_sccache_action_rejects_newlines_without_leaking_credentials() -> None:
 def test_sccache_gha_setup() -> None:
     """Compiling jobs enable the hosted compiler cache."""
 
+
+def test_release_tests_run_independent_suites() -> None: pass
 
 def test_every_workflow_runs_only_on_its_allowed_triggers() -> None:
     """Every workflow starts only on its allowed triggers."""
@@ -308,6 +322,8 @@ def test_sccache_gha_setup() -> None:
     """Compiling jobs enable the hosted compiler cache."""
 
 
+def test_release_tests_run_independent_suites() -> None: pass
+
 def test_every_workflow_runs_only_on_its_allowed_triggers() -> None:
     """Every workflow starts only on its allowed triggers."""
 
@@ -348,6 +364,8 @@ def test_sccache_action_rejects_newlines_without_leaking_credentials() -> None:
     """Reject multiline inputs before masking or exporting."""
 
 
+def test_release_tests_run_independent_suites() -> None: pass
+
 def test_every_workflow_runs_only_on_its_allowed_triggers() -> None:
     """Every workflow starts only on its allowed triggers."""
 
@@ -386,6 +404,8 @@ def test_sccache_action_rejects_newlines_without_leaking_credentials() -> None: 
 
 def test_sccache_gha_setup() -> None: pass
 
+def test_release_tests_run_independent_suites() -> None: pass
+
 def test_every_workflow_runs_only_on_its_allowed_triggers() -> None: pass
 
 def test_every_workflow_checks_through_one_asymptote_call() -> None: pass
@@ -413,6 +433,8 @@ def test_sccache_action_rejects_newlines_without_leaking_credentials() -> None: 
 
 def test_sccache_gha_setup() -> None: pass
 
+def test_release_tests_run_independent_suites() -> None: pass
+
 def test_every_workflow_runs_only_on_its_allowed_triggers() -> None: pass
 
 def test_every_workflow_checks_through_one_asymptote_call() -> None: pass
@@ -437,6 +459,37 @@ given.files.'ci/workflows_test.py' = '''
 def test_sccache_action_exports_only_masked_cache_settings() -> None: pass
 
 def test_sccache_action_skips_incomplete_settings() -> None: pass
+
+def test_sccache_gha_setup() -> None: pass
+
+def test_release_tests_run_independent_suites() -> None: pass
+
+def test_every_workflow_runs_only_on_its_allowed_triggers() -> None: pass
+
+def test_every_workflow_checks_through_one_asymptote_call() -> None: pass
+
+def test_check_runs_one_job_per_crate_on_every_runner() -> None: pass
+
+def test_synchronize_uses_the_base_branch_even_with_a_before_sha() -> None: pass
+
+def test_manual_release_tags_verified_main_and_publishes_only_from_tags() -> None: pass
+
+def test_shared_tastemaker_definitions_lint_every_product_and_build_only_tastemaker() -> None: pass
+'''
+then.findings = [{ path = 'ci/workflows_test.py' }]
+
+[[scenarios]]
+id = 'missing-release-suites'
+scenario = 'The workflow test omits `test_release_tests_run_independent_suites`.'
+given.files.'ci/workflows_test.py' = '''
+"""The repository's workflows."""
+
+
+def test_sccache_action_exports_only_masked_cache_settings() -> None: pass
+
+def test_sccache_action_skips_incomplete_settings() -> None: pass
+
+def test_sccache_action_rejects_newlines_without_leaking_credentials() -> None: pass
 
 def test_sccache_gha_setup() -> None: pass
 

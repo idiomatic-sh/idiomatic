@@ -1,3 +1,9 @@
+## 0.18.0
+
+Generate stable workspace doctests. Products that run doctests per crate can keep the workspace command for local use.
+
+Keep check-all-targets available locally and run BDD and default-feature tests on each cross-platform runner.
+
 ## 0.17.0
 
 Scope coverage and feature checks to CI_PACKAGES. Keep cross-os checks and select benches, BDD and default-feature tests independently on Linux.

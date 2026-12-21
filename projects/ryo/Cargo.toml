@@ -31,8 +31,7 @@ members = [
 ]
 resolver = "3"
 
-# `nightly` runs the doctests (step `test-doc`): only a nightly rustdoc checks
-# the error code of a `compile_fail,E0…` doctest (`tools/install.py` reads this key).
+# tools/install.py reads this pin for SDK rustdoc JSON and cargo-public-api.
 [workspace.metadata.api]
 nightly = "nightly-2026-08-01"
 

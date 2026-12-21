@@ -210,9 +210,9 @@ PROFILES: dict[str, Profile] = {
     "pr-lint": check_profile("idiomatic-sh-tastemaker", "cargo-deny"),
     "pr-dylint": check_profile("cargo-dylint", "dylint-link"),
     "pr-crate": check_profile("cargo-nextest"),
-    "pr-cross": check_profile("cargo-nextest", nightly=True),
+    "pr-cross": check_profile("cargo-nextest"),
     "pr-cross-api": check_profile("cargo-nextest", "cargo-public-api", "cargo-semver-checks", nightly=True),
-    "pr-release-tests": check_profile("hyperfine", nightly=True),
+    "pr-release-tests": check_profile("hyperfine"),
     "pr-coverage": check_profile("cargo-llvm-cov", "cargo-nextest"),
     "pr-release-gates": check_profile("clippy-sarif", "cargo-hack"),
     "pr-msrv": check_profile("cargo-msrv"),
@@ -268,7 +268,7 @@ def dylint_version(root: Path = ROOT) -> str:
 
 
 def nightly(root: Path = ROOT) -> str:
-    """The pinned toolchain for compiled signature checks, SDK rustdoc JSON and nightly doctests."""
+    """The pinned toolchain for SDK rustdoc JSON and cargo-public-api."""
     return tomllib.loads((root / "projects/ryo/Cargo.toml").read_text(encoding="utf-8"))["workspace"]["metadata"]["api"]["nightly"]
 
 
@@ -773,7 +773,7 @@ def main(argv: list[str]) -> int:
             sys.exit(f"gh installs {', '.join(GH_EXTENSIONS)}: install the GitHub CLI first")
         install_gh_extensions(installed_gh_extensions())
 
-    if profile.nightly or (args.profile == "pr-crate" and os.environ.get("PRODUCT") == "ryo"):
+    if profile.nightly:
         toolchains = run(["rustup", "toolchain", "list"], capture=True).stdout
         wanted = nightly()
         if not toolchains.count(wanted):
