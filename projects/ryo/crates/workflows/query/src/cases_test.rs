@@ -22,6 +22,8 @@ pub(crate) mod plan;
 pub(crate) mod route;
 #[path = "../tests/support/scan_engine/factory.rs"]
 pub(crate) mod scan_engine;
+#[path = "../tests/support/scheduled_corpus/fake.rs"]
+pub(crate) mod scheduled_corpus;
 #[path = "../tests/support/snapshots/factory.rs"]
 pub(crate) mod snapshots;
 #[cfg(test)]
@@ -106,4 +108,28 @@ fn rejects() {
         "a weaker implementation loses the rejection code",
     );
     cases::run(CASES, Word::Rejects, subject);
+}
+
+/// `SplitMix64` stream for reproducible fault positions and Fisher-Yates permutations.
+pub(crate) struct SplitMix64(pub(crate) u64);
+
+impl SplitMix64 {
+    pub(crate) fn draw(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut word = self.0;
+        word = (word ^ (word >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        word = (word ^ (word >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        word ^ (word >> 31)
+    }
+
+    pub(crate) fn index(&mut self, len: usize) -> usize {
+        usize::try_from(self.draw() % u64::try_from(len).expect("length fits u64"))
+            .expect("index bounded by length")
+    }
+
+    pub(crate) fn shuffle<T>(&mut self, items: &mut [T]) {
+        for end in (1..items.len()).rev() {
+            items.swap(end, self.index(end + 1));
+        }
+    }
 }

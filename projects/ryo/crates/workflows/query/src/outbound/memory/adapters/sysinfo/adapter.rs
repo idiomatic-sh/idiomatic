@@ -1,5 +1,7 @@
 //! `sysinfo`-backed implementation of [`MemoryOutboundPort`].
 
+#[cfg(target_os = "linux")]
+use super::constants::PROC_SELF;
 use super::constants::{PROCESS_MISSING_MESSAGE, REFRESH_EMPTY_MESSAGE};
 use crate::outbound::memory::constants::BASIS_POINTS_FULL;
 use crate::outbound::memory::errors::MemoryError;
@@ -8,6 +10,8 @@ use crate::outbound::memory::types::{
     MemoryBudget, MemoryBytes, MemoryFailure, MemoryOutcome, MemoryPoint,
 };
 use instrumentation::Instruments;
+#[cfg(target_os = "linux")]
+use sysinfo::Pid;
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
 
 /// Memory adapter reading host totals and process resident bytes via `sysinfo::System`.
@@ -127,7 +131,20 @@ impl<I: Instruments> MemoryOutboundPort for MemorySysinfoAdapter<I> {
 
     fn resident_bytes(&self) -> Result<MemoryBytes, MemoryError> {
         let start = self.instruments.enter(MemoryPoint::ResidentBytes.into());
-        let result = match sysinfo::get_current_pid() {
+        // sysinfo reads /proc/<pid>. The mount can belong to a parent PID
+        // namespace, where getpid() may even identify an unrelated process.
+        #[cfg(target_os = "linux")]
+        let current = std::fs::read_link(PROC_SELF)
+            .map_err(|err| MemoryFailure::from(err.to_string()))
+            .and_then(|target| {
+                target
+                    .to_string_lossy()
+                    .parse::<Pid>()
+                    .map_err(|err| MemoryFailure::from(err.to_string()))
+            });
+        #[cfg(not(target_os = "linux"))]
+        let current = sysinfo::get_current_pid().map_err(|err| MemoryFailure::from(err.to_owned()));
+        let result = match current {
             Ok(pid) => {
                 let mut system = System::new();
                 let refreshed = system.refresh_processes_specifics(
@@ -148,9 +165,7 @@ impl<I: Instruments> MemoryOutboundPort for MemorySysinfoAdapter<I> {
                     }
                 }
             }
-            Err(reason) => Err(MemoryError::Unreadable {
-                reason: MemoryFailure::from(reason.to_owned()),
-            }),
+            Err(reason) => Err(MemoryError::Unreadable { reason }),
         };
         let outcome = match &result {
             Ok(_) => MemoryOutcome::Ok,

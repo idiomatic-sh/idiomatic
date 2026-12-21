@@ -175,10 +175,6 @@ fn decode_file_schema(
     let build_str =
         std::str::from_utf8(build_slice.0).map_err(|_utf8| KeptFileSchemaError::InvalidUtf8)?;
     let build = BuildIdentity::from(build_str);
-    if &build != expected_build {
-        return Err(KeptFileSchemaError::BuildMismatch);
-    }
-
     let scope_count = take_len(&mut cursor)?;
     let mut scopes = Vec::with_capacity(scope_count.0.min(MAX_KEPT_SCOPES));
     for _index in 0_usize..scope_count.0 {
@@ -195,6 +191,10 @@ fn decode_file_schema(
 
     if !cursor.0.is_empty() {
         return Err(KeptFileSchemaError::Truncated);
+    }
+    // A build mismatch permits replacement, so first validate the entire frame.
+    if &build != expected_build {
+        return Err(KeptFileSchemaError::BuildMismatch);
     }
 
     Ok(KeptFileSchema { build, scopes })

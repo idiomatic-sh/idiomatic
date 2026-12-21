@@ -1,11 +1,15 @@
 //! Behavioral, atomic persistence, locking, permissions, error, and instrumentation proofs for
 //! `CacheFileAdapter`.
-use super::constants::FINDINGS_FILE;
+use super::constants::{
+    CHECKSUM_BYTES, CORRUPT_CHECKSUM_MESSAGE, CORRUPT_TOO_SHORT_MESSAGE, CORRUPT_TRUNCATED_MESSAGE,
+    FINDINGS_FILE, LOCK_FILE, TEMP_FILE_PREFIX, TEMP_FILE_SUFFIX,
+};
 use super::writer;
+use crate::cases_test::SplitMix64;
 use crate::outbound::cache::constants::MAX_KEPT_SCOPES;
 use crate::outbound::cache::errors::CacheError;
 use crate::outbound::cache::fixtures::fake::NoopInstruments;
-use crate::outbound::cache::interface::CacheOutboundPort as _;
+use crate::outbound::cache::interface::CacheOutboundPort;
 use crate::outbound::cache::types::{
     BuildIdentity, CacheBuild, CacheDirectory, CacheFailure, CacheLocation, CachePoint, Kept,
     KeptEntry, KeptKey, KeptRecord, KeptScope, ScopeLookup,
@@ -13,6 +17,7 @@ use crate::outbound::cache::types::{
 use instrumentation::PointName;
 use instrumentation::recording::Recorder;
 use std::fs;
+use std::io::ErrorKind;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
@@ -408,4 +413,227 @@ fn caps_at_max_kept_scopes_and_serializes_concurrent_writers() {
         ScopeLookup::Missing,
         ScopeLookup::Found(&loaded.scopes[0].scope)
     );
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StoreFault {
+    Torn,
+    Checksum,
+    Payload,
+    Trailing,
+    RehashedTrailing,
+    NewBuild,
+    Leftover,
+    Unwritable,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct StoreStep {
+    fault: StoreFault,
+    damaged: Vec<u8>,
+    refusal: Option<CacheFailure>,
+    recovered: Vec<u8>,
+}
+
+fn damage_store(fault: StoreFault, bytes: &mut Vec<u8>, random: &mut SplitMix64) {
+    match fault {
+        StoreFault::Torn => bytes.truncate(random.index(bytes.len())),
+        StoreFault::Checksum | StoreFault::Payload => {
+            let (checksum, payload) = bytes.split_at_mut(CHECKSUM_BYTES);
+            let target = if fault == StoreFault::Checksum {
+                checksum
+            } else {
+                payload
+            };
+            target[random.index(target.len())] ^= 1_u8 << random.index(8);
+        }
+        StoreFault::Trailing | StoreFault::RehashedTrailing => {
+            bytes.extend_from_slice(&random.draw().to_le_bytes()[..=random.index(8)]);
+            if fault == StoreFault::RehashedTrailing {
+                let (checksum, payload) = bytes.split_at_mut(CHECKSUM_BYTES);
+                checksum.copy_from_slice(blake3::hash(payload).as_bytes());
+            }
+        }
+        StoreFault::NewBuild | StoreFault::Leftover | StoreFault::Unwritable => {
+            panic!("expected wire damage")
+        }
+    }
+}
+
+/// Deny writes to the directory. If permissions can be bypassed, obstruct
+/// the lock path so that even a privileged writer must report failure.
+fn refuse_store_write(
+    directory: &Path,
+    adapter: &impl CacheOutboundPort,
+    update: &Kept,
+) -> CacheError {
+    let lock = directory.join(LOCK_FILE);
+    fs::remove_file(&lock).expect("release lock path");
+    #[cfg(unix)]
+    let permissions = fs::metadata(directory)
+        .expect("cache metadata")
+        .permissions();
+    #[cfg(unix)]
+    {
+        let mut read_only = permissions.clone();
+        read_only.set_readonly(true);
+        fs::set_permissions(directory, read_only).expect("read only");
+    }
+    let obstructed = match fs::create_dir_all(&lock) {
+        Ok(()) => true,
+        Err(err) => {
+            assert_eq!(err.kind(), ErrorKind::PermissionDenied);
+            false
+        }
+    };
+    let result = adapter.keep(update);
+    #[cfg(unix)]
+    fs::set_permissions(directory, permissions).expect("restore directory");
+    if obstructed {
+        fs::remove_dir(lock).expect("restore lock path");
+    }
+    result.expect_err("blocked write")
+}
+
+fn assert_corrupt_store(
+    reader: &impl CacheOutboundPort,
+    directory: &CacheDirectory,
+    update: &Kept,
+    fault: StoreFault,
+    damaged: &[u8],
+) -> CacheFailure {
+    assert_eq!(reader.read().expect("cold miss"), Kept::default());
+    let err = reader
+        .keep(update)
+        .expect_err("only intact stores may be replaced");
+    let CacheError::Unwritable {
+        directory: failed,
+        reason,
+    } = err
+    else {
+        panic!("expected corrupt refusal for {fault:?}");
+    };
+    assert_eq!(&failed, directory);
+    let message = if damaged.len() < CHECKSUM_BYTES {
+        CORRUPT_TOO_SHORT_MESSAGE
+    } else if fault == StoreFault::RehashedTrailing {
+        CORRUPT_TRUNCATED_MESSAGE
+    } else {
+        CORRUPT_CHECKSUM_MESSAGE
+    };
+    assert_eq!(reason.as_ref(), message, "{fault:?}");
+    assert_eq!(
+        fs::read(directory.0.join(FINDINGS_FILE)).expect("preserved damage"),
+        damaged
+    );
+    reason
+}
+
+fn store_schedule(seed: u64) -> Vec<StoreStep> {
+    let mut random = SplitMix64(seed);
+    let mut faults = [
+        StoreFault::Torn,
+        StoreFault::Checksum,
+        StoreFault::Payload,
+        StoreFault::Trailing,
+        StoreFault::RehashedTrailing,
+        StoreFault::NewBuild,
+        StoreFault::Leftover,
+        StoreFault::Unwritable,
+    ];
+    random.shuffle(&mut faults);
+    let dir = tempfile::tempdir().expect("cache directory");
+    let file = dir.path().join(FINDINGS_FILE);
+    let directory = CacheDirectory(dir.path().to_path_buf());
+    let open = |build: &str| {
+        super::factory::new(
+            CacheLocation {
+                directory: directory.clone(),
+                build: CacheBuild::Explicit(BuildIdentity::from(build)),
+            },
+            NoopInstruments,
+        )
+    };
+    let mut active = open("first");
+    let mut alternate = open("second");
+    let mut expected = Kept {
+        scopes: vec![entry(0)],
+    };
+    active.keep(&expected).expect("initial store");
+    let mut trace = Vec::new();
+    for (step, fault) in faults.into_iter().enumerate() {
+        let update = Kept {
+            scopes: vec![entry(u8::try_from(step + 1).expect("small schedule"))],
+        };
+        let original = fs::read(&file).expect("valid snapshot");
+        let mut damaged = original.clone();
+        let mut refusal = None;
+        match fault {
+            StoreFault::NewBuild => {
+                std::mem::swap(&mut active, &mut alternate);
+                expected.scopes.clear();
+            }
+            StoreFault::Leftover => {
+                let stale = dir
+                    .path()
+                    .join(format!("{TEMP_FILE_PREFIX}{seed}{TEMP_FILE_SUFFIX}"));
+                fs::rename(&file, &stale).expect("leave only an uncommitted snapshot");
+                expected.scopes.clear();
+            }
+            StoreFault::Unwritable => {
+                let err = refuse_store_write(dir.path(), &active, &update);
+                let CacheError::Unwritable {
+                    directory: failed,
+                    reason,
+                } = err
+                else {
+                    panic!("expected write refusal for seed {seed}");
+                };
+                assert_eq!(failed, directory);
+                refusal = Some(reason);
+                assert_eq!(fs::read(&file).expect("preserved snapshot"), original);
+            }
+            StoreFault::Checksum
+            | StoreFault::Payload
+            | StoreFault::Torn
+            | StoreFault::Trailing
+            | StoreFault::RehashedTrailing => {
+                damage_store(fault, &mut damaged, &mut random);
+                fs::write(&file, &damaged).expect("inject wire fault");
+                let reason = assert_corrupt_store(&active, &directory, &update, fault, &damaged);
+                let other = assert_corrupt_store(&alternate, &directory, &update, fault, &damaged);
+                assert_eq!(reason, other, "seed {seed} {fault:?}");
+                refusal = Some(reason);
+                fs::remove_file(&file).expect("discard diagnosed corruption");
+                expected.scopes.clear();
+            }
+        }
+        assert_eq!(
+            active.read().expect("before recovery"),
+            expected,
+            "seed {seed} {fault:?}"
+        );
+        active.keep(&update).expect("recover");
+        expected.scopes.extend(update.scopes);
+        assert_eq!(
+            active.read().expect("after recovery"),
+            expected,
+            "seed {seed} {fault:?}"
+        );
+        assert_eq!(alternate.read().expect("other build"), Kept::default());
+        trace.push(StoreStep {
+            fault,
+            damaged,
+            refusal,
+            recovered: fs::read(&file).expect("snapshot"),
+        });
+    }
+    trace
+}
+
+#[test]
+fn seeded_store_faults_replay_exactly_and_recover() {
+    for seed in 0..32 {
+        assert_eq!(store_schedule(seed), store_schedule(seed), "seed {seed}");
+    }
 }

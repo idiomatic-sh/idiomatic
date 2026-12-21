@@ -3,7 +3,9 @@ use super::interface::{BatchDecodeServicePort, SlotDecodeServicePort};
 use super::types::{DecodeRefusal, FileOutcomes};
 use crate::domain::admit::types::AdmittedRuleSpec;
 use crate::domain::decode::interface::{DecodeServicePort, DecodeTableServicePort as _};
-use crate::domain::decode::types::{DecodePoint, DecodedAnswer};
+use crate::domain::decode::types::{
+    DecodePoint, DecodedAnswer, DecodedCell, EmittedRow, NodeFile, Slot,
+};
 use instrumentation::Instruments;
 use ryo_engine::cross_file::types::CrossFileAnswer;
 use ryo_engine::scan::types::RuleAnswer;
@@ -11,7 +13,9 @@ use ryo_language::author::types::FilePath;
 use ryo_operators::prepare::types::{PreparedNode, RuleOrdinal};
 use ryo_operators::steps::types::PlanNodeId;
 use ryo_programs::load::types::{ProgramEmitView, ProgramPlanView, Programs};
+use ryo_relations::cells::types::NodeId;
 use ryo_table::stored_read::interface::StoredReadServicePort;
+use std::collections::BTreeMap;
 
 /// Pure batched slot decoder bound to a [`DecodeServicePort`] and measurement adapter.
 #[derive(Clone, Debug)]
@@ -203,7 +207,34 @@ where
                     combined.unknowns.extend(decoded.unknowns);
                 }
 
+                canonicalize_node_ids(&mut combined.rows, canonical_paths);
                 Ok(combined)
             })
+    }
+}
+
+/// Answer words pack a worker-local path ordinal above the node position.
+/// Replace it with the slot file index before returning or caching any row.
+/// Extra project paths follow the corpus, so the combined list need not be sorted.
+fn canonicalize_node_ids(rows: &mut [EmittedRow], paths: &[FilePath]) {
+    let mut indices = None;
+    for row in rows {
+        let slots = std::iter::once(&mut row.subject)
+            .chain(&mut row.key.0)
+            .chain(row.columns.iter_mut().map(|column| &mut column.value));
+        for slot in slots {
+            let Slot::Value(DecodedCell::Node(node)) = slot else {
+                continue;
+            };
+            let NodeFile::Known(path) = &node.file else {
+                continue;
+            };
+            let ids = indices
+                .get_or_insert_with(|| paths.iter().zip(0_u32..).collect::<BTreeMap<_, _>>());
+            if let Some(&file) = ids.get(path) {
+                let position = u64::from(node.id) & u64::from(u32::MAX);
+                node.id = NodeId::from((u64::from(file) << 32_u32) | position);
+            }
+        }
     }
 }

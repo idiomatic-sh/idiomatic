@@ -19,6 +19,7 @@ use super::types::{
 use crate::cases_test::full_stack::FullProgramsLoad;
 use crate::cases_test::language::{EmptyLinkedProject, EmptyWalk};
 use crate::cases_test::route as route_factory;
+use crate::cases_test::scheduled_corpus::{self, ScheduledCorpus};
 use crate::cases_test::tables::{Store as FakeStore, TestTable as FakeAnswers};
 use crate::cases_test::{catalog, engine, full_stack, plan};
 use crate::domain::admit::factory as admit_factory;
@@ -32,16 +33,18 @@ use crate::domain::answer_codec::types::DigestKey;
 use crate::domain::decode::concepts::batch_decode::factory as batch_decode_factory;
 use crate::domain::decode::factory as decode_factory;
 use crate::domain::decode::types::{
-    CellNumber, DecodedAnswer, DecodedCell, EmittedColumn, EmittedRow, RowKey, Slot,
+    CellNumber, DecodedAnswer, DecodedCell, EmittedColumn, EmittedRow, RowKey, SkipReason, Slot,
 };
 use crate::domain::route::concepts::engine_plan::factory as engine_plan_factory;
 use crate::domain::route::interface::RouteServicePort;
 use crate::domain::route::types::{FileIndex, SourceText};
+use crate::outbound::cache::adapters::file::factory as file_cache;
 use crate::outbound::cache::errors::CacheError;
 use crate::outbound::cache::fixtures::fake::CacheFake;
 use crate::outbound::cache::interface::CacheOutboundPort;
 use crate::outbound::cache::types::{
-    BuildIdentityLookup, CacheDirectory, CacheFailure, CachePersistence, Kept,
+    BuildIdentity, BuildIdentityLookup, CacheBuild, CacheDirectory, CacheFailure, CacheLocation,
+    CachePersistence, Kept, KeptRecord,
 };
 use crate::outbound::corpus::adapters::ignore::factory as ignore_corpus;
 use crate::outbound::corpus::errors::CorpusError;
@@ -49,10 +52,10 @@ use crate::outbound::corpus::fixtures::fake::CorpusFake;
 use crate::outbound::corpus::interface::CorpusOutboundPort;
 use crate::outbound::corpus::types::{
     ClosedInventory, ConsultedAncestor, CorpusEntry, CorpusFile, CorpusInput, CorpusInventory,
-    CorpusListing, DeviceNumber, DiskMode, FileExecutable, FileIdentity, FileOrigin, FileSize,
-    FileStat, FileVersion, InodeNumber, Nanoseconds, OwnedCorpusEntry, OwnedFileBytes, PathList,
-    PermissionBits, ProjectAuthorityInputs, ReadFailure, RepositorySource, RequestRoot, RootState,
-    SkippedDirectories as SkippedDirs, Stamp, StampedEntry,
+    CorpusListing, FileExecutable, FileOrigin, FileSize, FileStat, FileVersion, InodeNumber,
+    OwnedCorpusEntry, OwnedFileBytes, PathList, ProjectAuthorityInputs, ReadFailure,
+    RepositorySource, RequestRoot, RootState, SkippedDirectories as SkippedDirs, Stamp,
+    StampedEntry,
 };
 use crate::outbound::load::adapters::programs::factory as programs_load;
 use crate::outbound::load::interface::LoadOutboundPort;
@@ -77,6 +80,7 @@ use crate::outbound::session_report::interface::SessionReportOutboundPort;
 use crate::outbound::session_report::types::SessionReportText;
 use crate::outbound::session_report::types::{FormattedSessionReport, RoundTally};
 use core::marker::PhantomData;
+use core::ops::RangeInclusive;
 use instrumentation::recording::Recorder;
 use instrumentation::{Instruments, Off};
 use ryo_engine::answers::types::{AbsentWord, AnswerWords, RowKeeping};
@@ -2379,15 +2383,7 @@ enum SecondReadDivergence {
 }
 
 fn synthetic_disk_origin() -> FileOrigin {
-    FileOrigin::Disk {
-        identity: FileIdentity {
-            device: DeviceNumber::from(1_u64),
-            inode: InodeNumber::from(42_u64),
-        },
-        modified: Nanoseconds::from(1_000_u64),
-        changed: Nanoseconds::from(1_000_u64),
-        mode: DiskMode::Posix(PermissionBits::from(0o644_u32)),
-    }
+    scheduled_corpus::disk_origin(InodeNumber::from(42_u64))
 }
 
 #[derive(Clone)]
@@ -4147,4 +4143,206 @@ fn compute_closed_project_needs_gates_notes_and_manifests_to_supplying_languages
         .remove(0_usize)
         .expect("closed-needs execution succeeds");
     assert_eq!(report.decoded.rows.len(), 1_usize);
+}
+
+fn scheduled_request() -> CorpusQueryRequest {
+    let root = Path::new("workspace");
+    let local = RyoQlQuery::try_from(QueryView::from(
+        "let funcs = select * from \"function\"; emit funcs subject file key(span);",
+    ))
+    .expect("local query");
+    let project = RyoQlQuery::try_from(QueryView::from(
+        "let files = select path from \"filesystem.file\"; emit files subject path key(path);",
+    ))
+    .expect("cross-file query");
+    let mut request = full_disk_request(root, "functions", local);
+    for rule in request.rules.values_mut() {
+        rule.applicability = QueryApplicability::AcceptedSyntax;
+    }
+    request
+        .rules
+        .extend(full_disk_request(root, "inventory", project).rules);
+    request
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct ScheduledRound {
+    report: PipelineReport,
+    reads: usize,
+    snapshot: Kept,
+}
+
+fn function_names(report: &PipelineReport) -> Vec<&str> {
+    report
+        .decoded
+        .rows
+        .iter()
+        .flat_map(|row| &row.columns)
+        .filter_map(|column| match &column.value {
+            Slot::Value(DecodedCell::Symbol(name)) if column.name.as_ref() == "name" => {
+                Some(name.as_ref())
+            }
+            Slot::Value(_) | Slot::Nothing => None,
+        })
+        .collect()
+}
+
+fn assert_cold_round(cold: &ScheduledRound, corpus: &ScheduledCorpus) {
+    let count = corpus.files.len();
+    assert_eq!(cold.snapshot.scopes.len(), 1);
+    assert_eq!(cold.report.unread, Vec::new());
+    assert!(function_names(&cold.report).contains(&"fn_old"));
+    assert_eq!(
+        cold.report
+            .decoded
+            .rows
+            .iter()
+            .filter(|row| row.rule.to_string() == "inventory")
+            .count(),
+        count
+    );
+    assert!(
+        cold.report
+            .decoded
+            .skipped
+            .iter()
+            .any(|item| item.path == corpus.broken && item.reason == SkipReason::SyntaxError)
+    );
+    assert!(
+        cold.report
+            .decoded
+            .unknowns
+            .iter()
+            .any(|item| item.path == corpus.partial)
+    );
+}
+
+fn assert_failed_reads(fault: &ScheduledRound, corpus: &ScheduledCorpus) {
+    assert_eq!(fault.report.unread.len(), 2);
+    for (path, reason) in [
+        (&corpus.denied, "permission denied"),
+        (&corpus.deleted, "deleted after admission"),
+    ] {
+        assert!(
+            fault
+                .report
+                .unread
+                .iter()
+                .any(|item| &item.path == path && item.reason.as_ref().contains(reason))
+        );
+        assert!(
+            !fault
+                .report
+                .decoded
+                .rows
+                .iter()
+                .any(|row| row.rule.to_string() == "functions"
+                    && row.subject == Slot::Value(DecodedCell::File(path.clone())))
+        );
+    }
+}
+
+fn worker_schedule(seed: u64, workers: u32) -> Vec<ScheduledRound> {
+    let corpus = ScheduledCorpus::seeded(seed);
+    let dir = TempDir::new().expect("cache root");
+    let location = CacheLocation {
+        directory: CacheDirectory(dir.path().to_owned()),
+        build: CacheBuild::Explicit(BuildIdentity::from("simulation")),
+    };
+    let cache = file_cache::new(location.clone(), Off);
+    let scheduler = rayon_scheduler::new(WorkersAsked::from(workers), Off);
+    assert_eq!(u32::from(scheduler.slots()), workers);
+    let service = test_pipeline(
+        route_factory::new(Off),
+        PipelineParts {
+            scan: full_stack::build_scan_service(),
+            cross_file: full_stack::build_cross_file_service(),
+            language: full_stack::ext_language_port(),
+            load: uncached_load(FullProgramsLoad, Off),
+            corpus: corpus.clone(),
+            path_globs: globset_globs::new(Off),
+            cache: file_cache::new(location, Off),
+            session_report: SessionReportFake::default(),
+            refusal: RefusalFake::unspanned(),
+            scheduler,
+        },
+        RowKeeping::OnePerKey,
+        UnclaimedPolicy::Report,
+        Off,
+    );
+    let request = scheduled_request();
+    let run = |expected_reads: RangeInclusive<usize>| {
+        let report = service
+            .execute(vec![request.clone()])
+            .remove(0)
+            .expect("query succeeds");
+        let reads = corpus.reads.swap(0, Ordering::SeqCst);
+        assert!(
+            expected_reads.contains(&reads),
+            "seed {seed}, workers {workers}, reads {reads}"
+        );
+        ScheduledRound {
+            report,
+            reads,
+            snapshot: cache.read().expect("snapshot"),
+        }
+    };
+    let count = corpus.files.len();
+    let cold = run(count..=count * 2);
+    assert_cold_round(&cold, &corpus);
+    let warm = run(0..=0);
+    assert_eq!(warm.report, cold.report);
+    assert_eq!(warm.snapshot, cold.snapshot);
+
+    corpus.edited.store(true, Ordering::SeqCst);
+    corpus.failing.store(true, Ordering::SeqCst);
+    let fault = run(count..=count * 2);
+    assert_eq!(fault.snapshot, cold.snapshot);
+    assert_failed_reads(&fault, &corpus);
+    corpus.failing.store(false, Ordering::SeqCst);
+    let repaired = run(count..=count * 2);
+    assert_eq!(repaired.report.unread, Vec::new());
+    assert_eq!(repaired.snapshot.scopes.len(), 2);
+    let names = function_names(&repaired.report);
+    assert!(names.contains(&"fn_new") && !names.contains(&"fn_old"));
+    let hit = run(0..=0);
+    assert_eq!(hit.report, repaired.report);
+    assert_eq!(hit.snapshot, repaired.snapshot);
+
+    // A valid outer checksum cannot make a torn old answer under the new key usable.
+    let mut damaged = repaired.snapshot.clone();
+    let old = cold.snapshot.scopes[0].scope.whole.as_ref();
+    damaged.scopes[1].scope.whole = KeptRecord::from(old[..old.len() - 1].to_vec());
+    cache.keep(&damaged).expect("inject corrupt answer");
+    assert_eq!(cache.read().expect("damaged snapshot"), damaged);
+    // The same corrupt hit plus failed worker reads must yield exactly the
+    // prior fault report and leave the damaged snapshot unpublished.
+    corpus.failing.store(true, Ordering::SeqCst);
+    let combined = run(count..=count * 2);
+    assert_eq!(combined.report, fault.report);
+    assert_eq!(combined.snapshot, damaged);
+    corpus.failing.store(false, Ordering::SeqCst);
+    let rebuilt = run(count..=count * 2);
+    assert_eq!(rebuilt, repaired);
+    let final_hit = run(0..=0);
+    assert_eq!(final_hit, hit);
+    vec![
+        cold, warm, fault, repaired, hit, combined, rebuilt, final_hit,
+    ]
+}
+
+#[test]
+fn seeded_worker_schedules_match_single_worker_through_faults_and_recovery() {
+    for seed in 0..16 {
+        let serial = worker_schedule(seed, 1);
+        for workers in [2, 4, 8] {
+            let parallel = worker_schedule(seed, workers);
+            for (round, (actual, expected)) in parallel.iter().zip(&serial).enumerate() {
+                assert_eq!(
+                    actual, expected,
+                    "seed {seed}, workers {workers}, round {round}"
+                );
+            }
+        }
+    }
 }
