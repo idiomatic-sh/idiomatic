@@ -1,0 +1,43 @@
+[package]
+name = "tastemaker-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+tastemaker_core = { package = "idiomatic-sh-tastemaker-core", path = "../crates/core" }
+tastemaker_values = { package = "idiomatic-sh-tastemaker-values", path = "../crates/values" }
+
+[[bin]]
+name = "definition_toml"
+path = "fuzz_targets/definition_toml.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "lock_toml"
+path = "fuzz_targets/lock_toml.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "manifest_toml"
+path = "fuzz_targets/manifest_toml.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "rebase_toml"
+path = "fuzz_targets/rebase_toml.rs"
+test = false
+doc = false
+bench = false

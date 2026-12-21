@@ -26,6 +26,7 @@ templates = [
   { template = "idiomatic.arch/doc-page", file = "docs/{*page}", description = "A design page of the product." },
 ]
 specs = [
+  { spec = "idiomatic.arch/fuzz-suite", include = ["fuzz"], description = "Standalone libFuzzer binaries for the TOML adapter." },
   { spec = "idiomatic.arch/pipeline", include = ["crates/core/src/inbound/use_cases/check"], description = "Retained work preserves source freshness, bounded resource lifetimes and exact serial/parallel outcomes." },
   { spec = "idiomatic.arch/pipeline", include = ["crates/core/src/inbound/use_cases/validate"], description = "Retained work preserves source freshness, bounded resource lifetimes and exact serial/parallel outcomes." },
   { alias = "cli-crate", spec = "idiomatic.arch/crate", include = ["cli"], params = { package = "idiomatic-sh-tastemaker", library = "tastemaker_cli", binary = "tm" }, description = "The command line's crate, package `idiomatic-sh-tastemaker`, binary `tm`, library `tastemaker_cli`." },
