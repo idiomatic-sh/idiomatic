@@ -38,7 +38,8 @@ pub(super) fn answer(
     let (check, validate) = super::composition::build(
         &edge.store,
         &super::connections::connect(&edge.store, &edge.start, &edge.build, edge.writing),
-    );
+    )
+    .map_err(|error| crate::output::fail(&error, Outcome::Error))?;
     proved(&validate, edge)?;
     check
         .check(request)

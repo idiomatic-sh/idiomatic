@@ -379,6 +379,7 @@ pub(crate) fn proven(directory: &tempfile::TempDir) -> Result<(), crate::outcome
             tastemaker_values::domain::writing::types::Writing::Write,
         ),
     )
+    .map_err(|_error| crate::outcome::Outcome::Error)?
     .validate(
         tastemaker_core::inbound::use_cases::validate::types::ValidateRequest {
             start: edge(directory).start,

@@ -16,14 +16,14 @@ where
 /// Selects the filesystem repository.
 pub(crate) fn build(
     store: &tastemaker_values::domain::files::types::DirectoryName,
-) -> impl InitUseCase {
-    compose(WorkspaceInitParts {
+) -> Result<impl InitUseCase, ryo::query::RegistrationError> {
+    Ok(compose(WorkspaceInitParts {
         service: tastemaker_core::inbound::use_cases::init::use_case::InitUseCaseImpl::new(
             Arc::new(tastemaker_core::outbound::repository::factory::disk(
-                crate::languages::skipped(),
+                crate::languages::skipped()?,
                 store.clone(),
             )),
             Arc::new(tastemaker_core::outbound::manifest::factory::toml()),
         ),
-    })
+    }))
 }

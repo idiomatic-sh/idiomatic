@@ -22,25 +22,24 @@ where
 /// Selects the production service.
 pub(crate) fn build(
     store: &tastemaker_values::domain::files::types::DirectoryName,
-) -> impl CreateUseCase {
+) -> Result<(impl CreateUseCase, impl ryo::query::LanguageBundle), ryo::query::RegistrationError> {
     use tastemaker_core::inbound::use_cases::create::use_case::CreateUseCaseImpl;
     use tastemaker_core::outbound::{manifest, packages, repository};
 
-    compose(WorkspaceCreateParts {
+    let (linked, skipped) = crate::languages::for_command()?;
+    let service = compose(WorkspaceCreateParts {
         service: CreateUseCaseImpl::new(
-            Arc::new(repository::factory::disk(
-                crate::languages::skipped(),
-                store.clone(),
-            )),
+            Arc::new(repository::factory::disk(skipped, store.clone())),
             Arc::new(manifest::factory::toml()),
             Arc::new(packages::factory::path()),
         ),
-    })
+    });
+    Ok((service, linked))
 }
 
 /// Whether a language this build links reads a scenario file ending in `extension`: a skeleton's scenarios in an
 /// extension no linked language reads would find nothing.
-pub(crate) fn reads_scenarios(extension: &str) -> bool {
-    let scenario = ryo::linter::RelativePath(format!("scenario.{extension}").into());
-    crate::languages::linked().reads(&scenario) != ryo::languages::Recognition::Declines
+pub(crate) fn reads_scenarios(linked: &impl ryo::query::LanguageBundle, extension: &str) -> bool {
+    let scenario = ryo::query::FilePath::from(format!("scenario.{extension}"));
+    linked.reads(&scenario) != ryo::query::Recognition::Declines
 }

@@ -17,13 +17,15 @@ use tastemaker_values::domain::writing::types::Writing;
 enum Variant {
     /// Keeps nothing between its lint calls.
     Ryo,
+    /// Runs inline on the caller's thread with no disk cache or extra worker pool.
+    RyoInline,
     /// Keeps what a lint call leaves for the next.
     RyoKept,
 }
 
 impl Variant {
     /// Every adapter, run on the same queries.
-    const ALL: [Self; 2] = [Self::Ryo, Self::RyoKept];
+    const ALL: [Self; 3] = [Self::Ryo, Self::RyoInline, Self::RyoKept];
 
     /// The adapter this variant is, built through its factory function.
     fn build(self) -> Box<dyn AnalysisPort> {
@@ -31,9 +33,10 @@ impl Variant {
             pool: pool(WorkerCount(1)),
             memory: Memory::Machine,
         };
-        let languages = ryo::linter::Languages::default();
+        let languages = ryo::query::LanguageRegistrations::new().into_bundle();
         match self {
             Self::Ryo => Box::new(factory::ryo(languages, settings)),
+            Self::RyoInline => Box::new(factory::ryo_inline(languages, Memory::Machine)),
             Self::RyoKept => Box::new(factory::ryo_kept(
                 languages,
                 settings,

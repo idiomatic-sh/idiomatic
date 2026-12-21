@@ -102,7 +102,7 @@ fn on_disk(input: &str) -> Result<String, Failure> {
         Arc::new(matching::factory::globset()),
         Arc::new(templates::factory::minijinja()),
         Arc::new(analysis::factory::ryo(
-            ryo::linter::Languages(Vec::new()),
+            ryo::query::LanguageRegistrations::new().into_bundle(),
             analysis::types::AnalysisSettings {
                 pool: tastemaker_core::outbound::scheduler::factory::pool(
                     tastemaker_core::outbound::scheduler::types::WorkerCount(1),

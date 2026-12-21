@@ -1,12 +1,17 @@
-//! The analysis port, implemented with ryo's SDK: `ryo::query::validate` and `ryo::linter::lint_with` over one engine, and the catalog
-//! `ryo::relation::{list, describe}`, `ryo::operator::{list, describe}` and `ryo::query::describe`.
+//! The analysis port, implemented with ryo's static SDK: one reusable `Validator` and one reusable
+//! `Linter` built over the linked `LanguageBundle`, plus catalog inspection.
 
-use ryo::linter::HostKind;
-use ryo::linter::{HostDeclaration, Languages};
-use ryo::query::{RyoQlQuery, ValidateRequest};
+use std::num::NonZeroUsize;
+
+use ryo::query::{
+    CatalogText as RyoCatalogText, HostKind, HostedRelation, LanguageBundle,
+    LintEntryServicePort as LintEngine, Linter, LinterCache, LinterPool, MemoryBudget, MemoryBytes,
+    OperatorLookup, RefusedKind, RelationLookup, RelationName,
+    ValidateEntryServicePort as ValidateEngine, ValidateError, ValidateRequest, Validator, Workers,
+};
 
 use super::constants::{
-    FILE_KIND, OPERATORS_LISTED, PLACED, PLACED_SUMMARY, RELATIONS_LISTED, TEXT_KIND,
+    FILE_KIND, NO_REPORT, OPERATORS_LISTED, PLACED, PLACED_SUMMARY, RELATIONS_LISTED, TEXT_KIND,
     UNKNOWN_OPERATION,
 };
 use super::schemas::{self, error, operator_page, placed_columns, relation_page, report};
@@ -23,82 +28,118 @@ use tastemaker_values::domain::definitions::types::QueryText;
 
 /// The ryo analysis adapter, over the languages the edge linked and the settings it set.
 #[derive(Debug)]
-pub(crate) struct AnalysisRyoAdapter {
-    /// The languages the edge linked, which every call runs over.
-    languages: Languages,
-    /// ryo's engine over the languages, built once when the worker pool succeeded, or why the pool was unavailable.
-    engine: Result<ryo::linter::Linter, AnalysisError>,
+pub(crate) struct AnalysisRyoAdapter<L, U, V> {
+    /// The languages the edge linked, which every call and catalog lookup runs over.
+    languages: L,
+    /// ryo's linter over the languages, built once when the worker pool succeeded, or why the pool was unavailable.
+    engine: Result<Linter<U>, AnalysisError>,
+    /// ryo's validator over the languages, built once and reused across every validation call.
+    validator: Validator<V>,
 }
 
-impl AnalysisRyoAdapter {
+impl AnalysisRyoAdapter<(), (), ()> {
     /// The adapter over `languages`, every call run under `settings` and keeping its work in `cache`.
     #[must_use]
-    pub(crate) fn new(
-        languages: Languages,
+    pub(crate) fn with_cache<L>(
+        languages: L,
         settings: AnalysisSettings,
-        cache: ryo::linter::Cache,
-    ) -> Self {
+        cache: LinterCache,
+    ) -> AnalysisRyoAdapter<L, impl LintEngine + 'static, impl ValidateEngine + 'static>
+    where
+        L: LanguageBundle,
+    {
+        let validator = languages.build_validator();
+        let memory = budget(settings.memory);
         let engine = settings.pool.0.map_err(engine).map(|pool| {
-            ryo::linter::Linter::new(
-                languages.clone(),
-                ryo::linter::WorkerPool::from(pool),
-                match settings.memory {
-                    Memory::Machine => ryo::linter::MemoryBudget::Machine,
-                    Memory::Bytes(bytes) => std::num::NonZero::new(bytes.0).map_or(
-                        ryo::linter::MemoryBudget::Machine,
-                        ryo::linter::MemoryBudget::Bytes,
-                    ),
+            let linter_pool = NonZeroUsize::new(pool.current_num_threads()).map_or(
+                LinterPool::CurrentThread,
+                |workers| {
+                    if workers.get() <= 1 {
+                        LinterPool::CurrentThread
+                    } else {
+                        LinterPool::Workers(Workers(workers))
+                    }
                 },
-                cache,
-            )
+            );
+            languages.build_linter(linter_pool, memory, cache)
         });
-        Self { languages, engine }
+        AnalysisRyoAdapter {
+            languages,
+            engine,
+            validator,
+        }
+    }
+
+    /// The adapter over `languages`, running every lint call inline on the caller's thread with no
+    /// cache and no extra worker pool (for hosted count/verdict calls and parallel scenario checks).
+    #[must_use]
+    pub(crate) fn inline<L>(
+        languages: L,
+        memory: Memory,
+    ) -> AnalysisRyoAdapter<L, impl LintEngine + 'static, impl ValidateEngine + 'static>
+    where
+        L: LanguageBundle,
+    {
+        let validator = languages.build_validator();
+        let engine =
+            Ok(languages.build_linter(LinterPool::CurrentThread, budget(memory), LinterCache::Off));
+        AnalysisRyoAdapter {
+            languages,
+            engine,
+            validator,
+        }
     }
 
     /// The adapter over `languages` and `settings`, keeping its work where `store` says.
     #[must_use]
-    pub(crate) fn kept(
-        languages: Languages,
+    pub(crate) fn kept<L>(
+        languages: L,
         settings: AnalysisSettings,
         store: &tastemaker_values::domain::settings::types::Store,
-    ) -> Self {
-        Self::new(languages, settings, schemas::cache(store))
+    ) -> AnalysisRyoAdapter<
+        L,
+        impl LintEngine + 'static + use<L>,
+        impl ValidateEngine + 'static + use<L>,
+    >
+    where
+        L: LanguageBundle,
+    {
+        Self::with_cache(languages, settings, schemas::cache(store))
     }
 }
 
-impl AnalysisPort for AnalysisRyoAdapter {
+impl<L, U, V> AnalysisPort for AnalysisRyoAdapter<L, U, V>
+where
+    L: LanguageBundle,
+    U: LintEngine + 'static,
+    V: ValidateEngine + 'static,
+{
     fn validate(&self, query: &QueryText) -> Result<QueryVerdict, AnalysisError> {
-        let text = match RyoQlQuery::try_from(&*query.0) {
+        let text = match schemas::query(query) {
             Ok(text) => text,
-            Err(error) => {
-                return Ok(QueryVerdict::Invalid(InvalidReason(
-                    error.to_string().into(),
-                )));
+            Err(reason) => {
+                return Ok(QueryVerdict::Invalid(InvalidReason(reason.into())));
             }
         };
         let (name, columns) = placed_columns();
-        match ryo::query::validate(
-            &self.languages,
-            ValidateRequest {
-                // A definition's query reads only the relations it names and the placed rows: no other rule's output.
-                observations: Vec::new(),
-                query: text,
-                hosted: vec![HostDeclaration { name, columns }],
-            },
-        ) {
+        match self.validator.validate(ValidateRequest {
+            // A definition's query reads only the relations it names and the placed rows: no other rule's output.
+            observations: Vec::new(),
+            text,
+            hosted: vec![HostedRelation { name, columns }],
+            named: Vec::new(),
+        }) {
             Ok(_) => Ok(QueryVerdict::Valid),
-            Err(ryo::query::ValidateError::Catalog { reason }) => {
-                Err(AnalysisError::Engine { reason })
-            }
-            Err(refusal @ ryo::query::ValidateError::UnknownRelation { .. }) => {
-                Ok(QueryVerdict::Invalid(InvalidReason(
-                    format!("{refusal}; {RELATIONS_LISTED}").into(),
-                )))
-            }
             Err(refusal) => {
+                let is_unknown_relation = matches!(
+                    &refusal,
+                    ValidateError::Refused { error } if error.kind == RefusedKind::UnknownRelation
+                );
                 let said = refusal.to_string();
                 Ok(QueryVerdict::Invalid(InvalidReason(
-                    if said.starts_with(UNKNOWN_OPERATION) {
+                    if is_unknown_relation {
+                        format!("{said}; {RELATIONS_LISTED}")
+                    } else if said.starts_with(UNKNOWN_OPERATION) {
                         format!("{said}; {OPERATORS_LISTED}")
                     } else {
                         said
@@ -112,20 +153,21 @@ impl AnalysisPort for AnalysisRyoAdapter {
     fn lint(&self, request: AnalysisRequest) -> Result<AnalysisReport, AnalysisError> {
         let sdk = schemas::request(request)?;
         let linter = self.engine.as_ref().map_err(Clone::clone)?;
-        ryo::linter::lint_with(linter, sdk)
-            .map_err(error)
-            .and_then(report)
+        let Some(outcome) = linter.lint(vec![sdk]).into_iter().next() else {
+            return Err(engine(NO_REPORT));
+        };
+        outcome.map_err(error).map(report)
     }
 
     fn relations(&self) -> Result<CatalogEntries, AnalysisError> {
-        let listed = ryo::relation::list().map_err(engine)?;
         Ok(CatalogEntries(
-            listed
-                .relations
+            self.languages
+                .list_relations()
+                .0
                 .into_iter()
                 .map(|relation| CatalogEntry {
-                    name: CatalogName(relation.name.0),
-                    summary: CatalogText(relation.summary.0),
+                    name: CatalogName(relation.name.as_ref().into()),
+                    summary: CatalogText(relation.summary.0.into()),
                 })
                 .chain(std::iter::once(placed_page().entry))
                 .collect(),
@@ -136,63 +178,60 @@ impl AnalysisPort for AnalysisRyoAdapter {
         if &*name.0 == PLACED {
             return Ok(RelationAnswer::Found(placed_page()));
         }
-        let described = ryo::relation::describe(
-            self.languages.clone(),
-            ryo::relation::DescribeRequest {
-                name: ryo::query::RelationName(name.0.clone()),
-            },
-        );
-        if let Err(ryo::relation::DescribeError::UnknownRelation { .. }) = described {
-            return Ok(RelationAnswer::Unknown);
-        }
-        described
-            .map(|report| RelationAnswer::Found(relation_page(report.relation)))
-            .map_err(engine)
+        let lookup = RelationName::from(name.0.to_string());
+        Ok(match self.languages.describe_relation(&lookup) {
+            RelationLookup::Found(described) => RelationAnswer::Found(relation_page(described)),
+            RelationLookup::Unknown => RelationAnswer::Unknown,
+        })
     }
 
     fn operators(&self) -> Result<CatalogEntries, AnalysisError> {
-        let listed = ryo::operator::list().map_err(engine)?;
         Ok(CatalogEntries(
-            listed
-                .operators
+            self.languages
+                .list_operators()
+                .0
                 .into_iter()
                 .map(|operator| CatalogEntry {
-                    name: CatalogName(operator.name.0),
-                    summary: CatalogText(operator.summary.0),
+                    name: CatalogName(operator.name.0.into()),
+                    summary: CatalogText(operator.summary.0.into()),
                 })
                 .collect(),
         ))
     }
 
     fn operator(&self, name: &CatalogName) -> Result<OperatorAnswer, AnalysisError> {
-        let described = ryo::operator::describe(ryo::operator::DescribeRequest {
-            name: ryo::query::OperatorName(name.0.clone()),
-        });
-        if let Err(ryo::operator::DescribeError::UnknownOperator { .. }) = described {
-            return Ok(OperatorAnswer::Unknown);
-        }
-        described
-            .map(|report| OperatorAnswer::Found(operator_page(report.operator)))
-            .map_err(engine)
+        let lookup = RyoCatalogText::from(&*name.0);
+        Ok(match self.languages.describe_operator(&lookup) {
+            OperatorLookup::Found(described) => OperatorAnswer::Found(operator_page(described)),
+            OperatorLookup::Unknown => OperatorAnswer::Unknown,
+        })
     }
 
     fn grammar(&self) -> Result<Grammar, AnalysisError> {
-        let described = ryo::query::describe().map_err(engine)?;
         Ok(Grammar(
-            described
-                .productions
+            self.languages
+                .grammar()
+                .0
                 .into_iter()
                 .map(|production| Production {
-                    name: CatalogName(production.name.0),
-                    form: CatalogText(production.form.0),
-                    example: CatalogText(production.example.0),
+                    name: CatalogName(production.name.0.into()),
+                    form: CatalogText(production.form.0.into()),
+                    example: CatalogText(production.example.0.into()),
                 })
                 .collect(),
         ))
     }
 }
 
-/// The port's failure for a catalog call ryo could not answer.
+/// A zero byte limit delegates to the machine budget, just like an unspecified limit.
+fn budget(memory: Memory) -> MemoryBudget {
+    match memory {
+        Memory::Bytes(bytes) if bytes.0 != 0 => MemoryBudget::Bytes(MemoryBytes(bytes.0)),
+        Memory::Machine | Memory::Bytes(_) => MemoryBudget::Machine,
+    }
+}
+
+/// The port's failure for an engine or pool error.
 fn engine(reason: impl std::fmt::Display) -> AnalysisError {
     AnalysisError::Engine {
         reason: reason.to_string(),
@@ -215,7 +254,7 @@ fn placed_page() -> RelationPage {
             }
             .into(),
         ),
-        name: CatalogName(column.name.0),
+        name: CatalogName(column.name.as_ref().into()),
         words: Vec::new(),
     });
     RelationPage {

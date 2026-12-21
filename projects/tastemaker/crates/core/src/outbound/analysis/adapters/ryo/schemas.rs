@@ -4,18 +4,20 @@
 
 use std::collections::BTreeMap;
 
-use ryo::linter::{
-    CaseSource, Cell, Corpus as Reads, ExecutablePermission, FlagState, GivenProjectInventory,
-    Glob, HostColumn, HostColumnName, HostKind, HostNumber, HostRelation, HostRelationName,
-    HostRow, HostText, LintError, LintReport, LintRequest, ParameterCell, ParameterName,
-    ParameterNumber, ParameterNumbers, ParameterTable, ParameterText, ParameterValue,
-    ProjectInventoryCompleteness, ProjectSearchScope, RelativePath, Rule, RuleApplicability,
-    RuleId, Slot, SourceLanguage, SourceText,
+use ryo::query::{
+    CaseSource, Cell, CellNode, ClosedInventory, ColumnName as SdkColumnName, Corpus as Reads,
+    CorpusListing, ExecutablePermission, FieldRequirement, FilePath, FlagState,
+    GivenProjectInventory, Glob, GlobSchema, HostCell, HostColumnName, HostKind, HostNumber,
+    HostRelation, HostRelationName, HostRow, HostText, HostedColumn, LintError, LinterCache,
+    NamedQuery, NodeFile, Offset, OperatorDescription, ParameterCell, ParameterName,
+    ParameterNumber, ParameterNumbers, ParameterTable, ParameterText, ParameterValue, PathList,
+    ProjectAuthorityInputs, ProjectInventoryCompleteness, ProjectSearchScope, QueryApplicability,
+    QueryReport, QueryRequest, QueryTextSchema, RelationDescription, RelationReading,
+    RepositorySource, RuleId, RuleIdSchema, RyoQlQuery, Slot, SourceLanguage, SourceText,
+    ValidateError,
 };
 
-use super::constants::{
-    PLACED, PLACED_COLUMNS, RYO_STORE, SPAN_TEXT, UNSUPPORTED_CELL, UNSUPPORTED_SLOT,
-};
+use super::constants::{PLACED, PLACED_COLUMNS, RYO_STORE, SPAN_TEXT};
 use crate::outbound::analysis::errors::AnalysisError;
 use crate::outbound::analysis::types::{AnalysisReport, AnalysisRequest, Corpus, Hosted};
 use tastemaker_values::domain::applications::types::{
@@ -41,12 +43,12 @@ fn engine(reason: impl std::fmt::Display) -> AnalysisError {
 }
 
 /// The declaration of `tastemaker.placed`: its name and columns, the first a file.
-pub(super) fn placed_columns() -> (HostRelationName, Vec<HostColumn>) {
+pub(super) fn placed_columns() -> (HostRelationName, Vec<HostedColumn>) {
     let columns = PLACED_COLUMNS
         .iter()
         .enumerate()
-        .map(|(index, name)| HostColumn {
-            name: HostColumnName((*name).into()),
+        .map(|(index, name)| HostedColumn {
+            name: HostColumnName::from(String::from(*name)),
             kind: if index == 0 {
                 HostKind::File
             } else {
@@ -54,7 +56,7 @@ pub(super) fn placed_columns() -> (HostRelationName, Vec<HostColumn>) {
             },
         })
         .collect();
-    (HostRelationName(PLACED.into()), columns)
+    (HostRelationName::from(String::from(PLACED)), columns)
 }
 
 /// The `tastemaker.placed` relation declared with `rows`.
@@ -66,19 +68,21 @@ fn placed(rows: &[PlacedRow]) -> HostRelation {
         rows: rows
             .iter()
             .map(|row| {
-                let text = |value: &str| Cell::Text(HostText(value.into()));
-                HostRow(vec![
-                    Cell::File(RelativePath(row.path.0.clone())),
-                    text(&row.entry.0),
-                    text(&row.package.0),
-                    text(&row.template.0),
-                    text(&row.version.0),
-                    // ryo's cells hold no absence: a row of no spec carries the empty text in its `spec` column.
-                    text(match &row.spec {
-                        PlacingSpec::Workspace => "",
-                        PlacingSpec::Instance(spec) => &spec.0,
-                    }),
-                ])
+                let text = |value: &str| HostCell::Text(HostText::from(value));
+                HostRow {
+                    cells: vec![
+                        HostCell::File(FilePath::from(row.path.0.to_string())),
+                        text(&row.entry.0),
+                        text(&row.package.0),
+                        text(&row.template.0),
+                        text(&row.version.0),
+                        // ryo's cells hold no absence: a row of no spec carries the empty text in its `spec` column.
+                        text(match &row.spec {
+                            PlacingSpec::Workspace => "",
+                            PlacingSpec::Instance(spec) => &spec.0,
+                        }),
+                    ],
+                }
             })
             .collect(),
     }
@@ -87,11 +91,11 @@ fn placed(rows: &[PlacedRow]) -> HostRelation {
 /// A relation tm hosts named `name`, of the columns `columns` (each a name and its kind) and the rows `rows`.
 fn hosted(name: &str, columns: &[(&str, HostKind)], rows: Vec<HostRow>) -> HostRelation {
     HostRelation {
-        name: HostRelationName(name.into()),
+        name: HostRelationName::from(String::from(name)),
         columns: columns
             .iter()
-            .map(|(column, kind)| HostColumn {
-                name: HostColumnName((*column).into()),
+            .map(|(column, kind)| HostedColumn {
+                name: HostColumnName::from(String::from(*column)),
                 kind: *kind,
             })
             .collect(),
@@ -100,13 +104,13 @@ fn hosted(name: &str, columns: &[(&str, HostKind)], rows: Vec<HostRow>) -> HostR
 }
 
 /// A text cell.
-fn text_cell(text: &str) -> Cell {
-    Cell::Text(HostText(text.into()))
+fn text_cell(text: &str) -> HostCell {
+    HostCell::Text(HostText::from(text))
 }
 
 /// A number cell.
-fn number_cell(number: u32) -> Cell {
-    Cell::Number(HostNumber(i64::from(number)))
+fn number_cell(number: u32) -> HostCell {
+    HostCell::Number(HostNumber(i64::from(number)))
 }
 
 /// The relations of a verdict call: what the scenarios expected and found, what their `only` names, the rules they
@@ -122,7 +126,9 @@ fn verdict(
     let rules = |listed: &[tastemaker_values::domain::scenario_judging::types::RuleRow]| {
         listed
             .iter()
-            .map(|row| HostRow(vec![number_cell(row.scenario.0), text_cell(&row.rule.0)]))
+            .map(|row| HostRow {
+                cells: vec![number_cell(row.scenario.0), text_cell(&row.rule.0)],
+            })
             .collect::<Vec<_>>()
     };
     vec![
@@ -137,14 +143,14 @@ fn verdict(
             ],
             rows.expected
                 .iter()
-                .map(|row| {
-                    HostRow(vec![
+                .map(|row| HostRow {
+                    cells: vec![
                         number_cell(row.scenario.0),
                         number_cell(row.finding.0),
                         text_cell(&row.rule.0),
                         text_cell(&row.path.0),
                         number_cell(row.line.0),
-                    ])
+                    ],
                 })
                 .collect(),
         ),
@@ -160,15 +166,15 @@ fn verdict(
             ],
             rows.found
                 .iter()
-                .map(|row| {
-                    HostRow(vec![
+                .map(|row| HostRow {
+                    cells: vec![
                         number_cell(row.scenario.0),
                         number_cell(row.finding.0),
                         text_cell(&row.rule.0),
                         text_cell(&row.full.0),
                         text_cell(&row.path.0),
                         number_cell(row.line.0),
-                    ])
+                    ],
                 })
                 .collect(),
         ),
@@ -177,12 +183,12 @@ fn verdict(
             &[(SCENARIO, number), (PLACE, number), (ONLY_RULE, text)],
             rows.only
                 .iter()
-                .map(|row| {
-                    HostRow(vec![
+                .map(|row| HostRow {
+                    cells: vec![
                         number_cell(row.scenario.0),
                         number_cell(row.place.0),
                         text_cell(&row.only.0),
-                    ])
+                    ],
                 })
                 .collect(),
         ),
@@ -226,8 +232,8 @@ fn counts(rows: &tastemaker_values::domain::judging::types::CountRows) -> Vec<Ho
             ],
             rows.entries
                 .iter()
-                .map(|row| {
-                    HostRow(vec![
+                .map(|row| HostRow {
+                    cells: vec![
                         number_cell(row.entry.0),
                         scope(row.scope),
                         text_cell(&row.identity.0),
@@ -243,7 +249,7 @@ fn counts(rows: &tastemaker_values::domain::judging::types::CountRows) -> Vec<Ho
                         number_cell(row.then.max.0),
                         number_cell(row.otherwise.min.0),
                         number_cell(row.otherwise.max.0),
-                    ])
+                    ],
                 })
                 .collect(),
         ),
@@ -252,8 +258,8 @@ fn counts(rows: &tastemaker_values::domain::judging::types::CountRows) -> Vec<Ho
             &[(SCOPE_INDEX, number), (CONDITION, text), (HOLDS, number)],
             rows.conditions
                 .iter()
-                .map(|row| {
-                    HostRow(vec![
+                .map(|row| HostRow {
+                    cells: vec![
                         scope(row.scope),
                         text_cell(&row.condition.0),
                         number_cell(match row.holds {
@@ -261,7 +267,7 @@ fn counts(rows: &tastemaker_values::domain::judging::types::CountRows) -> Vec<Ho
                             Answer::Fails => HOLDS_NO,
                             Answer::Unanswered => HOLDS_UNANSWERED,
                         }),
-                    ])
+                    ],
                 })
                 .collect(),
         ),
@@ -288,8 +294,8 @@ fn closings(rows: &tastemaker_values::domain::closing::types::Closings) -> Vec<H
             &[(GROUP, number), (PREFIX, text), (LAST, number)],
             rows.directories
                 .iter()
-                .map(|row| {
-                    HostRow(vec![
+                .map(|row| HostRow {
+                    cells: vec![
                         number_cell(row.group.0),
                         text_cell(
                             &tastemaker_values::domain::closing::service::prefix_of(&row.directory)
@@ -298,7 +304,7 @@ fn closings(rows: &tastemaker_values::domain::closing::types::Closings) -> Vec<H
                         row.owners
                             .last()
                             .map_or_else(|| number_cell(0), |owner| scope(owner.scope)),
-                    ])
+                    ],
                 })
                 .collect(),
         ),
@@ -307,13 +313,13 @@ fn closings(rows: &tastemaker_values::domain::closing::types::Closings) -> Vec<H
             &[(STRAY, number), (GROUP, number), (PATH, text), (HOME, text)],
             rows.candidates
                 .iter()
-                .map(|row| {
-                    HostRow(vec![
+                .map(|row| HostRow {
+                    cells: vec![
                         number_cell(row.stray.0),
                         number_cell(row.group.0),
                         text_cell(&row.path.0),
                         text_cell(&row.home.0),
-                    ])
+                    ],
                 })
                 .collect(),
         ),
@@ -322,7 +328,9 @@ fn closings(rows: &tastemaker_values::domain::closing::types::Closings) -> Vec<H
             &[(PATH, text)],
             rows.placed
                 .iter()
-                .map(|path| HostRow(vec![text_cell(&path.0)]))
+                .map(|path| HostRow {
+                    cells: vec![text_cell(&path.0)],
+                })
                 .collect(),
         ),
         hosted(
@@ -330,7 +338,9 @@ fn closings(rows: &tastemaker_values::domain::closing::types::Closings) -> Vec<H
             &[(PATH, text)],
             rows.own
                 .iter()
-                .map(|path| HostRow(vec![text_cell(&path.0)]))
+                .map(|path| HostRow {
+                    cells: vec![text_cell(&path.0)],
+                })
                 .collect(),
         ),
         hosted(
@@ -338,7 +348,9 @@ fn closings(rows: &tastemaker_values::domain::closing::types::Closings) -> Vec<H
             &[(GROUP, number), (PREFIX, text)],
             rows.nested
                 .iter()
-                .map(|row| HostRow(vec![number_cell(row.group.0), text_cell(&row.prefix.0)]))
+                .map(|row| HostRow {
+                    cells: vec![number_cell(row.group.0), text_cell(&row.prefix.0)],
+                })
                 .collect(),
         ),
         hosted(
@@ -351,13 +363,13 @@ fn closings(rows: &tastemaker_values::domain::closing::types::Closings) -> Vec<H
             ],
             rows.occupied
                 .iter()
-                .map(|row| {
-                    HostRow(vec![
+                .map(|row| HostRow {
+                    cells: vec![
                         number_cell(row.group.0),
                         scope(row.owner),
                         text_cell(&row.prefix.0),
                         number_cell(row.depth.0),
-                    ])
+                    ],
                 })
                 .collect(),
         ),
@@ -369,8 +381,8 @@ fn closings(rows: &tastemaker_values::domain::closing::types::Closings) -> Vec<H
 fn parameter(value: &Value) -> ParameterValue {
     match value {
         Value::Whole(number) => ParameterValue::Number(ParameterNumber(number.0)),
-        Value::Flag(FlagValue::Yes) => ParameterValue::Flag(FlagState::On),
-        Value::Flag(FlagValue::No) => ParameterValue::Flag(FlagState::Off),
+        Value::Flag(FlagValue::Yes) => ParameterValue::Flag(FlagState::Raised),
+        Value::Flag(FlagValue::No) => ParameterValue::Flag(FlagState::Lowered),
         Value::List(items)
             if !items.is_empty() && items.iter().all(|item| matches!(item, Value::Whole(_))) =>
         {
@@ -379,7 +391,7 @@ fn parameter(value: &Value) -> ParameterValue {
                     .iter()
                     .filter_map(|item| {
                         if let Value::Whole(number) = item {
-                            Some(number.0)
+                            Some(ParameterNumber(number.0))
                         } else {
                             None
                         }
@@ -419,16 +431,16 @@ fn parameter(value: &Value) -> ParameterValue {
                             None
                         }
                     })
-                    .map(|table| {
-                        ParameterTable(
-                            table
-                                .iter()
-                                .map(|(column, cell)| ParameterCell {
-                                    key: ParameterText(column.0.clone()),
-                                    value: parameter_text(cell),
-                                })
-                                .collect(),
-                        )
+                    .map(|table| ParameterTable {
+                        entries: table
+                            .iter()
+                            .map(|(column, cell)| {
+                                (
+                                    SdkColumnName::from(column.0.to_string()),
+                                    ParameterCell::Text(parameter_text(cell)),
+                                )
+                            })
+                            .collect(),
                     })
                     .collect(),
             )
@@ -443,16 +455,13 @@ fn parameter(value: &Value) -> ParameterValue {
 /// A value as ryo reads a text parameter: text and a float as written, a whole number and a flag as TOML writes them,
 /// and a list or a table as TOML writes it inline, the text a rule's entry wrote.
 fn parameter_text(value: &Value) -> ParameterText {
-    ParameterText(
-        match value {
-            Value::Text(text) => text.0.to_string(),
-            Value::Float(text) => text.0.to_string(),
-            Value::Whole(_) | Value::Flag(_) | Value::List(_) | Value::Table(_) => {
-                inline(value).to_string()
-            }
+    ParameterText(match value {
+        Value::Text(text) => text.0.to_string(),
+        Value::Float(text) => text.0.to_string(),
+        Value::Whole(_) | Value::Flag(_) | Value::List(_) | Value::Table(_) => {
+            inline(value).to_string()
         }
-        .into(),
-    )
+    })
 }
 
 /// A value as a TOML value: a float keeps the text it was read as.
@@ -482,12 +491,12 @@ fn inline(value: &Value) -> toml_edit::Value {
 pub(super) struct AnalysisRequestSchema(pub AnalysisRequest);
 
 /// The SDK's report, offered to the conversion into the core's.
-pub(super) struct LintReportSchema(pub LintReport);
+pub(super) struct QueryReportSchema(pub QueryReport);
 
 /// The SDK's failure, offered to the conversion into the core's.
 pub(super) struct LintErrorSchema(pub LintError);
 
-impl TryFrom<AnalysisRequestSchema> for LintRequest {
+impl TryFrom<AnalysisRequestSchema> for QueryRequest {
     type Error = AnalysisError;
 
     fn try_from(schema: AnalysisRequestSchema) -> Result<Self, Self::Error> {
@@ -495,17 +504,15 @@ impl TryFrom<AnalysisRequestSchema> for LintRequest {
     }
 }
 
-impl TryFrom<LintReportSchema> for AnalysisReport {
-    type Error = AnalysisError;
-
-    fn try_from(schema: LintReportSchema) -> Result<Self, Self::Error> {
+impl From<QueryReportSchema> for AnalysisReport {
+    fn from(schema: QueryReportSchema) -> Self {
         convert_report(schema.0)
     }
 }
 
 impl From<LintErrorSchema> for AnalysisError {
     fn from(schema: LintErrorSchema) -> Self {
-        convert_error(&schema.0)
+        convert_error(schema.0)
     }
 }
 
@@ -514,17 +521,13 @@ impl From<LintErrorSchema> for AnalysisError {
 /// # Errors
 ///
 /// `Rule` for a rule whose id or glob the SDK refuses.
-pub(super) fn request(request: AnalysisRequest) -> Result<LintRequest, AnalysisError> {
+pub(super) fn request(request: AnalysisRequest) -> Result<QueryRequest, AnalysisError> {
     AnalysisRequestSchema(request).try_into()
 }
 
 /// The core's report for the SDK's.
-///
-/// # Errors
-///
-/// `Engine` when the SDK returns a `Slot` or `Cell` variant this adapter does not recognize.
-pub(super) fn report(report: LintReport) -> Result<AnalysisReport, AnalysisError> {
-    LintReportSchema(report).try_into()
+pub(super) fn report(report: QueryReport) -> AnalysisReport {
+    QueryReportSchema(report).into()
 }
 
 /// The core's error for the SDK's: one rule's failure names the rule, so the caller can leave it out.
@@ -533,14 +536,14 @@ pub(super) fn error(error: LintError) -> AnalysisError {
 }
 
 /// Where ryo keeps its work for `store`: in the store's own directory, or nowhere under `-n/--dry-run`.
-pub(super) fn cache(
-    store: &tastemaker_values::domain::settings::types::Store,
-) -> ryo::linter::Cache {
+pub(super) fn cache(store: &tastemaker_values::domain::settings::types::Store) -> LinterCache {
     match store.writing {
-        tastemaker_values::domain::writing::types::Writing::Write => {
-            ryo::linter::Cache::At(std::path::PathBuf::from(&*store.directory.0).join(RYO_STORE))
-        }
-        tastemaker_values::domain::writing::types::Writing::DryRun => ryo::linter::Cache::None,
+        tastemaker_values::domain::writing::types::Writing::Write => LinterCache::At(
+            std::path::PathBuf::from(&*store.directory.0)
+                .join(RYO_STORE)
+                .into(),
+        ),
+        tastemaker_values::domain::writing::types::Writing::DryRun => LinterCache::Off,
     }
 }
 
@@ -549,23 +552,31 @@ pub(super) fn cache(
 fn source(file: crate::outbound::analysis::types::GivenFile) -> CaseSource {
     CaseSource {
         executable: ExecutablePermission::Unknown,
-        path: RelativePath(file.path.0),
-        text: SourceText(file.text.0),
+        path: FilePath::from(String::from(file.path.0)),
+        text: SourceText(String::from(file.text.0)),
     }
 }
 
+/// Converts a core query text into a checked SDK `RyoQlQuery`.
+pub(super) fn query(
+    text: &tastemaker_values::domain::definitions::types::QueryText,
+) -> Result<RyoQlQuery, String> {
+    RyoQlQuery::try_from(QueryTextSchema::from(&*text.0)).map_err(|error| error.to_string())
+}
+
 /// The SDK's request for the core's, refusing a rule that does not parse.
-fn convert_request(request: AnalysisRequest) -> Result<LintRequest, AnalysisError> {
+fn convert_request(request: AnalysisRequest) -> Result<QueryRequest, AnalysisError> {
     let mut rules = BTreeMap::new();
     let mut parsed: BTreeMap<Box<str>, Glob> = BTreeMap::new();
     for rule in request.rules {
-        let refused = |error: &dyn std::fmt::Display| AnalysisError::Rule {
+        let refused = |reason: String| AnalysisError::Rule {
             rule: rule.id.clone(),
-            reason: error.to_string(),
+            reason,
         };
-        let id = RuleId::try_from(&*rule.id.0).map_err(|error| refused(&error))?;
-        let query =
-            ryo::query::RyoQlQuery::try_from(&*rule.query.0).map_err(|error| refused(&error))?;
+        let id = RuleId::try_from(RuleIdSchema::from(&*rule.id.0))
+            .map_err(|error| refused(error.to_string()))?;
+        let query = RyoQlQuery::try_from(QueryTextSchema::from(&*rule.query.0))
+            .map_err(|error| refused(error.to_string()))?;
         // The rules of a request repeat the same globs many times over: each text is parsed once.
         let mut globs = |texts: &[GlobText]| {
             texts
@@ -574,7 +585,8 @@ fn convert_request(request: AnalysisRequest) -> Result<LintRequest, AnalysisErro
                     if let Some(parsed) = parsed.get(&glob.0) {
                         return Ok(Glob::clone(parsed));
                     }
-                    let made = Glob::try_from(&*glob.0).map_err(|error| refused(&error))?;
+                    let made = Glob::try_from(GlobSchema::from(&*glob.0))
+                        .map_err(|error| refused(error.to_string()))?;
                     drop(parsed.insert(glob.0.clone(), made.clone()));
                     Ok(made)
                 })
@@ -585,17 +597,19 @@ fn convert_request(request: AnalysisRequest) -> Result<LintRequest, AnalysisErro
         // Two rules of one id would leave one of them never run: the request is refused whole, never one dropped.
         let duplicate = rules.insert(
             id,
-            Rule {
+            NamedQuery {
                 // A definition binds no other rule's output: its query reads the relations it names.
                 observations: Vec::new(),
                 query,
                 // A rule runs on every file it governs, as it did before the SDK could hold one back to the syntax
                 // its language accepted.
-                applicability: RuleApplicability::Always,
+                applicability: QueryApplicability::Always,
                 parameters: rule
                     .parameters
                     .iter()
-                    .map(|(name, value)| (ParameterName(name.0.clone()), parameter(value)))
+                    .map(|(name, value)| {
+                        (ParameterName::from(name.0.to_string()), parameter(value))
+                    })
                     .collect(),
                 include,
                 exclude,
@@ -608,19 +622,41 @@ fn convert_request(request: AnalysisRequest) -> Result<LintRequest, AnalysisErro
             )));
         }
     }
-    Ok(LintRequest {
-        // The core names no language: each file is read by the language that recognises its path.
-        source_language: SourceLanguage::Recognized,
-        root: std::path::PathBuf::from(&*request.root.0),
-        // The core declares no import roots, which are a language's own: project membership stays the language's to
-        // prove, and unknown where it cannot.
-        project_search_scope: ProjectSearchScope::Undeclared,
+    let (project_inputs, corpus) = match request.corpus {
+        Corpus::Listed(paths) => (
+            ProjectAuthorityInputs {
+                repository: RepositorySource::FromCorpus,
+                inventory: ClosedInventory::FromCorpus,
+            },
+            Reads::Disk(CorpusListing::Listed(PathList(
+                paths
+                    .into_iter()
+                    .map(|path| FilePath::from(path.0.to_string()))
+                    .collect(),
+            ))),
+        ),
+        Corpus::Given(files) => (
+            ProjectAuthorityInputs {
+                repository: RepositorySource::Given,
+                inventory: ClosedInventory::FromCorpus,
+            },
+            Reads::Given(files.into_iter().map(source).collect()),
+        ),
+    };
+    Ok(QueryRequest {
+        project_inputs,
         // A given corpus is the files of a case and nothing else: no entry is observed beside them, so an entry the
         // files do not hold stays unknown, never absent.
         given_project_inventory: GivenProjectInventory {
             entries: Vec::new(),
             completeness: ProjectInventoryCompleteness::Partial,
         },
+        // The core names no language: each file is read by the language that recognises its path.
+        source_language: SourceLanguage::Recognized,
+        root: std::path::PathBuf::from(&*request.root.0),
+        // The core declares no import roots, which are a language's own: project membership stays the language's to
+        // prove, and unknown where it cannot.
+        project_search_scope: ProjectSearchScope::Undeclared,
         rules,
         files: Vec::new(),
         hosted: std::iter::once(placed(&request.placed))
@@ -630,127 +666,145 @@ fn convert_request(request: AnalysisRequest) -> Result<LintRequest, AnalysisErro
                 Hosted::Counts(rows) => counts(rows),
             })
             .collect(),
-        corpus: match request.corpus {
-            Corpus::Listed(paths) => {
-                Reads::Listed(paths.into_iter().map(|path| RelativePath(path.0)).collect())
-            }
-            Corpus::Given(files) => Reads::Given(files.into_iter().map(source).collect()),
-        },
+        corpus,
         beside: request.beside.into_iter().map(source).collect(),
     })
 }
 
 /// A byte offset of a span the SDK hands back, as the core counts it.
-fn offset(offset: u32) -> ByteOffset {
-    ByteOffset(usize::try_from(offset).unwrap_or(usize::MAX))
+fn offset(offset: Offset) -> ByteOffset {
+    ByteOffset(usize::try_from(u32::from(offset)).unwrap_or(usize::MAX))
+}
+
+/// A syntax node rendered as stable text preserving its file and packed node identity.
+fn node_text(node: CellNode) -> Box<str> {
+    let id = u64::from(node.id);
+    match node.file {
+        NodeFile::Known(path) => format!("{}:{id}", path.as_ref()).into(),
+        NodeFile::Unknown => id.to_string().into(),
+    }
 }
 
 /// The path a finding is of, read from its subject: a file as it is. A subject of another kind is the text it reads as, as before
-/// the SDK typed its cells (a later step reads the finding's file from the SDK, not from its subject's text).
-fn subject_path(subject: Slot) -> Result<RepoPath, AnalysisError> {
-    let text = match subject {
+/// the SDK typed its cells.
+fn subject_path(subject: Slot) -> RepoPath {
+    let text: Box<str> = match subject {
         Slot::Nothing => Box::default(),
-        Slot::Is(cell) => match cell {
-            Cell::File(path) => path.0,
-            Cell::Text(text) => text.0,
+        Slot::Value(cell) => match cell {
+            Cell::File(path) => path.as_ref().into(),
+            Cell::Symbol(text) => text.0.into(),
             Cell::Number(number) => number.0.to_string().into(),
-            Cell::Span(span) => format!("{}{SPAN_TEXT}{}", span.start.0, span.end.0).into(),
-            unknown => {
-                drop(unknown);
-                return Err(engine(UNSUPPORTED_CELL));
-            }
+            Cell::Span(span) => format!(
+                "{}{SPAN_TEXT}{}",
+                u32::from(span.start),
+                u32::from(span.end)
+            )
+            .into(),
+            Cell::Flag(flag) => match flag {
+                FlagState::Raised => "true".into(),
+                FlagState::Lowered => "false".into(),
+            },
+            Cell::Node(node) => match node.file {
+                NodeFile::Known(path) => path.as_ref().into(),
+                NodeFile::Unknown => u64::from(node.id).to_string().into(),
+            },
         },
-        unknown => {
-            drop(unknown);
-            return Err(engine(UNSUPPORTED_SLOT));
-        }
     };
-    Ok(RepoPath(text))
+    RepoPath(text)
 }
 
 /// A column of the SDK's row as a cell, by the kind the SDK typed it: the row's own file, a span, or text; a number is
-/// the text it reads as, and `Slot::Nothing` is empty text. Any unrecognized `#[non_exhaustive]` SDK variant fails the
-/// report conversion instead of silently becoming empty text.
-fn cell(path: &RepoPath, name: ColumnName, value: Slot) -> Result<AnswerCell, AnalysisError> {
+/// the text it reads as, and `Slot::Nothing` is empty text.
+fn cell(path: &RepoPath, name: ColumnName, value: Slot) -> AnswerCell {
     let value = match value {
         Slot::Nothing => CellValue::Text(CellText(Box::default())),
-        Slot::Is(cell) => match cell {
-            Cell::File(file) if file.0 == path.0 => CellValue::File(path.clone()),
-            Cell::File(file) => CellValue::Text(CellText(file.0)),
+        Slot::Value(cell) => match cell {
+            Cell::File(file) if file.as_ref() == &*path.0 => CellValue::File(path.clone()),
+            Cell::File(file) => CellValue::Text(CellText(file.as_ref().into())),
             Cell::Span(span) => CellValue::Span(ByteSpan {
-                start: offset(span.start.0),
-                end: offset(span.end.0),
+                start: offset(span.start),
+                end: offset(span.end),
             }),
-            Cell::Text(text) => CellValue::Text(CellText(text.0)),
+            Cell::Symbol(text) => CellValue::Text(CellText(text.0.into())),
             Cell::Number(number) => CellValue::Text(CellText(number.0.to_string().into())),
-            unknown => {
-                drop(unknown);
-                return Err(engine(UNSUPPORTED_CELL));
-            }
+            Cell::Flag(flag) => CellValue::Text(CellText(
+                match flag {
+                    FlagState::Raised => "true",
+                    FlagState::Lowered => "false",
+                }
+                .into(),
+            )),
+            Cell::Node(node) => CellValue::Text(CellText(node_text(node))),
         },
-        unknown => {
-            drop(unknown);
-            return Err(engine(UNSUPPORTED_SLOT));
-        }
     };
-    Ok(AnswerCell { name, value })
+    AnswerCell { name, value }
 }
 
 /// The core's report for the SDK's.
-fn convert_report(report: LintReport) -> Result<AnalysisReport, AnalysisError> {
+fn convert_report(report: QueryReport) -> AnalysisReport {
     let findings = report
-        .findings
+        .rows
         .into_iter()
         .map(|finding| {
-            let path = subject_path(finding.subject)?;
+            let path = subject_path(finding.subject);
             let cells: Vec<AnswerCell> = finding
                 .columns
                 .into_iter()
-                .map(|column| cell(&path, ColumnName(column.name.0), column.value))
-                .collect::<Result<Vec<_>, AnalysisError>>()?;
-            Ok(LintAnswer {
-                rule: LintRuleId(finding.rule.as_ref().into()),
+                .map(|column| cell(&path, ColumnName(column.name.as_ref().into()), column.value))
+                .collect();
+            LintAnswer {
+                rule: LintRuleId(finding.rule.to_string().into()),
                 path,
                 cells,
-            })
+            }
         })
-        .collect::<Result<Vec<_>, AnalysisError>>()?;
-    Ok(AnalysisReport {
+        .collect();
+    AnalysisReport {
         findings,
         unknowns: report
             .unknowns
             .into_iter()
             .map(|unknown| LintUnknown {
-                rule: LintRuleId(unknown.rule.as_ref().into()),
-                path: RepoPath(unknown.path.0),
-                message: MessageText(unknown.message.0),
+                rule: LintRuleId(unknown.rule.to_string().into()),
+                path: RepoPath(unknown.path.as_ref().into()),
+                message: MessageText(unknown.explanation.0.into()),
             })
             .collect(),
         unread: report
             .unread
             .into_iter()
-            .map(|unread| RepoPath(unread.path.0))
+            .map(|unread| RepoPath(unread.path.as_ref().into()))
             .collect(),
-    })
+    }
 }
 
 /// The core's error for the SDK's failure.
-fn convert_error(error: &LintError) -> AnalysisError {
-    match error {
-        LintError::Rule { id, .. }
-        | LintError::Unrunnable { id, .. }
-        | LintError::MissingParameter { id } => AnalysisError::Rule {
-            rule: LintRuleId(id.as_ref().into()),
-            reason: error.to_string(),
-        },
-        LintError::TooLarge { .. }
-        | LintError::Provider { .. }
-        | LintError::MemoryBudgetExceeded { .. }
-        | LintError::DuplicateHostRelation { .. }
-        | LintError::HostRowWidth { .. }
+fn convert_error(error: LintError) -> AnalysisError {
+    if let LintError::Rule { id, error } = error {
+        return AnalysisError::Rule {
+            rule: LintRuleId(id.to_string().into()),
+            // The lint wrapper displays only the message. Validation also formats the refusal's kind and origin.
+            reason: ValidateError::Refused { error: *error }.to_string(),
+        };
+    }
+    match &error {
+        LintError::Unrunnable { id, .. } | LintError::MissingParameter { id } => {
+            AnalysisError::Rule {
+                rule: LintRuleId(id.to_string().into()),
+                reason: error.to_string(),
+            }
+        }
+        LintError::DuplicateHostRelation { .. }
+        | LintError::Execution { .. }
         | LintError::HostCellKind { .. }
-        | LintError::PathNotText { .. }
+        | LintError::HostRowWidth { .. }
         | LintError::Io { .. }
+        | LintError::Language { .. }
+        | LintError::MemoryBudgetExceeded { .. }
+        | LintError::ObservationBindings { .. }
+        | LintError::PathNotText { .. }
+        | LintError::Query { .. }
+        | LintError::SourceLanguage { .. }
         | _ => engine(error),
     }
 }
@@ -761,47 +815,47 @@ fn each<T, U>(items: Vec<T>, convert: impl FnMut(T) -> U) -> Vec<U> {
 }
 
 /// The core's page of a relation ryo describes.
-pub(super) fn relation_page(relation: ryo::relation::RelationDescription) -> RelationPage {
+pub(super) fn relation_page(relation: RelationDescription) -> RelationPage {
     RelationPage {
         entry: CatalogEntry {
-            name: CatalogName(relation.name.0),
-            summary: CatalogText(relation.summary.0),
+            name: CatalogName(relation.name.as_ref().into()),
+            summary: CatalogText(relation.summary.0.into()),
         },
         columns: each(relation.columns, |column| CatalogColumn {
-            name: CatalogName(column.name.0),
-            kind: CatalogName(column.kind.0),
-            words: each(column.words, |word| CatalogName(word.0)),
+            name: CatalogName(column.name.as_ref().into()),
+            kind: CatalogName(column.kind.0.into()),
+            words: each(column.words, |word| CatalogName(word.0.into())),
         }),
         languages: each(relation.languages, |language| CatalogLanguage {
-            name: CatalogName(language.name.0),
-            reading: match language.reads {
-                ryo::relation::Reading::Reads => Reading::Reads,
-                ryo::relation::Reading::DoesNotRead => {
-                    Reading::Absent(CatalogName(language.reason.0))
+            name: CatalogName(language.name.as_ref().into()),
+            reading: match language.reading {
+                RelationReading::Reads => Reading::Reads,
+                RelationReading::DoesNotRead { reason } => {
+                    Reading::Absent(CatalogName(reason.0.into()))
                 }
             },
-            unknowns: each(language.unknowns, |reason| CatalogName(reason.0)),
+            unknowns: each(language.unknowns, |reason| CatalogName(reason.0.into())),
         }),
     }
 }
 
 /// The core's page of an operator ryo describes.
-pub(super) fn operator_page(operator: ryo::operator::OperatorDescription) -> OperatorPage {
+pub(super) fn operator_page(operator: OperatorDescription) -> OperatorPage {
     OperatorPage {
         entry: CatalogEntry {
-            name: CatalogName(operator.name.0),
-            summary: CatalogText(operator.summary.0),
+            name: CatalogName(operator.name.0.into()),
+            summary: CatalogText(operator.summary.0.into()),
         },
         fields: each(operator.fields, |field| CatalogField {
-            name: CatalogName(field.name.0),
-            requirement: match field.required {
-                ryo::operator::Requirement::Required => Requirement::Required,
-                ryo::operator::Requirement::Optional => Requirement::Optional,
+            name: CatalogName(field.name.0.into()),
+            requirement: match field.requirement {
+                FieldRequirement::Required => Requirement::Required,
+                FieldRequirement::Optional => Requirement::Optional,
             },
-            summary: CatalogText(field.summary.0),
+            summary: CatalogText(field.summary.0.into()),
         }),
-        options: each(operator.options, |option| CatalogText(option.0)),
-        example: CatalogText(operator.example.0),
+        options: each(operator.notes, |option| CatalogText(option.0.into())),
+        example: CatalogText(operator.example.0.into()),
     }
 }
 

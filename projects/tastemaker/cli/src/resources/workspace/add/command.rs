@@ -35,6 +35,7 @@ pub(super) fn answer(
             .map_err(|error| crate::output::fail(&error, Outcome::Error))?;
     let at = request.at.clone();
     let report = super::composition::build(&edge.store)
+        .map_err(|error| crate::output::fail(&error, Outcome::Error))?
         .add(request)
         .map_err(|error| crate::output::fail(&error, Outcome::Error))?;
     // The command `add` says to run next is run where `add` ran: a `--root` that is not here is named in it.

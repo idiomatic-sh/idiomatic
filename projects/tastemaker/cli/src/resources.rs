@@ -56,23 +56,27 @@ struct Cli {
 }
 
 /// What `-V` prints: the version, then the languages this build links.
-fn version() -> &'static str {
+fn version() -> Result<&'static str, crate::outcome::Outcome> {
     static TEXT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    TEXT.get_or_init(|| {
-        format!(
-            "{} ({})",
-            env!("CARGO_PKG_VERSION"),
-            crate::languages::described()
-        )
-    })
+    if let Some(label) = TEXT.get() {
+        return Ok(label);
+    }
+    let languages = crate::languages::described()
+        .map_err(|error| crate::output::fail(&error, crate::outcome::Outcome::Error))?;
+    Ok(TEXT.get_or_init(|| format!("{} ({languages})", env!("CARGO_PKG_VERSION"))))
 }
 
 /// The command tree, which the generated command-line contract test walks.
 #[must_use]
 pub fn command() -> clap::Command {
+    command_with_version(env!("CARGO_PKG_VERSION"))
+}
+
+/// Build the parser without registering providers just to format an unused version.
+fn command_with_version(label: &'static str) -> clap::Command {
     // The format and `-n/--dry-run` are the command line's, taken anywhere on it (the decided command tree).
     ["format", "json", "quiet", "dry_run"].into_iter().fold(
-        <Cli as clap::CommandFactory>::command().version(version()),
+        <Cli as clap::CommandFactory>::command().version(label),
         |tree, id| tree.mut_arg(id, |argument| argument.global(true)),
     )
 }
@@ -97,7 +101,19 @@ fn run_from(
     let started = std::time::Instant::now();
     color(&arguments);
     crate::output::quiet(&arguments);
-    let matches = match command().try_get_matches_from(arguments) {
+    let parsed = command().try_get_matches_from(&arguments);
+    let matches = match parsed {
+        Err(error) if error.kind() == clap::error::ErrorKind::DisplayVersion => {
+            // Let clap retain the exact program or subcommand name in its response.
+            let label = match version() {
+                Ok(label) => label,
+                Err(outcome) => return outcome,
+            };
+            match command_with_version(label).try_get_matches_from(arguments) {
+                Err(version) => return usage(&version),
+                Ok(matches) => matches,
+            }
+        }
         Ok(matches) => matches,
         Err(error) => return usage(&error),
     };

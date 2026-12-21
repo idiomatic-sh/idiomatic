@@ -26,6 +26,7 @@ pub(super) fn answer(
         &edge.store,
         &super::connections::connect(&edge.store, &edge.start, &edge.build, edge.writing),
     )
+    .map_err(|error| crate::output::fail(&error, Outcome::Error))?
     .validate(request)
     .map(super::schemas::answer)
     .map_err(|error| crate::output::fail(&error, Outcome::Error))

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0](https://github.com/idiomatic-sh/idiomatic/compare/idiomatic-sh-tastemaker-v0.2.0...idiomatic-sh-tastemaker-v0.3.0) - 2026-12-20
+
+### Features
+
+- *(tastemaker)* migrate to ryo 0.3.4 static `LanguageBundle` SDK surface, persistent `PROG3` plan cache, and whole-scope `findings.bin` cache reuse
+
 ## [0.2.0](https://github.com/idiomatic-sh/idiomatic/compare/idiomatic-sh-tastemaker-v0.1.12...idiomatic-sh-tastemaker-v0.2.0) - 2026-12-18
 
 ### Features
