@@ -171,8 +171,8 @@ def test_shared_replays_stay_on_linux_when_capabilities_also_change(capsys, monk
     paths = (
         "tastemaker/specs/ci/0.3.12/spec.toml",
         "ci/src/ci/core/coverage/__init__.py",
-        "ci/src/ci/core/msrv/__init__.py",
-        "ci/src/ci/core/performance/__init__.py",
+        "ci/src/ci/core/lint_code/domain/requests/service.py",
+        "ci/src/ci/cli/performance/command.py",
     )
     assert run(["--event=pull_request"], job(*paths)) == 0
     outputs = {

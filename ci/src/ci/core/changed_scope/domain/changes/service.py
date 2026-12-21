@@ -16,7 +16,14 @@ FULL_CHECKS = (
 )
 HARNESS = (".github", "ci", "tastemaker.toml", "asymptote.toml")
 SHARED = (*FULL_CHECKS, *HARNESS, ARCHITECTURE_PRODUCT)
-CAPABILITIES = ("coverage", "msrv", "performance")
+CAPABILITY_PREFIXES = (
+    ("ci/src/ci/core/coverage/", "coverage"),
+    ("ci/src/ci/cli/coverage/", "coverage"),
+    ("ci/src/ci/core/lint_code/", "msrv"),
+    ("ci/src/ci/cli/lint_code/", "msrv"),
+    ("ci/src/ci/core/performance/", "performance"),
+    ("ci/src/ci/cli/performance/", "performance"),
+)
 
 ROOT_ONLY = (
     ".vale.ini",
@@ -116,9 +123,9 @@ def classify(path: str) -> tuple[Scope, str | None]:
 
 
 def harness_capability(path: str) -> str | None:
-    """Select the suite implemented by a changed core feature."""
-    for capability in CAPABILITIES:
-        if path.startswith(f"ci/src/ci/core/{capability}/"):
+    """Select the suite implemented by a changed core or CLI feature."""
+    for prefix, capability in CAPABILITY_PREFIXES:
+        if path.startswith(prefix):
             return capability
     return None
 

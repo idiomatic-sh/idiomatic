@@ -489,9 +489,18 @@ def test_package_scope_is_per_product_and_readers_keep_workspace_checks():
     }
 
 
-@pytest.mark.parametrize("capability", ["coverage", "msrv", "performance"])
-def test_canaries_exercise_only_the_changed_capability(capability):
-    path = f"ci/src/ci/core/{capability}/application/run/service.py"
+@pytest.mark.parametrize(
+    ("path", "capability"),
+    [
+        ("ci/src/ci/core/coverage/application/run/service.py", "coverage"),
+        ("ci/src/ci/cli/coverage/command.py", "coverage"),
+        ("ci/src/ci/core/lint_code/domain/requests/service.py", "msrv"),
+        ("ci/src/ci/cli/lint_code/command.py", "msrv"),
+        ("ci/src/ci/core/performance/application/run/service.py", "performance"),
+        ("ci/src/ci/cli/performance/command.py", "performance"),
+    ],
+)
+def test_canaries_exercise_only_the_changed_capability(path, capability):
     selection = job(path)
     plan = selection.execute(Request("pull_request", ""))
     assert plan.crates == plan.cross_os_crates == CANARIES
@@ -506,7 +515,11 @@ def test_canaries_exercise_only_the_changed_capability(capability):
 
 
 def test_capability_changes_preserve_the_release_scope_of_a_mixed_pr():
-    paths = tuple(f"ci/src/ci/core/{name}/__init__.py" for name in ("coverage", "msrv", "performance"))
+    paths = (
+        "ci/src/ci/core/coverage/__init__.py",
+        "ci/src/ci/core/lint_code/domain/requests/service.py",
+        "ci/src/ci/core/performance/__init__.py",
+    )
     product = "projects/asymptote/cli/src/main.rs"
     selection = job(product, *paths)
     plan = selection.execute(Request("pull_request", ""))
