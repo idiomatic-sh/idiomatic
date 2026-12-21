@@ -645,7 +645,6 @@ groups = ["check", "cross-os", "test-bdd"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
 run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-bdd"]
 timeout-seconds = 3600
-# The PR matrix runs each <crate>/doc once. Keep the workspace command for local use.
 [[tools]]
 id = "test-doc"
 groups = ["test-doc"]
@@ -718,14 +717,11 @@ timeout-seconds = 1800
 [[tools]]
 id = "check-32bit"
 groups = ["nightly-32bit"]
-# Compile-check every pure Rust kernel crate under 32-bit pointer width (`wasm32-unknown-unknown`, pure stdlib, zero C cross-compiler)
-# so compile-time 64-bit `usize` assumptions do not enter `crates/kernel/*`.
 run = ["bash", "-c", "set -euo pipefail; installed=$(rustup target list --installed); grep -qxF wasm32-unknown-unknown <<< \"$installed\" || rustup target add wasm32-unknown-unknown; cargo check --target wasm32-unknown-unknown --locked --all-features --lib -p idiomatic-sh-ryo-table -p idiomatic-sh-ryo-store -p idiomatic-sh-ryo-column-pool -p idiomatic-sh-ryo-symbols -p idiomatic-sh-ryo-tree -p idiomatic-sh-ryo-relations -p idiomatic-sh-ryo-operators -p idiomatic-sh-ryo-ryoql -p idiomatic-sh-ryo-plan -p idiomatic-sh-ryo-programs"]
 timeout-seconds = 1800
 [[tools]]
 id = "cpu-instructions"
 groups = ["cpu-instructions"]
-# Deterministic Valgrind Callgrind CPU instruction, cache-miss, and estimated-cycle counters emitted as Asymptote BMF JSON.
 run = ["cargo", "run", "--locked", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "callgrind"]
 output = "bmf"
 tolerance-percent = { instructions = 2, l1-misses = 5, ll-misses = 5, estimated-cycles = 2 }
@@ -735,7 +731,6 @@ id = "bench"
 groups = ["bench"]
 run = ["bash", "-c", "set -euo pipefail; cargo fetch --locked; cp Cargo.lock ../../tools/perf/e2e-gate/runner/Cargo.lock; cargo run --release --offline --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml --features jemalloc --target-dir \"${CARGO_TARGET_DIR:-../../target}\" -- gate --nightly --report-dir ../../target/benchmark/e2e-gate"]
 timeout-seconds = 3600
-# --- nightly mutation testing (balanced ~750-2320 mutants per runner across all 16 core crates) ---
 [[tools]]
 id = "mutants/table-storage"
 groups = ["nightly-mutants"]
@@ -799,7 +794,5 @@ timeout-seconds = 10800
 [[tools]]
 id = "build"
 groups = ["build"]
-# Compile reusable test/doc artifacts before independent quality and speed jobs.
-# Clippy remains mandatory in its quality group; denied style findings do not gate Rust speed execution.
 run = ["bash", "-c", "set -eo pipefail; mkdir -p target/checks/build; cargo check --workspace --all-targets --all-features --locked 2>&1 | tee target/checks/build/compile.log; cargo test --workspace --locked --all-features --no-run 2>&1 | tee target/checks/build/test.log; cargo doc --workspace --no-deps --all-features --locked 2>&1 | tee target/checks/build/doc.log"]
 timeout-seconds = 7200
