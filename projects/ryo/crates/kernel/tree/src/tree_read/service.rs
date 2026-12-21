@@ -63,6 +63,30 @@ fn span_of_columns(columns: &FileColumns, at: Position) -> ByteSpan {
         })
 }
 
+/// Share decoded and embedded spelling storage between event and live tokens.
+fn store_spelling(
+    columns: &mut FileColumns,
+    embedded: Option<NameText<'_>>,
+    key: Position,
+    token: TokenText<'_>,
+    span: ByteSpan,
+) {
+    let spelling = match (token, embedded) {
+        (TokenText::Decoded(text), _) => Some(<&str>::from(text)),
+        (TokenText::AsWritten, Some(source)) => {
+            let logical = <&str>::from(source);
+            let from = usize::try_from(u32::from(span.start)).unwrap_or(usize::MAX);
+            let to = usize::try_from(u32::from(span.end)).unwrap_or(usize::MAX);
+            // A split character gives an empty spelling. An absent range has no record.
+            (from <= to && to <= logical.len()).then(|| logical.get(from..to).unwrap_or_default())
+        }
+        (TokenText::AsWritten, None) => None,
+    };
+    if let Some(value) = spelling {
+        let text = append_text(&mut columns.texts, value);
+        columns.decoded.pending.push(TextRecord { key, text });
+    }
+}
 impl<I, N, T, P> TreeReadService<I, N, T, P> {
     /// A live parser must supply each requested suffix before leaving its segment.
     fn require_tokens(&self) {
@@ -71,27 +95,6 @@ impl<I, N, T, P> TreeReadService<I, N, T, P> {
                 || self.columns.tokens == TokenState::Materialized,
             "materialize requested tokens before finishing or embedding"
         );
-    }
-    /// Share decoded and embedded spelling storage between event and live tokens.
-    fn store_spelling(&mut self, key: Position, token: TokenText<'_>, span: ByteSpan)
-    where
-        N: NumberingServicePort,
-    {
-        let spelling = match token {
-            TokenText::Decoded(text) => Some(<&str>::from(text)),
-            TokenText::AsWritten if self.numbering.embedded() == Presence::Present => {
-                let from = usize::try_from(u32::from(span.start)).unwrap_or(usize::MAX);
-                let to = usize::try_from(u32::from(span.end)).unwrap_or(usize::MAX);
-                // A split character gives an empty spelling. An absent range has no record.
-                (from <= to && to <= self.logical.len())
-                    .then(|| self.logical.get(from..to).unwrap_or_default())
-            }
-            TokenText::AsWritten => None,
-        };
-        if let Some(value) = spelling {
-            let text = append_text(&mut self.columns.texts, value);
-            self.columns.decoded.pending.push(TextRecord { key, text });
-        }
     }
     /// Bind index storage to this tree and initialize empty staging buffers.
     pub(super) fn new(instruments: I, numbering: N, lookup: T, publication: P) -> Self
@@ -208,9 +211,11 @@ impl<I: Instruments, N: NumberingServicePort, T: TreeLookupServicePort, P: TreeW
             for index in retire(&mut self.columns) {
                 self.lookup.recycle(index);
             }
+            let embedded = (self.numbering.embedded() == Presence::Present)
+                .then(|| NameText::from(self.logical.as_str()));
             for token in tokens {
                 let key = self.numbering.project(&self.columns, token);
-                self.store_spelling(key, token.text, token.span);
+                store_spelling(&mut self.columns, embedded, key, token.text, token.span);
             }
             self.numbering.fill_tokens(&mut self.columns);
             self.state = Completion::Open;
@@ -537,7 +542,14 @@ impl<I: Instruments, N: NumberingServicePort, T: TreeLookupServicePort, P: TreeW
             self.numbering
                 .stage(&mut self.columns, kind, field, start, end)
         {
-            self.store_spelling(key, TokenText::AsWritten, ByteSpan { start, end });
+            store_spelling(
+                &mut self.columns,
+                (self.numbering.embedded() == Presence::Present)
+                    .then(|| NameText::from(self.logical.as_str())),
+                key,
+                TokenText::AsWritten,
+                ByteSpan { start, end },
+            );
         }
     }
     fn decoded_token(
@@ -552,7 +564,13 @@ impl<I: Instruments, N: NumberingServicePort, T: TreeLookupServicePort, P: TreeW
             self.numbering
                 .stage(&mut self.columns, kind, field, start, end)
         {
-            self.store_spelling(key, TokenText::Decoded(text), ByteSpan { start, end });
+            store_spelling(
+                &mut self.columns,
+                None,
+                key,
+                TokenText::Decoded(text),
+                ByteSpan { start, end },
+            );
         }
     }
     fn node_property(&mut self, property: PropertyId, text: NameText<'_>) {

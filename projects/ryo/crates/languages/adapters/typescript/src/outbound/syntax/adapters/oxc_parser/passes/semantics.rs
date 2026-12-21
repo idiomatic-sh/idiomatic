@@ -29,7 +29,7 @@ impl<I: Instruments, T, L> SemanticFactsServicePort for SyntaxOxcPassReader<'_, 
     ) {
         let mark = self.instruments.enter(PointName::from(concat!(
             module_path!(),
-            "::",
+            stringify!(::),
             stringify!(SyntaxOxcPassReader.semantic_facts)
         )));
         let readable = u32::try_from(semantic.semantic.source_text().len()).unwrap_or(u32::MAX);

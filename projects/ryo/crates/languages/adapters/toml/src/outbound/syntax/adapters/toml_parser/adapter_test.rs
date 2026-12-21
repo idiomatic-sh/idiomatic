@@ -21,7 +21,6 @@ use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::{Leafness, QuietKit, Walked};
 use crate::fixtures::contracts;
 use crate::lib_test::wiring;
-use crate::outbound::syntax::fixtures::contract;
 use ryo_language::ByteSpan;
 use ryo_language::Count;
 use ryo_language::Dictionary;
@@ -375,7 +374,7 @@ fn differences(mine: &Shape, theirs: &Shape, path: &str) -> Option<String> {
 /// What differs between the tree of `bytes` and the standard's `dump`. A file the standard refuses has no tree to differ from: ours
 /// must say it is refused, with a piece of text it could not read or a diagnostic.
 fn against(bytes: &[u8], dump: &str) -> Option<String> {
-    let tree = contract::tree_of(
+    let tree = crate::outbound::syntax::fixtures::contract::tree_of(
         &contracts::build_syntax(
             QuietKit,
             views::new(
@@ -440,7 +439,7 @@ fn subject(given: Input) -> Result<Value, Failure> {
     match given {
         Input::Shape(text, reading) => shape_check(text, reading),
         Input::Diagnostics(bytes) => {
-            let tree = contract::tree_of(
+            let tree = crate::outbound::syntax::fixtures::contract::tree_of(
                 &contracts::build_syntax(
                     QuietKit,
                     views::new(
@@ -456,7 +455,7 @@ fn subject(given: Input) -> Result<Value, Failure> {
             ))
         }
         Input::Tree(text) => {
-            let shown = contract::elements_of(
+            let shown = crate::outbound::syntax::fixtures::contract::elements_of(
                 &contracts::build_syntax(
                     QuietKit,
                     views::new(
@@ -670,10 +669,10 @@ fn parse_with(
     let mut tree = ryo_provider_fixtures::trees(parser.clone()).empty();
     let sink = TreeRead::writer(&mut tree, Count::from(64_usize));
     let mut scratch = adapter.scratch();
-    contract::read(
+    crate::outbound::syntax::fixtures::contract::read(
         &adapter,
         &mut *sink,
-        &contract::request(b"[package]\nname = \"demo\"\n"),
+        &crate::outbound::syntax::fixtures::contract::request(b"[package]\nname = \"demo\"\n"),
         &mut scratch,
     );
     assert_eq!(scratch.decodings.text.0, "demo");
@@ -703,10 +702,10 @@ fn check_adapter_buffer_caps() {
     scratch.adapter.decode_buf.0.push_str("kept");
     let mut tree = ryo_provider_fixtures::trees(QuietKit).empty();
     let sink = TreeRead::writer(&mut tree, Count::from(64_usize));
-    contract::read(
+    crate::outbound::syntax::fixtures::contract::read(
         &adapter,
         &mut *sink,
-        &contract::request(b"a = 1.5\n"),
+        &crate::outbound::syntax::fixtures::contract::request(b"a = 1.5\n"),
         &mut scratch,
     );
     let _finished = TreeRead::finished(sink).as_ref();
@@ -728,7 +727,7 @@ fn check_depth_boundaries() {
         ),
     );
     let dotted = format!("{}'leaf' = true", "part.".repeat(82));
-    let items = contract::elements_of(&adapter, &dotted);
+    let items = crate::outbound::syntax::fixtures::contract::elements_of(&adapter, &dotted);
     assert_eq!(
         items
             .iter()
@@ -748,11 +747,11 @@ fn check_depth_boundaries() {
     }
     assert_eq!(dots, 82);
     let malformed = format!("{}last stray.name\nnext = 2", "part.".repeat(81));
-    let recovered = contract::elements_of(&adapter, &malformed);
+    let recovered = crate::outbound::syntax::fixtures::contract::elements_of(&adapter, &malformed);
     assert!(recovered.contains(&(Kind::Extra(Extra::Error), "stray".to_owned())));
     assert!(recovered.contains(&(Kind::Token(Token::UnquotedKey), "next".to_owned())));
     let nested = format!("v = {}1{}\ntail = 2", "{k=".repeat(81), "}".repeat(81));
-    let tables = contract::elements_of(&adapter, &nested);
+    let tables = crate::outbound::syntax::fixtures::contract::elements_of(&adapter, &nested);
     assert_eq!(
         tables
             .iter()
@@ -764,7 +763,7 @@ fn check_depth_boundaries() {
 }
 
 fn projects_only_requested_tokens_across_files() {
-    contract::check_projection(&contracts::build_syntax(
+    crate::outbound::syntax::fixtures::contract::check_projection(&contracts::build_syntax(
         QuietKit,
         views::new(
             QuietKit,
@@ -776,11 +775,13 @@ fn projects_only_requested_tokens_across_files() {
 
 #[test]
 fn succeeds() {
+    interrupted_large_read_releases_lexemes();
+
     projects_only_requested_tokens_across_files();
     check_adapter_buffer_caps();
     check_depth_boundaries();
     check_source_reader();
-    contract::check(&contracts::build_syntax(
+    crate::outbound::syntax::fixtures::contract::check(&contracts::build_syntax(
         QuietKit,
         views::new(
             QuietKit,
@@ -815,7 +816,7 @@ fn tree_piece(tree: &FileColumns, at: Position) -> Walked {
 
 /// The adapter's tree of `text`.
 fn adapter_tree(text: &str) -> Walked {
-    let tree = contract::tree_of(
+    let tree = crate::outbound::syntax::fixtures::contract::tree_of(
         &contracts::build_syntax(
             QuietKit,
             views::new(
@@ -906,7 +907,6 @@ impl Instruments for Interrupt {
     fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
 }
 
-#[test]
 fn interrupted_large_read_releases_lexemes() {
     let adapter = factory::new(
         Interrupt,
@@ -918,7 +918,7 @@ fn interrupted_large_read_releases_lexemes() {
         wiring::source(QuietKit),
     );
     let input = format!("key = [{}]", "1, ".repeat(SOFT_CAP_PARSER_STACK));
-    let request = contract::request(input.as_bytes());
+    let request = crate::outbound::syntax::fixtures::contract::request(input.as_bytes());
     let mut buffers = crate::domain::buffers::factory::new(
         QuietKit,
         WorkerScratch {
@@ -929,7 +929,12 @@ fn interrupted_large_read_releases_lexemes() {
     let mut tree = ryo_provider_fixtures::trees(QuietKit).empty();
     let writer = tree.writer(Count::from(256_usize));
     let result = panic::catch_unwind(AssertUnwindSafe(|| {
-        contract::read(&adapter, writer, &request, &mut buffers.state().parser);
+        crate::outbound::syntax::fixtures::contract::read(
+            &adapter,
+            writer,
+            &request,
+            &mut buffers.state().parser,
+        );
     }));
     assert!(result.expect_err("interrupted capture").is::<PointName>());
     buffers.reset_after_file();

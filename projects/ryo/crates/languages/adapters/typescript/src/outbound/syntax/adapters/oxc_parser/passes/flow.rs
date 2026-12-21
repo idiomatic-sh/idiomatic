@@ -238,7 +238,7 @@ impl<I: Instruments, T, L> OxcGraphCollectionServicePort for SyntaxOxcPassReader
     ) {
         let mark = self.instruments.enter(PointName::from(concat!(
             module_path!(),
-            "::",
+            stringify!(::),
             stringify!(SyntaxOxcPassReader.project_graph)
         )));
         graph_facts(semantic, out);

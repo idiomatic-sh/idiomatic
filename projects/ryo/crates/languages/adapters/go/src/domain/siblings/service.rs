@@ -2,7 +2,8 @@
 
 use super::interface::SiblingsServicePort;
 use super::types::{
-    DeclarationPart, Match, OpeningToken, PreviousSibling, Standing, Triviality, WantedSibling,
+    DeclarationPart, Match, OpeningToken, PreviousSibling, Sibling, Standing, Triviality,
+    WantedSibling,
 };
 use crate::domain::file_view::types::WalkedTree;
 use crate::domain::syntax::types::{Kind, Leaf};
@@ -30,38 +31,45 @@ impl<I: Instruments> SiblingsService<I> {
         &'a self,
         tree: &'a WalkedTree<'_>,
         parent: Position,
-    ) -> impl Iterator<Item = (Option<Position>, Kind)> + 'a {
+    ) -> impl Iterator<Item = Sibling> + 'a {
         let mut children = Element::from((tree.table, parent))
             .children
             .iter()
             .copied()
             .peekable();
         let range = move |id: Position| {
-            tree.lexical?
-                .ranges
-                .get(usize::try_from(u32::from(id)).ok()?)
-                .cloned()
+            let Ok(index) = usize::try_from(u32::from(id)) else {
+                return None;
+            };
+            let span = tree.lexical?.ranges.get(index)?;
+            Some(usize::from(span.start)..usize::from(span.end))
         };
-        let mut remaining = range(parent).unwrap_or_default();
+        let mut remaining = range(parent).unwrap_or(0..0);
         std::iter::from_fn(move || {
             let child = children.peek().copied().and_then(range);
             if remaining.start < child.as_ref().map_or(remaining.end, |span| span.start) {
                 let lexical = tree.lexical?;
                 let index = remaining.next()?;
                 // The insertion point counts preceding gaps omitted by the scanner.
-                let kind = match lexical.illegal.binary_search(&index) {
+                let kind = match lexical.illegal.binary_search(&Count::from(index)) {
                     Ok(_) => Token::Illegal,
                     Err(before) => lexical.tokens.get(index - before)?.kind,
                 };
-                return Some((None, Kind::Token(kind)));
+                return Some(Sibling {
+                    id: None,
+                    kind: Kind::Token(kind),
+                });
             }
             let id = children.next()?;
             if let Some(span) = child {
                 remaining.start = span.end;
             }
-            Some((Some(id), Kind::from((tree.table, id))))
+            Some(Sibling {
+                id: Some(id),
+                kind: Kind::from((tree.table, id)),
+            })
         })
-        .filter(|(_, kind)| self.triviality(*kind) == Triviality::Significant)
+        .filter(|each| self.triviality(each.kind) == Triviality::Significant)
     }
 }
 
@@ -119,8 +127,8 @@ impl<I: Instruments> SiblingsServicePort for SiblingsService<I> {
         let parent = Element::from((tree.table, at)).parent;
         Count::from(
             self.significant(tree, parent)
-                .take_while(|(id, _)| *id != Some(at))
-                .filter(|(_, kind)| self.matching(wanted, *kind) == Match::Wanted)
+                .take_while(|each| each.id != Some(at))
+                .filter(|each| self.matching(wanted, each.kind) == Match::Wanted)
                 .count(),
         )
     }
@@ -129,7 +137,7 @@ impl<I: Instruments> SiblingsServicePort for SiblingsService<I> {
         let parent = Element::from((tree.table, at)).parent;
         Count::from(
             self.significant(tree, parent)
-                .filter(|(_, kind)| self.matching(wanted, *kind) == Match::Wanted)
+                .filter(|each| self.matching(wanted, each.kind) == Match::Wanted)
                 .count(),
         )
     }
@@ -146,9 +154,9 @@ impl<I: Instruments> SiblingsServicePort for SiblingsService<I> {
 
     fn previous(&self, tree: &WalkedTree<'_>, at: Position) -> PreviousSibling {
         self.significant(tree, Element::from((tree.table, at)).parent)
-            .take_while(|(id, _)| *id != Some(at))
+            .take_while(|each| each.id != Some(at))
             .last()
-            .map(|(_, kind)| kind)
+            .map(|each| each.kind)
             .into()
     }
 
@@ -169,10 +177,10 @@ impl<I: Instruments> SiblingsServicePort for SiblingsService<I> {
     }
 
     fn opening(&self, tree: &WalkedTree<'_>, list: Position) -> OpeningToken {
-        let Some((_, first)) = self.significant(tree, list).next() else {
+        let Some(first) = self.significant(tree, list).next() else {
             return OpeningToken::Absent;
         };
-        match first {
+        match first.kind {
             Kind::Token(spelled @ (Token::Lparen | Token::Lbrace | Token::Lbrack)) => {
                 OpeningToken::Present(spelled)
             }

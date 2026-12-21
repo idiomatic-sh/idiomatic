@@ -211,7 +211,7 @@ impl<Tree: TreeRead, I, T, G, S, A, K, Q: BuffersServicePort>
                 for piece in gaps(*cursor, start, cursor.end) {
                     if piece.kind == Kind::Token(Token::Illegal) {
                         let index = usize::from(first) + buffers.illegal.len();
-                        buffers.illegal.push(index);
+                        buffers.illegal.push(Count::from(index));
                     }
                 }
             }
@@ -253,7 +253,7 @@ impl<Tree: TreeRead, I, T, G, S, A, K, Q: BuffersServicePort>
                 if let Ok(index) = usize::try_from(u32::from(frame.id))
                     && let Some(range) = buffers.ranges.get_mut(index)
                 {
-                    range.end = usize::from(next) + buffers.illegal.len();
+                    range.end = Count::from(usize::from(next) + buffers.illegal.len());
                 }
                 let _: Option<Container> = buffers.open_write.pop();
             }
@@ -306,7 +306,7 @@ impl<Tree: TreeRead, I, T, G, S, A, K, Q: BuffersServicePort>
             if let Some(each) = node {
                 let buffers = self.scratch.as_mut();
                 if !buffers.ranges.is_empty() {
-                    let index = next_lexeme + buffers.illegal.len();
+                    let index = Count::from(next_lexeme + buffers.illegal.len());
                     buffers.ranges.push(index..index);
                 }
                 let stack = &mut buffers.open_write;
@@ -337,7 +337,7 @@ impl<Tree: TreeRead, I, T, G, S, A, K, Q: BuffersServicePort>
         self.interval(cursor, length, next, next);
         let buffers = self.scratch.as_mut();
         if let Some(root) = buffers.ranges.first_mut() {
-            root.end = next_lexeme + buffers.illegal.len();
+            root.end = Count::from(next_lexeme + buffers.illegal.len());
         }
         self.writer.leave_node(cursor.end);
     }
@@ -542,7 +542,7 @@ where
             buffers.ranges.clear();
             buffers.illegal.clear();
             if native_fields {
-                buffers.ranges.push(0..0);
+                buffers.ranges.push(Count::default()..Count::default());
             }
         }
         self.write_tree(&mut cursor, base);

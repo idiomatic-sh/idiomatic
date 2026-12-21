@@ -3,6 +3,16 @@
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
+use ryo_language::Position;
+
+/// A structural child or a scanner token with no projected position.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Sibling {
+    /// Only projected elements have an id.
+    pub(super) id: Option<Position>,
+    /// The syntax kind used for field classification.
+    pub(super) kind: Kind,
+}
 
 /// Kind of the immediately preceding non-trivia sibling, or absent at the head.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

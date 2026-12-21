@@ -79,6 +79,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 #[test]
 fn succeeds() {
+    optional_binding_decodes_only_the_identifier();
+
     check(
         &super::factory::new(
             QuietKit,
@@ -357,7 +359,6 @@ where
     assert_eq!(out.partial, 0);
 }
 
-#[test]
 fn optional_binding_decodes_only_the_identifier() {
     let syntax = contracts::tree_readers(
         QuietKit,

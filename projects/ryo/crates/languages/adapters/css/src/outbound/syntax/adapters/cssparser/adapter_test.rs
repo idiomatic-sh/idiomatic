@@ -13,7 +13,6 @@ use crate::domain::syntax::types::{Field, Kind};
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use crate::lib_test::wiring;
-use crate::outbound::syntax::fixtures::contract;
 use ryo_language::walk::concepts::walk_provider::interface::WalkScratchServicePort as _;
 use std::panic::{self, AssertUnwindSafe};
 
@@ -312,10 +311,13 @@ fn projected(text: &str) -> Option<Shape> {
     let parser = crate::fixtures::contracts::syntax();
     let mut scratch = parser.scratch();
     let builder = TreeRead::writer(&mut table, Count::from(64_usize));
-    contract::read(
+    crate::outbound::syntax::fixtures::contract::read(
         &parser,
         &mut *builder,
-        &contract::request(text.as_bytes(), SourcePath::from("a.css")),
+        &crate::outbound::syntax::fixtures::contract::request(
+            text.as_bytes(),
+            SourcePath::from("a.css"),
+        ),
         &mut scratch,
     );
     let mut out = Vec::new();
@@ -341,12 +343,15 @@ fn first_difference(text: &str, print: &str) -> Option<String> {
 fn subject(given: Input) -> Result<Value, Failure> {
     match given {
         Input::Tree(text) => {
-            let shown =
-                contract::elements_of(QuietKit, &crate::fixtures::contracts::syntax(), text)
-                    .iter()
-                    .map(|(kind, _)| <&str>::from(syntax_types::kind_name(*kind)))
-                    .collect::<Vec<_>>()
-                    .join(" ");
+            let shown = crate::outbound::syntax::fixtures::contract::elements_of(
+                QuietKit,
+                &crate::fixtures::contracts::syntax(),
+                text,
+            )
+            .iter()
+            .map(|(kind, _)| <&str>::from(syntax_types::kind_name(*kind)))
+            .collect::<Vec<_>>()
+            .join(" ");
             Ok(Seen::Elements(Cow::Owned(shown)))
         }
         Input::Text(text, print) => Ok(Seen::Difference(
@@ -468,7 +473,8 @@ fn check_source_reader() {
         targets.clone(),
         tokens.clone(),
     );
-    let expected = contract::elements_of(parser.clone(), &plain, source);
+    let expected =
+        crate::outbound::syntax::fixtures::contract::elements_of(parser.clone(), &plain, source);
     assert_eq!(parser.0.load(Ordering::Relaxed), 0);
 
     let measured = super::factory::new(
@@ -478,7 +484,8 @@ fn check_source_reader() {
         targets,
         tokens,
     );
-    let actual = contract::elements_of(parser.clone(), &measured, source);
+    let actual =
+        crate::outbound::syntax::fixtures::contract::elements_of(parser.clone(), &measured, source);
     assert_eq!(actual, expected);
     let names: Vec<_> = actual
         .iter()
@@ -508,10 +515,10 @@ fn check_mixed_malformed_projection() {
     let mut scratch = parser.scratch();
     let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
     let mixed_writer = TreeRead::writer(&mut tree, Count::from(64_usize));
-    contract::read(
+    crate::outbound::syntax::fixtures::contract::read(
         &parser,
         &mut *mixed_writer,
-        &contract::request(&source, SourcePath::from("mix.css")),
+        &crate::outbound::syntax::fixtures::contract::request(&source, SourcePath::from("mix.css")),
         &mut scratch,
     );
     let table = TreeRead::finished(mixed_writer).as_ref();
@@ -557,10 +564,13 @@ fn check_mixed_malformed_projection() {
 
     // Reusing the same scratch on clean input must leave no residual diagnostics or state.
     let clean_writer = TreeRead::writer(&mut tree, Count::from(64_usize));
-    contract::read(
+    crate::outbound::syntax::fixtures::contract::read(
         &parser,
         &mut *clean_writer,
-        &contract::request(b"a { color: blue; }", SourcePath::from("clean.css")),
+        &crate::outbound::syntax::fixtures::contract::request(
+            b"a { color: blue; }",
+            SourcePath::from("clean.css"),
+        ),
         &mut scratch,
     );
     let clean = FileSummary::from(TreeRead::finished(clean_writer).as_ref());
@@ -612,16 +622,20 @@ fn assert_mixed_elements(
 }
 
 fn projects_only_requested_tokens_across_files() {
-    contract::check_projection(&crate::fixtures::contracts::syntax());
+    crate::outbound::syntax::fixtures::contract::check_projection(
+        &crate::fixtures::contracts::syntax(),
+    );
 }
 
 #[test]
 fn succeeds() {
+    interrupted_large_read_releases_lexemes();
+
     projects_only_requested_tokens_across_files();
     check_incomplete_standard();
     check_source_reader();
     check_mixed_malformed_projection();
-    contract::check(&crate::fixtures::contracts::syntax());
+    crate::outbound::syntax::fixtures::contract::check(&crate::fixtures::contracts::syntax());
     cases::run(CASES, Word::Succeeds, subject);
 }
 
@@ -642,7 +656,6 @@ impl Instruments for Interrupt {
     fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
 }
 
-#[test]
 fn interrupted_large_read_releases_lexemes() {
     let view =
         crate::fixtures::contracts::view(Interrupt, ryo_provider_fixtures::dictionaries(Interrupt));
@@ -650,7 +663,10 @@ fn interrupted_large_read_releases_lexemes() {
     let targets = crate::fixtures::contracts::targets(Interrupt, view.clone(), tokens.clone());
     let adapter = super::factory::new(Interrupt, wiring::source(QuietKit), view, targets, tokens);
     let input = "a{x:f(y)}".repeat(SOFT_CAP_PARSE_ITEMS);
-    let request = contract::request(input.as_bytes(), SourcePath::from("large.css"));
+    let request = crate::outbound::syntax::fixtures::contract::request(
+        input.as_bytes(),
+        SourcePath::from("large.css"),
+    );
     let mut buffers = crate::domain::buffers::factory::new(
         QuietKit,
         WorkerScratch {
@@ -661,7 +677,12 @@ fn interrupted_large_read_releases_lexemes() {
     let mut tree = ryo_provider_fixtures::trees(QuietKit).empty();
     let writer = tree.writer(Count::from(256_usize));
     let result = panic::catch_unwind(AssertUnwindSafe(|| {
-        contract::read(&adapter, writer, &request, &mut buffers.state().parser);
+        crate::outbound::syntax::fixtures::contract::read(
+            &adapter,
+            writer,
+            &request,
+            &mut buffers.state().parser,
+        );
     }));
     assert!(result.expect_err("interrupted capture").is::<PointName>());
     buffers.reset_after_file();

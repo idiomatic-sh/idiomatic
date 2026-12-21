@@ -61,9 +61,7 @@ impl Display for FloatDisplay {
 fn clear_and_shrink_vec<T>(vec: &mut Vec<T>, cap: Count) {
     let limit = usize::from(cap);
     vec.clear();
-    if vec.capacity() > limit {
-        vec.shrink_to(limit);
-    }
+    vec.shrink_to(limit);
 }
 
 /// Releases oversized adapter-owned buffers after one file while keeping ordinary capacities.
@@ -74,9 +72,7 @@ fn reset_adapter_buffers(buffers: &mut TomlParserBuffers) {
     clear_and_shrink_vec(&mut buffers.lexemes, stack_cap);
     for buf in [&mut buffers.decode_buf.0, &mut buffers.digit_buf.0] {
         buf.clear();
-        if buf.capacity() > SOFT_CAP_PARSER_TEXT_BYTES {
-            buf.shrink_to(SOFT_CAP_PARSER_TEXT_BYTES);
-        }
+        buf.shrink_to(SOFT_CAP_PARSER_TEXT_BYTES);
     }
 }
 
@@ -200,12 +196,6 @@ impl<
     fn enter(&mut self, cursor: &mut WriteCursor, kind: Kind, at: Offset) {
         self.fill_to(cursor, at);
         self.open_node(kind, at.max(cursor.end));
-    }
-
-    /// Cover any trailing bytes and close the document root.
-    fn numbered_finish(&mut self, cursor: &mut WriteCursor, length: Offset) {
-        self.fill_to(cursor, length);
-        self.builder.leave_node(length);
     }
 
     /// Write a raw token after filling preceding gaps.
@@ -407,7 +397,7 @@ impl<
         {
             self.flush(cursor);
         }
-        self.put(cursor, token);
+        self.numbered_token(cursor, token.kind, token.start, token.end);
     }
 
     /// Writes the empty token that waits, where the tree has got to.
@@ -415,13 +405,8 @@ impl<
         if let Some(mut empty) = cursor.empty.take() {
             empty.start = empty.start.max(cursor.end);
             empty.end = empty.start;
-            self.put(cursor, empty);
+            self.numbered_token(cursor, empty.kind, empty.start, empty.end);
         }
-    }
-
-    /// Writes a token, and before it any text the parser gave no event for.
-    fn put(&mut self, cursor: &mut WriteCursor, token: HeldSpace) {
-        self.numbered_token(cursor, token.kind, token.start, token.end);
     }
 
     /// Writes the white space and comments held after a part of a key.
@@ -704,10 +689,9 @@ impl<
         parser::parse_document(&tokens, &mut guard, &mut |_: ParseError| {});
         self.close_all(&mut cursor);
         self.flush(&mut cursor);
-        self.numbered_finish(
-            &mut cursor,
-            schemas::offset(Count::from(<&[u8]>::from(text).len())),
-        );
+        let length = schemas::offset(Count::from(<&[u8]>::from(text).len()));
+        self.fill_to(&mut cursor, length);
+        self.builder.leave_node(length);
         let reports = schemas::reports(content, &refusals);
         let parsed = ParsedEvents {
             readable: Count::from(content.0.len()),

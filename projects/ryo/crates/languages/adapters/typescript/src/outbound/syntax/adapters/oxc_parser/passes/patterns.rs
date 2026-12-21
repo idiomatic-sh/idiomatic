@@ -355,75 +355,6 @@ fn walk_character_class(
     }
 }
 
-/// Read the semantic property associated with a source-backed terminal.
-fn decoded_token<'a>(
-    tree: &'a FileColumns,
-    lookup: &impl Lookup,
-    at: Position,
-) -> Option<NameText<'a>> {
-    match lookup.property_of(
-        tree,
-        Element::from((tree, at)).parent,
-        crate::domain::syntax::constants::COOKED_VALUE,
-    ) {
-        PropertyText::Recorded(text) => Some(text),
-        PropertyText::Unrecorded => None,
-    }
-}
-
-/// Decoded value of a `Node::Literal` string literal at `at`, if it is a quoted string literal.
-fn string_literal_value<'a>(
-    tree: &'a FileColumns,
-    lookup: &impl Lookup,
-    at: Position,
-) -> Option<NameText<'a>> {
-    if syntax_types::kind_of(Element::from((tree, at)).kind) != Kind::Node(Node::Literal) {
-        return None;
-    }
-    let token = Element::from((tree, at))
-        .children
-        .iter()
-        .copied()
-        .find(|&child| {
-            syntax_types::kind_of(Element::from((tree, child)).kind) == Kind::Token(Token::String)
-        })?;
-    decoded_token(tree, lookup, token)
-}
-
-/// Identifier name of a `Node::Identifier` at `at` (preferring decoded spelling over raw slice).
-fn identifier_name<'a>(
-    tree: &'a FileColumns,
-    source: NameText<'a>,
-    lookup: &impl Lookup,
-    at: Position,
-) -> Option<NameText<'a>> {
-    if syntax_types::kind_of(Element::from((tree, at)).kind) != Kind::Node(Node::Identifier) {
-        return None;
-    }
-    if let Some(tok) = Element::from((tree, at))
-        .children
-        .iter()
-        .copied()
-        .find(|&child| {
-            matches!(
-                syntax_types::kind_of(Element::from((tree, child)).kind),
-                Kind::Token(Token::Identifier | Token::Keyword)
-            )
-        })
-        && let Some(text) = decoded_token(tree, lookup, tok)
-    {
-        return Some(text);
-    }
-    let span = Element::from((tree, at)).span;
-    let Ok(from) = usize::try_from(u32::from(span.start)) else {
-        return None;
-    };
-    let Ok(to) = usize::try_from(u32::from(span.end)) else {
-        return None;
-    };
-    <&str>::from(source).get(from..to).map(NameText::from)
-}
-
 /// Converts a `FileColumns` `ByteSpan` into an Oxc `Span`.
 fn oxc_span_of(tree: &FileColumns, at: Position) -> Span {
     let span = Element::from((tree, at)).span;
@@ -464,82 +395,6 @@ fn collect_literal_carriers<'a>(
             form: PatternForm::Literal(Span::new(pattern_start, pattern_end)),
             flags: PatternFlags::Bare(Span::new(flags_start, span.end)),
         });
-    }
-}
-
-/// Collects `RegExp(...)` and `new RegExp(...)` constructor carriers from `tree`.
-fn collect_constructor_carriers<'a>(
-    tree: &'a FileColumns,
-    source: NameText<'a>,
-    lookup: &impl Lookup,
-    semantics: &SemanticFacts,
-    out: &mut Vec<Carrier<'a>>,
-) {
-    let call_ids = &tree[syntax_types::kind_bits(Kind::Node(Node::CallExpression))];
-    let new_ids = &tree[syntax_types::kind_bits(Kind::Node(Node::NewExpression))];
-    for &call in call_ids.iter().chain(new_ids.iter()) {
-        let mut ast_children =
-            Element::from((tree, call))
-                .children
-                .iter()
-                .copied()
-                .filter(|&child| {
-                    matches!(
-                        syntax_types::kind_of(Element::from((tree, child)).kind),
-                        Kind::Node(_)
-                    )
-                });
-        let Some(callee) = ast_children.next() else {
-            continue;
-        };
-        if identifier_name(tree, source, lookup, callee)
-            .is_none_or(|name| <&str>::from(name) != REGEXP_CONSTRUCTOR)
-        {
-            continue;
-        }
-        let mut args = ast_children.filter(|&child| {
-            syntax_types::kind_of(Element::from((tree, child)).kind)
-                != Kind::Node(Node::TSTypeParameterInstantiation)
-        });
-        let Some(first_arg) = args.next() else {
-            continue;
-        };
-        let second_arg = args.next();
-        let flags = match second_arg {
-            None => PatternFlags::Absent,
-            Some(pos) => match string_literal_value(tree, lookup, pos) {
-                Some(text) => PatternFlags::Quoted(oxc_span_of(tree, pos), text),
-                None => PatternFlags::Unknown,
-            },
-        };
-        if string_literal_value(tree, lookup, first_arg).is_some() {
-            let global = semantics
-                .references
-                .binary_search_by_key(&callee, |entry| entry.at)
-                .ok()
-                .and_then(|index| semantics.references.get(index))
-                .is_some_and(|entry| entry.declaration.is_none());
-            let origin = if global {
-                PatternOrigin::Global
-            } else {
-                PatternOrigin::Local
-            };
-            out.push(Carrier {
-                host: first_arg,
-                span: oxc_span_of(tree, first_arg),
-                form: PatternForm::Constructor(origin),
-                flags,
-            });
-        } else if let (Some(flags_pos), PatternFlags::Quoted(flags_span, _)) = (second_arg, flags) {
-            out.push(Carrier {
-                host: flags_pos,
-                span: flags_span,
-                form: PatternForm::Flags,
-                flags,
-            });
-        } else {
-            // Non-string first argument with no static flags literal produces no carrier.
-        }
     }
 }
 
@@ -628,61 +483,213 @@ fn parse_carrier<'a>(
     })
 }
 
-/// Scans `tree` for regex carriers, parses each with `oxc_regular_expression`, and populates `out`.
-fn collect_patterns(
-    source: NameText<'_>,
-    tree: &FileColumns,
-    lookup: &impl Lookup,
-    semantics: &SemanticFacts,
-    out: &mut PatternFacts,
-) {
-    out.carriers.clear();
-    out.elements.clear();
-    let mut carriers = Vec::new();
-    collect_literal_carriers(tree, source, &mut carriers);
-    collect_constructor_carriers(tree, source, lookup, semantics, &mut carriers);
-    if carriers.is_empty() {
-        return;
+impl<I, T, L: Lookup> SyntaxOxcPassReader<'_, I, T, L> {
+    /// Read the semantic property associated with a source-backed terminal.
+    fn decoded_token<'a>(&self, tree: &'a FileColumns, at: Position) -> Option<NameText<'a>> {
+        match self.lookup.property_of(
+            tree,
+            Element::from((tree, at)).parent,
+            crate::domain::syntax::constants::COOKED_VALUE,
+        ) {
+            PropertyText::Recorded(text) => Some(text),
+            PropertyText::Unrecorded => None,
+        }
     }
-    carriers.sort_unstable_by_key(|carrier| carrier.host);
-    let base = Position::from(PATTERN_ELEMENT_BASE);
-    let allocator = Allocator::default();
-    for carrier in &carriers {
-        let Some(read) = parse_carrier(&allocator, source, carrier) else {
-            continue;
-        };
-        if read.reach == PatternReach::Checked && matches!(read.outcome, PatternOutcome::Parsed(_))
+
+    /// Decoded value of a `Node::Literal` string literal at `at`, if it is a quoted string literal.
+    fn string_literal_value<'a>(
+        &self,
+        tree: &'a FileColumns,
+        at: Position,
+    ) -> Option<NameText<'a>> {
+        if syntax_types::kind_of(Element::from((tree, at)).kind) != Kind::Node(Node::Literal) {
+            return None;
+        }
+        let token = Element::from((tree, at))
+            .children
+            .iter()
+            .copied()
+            .find(|&child| {
+                syntax_types::kind_of(Element::from((tree, child)).kind)
+                    == Kind::Token(Token::String)
+            })?;
+        self.decoded_token(tree, token)
+    }
+
+    /// Identifier name of a `Node::Identifier` at `at` (preferring decoded spelling over raw slice).
+    fn identifier_name<'a>(
+        &self,
+        tree: &'a FileColumns,
+        source: NameText<'a>,
+        at: Position,
+    ) -> Option<NameText<'a>> {
+        if syntax_types::kind_of(Element::from((tree, at)).kind) != Kind::Node(Node::Identifier) {
+            return None;
+        }
+        if let Some(tok) = Element::from((tree, at))
+            .children
+            .iter()
+            .copied()
+            .find(|&child| {
+                matches!(
+                    syntax_types::kind_of(Element::from((tree, child)).kind),
+                    Kind::Token(Token::Identifier | Token::Keyword)
+                )
+            })
+            && let Some(text) = self.decoded_token(tree, tok)
         {
-            continue;
+            return Some(text);
         }
-        let mut fact = CarrierFacts {
-            host: carrier.host,
-            flags: PatternFlagText(<&str>::from(read.flags).to_owned()),
-            refusal: None,
-            flag_status: PatternFlagStatus::Accepted,
-            place: None,
+        let span = Element::from((tree, at)).span;
+        let Ok(from) = usize::try_from(u32::from(span.start)) else {
+            return None;
         };
-        match &read.outcome {
-            PatternOutcome::Parsed(pattern) => {
-                walk_pattern(pattern, carrier.host, base, &mut out.elements);
+        let Ok(to) = usize::try_from(u32::from(span.end)) else {
+            return None;
+        };
+        <&str>::from(source).get(from..to).map(NameText::from)
+    }
+
+    /// Collects `RegExp(...)` and `new RegExp(...)` constructor carriers from `tree`.
+    fn collect_constructor_carriers<'a>(
+        &self,
+        tree: &'a FileColumns,
+        source: NameText<'a>,
+        semantics: &SemanticFacts,
+        out: &mut Vec<Carrier<'a>>,
+    ) {
+        let call_ids = &tree[syntax_types::kind_bits(Kind::Node(Node::CallExpression))];
+        let new_ids = &tree[syntax_types::kind_bits(Kind::Node(Node::NewExpression))];
+        for &call in call_ids.iter().chain(new_ids.iter()) {
+            let mut ast_children =
+                Element::from((tree, call))
+                    .children
+                    .iter()
+                    .copied()
+                    .filter(|&child| {
+                        matches!(
+                            syntax_types::kind_of(Element::from((tree, child)).kind),
+                            Kind::Node(_)
+                        )
+                    });
+            let Some(callee) = ast_children.next() else {
+                continue;
+            };
+            if self
+                .identifier_name(tree, source, callee)
+                .is_none_or(|name| <&str>::from(name) != REGEXP_CONSTRUCTOR)
+            {
+                continue;
             }
-            PatternOutcome::Refused { message, place } => {
-                fact.flag_status = if place
-                    .zip(read.flags_span)
-                    .is_some_and(|(place, flags)| flags.contains_inclusive(place))
+            let mut args = ast_children.filter(|&child| {
+                syntax_types::kind_of(Element::from((tree, child)).kind)
+                    != Kind::Node(Node::TSTypeParameterInstantiation)
+            });
+            let Some(first_arg) = args.next() else {
+                continue;
+            };
+            let second_arg = args.next();
+            let flags = match second_arg {
+                None => PatternFlags::Absent,
+                Some(pos) => match self.string_literal_value(tree, pos) {
+                    Some(text) => PatternFlags::Quoted(oxc_span_of(tree, pos), text),
+                    None => PatternFlags::Unknown,
+                },
+            };
+            if self.string_literal_value(tree, first_arg).is_some() {
+                let global = match semantics
+                    .references
+                    .binary_search_by_key(&callee, |entry| entry.at)
                 {
-                    PatternFlagStatus::Refused
-                } else {
-                    PatternFlagStatus::Accepted
+                    Ok(index) => semantics
+                        .references
+                        .get(index)
+                        .is_some_and(|entry| entry.declaration.is_none()),
+                    Err(_) => false,
                 };
-                fact.refusal = Some(PatternRefusal(message.as_ref().to_owned()));
-                fact.place = place.map(|place| ByteSpan {
-                    start: Offset::from(place.start),
-                    end: Offset::from(place.end),
+                let origin = if global {
+                    PatternOrigin::Global
+                } else {
+                    PatternOrigin::Local
+                };
+                out.push(Carrier {
+                    host: first_arg,
+                    span: oxc_span_of(tree, first_arg),
+                    form: PatternForm::Constructor(origin),
+                    flags,
                 });
+            } else if let (Some(flags_pos), PatternFlags::Quoted(flags_span, _)) =
+                (second_arg, flags)
+            {
+                out.push(Carrier {
+                    host: flags_pos,
+                    span: flags_span,
+                    form: PatternForm::Flags,
+                    flags,
+                });
+            } else {
+                // Non-string first argument with no static flags literal produces no carrier.
             }
         }
-        out.carriers.push(fact);
+    }
+
+    /// Scans `tree` for regex carriers, parses each with `oxc_regular_expression`, and populates `out`.
+    fn collect_patterns(
+        &self,
+        source: NameText<'_>,
+        tree: &FileColumns,
+        semantics: &SemanticFacts,
+        out: &mut PatternFacts,
+    ) {
+        out.carriers.clear();
+        out.elements.clear();
+        let mut carriers = Vec::new();
+        collect_literal_carriers(tree, source, &mut carriers);
+        self.collect_constructor_carriers(tree, source, semantics, &mut carriers);
+        if carriers.is_empty() {
+            return;
+        }
+        carriers.sort_unstable_by_key(|carrier| carrier.host);
+        let base = Position::from(PATTERN_ELEMENT_BASE);
+        let allocator = Allocator::default();
+        for carrier in &carriers {
+            let Some(read) = parse_carrier(&allocator, source, carrier) else {
+                continue;
+            };
+            if read.reach == PatternReach::Checked
+                && matches!(read.outcome, PatternOutcome::Parsed(_))
+            {
+                continue;
+            }
+            let mut fact = CarrierFacts {
+                host: carrier.host,
+                flags: PatternFlagText(<&str>::from(read.flags).to_owned()),
+                refusal: None,
+                flag_status: PatternFlagStatus::Accepted,
+                place: None,
+            };
+            match &read.outcome {
+                PatternOutcome::Parsed(pattern) => {
+                    walk_pattern(pattern, carrier.host, base, &mut out.elements);
+                }
+                PatternOutcome::Refused { message, place } => {
+                    fact.flag_status = if place
+                        .zip(read.flags_span)
+                        .is_some_and(|(place, flags)| flags.contains_inclusive(place))
+                    {
+                        PatternFlagStatus::Refused
+                    } else {
+                        PatternFlagStatus::Accepted
+                    };
+                    fact.refusal = Some(PatternRefusal(message.as_ref().to_owned()));
+                    fact.place = place.map(|place| ByteSpan {
+                        start: Offset::from(place.start),
+                        end: Offset::from(place.end),
+                    });
+                }
+            }
+            out.carriers.push(fact);
+        }
     }
 }
 
@@ -752,13 +759,7 @@ impl<I: Instruments, T: Trees, L: Lookup> PatternCollectionServicePort
             stringify!(::),
             stringify!(SyntaxOxcPassReader.pattern_facts)
         )));
-        collect_patterns(
-            self.source.readable_text(bytes).0,
-            tree,
-            self.lookup,
-            semantics,
-            out,
-        );
+        self.collect_patterns(self.source.readable_text(bytes).0, tree, semantics, out);
         self.instruments.leave(mark, &[]);
     }
 }

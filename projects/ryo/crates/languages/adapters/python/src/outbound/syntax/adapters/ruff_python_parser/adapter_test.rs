@@ -256,6 +256,10 @@ fn subject(ask: Input) -> Value {
 
 #[test]
 fn succeeds() {
+    mixed_ordinals_and_fields_survive_changes_in_demand();
+    nested_and_decoded_annotations_have_independent_token_suffixes();
+    recovery_preserves_interpolation_offsets_and_resets_between_files();
+
     let adapter = default_parser();
     assert_eq!(adapter.settings(), Settings::default());
     crate::outbound::syntax::fixtures::contract::check(&adapter);
@@ -442,7 +446,6 @@ fn project<S>(
     }
 }
 
-#[test]
 fn mixed_ordinals_and_fields_survive_changes_in_demand() {
     let parser = default_parser();
     let mut tree = ryo_provider_fixtures::trees(QuietKit).empty();
@@ -500,7 +503,6 @@ fn mixed_ordinals_and_fields_survive_changes_in_demand() {
     }
 }
 
-#[test]
 fn nested_and_decoded_annotations_have_independent_token_suffixes() {
     let parser = default_parser();
     let mut tree = ryo_provider_fixtures::trees(QuietKit).empty();
@@ -553,7 +555,6 @@ y: 'A\x2eB'
     }
 }
 
-#[test]
 fn recovery_preserves_interpolation_offsets_and_resets_between_files() {
     let parser = default_parser();
     let mut tree = ryo_provider_fixtures::trees(QuietKit).empty();
