@@ -37,6 +37,7 @@ scenario = "An independent fuzz workspace declares its binary."
 given.files.'fuzz_targets/parser.rs' = '''
 #![no_main]
 use libfuzzer_sys::fuzz_target;
+const MAX_FUZZ_BYTES: usize = 65_536;
 fuzz_target!(|data: &[u8]| { drop(parse(data)); });
 '''
 
@@ -51,11 +52,13 @@ scenario = "A second target must also have a Cargo binary."
 given.files.'fuzz_targets/parser.rs' = '''
 #![no_main]
 use libfuzzer_sys::fuzz_target;
+const MAX_FUZZ_BYTES: usize = 65_536;
 fuzz_target!(|data: &[u8]| { drop(parse(data)); });
 '''
 given.files.'fuzz_targets/other.rs' = '''
 #![no_main]
 use libfuzzer_sys::fuzz_target;
+const MAX_FUZZ_BYTES: usize = 65_536;
 fuzz_target!(|data: &[u8]| { drop(read(data)); });
 '''
 then.findings = [{ rule = "#template", path = "Cargo.toml" }, { rule = "#template", path = "Cargo.toml" }]
