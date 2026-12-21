@@ -69,10 +69,12 @@ let calls = select l.call as id, r.name as name from method-refs as l join name-
 let mutators = select id from calls where glob_any(name, "{borrow_mut,try_borrow_mut,lock,try_lock,write,try_write,fetch_*,store,swap,compare_exchange*,set,update}");
 
 let ambiguous = select id, name from calls where glob_any(name, "{take,replace}");
-let fields = select l.id as call, l.name as name, r.id as field from ambiguous as l join children as r on l.id = r.parent where r.kind = "field-expr";
-let bases = select l.call as call, l.name as name, r.id as id from fields as l join children as r on l.field = r.parent where r.kind = "path-expr";
+let fields = select l.id as call, l.name as name, r.id as id from ambiguous as l join children as r on l.id = r.parent where r.kind = "field-expr";
 let self-tokens = select id from tokens where text = "self";
-let direct = axis(from=bases, relation="syntax-child", direction=descendant, domain=self-tokens);
+let method-calls = select id from nodes where kind = "method-call-expr";
+let self-fields = axis(from=fields, relation="syntax-child", direction=descendant, domain=self-tokens);
+let call-fields = axis(from=fields, relation="syntax-child", direction=descendant, domain=method-calls);
+let direct = antijoin(left=self-fields, right=call-fields, left-on=["call"], right-on=["call"]);
 let arg-lists = select l.call as call, r.id as list from direct as l join children as r on l.call = r.parent where r.kind = "arg-list";
 let args = select l.call as call, r.child as arg from arg-lists as l join "syntax-child" as r on l.list = r.parent where r.field = "args";
 let arities = group-count(from=args, keys=["call"], count="arity", distinct="arg");
@@ -88,7 +90,7 @@ let refs = select file, span, target from "reference";
 let imports = select file, span, target from "static-import";
 let imported-paths = replace(from=imports, text="target", pattern="r#", replacement="", output="path");
 let hidden = select file, span from imported-paths where matches(path, "^(::)?std(::[*])?$");
-let macro-imports = select file, span from imported-paths where matches(path, "^(::)?(std|core)::(print|println|eprint|eprintln|dbg|env|option_env|include_str|include_bytes)(::|$)");
+let macro-imports = select file, span from imported-paths where matches(path, "^(::)?(std|core)::(print|println|eprint|eprintln|dbg|env|option_env|include|include_str|include_bytes)(::|$)");
 let mentions = union(left=refs, right=imports);
 let paths = replace(from=mentions, text="target", pattern="r#", replacement="", output="path");
 let host = select file, span from paths where matches(path, "^(::)?std::(fs|io|net|process|env|time|thread|path|os)(::|$)") or matches(path, "^(::)?(std|core|alloc)::sync(::|$)");
@@ -633,6 +635,8 @@ given.files.'src/tree/view.rs' = '''
 impl Tree { fn run(&self) { self.data.set(1); } }
 impl Tree { fn run(&self) { self.data.replace(1); } }
 impl Tree { fn run(&self) { self.data.take(); } }
+impl Tree { fn run(&self) { self.inner.data.replace(1); } }
+impl Tree { fn run(&self) { self.inner.data.take(); } }
 impl Tree { fn run(&self) { self.data.borrow_mut(); } }
 impl Tree { fn run(&self) { self.data.lock(); } }
 impl Tree { fn run(&self) { self.data.write(); } }
@@ -650,6 +654,8 @@ then.findings = [
   { path = "src/tree/view.rs", line = 7 },
   { path = "src/tree/view.rs", line = 8 },
   { path = "src/tree/view.rs", line = 9 },
+  { path = "src/tree/view.rs", line = 10 },
+  { path = "src/tree/view.rs", line = 11 },
 ]
 
 [[scenarios]]
@@ -680,9 +686,14 @@ scenario = "An import can rename an effectful macro before the call."
 given.files.'src/tree/view.rs' = '''
 use std::println as show;
 use core::include_str as read;
+use std::include as load;
 impl Tree { fn log(&self) { show!("hi"); } }
 '''
-then.findings = [{ path = "src/tree/view.rs", line = 1 }, { path = "src/tree/view.rs", line = 2 }]
+then.findings = [
+  { path = "src/tree/view.rs", line = 1 },
+  { path = "src/tree/view.rs", line = 2 },
+  { path = "src/tree/view.rs", line = 3 },
+]
 
 [[scenarios]]
 id = "immutable-operations"
