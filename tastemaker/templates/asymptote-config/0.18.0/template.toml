@@ -1,5 +1,5 @@
 description = "A product's asymptote configuration: the tools whose findings its lock ratchets, each in the group it runs with. The clippy tools cap denied lints to warnings and forward only the denied codes, so the lock judges the denied set."
-why = "The pre-commit hook runs lint. The merge gate runs workspace, platform and release groups before tagging. The cross-os group runs default-feature tests and BDD for CI_PACKAGES or the whole workspace. Linux runs all-feature crate proofs, benches and BDD with separate workspace Clippy gates."
+why = "The pre-commit hook runs lint. The merge gate runs workspace, platform and release groups before tagging. The cross-os group runs default-feature tests and BDD for CI_PACKAGES or the whole workspace. Linux runs all-feature crate proofs, stable doctests, benches and BDD with separate workspace Clippy gates."
 params = { cli = { type = "string", description = "The command line crate directory relative to the product root (e.g. `cli` or `crates/edges/cli`)." } }
 content = '''
 [[tools]]
@@ -58,6 +58,12 @@ run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-bdd"]
 timeout-seconds = 3600
 
 [[tools]]
+id = "test-doc"
+groups = ["test-doc"]
+run = ["cargo", "test", "--workspace", "--locked", "--all-features", "--doc"]
+timeout-seconds = 3600
+
+[[tools]]
 id = "cargo-doc"
 groups = ["check", "linux-check"]
 # The rustdoc lints of `[workspace.lints.rustdoc]`: only a documentation build reports them.
@@ -76,7 +82,7 @@ timeout-seconds = 3600
 id = "test-default"
 groups = ["release-tests", "default-tests", "cross-os", "test-default"]
 # Tests are strictly pass or fail: no lock holds a failing test. nextest runs every libtest target; the BDD runners and the
-# doctests, which it cannot list, run in `test-bdd` and per-crate doc tools.
+# doctests, which it cannot list, run in `test-bdd` and stable workspace or per-crate doctests.
 run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-default"]
 timeout-seconds = 3600
 
@@ -185,6 +191,12 @@ id = "test-bdd"
 groups = ["check", "cross-os", "test-bdd"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
 run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-bdd"]
+timeout-seconds = 3600
+
+[[tools]]
+id = "test-doc"
+groups = ["test-doc"]
+run = ["cargo", "test", "--workspace", "--locked", "--all-features", "--doc"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -314,6 +326,12 @@ run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-bdd"]
 timeout-seconds = 3600
 
 [[tools]]
+id = "test-doc"
+groups = ["test-doc"]
+run = ["cargo", "test", "--workspace", "--locked", "--all-features", "--doc"]
+timeout-seconds = 3600
+
+[[tools]]
 id = "cargo-doc"
 groups = ["check", "linux-check"]
 # The rustdoc lints of `[workspace.lints.rustdoc]`: only a documentation build reports them.
@@ -437,6 +455,12 @@ id = "test-bdd"
 groups = ["check", "cross-os", "test-bdd"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
 run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-bdd"]
+timeout-seconds = 3600
+
+[[tools]]
+id = "test-doc"
+groups = ["test-doc"]
+run = ["cargo", "test", "--workspace", "--locked", "--all-features", "--doc"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -571,6 +595,12 @@ run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-bdd"]
 timeout-seconds = 3600
 
 [[tools]]
+id = "test-doc"
+groups = ["test-doc"]
+run = ["cargo", "test", "--workspace", "--locked", "--all-features", "--doc"]
+timeout-seconds = 3600
+
+[[tools]]
 id = "cargo-doc"
 groups = ["check", "linux-check"]
 # The rustdoc lints of `[workspace.lints.rustdoc]`: only a documentation build reports them.
@@ -694,6 +724,12 @@ id = "test-bdd"
 groups = ["check", "cross-os", "test-bdd"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
 run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-bdd"]
+timeout-seconds = 3600
+
+[[tools]]
+id = "test-doc"
+groups = ["test-doc"]
+run = ["cargo", "test", "--workspace", "--locked", "--all-features", "--doc"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -821,6 +857,12 @@ run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-bdd"]
 timeout-seconds = 3600
 
 [[tools]]
+id = "test-doc"
+groups = ["test-doc"]
+run = ["cargo", "test", "--workspace", "--locked", "--all-features", "--doc"]
+timeout-seconds = 3600
+
+[[tools]]
 id = "cargo-doc"
 groups = ["check", "linux-check"]
 # The rustdoc lints of `[workspace.lints.rustdoc]`: only a documentation build reports them.
@@ -942,6 +984,12 @@ id = "test-bdd"
 groups = ["check", "cross-os", "test-bdd"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
 run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-bdd"]
+timeout-seconds = 3600
+
+[[tools]]
+id = "test-doc"
+groups = ["test-doc"]
+run = ["cargo", "test", "--workspace", "--locked", "--all-features", "--doc"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -1068,6 +1116,12 @@ id = "sdk-api"
 groups = ["api"]
 # The SDK's public API under [workspace.metadata.api]: what it leaks, what it records and what it breaks; a product that names none passes.
 run = ["uv", "run", "../../ci/scripts/checks/sdk_api.py"]
+timeout-seconds = 3600
+
+[[tools]]
+id = "test-doc"
+groups = ["test-doc"]
+run = ["cargo", "test", "--workspace", "--locked", "--all-features", "--doc"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -1203,6 +1257,12 @@ run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-bdd"]
 timeout-seconds = 3600
 
 [[tools]]
+id = "test-doc"
+groups = ["test-doc"]
+run = ["cargo", "test", "--workspace", "--locked", "--all-features", "--doc"]
+timeout-seconds = 3600
+
+[[tools]]
 id = "cargo-clippy-default"
 groups = ["release-clippy"]
 # The same, with the default features: code a feature turns off is compiled and linted as a user builds it.
@@ -1267,8 +1327,6 @@ then.findings = [
   { rule = 'asymptote-config#template', path = 'asymptote.toml' },
   { rule = 'asymptote-config#template', path = 'asymptote.toml' },
   { rule = 'asymptote-config#template', path = 'asymptote.toml' },
-  { rule = 'asymptote-config#template', path = 'asymptote.toml' },
-  { rule = 'asymptote-config#template', path = 'asymptote.toml' },
 ]
 
 [[scenarios]]
@@ -1328,6 +1386,12 @@ id = "test-bdd"
 groups = ["check", "cross-os", "test-bdd"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
 run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-bdd"]
+timeout-seconds = 3600
+
+[[tools]]
+id = "test-doc"
+groups = ["test-doc"]
+run = ["cargo", "test", "--workspace", "--locked", "--all-features", "--doc"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -1451,6 +1515,12 @@ id = "test-bdd"
 groups = ["check", "cross-os", "test-bdd"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
 run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-bdd"]
+timeout-seconds = 3600
+
+[[tools]]
+id = "test-doc"
+groups = ["test-doc"]
+run = ["cargo", "test", "--workspace", "--locked", "--all-features", "--doc"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -1579,6 +1649,12 @@ run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-bdd"]
 timeout-seconds = 3600
 
 [[tools]]
+id = "test-doc"
+groups = ["test-doc"]
+run = ["cargo", "test", "--workspace", "--locked", "--all-features", "--doc"]
+timeout-seconds = 3600
+
+[[tools]]
 id = "cargo-doc"
 groups = ["check", "linux-check"]
 # The rustdoc lints of `[workspace.lints.rustdoc]`: only a documentation build reports them.
@@ -1700,6 +1776,12 @@ id = "test-bdd"
 groups = ["check", "cross-os", "test-bdd"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
 run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-bdd"]
+timeout-seconds = 3600
+
+[[tools]]
+id = "test-doc"
+groups = ["test-doc"]
+run = ["cargo", "test", "--workspace", "--locked", "--all-features", "--doc"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -1828,6 +1910,12 @@ run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-bdd"]
 timeout-seconds = 3600
 
 [[tools]]
+id = "test-doc"
+groups = ["test-doc"]
+run = ["cargo", "test", "--workspace", "--locked", "--all-features", "--doc"]
+timeout-seconds = 3600
+
+[[tools]]
 id = "cargo-doc"
 groups = ["check", "linux-check"]
 # The rustdoc lints of `[workspace.lints.rustdoc]`: only a documentation build reports them.
@@ -1949,6 +2037,12 @@ id = "test-bdd"
 groups = ["check", "cross-os", "test-bdd"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
 run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-bdd"]
+timeout-seconds = 3600
+
+[[tools]]
+id = "test-doc"
+groups = ["test-doc"]
+run = ["cargo", "test", "--workspace", "--locked", "--all-features", "--doc"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -2088,6 +2182,12 @@ run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-bdd"]
 timeout-seconds = 3600
 
 [[tools]]
+id = "test-doc"
+groups = ["test-doc"]
+run = ["cargo", "test", "--workspace", "--locked", "--all-features", "--doc"]
+timeout-seconds = 3600
+
+[[tools]]
 id = "cargo-doc"
 groups = ["check", "linux-check"]
 # The rustdoc lints of `[workspace.lints.rustdoc]`: only a documentation build reports them.
@@ -2215,6 +2315,12 @@ id = "test-bdd"
 groups = ["check", "cross-os", "test-bdd"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
 run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-bdd"]
+timeout-seconds = 3600
+
+[[tools]]
+id = "test-doc"
+groups = ["test-doc"]
+run = ["cargo", "test", "--workspace", "--locked", "--all-features", "--doc"]
 timeout-seconds = 3600
 
 [[tools]]

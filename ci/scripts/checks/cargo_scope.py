@@ -84,9 +84,7 @@ def main(argv: list[str] | None = None) -> int:
         return run_bdd(args) if args else 0
     if check == "check-all-targets":
         return subprocess.run(["cargo", "check", *package_args(), "--all-targets", "--locked"]).returncode
-    # Compile platform-specific benches and examples in the same build as the
-    # tests. The Nextest default filter leaves custom harnesses to their own tools.
-    return subprocess.run(["cargo", "nextest", "run", *package_args(), "--all-targets", "--locked"]).returncode
+    return subprocess.run(["cargo", "nextest", "run", *package_args(), "--locked"]).returncode
 
 
 if __name__ == "__main__":

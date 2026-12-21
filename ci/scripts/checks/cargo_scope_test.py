@@ -33,7 +33,7 @@ def workspace(monkeypatch):
     ("coverage", ["cargo", "llvm-cov", "nextest", "--workspace", "--all-features", "--locked"]),
     ("hack", ["cargo", "hack", "check", "--workspace", "--each-feature", "--locked"]),
     ("check-all-targets", ["cargo", "check", "--workspace", "--all-targets", "--locked"]),
-    ("test-default", ["cargo", "nextest", "run", "--workspace", "--all-targets", "--locked"]),
+    ("test-default", ["cargo", "nextest", "run", "--workspace", "--locked"]),
     ("test-bdd", ["cargo", "test", "--workspace", "--locked", "--all-features", "--test", "bdd"]),
 ])
 def test_workspace_needs_no_metadata_and_preserves_failure(tmp_path, monkeypatch, scope, tool, expected):
@@ -55,7 +55,7 @@ def test_workspace_needs_no_metadata_and_preserves_failure(tmp_path, monkeypatch
     ("coverage", ["cargo", "llvm-cov", "nextest", "-p", "demo-css", "-p", "demo", "--all-features", "--locked"]),
     ("hack", ["cargo", "hack", "check", "-p", "demo-css", "-p", "demo", "--each-feature", "--locked"]),
     ("check-all-targets", ["cargo", "check", "-p", "demo-css", "-p", "demo", "--all-targets", "--locked"]),
-    ("test-default", ["cargo", "nextest", "run", "-p", "demo-css", "-p", "demo", "--all-targets", "--locked"]),
+    ("test-default", ["cargo", "nextest", "run", "-p", "demo-css", "-p", "demo", "--locked"]),
     ("test-bdd", ["cargo", "test", "-p", "demo", "--locked", "--all-features", "--test", "bdd"]),
 ])
 def test_scoped_commands_resolve_names_once_and_filter_bdd(tmp_path, monkeypatch, workspace, tool, expected):

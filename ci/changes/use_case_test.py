@@ -402,17 +402,20 @@ def test_only_an_api_package_adds_the_macos_group():
 
 
 def test_memory_is_deduplicated_only_within_the_owning_product():
-    selection = job("ci/changes/use_case.py")
-    selection.groups = FakeGroups({"ryo": {"memory", "crate/engine"}, "tastemaker": {"memory"}, "asymptote": set()})
+    selection = job("projects/tastemaker/crates/core/src/lib.rs", "projects/asymptote/cli/src/main.rs")
+    selection.groups = FakeGroups({"tastemaker": {"memory", "crate/core"}, "asymptote": {"memory", "crate/core"}})
     plan = selection.run(Request("pull_request", ""))
+    assert plan.crates == (
+        CrateTarget("tastemaker", "core"),
+        CrateTarget("tastemaker", "cli"),
+        CrateTarget("asymptote", "cli"),
+    )
     assert selection.release_test_rows(plan) == [
-        {"product": "ryo", "suite": "linux-check"},
-        {"product": "ryo", "suite": "smoke"},
         {"product": "tastemaker", "suite": "linux-check"},
         {"product": "tastemaker", "suite": "smoke"},
-        {"product": "tastemaker", "suite": "memory"},
         {"product": "asymptote", "suite": "linux-check"},
         {"product": "asymptote", "suite": "smoke"},
+        {"product": "asymptote", "suite": "memory"},
     ]
 
 

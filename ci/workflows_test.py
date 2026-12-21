@@ -580,15 +580,14 @@ def test_check_yml_is_a_parallel_product_scoped_gate() -> None:
     for rust_job in ("check-release-gates", "check-msrv", "check-perf"):
         steps = jobs[rust_job]["steps"]
         assert not any(step.get("uses", "").startswith(("actions/setup-node@", "actions/setup-go@")) for step in steps)
-    # crate installs Node and Go strictly for tastemaker/cli (sample builds), leaving all other crates Node/Go-free,
-    # and passes PRODUCT to --profile pr-crate --no-build so only ryo crates install the pinned nightly for `<crate>/doc`.
+    # Only the Tastemaker CLI sample builds need Node and Go.
     crate_steps = jobs["crate"]["steps"]
     node_steps = [step for step in crate_steps if step.get("uses", "").startswith("actions/setup-node@")]
     go_steps = [step for step in crate_steps if step.get("uses", "").startswith("actions/setup-go@")]
     assert len(node_steps) == 1 and node_steps[0].get("if") == "matrix.product == 'tastemaker' && matrix.groups == 'crate/cli'"
     assert len(go_steps) == 1 and go_steps[0].get("if") == "matrix.product == 'tastemaker' && matrix.groups == 'crate/cli'"
     crate_install = next(step for step in crate_steps if step.get("run") == "uv run --script tools/install.py --profile pr-crate --no-build")
-    assert crate_install["env"]["PRODUCT"] == "${{ matrix.product }}"
+    assert "PRODUCT" not in crate_install["env"]
     assert [step for step in crate_steps if "asymptote check" in step.get("run", "")] == [
         {
             "env": {
@@ -1109,12 +1108,14 @@ def test_release_plz_releases_every_published_crate_of_the_product(product: str)
 def test_ryo_ownership_contracts_and_bench_tool() -> None:
     ryo_root = ROOT / "projects/ryo"
     ryo_manifest = tomllib.loads(read(ryo_root / "Cargo.toml"))
-    pinned_nightly = ryo_manifest["workspace"]["metadata"]["api"]["nightly"]
     tools = tomllib.loads(read(ryo_root / "asymptote.toml"))["tools"]
     by_id = {tool["id"]: tool for tool in tools}
     assert "check" in by_id["test-benches"]["groups"]
     assert "check" in by_id["test-operators-doc"]["groups"]
-    assert "set -euo pipefail" in " ".join(by_id["test-operators-doc"]["run"])
+    listing = by_id["test-operators-doc"]["run"][-1]
+    assert "set -euo pipefail" in listing
+    assert "cargo test --locked --all-features --doc -p idiomatic-sh-ryo-operators -- --list" in listing
+    assert "grep -Eq ': test$'" in listing
     check_32bit = by_id["check-32bit"]
     assert check_32bit["groups"] == ["nightly-32bit"]
     check_32bit_cmd = " ".join(check_32bit["run"])
@@ -1162,7 +1163,6 @@ def test_ryo_ownership_contracts_and_bench_tool() -> None:
         "replay-audit",
         "cargo-clippy-pr",
         "clippy-benches",
-        "test-doc",
     )
     for retired in retired_buckets:
         assert retired not in by_id, retired
@@ -1190,7 +1190,7 @@ def test_ryo_ownership_contracts_and_bench_tool() -> None:
         assert test_tool["target"] == expected_target
         assert {f"crate/{short}", "crate-test", "check", "pr", "pr-test"} <= set(test_tool["groups"])
         doc_tool = by_id[f"{short}/doc"]
-        assert doc_tool["run"] == ["cargo", f"+{pinned_nightly}", "test", "--locked", "--all-features", "--doc", "-p", pkg]
+        assert doc_tool["run"] == ["cargo", "test", "--locked", "--all-features", "--doc", "-p", pkg]
         assert doc_tool["target"] == expected_target
         assert {f"crate/{short}", "crate-doc", "check", "pr", "pr-test"} <= set(doc_tool["groups"])
         if is_product_crate:
@@ -1459,6 +1459,9 @@ def test_upfront_groups_prove_each_platform_and_partition_linux_without_duplicat
     assert members("release-hack") == {"cargo-hack"}
     assert members("release-resolution") == {"fresh-resolution"}
     assert members("release-clippy") == {"cargo-clippy-default"}
+    assert by_id["test-doc"]["run"] == ["cargo", "test", "--workspace", "--locked", "--all-features", "--doc"]
+    if product == "ryo":
+        assert by_id["test-doc"]["groups"] == ["test-doc"]  # PRs run each <crate>/doc on its shard.
     assert members("linux-check") == {"cargo-doc", "test-operators-doc" if product == "ryo" else "test-doc"}
     for tool, command in [("coverage", "coverage"), ("cargo-hack", "hack")]:
         assert by_id[tool]["run"] == ["python3", "../../ci/scripts/checks/cargo_scope.py", command]

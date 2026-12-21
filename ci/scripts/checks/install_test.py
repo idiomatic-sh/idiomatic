@@ -432,11 +432,18 @@ def test_profiles_install_only_their_declared_subsets() -> None:
     assert install.PROFILES["full"].nightly
 
 
-@pytest.mark.parametrize("product, installed", [("ryo", False), ("ryo", True), ("tastemaker", False), ("asymptote", False), ("", False)])
-def test_pr_crate_installs_the_pinned_nightly_only_for_ryo(product, installed, tmp_path, monkeypatch) -> None:
+@pytest.mark.parametrize("profile, installed", [
+    ("pr-crate", False),
+    ("pr-release-tests", False),
+    ("pr-cross", False),
+    ("pr-cross-api", False),
+    ("pr-cross-api", True),
+])
+def test_only_api_checks_install_the_pinned_nightly(profile, installed, tmp_path, monkeypatch) -> None:
     pin = tomllib.loads((ROOT / "projects/ryo/Cargo.toml").read_text())["workspace"]["metadata"]["api"]["nightly"]
     monkeypatch.setattr(install, "install_archive", lambda command, host, directory: "installed")
-    monkeypatch.setenv("PRODUCT", product)
+    monkeypatch.setenv("PRODUCT", "ryo")
+    monkeypatch.delenv("API", raising=False)
     monkeypatch.setenv("PATH", str(tmp_path))
     monkeypatch.setenv("CARGO_HOME", str(tmp_path))
     monkeypatch.delenv("GITHUB_PATH", raising=False)
@@ -450,9 +457,9 @@ def test_pr_crate_installs_the_pinned_nightly_only_for_ryo(product, installed, t
         return subprocess.CompletedProcess(argv, 0, listing, "")
 
     monkeypatch.setattr(install, "run", run)
-    assert install.main(["--profile", "pr-crate", "--no-build"]) == 0
-    expected = [["rustup", "toolchain", "list"]] if product == "ryo" else []
-    if product == "ryo" and not installed:
+    assert install.main(["--profile", profile, "--no-build"]) == 0
+    expected = [["rustup", "toolchain", "list"]] if profile == "pr-cross-api" else []
+    if profile == "pr-cross-api" and not installed:
         expected.append(["rustup", "toolchain", "install", pin, "--profile", "minimal"])
     assert calls == expected
 
@@ -545,9 +552,9 @@ def test_isolated_instrumentation_check_refuses_cargo_install_without_nightly_fl
 
 @pytest.mark.parametrize(("profile", "tools", "nightly"), [
     ("pr-crate", {"cargo-nextest"}, False),
-    ("pr-cross", {"cargo-nextest"}, True),
+    ("pr-cross", {"cargo-nextest"}, False),
     ("pr-cross-api", {"cargo-nextest", "cargo-semver-checks", "cargo-public-api"}, True),
-    ("pr-release-tests", {"hyperfine"}, True),
+    ("pr-release-tests", {"hyperfine"}, False),
     ("pr-coverage", {"cargo-nextest", "cargo-llvm-cov"}, False),
     ("pr-release-gates", {"cargo-hack", "clippy-sarif"}, False),
     ("pr-msrv", {"cargo-msrv"}, False),
@@ -607,8 +614,7 @@ WRAPPERS = {
     "cargo-hack": {"cargo", "cargo-hack"},
     "test-bdd": {"cargo"},
     "test-benches": {"cargo"},
-    "test-doc": {"cargo", "python3"},
-    "test-operators-doc": {"cargo", "python3"},
+    "test-operators-doc": {"cargo"},
     "cargo-dylint": {"cargo", "jq", "cargo-dylint", "dylint-link"},
     "smoke": {"cargo", "uv"},
     "fresh-resolution": {"cargo", "jq"},

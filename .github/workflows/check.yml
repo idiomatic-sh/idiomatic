@@ -615,7 +615,6 @@ jobs:
           key: cargo-bin-pr-crate-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml', 'tastemaker.toml') }}
       - run: uv run --script tools/install.py --profile pr-crate --no-build
         env:
-          PRODUCT: ${{ matrix.product }}
           GH_TOKEN: ${{ github.token }}
       - if: strategy.job-index == 0 && steps.cargo_bin_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
