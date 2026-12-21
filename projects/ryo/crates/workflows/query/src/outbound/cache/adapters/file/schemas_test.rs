@@ -1,5 +1,5 @@
 //! What the schemas of this adapter accept and refuse, one row of `CASES` for each input.
-use super::super::constants::CACHE_FILE_HEADER;
+use super::super::constants::{CACHE_FILE_HEADER, CHECKSUM_BYTES};
 use super::KeptFileSchemaError;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
@@ -208,8 +208,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
                     scopes: vec![sample_entry(7_u8)],
                 },
             );
-            let mut trailing_body =
-                valid.as_ref()[super::super::constants::CHECKSUM_BYTES..].to_vec();
+            let mut trailing_body = valid.as_ref()[CHECKSUM_BYTES..].to_vec();
             trailing_body.push(0xaa_u8);
             Input {
                 bytes: frame_body(&trailing_body),
@@ -239,4 +238,35 @@ fn succeeds() {
 #[test]
 fn refuses() {
     cases::run(CASES, Word::Refuses, subject);
+}
+
+#[test]
+fn foreign_build_requires_a_complete_frame_before_replacement() {
+    let expected = BuildIdentity::from("current");
+    let foreign = BuildIdentity::from("foreign");
+    let encoded = super::encode_file_bytes(
+        &foreign,
+        &Kept {
+            scopes: vec![sample_entry(1), sample_entry(2)],
+        },
+    );
+    let body = &encoded.as_ref()[CHECKSUM_BYTES..];
+    let decode = |bytes: &[u8]| super::decode_file_bytes(RecordBytes(bytes), &expected);
+    assert_eq!(
+        decode(encoded.as_ref()),
+        Err(KeptFileSchemaError::BuildMismatch)
+    );
+    for end in CACHE_FILE_HEADER.len()..body.len() {
+        assert_eq!(
+            decode(frame_body(&body[..end]).as_ref()),
+            Err(KeptFileSchemaError::Truncated),
+            "cut at byte {end}"
+        );
+    }
+    let mut trailing = body.to_vec();
+    trailing.push(0);
+    assert_eq!(
+        decode(frame_body(&trailing).as_ref()),
+        Err(KeptFileSchemaError::Truncated)
+    );
 }

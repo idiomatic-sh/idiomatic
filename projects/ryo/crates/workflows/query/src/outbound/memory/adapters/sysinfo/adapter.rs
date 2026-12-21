@@ -10,9 +10,7 @@ use crate::outbound::memory::types::{
     MemoryBudget, MemoryBytes, MemoryFailure, MemoryOutcome, MemoryPoint,
 };
 use instrumentation::Instruments;
-#[cfg(target_os = "linux")]
-use sysinfo::Pid;
-use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
+use sysinfo::{Pid, Process, ProcessRefreshKind, ProcessesToUpdate, System};
 
 /// Memory adapter reading host totals and process resident bytes via `sysinfo::System`.
 #[derive(Debug)]
@@ -97,6 +95,39 @@ const fn error_outcome(error: &MemoryError) -> MemoryOutcome {
     }
 }
 
+/// Resolve the caller in the mounted procfs namespace. There, `getpid()` may
+/// identify an unrelated process if procfs belongs to a parent namespace.
+#[cfg(target_os = "linux")]
+pub(super) fn current_pid() -> Result<Pid, MemoryFailure> {
+    std::fs::read_link(PROC_SELF)
+        .map_err(|err| MemoryFailure::from(err.to_string()))?
+        .to_string_lossy()
+        .parse::<Pid>()
+        .map_err(|err| MemoryFailure::from(err.to_string()))
+}
+
+/// Resolve the caller using the platform's process identifier.
+#[cfg(not(target_os = "linux"))]
+pub(super) fn current_pid() -> Result<Pid, MemoryFailure> {
+    sysinfo::get_current_pid().map_err(|err| MemoryFailure::from(err.to_owned()))
+}
+
+/// Refresh and select the process whose resident memory the adapter reports.
+pub(super) fn current_process(system: &mut System) -> Result<&Process, MemoryFailure> {
+    let pid = current_pid()?;
+    let refreshed = system.refresh_processes_specifics(
+        ProcessesToUpdate::Some(&[pid]),
+        true,
+        ProcessRefreshKind::nothing().with_memory(),
+    );
+    if refreshed == 0_usize {
+        return Err(MemoryFailure::from(String::from(REFRESH_EMPTY_MESSAGE)));
+    }
+    system
+        .process(pid)
+        .ok_or_else(|| MemoryFailure::from(String::from(PROCESS_MISSING_MESSAGE)))
+}
+
 impl<I: Instruments> MemoryOutboundPort for MemorySysinfoAdapter<I> {
     fn budget(&self) -> Result<MemoryBytes, MemoryError> {
         let start = self.instruments.enter(MemoryPoint::Budget.into());
@@ -131,42 +162,9 @@ impl<I: Instruments> MemoryOutboundPort for MemorySysinfoAdapter<I> {
 
     fn resident_bytes(&self) -> Result<MemoryBytes, MemoryError> {
         let start = self.instruments.enter(MemoryPoint::ResidentBytes.into());
-        // sysinfo reads /proc/<pid>. The mount can belong to a parent PID
-        // namespace, where getpid() may even identify an unrelated process.
-        #[cfg(target_os = "linux")]
-        let current = std::fs::read_link(PROC_SELF)
-            .map_err(|err| MemoryFailure::from(err.to_string()))
-            .and_then(|target| {
-                target
-                    .to_string_lossy()
-                    .parse::<Pid>()
-                    .map_err(|err| MemoryFailure::from(err.to_string()))
-            });
-        #[cfg(not(target_os = "linux"))]
-        let current = sysinfo::get_current_pid().map_err(|err| MemoryFailure::from(err.to_owned()));
-        let result = match current {
-            Ok(pid) => {
-                let mut system = System::new();
-                let refreshed = system.refresh_processes_specifics(
-                    ProcessesToUpdate::Some(&[pid]),
-                    true,
-                    ProcessRefreshKind::nothing().with_memory(),
-                );
-                if refreshed == 0_usize {
-                    Err(MemoryError::Unreadable {
-                        reason: MemoryFailure::from(String::from(REFRESH_EMPTY_MESSAGE)),
-                    })
-                } else {
-                    match system.process(pid) {
-                        Some(process) => Ok(MemoryBytes::from(process.memory())),
-                        None => Err(MemoryError::Unreadable {
-                            reason: MemoryFailure::from(String::from(PROCESS_MISSING_MESSAGE)),
-                        }),
-                    }
-                }
-            }
-            Err(reason) => Err(MemoryError::Unreadable { reason }),
-        };
+        let result = current_process(&mut System::new())
+            .map(|process| MemoryBytes::from(process.memory()))
+            .map_err(|reason| MemoryError::Unreadable { reason });
         let outcome = match &result {
             Ok(_) => MemoryOutcome::Ok,
             Err(error) => error_outcome(error),

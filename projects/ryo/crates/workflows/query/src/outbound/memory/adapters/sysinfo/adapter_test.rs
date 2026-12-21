@@ -5,6 +5,27 @@ use crate::outbound::memory::fixtures::fake::NoopInstruments;
 use crate::outbound::memory::interface::MemoryOutboundPort as _;
 use crate::outbound::memory::types::{BudgetBasisPoints, MemoryBudget, MemoryBytes};
 use instrumentation::recording::Recorder;
+#[cfg(target_os = "linux")]
+use sysinfo::Pid;
+use sysinfo::System;
+
+#[test]
+fn resident_memory_inspects_the_current_process() {
+    #[cfg(target_os = "linux")]
+    let expected = std::fs::read_link("/proc/self")
+        .expect("mounted procfs identifies this process")
+        .to_str()
+        .expect("numeric procfs link")
+        .parse::<Pid>()
+        .expect("procfs PID");
+    #[cfg(not(target_os = "linux"))]
+    let expected = sysinfo::get_current_pid().expect("platform PID");
+
+    assert_eq!(adapter::current_pid().expect("resolve PID"), expected);
+    let mut system = System::new();
+    let process = adapter::current_process(&mut system).expect("refresh current process");
+    assert_eq!(process.pid(), expected);
+}
 
 #[test]
 fn passes_contract() {

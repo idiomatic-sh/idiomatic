@@ -19,7 +19,7 @@ use super::types::{
 use crate::cases_test::full_stack::FullProgramsLoad;
 use crate::cases_test::language::{EmptyLinkedProject, EmptyWalk};
 use crate::cases_test::route as route_factory;
-use crate::cases_test::scheduled_corpus::{self, ScheduledCorpus};
+use crate::cases_test::scheduled_corpus::{self, EditClock, ScheduledCorpus};
 use crate::cases_test::tables::{Store as FakeStore, TestTable as FakeAnswers};
 use crate::cases_test::{catalog, engine, full_stack, plan};
 use crate::domain::admit::factory as admit_factory;
@@ -2383,7 +2383,7 @@ enum SecondReadDivergence {
 }
 
 fn synthetic_disk_origin() -> FileOrigin {
-    scheduled_corpus::disk_origin(InodeNumber::from(42_u64))
+    scheduled_corpus::disk_origin(InodeNumber::from(42_u64), EditClock::StatusChange)
 }
 
 #[derive(Clone)]
@@ -4242,8 +4242,8 @@ fn assert_failed_reads(fault: &ScheduledRound, corpus: &ScheduledCorpus) {
     }
 }
 
-fn worker_schedule(seed: u64, workers: u32) -> Vec<ScheduledRound> {
-    let corpus = ScheduledCorpus::seeded(seed);
+fn worker_schedule(seed: u64, workers: u32, clock: EditClock) -> Vec<ScheduledRound> {
+    let corpus = ScheduledCorpus::seeded(seed, clock);
     let dir = TempDir::new().expect("cache root");
     let location = CacheLocation {
         directory: CacheDirectory(dir.path().to_owned()),
@@ -4334,9 +4334,9 @@ fn worker_schedule(seed: u64, workers: u32) -> Vec<ScheduledRound> {
 #[test]
 fn seeded_worker_schedules_match_single_worker_through_faults_and_recovery() {
     for seed in 0..16 {
-        let serial = worker_schedule(seed, 1);
+        let serial = worker_schedule(seed, 1, EditClock::StatusChange);
         for workers in [2, 4, 8] {
-            let parallel = worker_schedule(seed, workers);
+            let parallel = worker_schedule(seed, workers, EditClock::StatusChange);
             for (round, (actual, expected)) in parallel.iter().zip(&serial).enumerate() {
                 assert_eq!(
                     actual, expected,
@@ -4345,4 +4345,11 @@ fn seeded_worker_schedules_match_single_worker_through_faults_and_recovery() {
             }
         }
     }
+}
+
+#[test]
+fn modified_time_alone_invalidates_a_warm_cache_with_zero_change_time() {
+    let serial = worker_schedule(0, 1, EditClock::ModifiedOnly);
+    let parallel = worker_schedule(0, 4, EditClock::ModifiedOnly);
+    assert_eq!(parallel, serial);
 }
