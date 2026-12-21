@@ -1,4 +1,4 @@
-description = "Require module-level pytest tests for the exact set of workflows, triggers, nightly tool audits, thin checking jobs, shared Tastemaker routing, independent workspace suites, crate and Clippy gates, cache credentials and the separate release workflow."
+description = "Require module-level pytest tests for the exact set of workflows, triggers, nightly tool audits and product opt-ins, thin checking jobs, shared Tastemaker routing, independent workspace suites, crate and Clippy gates, cache credentials and the separate release workflow."
 why = "No YAML provider exists, so Tastemaker cannot read a workflow's steps or triggers; the repository's own test reads them, and the root's `ci-tests` tool runs it. Hosted runs start only on the triggers the test allows, and Asymptote decides what a check runs, so no workflow holds logic of its own. These tests must be defined at module level for pytest to collect them."
 
 query = '''
@@ -32,8 +32,10 @@ let newline-tests = select * from module-functions where name = "test_sccache_ac
 let cache-checked = select l."file" as "file" from skips-checked as l join newline-tests as r on l."file" = r."file";
 let audits = select * from module-functions where name = "test_nightly_runs_only_tool_audits_at_the_root";
 let audited = select l."file" as "file" from cache-checked as l join audits as r on l."file" = r."file";
+let opt-ins = select * from module-functions where name = "test_nightly_verification_requires_product_opt_in";
+let verified = select l."file" as "file" from audited as l join opt-ins as r on l."file" = r."file";
 let inventories = select * from module-functions where name = "test_only_check_nightly_and_release_workflows_exist";
-let complete = select l."file" as "file" from audited as l join inventories as r on l."file" = r."file";
+let complete = select l."file" as "file" from verified as l join inventories as r on l."file" = r."file";
 let findings = antijoin(left=tests, right=complete, left-on=["file"], right-on=["file"]);
 emit findings subject "file" key("file");
 '''
@@ -41,7 +43,7 @@ emit findings subject "file" key("file");
 [diagnostic]
 primary = "file"
 message = "`ci/workflows_test.py` does not test the workflows"
-help = "Define `test_only_check_nightly_and_release_workflows_exist`, `test_nightly_runs_only_tool_audits_at_the_root`, `test_release_tests_run_independent_suites`, `test_sccache_gha_setup`, `test_sccache_action_exports_only_masked_cache_settings`, `test_sccache_action_skips_incomplete_settings`, `test_sccache_action_rejects_newlines_without_leaking_credentials`, `test_check_runs_one_job_per_crate_on_every_runner`, `test_shared_tastemaker_definitions_lint_every_product_and_build_only_tastemaker`, `test_synchronize_uses_the_base_branch_even_with_a_before_sha`, `test_every_workflow_runs_only_on_its_allowed_triggers`, `test_every_workflow_checks_through_one_asymptote_call` and `test_manual_release_tags_verified_main_and_publishes_only_from_tags` at module level in `ci/workflows_test.py`, as the `workflows-test` template writes them: they read every `.github/workflows/*.yml` and assert that it starts only on its allowed triggers and that each job that checks ends in one `asymptote check` call. An ignore is never the fix."
+help = "Define `test_nightly_verification_requires_product_opt_in`, `test_only_check_nightly_and_release_workflows_exist`, `test_nightly_runs_only_tool_audits_at_the_root`, `test_release_tests_run_independent_suites`, `test_sccache_gha_setup`, `test_sccache_action_exports_only_masked_cache_settings`, `test_sccache_action_skips_incomplete_settings`, `test_sccache_action_rejects_newlines_without_leaking_credentials`, `test_check_runs_one_job_per_crate_on_every_runner`, `test_shared_tastemaker_definitions_lint_every_product_and_build_only_tastemaker`, `test_synchronize_uses_the_base_branch_even_with_a_before_sha`, `test_every_workflow_runs_only_on_its_allowed_triggers`, `test_every_workflow_checks_through_one_asymptote_call` and `test_manual_release_tags_verified_main_and_publishes_only_from_tags` at module level in `ci/workflows_test.py`, as the `workflows-test` template writes them: they read every `.github/workflows/*.yml` and assert that it starts only on its allowed triggers and that each job that checks ends in one `asymptote check` call. An ignore is never the fix."
 
 [given]
 include = ['ci/**']
@@ -70,6 +72,8 @@ def test_sccache_action_rejects_newlines_without_leaking_credentials() -> None:
 def test_sccache_gha_setup() -> None:
     """Compiling jobs enable the hosted compiler cache."""
 
+
+def test_nightly_verification_requires_product_opt_in() -> None: pass
 
 def test_release_tests_run_independent_suites() -> None: pass
 
@@ -160,6 +164,8 @@ def test_sccache_gha_setup() -> None:
     """Compiling jobs enable the hosted compiler cache."""
 
 
+def test_nightly_verification_requires_product_opt_in() -> None: pass
+
 def test_release_tests_run_independent_suites() -> None: pass
 
 def test_nightly_runs_only_tool_audits_at_the_root() -> None: pass
@@ -195,6 +201,8 @@ def test_sccache_action_rejects_newlines_without_leaking_credentials() -> None:
 def test_sccache_gha_setup() -> None:
     """Compiling jobs enable the hosted compiler cache."""
 
+
+def test_nightly_verification_requires_product_opt_in() -> None: pass
 
 def test_release_tests_run_independent_suites() -> None: pass
 
@@ -248,6 +256,8 @@ def test_sccache_gha_setup() -> None:
     """Compiling jobs enable the hosted compiler cache."""
 
 
+def test_nightly_verification_requires_product_opt_in() -> None: pass
+
 def test_release_tests_run_independent_suites() -> None: pass
 
 def test_nightly_runs_only_tool_audits_at_the_root() -> None: pass
@@ -295,6 +305,8 @@ def test_sccache_action_rejects_newlines_without_leaking_credentials() -> None:
 def test_sccache_gha_setup() -> None:
     """Compiling jobs enable the hosted compiler cache."""
 
+
+def test_nightly_verification_requires_product_opt_in() -> None: pass
 
 def test_release_tests_run_independent_suites() -> None: pass
 
@@ -348,6 +360,8 @@ def test_sccache_gha_setup() -> None:
     """Compiling jobs enable the hosted compiler cache."""
 
 
+def test_nightly_verification_requires_product_opt_in() -> None: pass
+
 def test_release_tests_run_independent_suites() -> None: pass
 
 def test_nightly_runs_only_tool_audits_at_the_root() -> None: pass
@@ -394,6 +408,8 @@ def test_sccache_action_rejects_newlines_without_leaking_credentials() -> None:
     """Reject multiline inputs before masking or exporting."""
 
 
+def test_nightly_verification_requires_product_opt_in() -> None: pass
+
 def test_release_tests_run_independent_suites() -> None: pass
 
 def test_nightly_runs_only_tool_audits_at_the_root() -> None: pass
@@ -438,6 +454,8 @@ def test_sccache_action_rejects_newlines_without_leaking_credentials() -> None: 
 
 def test_sccache_gha_setup() -> None: pass
 
+def test_nightly_verification_requires_product_opt_in() -> None: pass
+
 def test_release_tests_run_independent_suites() -> None: pass
 
 def test_nightly_runs_only_tool_audits_at_the_root() -> None: pass
@@ -471,6 +489,8 @@ def test_sccache_action_rejects_newlines_without_leaking_credentials() -> None: 
 
 def test_sccache_gha_setup() -> None: pass
 
+def test_nightly_verification_requires_product_opt_in() -> None: pass
+
 def test_release_tests_run_independent_suites() -> None: pass
 
 def test_nightly_runs_only_tool_audits_at_the_root() -> None: pass
@@ -503,6 +523,8 @@ def test_sccache_action_exports_only_masked_cache_settings() -> None: pass
 def test_sccache_action_skips_incomplete_settings() -> None: pass
 
 def test_sccache_gha_setup() -> None: pass
+
+def test_nightly_verification_requires_product_opt_in() -> None: pass
 
 def test_release_tests_run_independent_suites() -> None: pass
 
@@ -539,7 +561,44 @@ def test_sccache_action_rejects_newlines_without_leaking_credentials() -> None: 
 
 def test_sccache_gha_setup() -> None: pass
 
+def test_nightly_verification_requires_product_opt_in() -> None: pass
+
 def test_nightly_runs_only_tool_audits_at_the_root() -> None: pass
+
+def test_every_workflow_runs_only_on_its_allowed_triggers() -> None: pass
+
+def test_every_workflow_checks_through_one_asymptote_call() -> None: pass
+
+def test_check_runs_one_job_per_crate_on_every_runner() -> None: pass
+
+def test_synchronize_uses_the_base_branch_even_with_a_before_sha() -> None: pass
+
+def test_manual_release_tags_verified_main_and_publishes_only_from_tags() -> None: pass
+
+def test_shared_tastemaker_definitions_lint_every_product_and_build_only_tastemaker() -> None: pass
+'''
+then.findings = [{ path = 'ci/workflows_test.py' }]
+
+[[scenarios]]
+id = 'missing-nightly-opt-ins'
+scenario = 'The workflow test omits `test_nightly_verification_requires_product_opt_in`.'
+given.files.'ci/workflows_test.py' = '''
+"""The repository's workflows."""
+
+
+def test_only_check_nightly_and_release_workflows_exist() -> None: pass
+
+def test_sccache_action_exports_only_masked_cache_settings() -> None: pass
+
+def test_sccache_action_skips_incomplete_settings() -> None: pass
+
+def test_sccache_action_rejects_newlines_without_leaking_credentials() -> None: pass
+
+def test_release_tests_run_independent_suites() -> None: pass
+
+def test_nightly_runs_only_tool_audits_at_the_root() -> None: pass
+
+def test_sccache_gha_setup() -> None: pass
 
 def test_every_workflow_runs_only_on_its_allowed_triggers() -> None: pass
 
@@ -569,6 +628,8 @@ def test_sccache_action_exports_only_masked_cache_settings() -> None: pass
 def test_sccache_action_skips_incomplete_settings() -> None: pass
 
 def test_sccache_action_rejects_newlines_without_leaking_credentials() -> None: pass
+
+def test_nightly_verification_requires_product_opt_in() -> None: pass
 
 def test_sccache_gha_setup() -> None: pass
 
@@ -604,6 +665,8 @@ def test_sccache_action_skips_incomplete_settings() -> None: pass
 def test_sccache_action_rejects_newlines_without_leaking_credentials() -> None: pass
 
 def test_sccache_gha_setup() -> None: pass
+
+def test_nightly_verification_requires_product_opt_in() -> None: pass
 
 def test_nightly_runs_only_tool_audits_at_the_root() -> None: pass
 

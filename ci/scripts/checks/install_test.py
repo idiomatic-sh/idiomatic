@@ -48,7 +48,7 @@ def test_a_tool_the_root_declares_is_refused_in_a_product(tmp_path) -> None:
 
 
 def test_every_tool_is_declared_in_one_place() -> None:
-    names = [crate.name for crate in [*install.ROOT_CRATES, *install.declared_crates()]]
+    names = [crate.name for crate in [*install.ROOT_CRATES, *install.VERIFICATION_CRATES, *install.declared_crates()]]
     assert len(names) == len(set(names)), sorted(names)
 
 
@@ -709,3 +709,70 @@ def test_check_profiles_provide_every_binary_in_their_asymptote_groups() -> None
                     for tool in members:
                         missing = required_binaries(tool) - provided
                         assert not missing, (name, selected, product, group, tool["id"], missing)
+
+
+@pytest.mark.parametrize(("profile", "crate", "version"), [
+    ("kani", "kani-verifier", "0.68.0"),
+    ("fuzz", "cargo-fuzz", "0.13.2"),
+])
+def test_verification_profiles_install_only_the_pinned_tools(monkeypatch, tmp_path, profile, crate, version):
+    monkeypatch.setenv("CARGO_HOME", str(tmp_path))
+    monkeypatch.setenv("KANI_HOME", str(tmp_path / "kani"))
+    monkeypatch.delenv("GITHUB_PATH", raising=False)
+    host = "x86_64-unknown-linux-gnu"
+    monkeypatch.setattr(install, "host_target", lambda: host)
+    monkeypatch.setattr(install, "install_archive", lambda *args: "installed")
+    monkeypatch.setattr(install, "install_own_release", lambda *args: "installed")
+    monkeypatch.setattr(install, "binstall_installed", lambda: install.BINSTALL["version"])
+    monkeypatch.setattr(install, "installed_crates", lambda: {})
+    calls = recorded(monkeypatch, 0)
+    assert install.main(["--profile", profile, "--no-build"]) == 0
+    binary, *setup = calls
+    assert binary[:2] == ["cargo", "binstall"]
+    assert binary[-1] == f"{crate}@{version}"
+    assert binary[binary.index("--disable-strategies") + 1] == "compile"
+    assert binary[binary.index("--targets") + 1] == host
+    if profile == "kani":
+        assert setup == [["cargo", "kani", "setup"]]
+    else:
+        assert setup == [
+            ["rustup", "toolchain", "list"],
+            ["rustup", "toolchain", "install", install.nightly(), "--profile", "minimal"],
+        ]
+    for name, other in install.PROFILES.items():
+        if name != profile:
+            assert crate not in {tool.name for tool in install.selected_crates(other)}
+
+
+def test_kani_setup_repairs_partial_bundles_and_restores_missing_toolchains(monkeypatch, tmp_path):
+    monkeypatch.setenv("KANI_HOME", str(tmp_path))
+    bundle = tmp_path / "kani-1.2.3"
+    bundle.mkdir()
+    (bundle / "rust-toolchain-version").write_text("nightly-2026-08-21-x86_64-unknown-linux-gnu\n")
+    calls = recorded(monkeypatch, 0)
+    install.setup_kani("1.2.3")
+    assert calls == [["cargo", "kani", "setup"]]
+    toolchain = tmp_path / "rustup-toolchain"
+    (bundle / "toolchain").symlink_to(toolchain, target_is_directory=True)
+    calls.clear()
+    install.setup_kani("1.2.3")
+    assert calls == [["rustup", "toolchain", "install", "nightly-2026-08-21-x86_64-unknown-linux-gnu"]]
+    toolchain.mkdir()
+    calls.clear()
+    install.setup_kani("1.2.3")
+    assert calls == []
+
+
+def test_cpu_instruction_profile_sets_up_valgrind(monkeypatch, tmp_path):
+    monkeypatch.setenv("CARGO_HOME", str(tmp_path))
+    monkeypatch.delenv("GITHUB_PATH", raising=False)
+    monkeypatch.setattr(install, "host_target", lambda: "aarch64-unknown-linux-gnu")
+    monkeypatch.setattr(install, "install_archive", lambda *args: "installed")
+    monkeypatch.setattr(install, "install_own_release", lambda *args: "installed")
+    monkeypatch.setattr(install.shutil, "which", lambda name: None)
+    calls = recorded(monkeypatch, 0)
+    assert install.main(["--profile", "cpu-instructions", "--no-build"]) == 0
+    assert calls == [
+        ["sudo", "apt-get", "update"],
+        ["sudo", "apt-get", "install", "-y", "--no-install-recommends", "valgrind"],
+    ]

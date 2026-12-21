@@ -12,6 +12,8 @@
     uv run --script tools/install.py --profile pr-dylint --no-build
     uv run --script tools/install.py --profile pr-rust --no-build
     uv run --script tools/install.py --profile full --no-build
+    uv run --script tools/install.py --profile kani --no-build
+    uv run --script tools/install.py --profile fuzz --no-build
 
 Where a version is declared:
 
@@ -25,6 +27,7 @@ Where a version is declared:
   `name = { version = "x.y.z", locked = true, bins = [...] }`. A tool is
   declared in one place: one `ROOT_CRATES` holds, or another product's manifest declares, is an error.
 - `cargo-dylint` and `dylint-link`, in `tools/lints/Cargo.toml` (`dylint_linting`): a library loads only into the dylint of its own version.
+- the opt-in verification tools, in `VERIFICATION_CRATES` below, installed only by their dedicated profiles.
 - the nightly toolchain, in `projects/ryo/Cargo.toml` (`[workspace.metadata.api] nightly`).
 - everything that is not Rust, in `TOOLS` below: it has no manifest here; the full profile's npm-installed
   tools in `NODE_TOOLS`.
@@ -156,6 +159,12 @@ ROOT_CRATES = [
     Crate("cargo-sweep", "0.8.0"),
 ]
 
+# Keep these out of general installs, including unrelated nightly rows.
+VERIFICATION_CRATES = [
+    Crate("kani-verifier", "0.68.0", bins=("kani", "cargo-kani")),
+    Crate("cargo-fuzz", "0.13.2"),
+]
+
 # The tools that are not Rust: the command each installs, its package and version, and what it needs beside it.
 TOOLS = {
     "yamllint": {"package": "yamllint", "version": "1.37.1"},
@@ -178,7 +187,7 @@ GH_EXTENSIONS = {"github/gh-stack": "v0.2.1"}
 
 
 def check_profile(*tools: str, nightly: bool = False, compiles: bool = True) -> Profile:
-    """Install Asymptote and the Cargo tools used by one merge check."""
+    """Install Asymptote and the Cargo tools used by one check."""
     return Profile(
         crates=frozenset({"idiomatic-sh-asymptote", *tools}),
         archives=frozenset({"sccache"}) if compiles else frozenset(),
@@ -216,6 +225,9 @@ PROFILES: dict[str, Profile] = {
     "pr-msrv": check_profile("cargo-msrv"),
     "pr-perf": check_profile(),
     "pr-rust": check_profile("idiomatic-sh-tastemaker", "cargo-nextest", "cargo-deny", "clippy-sarif"),
+    "kani": check_profile("kani-verifier"),
+    "fuzz": check_profile("cargo-fuzz", nightly=True),
+    "cpu-instructions": check_profile(),
     "full": Profile(
         crates=None,
         archives=None,
@@ -227,7 +239,7 @@ PROFILES: dict[str, Profile] = {
 }
 
 
-def declared_crates(root: Path = ROOT, shared: list[Crate] = ROOT_CRATES) -> list[Crate]:
+def declared_crates(root: Path = ROOT, shared: list[Crate] = ROOT_CRATES + VERIFICATION_CRATES) -> list[Crate]:
     """Every tool a product declares in `[workspace.metadata.bin]`; one `shared` holds or another product declares is an error."""
     found: dict[str, Crate] = {}
     declared_once = {crate.name for crate in shared}
@@ -244,9 +256,9 @@ def declared_crates(root: Path = ROOT, shared: list[Crate] = ROOT_CRATES) -> lis
                 unavailable=dict(entry.get("unavailable", {})),
             )
             if name in declared_once:
-                sys.exit(f"{manifest}: {name} is declared once for the repository, in tools/install.py's ROOT_CRATES")
+                sys.exit(f"{manifest}: {name} is declared once for the repository, in tools/install.py")
             if name in found:
-                sys.exit(f"{manifest}: {name} is declared by another product too: declare it once, in tools/install.py's ROOT_CRATES")
+                sys.exit(f"{manifest}: {name} is declared by another product too: declare it once, in tools/install.py")
             found[name] = crate
     return list(found.values())
 
@@ -258,7 +270,7 @@ def dylint_version(root: Path = ROOT) -> str:
 
 
 def nightly(root: Path = ROOT) -> str:
-    """The pinned toolchain for SDK rustdoc JSON and cargo-public-api."""
+    """The pinned toolchain for SDK rustdoc JSON, cargo-public-api and fuzzing."""
     return tomllib.loads((root / "projects/ryo/Cargo.toml").read_text(encoding="utf-8"))["workspace"]["metadata"]["api"]["nightly"]
 
 
@@ -409,7 +421,9 @@ def install_crate(crate: Crate, host: str) -> str:
         sys.exit(f"{crate.name}: a prebuilt release has no features to choose")
     ours = crate.name.startswith(OURS)
     # Ours fetches the archive of this very target, the one `verify_release` checks.
-    targets = ["--targets", host] if ours else []
+    # Kani's proxy downloads a verifier bundle for its own build target. There is no musl bundle.
+    # cargo-fuzz uses its own build target for sanitizer builds, which fail with musl.
+    targets = ["--targets", host] if ours or crate.name in {"kani-verifier", "cargo-fuzz"} else []
     argv = ["cargo", "binstall", "--no-confirm", "--locked", "--force", "--disable-strategies", "compile", *targets, f"{crate.name}@{crate.version}"]
     if run(argv, check=False).returncode != 0:
         sys.exit(f"{crate.name} {crate.version} has no prebuilt release for {host}: name {host} in its `unavailable` with the reason")
@@ -690,8 +704,18 @@ def selected_crates(profile: Profile, root: Path = ROOT) -> list[Crate]:
     all_list = [*ROOT_CRATES, *declared_crates(root), *dylint_crates(root)]
     if profile.crates is None:
         return all_list
-    all_crates = {crate.name: crate for crate in all_list}
+    all_crates = {crate.name: crate for crate in [*all_list, *VERIFICATION_CRATES]}
     return [all_crates[name] for name in sorted(profile.crates)]
+
+
+def setup_kani(version: str) -> None:
+    """The cached bundle links to a Rust toolchain outside KANI_HOME."""
+    bundle = Path(os.environ.get("KANI_HOME", Path.home() / ".kani")) / f"kani-{version}"
+    pin = bundle / "rust-toolchain-version"
+    if not pin.is_file() or not (bundle / "toolchain").is_symlink():
+        run(["cargo", "kani", "setup"])
+    elif not (bundle / "toolchain").exists():
+        run(["rustup", "toolchain", "install", pin.read_text(encoding="utf-8").strip()])
 
 
 def main(argv: list[str]) -> int:
@@ -737,6 +761,8 @@ def main(argv: list[str]) -> int:
         for crate in third_party_crates:
             if stale_crate(crate, installed):
                 how[crate.name] = install_crate(crate, host)
+            if crate.name == "kani-verifier":
+                setup_kani(crate.version)
 
     for name, done in how.items():
         print(f"{name}: {done}", flush=True)
@@ -761,6 +787,10 @@ def main(argv: list[str]) -> int:
         if shutil.which("gh") is None:
             sys.exit(f"gh installs {', '.join(GH_EXTENSIONS)}: install the GitHub CLI first")
         install_gh_extensions(installed_gh_extensions())
+
+    if args.profile == "cpu-instructions" and not shutil.which("valgrind"):
+        run(["sudo", "apt-get", "update"])
+        run(["sudo", "apt-get", "install", "-y", "--no-install-recommends", "valgrind"])
 
     if profile.nightly:
         toolchains = run(["rustup", "toolchain", "list"], capture=True).stdout

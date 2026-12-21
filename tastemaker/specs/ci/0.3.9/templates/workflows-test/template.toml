@@ -17,12 +17,13 @@ import yaml
 from ci.changes import composition as changes_composition
 from ci.changes.use_case import Request as ChangesRequest
 from ci.groups import composition as groups_composition
+from ci.tag.use_case import PRODUCTS
 
 ROOT = Path(__file__).resolve().parents[1]
 DIRECTORY = ROOT / ".github/workflows"
 WORKFLOWS = sorted(DIRECTORY.glob("*.yml"))
 
-NIGHTLY_CHECK = 'asymptote check --format github --root "$ROOT" --groups "$GROUP" ${TOOL:+--tool "$TOOL"}'
+NIGHTLY_CHECK = 'asymptote check --format github --root "$ROOT" "$SELECTOR"'
 
 # The one command a job's checks are, with optional format, timings, root, groups (plain or quoted), and --diff <rev>.
 CHECK = re.compile(
@@ -163,6 +164,25 @@ def test_shared_tastemaker_definitions_lint_every_product_and_build_only_tastema
     assert plan.products == ("tastemaker",)
     assert plan.crates == selection.run(ChangesRequest("workflow_dispatch", "tastemaker")).crates
     assert {"product": "tastemaker", "suite": "memory"} in selection.release_test_rows(plan)
+
+
+def test_nightly_verification_requires_product_opt_in() -> None:
+    rows = groups_composition.build().nightly_rows("all")
+    for product in PRODUCTS:
+        tools = tomllib.loads(read(ROOT / "projects" / product / "asymptote.toml"))["tools"]
+        for group in ("kani", "fuzz"):
+            script = f"{group}_check.py"
+            declared = [tool for tool in tools if group in tool["groups"]]
+            runners = [tool for tool in tools if any(Path(arg).name == script for arg in tool["run"])]
+            assert declared == runners, (product, group)
+            selected = [row for row in rows if row["product"] == product and row["group"] == group]
+            assert len(selected) == len(declared) <= 1
+            if declared:
+                assert declared[0]["groups"] == [group]
+                assert declared[0]["run"] == ["python3", f"../../ci/scripts/checks/{script}"]
+                assert selected[0]["profile"] == group
+                assert selected[0]["selector"] == f"--groups={group}"
+                assert selected[0]["runner"] == "ubuntu-26.04"
 
 
 def test_nightly_runs_only_tool_audits_at_the_root() -> None:
@@ -494,12 +514,13 @@ import yaml
 from ci.changes import composition as changes_composition
 from ci.changes.use_case import Request as ChangesRequest
 from ci.groups import composition as groups_composition
+from ci.tag.use_case import PRODUCTS
 
 ROOT = Path(__file__).resolve().parents[1]
 DIRECTORY = ROOT / ".github/workflows"
 WORKFLOWS = sorted(DIRECTORY.glob("*.yml"))
 
-NIGHTLY_CHECK = 'asymptote check --format github --root "$ROOT" --groups "$GROUP" ${TOOL:+--tool "$TOOL"}'
+NIGHTLY_CHECK = 'asymptote check --format github --root "$ROOT" "$SELECTOR"'
 
 # The one command a job's checks are, with optional format, timings, root, groups (plain or quoted), and --diff <rev>.
 CHECK = re.compile(
@@ -640,6 +661,25 @@ def test_shared_tastemaker_definitions_lint_every_product_and_build_only_tastema
     assert plan.products == ("tastemaker",)
     assert plan.crates == selection.run(ChangesRequest("workflow_dispatch", "tastemaker")).crates
     assert {"product": "tastemaker", "suite": "memory"} in selection.release_test_rows(plan)
+
+
+def test_nightly_verification_requires_product_opt_in() -> None:
+    rows = groups_composition.build().nightly_rows("all")
+    for product in PRODUCTS:
+        tools = tomllib.loads(read(ROOT / "projects" / product / "asymptote.toml"))["tools"]
+        for group in ("kani", "fuzz"):
+            script = f"{group}_check.py"
+            declared = [tool for tool in tools if group in tool["groups"]]
+            runners = [tool for tool in tools if any(Path(arg).name == script for arg in tool["run"])]
+            assert declared == runners, (product, group)
+            selected = [row for row in rows if row["product"] == product and row["group"] == group]
+            assert len(selected) == len(declared) <= 1
+            if declared:
+                assert declared[0]["groups"] == [group]
+                assert declared[0]["run"] == ["python3", f"../../ci/scripts/checks/{script}"]
+                assert selected[0]["profile"] == group
+                assert selected[0]["selector"] == f"--groups={group}"
+                assert selected[0]["runner"] == "ubuntu-26.04"
 
 
 def test_nightly_runs_only_tool_audits_at_the_root() -> None:
