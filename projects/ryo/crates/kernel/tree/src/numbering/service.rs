@@ -61,6 +61,9 @@ fn queue(
     columns: &FileColumns,
     mut token: PendingToken,
 ) -> Position {
+    if pending.capacity() == 0 {
+        pending.reserve(64);
+    }
     let key = position(pending.len());
     token.span = map_span(segment, columns, token.span.start, token.span.end);
     pending.push(token);
@@ -145,9 +148,10 @@ fn append_tokens(
     let after = first.saturating_add(pending.len());
     if mode != Structure::Plain {
         columns.sets.reserve(pending.len());
-        for ancestors in &mut topology.enclosing {
-            ancestors.reserve(pending.len());
-        }
+        topology
+            .enclosing
+            .iter_mut()
+            .for_each(|ancestors| ancestors.reserve(pending.len()));
     }
     columns.kind.extend(pending.iter().map(|row| row.kind));
     columns.field.extend(pending.iter().map(|row| row.field));
@@ -701,12 +705,10 @@ type StorageIndex = usize;
 fn slot(id: Position) -> StorageIndex {
     usize::try_from(u32::from(id)).unwrap_or(usize::MAX)
 }
-
 /// Saturating grammar position assigned to an element slot.
 fn position(index: StorageIndex) -> Position {
     Position::from(u32::try_from(index).unwrap_or(u32::MAX))
 }
-
 /// The parser records inferred positions in ascending order.
 fn implied(positions: &ImpliedPositions, at: Position) -> Implied {
     if positions.latest.is_some_and(|latest| {
@@ -717,12 +719,10 @@ fn implied(positions: &ImpliedPositions, at: Position) -> Implied {
         Implied::No
     }
 }
-
 /// Offset in a posting list.
 type Bucket = usize;
 /// Bit within grammar summaries.
 type GrammarBit = u16;
-
 /// Append an element to a grammar posting list, extending the vocabulary if necessary.
 fn list(buckets: &mut Vec<Vec<Position>>, code: Bucket, id: Position) {
     if buckets.len() <= code {
@@ -732,21 +732,18 @@ fn list(buckets: &mut Vec<Vec<Position>>, code: Bucket, id: Position) {
         bucket.push(id);
     }
 }
-
 /// Mark a grammar code in the bounded structural summary.
 fn mark(words: &mut [MaskWord], code: GrammarBit) {
     if let Some(word) = words.get_mut(usize::from(code / 64)) {
         *word = MaskWord::from(u64::from(*word) | (1 << (code % 64)));
     }
 }
-
 /// Clear the flat kind CSR while preserving its reusable heap buffers.
 fn invalidate_kind_postings(by_kind: &mut KindPostings) {
     by_kind.offsets.clear();
     by_kind.positions.clear();
     by_kind.state = PostingState::Stale;
 }
-
 /// Clear all per-file columns and lazy indexes while preserving existing buffer capacities.
 fn reset_columns(columns: &mut FileColumns) {
     columns.demand = TokenDemand::WithTokens;
@@ -764,9 +761,7 @@ fn reset_columns(columns: &mut FileColumns) {
     columns.topology.children.clear();
     columns.topology.nodes = Count::from(0);
     invalidate_kind_postings(&mut columns.topology.by_kind);
-    for bucket in &mut columns.topology.by_field {
-        bucket.clear();
-    }
+    columns.topology.by_field.iter_mut().for_each(Vec::clear);
     columns.present.0.clear();
     let decoded = &mut columns.decoded;
     decoded.ready.clear();
@@ -780,9 +775,7 @@ fn reset_columns(columns: &mut FileColumns) {
     columns.topology.implied.previous.clear();
     columns.sets.clear();
     columns.enclosing_sets.clear();
-    for bucket in &mut columns.topology.enclosing {
-        bucket.clear();
-    }
+    columns.topology.enclosing.iter_mut().for_each(Vec::clear);
 }
 
 impl FromIterator<KindBits> for KindsPresent {
