@@ -89,6 +89,7 @@ fn merge_children(
         range.end = position(slot(range.end) + 1);
     }
     let mut next = start;
+    cursors.reserve(ranges.len());
     for range in ranges.iter_mut() {
         let count = slot(range.end) - slot(range.start);
         cursors.push(position(next));
@@ -142,6 +143,12 @@ fn append_tokens(
         invalidate_kind_postings(&mut topology.by_kind);
     }
     let after = first.saturating_add(pending.len());
+    if mode != Structure::Plain {
+        columns.sets.reserve(pending.len());
+        for ancestors in &mut topology.enclosing {
+            ancestors.reserve(pending.len());
+        }
+    }
     columns.kind.extend(pending.iter().map(|row| row.kind));
     columns.field.extend(pending.iter().map(|row| row.field));
     columns
