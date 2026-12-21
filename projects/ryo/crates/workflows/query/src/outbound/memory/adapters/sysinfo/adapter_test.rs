@@ -21,9 +21,12 @@ fn resident_memory_inspects_the_current_process() {
     #[cfg(not(target_os = "linux"))]
     let expected = sysinfo::get_current_pid().expect("platform PID");
 
-    assert_eq!(adapter::current_pid().expect("resolve PID"), expected);
+    assert_eq!(
+        adapter::current_pid_for_test().expect("resolve PID"),
+        expected
+    );
     let mut system = System::new();
-    let process = adapter::current_process(&mut system).expect("refresh current process");
+    let process = adapter::current_process_for_test(&mut system).expect("refresh current process");
     assert_eq!(process.pid(), expected);
 }
 

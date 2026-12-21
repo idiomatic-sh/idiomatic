@@ -98,7 +98,7 @@ const fn error_outcome(error: &MemoryError) -> MemoryOutcome {
 /// Resolve the caller in the mounted procfs namespace. There, `getpid()` may
 /// identify an unrelated process if procfs belongs to a parent namespace.
 #[cfg(target_os = "linux")]
-pub(super) fn current_pid() -> Result<Pid, MemoryFailure> {
+fn current_pid() -> Result<Pid, MemoryFailure> {
     std::fs::read_link(PROC_SELF)
         .map_err(|err| MemoryFailure::from(err.to_string()))?
         .to_string_lossy()
@@ -108,12 +108,12 @@ pub(super) fn current_pid() -> Result<Pid, MemoryFailure> {
 
 /// Resolve the caller using the platform's process identifier.
 #[cfg(not(target_os = "linux"))]
-pub(super) fn current_pid() -> Result<Pid, MemoryFailure> {
+fn current_pid() -> Result<Pid, MemoryFailure> {
     sysinfo::get_current_pid().map_err(|err| MemoryFailure::from(err.to_owned()))
 }
 
 /// Refresh and select the process whose resident memory the adapter reports.
-pub(super) fn current_process(system: &mut System) -> Result<&Process, MemoryFailure> {
+fn current_process(system: &mut System) -> Result<&Process, MemoryFailure> {
     let pid = current_pid()?;
     let refreshed = system.refresh_processes_specifics(
         ProcessesToUpdate::Some(&[pid]),
@@ -126,6 +126,16 @@ pub(super) fn current_process(system: &mut System) -> Result<&Process, MemoryFai
     system
         .process(pid)
         .ok_or_else(|| MemoryFailure::from(String::from(PROCESS_MISSING_MESSAGE)))
+}
+
+#[cfg(test)]
+pub(super) fn current_pid_for_test() -> Result<Pid, MemoryFailure> {
+    current_pid()
+}
+
+#[cfg(test)]
+pub(super) fn current_process_for_test(system: &mut System) -> Result<&Process, MemoryFailure> {
+    current_process(system)
 }
 
 impl<I: Instruments> MemoryOutboundPort for MemorySysinfoAdapter<I> {
