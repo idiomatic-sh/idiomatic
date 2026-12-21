@@ -489,6 +489,17 @@ fn parse_cli(args: &[String]) -> Result<Cli, String> {
             "--print-workload conflicts with --profile-stages and --profile-self-time".into(),
         );
     }
+    if let Some(ref self_time_path) = profile_self_time {
+        for (flag, other) in [
+            ("--dump-jsonl", dump_jsonl.as_ref()),
+            ("--dump-unsorted-jsonl", dump_unsorted_jsonl.as_ref()),
+            ("--dump-dedup-jsonl", dump_dedup_jsonl.as_ref()),
+        ] {
+            if other == Some(self_time_path) {
+                return Err(format!("--profile-self-time cannot match {flag}"));
+            }
+        }
+    }
     if mode.is_empty() {
         return Err(
             "missing --mode (python|rust|typescript|mixed-single|mixed-batch|tastemaker)".into(),
@@ -1610,7 +1621,24 @@ fn summarize_report(
     })
 }
 
-fn run_once_cached<K: Instruments>(
+trait ResetProfile {
+    fn reset_profile(&self) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+impl ResetProfile for InstrumentsOff {}
+
+impl ResetProfile for PackHitInstruments {
+    fn reset_profile(&self) -> Result<(), String> {
+        if let Some(profiler) = &self.profiler {
+            profiler.reset().map_err(|err| err.to_string())?;
+        }
+        Ok(())
+    }
+}
+
+fn run_once_cached<K: Instruments + ResetProfile>(
     meta: &PassMeta<'_>,
     py_target: &str,
     workers: usize,
@@ -1622,6 +1650,7 @@ fn run_once_cached<K: Instruments>(
     let pool = build_worker_pool(workers, kit.clone())?;
     let effective_workers = usize::try_from(pool.workers().0).unwrap_or(1);
     let collector = TallyCollector::default();
+    kit.reset_profile()?;
 
     let t0 = Instant::now();
     let c0 = ProcessTime::now();
@@ -1652,7 +1681,7 @@ fn run_once_cached<K: Instruments>(
     )
 }
 
-fn run_once_uncached<K: Instruments>(
+fn run_once_uncached<K: Instruments + ResetProfile>(
     meta: &PassMeta<'_>,
     py_target: &str,
     workers: usize,
@@ -1663,6 +1692,7 @@ fn run_once_uncached<K: Instruments>(
     let pool = build_worker_pool(workers, kit.clone())?;
     let effective_workers = usize::try_from(pool.workers().0).unwrap_or(1);
     let collector = TallyCollector::default();
+    kit.reset_profile()?;
 
     let t0 = Instant::now();
     let c0 = ProcessTime::now();
@@ -1693,7 +1723,7 @@ fn run_once_uncached<K: Instruments>(
     )
 }
 
-fn run_once<K: Instruments>(
+fn run_once<K: Instruments + ResetProfile>(
     meta: &PassMeta<'_>,
     py_target: &str,
     workers: usize,
@@ -2388,7 +2418,7 @@ fn run_cli_pass(
     cli: &Cli,
     py_target: &str,
     requests: Vec<QueryRequest>,
-    tsv: Option<&mut BufWriter<fs::File>>,
+    tsv: Option<&mut Vec<u8>>,
     write_header: bool,
 ) -> Result<PassSummary, String> {
     let profile = cli.profile_stages || tsv.is_some();
@@ -2512,18 +2542,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         dump_jsonl: cli.dump_jsonl.as_deref(),
         dump_dedup_jsonl: cli.dump_dedup_jsonl.as_deref(),
     };
-    let mut tsv = cli
-        .profile_self_time
-        .as_ref()
-        .map(fs::File::create)
-        .transpose()?
-        .map(BufWriter::new);
+    let mut tsv_buf: Option<Vec<u8>> = cli.profile_self_time.as_ref().map(|_| Vec::new());
     let mut pass1 = run_cli_pass(
         &pass1_meta,
         &cli,
         &py_target,
         requests.clone(),
-        tsv.as_mut(),
+        tsv_buf.as_mut(),
         true,
     )?;
     if let Some((ref edited_file, ref scope)) = incremental_info {
@@ -2544,7 +2569,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             dump_jsonl: None,
             dump_dedup_jsonl: None,
         };
-        let mut pass2 = run_cli_pass(&pass2_meta, &cli, &py_target, requests, tsv.as_mut(), false)?;
+        let mut pass2 = run_cli_pass(
+            &pass2_meta,
+            &cli,
+            &py_target,
+            requests,
+            tsv_buf.as_mut(),
+            false,
+        )?;
         if let Some((edited_file, scope)) = incremental_info {
             pass2.edited_file = Some(edited_file);
             pass2.incremental_scope = Some(scope);
@@ -2554,8 +2586,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         pass2.peak_rss_mb = gate::current_peak_rss_mb();
         println!("{}", serde_json::to_string(&pass2)?);
     }
-    if let Some(mut out) = tsv {
-        out.flush()?;
+    if let (Some(path), Some(bytes)) = (cli.profile_self_time.as_ref(), tsv_buf) {
+        fs::write(path, bytes)?;
     }
     Ok(())
 }
@@ -2581,6 +2613,30 @@ mod tests {
                 .map(String::from)
                 .collect::<Vec<_>>();
             assert!(parse_cli(&args).is_err_and(|error| error.contains("--print-workload")));
+        }
+    }
+
+    #[test]
+    fn self_time_rejects_overlapping_dump_destinations() {
+        for flag in [
+            "--dump-jsonl",
+            "--dump-unsorted-jsonl",
+            "--dump-dedup-jsonl",
+        ] {
+            let args = [
+                "--mode",
+                "rust",
+                "--repo-root",
+                ".",
+                "--profile-self-time",
+                "out.dat",
+                flag,
+                "out.dat",
+            ]
+            .into_iter()
+            .map(String::from)
+            .collect::<Vec<_>>();
+            assert!(parse_cli(&args).is_err_and(|error| error.contains("--profile-self-time")));
         }
     }
 

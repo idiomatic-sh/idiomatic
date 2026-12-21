@@ -43,17 +43,34 @@ pub fn classify_stage(point: &str) -> &'static str {
         )
     {
         "screen_ms"
+    } else if point.starts_with("execute.rule.")
+        || point.starts_with("cross_file.evaluate.")
+        || point.starts_with("operators.")
+        || point.starts_with("ryo_operators::")
+        || point.starts_with("ryo_plan::")
+        || point.starts_with("ryo_programs::")
+        || point.starts_with("execute.share.")
+        || point.starts_with("store.tables.")
+        || point.starts_with("table.")
+        || matches!(point, "execute.scan.evaluation" | "execute.carry.gather")
+    {
+        "bind_ms"
     } else if point.contains("projection")
         || point.contains("syntax_tree")
         || point.ends_with(".build_arena")
         || point.ends_with(".attach_leaves")
         || point.ends_with(".write_tree")
+        || point.ends_with(".write_module")
         || point.ends_with(".project")
         || (point.contains("::outbound::syntax::") && point.contains(".project."))
     {
         "projection_ms"
     } else if point.ends_with(".read_flow")
         || point.ends_with(".read_patterns")
+        || point.ends_with(".module_scope")
+        || point.ends_with(".declarations")
+        || point.ends_with(".project_graph")
+        || point.ends_with(".pattern_facts")
         || point.starts_with("ryo_language::project::")
         || point.contains(".project.")
         || point.contains("semantic")
@@ -85,18 +102,7 @@ pub fn classify_stage(point: &str) -> &'static str {
         || point.starts_with("symbols.")
     {
         "projection_ms"
-    } else if point.starts_with("execute.rule.")
-        || point.starts_with("cross_file.")
-        || point.starts_with("operators.")
-        || point.starts_with("ryo_operators::")
-        || point.starts_with("ryo_plan::")
-        || point.starts_with("ryo_programs::")
-        || point.starts_with("execute.share.")
-        || point.starts_with("store.tables.")
-        || point.starts_with("table.")
-        || point.contains("bind")
-        || matches!(point, "execute.scan.evaluation" | "execute.carry.gather")
-    {
+    } else if point.starts_with("cross_file.") || point.contains("bind") {
         "bind_ms"
     } else {
         "other_ms"
@@ -326,6 +332,35 @@ impl ExclusiveProfiler {
                 .push(local.published.clone());
             RefCell::new(local)
         })
+    }
+
+    /// Discard completed pre-pass setup spans before starting a timed pass.
+    ///
+    /// # Errors
+    /// Rejects open roots or previously abandoned spans.
+    pub fn reset(&self) -> Result<(), ExclusiveError> {
+        let open_roots = self.0.open_roots.load(Ordering::Acquire);
+        let abandoned_roots = self.0.abandoned_roots.load(Ordering::Acquire);
+        if open_roots != 0 || abandoned_roots != 0 {
+            return Err(ExclusiveError {
+                open_roots,
+                abandoned_roots,
+            });
+        }
+        for thread in self
+            .0
+            .threads
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+        {
+            let mut stats = thread
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            stats.points.clear();
+            stats.rules.clear();
+        }
+        Ok(())
     }
 
     /// Collect completed root spans. Join workers before requesting a complete report.
@@ -586,11 +621,52 @@ mod tests {
             assert_eq!(classify_stage(&format!("{prefix}{point}")), "projection_ms");
         }
         for point in [
+            "passes::flow::FlowOxcReader.project_graph",
+            "passes::patterns::PatternsOxcReader.pattern_facts",
+        ] {
+            assert_eq!(classify_stage(&format!("{prefix}{point}")), "semantic_ms");
+        }
+        for point in [
             "adapter::SyntaxOxcParserAdapter.read",
             "adapter::Reader.parse",
         ] {
             assert_eq!(classify_stage(&format!("{prefix}{point}")), "parse_ms");
         }
+        let py_prefix = "ryo_python::outbound::syntax::adapters::ruff_python_parser::";
+        assert_eq!(
+            classify_stage(&format!(
+                "{py_prefix}passes::writer::RuffPasses.write_module"
+            )),
+            "projection_ms"
+        );
+        for point in [
+            "passes::scopes::RuffPasses.module_scope",
+            "passes::declaration::RuffPasses.declarations",
+        ] {
+            assert_eq!(
+                classify_stage(&format!("{py_prefix}{point}")),
+                "semantic_ms"
+            );
+        }
+        for point in ["operators.kernel.project", "operators.prepare.project"] {
+            assert_eq!(classify_stage(point), "bind_ms");
+        }
+    }
+
+    #[test]
+    fn reset_clears_completed_pre_pass_setup_spans() {
+        let profiler = ExclusiveProfiler::default();
+        profiler.measure("language.connection.register".into(), || {});
+        assert_eq!(
+            profiler.snapshot().unwrap().points["language.connection.register"].calls,
+            1
+        );
+        profiler.reset().unwrap();
+        assert!(profiler.snapshot().unwrap().points.is_empty());
+        profiler.measure("execute.scan.read_parse".into(), || {});
+        let report = profiler.snapshot().unwrap();
+        assert!(!report.points.contains_key("language.connection.register"));
+        assert_eq!(report.points["execute.scan.read_parse"].calls, 1);
     }
 
     #[test]
