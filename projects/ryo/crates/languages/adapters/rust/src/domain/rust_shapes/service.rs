@@ -2,7 +2,7 @@
 use super::constants::{ELEMENTS, SHAPE_INDEX};
 use super::interface::RustShapesServicePort;
 use crate::domain::file_view::types::RustTree;
-use crate::domain::model::types::ReadIndexes;
+use crate::domain::model::types::{ReadIndexes, ShapeClass};
 use crate::domain::structural_keys::interface::StructuralKeysServicePort;
 use ryo_language::Count;
 use ryo_language::author::concepts::keys::interface::KeysServicePort;
@@ -38,7 +38,7 @@ impl<I: Instruments, K: KeysServicePort, R: StructuralKeysServicePort> RustShape
         if classes.try_reserve(count).is_err() {
             return KeyBatch::Partial;
         }
-        classes.resize(count, None);
+        classes.resize(count, ShapeClass::Unclassified);
         for raw in (0..count).rev() {
             let Ok(id) = u32::try_from(raw) else {
                 return KeyBatch::Partial;
@@ -60,7 +60,7 @@ impl<I: Instruments, K: KeysServicePort, R: StructuralKeysServicePort> RustShape
                     let Ok(i) = usize::try_from(u32::from(child)) else {
                         return KeyBatch::Partial;
                     };
-                    let Some(rep) = classes.get(i).copied().flatten() else {
+                    let Some(ShapeClass::Representative(rep)) = classes.get(i).copied() else {
                         return KeyBatch::Partial;
                     };
                     rep
@@ -69,7 +69,7 @@ impl<I: Instruments, K: KeysServicePort, R: StructuralKeysServicePort> RustShape
                 ShapeStep::Unbuilt => return KeyBatch::Partial,
             };
             if let Some(slot) = classes.get_mut(raw) {
-                *slot = Some(class);
+                *slot = ShapeClass::Representative(class);
             }
         }
         KeyBatch::Complete
@@ -107,13 +107,17 @@ impl<I: Instruments, K: KeysServicePort, R: StructuralKeysServicePort> RustShape
         indexes.prepared = Some(result);
         result
     }
-    fn class_at(&self, indexes: &ReadIndexes, at: Position) -> Option<Position> {
+    fn class_at(&self, indexes: &ReadIndexes, at: Position) -> ShapeClass {
         if indexes.prepared != Some(KeyBatch::Complete) {
-            return None;
+            return ShapeClass::Unclassified;
         }
         let Ok(i) = usize::try_from(u32::from(at)) else {
-            return None;
+            return ShapeClass::Unclassified;
         };
-        indexes.classes.get(i).copied().flatten()
+        indexes
+            .classes
+            .get(i)
+            .copied()
+            .unwrap_or(ShapeClass::Unclassified)
     }
 }

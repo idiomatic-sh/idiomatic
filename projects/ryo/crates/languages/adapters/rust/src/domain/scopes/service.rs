@@ -9,6 +9,7 @@ use crate::domain::file_view::types::VisitScope;
 use crate::domain::navigation::interface::NavigationServicePort;
 use crate::domain::navigation::types::FoundPosition;
 use crate::domain::nodes::types::Node;
+use crate::domain::spelling::types::RustSpelling;
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
 use ryo_language::ByteSpan;
@@ -160,7 +161,10 @@ impl<I: Instruments, V: FileViewServicePort, E: Columns, C: Cells, A: Navigation
                 else {
                     return None;
                 };
-                let name = self.elements.first_token(tree.elements, node)?;
+                let name = self.elements.first_token(tree.elements, node);
+                if name == RustSpelling::Missing {
+                    return None;
+                }
                 Some(FunctionRow {
                     id: self.cells.node_id(tree.file, at),
                     name: self.view.cell(name, symbols, tree.source, words),

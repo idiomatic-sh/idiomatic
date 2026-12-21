@@ -11,6 +11,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::scopes::interface::ScopesServicePort;
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Containment;
+use crate::domain::syntax::types::DecodedLiteral;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use ryo_language::ByteSpan;
@@ -121,9 +122,12 @@ impl<
                 let StringToken::Token(string) = self.string_token(tree, at) else {
                     return None;
                 };
-                let decoded = self
-                    .columns
-                    .decoded(tree.elements, tree.source, string, buffer)?;
+                let DecodedLiteral::Value(decoded) =
+                    self.columns
+                        .decoded(tree.elements, tree.source, string, buffer)
+                else {
+                    return None;
+                };
                 let owner = self.scopes.owner(tree, at);
                 Some(StringLiteralRow {
                     occurrence: self.cells.node_id(tree.file, at),

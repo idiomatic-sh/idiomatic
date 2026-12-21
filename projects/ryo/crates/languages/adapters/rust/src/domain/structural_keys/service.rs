@@ -1,6 +1,7 @@
 //! Build structural keys from canonical children and spellings.
 use super::interface::StructuralKeysServicePort;
-use crate::domain::syntax::types::LiteralBuffer;
+use crate::domain::model::types::ShapeClass;
+use crate::domain::syntax::types::{DecodedLiteral, LiteralBuffer};
 
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::NUMERIC_KIND;
@@ -59,7 +60,7 @@ impl<I: Instruments, E: Columns, T: SymbolTableServicePort, S: KeysServicePort>
         symbols: &mut Symbols,
         at: Position,
         key: &mut RetainedKeyIndex<Position, ShapeWord>,
-        classes: &[Option<Position>],
+        classes: &[ShapeClass],
         buffer: &mut LiteralBuffer,
     ) -> ShapeStep {
         self.instruments.measure_leaf(
@@ -100,7 +101,7 @@ impl<I: Instruments, E: Columns, T: SymbolTableServicePort, S: KeysServicePort>
                 kind: self.elements.kind_at(tree.elements, at),
                 text: if self.elements.kind_at(tree.elements, at)
                     == syntax_types::kind_bits(Kind::Token(Token::String))
-                    && let Some(decoded) =
+                    && let DecodedLiteral::Value(decoded) =
                         self.elements
                             .decoded(tree.elements, tree.source, at, buffer)
                 {
@@ -143,7 +144,7 @@ impl<I: Instruments, E: Columns, T: SymbolTableServicePort, S: KeysServicePort>
         at: Position,
         symbols: &mut Symbols,
         key: &mut RetainedKeyIndex<Position, ShapeWord>,
-        classes: &[Option<Position>],
+        classes: &[ShapeClass],
         buffer: &mut LiteralBuffer,
     ) -> Option<()> {
         let _growth = self.shapes.push_key_word(
@@ -180,7 +181,10 @@ impl<I: Instruments, E: Columns, T: SymbolTableServicePort, S: KeysServicePort>
                         let Ok(index) = usize::try_from(u32::from(child)) else {
                             return None;
                         };
-                        classes.get(index).copied().flatten()?
+                        match classes.get(index).copied() {
+                            Some(ShapeClass::Representative(rep)) => rep,
+                            Some(ShapeClass::Unclassified) | None => return None,
+                        }
                     },
                 },
                 Leaf::Token => match self.token_word(tree, child, symbols, numeric, buffer) {

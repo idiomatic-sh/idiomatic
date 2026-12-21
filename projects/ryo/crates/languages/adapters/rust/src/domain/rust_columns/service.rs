@@ -3,7 +3,9 @@ use super::interface::RustColumnsServicePort;
 use crate::domain::spelling::types::RustSpelling;
 use crate::domain::syntax::types::LiteralBuffer;
 use crate::domain::syntax::types::Repaired;
-use crate::domain::syntax::types::{LexemeText, LiteralDecoder, LiteralInput, LiteralValue};
+use crate::domain::syntax::types::{
+    DecodedLiteral, LexemeText, LiteralDecoder, LiteralInput, LiteralValue,
+};
 use ryo_language::author::types::ByteSlice;
 use ryo_language::author::types::ValidatedSource;
 use ryo_language::{
@@ -61,7 +63,7 @@ impl<I: Instruments, L: TreeLookupServicePort> RustColumnsServicePort for RustCo
     fn form(&self, file: &FileColumns, at: Position) -> ElementForm {
         self.lookup.form_of(file, at)
     }
-    fn first_token(&self, file: &FileColumns, at: Position) -> Option<RustSpelling> {
+    fn first_token(&self, file: &FileColumns, at: Position) -> RustSpelling {
         let _span = self.instruments.span(PointName::from(concat!(
             module_path!(),
             stringify!(::),
@@ -69,7 +71,9 @@ impl<I: Instruments, L: TreeLookupServicePort> RustColumnsServicePort for RustCo
         )));
         self.children(file, at)
             .find(|&child| self.form(file, child) == ElementForm::Token)
-            .map(|child| RustSpelling::Source(Element::from((file, child)).span))
+            .map_or(RustSpelling::Missing, |child| {
+                RustSpelling::Source(Element::from((file, child)).span)
+            })
     }
     fn decoded<'a>(
         &self,
@@ -77,14 +81,23 @@ impl<I: Instruments, L: TreeLookupServicePort> RustColumnsServicePort for RustCo
         source: ByteSlice<'a>,
         at: Position,
         buffer: &'a mut LiteralBuffer,
-    ) -> Option<LiteralValue<'a>> {
+    ) -> DecodedLiteral<'a> {
         let span = Element::from((file, at)).span;
         let source = ValidatedSource::from(source);
         match Repaired::from((&source, span)).0 {
-            Cow::Borrowed(written) => (self.decode)(LiteralInput(LexemeText(written), buffer)),
+            Cow::Borrowed(written) => {
+                match (self.decode)(LiteralInput(LexemeText(written), buffer)) {
+                    Some(value) => DecodedLiteral::Value(value),
+                    None => DecodedLiteral::Missing,
+                }
+            }
             Cow::Owned(written) => {
-                let value = (self.decode)(LiteralInput(LexemeText(&written), buffer))?;
-                Some(LiteralValue(Cow::Owned(value.0.into_owned())))
+                match (self.decode)(LiteralInput(LexemeText(&written), buffer)) {
+                    Some(value) => {
+                        DecodedLiteral::Value(LiteralValue(Cow::Owned(value.0.into_owned())))
+                    }
+                    None => DecodedLiteral::Missing,
+                }
             }
         }
     }

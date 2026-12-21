@@ -2,7 +2,8 @@
 use super::interface::RustColumnsServicePort;
 use crate::cases::{self, Case, CaseName, Expect, Word};
 use crate::domain::file_view::types::RustTree;
-use crate::domain::syntax::types::LiteralBuffer;
+use crate::domain::spelling::types::RustSpelling;
+use crate::domain::syntax::types::{DecodedLiteral, LiteralBuffer};
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax::fixtures::script;
 use ryo_language::author::types::ByteSlice;
@@ -26,7 +27,7 @@ fn check(reader: &impl RustColumnsServicePort) -> Value {
     let file = tree.as_ref();
     let literal = Position::from(1);
     let token = Position::from(3);
-    assert!(reader.first_token(file, literal).is_some());
+    assert_ne!(reader.first_token(file, literal), RustSpelling::Missing);
     assert_eq!(reader.form(file, literal), ElementForm::Node);
     assert_eq!(reader.form(file, token), ElementForm::Token);
     assert_eq!(reader.parent_at(file, token), literal);
@@ -37,18 +38,15 @@ fn check(reader: &impl RustColumnsServicePort) -> Value {
         source: ByteSlice::from(source.as_bytes()),
         file: FileId::from(0),
     };
-    assert_eq!(
-        reader
-            .decoded(
-                input.elements,
-                input.source,
-                token,
-                &mut LiteralBuffer::default()
-            )
-            .map(|value| value.0)
-            .as_deref(),
-        Some("a\nb")
-    );
+    assert!(matches!(
+        reader.decoded(
+            input.elements,
+            input.source,
+            token,
+            &mut LiteralBuffer::default()
+        ),
+        DecodedLiteral::Value(value) if value.0.as_ref() == "a\nb"
+    ));
     reader
         .children(file, Position::from(0))
         .map(u32::from)

@@ -595,6 +595,22 @@ id = "replay/doc"
 groups = ["crate/replay", "crate-doc", "check", "pr", "pr-test"]
 target = "../../tools/perf/runners/replay/**"
 run = ["cargo", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-replay"]
+# --- exclusive (../../tools/perf/instrumentation/adapters/exclusive) ---
+[[tools]]
+id = "exclusive/clippy"
+groups = ["crate/exclusive", "crate-clippy", "pr", "pr-clippy"]
+target = "../../tools/perf/instrumentation/adapters/exclusive/**"
+run = ["cargo", "clippy", "--locked", "--all-features", "--no-deps", "--all-targets", "-p", "idiomatic-instrumentation-exclusive"]
+[[tools]]
+id = "exclusive/test"
+groups = ["crate/exclusive", "crate-test", "check", "pr", "pr-test"]
+target = "../../tools/perf/instrumentation/adapters/exclusive/**"
+run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail", "-p", "idiomatic-instrumentation-exclusive"]
+[[tools]]
+id = "exclusive/doc"
+groups = ["crate/exclusive", "crate-doc", "check", "pr", "pr-test"]
+target = "../../tools/perf/instrumentation/adapters/exclusive/**"
+run = ["cargo", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-instrumentation-exclusive"]
 # --- project-level gates, benchmarks and nightly suites ---
 [[tools]]
 id = "check-e2e-gate"

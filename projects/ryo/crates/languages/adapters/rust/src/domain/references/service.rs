@@ -137,7 +137,8 @@ impl<
             .filter_map(move |at| {
                 let segment = find(at, Node::PathSegment)?;
                 let name = find(segment, Node::NameRef)?;
-                self.elements.first_token(tree.elements, name)
+                let spelling = self.elements.first_token(tree.elements, name);
+                (spelling != RustSpelling::Missing).then_some(spelling)
             })
     }
     fn name(&self, tree: &RustTree<'_>, symbols: &mut NameBuffer, path: Position) -> PathName {

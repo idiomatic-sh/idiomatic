@@ -2690,6 +2690,8 @@ mod tests {
         }
     }
 
+    impl ResetProfile for TestKit {}
+
     fn emitted_row(rule: &str, subject: Cell) -> EmittedRow {
         EmittedRow {
             rule: rule_id(rule).expect("rule"),

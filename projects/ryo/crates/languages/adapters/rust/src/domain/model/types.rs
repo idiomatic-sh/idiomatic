@@ -4,6 +4,15 @@ use ryo_language::author::concepts::keys::types::{KeyBatch, RetainedKeyIndex, Sh
 use ryo_language::author::concepts::symbol_table::types::Symbols;
 use ryo_language::{Offset, Position};
 
+/// Representative node for a classified syntax element.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ShapeClass {
+    /// Representative position of the element's structural equivalence class.
+    Representative(Position),
+    /// Element has not been assigned a structural class.
+    Unclassified,
+}
+
 #[derive(Debug, Default)]
 /// Lazy indexes shared by requested relations in a single visit.
 pub(crate) struct ReadIndexes {
@@ -12,7 +21,7 @@ pub(crate) struct ReadIndexes {
     /// Reusable structural keys.
     pub(crate) keys: RetainedKeyIndex<Position, ShapeWord>,
     /// Representative for each outer node.
-    pub(crate) classes: Vec<Option<Position>>,
+    pub(crate) classes: Vec<ShapeClass>,
     /// Cached completion status for this file.
     pub(crate) prepared: Option<KeyBatch>,
     /// Local words for structural equality.

@@ -146,6 +146,13 @@ pub(crate) struct FieldBoundary {
 
 /// A semantic string value, borrowed when no escapes need decoding.
 pub(crate) struct LiteralValue<'a>(pub(crate) Cow<'a, str>);
+/// Decoded string literal text, or absent when the token cannot be decoded.
+pub(crate) enum DecodedLiteral<'a> {
+    /// Successfully decoded literal value.
+    Value(LiteralValue<'a>),
+    /// Token did not yield a decoded value.
+    Missing,
+}
 /// Reusable storage for a string requiring escape or CRLF normalization.
 #[derive(Debug, Default)]
 pub(crate) struct LiteralBuffer(pub(crate) String);

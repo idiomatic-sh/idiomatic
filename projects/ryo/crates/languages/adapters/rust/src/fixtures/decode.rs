@@ -3,6 +3,7 @@ use crate::domain::rust_columns::interface::RustColumnsServicePort;
 use crate::domain::spelling::types::RustSpelling;
 use crate::domain::syntax::constants::{NUMERIC_KIND, NUMERIC_VALUE};
 use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::DecodedLiteral;
 use crate::domain::syntax::types::Kind;
 use crate::domain::syntax::types::LiteralBuffer;
 use crate::domain::syntax::types::LiteralValue;
@@ -243,7 +244,7 @@ impl<C: RustColumnsServicePort> RustColumnsServicePort for Selected<C> {
     fn form(&self, file: &FileColumns, at: Position) -> ElementForm {
         self.0.form(file, at)
     }
-    fn first_token(&self, file: &FileColumns, at: Position) -> Option<RustSpelling> {
+    fn first_token(&self, file: &FileColumns, at: Position) -> RustSpelling {
         self.0.first_token(file, at)
     }
     fn decoded<'a>(
@@ -252,10 +253,10 @@ impl<C: RustColumnsServicePort> RustColumnsServicePort for Selected<C> {
         source: ByteSlice<'a>,
         at: Position,
         buffer: &'a mut LiteralBuffer,
-    ) -> Option<LiteralValue<'a>> {
+    ) -> DecodedLiteral<'a> {
         if let Change::Text(count) = &self.1 {
             let _previous = count.fetch_add(1, Ordering::Relaxed);
-            return Some(LiteralValue(Cow::Borrowed("selected.rs")));
+            return DecodedLiteral::Value(LiteralValue(Cow::Borrowed("selected.rs")));
         }
         self.0.decoded(file, source, at, buffer)
     }

@@ -6,7 +6,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::rust_columns::interface::RustColumnsServicePort as _;
 use crate::domain::syntax::constants::OPAQUE_MACROS;
 use crate::domain::syntax::types as syntax_types;
-use crate::domain::syntax::types::LiteralBuffer;
+use crate::domain::syntax::types::{DecodedLiteral, LiteralBuffer};
 use crate::domain::syntax::types::{Kind, OpaqueMacros, ParserScratch};
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
@@ -307,7 +307,7 @@ fn observed(worker: &impl TreeRead, source: &str) -> Vec<Made> {
                 matches!(kind, Kind::Token(_))
             );
             let value = if kind == Kind::Token(Token::String)
-                && let Some(value) = columns.decoded(
+                && let DecodedLiteral::Value(value) = columns.decoded(
                     input.elements,
                     input.source,
                     at,

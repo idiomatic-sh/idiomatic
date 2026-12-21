@@ -1,6 +1,6 @@
 //! Structural representatives in node-prefix order.
 use crate::domain::file_view::types::RustTree;
-use crate::domain::model::types::ReadIndexes;
+use crate::domain::model::types::{ReadIndexes, ShapeClass};
 use ryo_language::Position;
 use ryo_language::author::concepts::keys::types::KeyBatch;
 
@@ -9,5 +9,5 @@ pub(crate) trait RustShapesServicePort {
     /// Prepare representatives once per file.
     fn prepare(&self, tree: &RustTree<'_>, indexes: &mut ReadIndexes) -> KeyBatch;
     /// Return the representative of a classified node.
-    fn class_at(&self, indexes: &ReadIndexes, at: Position) -> Option<Position>;
+    fn class_at(&self, indexes: &ReadIndexes, at: Position) -> ShapeClass;
 }

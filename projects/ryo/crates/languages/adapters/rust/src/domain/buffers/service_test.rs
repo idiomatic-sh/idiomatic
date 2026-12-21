@@ -2,6 +2,7 @@
 use super::interface::BuffersServicePort;
 use crate::cases::{self, Case, CaseName, Expect, Word};
 use crate::domain::file_view::types::RustScratch;
+use crate::domain::model::types::ShapeClass;
 use crate::domain::spelling::types::{DeclarationState, TypeDeclaration};
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contracts;
@@ -55,7 +56,10 @@ fn reset(service: &mut impl BuffersServicePort, size: usize) -> usize {
     state.model.line_starts.resize(size, Offset::from(1_u32));
     state.symbols.indexed = DeclarationState::Sorted;
     state.model.prepared = Some(KeyBatch::Complete);
-    state.model.classes.resize(size, Some(Position::from(1)));
+    state
+        .model
+        .classes
+        .resize(size, ShapeClass::Representative(Position::from(1)));
     let mut starts = Vec::<Offset>::with_capacity(state.model.line_starts.capacity());
     starts.shrink_to(8192);
     state.symbols.text.0 = "a".repeat(size * 4);

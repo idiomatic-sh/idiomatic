@@ -1,7 +1,7 @@
 //! Rust grammar access to the canonical syntax columns.
 use crate::domain::spelling::types::RustSpelling;
+use crate::domain::syntax::types::DecodedLiteral;
 use crate::domain::syntax::types::LiteralBuffer;
-use crate::domain::syntax::types::LiteralValue;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::{
     ElementForm, FileColumns, KindBits, Offset, Position, PropertyId, PropertyText,
@@ -30,7 +30,7 @@ pub(crate) trait RustColumnsServicePort {
     /// Whether the position holds a node or a token.
     fn form(&self, file: &FileColumns, at: Position) -> ElementForm;
     /// Source spelling of the first direct token.
-    fn first_token(&self, file: &FileColumns, at: Position) -> Option<RustSpelling>;
+    fn first_token(&self, file: &FileColumns, at: Position) -> RustSpelling;
     /// String value for semantic reads, preserving the original syntax word.
     fn decoded<'a>(
         &self,
@@ -38,7 +38,7 @@ pub(crate) trait RustColumnsServicePort {
         source: ByteSlice<'a>,
         at: Position,
         buffer: &'a mut LiteralBuffer,
-    ) -> Option<LiteralValue<'a>>;
+    ) -> DecodedLiteral<'a>;
     /// Property attached by the parser.
     fn property<'a>(&self, file: &'a FileColumns, at: Position, id: PropertyId)
     -> PropertyText<'a>;
