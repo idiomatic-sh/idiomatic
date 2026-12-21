@@ -69,7 +69,13 @@ fn visit<R: NumberedReaderServicePort>(mut reader: R, source: ByteSlice<'_>) {
     reader.release_tree();
 }
 
+const MAX_FUZZ_BYTES: usize = 65_536;
+
 fuzz_target!(|data: &[u8]| {
+    if data.len() > MAX_FUZZ_BYTES {
+        return;
+    }
+
     LanguageRegistrations::new()
         .with_provider(|wiring| {
             let worker = wiring.clone();
