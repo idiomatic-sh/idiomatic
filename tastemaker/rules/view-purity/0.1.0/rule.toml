@@ -1,7 +1,7 @@
 description = "Views expose immutable reads on data without collaborators, shared state or host access."
 why = """
 A view can project a field, index a slice or search borrowed data directly. Effects, caches, instrumentation and reusable buffers belong in a service.
-Use &self on existing data. For self by value, unconditionally derive or implement Copy on the view struct here so the receiver can be checked against its own declaration.
+Use &self on existing data. For self by value, unconditionally derive or implement Copy on a local view without type parameters. Lifetime parameters are allowed.
 Checks written Rust syntax, including names at import sites. Macro expansion, remote aliases and the effects of called code require separate review.
 """
 
@@ -22,11 +22,18 @@ let copy-tokens = select id from tokens where text = "Copy" and kind = "ident";
 let copies = axis(from=derives, relation="syntax-child", direction=descendant, domain=copy-tokens);
 let conditional = select declaration as id from "decorates" where glob_any(target, "{cfg,cfg_attr}");
 let struct-sites = select id, file, name from "defines" where kind = "struct";
-let structs = antijoin(left=struct-sites, right=conditional, left-on=["id"], right-on=["id"]);
+let param-lists = select parent as owner, id from children where kind = "generic-param-list";
+let generic = select l.owner as id from param-lists as l join children as r on l.id = r.parent where r.kind = "type-param";
+let excluded = union(left=conditional, right=generic);
+let structs = antijoin(left=struct-sites, right=excluded, left-on=["id"], right-on=["id"]);
 let derived = select l.file as file, l.name as name from structs as l join copies as r on l.id = r.declaration;
 let implementations = select id, file, name from "defines" where kind = "implementation";
-let unconditional = antijoin(left=implementations, right=conditional, left-on=["id"], right-on=["id"]);
-let manual = select file, name from unconditional where matches(name, "^((::)?(core|std)::marker::)?Copy for ");
+let unconditional = antijoin(left=implementations, right=excluded, left-on=["id"], right-on=["id"]);
+let copy-sites = select id, file, name from unconditional where matches(name, "^((::)?(core|std)::marker::)?Copy for ");
+let targets = select l.id as owner, r.child as id from copy-sites as l join "syntax-child" as r on l.id = r.parent where r.field = "self-ty";
+let type-args = select id from children where kind = "type-arg";
+let specialized = axis(from=targets, relation="syntax-child", direction=descendant, domain=type-args);
+let manual = antijoin(left=copy-sites, right=specialized, left-on=["id"], right-on=["owner"]);
 let stripped = replace(from=manual, text="name", pattern="^.* for ", replacement="", output="target");
 let implemented = select l.file as file, l.name as name from structs as l join stripped as r on l.file = r.file and l.name = r.target;
 let copy-types = union(left=derived, right=implemented);
@@ -58,22 +65,36 @@ let bad-globals = extend(from=global-state, values={"problem": "introduces globa
 
 let name-tokens = select l.parent as parent, r.name as name from "syntax-child" as l join names-by-id as r on l.child = r.id;
 let method-refs = select l.id as call, r.id as id from nodes as l join children as r on l.id = r.parent where l.kind = "method-call-expr" and r.kind = "name-ref";
-let mutators = select l.call as id from method-refs as l join name-tokens as r on l.id = r.parent where glob_any(r.name, "{set,replace,take,borrow_mut,lock,write,fetch_*,store,swap}");
-let receivers-of-mutations = select r.child as id, l.id as call from mutators as l join "syntax-child" as r on l.id = r.parent where r.field = "receiver";
+let calls = select l.call as id, r.name as name from method-refs as l join name-tokens as r on l.id = r.parent;
+let mutators = select id from calls where glob_any(name, "{borrow_mut,try_borrow_mut,lock,try_lock,write,try_write,fetch_*,store,swap,compare_exchange*,set,update}");
+
+let ambiguous = select id, name from calls where glob_any(name, "{take,replace}");
+let fields = select l.id as call, l.name as name, r.id as field from ambiguous as l join children as r on l.id = r.parent where r.kind = "field-expr";
+let bases = select l.call as call, l.name as name, r.id as id from fields as l join children as r on l.field = r.parent where r.kind = "path-expr";
 let self-tokens = select id from tokens where text = "self";
-let self-mutations = axis(from=receivers-of-mutations, relation="syntax-child", direction=descendant, domain=self-tokens);
-let mutations = select r.file as file, r.span as span from self-mutations as l join nodes as r on l.call = r.id;
-let bad-mutations = extend(from=mutations, values={"problem": "mutates or synchronizes state through a shared receiver"});
+let direct = axis(from=bases, relation="syntax-child", direction=descendant, domain=self-tokens);
+let arg-lists = select l.call as call, r.id as list from direct as l join children as r on l.call = r.parent where r.kind = "arg-list";
+let args = select l.call as call, r.child as arg from arg-lists as l join "syntax-child" as r on l.list = r.parent where r.field = "args";
+let arities = group-count(from=args, keys=["call"], count="arity", distinct="arg");
+let takes = select call as id from direct where name = "take";
+let empty-takes = antijoin(left=takes, right=arities, left-on=["id"], right-on=["call"]);
+let replacements = select l.call as id from direct as l join arities as r on l.call = r.call where l.name = "replace" and r.arity = 1;
+let field-mutations = union(left=empty-takes, right=replacements);
+let mutation-sites = union(left=mutators, right=field-mutations);
+let mutations = select r.file as file, r.span as span from mutation-sites as l join nodes as r on l.id = r.id;
+let bad-mutations = extend(from=mutations, values={"problem": "calls a mutation or synchronization method"});
 
 let refs = select file, span, target from "reference";
 let imports = select file, span, target from "static-import";
 let imported-paths = replace(from=imports, text="target", pattern="r#", replacement="", output="path");
 let hidden = select file, span from imported-paths where matches(path, "^(::)?std(::[*])?$");
+let macro-imports = select file, span from imported-paths where matches(path, "^(::)?(std|core)::(print|println|eprint|eprintln|dbg|env|option_env|include_str|include_bytes)(::|$)");
 let mentions = union(left=refs, right=imports);
 let paths = replace(from=mentions, text="target", pattern="r#", replacement="", output="path");
-let host = select file, span from paths where matches(path, "^(::)?std::(fs|io|net|process|env|time|thread|path|os|sync::(Once|Condvar|Barrier|mpsc|Weak))(::|$)");
+let host = select file, span from paths where matches(path, "^(::)?std::(fs|io|net|process|env|time|thread|path|os)(::|$)") or matches(path, "^(::)?(std|core|alloc)::sync(::|$)");
 let externs = select file, span from nodes where kind = "extern-crate";
-let aliases = union(left=hidden, right=externs);
+let hidden-imports = union(left=hidden, right=macro-imports);
+let aliases = union(left=hidden-imports, right=externs);
 let effects = union(left=host, right=aliases);
 let macro-paths = select l.file as file, l.span as span, r.id as path from nodes as l join children as r on l.id = r.parent where l.kind = "macro-call" and r.kind = "path";
 let segments = select l.file as file, l.span as span, r.id as segment from macro-paths as l join children as r on l.path = r.parent where r.kind = "path-segment";
@@ -630,3 +651,93 @@ then.findings = [
   { path = "src/tree/view.rs", line = 8 },
   { path = "src/tree/view.rs", line = 9 },
 ]
+
+[[scenarios]]
+id = "sync-access"
+scenario = "Module imports, globs and qualified calls all expose synchronization."
+given.files.'src/tree/view.rs' = '''
+use std::sync;
+use std::sync as s;
+use std::sync::*;
+use alloc::sync::Weak;
+impl Tree {
+    fn wait(&self) { std::sync::atomic::fence(order); }
+    fn pause(&self) { core::sync::atomic::compiler_fence(order); }
+}
+'''
+then.findings = [
+  { path = "src/tree/view.rs", line = 1 },
+  { path = "src/tree/view.rs", line = 2 },
+  { path = "src/tree/view.rs", line = 3 },
+  { path = "src/tree/view.rs", line = 4 },
+  { path = "src/tree/view.rs", line = 6 },
+  { path = "src/tree/view.rs", line = 7 },
+]
+
+[[scenarios]]
+id = "renamed-host-macros"
+scenario = "An import can rename an effectful macro before the call."
+given.files.'src/tree/view.rs' = '''
+use std::println as show;
+use core::include_str as read;
+impl Tree { fn log(&self) { show!("hi"); } }
+'''
+then.findings = [{ path = "src/tree/view.rs", line = 1 }, { path = "src/tree/view.rs", line = 2 }]
+
+[[scenarios]]
+id = "immutable-operations"
+scenario = "Limiting an iterator and replacing text both leave the view unchanged."
+given.files.'src/tree/view.rs' = '''
+impl Tree {
+    fn sample(&self) -> usize { self.rows.iter().take(3).count() }
+    fn label(&self) -> String { self.text.replace("a", "b") }
+}
+'''
+
+[[scenarios]]
+id = "mutator-calls"
+scenario = "Local bindings and method chains can access mutable state."
+given.files.'src/tree/view.rs' = '''
+impl Tree {
+    fn set_value(&self) { let c = &self.data; c.set(1); }
+    fn edit(&self) { let d = &self.data; d.borrow_mut(); }
+    fn increment(&self) { self.data.update(|x| x + 1); }
+    fn write_value(&self) { self.slot().try_write(); }
+    fn change(&self) { self.slot().compare_exchange_weak(1, 2, order, order); }
+}
+'''
+then.findings = [
+  { path = "src/tree/view.rs", line = 2 },
+  { path = "src/tree/view.rs", line = 3 },
+  { path = "src/tree/view.rs", line = 4 },
+  { path = "src/tree/view.rs", line = 5 },
+  { path = "src/tree/view.rs", line = 6 },
+]
+
+[[scenarios]]
+id = "specialized-copy"
+scenario = "Copy for one type argument cannot authorize a move for another."
+given.files.'src/tree/view.rs' = '''
+#[derive(Clone)] struct View<T>(T);
+impl Copy for View<u8> {}
+impl View<String> { fn consume(self) -> String { self.0 } }
+'''
+then.findings = [{ path = "src/tree/view.rs", line = 3 }]
+
+[[scenarios]]
+id = "generic-derive"
+scenario = "A derived Copy implementation can depend on the type argument."
+given.files.'src/tree/view.rs' = '''
+#[derive(Clone, Copy)] struct View<T>(T);
+impl View<String> { fn consume(self) -> String { self.0 } }
+'''
+then.findings = [{ path = "src/tree/view.rs", line = 2 }]
+
+[[scenarios]]
+id = "lifetime-only-copy"
+scenario = "A lifetime parameter keeps a borrowed view eligible for Copy."
+given.files.'src/tree/view.rs' = '''
+#[derive(Clone)] struct TreeView<'a>(&'a [u8]);
+impl<'a> Copy for TreeView<'a> {}
+impl<'a> TreeView<'a> { fn bytes(self) -> &'a [u8] { self.0 } }
+'''
