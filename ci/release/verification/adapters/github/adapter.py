@@ -83,7 +83,7 @@ class GithubVerification(Verification):
                 if pr["merged_at"] and pr["merge_commit_sha"] == sha and pr["base"]["ref"] == "main":
                     head = pr["head"]
                     verified.update(self._runs(head["sha"], branch=head["ref"], number=pr["number"]))
-                    # release-pr.yml opens PRs with the workflow token and dispatches check.yml on that branch.
+                    # Accept manual check runs on a merged branch only when it belongs to this repository.
                     if head["repo"] and head["repo"]["id"] == pr["base"]["repo"]["id"]:
                         verified.update(self._runs(head["sha"], branch=head["ref"]))
         return frozenset(verified)

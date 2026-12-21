@@ -44,7 +44,7 @@ def test_style_failure_has_its_own_mandatory_quality_group(product):
     assert "pr" in pr_quality["groups"]
     assert "cargo clippy" in " ".join(pr_quality["run"])
     workflow = (ROOT / ".github/workflows/check.yml").read_text()
-    assert "suite: [clippy, release-clippy, release-hack, release-resolution]" in workflow
+    assert "suite: [clippy, clippy-all, hack, resolution]" in workflow
     assert 'CHECK_GROUPS: ${{ matrix.suite }}' in workflow
     assert 'CHECK_GROUPS: ${{ matrix.groups }},test-benches,test-bdd' in {line.strip() for line in workflow.splitlines()}
     assert '--groups "$CHECK_GROUPS"' in workflow

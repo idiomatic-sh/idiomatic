@@ -1,0 +1,55 @@
+description = "Only check.yml, nightly.yml and release.yml belong in .github/workflows."
+why = "The CI tests check triggers and jobs. Fixed filenames also let Tastemaker reject missing and unexpected workflows."
+templates = [
+  { alias = "check", template = "thin-workflow", file = "check.yml", params = { workflow = "check" }, description = "Check pull requests and manual dispatches." },
+  { alias = "nightly", template = "thin-workflow", file = "nightly.yml", params = { workflow = "nightly" }, description = "Run slow suites on a schedule or by hand." },
+  { alias = "release", template = "thin-workflow", file = "release.yml", params = { workflow = "release" }, description = "Release one verified product by hand." },
+]
+
+[given]
+at = '.github/workflows'
+files.'.github/workflows/check.yml' = '''
+name: check
+on:
+  workflow_dispatch:
+'''
+files.'.github/workflows/nightly.yml' = '''
+name: nightly
+on:
+  workflow_dispatch:
+'''
+
+[[scenarios]]
+id = 'three-workflows'
+scenario = 'Each required workflow is present.'
+given.files.'.github/workflows/release.yml' = '''
+name: release
+on:
+  workflow_dispatch:
+'''
+
+[[scenarios]]
+id = 'unexpected-workflow'
+scenario = 'A fourth workflow is refused.'
+given.files.'.github/workflows/release.yml' = '''
+name: release
+on:
+  workflow_dispatch:
+'''
+given.files.'.github/workflows/other.yml' = '''
+name: other
+on:
+  workflow_dispatch:
+'''
+then.findings = [
+  { rule = 'idiomatic.arch/workflows#closed', path = '.github/workflows/other.yml' },
+]
+
+[[scenarios]]
+id = 'missing-workflow'
+scenario = 'A script cannot replace the release workflow.'
+given.files.'.github/workflows/release.sh' = ''
+then.findings = [
+  { rule = 'idiomatic.arch/workflows/thin-workflow(release)#count', path = '.github/workflows' },
+  { rule = 'idiomatic.arch/workflows#closed', path = '.github/workflows/release.sh' },
+]

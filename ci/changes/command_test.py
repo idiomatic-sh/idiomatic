@@ -25,7 +25,7 @@ def test_a_pull_request_s_products_and_skips_are_printed(capsys, monkeypatch) ->
         "release_tests=[]",
         "crates=[]",
         "perf_products=[]",
-        'skips=["check-lint","check-dylint","check-cross-os","check-coverage","check-release-gates","check-release-tests","check-msrv","crate","check-perf"]',
+        'skips=["check-lint","check-dylint","check-cross-os","check-coverage","check-gates","check-tests","check-msrv","crate","check-perf"]',
     ]
 
 

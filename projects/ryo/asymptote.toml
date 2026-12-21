@@ -1,4 +1,4 @@
-# Project-level checks (obligated across the workspace: formatting, cross-crate architecture, dependency policy, release/nightly).
+# Project-level checks (obligated across the workspace: formatting, cross-crate architecture, dependency policy, merge checks and nightly suites).
 [[tools]]
 id = "cargo-fmt"
 groups = ["no-compile", "lint", "pr"]
@@ -616,7 +616,7 @@ id = "replay/doc"
 groups = ["crate/replay", "crate-doc", "check", "pr", "pr-test"]
 target = "../../tools/perf/runners/replay/**"
 run = ["cargo", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-replay"]
-# --- project-level gates, benchmarks, nightly, and release ---
+# --- project-level gates, benchmarks and nightly suites ---
 [[tools]]
 id = "check-e2e-gate"
 groups = ["pr", "pr-perf", "pr-perf-main", "check"]
@@ -626,7 +626,7 @@ timeout-seconds = 1800
 [[tools]]
 id = "component-timings"
 # Linux same-runner clocks; runs on main/bench while PRs stay fast with per-crate replays and DHAT allocations.
-groups = ["pr-perf-main", "bench"]
+groups = ["pr-perf-main", "benchmarks"]
 run = ["python3", "../../ci/scripts/checks/component_timings.py"]
 timeout-seconds = 7200
 [[tools]]
@@ -663,49 +663,49 @@ run = ["cargo", "doc", "--workspace", "--no-deps", "--all-features", "--locked"]
 timeout-seconds = 3600
 [[tools]]
 id = "cargo-clippy-default"
-groups = ["release-clippy"]
+groups = ["clippy-all"]
 # The same, with the default features: code a feature turns off is compiled and linted as a user builds it.
 run = ["bash", "-c", "set -o pipefail; clippy-sarif --version </dev/null >&2 && CARGO_BUILD_JOBS=6 cargo clippy --workspace --all-targets --locked --message-format=json -- --cap-lints warn | python3 ../../ci/scripts/checks/cargo_diagnostics.py | clippy-sarif"]
 output = "sarif"
 timeout-seconds = 3600
 [[tools]]
 id = "test-default"
-groups = ["release-tests", "default-tests", "cross-os", "test-default"]
+groups = ["workspace-tests", "default-tests", "cross-os", "test-default"]
 # Nextest runs libtest targets. BDD and doctests run in `test-bdd` and `<crate>/doc`.
 run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-default"]
 timeout-seconds = 3600
 [[tools]]
 id = "cargo-hack"
-groups = ["release-hack"]
+groups = ["hack"]
 # Each package with no features, each feature alone and the default: one of the slowest checks, so CI's.
 run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "hack"]
 timeout-seconds = 3600
 [[tools]]
 id = "cargo-dylint"
-groups = ["release-dylint"]
+groups = ["dylint"]
 run = ["bash", "-c", "set -o pipefail; cargo metadata --no-deps --locked --format-version 1 | jq -r '.packages[] | select(.publish != []) | \"--package=\" + .name' | xargs cargo dylint --path ../../tools/lints -- --all-targets --all-features --locked"]
 timeout-seconds = 3600
 [[tools]]
 id = "coverage"
-groups = ["release-coverage"]
+groups = ["coverage"]
 # Line coverage, a report with no threshold: the run fails only when a test does.
 run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "coverage"]
 timeout-seconds = 3600
 [[tools]]
 id = "cargo-msrv"
-groups = ["release-msrv"]
+groups = ["msrv"]
 # The declared `rust-version` checks the whole workspace: cargo-msrv reads it from the command line crate, the one every product has.
 run = ["cargo", "msrv", "verify", "--path", "crates/edges/cli", "--output-format", "minimal", "--", "cargo", "check", "--workspace", "--all-targets", "--all-features", "--locked"]
 timeout-seconds = 3600
 [[tools]]
 id = "smoke"
-groups = ["release-tests", "smoke"]
+groups = ["workspace-tests", "smoke"]
 # Build, install and run the CLI package and any npm and PyPI distributions in scratch directories.
 run = ["bash", "-c", "set -e; cargo test --locked --workspace --test smoke; if [ -f distribution/Cargo.toml ]; then cargo test --locked --manifest-path distribution/Cargo.toml --test npm --test pypi; fi"]
 timeout-seconds = 7200
 [[tools]]
 id = "fresh-resolution"
-groups = ["release-resolution"]
+groups = ["resolution"]
 # Build each published package with freshly resolved dependencies to catch reliance on the workspace lock.
 run = ["bash", "-c", "set -o pipefail; cargo metadata --no-deps --locked --format-version 1 | jq -r '.packages[] | select(.publish != []) | \"--package=\" + .name' | xargs cargo package --exclude-lockfile"]
 timeout-seconds = 7200
@@ -716,7 +716,7 @@ run = ["cargo", "test", "--release", "--locked", "-p", "idiomatic-sh-ryo-python"
 timeout-seconds = 1800
 [[tools]]
 id = "check-32bit"
-groups = ["nightly-32bit"]
+groups = ["32bit"]
 run = ["bash", "-c", "set -euo pipefail; installed=$(rustup target list --installed); grep -qxF wasm32-unknown-unknown <<< \"$installed\" || rustup target add wasm32-unknown-unknown; cargo check --target wasm32-unknown-unknown --locked --all-features --lib -p idiomatic-sh-ryo-table -p idiomatic-sh-ryo-store -p idiomatic-sh-ryo-column-pool -p idiomatic-sh-ryo-symbols -p idiomatic-sh-ryo-tree -p idiomatic-sh-ryo-relations -p idiomatic-sh-ryo-operators -p idiomatic-sh-ryo-ryoql -p idiomatic-sh-ryo-plan -p idiomatic-sh-ryo-programs"]
 timeout-seconds = 1800
 [[tools]]
@@ -728,67 +728,67 @@ tolerance-percent = { instructions = 2, l1-misses = 5, ll-misses = 5, estimated-
 timeout-seconds = 3600
 [[tools]]
 id = "bench"
-groups = ["bench"]
+groups = ["benchmarks"]
 run = ["bash", "-c", "set -euo pipefail; cargo fetch --locked; cp Cargo.lock ../../tools/perf/e2e-gate/runner/Cargo.lock; cargo run --release --offline --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml --features jemalloc --target-dir \"${CARGO_TARGET_DIR:-../../target}\" -- gate --nightly --report-dir ../../target/benchmark/e2e-gate"]
 timeout-seconds = 3600
 [[tools]]
 id = "mutants/table-storage"
-groups = ["nightly-mutants"]
+groups = ["mutants"]
 run = ["cargo", "mutants", "--in-place", "--package", "idiomatic-sh-ryo-table", "--package", "idiomatic-sh-ryo-store", "--package", "idiomatic-sh-ryo-column-pool", "--test-tool=nextest", "--timeout=60", "--build-timeout=300", "--cap-lints=true", "--cargo-arg=--locked", "--output", "target/checks/mutants/table-storage"]
 timeout-seconds = 10800
 [[tools]]
 id = "mutants/kernel-data"
-groups = ["nightly-mutants"]
+groups = ["mutants"]
 run = ["cargo", "mutants", "--in-place", "--package", "idiomatic-sh-ryo-symbols", "--package", "idiomatic-sh-ryo-tree", "--package", "idiomatic-sh-ryo-relations", "--test-tool=nextest", "--timeout=60", "--build-timeout=300", "--cap-lints=true", "--cargo-arg=--locked", "--output", "target/checks/mutants/kernel-data"]
 timeout-seconds = 10800
 [[tools]]
 id = "mutants/operators-1"
-groups = ["nightly-mutants"]
+groups = ["mutants"]
 run = ["cargo", "mutants", "--in-place", "--package", "idiomatic-sh-ryo-operators", "--shard", "1/3", "--sharding", "round-robin", "--test-tool=nextest", "--timeout=60", "--build-timeout=300", "--cap-lints=true", "--cargo-arg=--locked", "--output", "target/checks/mutants/operators-1"]
 timeout-seconds = 14400
 [[tools]]
 id = "mutants/operators-2"
-groups = ["nightly-mutants"]
+groups = ["mutants"]
 run = ["cargo", "mutants", "--in-place", "--package", "idiomatic-sh-ryo-operators", "--shard", "2/3", "--sharding", "round-robin", "--test-tool=nextest", "--timeout=60", "--build-timeout=300", "--cap-lints=true", "--cargo-arg=--locked", "--output", "target/checks/mutants/operators-2"]
 timeout-seconds = 14400
 [[tools]]
 id = "mutants/operators-3"
-groups = ["nightly-mutants"]
+groups = ["mutants"]
 run = ["cargo", "mutants", "--in-place", "--package", "idiomatic-sh-ryo-operators", "--shard", "3/3", "--sharding", "round-robin", "--test-tool=nextest", "--timeout=60", "--build-timeout=300", "--cap-lints=true", "--cargo-arg=--locked", "--output", "target/checks/mutants/operators-3"]
 timeout-seconds = 14400
 [[tools]]
 id = "mutants/ryoql-programs"
-groups = ["nightly-mutants"]
+groups = ["mutants"]
 run = ["cargo", "mutants", "--in-place", "--package", "idiomatic-sh-ryo-ryoql", "--package", "idiomatic-sh-ryo-programs", "--test-tool=nextest", "--timeout=60", "--build-timeout=300", "--cap-lints=true", "--cargo-arg=--locked", "--output", "target/checks/mutants/ryoql-programs"]
 timeout-seconds = 10800
 [[tools]]
 id = "mutants/plan"
-groups = ["nightly-mutants"]
+groups = ["mutants"]
 run = ["cargo", "mutants", "--in-place", "--package", "idiomatic-sh-ryo-plan", "--test-tool=nextest", "--timeout=60", "--build-timeout=300", "--cap-lints=true", "--cargo-arg=--locked", "--output", "target/checks/mutants/plan"]
 timeout-seconds = 14400
 [[tools]]
 id = "mutants/language"
-groups = ["nightly-mutants"]
+groups = ["mutants"]
 run = ["cargo", "mutants", "--in-place", "--package", "idiomatic-sh-ryo-language", "--test-tool=nextest", "--timeout=60", "--build-timeout=300", "--cap-lints=true", "--cargo-arg=--locked", "--output", "target/checks/mutants/language"]
 timeout-seconds = 10800
 [[tools]]
 id = "mutants/engine-1"
-groups = ["nightly-mutants"]
+groups = ["mutants"]
 run = ["cargo", "mutants", "--in-place", "--package", "idiomatic-sh-ryo-engine", "--shard", "1/2", "--sharding", "round-robin", "--test-tool=nextest", "--timeout=60", "--build-timeout=300", "--cap-lints=true", "--cargo-arg=--locked", "--output", "target/checks/mutants/engine-1"]
 timeout-seconds = 14400
 [[tools]]
 id = "mutants/engine-2"
-groups = ["nightly-mutants"]
+groups = ["mutants"]
 run = ["cargo", "mutants", "--in-place", "--package", "idiomatic-sh-ryo-engine", "--shard", "2/2", "--sharding", "round-robin", "--test-tool=nextest", "--timeout=60", "--build-timeout=300", "--cap-lints=true", "--cargo-arg=--locked", "--output", "target/checks/mutants/engine-2"]
 timeout-seconds = 14400
 [[tools]]
 id = "mutants/query"
-groups = ["nightly-mutants"]
+groups = ["mutants"]
 run = ["cargo", "mutants", "--in-place", "--package", "idiomatic-sh-ryo-query", "--test-tool=nextest", "--timeout=60", "--build-timeout=300", "--cap-lints=true", "--cargo-arg=--locked", "--output", "target/checks/mutants/query"]
 timeout-seconds = 14400
 [[tools]]
 id = "mutants/edges"
-groups = ["nightly-mutants"]
+groups = ["mutants"]
 run = ["cargo", "mutants", "--in-place", "--package", "idiomatic-sh-ryo-validate", "--package", "idiomatic-sh-ryo-sdk", "--package", "idiomatic-sh-ryo", "--test-tool=nextest", "--timeout=60", "--build-timeout=300", "--cap-lints=true", "--cargo-arg=--locked", "--output", "target/checks/mutants/edges"]
 timeout-seconds = 10800
 [[tools]]

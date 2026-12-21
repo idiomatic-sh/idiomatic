@@ -444,14 +444,13 @@ def test_profiles_install_only_their_declared_subsets() -> None:
     )
     assert pr_rust.archives == {"sccache"}
     assert not pr_rust.python_tools and not pr_rust.node_tools and not pr_rust.gh_extensions and not pr_rust.nightly
-    assert not install.PROFILES["release-pr"].archives
     assert install.PROFILES["full"].archives is None
     assert install.PROFILES["full"].nightly
 
 
 @pytest.mark.parametrize("profile, installed", [
     ("pr-crate", False),
-    ("pr-release-tests", False),
+    ("pr-tests", False),
     ("pr-cross", False),
     ("pr-cross-api", False),
     ("pr-cross-api", True),
@@ -571,9 +570,9 @@ def test_isolated_instrumentation_check_refuses_cargo_install_without_nightly_fl
     ("pr-crate", {"cargo-nextest"}, False),
     ("pr-cross", {"cargo-nextest"}, False),
     ("pr-cross-api", {"cargo-nextest", "cargo-semver-checks", "cargo-public-api"}, True),
-    ("pr-release-tests", {"hyperfine"}, False),
+    ("pr-tests", {"hyperfine"}, False),
     ("pr-coverage", {"cargo-nextest", "cargo-llvm-cov"}, False),
-    ("pr-release-gates", {"cargo-hack", "clippy-sarif"}, False),
+    ("pr-gates", {"cargo-hack", "clippy-sarif"}, False),
     ("pr-msrv", {"cargo-msrv"}, False),
     ("pr-perf", set(), False),
 ])
@@ -661,9 +660,9 @@ def check_selections(planner, name, product, profile, groups):
         return [(profile, "cross-os"), (profile + "-api", "cross-os,api")]
     if name == "check-perf":
         return [(profile, "pr-perf"), (profile, "pr-perf-main")]
-    if name == "check-release-gates":
-        return [(profile, suite) for suite in ("clippy", "release-clippy", "release-hack", "release-resolution")]
-    if name in {"check-release-tests", "crate"}:
+    if name == "check-gates":
+        return [(profile, suite) for suite in ("clippy", "clippy-all", "hack", "resolution")]
+    if name in {"check-tests", "crate"}:
         plan = planner.run(Request("workflow_dispatch", product))
         if name == "crate":
             return [(profile, row["groups"] + ",test-benches,test-bdd") for row in plan.shards()]

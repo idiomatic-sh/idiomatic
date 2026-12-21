@@ -88,7 +88,7 @@ This document scopes the full canonical Ryo engine redesign (`P0 -> P1 -> P2 -> 
    - Separate `rows` and `obligations` edges per logical `PlanNodeId` so `WithholdInput` suppresses file-local execution while cross-file scoped filtering still propagates faults.
    - CSE key includes `(fault_scope, completeness_scope, MayFault_order_class)` so shared nodes never leak partial evidence or alter fault order.
    - Explicit canonical `OrderSpec` for `EveryRow` (covering join occurrence order, union branch order, `NodeOrigin::InCell` sorting, and `answers::retain_candidates`), restored before any order-sensitive consumer.
-   - Zero `dyn`, zero `unsafe`, zero `#[allow]`/`#[expect]`, nominal ports passing `release-dylint` and `tm check`.
+   - Zero `dyn`, zero `unsafe`, zero `#[allow]`/`#[expect]`, nominal ports passing `dylint` and `tm check`.
 6. **Deleted legacy paths (~22k–45k LOC):** `prefix*`, `band*`, `selection_paths*`, `keyed`, `native_keyed`, `restricted`, `kernel_execution/{dispatch,probe,descent}`, `flat_eval`/`flat_rows` fallbacks, runtime dense/sparse lookup heuristics, the 5 antijoin strategies, and legacy carry/framing execution.
 
 ---

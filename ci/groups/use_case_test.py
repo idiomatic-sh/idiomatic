@@ -21,7 +21,7 @@ class FakeManifest(Manifest):
     def tools(self, product: str, group: str) -> tuple[str, ...]:
         if group not in self.declared[product]:
             return ()
-        if group == "nightly-mutants":
+        if group == "mutants":
             return ("mutants/core", "mutants/cli")
         return ("test-default", "smoke")
 
@@ -70,8 +70,8 @@ def test_nightly_rows_include_only_nightly_exclusive_checks() -> None:
     manifest = FakeManifest(
         {
             "ryo": every,
-            "tastemaker": every - {"bench", "cpu-instructions", "nightly-32bit"},
-            "asymptote": every - {"bench", "cpu-instructions", "nightly-32bit"},
+            "tastemaker": every - {"benchmarks", "cpu-instructions", "32bit"},
+            "asymptote": every - {"benchmarks", "cpu-instructions", "32bit"},
         },
         api_packages={"ryo": "idiomatic-sh-ryo-engine"},
     )
@@ -84,19 +84,19 @@ def test_nightly_rows_include_only_nightly_exclusive_checks() -> None:
         "root": ".",
     }
     assert all(row["root"] == f"projects/{row['product']}" for row in nightly[1:])
-    assert any(row["product"] == "ryo" and row["group"] == "bench" for row in nightly)
+    assert any(row["product"] == "ryo" and row["group"] == "benchmarks" for row in nightly)
     assert any(row["product"] == "ryo" and row["group"] == "cpu-instructions" and row["runner"] == "ubuntu-26.04-arm" for row in nightly)
-    assert any(row["label"] == "ryo-nightly-32bit" and row["group"] == "nightly-32bit" for row in nightly)
+    assert any(row["label"] == "ryo-32bit" and row["group"] == "32bit" for row in nightly)
     for prod in ("ryo", "tastemaker", "asymptote"):
-        mutant_tools = [row["tool"] for row in nightly if row["product"] == prod and row["group"] == "nightly-mutants"]
+        mutant_tools = [row["tool"] for row in nightly if row["product"] == prod and row["group"] == "mutants"]
         assert mutant_tools == ["mutants/core", "mutants/cli"]
-    assert not any(row["product"] in ("tastemaker", "asymptote") and row["group"] == "nightly-32bit" for row in nightly)
+    assert not any(row["product"] in ("tastemaker", "asymptote") and row["group"] == "32bit" for row in nightly)
     assert {g for row in nightly for g in row["group"].split(",")} == {
         "tool-audit",
-        "nightly-32bit",
+        "32bit",
         "cpu-instructions",
-        "bench",
-        "nightly-mutants",
+        "benchmarks",
+        "mutants",
     }
 
     single = UseCase(FakeManifest({"ryo": every, "tastemaker": every, "asymptote": every})).nightly_rows("ryo")

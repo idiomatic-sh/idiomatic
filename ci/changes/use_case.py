@@ -58,19 +58,17 @@ ROOT_ONLY_DIRS = (".agents", "docs")
 # Root checks cover these release/nightly CI jobs, workflow tests and workflows without running product builds.
 # Keep trailing slashes on directories and match files exactly so new CI paths stay shared by default.
 # Keep `ci/groups/` (feeds `ci/changes/composition.py`) and `ci/tag/` (feeds `PRODUCTS` and `sdk_api.py`) shared.
-ROOT_ONLY_CI_PREFIXES = ("ci/dispatch/", "ci/release/", "ci/release_pr/")
+ROOT_ONLY_CI_PREFIXES = ("ci/dispatch/", "ci/release/")
 ROOT_ONLY_CI_FILES = frozenset({
     "ci/workflows_test.py",
     ".github/actionlint.yaml",
     ".github/workflows/nightly.yml",
     ".github/workflows/release.yml",
-    ".github/workflows/release-pr.yml",
-    ".github/workflows/benchmarks.yml",
 })
 # Product-owned prefixes outside `projects/<product>/`: these route strictly to their owning product instead of `SHARED`.
 # General `tools/` paths (`tools/install.py`, `tools/lints/`, `tools/perf/instrumentation/`, `tools/perf/runners/`) remain `SHARED`.
 PRODUCT_SCOPED_PREFIXES = (("tools/perf/e2e-gate/", "ryo"),)
-BUILD_JOBS = ("check-dylint", "check-cross-os", "check-coverage", "check-release-gates", "check-release-tests", "check-msrv")
+BUILD_JOBS = ("check-dylint", "check-cross-os", "check-coverage", "check-gates", "check-tests", "check-msrv")
 DECIDED = ("check-lint", *BUILD_JOBS, "crate", "check-perf")
 # Products that declare a dedicated project-level `pr-perf` / `pr-perf-main` suite for `check-perf`.
 PERF_PRODUCTS = ("ryo",)

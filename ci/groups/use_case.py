@@ -5,7 +5,7 @@ A job that runs the same groups for every product asks each product for the ones
 group never leaves a check unseen; so are a product with no `asymptote.toml` and a product left with no group to run.
 On pull requests and manual dispatch, `check.yml` runs the full Linux suites and cross-OS
 `test-default` and `test-bdd`, plus `api` on macOS when applicable.
-`nightly.yml` runs only `tool-audit`, `nightly-32bit`, `cpu-instructions`, `bench` and `nightly-mutants`.
+`nightly.yml` runs only `tool-audit`, `32bit`, `cpu-instructions`, `benchmarks` and `mutants`.
 """
 
 from __future__ import annotations
@@ -19,12 +19,12 @@ if typing.TYPE_CHECKING:
     from ci.groups.manifest.interface import Manifest
 
 
-# Strictly nightly-only per-product rows; every PR/cross-OS/coverage/release check runs upfront in `check.yml`.
+# Only slow product suites run here. The merge gate runs in `check.yml`.
 NIGHTLY_ROWS: tuple[tuple[str, str, str], ...] = (
-    ("ubuntu-26.04", "nightly-32bit", "nightly-32bit"),
+    ("ubuntu-26.04", "32bit", "32bit"),
     ("ubuntu-26.04-arm", "cpu-instructions", "cpu-instructions"),
-    ("ubuntu-26.04", "bench", "bench"),
-    ("ubuntu-26.04", "nightly-mutants", "nightly-mutants"),
+    ("ubuntu-26.04", "benchmarks", "benchmarks"),
+    ("ubuntu-26.04", "mutants", "mutants"),
 )
 
 
@@ -87,17 +87,17 @@ class UseCase:
             for runner, groups_csv, label in NIGHTLY_ROWS:
                 requested = tuple(groups_csv.split(","))
                 matched = tuple(group for group in requested if group in kept)
-                if matched == ("nightly-mutants",):
-                    tools = self.manifest.tools(each, "nightly-mutants")
+                if matched == ("mutants",):
+                    tools = self.manifest.tools(each, "mutants")
                     if not tools or not all(tools) or len(tools) != len(set(tools)):
-                        raise Refused(f"{each} needs distinct tool ids in nightly-mutants")
+                        raise Refused(f"{each} needs distinct tool ids in mutants")
                     for tool in tools:
                         result.append(
                             {
                                 "label": f"{each}-{tool.replace('/', '-')}",
                                 "product": each,
                                 "runner": runner,
-                                "group": "nightly-mutants",
+                                "group": "mutants",
                                 "tool": tool,
                                 "root": f"projects/{each}",
                             }

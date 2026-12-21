@@ -127,7 +127,7 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "cargo-clippy-default"
-groups = ["release-clippy"]
+groups = ["clippy-all"]
 # The same, with the default features: code a feature turns off is compiled and linted as a user builds it.
 run = ["bash", "-c", "set -o pipefail; clippy-sarif --version </dev/null >&2 && CARGO_BUILD_JOBS=6 cargo clippy --workspace --all-targets --locked --message-format=json -- --cap-lints warn | python3 ../../ci/scripts/checks/cargo_diagnostics.py | clippy-sarif"]
 output = "sarif"
@@ -135,7 +135,7 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "test-default"
-groups = ["release-tests", "default-tests", "cross-os", "test-default"]
+groups = ["workspace-tests", "default-tests", "cross-os", "test-default"]
 # Tests are strictly pass or fail: no lock holds a failing test. nextest runs every libtest target; the BDD runners and the
 # doctests, which it cannot list, run in `test-bdd` and `test-doc`.
 run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "test-default"]
@@ -143,34 +143,34 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "cargo-hack"
-groups = ["release-hack"]
+groups = ["hack"]
 # Each package with no features, each feature alone and the default: one of the slowest checks, so CI's.
 run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "hack"]
 timeout-seconds = 3600
 
 [[tools]]
 id = "cargo-dylint"
-groups = ["release-dylint"]
+groups = ["dylint"]
 run = ["bash", "-c", "set -o pipefail; cargo metadata --no-deps --locked --format-version 1 | jq -r '.packages[] | select(.publish != []) | \"--package=\" + .name' | xargs cargo dylint --path ../../tools/lints -- --all-targets --all-features --locked"]
 timeout-seconds = 3600
 
 [[tools]]
 id = "coverage"
-groups = ["release-coverage"]
+groups = ["coverage"]
 # Line coverage, a report with no threshold: the run fails only when a test does.
 run = ["python3", "../../ci/scripts/checks/cargo_scope.py", "coverage"]
 timeout-seconds = 3600
 
 [[tools]]
 id = "cargo-msrv"
-groups = ["release-msrv"]
+groups = ["msrv"]
 # The declared `rust-version` checks the whole workspace: cargo-msrv reads it from the command line crate, the one every product has.
 run = ["cargo", "msrv", "verify", "--path", "cli", "--output-format", "minimal", "--", "cargo", "check", "--workspace", "--all-targets", "--all-features", "--locked"]
 timeout-seconds = 3600
 
 [[tools]]
 id = "smoke"
-groups = ["release-tests", "smoke"]
+groups = ["workspace-tests", "smoke"]
 # The crates.io package (the command line crate's `smoke` test) and, where `distribution/` holds them, the npm and PyPI
 # packages (the distribution crate's `npm` and `pypi` tests): each built, installed in a scratch directory and run.
 run = ["bash", "-c", "set -e; cargo test --locked --workspace --test smoke; if [ -f distribution/Cargo.toml ]; then cargo test --locked --manifest-path distribution/Cargo.toml --test npm --test pypi; fi"]
@@ -178,7 +178,7 @@ timeout-seconds = 7200
 
 [[tools]]
 id = "fresh-resolution"
-groups = ["release-resolution"]
+groups = ["resolution"]
 # Each published crate packaged without the workspace's Cargo.lock and built from its package: its dependencies resolve
 # fresh, as a user's `cargo install` or `cargo add` resolves them, so a crate that builds only against our lock is caught.
 run = ["bash", "-c", "set -o pipefail; cargo metadata --no-deps --locked --format-version 1 | jq -r '.packages[] | select(.publish != []) | \"--package=\" + .name' | xargs cargo package --exclude-lockfile"]
@@ -186,19 +186,19 @@ timeout-seconds = 7200
 
 [[tools]]
 id = "mutants/values"
-groups = ["nightly-mutants"]
+groups = ["mutants"]
 run = ["cargo", "mutants", "--package", "idiomatic-sh-asymptote-values", "--test-tool=nextest", "--timeout=60", "--build-timeout=300", "--cap-lints=true", "--cargo-arg=--locked", "--output", "target/checks/mutants/values"]
 timeout-seconds = 10800
 
 [[tools]]
 id = "mutants/core"
-groups = ["nightly-mutants"]
+groups = ["mutants"]
 run = ["cargo", "mutants", "--package", "idiomatic-sh-asymptote-core", "--test-tool=nextest", "--timeout=60", "--build-timeout=300", "--cap-lints=true", "--cargo-arg=--locked", "--output", "target/checks/mutants/core"]
 timeout-seconds = 10800
 
 [[tools]]
 id = "mutants/cli"
-groups = ["nightly-mutants"]
+groups = ["mutants"]
 run = ["cargo", "mutants", "--package", "idiomatic-sh-asymptote", "--test-tool=nextest", "--timeout=60", "--build-timeout=300", "--cap-lints=true", "--cargo-arg=--locked", "--output", "target/checks/mutants/cli"]
 timeout-seconds = 10800
 
