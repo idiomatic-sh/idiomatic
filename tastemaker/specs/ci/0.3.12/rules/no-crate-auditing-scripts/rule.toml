@@ -1,0 +1,88 @@
+description = "CI helper scripts must not duplicate Tastemaker's crate-role/AST checks or scrape rustdoc JSON or cargo-test contract receipts."
+why = "Crate-architecture enforcement belongs in Tastemaker rules and native Rust/Cargo checks. Python scripts under ci/src/ci/ are limited to minimal CI/release/reporting glue and must never import tree-sitter, parse tastemaker.toml or tastemaker.lock, invoke rustdoc --output-format=json / --document-private-items, or scrape RYO_CONTRACT_RECEIPTS / CONTRACT\\t lines from cargo test stderr."
+
+query = '''
+let imports = select file, span, target from "static-import" where matches(target, "^tree_sitter($|[._])");
+let import-hits = select file, span, target as token from imports;
+
+let strings = select file, span, text from "syntax-tree" where text != "" and matches(text, "(--output-format(=json|[[:space:]]+json)?|--document-private-items|RYO_CONTRACT_RECEIPTS|CONTRACT\\t|CONTRACT\t)");
+let string-hits = select file, span, text as token from strings;
+
+let manifests = select occurrence as id, file, span, value as token from "string-literal" where matches(value, "tastemaker[.](toml|lock)$");
+let operations = select occurrence as id from "static-call" where matches(target, "(^|[.])(open|read|read_text|read_bytes|Path|load|loads)$");
+let arguments = select a.expression as id from "call-argument" as a join operations as c on a.call = c.id;
+let references = select child as id from "semantic-child" where field = "value" or field = "right";
+let inputs = union(left=arguments, right=references);
+let accesses = select m.file as file, m.span as span, m.token as token from manifests as m join inputs as i on m.id = i.id;
+let forbidden = union(left=import-hits, right=string-hits);
+let hits = union(left=forbidden, right=accesses);
+emit hits subject "file" key("span", "token");
+'''
+
+[diagnostic]
+primary = "span"
+message = "CI script contains forbidden crate-auditing logic (`{token}`)"
+help = "Enforce Rust crate boundaries and contracts with Tastemaker rules or native Rust/Cargo checks instead of Python side-checkers."
+
+[given]
+include = ["src/ci/**/*.py"]
+exclude = ["src/ci/core/lint_architecture/outbound/compatibility/adapters/cargo/adapter.py"]
+
+[[scenarios]]
+id = "minimal-ci-glue-passes"
+scenario = "A minimal CI reporting or test-selection glue script passes."
+given.files."src/ci/core/checks/junit_run.py" = '''
+import subprocess
+import sys
+
+def main() -> int:
+    return subprocess.run(["pytest", *sys.argv[1:]]).returncode
+'''
+
+[[scenarios]]
+id = "crate-auditing-python-rejected"
+scenario = "Importing tree-sitter variants, parsing tastemaker.toml/lock, invoking rustdoc JSON (joined or split args), or scraping contract receipts is rejected even in test files."
+given.files."src/ci/core/checks/audit.py" = '''
+import tree_sitter_rust
+import tree_sitter_language_pack
+MANIFEST = "tastemaker.toml"
+LOCK = "tastemaker.lock"
+RUSTDOC = ["--output-format=json", "--output-format", "json", "--document-private-items"]
+RUSTDOC_SPACED = "--output-format json"
+RECEIPT_ENV = "RYO_CONTRACT_RECEIPTS"
+RECEIPT_PREFIX = "CONTRACT\t"
+'''
+given.files."src/ci/core/checks/audit_test.py" = '''
+import tree_sitter_languages
+'''
+then.findings = [
+  { path = "src/ci/core/checks/audit.py", line = 1 },
+  { path = "src/ci/core/checks/audit.py", line = 2 },
+  { path = "src/ci/core/checks/audit.py", line = 3 },
+  { path = "src/ci/core/checks/audit.py", line = 4 },
+  { path = "src/ci/core/checks/audit.py", line = 5 },
+  { path = "src/ci/core/checks/audit.py", line = 5 },
+  { path = "src/ci/core/checks/audit.py", line = 5 },
+  { path = "src/ci/core/checks/audit.py", line = 6 },
+  { path = "src/ci/core/checks/audit.py", line = 7 },
+  { path = "src/ci/core/checks/audit.py", line = 8 },
+  { path = "src/ci/core/checks/audit_test.py", line = 1 },
+]
+
+[[scenarios]]
+id = "path-routing"
+scenario = "Routing a path or comparing a cache key does not open a manifest."
+given.files."src/ci/core/planner/domain/paths/service.py" = """
+SHARED = ("tastemaker.toml", "tastemaker.lock")
+assert "tastemaker.lock" in cache_key
+"""
+
+[[scenarios]]
+id = "every-layer"
+scenario = "Opening an architecture manifest is forbidden outside adapters too."
+given.files."src/ci/cli/demo/command.py" = "read('tastemaker.toml')"
+given.files."src/ci/kernel/example/types.py" = "open('tastemaker.lock')"
+then.findings = [
+  { path = "src/ci/cli/demo/command.py", line = 1 },
+  { path = "src/ci/kernel/example/types.py", line = 1 },
+]

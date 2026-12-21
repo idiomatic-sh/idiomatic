@@ -3,7 +3,7 @@ from __future__ import annotations
 import typing
 from dataclasses import dataclass
 
-from ci.kernel.products.domain.types import ARCHITECTURE_PRODUCT, PRODUCTS
+from ci.kernel.products.domain.types import PRODUCTS
 
 if typing.TYPE_CHECKING:
     from ci.core.changed_scope.outbound.builds.interface import (
@@ -18,13 +18,13 @@ if typing.TYPE_CHECKING:
     )
 from ci.core.changed_scope.domain.changes.errors import Refused
 from ci.core.changed_scope.domain.changes.service import (
-    BUILD_JOBS,
-    PERF_PRODUCTS,
+    Scope,
     _match_prefix,
     _reverse_closure,
+    classify,
     documentation,
-    place,
-    shared,
+    harness_capability,
+    plan_checks,
 )
 from ci.core.changed_scope.domain.changes.types import CrateTarget, Plan, Request
 
@@ -40,77 +40,90 @@ class Service:
 
     def execute(self, request: Request) -> Plan:
         """What the run `request` describes checks."""
-        paths: tuple[str, ...] = ()
+        paths: list[str] = []
+        scopes = {Scope.ROOT}
+        harness_checks: set[str] = set()
         lint: set[str] = set()
-        full_checks: set[str] = set()
         directly_touched: set[str] = set()
         lock_products: set[str] = set()
-        reads = {product: self.builds.built_on(product) | self.manifest.named(product) for product in PRODUCTS}
         if request.event == "pull_request":
-            code = []
             for path in self.diff.paths(request.base):
-                owner = place(path)
+                shared, owner = classify(path)
+                scopes.add(shared)
+                if shared == Scope.CANARY and (capability := harness_capability(path)):
+                    harness_checks.add(capability)
+                if not owner:
+                    continue
                 if documentation(path):
-                    if owner and path.startswith("projects/"):
+                    if path.startswith("projects/"):
                         lint.add(owner)
                     continue
-                code.append(path)
-                if owner:
-                    directly_touched.add(owner)
-                    if path.endswith(".lock"):
-                        lock_products.add(owner)
-                elif path.startswith(f"{ARCHITECTURE_PRODUCT}/"):
-                    # All products lint shared definitions. Their owner also runs the full suite.
-                    lint.update(PRODUCTS)
-                    full_checks.add(ARCHITECTURE_PRODUCT)
-                elif path not in request.repository_inputs and shared(path):
-                    full_checks.update(PRODUCTS)
-            paths = tuple(code)
-            touched = full_checks | self.readers(directly_touched, reads)
-            products = tuple(product for product in PRODUCTS if product in touched)
-        elif request.event == "workflow_dispatch":
+                paths.append(path)
+                directly_touched.add(owner)
+                if path.endswith(".lock"):
+                    lock_products.add(owner)
+        elif request.event == "workflow_dispatch" and request.product:
             if request.product not in PRODUCTS:
                 raise Refused(f"{request.product!r} is not a product: {', '.join(PRODUCTS)}")
-            products = (request.product,)
+        elif request.event in ("workflow_dispatch", "push"):
+            scopes.add(Scope.FULL)
         else:
             raise Refused(f"{request.event} starts no verification")
 
-        crates: list[CrateTarget] = []
-        selected_products = set(products)
-        for product in products:
-            pulled_by_reader = bool(reads[product] & selected_products)
-            if product in full_checks or product not in directly_touched or pulled_by_reader:
-                crates.extend(CrateTarget(product, short) for short, _ in self.manifest.crates(product))
-            else:
-                crates.extend(self.affected_crates(product, paths))
+        scope = max(scopes)
+        narrow = set()
+        if scope == Scope.FULL:
+            products = PRODUCTS
+        elif request.event == "workflow_dispatch":
+            products = (request.product,)
+        elif directly_touched:
+            reads = {product: self.builds.built_on(product) | self.manifest.named(product) for product in PRODUCTS}
+            touched = self.readers(directly_touched, reads)
+            products = tuple(product for product in PRODUCTS if product in touched)
+            # A reader checks its entire workspace even when it also has a direct edit.
+            narrow = {product for product in directly_touched if not reads[product] & touched}
+        else:
+            products = ()
 
-        perf_products = tuple(product for product in products if product in PERF_PRODUCTS)
-        lint_only = tuple(product for product in PRODUCTS if product in lint and product not in selected_products)
-        skips = [] if products or lint_only else ["lint"]
-        if not products:
-            skips.extend(BUILD_JOBS)
-        elif not crates:
-            skips.extend(("cross-os", "coverage"))
-        if not crates:
-            skips.append("crate")
-        if not perf_products:
-            skips.append("performance")
-        return Plan(products, tuple(crates), perf_products, tuple(skips), lint_only, frozenset(lock_products))
+        affected = []
+        canaries = []
+        for product in PRODUCTS:
+            if product in narrow:
+                affected.extend(self.affected_crates(product, tuple(paths)))
+            elif product in products:
+                affected.extend(CrateTarget(product, short) for short, _ in self.manifest.crates(product))
+            if scope == Scope.CANARY:
+                declared = self.manifest.crates(product)
+                if not declared:
+                    raise Refused(f"{product} declares no canary crate")
+                first, _ = declared[0]
+                canaries.append(CrateTarget(product, first))
 
-    def crate_rows(self, plan: Plan) -> list[dict[str, str | bool]]:
+        return plan_checks(
+            scopes,
+            products,
+            tuple(affected),
+            tuple(canaries),
+            lint,
+            frozenset(lock_products),
+            frozenset(harness_checks),
+        )
+
+    def crate_rows(self, crates: tuple[CrateTarget, ...]) -> list[dict[str, str | bool]]:
         """All crate matrices use the same rows. Choose one cache writer per product and macOS tool profile."""
-        packages = {product: dict(self.manifest.crates(product)) for product in plan.products}
-        api = {product: self.groups.api_package(product) for product in plan.products}
+        products = {item.product for item in crates}
+        packages = {product: dict(self.manifest.crates(product)) for product in products}
+        api = {product: self.groups.api_package(product) for product in products}
         seen_products = set()
         seen_profiles = set()
         rows = []
-        for item, shard in zip(plan.crates, plan.shards(), strict=True):
+        for item in crates:
             package = packages[item.product][item.crate]
             macos = "cross-os,api" if package == api[item.product] else "cross-os"
             profile = (item.product, macos)
             rows.append(
                 {
-                    **shard,
+                    **item.shard(),
                     "package": package,
                     "macos_groups": macos,
                     "first": item.product not in seen_products,
@@ -121,22 +134,19 @@ class Service:
             seen_profiles.add(profile)
         return rows
 
+    def msrv_rows(self, plan: Plan) -> list[dict[str, str]]:
+        return [{"product": product, "msrv": self.builds.msrv(product)} for product in plan.msrv_products]
+
     def workspace_rows(self, plan: Plan) -> list[dict[str, str]]:
-        """Scope packages to a strict subset for release gates while keeping MSRV workspace-wide."""
+        """Scope packages to a strict subset for release gates."""
         rows = []
         for product in plan.products:
             declared = dict(self.manifest.crates(product))
-            affected = [item.crate for item in plan.crates if item.product == product]
+            affected = [item.crate for item in plan.affected_crates if item.product == product]
             packages = []
             if product not in plan.lock_products and len(affected) < len(declared):
                 packages = [declared[crate] for crate in affected]
-            rows.append(
-                {
-                    "product": product,
-                    "msrv": self.builds.msrv(product),
-                    "packages": ",".join(packages),
-                }
-            )
+            rows.append({"product": product, "packages": ",".join(packages)})
         return rows
 
     def release_test_rows(self, plan: Plan) -> list[dict[str, str]]:
@@ -147,7 +157,7 @@ class Service:
             if self.groups.tools(product, "smoke"):
                 suites.append("smoke")
             memory = set(self.groups.tools(product, "memory"))
-            for item in plan.crates:
+            for item in plan.affected_crates:
                 if not memory:
                     break
                 if item.product == product:

@@ -7,5 +7,4 @@ def test_contract():
         factory.new(),
         ("check-lint", "crate"),
         "ubuntu-26.04-arm",
-        {".github/actionlint.yaml", ".github/workflows/nightly.yml", ".github/workflows/release.yml"},
     )

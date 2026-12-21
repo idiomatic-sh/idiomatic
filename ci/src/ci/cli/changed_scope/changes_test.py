@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 
 from ci.cli.changed_scope import command, composition
 from ci.core.changed_scope.application.changes.service_test import (
@@ -33,23 +34,31 @@ def test_a_pull_request_s_products_and_skips_are_printed(capsys, monkeypatch) ->
     assert printed.splitlines() == [
         "products=[]",
         "lint_products=[]",
+        "architecture_products=[]",
         "workspaces=[]",
+        "msrv=[]",
         "release_tests=[]",
         "crates=[]",
+        "cross_os=[]",
+        "coverage=[]",
         "perf_products=[]",
-        'skips=["check-lint","check-architecture","check-cross-os","check-coverage","check-gates","check-tests","check-msrv","crate","check-perf"]',
+        'skips=["check-lint","check-architecture","check-cross-os","check-cross-os-macos","check-coverage","check-gates","check-tests","check-msrv","crate","check-perf"]',
     ]
 
 
 def test_product_prose_reaches_only_the_lint_matrix(capsys, monkeypatch) -> None:
     monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
     assert run(["--event=pull_request"], job("projects/ryo/docs/guide.md")) == 0
-    assert capsys.readouterr().out.splitlines()[:6] == [
+    assert capsys.readouterr().out.splitlines()[:10] == [
         "products=[]",
         'lint_products=["ryo"]',
+        "architecture_products=[]",
         "workspaces=[]",
+        "msrv=[]",
         "release_tests=[]",
         "crates=[]",
+        "cross_os=[]",
+        "coverage=[]",
         "perf_products=[]",
     ]
 
@@ -59,15 +68,20 @@ def test_a_ryo_only_pull_request_selects_only_affected_ryo_crates(capsys, monkey
     assert run(["--event=pull_request", "--product="], job("projects/ryo/crates/engine/src/lib.rs")) == 0
     printed, said = capsys.readouterr()
     assert said == ""
+    rows = (
+        '[{"product":"ryo","groups":"crate/engine","package":"idiomatic-sh-ryo-engine","macos_groups":"cross-os","first":true,"macos_writer":true},'
+        '{"product":"ryo","groups":"crate/sdk","package":"idiomatic-sh-ryo-sdk","macos_groups":"cross-os","first":false,"macos_writer":false}]'
+    )
     assert printed.splitlines() == [
         'products=["ryo"]',
         'lint_products=["ryo"]',
-        'workspaces=[{"product":"ryo","msrv":"1.97","packages":"idiomatic-sh-ryo-engine,idiomatic-sh-ryo-sdk"}]',
+        'architecture_products=["ryo"]',
+        'workspaces=[{"product":"ryo","packages":"idiomatic-sh-ryo-engine,idiomatic-sh-ryo-sdk"}]',
+        'msrv=[{"product":"ryo","msrv":"1.97"}]',
         'release_tests=[{"product":"ryo","suite":"documentation"}]',
-        (
-            'crates=[{"product":"ryo","groups":"crate/engine","package":"idiomatic-sh-ryo-engine","macos_groups":"cross-os","first":true,"macos_writer":true},'
-            '{"product":"ryo","groups":"crate/sdk","package":"idiomatic-sh-ryo-sdk","macos_groups":"cross-os","first":false,"macos_writer":false}]'
-        ),
+        "crates=" + rows,
+        "cross_os=" + rows,
+        "coverage=" + rows,
         'perf_products=["ryo"]',
         "skips=[]",
     ]
@@ -78,16 +92,21 @@ def test_on_github_actions_they_are_the_step_s_outputs(tmp_path, monkeypatch) ->
     output.write_text("before=1\n")
     monkeypatch.setenv("GITHUB_OUTPUT", str(output))
     assert run(["--event=workflow_dispatch", "--product=tastemaker"], job()) == 0
+    rows = (
+        '[{"product":"tastemaker","groups":"crate/core","package":"idiomatic-sh-tastemaker-core","macos_groups":"cross-os","first":true,"macos_writer":true},'
+        '{"product":"tastemaker","groups":"crate/cli","package":"idiomatic-sh-tastemaker","macos_groups":"cross-os","first":false,"macos_writer":false}]'
+    )
     assert output.read_text().splitlines() == [
         "before=1",
         'products=["tastemaker"]',
         'lint_products=["tastemaker"]',
-        'workspaces=[{"product":"tastemaker","msrv":"1.97","packages":""}]',
+        'architecture_products=["tastemaker"]',
+        'workspaces=[{"product":"tastemaker","packages":""}]',
+        'msrv=[{"product":"tastemaker","msrv":"1.97"}]',
         'release_tests=[{"product":"tastemaker","suite":"documentation"},{"product":"tastemaker","suite":"smoke"}]',
-        (
-            'crates=[{"product":"tastemaker","groups":"crate/core","package":"idiomatic-sh-tastemaker-core","macos_groups":"cross-os","first":true,"macos_writer":true},'
-            '{"product":"tastemaker","groups":"crate/cli","package":"idiomatic-sh-tastemaker","macos_groups":"cross-os","first":false,"macos_writer":false}]'
-        ),
+        "crates=" + rows,
+        "cross_os=" + rows,
+        "coverage=" + rows,
         "perf_products=[]",
         'skips=["check-perf"]',
     ]
@@ -99,7 +118,7 @@ def test_a_refused_request_exits_2_and_writes_no_output(tmp_path, capsys, monkey
     assert run(["--event=pull_request"], job("unknown/guide.md")) == 2
     assert capsys.readouterr() == (
         "",
-        "changes: unknown/guide.md is neither shared nor the root's alone: name it in SHARED or ROOT_ONLY of ci/src/ci/core/changed_scope/domain/changes/service.py\n",
+        "changes: unknown/guide.md has no verification scope: classify it in ci/src/ci/core/changed_scope/domain/changes/service.py\n",
     )
     assert not output.exists()
 
@@ -129,11 +148,39 @@ def parse(argv):
     return command.parse_changes(parser.parse_args(argv))
 
 
-def test_repository_inputs_preserve_product_scope(capsys, monkeypatch):
+def test_workflows_add_canaries_without_claiming_release_or_coverage(capsys, monkeypatch):
     monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
-    member = "projects/ryo/crates/edges/sdk/src/lib.rs"
-    assert run(["--event=pull_request"], job(member)) == 0
-    expected = capsys.readouterr().out
     for path in (".github/workflows/release.yml", ".github/workflows/nightly.yml", ".github/actionlint.yaml"):
-        assert run(["--event=pull_request"], job(member, path)) == 0
-        assert capsys.readouterr().out == expected
+        assert run(["--event=pull_request"], job(path)) == 0
+        outputs = dict(line.split("=", 1) for line in capsys.readouterr().out.splitlines())
+        assert outputs["products"] == outputs["coverage"] == outputs["workspaces"] == "[]"
+        assert outputs["cross_os"] == outputs["crates"]
+        assert outputs["architecture_products"] == outputs["lint_products"] == '["ryo","tastemaker","asymptote"]'
+        assert [row["groups"] for row in json.loads(outputs["crates"])] == ["crate/table", "crate/core", "crate/core"]
+        assert json.loads(outputs["skips"]) == [
+            "check-coverage",
+            "check-gates",
+            "check-tests",
+            "check-msrv",
+            "check-perf",
+        ]
+
+
+def test_shared_replays_stay_on_linux_when_capabilities_also_change(capsys, monkeypatch):
+    monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
+    paths = (
+        "tastemaker/specs/ci/0.3.12/spec.toml",
+        "ci/src/ci/core/coverage/__init__.py",
+        "ci/src/ci/core/msrv/__init__.py",
+        "ci/src/ci/core/performance/__init__.py",
+    )
+    assert run(["--event=pull_request"], job(*paths)) == 0
+    outputs = {
+        name: json.loads(value) for name, value in (line.split("=", 1) for line in capsys.readouterr().out.splitlines())
+    }
+    assert outputs["products"] == outputs["workspaces"] == outputs["release_tests"] == []
+    assert [row["product"] for row in outputs["msrv"]] == ["ryo", "tastemaker", "asymptote"]
+    assert outputs["perf_products"] == ["ryo"]
+    assert outputs["coverage"] == outputs["cross_os"] == outputs["crates"][:3]
+    assert [row["package"] for row in outputs["crates"][3:]] == ["idiomatic-sh-tastemaker"]
+    assert outputs["skips"] == ["check-gates", "check-tests"]

@@ -3,4 +3,4 @@ from .fake import FakeMatrix
 
 
 def test_contract():
-    contract.check(FakeMatrix(), ("lint", "crate"), "local", {"settings"})
+    contract.check(FakeMatrix(), ("lint", "crate"), "local")

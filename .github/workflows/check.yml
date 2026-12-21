@@ -4,20 +4,16 @@ name: check
 on:
   pull_request:
     types: [opened, synchronize, reopened, edited, ready_for_review]
+  push:
+    branches: [main]
   workflow_dispatch:
-    inputs:
-      product:
-        description: The one product this run checks
-        type: choice
-        required: true
-        options: [ryo, tastemaker, asymptote]
 permissions:
   contents: read
 env:
   UV_NO_DEV: "1"
   NEXTEST_PROFILE: ci
 concurrency:
-  group: check-${{ github.event.pull_request.number || github.ref }}-${{ inputs.product }}
+  group: check-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 jobs:
   changes:
@@ -26,9 +22,13 @@ jobs:
     outputs:
       products: ${{ steps.changes.outputs.products }}
       lint_products: ${{ steps.changes.outputs.lint_products }}
+      architecture_products: ${{ steps.changes.outputs.architecture_products }}
       workspaces: ${{ steps.changes.outputs.workspaces }}
+      msrv: ${{ steps.changes.outputs.msrv }}
       release_tests: ${{ steps.changes.outputs.release_tests }}
       crates: ${{ steps.changes.outputs.crates }}
+      cross_os: ${{ steps.changes.outputs.cross_os }}
+      coverage: ${{ steps.changes.outputs.coverage }}
       perf_products: ${{ steps.changes.outputs.perf_products }}
       skips: ${{ steps.changes.outputs.skips }}
     steps:
@@ -39,9 +39,8 @@ jobs:
       - id: changes
         env:
           PYTHONPATH: ci/src
-          INPUT_PRODUCT: ${{ inputs.product }}
           BASE_REF: ${{ github.base_ref }}
-        run: python3 -m ci.cli changed_scope changes --event=${{ github.event_name }} --product="$INPUT_PRODUCT" --base="$BASE_REF"
+        run: python3 -m ci.cli changed_scope changes --event=${{ github.event_name }} --base="$BASE_REF"
   pull-request:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-26.04
@@ -163,7 +162,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        product: ${{ fromJSON(needs.changes.outputs.products) }}
+        product: ${{ fromJSON(needs.changes.outputs.architecture_products) }}
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -189,7 +188,7 @@ jobs:
       - run: uv run --script tools/install.py --profile pr-dylint --no-build
         env:
           GH_TOKEN: ${{ github.token }}
-      - if: matrix.product == fromJSON(needs.changes.outputs.products)[0] && steps.cargo_bin_cache.outputs.cache-hit != 'true'
+      - if: matrix.product == fromJSON(needs.changes.outputs.architecture_products)[0] && steps.cargo_bin_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -198,7 +197,7 @@ jobs:
             ~/.cargo/.crates2.json
           key: cargo-bin-pr-dylint-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml', 'tools/lints/Cargo.toml') }}
       - name: Cache dylint driver and lint library
-        if: matrix.product == fromJSON(needs.changes.outputs.products)[0]
+        if: matrix.product == fromJSON(needs.changes.outputs.architecture_products)[0]
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -210,7 +209,7 @@ jobs:
           restore-keys: |
             dylint-lib-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/lints/rust-toolchain.toml') }}-
       - name: Restore dylint driver and lint library cache
-        if: matrix.product != fromJSON(needs.changes.outputs.products)[0]
+        if: matrix.product != fromJSON(needs.changes.outputs.architecture_products)[0]
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -244,8 +243,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        crate: ${{ fromJSON(needs.changes.outputs.crates) }}
-        runner: [ubuntu-26.04-arm, macos-26, windows-2025]
+        crate: ${{ fromJSON(needs.changes.outputs.cross_os) }}
+        runner: [ubuntu-26.04-arm, windows-2025]
     runs-on: ${{ matrix.runner }}
     defaults:
       run:
@@ -291,26 +290,99 @@ jobs:
             ~/.cargo/bin
             ~/.cargo/.crates.toml
             ~/.cargo/.crates2.json
-          key: cargo-bin-pr-cross-${{ matrix.crate.product }}-${{ matrix.runner == 'macos-26' && contains(matrix.crate.macos_groups, ',api') }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml', 'tastemaker.toml') }}
+          key: cargo-bin-pr-cross-${{ matrix.crate.product }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml', 'tastemaker.toml') }}
       - run: uv run --script tools/install.py --profile pr-cross --no-build
         env:
-          API: ${{ matrix.runner == 'macos-26' && contains(matrix.crate.macos_groups, ',api') }}
           GH_TOKEN: ${{ github.token }}
-      - if: ((matrix.runner == 'macos-26' && matrix.crate.macos_writer) || (matrix.runner != 'macos-26' && matrix.crate.first)) && steps.cargo_bin_cache.outputs.cache-hit != 'true'
+      - if: matrix.crate.first && steps.cargo_bin_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/bin
             ~/.cargo/.crates.toml
             ~/.cargo/.crates2.json
-          key: cargo-bin-pr-cross-${{ matrix.crate.product }}-${{ matrix.runner == 'macos-26' && contains(matrix.crate.macos_groups, ',api') }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml', 'tastemaker.toml') }}
+          key: cargo-bin-pr-cross-${{ matrix.crate.product }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml', 'tastemaker.toml') }}
       - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: require('./.github/scripts/sccache-gha.js')
       - env:
           PRODUCT: ${{ matrix.crate.product }}
           CI_PACKAGES: ${{ matrix.crate.package }}
-          CHECK_GROUPS: ${{ matrix.runner == 'macos-26' && matrix.crate.macos_groups || 'cross-os' }}
+          CHECK_GROUPS: cross-os
+        run: uv run --project ci --locked ci acceptance_test suite --hosted --timings --root "projects/$PRODUCT" --groups "$CHECK_GROUPS"
+  # Limit simultaneous requests for hosted macOS runners while retaining one job per crate.
+  check-cross-os-macos:
+    name: check-cross-os-macos (${{ matrix.crate.package }})
+    needs: changes
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !contains(fromJSON(needs.changes.outputs.skips), 'check-cross-os-macos')
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        crate: ${{ fromJSON(needs.changes.outputs.cross_os) }}
+    runs-on: macos-26
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        if: matrix.crate.product == 'tastemaker' && matrix.crate.groups == 'crate/cli'
+        with:
+          node-version: "24.22.2"
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        if: matrix.crate.product == 'tastemaker' && matrix.crate.groups == 'crate/cli'
+        with:
+          go-version: "1.26.5"
+          cache: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12.10"
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        with:
+          version: "0.13.8"
+          enable-cache: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        env:
+          RUSTC_WRAPPER: ""  # Cargo metadata runs before the tool installer.
+        with:
+          cache-bin: false
+          cache-workspace-crates: true
+          shared-key: ${{ runner.os }}-${{ runner.arch }}-${{ matrix.crate.product }}
+          add-job-id-key: false
+          save-if: ${{ matrix.crate.first }}
+          workspaces: projects/${{ matrix.crate.product }} -> ../../target
+      - id: cargo_bin_cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/bin
+            ~/.cargo/.crates.toml
+            ~/.cargo/.crates2.json
+          key: cargo-bin-pr-cross-${{ matrix.crate.product }}-${{ contains(matrix.crate.macos_groups, ',api') }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml', 'tastemaker.toml') }}
+      - run: uv run --script tools/install.py --profile pr-cross --no-build
+        env:
+          API: ${{ contains(matrix.crate.macos_groups, ',api') }}
+          GH_TOKEN: ${{ github.token }}
+      - if: matrix.crate.macos_writer && steps.cargo_bin_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/bin
+            ~/.cargo/.crates.toml
+            ~/.cargo/.crates2.json
+          key: cargo-bin-pr-cross-${{ matrix.crate.product }}-${{ contains(matrix.crate.macos_groups, ',api') }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml', 'tastemaker.toml') }}
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: require('./.github/scripts/sccache-gha.js')
+      - env:
+          PRODUCT: ${{ matrix.crate.product }}
+          CI_PACKAGES: ${{ matrix.crate.package }}
+          CHECK_GROUPS: ${{ matrix.crate.macos_groups }}
         run: uv run --project ci --locked ci acceptance_test suite --hosted --timings --root "projects/$PRODUCT" --groups "$CHECK_GROUPS"
   check-coverage:
     name: check-coverage (${{ matrix.package }})
@@ -319,7 +391,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(needs.changes.outputs.crates) }}
+        include: ${{ fromJSON(needs.changes.outputs.coverage) }}
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -515,7 +587,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(needs.changes.outputs.workspaces) }}
+        include: ${{ fromJSON(needs.changes.outputs.msrv) }}
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -551,7 +623,7 @@ jobs:
       - run: uv run --script tools/install.py --profile pr-msrv --no-build
         env:
           GH_TOKEN: ${{ github.token }}
-      - if: matrix.product == fromJSON(needs.changes.outputs.workspaces)[0].product && steps.cargo_bin_cache.outputs.cache-hit != 'true'
+      - if: matrix.product == fromJSON(needs.changes.outputs.msrv)[0].product && steps.cargo_bin_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -696,12 +768,12 @@ jobs:
           PRODUCT: ${{ matrix.product }}
         run: uv run --project ci --locked ci performance suite --hosted --timings --root "projects/$PRODUCT" --groups ${{ github.event_name == 'pull_request' && 'pr-perf --diff "origin/$BASE_REF"' || 'pr-perf-main' }}
   gate:
-    needs: [changes, pull-request, root, check-lint, check-architecture, check-cross-os, check-coverage, check-gates, check-tests, check-msrv, crate, check-perf]
+    needs: [changes, pull-request, root, check-lint, check-architecture, check-cross-os, check-cross-os-macos, check-coverage, check-gates, check-tests, check-msrv, crate, check-perf]
     if: always()
     runs-on: ubuntu-26.04
     steps:
       # A draft skips required dependencies including changes, so the gate fails with no allowed skips.
-      # Release reads this successful step through the workflow jobs API. Exclude lint-only products.
+      # Release reads this successful step through the workflow jobs API. Exclude products checked only by lint, architecture or canaries.
       - name: Verified products ${{ needs.changes.outputs.products }}
         uses: re-actors/alls-green@b5b5b37504aa4183270bd3d855c52a67f212be35 # v1.3.0
         with:

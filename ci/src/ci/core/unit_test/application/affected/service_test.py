@@ -38,6 +38,8 @@ def test_selected_dependents_run_once_and_publish_failure():
         ("ci/pyproject.toml", "workspace"),
         ("ci/uv.lock", "workspace"),
         ("ci/src/ci/kernel/products/domain/types.py", "workspace"),
+        ("ci/src/ci/core/coverage/application/measurement/service_test.py", "skip"),
+        ("ci/src/ci/cli/changed_scope/changes_test.py", "skip"),
         ("ci/src/ci/cli/release/command.py", "skip"),
         ("ci/src/ci/core/release/application/tag/service.py", "skip"),
         ("projects/demo/docs/readme.md", "skip"),

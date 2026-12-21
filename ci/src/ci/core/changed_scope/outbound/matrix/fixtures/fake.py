@@ -4,13 +4,12 @@ from ..types import Rows
 
 
 class FakeMatrix(MatrixOutboundPort):
-    def repository_inputs(self) -> frozenset[str]:
-        return frozenset({"settings"})
-
     def jobs(self, operations: tuple[str, ...]) -> tuple[str, ...]:
-        if any(name not in {"lint", "crate"} for name in operations):
-            raise MatrixError("Unsupported operation")
-        return operations
+        jobs = {"lint": ("lint",), "crate": ("crate",), "cross-os": ("check-cross-os", "check-cross-os-macos")}
+        try:
+            return tuple(job for operation in operations for job in jobs[operation])
+        except KeyError as error:
+            raise MatrixError("Unsupported operation") from error
 
     def suites(self, rows: Rows) -> Rows:
         if any(row["architecture"] != "arm64" for row in rows):

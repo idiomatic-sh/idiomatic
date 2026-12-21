@@ -725,6 +725,8 @@ def required_binaries(tool: dict) -> set[str]:
 
 def check_selections(planner, name, product, profile, groups, job):
     if name == "check-cross-os":
+        return [(profile, "cross-os")]
+    if name == "check-cross-os-macos":
         # Exercise the API-enabled macOS row even before a workspace opts in.
         return [(profile, "cross-os"), (profile + "-api", "cross-os,api")]
     if name == "check-perf":

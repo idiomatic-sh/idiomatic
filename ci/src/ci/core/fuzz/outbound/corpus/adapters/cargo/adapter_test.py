@@ -64,9 +64,7 @@ def test_uses_pinned_nightly_per_target_and_reuses_corpus(product, monkeypatch, 
         (101, None, 101),
     ],
 )
-def test_crashes_and_process_failures_are_independently_fatal(
-    product, monkeypatch, capsys, status, filename, expected
-):
+def test_crashes_and_process_failures_are_independently_fatal(product, monkeypatch, capsys, status, filename, expected):
     artifact = product / "artifacts/first" / filename if filename else None
 
     def run(command, *, check):

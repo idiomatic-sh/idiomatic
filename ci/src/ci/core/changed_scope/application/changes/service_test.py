@@ -8,7 +8,7 @@ import pytest
 
 from ci.core.changed_scope.application.changes.service import Service
 from ci.core.changed_scope.domain.changes.errors import Refused
-from ci.core.changed_scope.domain.changes.service import DECIDED, shared
+from ci.core.changed_scope.domain.changes.service import DECIDED
 from ci.core.changed_scope.domain.changes.types import CrateTarget, Plan, Request
 from ci.core.changed_scope.outbound.builds.fixtures.fake import (
     FakeBuilds,
@@ -53,11 +53,18 @@ def test_a_change_to_root_only_documents_runs_no_products() -> None:
         "ci/src/ci/core/release/inbound/use_cases/dispatch/use_case.py",
         "ci/src/ci/core/release/outbound/publish/adapters/cargo/adapter.py",
         "ci/src/ci/core/changed_scope/workflows_test.py",
+        "ci/src/ci/cli/changed_scope/changes_test.py",
+        "ci/tests/example.py",
+        "ci/tastemaker/package.toml",
+        "ci/src/ci/core/coverage/application/measurement/service_test.py",
+        "tastemaker/benchmarks/CHANGELOG.md",
+        "tastemaker/specs/ci/0.3.12/CHANGELOG.md",
+        "tastemaker.lock",
+        ".vale.ini",
     ],
 )
 def test_root_only_ci_paths_skip_product_jobs_and_preserve_crate_scope(path: str) -> None:
-    assert not shared(path)
-    assert pull_request(path) == Plan(products=(), crates=(), perf_products=(), skips=DECIDED)
+    assert pull_request(path) == Plan(products=(), affected_crates=(), perf_products=(), skips=DECIDED)
     cli = "projects/ryo/crates/edges/sdk/src/lib.rs"
     assert pull_request(path, cli) == pull_request(cli)
 
@@ -174,14 +181,6 @@ def test_the_readers_are_closed_over_local_builds_and_manifest_targets() -> None
 @pytest.mark.parametrize(
     "path",
     [
-        ".github/workflows/check.yml",
-        ".github/scripts/sccache-gha.js",
-        "ci/src/ci/core/changed_scope/domain/changes/service.py",
-        "ci/src/ci/core/changed_scope/outbound/suites/adapters/file/adapter.py",
-        "ci/src/ci/kernel/products/domain/types.py",
-        "ci/src/ci/kernel/packages/adapters/cargo/adapter.py",
-        "ci/release_tools/command.py",
-        ".github/workflows/nightly.yml.bak",
         "tools/install.py",
         "tools/lints/src/lib.rs",
         "tools/perf/instrumentation/interface/src/lib.rs",
@@ -192,13 +191,9 @@ def test_the_readers_are_closed_over_local_builds_and_manifest_targets() -> None
         "rustfmt.toml",
         ".gitattributes",
         ".gitignore",
-        "tastemaker.toml",
-        "tastemaker.lock",
-        "asymptote.toml",
     ],
 )
 def test_a_shared_path_checks_every_product_and_crate(path: str) -> None:
-    assert shared(path)
     plan = pull_request(path)
     assert plan.products == ("ryo", "tastemaker", "asymptote")
     assert plan.crates == (
@@ -219,7 +214,7 @@ def test_a_shared_path_checks_every_product_and_crate(path: str) -> None:
     [
         (
             "unknown/guide.md",
-            "unknown/guide.md is neither shared nor the root's alone: name it in SHARED or ROOT_ONLY of ci/src/ci/core/changed_scope/domain/changes/service.py",
+            "unknown/guide.md has no verification scope: classify it in ci/src/ci/core/changed_scope/domain/changes/service.py",
         ),
         (
             "projects/nope/docs/file.md",
@@ -232,7 +227,7 @@ def test_a_shared_path_checks_every_product_and_crate(path: str) -> None:
         ("projects/ryo", "projects/ryo is in no product's directory: ryo, tastemaker, asymptote"),
         (
             "README.md/x",
-            "README.md/x is neither shared nor the root's alone: name it in SHARED or ROOT_ONLY of ci/src/ci/core/changed_scope/domain/changes/service.py",
+            "README.md/x has no verification scope: classify it in ci/src/ci/core/changed_scope/domain/changes/service.py",
         ),
     ],
 )
@@ -242,9 +237,9 @@ def test_a_path_no_list_names_is_refused_not_guessed(path: str, refusal: str) ->
     assert str(refused.value) == refusal
 
 
-def test_a_hand_run_checks_only_the_named_product_and_pushes_are_refused() -> None:
-    with pytest.raises(Refused, match="push starts no verification"):
-        job().execute(Request("push", ""))
+def test_full_runs_and_local_product_dispatch() -> None:
+    for event in ("push", "workflow_dispatch"):
+        assert job().execute(Request(event, "")) == pull_request("rust-toolchain.toml")
     handed = job().execute(Request("workflow_dispatch", "asymptote"))
     assert handed.products == ("asymptote",)
     assert handed.crates == (CrateTarget("asymptote", "core"), CrateTarget("asymptote", "cli"))
@@ -255,9 +250,8 @@ def test_a_hand_run_checks_only_the_named_product_and_pushes_are_refused() -> No
     assert handed_ryo.crates == (CrateTarget("ryo", "table"), CrateTarget("ryo", "engine"), CrateTarget("ryo", "sdk"))
     assert handed_ryo.perf_products == ("ryo",)
     assert handed_ryo.skips == ()
-    with pytest.raises(Refused) as refused:
-        job().execute(Request("workflow_dispatch", ""))
-    assert str(refused.value) == "'' is not a product: ryo, tastemaker, asymptote"
+    with pytest.raises(Refused, match="is not a product"):
+        job().execute(Request("workflow_dispatch", "invalid"))
     with pytest.raises(Refused) as refused:
         job().execute(Request("schedule", ""))
     assert str(refused.value) == "schedule starts no verification"
@@ -305,49 +299,92 @@ def test_lint_only_products_never_enter_the_verified_set():
 
 
 def test_root_documents_skip_product_jobs_but_fixtures_do_not():
-    assert pull_request("docs/guide.md", "README.md", "tools/perf/e2e-gate/PLAN.md").skips == DECIDED
+    assert pull_request("README.md", "tools/perf/e2e-gate/PLAN.md").skips == DECIDED
     assert pull_request("projects/ryo/crates/engine/tests/fixtures/input.md").products == ("ryo",)
-
-
-def test_shared_changelogs_skip_product_jobs():
-    selection = job(
-        "tastemaker/CHANGELOG.md", "tastemaker/specs/ci/0.3.2/CHANGELOG.md", "tastemaker/benchmarks/CHANGELOG.md"
-    )
-    assert selection.execute(Request("pull_request", "")).skips == DECIDED
 
 
 @pytest.mark.parametrize(
     "path",
     [
-        "tastemaker/rules/adapter-at-root/0.1.0/rule.toml",
-        "tastemaker/templates/collection/0.1.1/template.toml",
-        "tastemaker/benchmarks/rules/empty-else/0.1.0/rule.toml",
+        "tastemaker/rules/adapter/rule.toml",
+        "tastemaker/specs/ci/0.3.12/spec.toml",
+        "tastemaker/templates/a/template.toml",
     ],
 )
-def test_shared_definitions_lint_every_product_and_run_all_tastemaker_checks(path):
+def test_shared_definitions_check_architecture_without_verifying_products(path):
     selection = job(path, named={"asymptote": {"tastemaker"}})
-    selection = replace(selection, groups=FakeGroups({"tastemaker": {"memory"}}))
     plan = selection.execute(Request("pull_request", ""))
-    assert plan.products == ("tastemaker",)
-    assert plan.lint_only == ("ryo", "asymptote")
+    assert plan.lint_products == plan.architecture_products == ("ryo", "tastemaker", "asymptote")
+    assert plan.products == plan.cross_os_crates == plan.coverage_crates == plan.perf_products == ()
     assert plan.crates == (CrateTarget("tastemaker", "core"), CrateTarget("tastemaker", "cli"))
+    assert plan.skips == ("cross-os", "coverage", "gates", "tests", "msrv", "performance")
+    assert selection.workspace_rows(plan) == selection.release_test_rows(plan) == []
+
+
+CANARIES = (CrateTarget("ryo", "table"), CrateTarget("tastemaker", "core"), CrateTarget("asymptote", "core"))
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "ci/src/ci/core/changed_scope/domain/changes/service.py",
+        ".github/workflows/nightly.yml",
+        "ci/pyproject.toml",
+        "ci/uv.lock",
+        "asymptote.toml",
+        "tastemaker.toml",
+        "ci/src/ci/core/coverage_extra/service.py",
+    ],
+)
+def test_harness_exercises_one_crate_per_product_without_workspace_checks(path):
+    selection = job(path, built={"tastemaker": {"ryo"}})
+    plan = selection.execute(Request("pull_request", ""))
+    assert plan.lint_products == plan.architecture_products == ("ryo", "tastemaker", "asymptote")
+    assert plan.products == plan.affected_crates == plan.perf_products == ()
+    assert plan.crates == CANARIES
+    assert plan.skips == ("coverage", "gates", "tests", "msrv", "performance")
+    assert selection.workspace_rows(plan) == selection.release_test_rows(plan) == []
+    assert all(row["first"] and row["macos_writer"] for row in selection.crate_rows(plan.crates))
+
+
+def test_a_missing_canary_fails_closed():
+    service = replace(job("ci/uv.lock"), manifest=FakeManifest(declared={}))
+    with pytest.raises(Refused, match="ryo declares no canary crate"):
+        service.execute(Request("pull_request", ""))
+
+
+def test_mixed_changes_union_canaries_without_widening_workspace_or_coverage():
+    engine = "projects/ryo/crates/engine/src/lib.rs"
+    paths = (engine, "ci/uv.lock", "tastemaker/rules/adapter/rule.toml", "ci/tests/setup.py")
+    selection = job(*paths)
+    plan = selection.execute(Request("pull_request", ""))
+    assert plan == pull_request(*reversed(paths))
+    assert plan.lint_products == plan.architecture_products == ("ryo", "tastemaker", "asymptote")
+    assert plan.products == plan.perf_products == ("ryo",)
+    assert plan.affected_crates == (CrateTarget("ryo", "engine"), CrateTarget("ryo", "sdk"))
+    assert plan.cross_os_crates == (*plan.affected_crates, *CANARIES)
+    assert plan.coverage_crates == plan.affected_crates
+    assert plan.crates == (*plan.cross_os_crates, CrateTarget("tastemaker", "cli"))
+    assert plan.skips == ()
+    assert selection.workspace_rows(plan) == selection.workspace_rows(pull_request(engine))
+    assert selection.release_test_rows(plan) == selection.release_test_rows(pull_request(engine))
+    assert pull_request(*paths, "tools/install.py") == pull_request("tools/install.py")
+
+
+def test_shared_rules_do_not_widen_a_product_change():
+    plan = pull_request("tastemaker/rules/adapter/rule.toml", "projects/tastemaker/cli/src/main.rs")
+    assert plan.products == ("tastemaker",)
+    assert plan.cross_os_crates == plan.coverage_crates == (CrateTarget("tastemaker", "cli"),)
+    assert plan.crates == (CrateTarget("tastemaker", "cli"), CrateTarget("tastemaker", "core"))
+    assert set(plan.architecture_products) == set(DEFAULT_CRATES)
     assert plan.skips == ("performance",)
-    (row,) = selection.workspace_rows(plan)
-    assert row["product"] == "tastemaker"
-    assert {"product": "tastemaker", "suite": "memory"} in selection.release_test_rows(plan)
 
 
-def test_shared_definitions_keep_full_tastemaker_checks_alongside_narrow_crate_changes():
-    plan = pull_request(
-        "tastemaker/rules.toml", "projects/tastemaker/cli/src/main.rs", "projects/ryo/crates/edges/sdk/src/lib.rs"
-    )
+def test_canary_overlap_and_readers_keep_each_crate_once():
+    plan = pull_request("ci/uv.lock", "projects/ryo/Cargo.toml", built={"tastemaker": {"ryo"}})
     assert plan.products == ("ryo", "tastemaker")
-    assert plan.lint_only == ("asymptote",)
-    assert plan.crates == (
-        CrateTarget("ryo", "sdk"),
-        CrateTarget("tastemaker", "core"),
-        CrateTarget("tastemaker", "cli"),
-    )
+    assert plan.crates == (*plan.affected_crates, CANARIES[-1])
+    assert len(set(plan.crates)) == len(plan.crates) == 6
 
 
 def test_only_an_api_package_adds_the_macos_group():
@@ -357,11 +394,14 @@ def test_only_an_api_package_adds_the_macos_group():
         groups=FakeGroups({"ryo": {"python-release", "memory"}}, api_packages={"ryo": "idiomatic-sh-ryo-engine"}),
     )
     plan = selection.execute(Request("pull_request", ""))
-    assert [row["macos_groups"] for row in selection.crate_rows(plan)] == ["cross-os", "cross-os,api", "cross-os"]
+    assert [row["macos_groups"] for row in selection.crate_rows(plan.crates)] == [
+        "cross-os",
+        "cross-os,api",
+        "cross-os",
+    ]
     assert selection.workspace_rows(plan) == [
         {
             "product": "ryo",
-            "msrv": "1.97",
             "packages": "",
         }
     ]
@@ -406,7 +446,7 @@ def test_macos_api_follows_the_reverse_dependency_closure(api, macos):
     selection = replace(selection, groups=FakeGroups({"ryo": set()}, api_packages={"ryo": api}))
     (row,) = selection.workspace_rows(selection.execute(Request("pull_request", "")))
     assert row["packages"] == "idiomatic-sh-ryo-engine,idiomatic-sh-ryo-sdk"
-    rows = selection.crate_rows(selection.execute(Request("pull_request", "")))
+    rows = selection.crate_rows(selection.execute(Request("pull_request", "")).crates)
     assert [item["package"] for item in rows] == row["packages"].split(",")
     assert [item["first"] for item in rows] == [True, False]
     assert [item["macos_writer"] for item in rows] == [True, macos == "cross-os,api"]
@@ -424,7 +464,7 @@ def test_macos_api_follows_the_reverse_dependency_closure(api, macos):
         "projects/ryo/.asymptote/operations/tests.lock",
         "projects/ryo/crates/kernel/table/interface/src/lib.rs",
         "tools/perf/e2e-gate/runner/src/main.rs",
-        "ci/src/ci/core/changed_scope/domain/changes/service.py",
+        "rust-toolchain.toml",
     ],
 )
 def test_workspace_inputs_and_empty_or_complete_selections_keep_workspace_checks(path):
@@ -447,3 +487,33 @@ def test_package_scope_is_per_product_and_readers_keep_workspace_checks():
         "tastemaker": "",
         "asymptote": "idiomatic-sh-asymptote",
     }
+
+
+@pytest.mark.parametrize("capability", ["coverage", "msrv", "performance"])
+def test_canaries_exercise_only_the_changed_capability(capability):
+    path = f"ci/src/ci/core/{capability}/application/run/service.py"
+    selection = job(path)
+    plan = selection.execute(Request("pull_request", ""))
+    assert plan.crates == plan.cross_os_crates == CANARIES
+    assert plan.products == plan.affected_crates == ()
+    assert selection.workspace_rows(plan) == selection.release_test_rows(plan) == []
+    assert set(plan.skips) == {"coverage", "msrv", "performance", "tests", "gates"} - {capability}
+    assert plan.coverage_crates == (CANARIES if capability == "coverage" else ())
+    assert selection.msrv_rows(plan) == (
+        [{"product": crate.product, "msrv": "1.97"} for crate in CANARIES] if capability == "msrv" else []
+    )
+    assert plan.perf_products == (("ryo",) if capability == "performance" else ())
+
+
+def test_capability_changes_preserve_the_release_scope_of_a_mixed_pr():
+    paths = tuple(f"ci/src/ci/core/{name}/__init__.py" for name in ("coverage", "msrv", "performance"))
+    product = "projects/asymptote/cli/src/main.rs"
+    selection = job(product, *paths)
+    plan = selection.execute(Request("pull_request", ""))
+    assert plan == pull_request(*reversed(paths), product)
+    assert plan.products == ("asymptote",)
+    assert plan.coverage_crates == plan.cross_os_crates == (CrateTarget("asymptote", "cli"), *CANARIES)
+    assert selection.workspace_rows(plan) == selection.workspace_rows(pull_request(product))
+    assert [row["product"] for row in selection.msrv_rows(plan)] == [crate.product for crate in CANARIES]
+    assert plan.perf_products == ("ryo",)
+    assert plan.skips == ()

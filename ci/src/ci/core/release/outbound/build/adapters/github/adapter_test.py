@@ -27,7 +27,9 @@ def wheel(dist, target: str, executable: str) -> None:
 def test_a_unix_target_s_binary_is_archived_as_a_tar_gz_holding_it_alone(tmp_path) -> None:
     target = "aarch64-apple-darwin"
     wheel(tmp_path / "dist", target, "demo")
-    (artifact,) = contract.check(build_factory.new(tmp_path, tmp_path / "dist"), PRODUCT, target, tmp_path / "out", "github")
+    (artifact,) = contract.check(
+        build_factory.new(tmp_path, tmp_path / "dist"), PRODUCT, target, tmp_path / "out", "github"
+    )
     assert artifact == Artifact(
         "github",
         tmp_path / "dist" / ARCHIVES / "idiomatic-sh-demo-v0.1.0" / f"idiomatic-sh-demo-{target}.tar.gz",

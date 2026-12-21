@@ -32,9 +32,9 @@ def configure(parser: argparse.ArgumentParser) -> None:
 
 def configure_changes(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
-        "--event", required=True, help="the event that started the run: pull_request or workflow_dispatch"
+        "--event", required=True, help="the event that started the run: pull_request, push or workflow_dispatch"
     )
-    parser.add_argument("--product", default="", help="a hand run's product, a directory under projects/")
+    parser.add_argument("--product", default="", help="optional local dispatch product (defaults to all)")
     parser.add_argument(
         "--base",
         default="",
@@ -46,7 +46,7 @@ def configure_changes(parser: argparse.ArgumentParser) -> None:
 def parse_changes(arguments: argparse.Namespace) -> ChangesRequest:
     """The request the command line asks for: the event that started the run, a hand run's product (empty otherwise), and the PR's base branch."""
     base = arguments.base or composition.context().revision.base
-    return ChangesRequest(arguments.event, arguments.product, base, composition.matrix().repository_inputs())
+    return ChangesRequest(arguments.event, arguments.product, base)
 
 
 def run_changes(argv: argparse.Namespace, job: ChangesUseCase) -> int:
@@ -59,9 +59,13 @@ def run_changes(argv: argparse.Namespace, job: ChangesUseCase) -> int:
     entries = (
         ("products", list(plan.products)),
         ("lint_products", list(plan.lint_products)),
+        ("architecture_products", list(plan.architecture_products)),
         ("workspaces", job.workspace_rows(plan)),
+        ("msrv", job.msrv_rows(plan)),
         ("release_tests", job.release_test_rows(plan)),
-        ("crates", job.crate_rows(plan)),
+        ("crates", job.crate_rows(plan.crates)),
+        ("cross_os", job.crate_rows(plan.cross_os_crates)),
+        ("coverage", job.crate_rows(plan.coverage_crates)),
         ("perf_products", list(plan.perf_products)),
         ("skips", list(composition.matrix().jobs(plan.skips))),
     )

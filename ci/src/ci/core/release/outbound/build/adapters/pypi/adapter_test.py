@@ -19,9 +19,9 @@ def test_a_target_s_wheel_is_the_one_its_build_machine_made(tmp_path) -> None:
     wheel.parent.mkdir(parents=True)
     wheel.write_text("wheel")
     (wheel.parent / "idiomatic_sh_other-0.1.0-py3-none-any.whl").write_text("another product's")
-    assert contract.check(build_factory.new(tmp_path, tmp_path / "dist"), PRODUCT, TARGET, tmp_path / "out", "pypi") == [
-        Artifact("pypi", wheel, TARGET)
-    ]
+    assert contract.check(
+        build_factory.new(tmp_path, tmp_path / "dist"), PRODUCT, TARGET, tmp_path / "out", "pypi"
+    ) == [Artifact("pypi", wheel, TARGET)]
 
 
 def test_nothing_is_shared_by_every_target(tmp_path) -> None:
