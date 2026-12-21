@@ -2,14 +2,17 @@
 #[global_allocator]
 static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 
+mod floor;
 mod gate;
 mod torture;
 
 use cpu_time::ProcessTime;
+use exclusive::ExclusiveProfiler;
 use instrumentation::{
     Instruments, MeasurementCount, Off as InstrumentsOff, OutcomeName, PointName, outcome_literal,
     point_literal,
 };
+use ruff_python_ast::PythonVersion;
 use ryo::query::report::{
     ReportDelivery, ReportEntryServicePort, RoundTally, SessionReportBytes, TallyDelivery,
 };
@@ -79,6 +82,7 @@ use std::time::Instant;
 
 #[derive(Clone, Default)]
 struct PackHitInstruments {
+    profiler: Option<ExclusiveProfiler>,
     hits: Arc<AtomicUsize>,
     misses: Arc<AtomicUsize>,
 }
@@ -93,13 +97,45 @@ impl PackHitInstruments {
 }
 
 impl Instruments for PackHitInstruments {
-    type Start = ();
+    type Start = Option<exclusive::Start>;
 
-    #[inline]
-    fn enter(&self, _point: PointName) -> Self::Start {}
+    fn enter(&self, point: PointName) -> Self::Start {
+        self.profiler.as_ref().map(|profiler| profiler.enter(point))
+    }
 
-    #[inline]
-    fn leave(&self, _start: Self::Start, _counts: &[MeasurementCount]) {}
+    fn leave(&self, start: Self::Start, counts: &[MeasurementCount]) {
+        if let (Some(profiler), Some(token)) = (&self.profiler, start) {
+            profiler.leave(token, counts);
+        }
+    }
+
+    fn measure_with_counts<T>(
+        &self,
+        point: PointName,
+        counts: &[MeasurementCount],
+        operation: impl FnOnce() -> T,
+    ) -> T {
+        match &self.profiler {
+            Some(profiler) => profiler.measure_with_counts(point, counts, operation),
+            None => operation(),
+        }
+    }
+
+    fn measure_leaf<T>(&self, point: PointName, operation: impl FnOnce() -> T) -> T {
+        self.measure_leaf_with_counts(point, &[], operation)
+    }
+
+    fn measure_leaf_with_counts<T>(
+        &self,
+        point: PointName,
+        counts: &[MeasurementCount],
+        operation: impl FnOnce() -> T,
+    ) -> T {
+        match &self.profiler {
+            Some(profiler) => profiler.measure_leaf_with_counts(point, counts, operation),
+            None => operation(),
+        }
+    }
 
     #[inline]
     fn outcome(&self, point: PointName, outcome: OutcomeName) {
@@ -265,6 +301,8 @@ struct CanonicalFinding {
 
 #[derive(Serialize)]
 struct PassSummary {
+    #[serde(flatten)]
+    stages: BTreeMap<&'static str, f64>,
     pass_name: String,
     effective_workers: usize,
     rules_loaded: usize,
@@ -330,6 +368,8 @@ impl<'a> Workload<'a> {
 }
 
 struct Cli {
+    profile_stages: bool,
+    profile_self_time: Option<PathBuf>,
     print_workload: bool,
     mode: String,
     repo_root: PathBuf,
@@ -356,8 +396,11 @@ struct Cli {
     dump_dedup_jsonl: Option<PathBuf>,
 }
 
-fn parse_cli() -> Result<Cli, String> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+const DEFAULT_PY_TARGET: &str = "3.10";
+
+fn parse_cli(args: &[String]) -> Result<Cli, String> {
+    let mut profile_stages = false;
+    let mut profile_self_time = None;
     let mut print_workload = false;
     let mut mode = String::new();
     let mut repo_root = PathBuf::new();
@@ -379,7 +422,7 @@ fn parse_cli() -> Result<Cli, String> {
     let mut include_ruf100 = false;
     let mut exclude_rules = BTreeSet::new();
     let mut source_language = String::from("recognized");
-    let mut py_target = String::from("3.10");
+    let mut py_target = String::from(DEFAULT_PY_TARGET);
     let mut dump_unsorted_jsonl = None;
     let mut dump_jsonl = None;
     let mut dump_dedup_jsonl = None;
@@ -394,6 +437,8 @@ fn parse_cli() -> Result<Cli, String> {
                 .ok_or_else(|| format!("missing value for {arg}"))
         };
         match arg {
+            "--profile-stages" => profile_stages = true,
+            "--profile-self-time" => profile_self_time = Some(PathBuf::from(next(&mut i)?)),
             "--print-workload" => print_workload = true,
             "--mode" => mode = next(&mut i)?,
             "--repo-root" => repo_root = PathBuf::from(next(&mut i)?),
@@ -439,6 +484,11 @@ fn parse_cli() -> Result<Cli, String> {
         }
         i += 1;
     }
+    if print_workload && (profile_stages || profile_self_time.is_some()) {
+        return Err(
+            "--print-workload conflicts with --profile-stages and --profile-self-time".into(),
+        );
+    }
     if mode.is_empty() {
         return Err(
             "missing --mode (python|rust|typescript|mixed-single|mixed-batch|tastemaker)".into(),
@@ -458,6 +508,8 @@ fn parse_cli() -> Result<Cli, String> {
         );
     }
     Ok(Cli {
+        profile_stages,
+        profile_self_time,
         print_workload,
         mode,
         repo_root,
@@ -1117,6 +1169,20 @@ where
     source_trees::factory::new(observer, builder, |_, _, _| {})
 }
 
+fn python_target(py_target: &str) -> Result<(PythonTargetVersion, PythonVersion), String> {
+    Ok(match py_target {
+        "3.7" => (PythonTargetVersion::Py37, PythonVersion::PY37),
+        "3.8" => (PythonTargetVersion::Py38, PythonVersion::PY38),
+        "3.9" => (PythonTargetVersion::Py39, PythonVersion::PY39),
+        "3.10" | "python-target=3.10" => (PythonTargetVersion::Py310, PythonVersion::PY310),
+        "3.11" => (PythonTargetVersion::Py311, PythonVersion::PY311),
+        "3.12" => (PythonTargetVersion::Py312, PythonVersion::PY312),
+        "3.13" => (PythonTargetVersion::Py313, PythonVersion::PY313),
+        "latest" => (PythonTargetVersion::Latest, PythonVersion::latest()),
+        other => return Err(format!("unsupported py-target: {other}")),
+    })
+}
+
 fn build_registrations<K: Instruments>(
     py_target: &str,
     kit: K,
@@ -1135,17 +1201,7 @@ fn build_registrations<K: Instruments>(
     >,
     String,
 > {
-    let tv = match py_target {
-        "3.7" => PythonTargetVersion::Py37,
-        "3.8" => PythonTargetVersion::Py38,
-        "3.9" => PythonTargetVersion::Py39,
-        "3.10" | "python-target=3.10" => PythonTargetVersion::Py310,
-        "3.11" => PythonTargetVersion::Py311,
-        "3.12" => PythonTargetVersion::Py312,
-        "3.13" => PythonTargetVersion::Py313,
-        "latest" => PythonTargetVersion::Latest,
-        other => return Err(format!("unsupported py-target: {other}")),
-    };
+    let (tv, _) = python_target(py_target)?;
     let (regs, _) = LanguageRegistrations::instrumented(kit)
         .with_connections(move |wiring| -> Result<_, FixedNamesError> {
             let kit = wiring.kit().clone();
@@ -1510,6 +1566,7 @@ fn summarize_report(
     }
 
     Ok(PassSummary {
+        stages: BTreeMap::new(),
         pass_name: meta.pass_name.to_owned(),
         effective_workers: timing.effective_workers,
         rules_loaded: meta.rules_loaded,
@@ -2328,52 +2385,51 @@ fn apply_incremental_edit(
 
 fn run_cli_pass(
     meta: &PassMeta<'_>,
+    cli: &Cli,
     py_target: &str,
-    workers: usize,
-    cache_dir: Option<&Path>,
     requests: Vec<QueryRequest>,
-    measure_pack_hits: bool,
+    tsv: Option<&mut BufWriter<fs::File>>,
+    write_header: bool,
 ) -> Result<PassSummary, String> {
-    #[cfg(not(test))]
-    {
-        if measure_pack_hits {
-            let pack_kit = PackHitInstruments::default();
-            let mut summary = run_once(
-                meta,
-                py_target,
-                workers,
-                cache_dir,
-                requests,
-                pack_kit.clone(),
-            )?;
-            let (hits, misses) = pack_kit.counts();
-            summary.ryopack_hits = Some(hits);
-            summary.ryopack_misses = Some(misses);
-            Ok(summary)
-        } else {
-            run_once(
-                meta,
-                py_target,
-                workers,
-                cache_dir,
-                requests,
-                InstrumentsOff,
-            )
-        }
-    }
-    #[cfg(test)]
-    {
-        let _ = (
+    let profile = cli.profile_stages || tsv.is_some();
+    let cache = cli.cache_dir.as_deref();
+    if !profile && !cli.incremental_edit_one_file {
+        return run_once(
             meta,
             py_target,
-            workers,
-            cache_dir,
+            cli.workers,
+            cache,
             requests,
-            measure_pack_hits,
-            PackHitInstruments::default().counts(),
+            InstrumentsOff,
         );
-        unreachable!("CLI main is not executed under unit tests")
     }
+    let kit = PackHitInstruments {
+        profiler: profile.then(ExclusiveProfiler::default),
+        ..PackHitInstruments::default()
+    };
+    let mut summary = run_once(meta, py_target, cli.workers, cache, requests, kit.clone())?;
+    if cli.incremental_edit_one_file {
+        let (hits, misses) = kit.counts();
+        summary.ryopack_hits = Some(hits);
+        summary.ryopack_misses = Some(misses);
+    }
+    if let Some(profiler) = kit.profiler {
+        let report = profiler.snapshot().map_err(|err| err.to_string())?;
+        if cli.profile_stages {
+            for (&stage, total) in &report.stages {
+                summary
+                    .stages
+                    .insert(stage, total.self_wall_ns as f64 / 1_000_000.0);
+            }
+        }
+        if let Some(out) = tsv {
+            let corpus = format!("{}:{}", cli.repo_root.display(), meta.pass_name);
+            report
+                .write_tsv(out, &corpus, write_header)
+                .map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(summary)
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -2383,7 +2439,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let gate_args: Vec<String> = std::env::args().skip(2).collect();
         return gate::run_gate(gate_args);
     }
-    let cli = parse_cli().map_err(|e| format!("CLI error: {e}"))?;
+    if std::env::args().nth(1).as_deref() == Some("floor") {
+        return floor::run(std::env::args().skip(2)).map_err(Into::into);
+    }
+    let cli = parse_cli(&std::env::args().skip(1).collect::<Vec<_>>())
+        .map_err(|e| format!("CLI error: {e}"))?;
     let (mut requests, rules_loaded, files_listed, py_target) = match cli.mode.as_str() {
         "python" => {
             let (req, r, f, tgt) = build_python_request(&cli, &[])?;
@@ -2452,13 +2512,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         dump_jsonl: cli.dump_jsonl.as_deref(),
         dump_dedup_jsonl: cli.dump_dedup_jsonl.as_deref(),
     };
+    let mut tsv = cli
+        .profile_self_time
+        .as_ref()
+        .map(fs::File::create)
+        .transpose()?
+        .map(BufWriter::new);
     let mut pass1 = run_cli_pass(
         &pass1_meta,
+        &cli,
         &py_target,
-        cli.workers,
-        cli.cache_dir.as_deref(),
         requests.clone(),
-        incremental_info.is_some(),
+        tsv.as_mut(),
+        true,
     )?;
     if let Some((ref edited_file, ref scope)) = incremental_info {
         pass1.edited_file = Some(edited_file.clone());
@@ -2478,14 +2544,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             dump_jsonl: None,
             dump_dedup_jsonl: None,
         };
-        let mut pass2 = run_cli_pass(
-            &pass2_meta,
-            &py_target,
-            cli.workers,
-            cli.cache_dir.as_deref(),
-            requests,
-            incremental_info.is_some(),
-        )?;
+        let mut pass2 = run_cli_pass(&pass2_meta, &cli, &py_target, requests, tsv.as_mut(), false)?;
         if let Some((edited_file, scope)) = incremental_info {
             pass2.edited_file = Some(edited_file);
             pass2.incremental_scope = Some(scope);
@@ -2494,6 +2553,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         pass2.proc_cpu_s = proc_cpu_start.elapsed().as_secs_f64();
         pass2.peak_rss_mb = gate::current_peak_rss_mb();
         println!("{}", serde_json::to_string(&pass2)?);
+    }
+    if let Some(mut out) = tsv {
+        out.flush()?;
     }
     Ok(())
 }
@@ -2506,6 +2568,35 @@ mod tests {
         ByteSpan, CellNode, EmittedColumn, EmittedRow, MemoryBudget, NodeFile, Place, RowKey,
         RowLimit, RunRequest, Runner,
     };
+
+    #[test]
+    fn print_workload_rejects_profile_requests() {
+        for flags in [
+            vec!["--profile-stages"],
+            vec!["--profile-self-time", "report.tsv"],
+        ] {
+            let args = ["--print-workload"]
+                .into_iter()
+                .chain(flags)
+                .map(String::from)
+                .collect::<Vec<_>>();
+            assert!(parse_cli(&args).is_err_and(|error| error.contains("--print-workload")));
+        }
+    }
+
+    #[test]
+    fn pack_hit_counted_measurement_closes_on_unwind() {
+        let profiler = ExclusiveProfiler::default();
+        let kit = PackHitInstruments {
+            profiler: Some(profiler.clone()),
+            ..PackHitInstruments::default()
+        };
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            kit.measure_with_counts("guarded".into(), &[], || panic!("operation failed"));
+        }));
+        assert!(result.is_err());
+        assert_eq!(profiler.snapshot().unwrap().points["guarded"].calls, 1);
+    }
 
     /// Single test-only `Instruments` enum so unit tests exercise both silent (`Off`) and
     /// `Recorder` instrumentation without duplicating full 9-language debuginfo instantiations.

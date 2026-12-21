@@ -68,7 +68,14 @@ fn off_step(value: u64) -> u64 {
     OFF_PROBE
         .instruments
         .measure_result(POINT, || {
-            Ok::<_, std::convert::Infallible>(OFF_PROBE.step(value))
+            Off.measure_leaf_with_counts(
+                POINT,
+                &[MeasurementCount {
+                    name: ELEMENTS,
+                    value: value.into(),
+                }],
+                || Ok::<_, std::convert::Infallible>(OFF_PROBE.step(value)),
+            )
         })
         .unwrap_or_else(|never| match never {})
 }

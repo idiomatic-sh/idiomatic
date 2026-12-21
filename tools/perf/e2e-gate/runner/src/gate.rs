@@ -691,12 +691,40 @@ fn which_binary(name: &str) -> Option<PathBuf> {
 // Pure-Rust native oxlint oracle (replaces tools/perf/e2e-gate/oxlint_oracle.py)
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, PartialEq, Eq, Serialize)]
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct OracleFinding {
     rule: String,
     file: String,
     start: usize,
     end: usize,
+}
+
+/// Check every finding against the file/rule pairs admitted by the screen.
+pub(super) fn missed_oracle_findings(
+    path: &Path,
+    admitted: &BTreeMap<&str, BTreeSet<&str>>,
+) -> Result<usize, String> {
+    let lines = fs::read_to_string(path).map_err(|err| format!("{}: {err}", path.display()))?;
+    let mut missed = 0;
+    let mut any = false;
+    for (index, line) in lines.lines().enumerate() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        any = true;
+        let finding: OracleFinding = serde_json::from_str(line)
+            .map_err(|err| format!("{}:{}: {err}", path.display(), index + 1))?;
+        if !admitted
+            .get(finding.file.as_str())
+            .is_some_and(|rules| rules.contains(finding.rule.as_str()))
+        {
+            missed += 1;
+        }
+    }
+    if !any {
+        return Err(format!("{}: oracle has no findings", path.display()));
+    }
+    Ok(missed)
 }
 
 #[derive(Debug, Deserialize)]

@@ -1,0 +1,22 @@
+[package]
+workspace = "../../../../../projects/ryo"
+name = "idiomatic-instrumentation-exclusive"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+license = "MIT"
+publish = false
+description = "Thread-local exclusive wall and CPU profiling for instrumentation points"
+
+[dependencies]
+instrumentation = { package = "idiomatic-instrumentation", path = "../../interface" }
+cpu-time = "=1.0.0"
+thread_local = "=1.1.10"
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+pedantic = { level = "deny", priority = -1 }

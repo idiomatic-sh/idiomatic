@@ -1,10 +1,11 @@
 //! Cross-file view projections and measurement vocabulary.
 use super::constants::{
-    COUNT_ROWS_IN, COUNT_ROWS_OUT, POINT_BUDGET_CHECK, POINT_CARRY_JOIN, POINT_CROSS_FILE,
-    POINT_EVALUATE_BIND_HOSTED, POINT_EVALUATE_FRAME, POINT_EVALUATE_MEMO_HIT,
-    POINT_EVALUATE_MEMO_MISS, POINT_EVALUATE_PROGRAM, POINT_EVALUATE_PUBLISH, POINT_EVALUATE_SETUP,
-    POINT_JOINED_INPUTS, POINT_JOINED_NUMBER, POINT_LAST_READER_COUNT, POINT_LAST_READER_RELEASE,
-    POINT_LOCATE, POINT_LOCATE_NEXT_FILE, POINT_POPULATION_COLLECT, POINT_POPULATION_ENTRIES,
+    COUNT_ROWS_IN, COUNT_ROWS_OUT, COUNT_RULE_ORDINAL, POINT_BUDGET_CHECK, POINT_CARRY_JOIN,
+    POINT_CROSS_FILE, POINT_CROSS_FILE_EVALUATE_BINDING, POINT_EVALUATE_BIND_HOSTED,
+    POINT_EVALUATE_FRAME, POINT_EVALUATE_MEMO_HIT, POINT_EVALUATE_MEMO_MISS,
+    POINT_EVALUATE_PROGRAM, POINT_EVALUATE_PUBLISH, POINT_EVALUATE_SETUP, POINT_JOINED_INPUTS,
+    POINT_JOINED_NUMBER, POINT_LAST_READER_COUNT, POINT_LAST_READER_RELEASE, POINT_LOCATE,
+    POINT_LOCATE_NEXT_FILE, POINT_POPULATION_COLLECT, POINT_POPULATION_ENTRIES,
     POINT_POPULATION_FILE_TABLES, POINT_POPULATION_FILES, POINT_POPULATION_NUMBERS,
     POINT_POPULATION_OBSERVE, POINT_POPULATION_PROVIDER, POINT_PROJECT_POPULATION, POINT_RECEIVE,
     POINT_REPEATS_PRIOR, POINT_SHARE, POINT_SPREAD, POINT_SPREAD_JOB, WIRE_OUTCOME_EXCEEDS,
@@ -67,6 +68,9 @@ impl From<CrossFilePoint> for PointName {
             CrossFilePoint::JoinedNumber => {
                 const { instrumentation::point_literal(POINT_JOINED_NUMBER) }
             }
+            CrossFilePoint::EvaluateBinding => {
+                const { instrumentation::point_literal(POINT_CROSS_FILE_EVALUATE_BINDING) }
+            }
             CrossFilePoint::EvaluateProgram => {
                 const { instrumentation::point_literal(POINT_EVALUATE_PROGRAM) }
             }
@@ -105,6 +109,9 @@ impl From<CrossFilePoint> for PointName {
 impl From<CrossFileCount> for CountName {
     fn from(value: CrossFileCount) -> Self {
         match value {
+            CrossFileCount::RuleOrdinal => {
+                const { instrumentation::count_literal(COUNT_RULE_ORDINAL) }
+            }
             CrossFileCount::RowsIn => const { instrumentation::count_literal(COUNT_ROWS_IN) },
             CrossFileCount::RowsOut => const { instrumentation::count_literal(COUNT_ROWS_OUT) },
         }
@@ -220,6 +227,8 @@ pub(crate) enum CrossFileCount {
     RowsIn,
     /// Output rows, blocks, or per-file rules.
     RowsOut,
+    /// Canonical binding index.
+    RuleOrdinal,
 }
 
 impl From<ProjectAuthority<'_>> for OwnedAuthority {

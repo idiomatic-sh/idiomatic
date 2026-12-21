@@ -112,3 +112,41 @@ The `bench` tool in `projects/ryo/asymptote.toml` invokes pure-Rust `e2e-shootou
 ## Budgets
 
 All parity targets, wall-time ceilings (seconds), and Peak RSS ceilings (MB, `1 MB = 1024 KiB`) live in [`budgets.toml`](budgets.toml). Exits `0` on full pass and `1` on any parity, determinism, health, wall-time, or Peak RSS regression.
+
+## Exclusive profiles and parser floors
+
+Add `--profile-stages --profile-self-time profile.tsv` to a direct shootout.
+The JSON fields `parse_ms`, `projection_ms`, `screen_ms`, `semantic_ms`,
+`bind_ms`, `publish_ms` and `other_ms` partition the measured self time.
+Each span excludes the full time of its immediate children on the same
+thread. Parallel workers can overlap, so their summed wall time can exceed
+the elapsed time of a pass. Use an uninstrumented run for budget comparisons.
+
+The TSV separates passes by corpus path and pass name. Point and stage rows
+describe the same work. Rule rows group the binding and its rule-owned
+points by zero-based binding ordinal. Operator rows show preparation and
+kernel work by point name. Compare these views separately. The CPU column
+measures the executing thread, and `rows_out` counts only reported rows.
+
+For a single-worker lower bound, run the native Rust, Python and TypeScript
+parsers over preloaded sources. Each phase parses afresh. The second adds
+a compact tree of kinds, byte ranges and parents. The third also screens
+by file-level kind presence. This benchmark omits semantic analysis and
+query execution. An untimed pass resolves native kinds to rule indices.
+Rust uses the production parser event stream so all parser data drops on
+the measuring thread. JavaScript enables JSX and Oxc discards parentheses.
+Python defaults to 3.10 and accepts the same `--py-target` as the shootout.
+
+```sh
+e2e-shootout floor --repo-root src --mode rust --files-list files.txt \
+  --screen-kinds kinds.json --verify-oracle findings.jsonl
+```
+
+Use `--mode rust`, `python`, `typescript` or `mixed` (the default). Omit
+`--files-list` to walk the root or a `--subdir`. The optional kind map
+associates rule IDs with alternative native syntax kinds. For example,
+`{"functions":["FN","StmtFunctionDef","Function"]}` admits a file for
+`functions` if any listed kind occurs. Without a map each native kind
+is its own rule ID. The oracle must contain at least one canonical JSONL
+finding. Blank lines are ignored. Every finding must have its file and rule admitted, including
+findings in files absent from the corpus. Any miss fails the command.

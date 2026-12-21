@@ -17,8 +17,12 @@ name = "ryo-profile"
 path = "src/main.rs"
 
 [dependencies]
+exclusive = { package = "idiomatic-instrumentation-exclusive", path = "../../instrumentation/adapters/exclusive" }
 instrumentation = { package = "idiomatic-instrumentation", path = "../../instrumentation/interface", features = ["recording"] }
 ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../replay" }
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [lints]
 workspace = true

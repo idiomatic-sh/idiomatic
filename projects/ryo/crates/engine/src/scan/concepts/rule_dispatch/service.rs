@@ -33,11 +33,12 @@ use crate::scan::constants::{
 use crate::scan::errors::{BindingRefusal, FileRefusal};
 use crate::scan::types::{
     BindingLayout, CarriedInput, EnabledRule, FileAnswers, FileBytes, FileLanguage, PartialRead,
-    RuleAnswer, RuleCount, RuleOutcome, ScanCounters, ScanOutcome, ScanPoint, SyntaxGate,
+    RuleAnswer, RuleCount, RuleOutcome, ScanCount, ScanCounters, ScanOutcome, ScanPoint,
+    SyntaxGate,
 };
 use crate::screen::types::{LocatedNodesIter, ScreenScratch, Verdict};
 use core::fmt::{Debug, Formatter, Result as FmtResult};
-use instrumentation::Instruments;
+use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::author::types::SourcePath;
 use ryo_language::connection::concepts::facts::interface::FileFactsServicePort as FactAccess;
@@ -725,87 +726,99 @@ where
 {
     fn evaluate_enabled_rule(mut self, rule_idx: Count, enabled: &EnabledRule) {
         let owner = self.owner;
-        let frame_start = owner.instruments.enter(ScanPoint::RuleFrame.into());
-        let EvalStep {
-            next: prepared,
-            value: resolved,
-        } = match self.prepare_turn(rule_idx, enabled) {
-            Ok(step) => step,
-            Err(event) => return owner.leave_rule_frame(frame_start, Some(event)),
-        };
-        self = prepared;
-        let mut partials = self.collect_rule_partials(&resolved);
-        let EvalStep {
-            next: decided,
-            value: decision,
-        } = match self.decide_fast_path(&resolved, &mut partials.0) {
-            Ok(step) => step,
-            Err(event) => return owner.leave_rule_frame(frame_start, Some(event)),
-        };
-        self = decided;
-        let split_state = match decision {
-            FastPathDecision::Finished(done) => {
-                return owner.finish_empty_frame(
-                    frame_start,
-                    enabled,
-                    done,
-                    self.state.queued_frontiers,
+        owner.instruments.measure_leaf_with_counts(
+            ScanPoint::RuleBinding.into(),
+            &[MeasurementCount {
+                name: ScanCount::RuleOrdinal.into(),
+                value: CountAmount::from(
+                    u64::try_from(usize::from(enabled.binding.0)).unwrap_or(u64::MAX),
+                ),
+            }],
+            || {
+                let frame_start = owner.instruments.enter(ScanPoint::RuleFrame.into());
+                let EvalStep {
+                    next: prepared,
+                    value: resolved,
+                } = match self.prepare_turn(rule_idx, enabled) {
+                    Ok(step) => step,
+                    Err(event) => return owner.leave_rule_frame(frame_start, Some(event)),
+                };
+                self = prepared;
+                let mut partials = self.collect_rule_partials(&resolved);
+                let EvalStep {
+                    next: decided,
+                    value: decision,
+                } = match self.decide_fast_path(&resolved, &mut partials.0) {
+                    Ok(step) => step,
+                    Err(event) => return owner.leave_rule_frame(frame_start, Some(event)),
+                };
+                self = decided;
+                let split_state = match decision {
+                    FastPathDecision::Finished(done) => {
+                        return owner.finish_empty_frame(
+                            frame_start,
+                            enabled,
+                            done,
+                            self.state.queued_frontiers,
+                        );
+                    }
+                    FastPathDecision::PublishCertified { subject, keys } => {
+                        self.publish_certified_rule(&resolved, subject, keys);
+                        return owner.leave_rule_frame(frame_start, None);
+                    }
+                    FastPathDecision::FileLocal(target) => {
+                        let eval_start = owner.instruments.enter(ScanPoint::RuleEvaluate.into());
+                        let event = self.evaluate_local_rule(&resolved, target, partials);
+                        return owner.finish_local_frame(frame_start, eval_start, event);
+                    }
+                    FastPathDecision::Split(split) => split,
+                };
+                let carry_start = owner.instruments.enter(ScanPoint::RuleCarry.into());
+                let mut loop_state = new_split_loop_state(split_state);
+                let mut gather_start: Option<I::Start> = None;
+                let mut driver_in = StepDriverInput::Start;
+                loop {
+                    let step =
+                        self.drive_split_step(&resolved, &mut loop_state, driver_in, &partials.0);
+                    self = step.next;
+                    driver_in = match step.value {
+                        SplitDriver::GatherSpan(enter) => {
+                            owner.toggle_gather_span(&mut gather_start, enter);
+                            StepDriverInput::Start
+                        }
+                        SplitDriver::EvalCut(node) => {
+                            let eval_ctx = self.node_eval_context(&resolved);
+                            StepDriverInput::Cut(match self.state.groups.get_mut(&resolved.key) {
+                                Some(wg) => NodeEvalServicePort::evaluate_cut_step(
+                                    Nodes::Worker::from((
+                                        &owner.eval,
+                                        &eval_ctx,
+                                        wg,
+                                        self.lent,
+                                        self.locate,
+                                    )),
+                                    node,
+                                    &mut partials,
+                                ),
+                                None => Err(unbound_target_refusal()),
+                            })
+                        }
+                        SplitDriver::Query(query) => {
+                            self.fulfill_crossing_query(resolved.key, resolved.tree, query)
+                        }
+                        SplitDriver::Finished => break,
+                    };
+                }
+                let spans = FrameCarrySpans {
+                    frame: frame_start,
+                    carry: carry_start,
+                };
+                owner.finish_cut_frame(
+                    self.into_cut_packet(enabled, resolved.key, spans),
+                    loop_state.carried,
+                    partials,
                 );
-            }
-            FastPathDecision::PublishCertified { subject, keys } => {
-                self.publish_certified_rule(&resolved, subject, keys);
-                return owner.leave_rule_frame(frame_start, None);
-            }
-            FastPathDecision::FileLocal(target) => {
-                let eval_start = owner.instruments.enter(ScanPoint::RuleEvaluate.into());
-                let event = self.evaluate_local_rule(&resolved, target, partials);
-                return owner.finish_local_frame(frame_start, eval_start, event);
-            }
-            FastPathDecision::Split(split) => split,
-        };
-        let carry_start = owner.instruments.enter(ScanPoint::RuleCarry.into());
-        let mut loop_state = new_split_loop_state(split_state);
-        let mut gather_start: Option<I::Start> = None;
-        let mut driver_in = StepDriverInput::Start;
-        loop {
-            let step = self.drive_split_step(&resolved, &mut loop_state, driver_in, &partials.0);
-            self = step.next;
-            driver_in = match step.value {
-                SplitDriver::GatherSpan(enter) => {
-                    owner.toggle_gather_span(&mut gather_start, enter);
-                    StepDriverInput::Start
-                }
-                SplitDriver::EvalCut(node) => {
-                    let eval_ctx = self.node_eval_context(&resolved);
-                    StepDriverInput::Cut(match self.state.groups.get_mut(&resolved.key) {
-                        Some(wg) => NodeEvalServicePort::evaluate_cut_step(
-                            Nodes::Worker::from((
-                                &owner.eval,
-                                &eval_ctx,
-                                wg,
-                                self.lent,
-                                self.locate,
-                            )),
-                            node,
-                            &mut partials,
-                        ),
-                        None => Err(unbound_target_refusal()),
-                    })
-                }
-                SplitDriver::Query(query) => {
-                    self.fulfill_crossing_query(resolved.key, resolved.tree, query)
-                }
-                SplitDriver::Finished => break,
-            };
-        }
-        let spans = FrameCarrySpans {
-            frame: frame_start,
-            carry: carry_start,
-        };
-        owner.finish_cut_frame(
-            self.into_cut_packet(enabled, resolved.key, spans),
-            loop_state.carried,
-            partials,
+            },
         );
     }
 }

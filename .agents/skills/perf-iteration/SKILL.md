@@ -11,7 +11,9 @@ Bounce between an **outer loop** (whole program) and an **inner loop** (captured
 
 ## Outer loop (whole program)
 
-- **Profile first:** Use `tools/perf/runners/profiler` + built-in instrumentation + Linux `perf` / Peak RSS. Never guess.
+- Run `e2e-shootout --profile-stages --profile-self-time self.tsv` with the corpus arguments. Rank stages by summed thread self time, then inspect rule, operator and point rows separately.
+- Run `e2e-shootout floor --repo-root ROOT --mode LANGUAGE --screen-kinds RULES.json --verify-oracle FINDINGS.jsonl` on the same files. Require zero missed findings when screening by the native syntax kinds listed for each rule.
+- Repeat the uninstrumented gate for wall time, CPU, peak RSS and parity. Use `ryo-profile CASE_DIRECTORY --self-time cut.tsv` to replay the captured Django index-build instrumentation call. It measures the span and counters only. Use the linked engine to profile the index construction itself.
 - **Symmetric corpora:** Keep the same repo count per major language (e.g. 2 complex external giants/lang locally, 1 fast smoke/lang for CI, plus relational dogfood).
 - **Capture a cut:** Run the full program once to capture real boundary inputs/outputs for the hottest crate(s).
 

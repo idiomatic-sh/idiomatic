@@ -85,6 +85,8 @@ pub(crate) enum ScanPoint {
     ScanClear,
     /// Resetting the line locator between files.
     ScanNextFile,
+    /// Optional measurement of one rule binding.
+    RuleBinding,
     /// Preparing a rule's evaluation frame.
     RuleFrame,
     /// Collecting a rule's partial coverage.
@@ -108,6 +110,8 @@ pub(crate) enum ScanCount {
     RowsIn,
     /// Output rules or items.
     RowsOut,
+    /// Canonical binding index.
+    RuleOrdinal,
 }
 
 /// Closed vocabulary of per-file scanning rule outcome labels mapped to `OutcomeName`.

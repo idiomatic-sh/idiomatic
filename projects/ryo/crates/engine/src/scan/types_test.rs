@@ -130,6 +130,7 @@ fn closed_vocabulary_mappings_cover_all_scan_points_counts_and_outcomes() {
         (ScanPoint::ScanProjectTables, b"execute.scan.project_tables"),
         (ScanPoint::ScanClear, b"execute.scan.clear"),
         (ScanPoint::ScanNextFile, b"execute.scan.next_file"),
+        (ScanPoint::RuleBinding, b"execute.rule.binding"),
         (ScanPoint::RuleFrame, b"execute.rule.frame"),
         (ScanPoint::RuleCoverage, b"execute.rule.coverage"),
         (ScanPoint::RuleEvaluate, b"execute.rule.evaluate"),
@@ -145,6 +146,10 @@ fn closed_vocabulary_mappings_cover_all_scan_points_counts_and_outcomes() {
         assert_eq!(<&'static str>::from(name).as_bytes(), expected);
     }
 
+    assert_eq!(
+        <&'static str>::from(CountName::from(ScanCount::RuleOrdinal)).as_bytes(),
+        b"rule_ordinal"
+    );
     assert_eq!(
         <&'static str>::from(CountName::from(ScanCount::RowsIn)).as_bytes(),
         b"rows_in"

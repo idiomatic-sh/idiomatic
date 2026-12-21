@@ -79,6 +79,14 @@ fn rows_out(value: CountAmount) -> [MeasurementCount; 1] {
     }]
 }
 
+/// Identify the same binding as the file worker that handed it over.
+fn rule_ordinal(entry: &WorkEntry) -> [MeasurementCount; 1] {
+    [MeasurementCount {
+        name: CrossFileCount::RuleOrdinal.into(),
+        value: CountAmount::from(u64::try_from(usize::from(entry.binding.0)).unwrap_or(u64::MAX)),
+    }]
+}
+
 /// Sub-service owning store factory, completeness runner, locator template, budget guard,
 /// sub-services, and instrumentation for interleaved cross-file shard evaluation.
 pub(super) struct EvaluateService<Y, F, G, V, M, R, P, A, L, B, I, T, D> {
@@ -639,15 +647,15 @@ where
             incomplete: &incomplete,
             partial_presence,
         };
-        let eval_result =
-            Owner::Ready::from((owner, (&ready_input, retention, &mut *self.scratch)))
-                .evaluate_ready_entry(memos);
+        let ready = Owner::Ready::from((owner, (&ready_input, retention, &mut *self.scratch)));
+        let eval_result = owner.observer().measure_leaf_with_counts(
+            CrossFilePoint::EvaluateBinding.into(),
+            &rule_ordinal(entry),
+            || ready.evaluate_ready_entry(memos),
+        );
         self.scratch.buffers.request_ended();
         self.scratch.buffers.ended();
-        let answer = match eval_result {
-            Ok(rule_answer) => rule_answer,
-            Err(refusal) => RuleAnswer::Refused(refusal),
-        };
+        let answer = eval_result.unwrap_or_else(RuleAnswer::Refused);
         Ok(CrossFileAnswer {
             request: entry.request,
             rule: entry.rule,

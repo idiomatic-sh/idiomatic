@@ -64,3 +64,24 @@ fn reports_an_unfinished_span() {
     let observed = profile(|kit| drop(kit.enter(point_literal(b"test.open"))));
     assert!(matches!(observed, Err(RecordingError::OpenSpans)));
 }
+
+#[test]
+fn exclusive_profile_preserves_the_result_and_counts_all_workers() {
+    let measured = super::profile_exclusive(|kit| {
+        let scanner = NewlineScanner::new(kit.clone());
+        std::thread::scope(|scope| {
+            let worker = scope.spawn(|| scanner.scan(b"worker\n"));
+            assert_eq!(worker.join().expect("worker completes"), [6]);
+            scanner.scan(b"a\nb\n")
+        })
+    })
+    .expect("workers closed all spans");
+    assert_eq!(measured.output, [1, 3]);
+    assert_eq!(measured.observations.points["test.newlines"].calls, 2);
+}
+
+#[test]
+fn exclusive_profile_rejects_open_roots() {
+    let result = super::profile_exclusive(|kit| kit.enter(point_literal(b"test.open")));
+    assert!(matches!(result, Err(error) if error.open_roots == 1));
+}

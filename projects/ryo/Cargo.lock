@@ -1211,6 +1211,15 @@ name = "idiomatic-instrumentation"
 version = "0.1.0"
 
 [[package]]
+name = "idiomatic-instrumentation-exclusive"
+version = "0.1.0"
+dependencies = [
+ "cpu-time",
+ "idiomatic-instrumentation",
+ "thread_local",
+]
+
+[[package]]
 name = "idiomatic-sh-ryo-column-pool"
 version = "0.3.4"
 dependencies = [
@@ -1398,7 +1407,9 @@ name = "idiomatic-sh-ryo-profiler"
 version = "0.3.4"
 dependencies = [
  "idiomatic-instrumentation",
+ "idiomatic-instrumentation-exclusive",
  "idiomatic-sh-ryo-replay",
+ "tempfile",
 ]
 
 [[package]]

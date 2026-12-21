@@ -193,3 +193,9 @@ pub(crate) const MSG_MISSING_POPULATION_PREFIX: &str = "missing complete project
 /// Diagnostic when all inventory partitions were excluded before reading `filesystem.file`.
 pub(crate) const MSG_ALL_EXCLUDED_INVENTORY: &str =
     "all file partitions excluded; no complete inventory contribution";
+
+/// Optional profiling boundary around a single rule binding.
+pub(crate) const POINT_CROSS_FILE_EVALUATE_BINDING: &[u8] = b"cross_file.evaluate.binding";
+
+/// Dense binding index shared by file and coordinator work.
+pub(crate) const COUNT_RULE_ORDINAL: &[u8] = b"rule_ordinal";

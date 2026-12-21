@@ -72,6 +72,8 @@ pub(crate) enum CrossFilePoint {
     RepeatsPrior,
     /// Numbering a request's inventory in the joined world.
     JoinedNumber,
+    /// Optional measurement of one cross-file rule binding.
+    EvaluateBinding,
     /// Evaluating one cross-file program.
     EvaluateProgram,
     /// Binding a request's host tables.
