@@ -1,0 +1,6 @@
+version = 1
+parents = ["4b0908e60f50a0976a9e852aafceac81bac69a2200401ac0023c37beee93473a"]
+
+removed = [
+  { tool = "tastemaker", rule = "idiomatic.arch/cargo-workspace#outdated", path = "tastemaker.toml", level = "error", fingerprint = "b38a6c348fd3539f" },
+]

@@ -6,10 +6,6 @@ use crate::outcome::Outcome;
 
 /// The arguments of `explain`.
 #[derive(Debug, clap::Args)]
-#[expect(
-    clippy::field_scoped_visibility_modifiers,
-    reason = "clap fills these fields, the command hands them to the sibling `schemas` module and that module's tests read them; `pub` would publish them through the library's public arguments struct, and private fields would hide them from those tests"
-)]
 #[command(after_help = super::schemas::help())]
 pub struct ExplainArguments {
     /// A path, else `<kind>/<name>`, else a topic; the whole workspace when left out.

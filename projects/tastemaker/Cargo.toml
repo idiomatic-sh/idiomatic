@@ -39,7 +39,7 @@ serde-sarif = { version = "=0.8.0", default-features = false }
 serde_json = { version = "=1.0.151" }
 shlex = "=2.0.1"
 sysinfo = { version = "=0.39.6", default-features = false, features = ["system"] }
-snapbox = { version = "0.6", features = ["cmd"] }
+snapbox = { version = "=0.6.24", features = ["cmd"] }
 tempfile = "=3.27.0"
 thiserror = "=2.0.20"
 tokio = { version = "=1.53.1", features = ["macros", "rt"] }
@@ -47,7 +47,7 @@ toml = "=1.1.4"
 toml_edit = "=0.25.13"
 tracing = "=0.1.44"
 tracing-chrome = "=0.7.2"
-tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "registry", "std"] }
+tracing-subscriber = { version = "=0.3.23", default-features = false, features = ["fmt", "registry", "std"] }
 trycmd = "=0.15.11"
 
 [workspace.lints.rust]
@@ -149,7 +149,6 @@ empty_enum_variants_with_brackets = "warn"
 empty_structs_with_brackets = "warn"
 error_impl_error = "warn"
 exit = "warn"
-field_scoped_visibility_modifiers = "warn"
 filetype_is_file = "warn"
 float_cmp_const = "warn"
 fn_to_numeric_cast_any = "warn"

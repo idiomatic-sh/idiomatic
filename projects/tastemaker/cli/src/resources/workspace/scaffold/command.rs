@@ -6,10 +6,6 @@ use crate::outcome::Outcome;
 
 /// The arguments of `scaffold`.
 #[derive(Debug, clap::Args)]
-#[expect(
-    clippy::field_scoped_visibility_modifiers,
-    reason = "clap fills these fields, the command hands them to the sibling `schemas` module and that module's tests read them; `pub` would publish them through the library's public arguments struct, and private fields would hide them from those tests"
-)]
 #[command(
     after_help = "Examples:\n  tm scaffold <entry> --at <path>\n  tm scaffold <entry> --set <name>=<value> -n"
 )]
