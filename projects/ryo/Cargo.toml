@@ -29,6 +29,7 @@ members = [
   "../../tools/perf/runners/profiler",
   "../../tools/perf/runners/replay",
 ]
+exclude = ["fuzz"]
 resolver = "3"
 
 # tools/install.py reads this pin for SDK rustdoc JSON and cargo-public-api.
@@ -91,7 +92,7 @@ unsafe_code = "forbid"
 # An unknown lint is reported without a source span, which clippy-sarif drops; fail instead.
 unknown_lints = "deny"
 # `--cfg bless` leaves a language's expected rows out of its build, so that `--bless` can write them where they do not compile.
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(bless)"] }
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(bless)", "cfg(kani)"] }
 dead_code = "deny"
 private_interfaces = "deny"
 unnameable_types = "deny"

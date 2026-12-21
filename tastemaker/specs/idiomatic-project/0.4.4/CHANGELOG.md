@@ -1,3 +1,7 @@
+## 0.4.4
+
+Exclude the standalone cargo-fuzz manifest from product dependency depth.
+
 ## 0.4.3
 
 Use distribution-tools 0.3.1 to require smoke in workspace-tests.

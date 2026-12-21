@@ -1,3 +1,8 @@
+## 0.3.68
+
+Permit the Kani integration target for bounded verification.
+Treat the standalone cargo-fuzz workspace as a test harness outside the production crate layers.
+
 ## 0.3.67
 
 Use rust-product 0.2.9 and idiomatic-project 0.4.3 for the renamed checks and manual releases.

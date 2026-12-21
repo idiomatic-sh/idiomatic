@@ -28,6 +28,10 @@ serde_json.workspace = true
 dhat.workspace = true
 divan.workspace = true
 
+[[test]]
+name = "kani"
+path = "tests/kani/main.rs"
+
 [[bench]]
 name = "performance"
 path = "benches/performance.rs"

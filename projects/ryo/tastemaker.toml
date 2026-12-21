@@ -75,3 +75,7 @@ include = ["crates/edges/sdk"]
 [[specs]]
 spec = "idiomatic.ryo.language/provider-fixtures"
 include = ["tools/provider-fixtures"]
+
+[[specs]]
+spec = "idiomatic.arch/fuzz-suite"
+include = ["fuzz"]

@@ -1,0 +1,103 @@
+[package]
+name = "ryo-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+ryo = { package = "idiomatic-sh-ryo-sdk", path = "../crates/edges/sdk" }
+instrumentation = { package = "idiomatic-instrumentation", path = "../../../tools/perf/instrumentation/interface" }
+ryo_language = { package = "idiomatic-sh-ryo-language", path = "../crates/languages/interface" }
+ryo_ryoql = { package = "idiomatic-sh-ryo-ryoql", path = "../crates/kernel/ryoql" }
+ryo_css = { package = "idiomatic-sh-ryo-css", path = "../crates/languages/adapters/css" }
+ryo_go = { package = "idiomatic-sh-ryo-go", path = "../crates/languages/adapters/go" }
+ryo_html = { package = "idiomatic-sh-ryo-html", path = "../crates/languages/adapters/html" }
+ryo_json = { package = "idiomatic-sh-ryo-json", path = "../crates/languages/adapters/json" }
+ryo_markdown = { package = "idiomatic-sh-ryo-markdown", path = "../crates/languages/adapters/markdown" }
+ryo_python = { package = "idiomatic-sh-ryo-python", path = "../crates/languages/adapters/python" }
+ryo_rust = { package = "idiomatic-sh-ryo-rust", path = "../crates/languages/adapters/rust" }
+ryo_toml = { package = "idiomatic-sh-ryo-toml", path = "../crates/languages/adapters/toml" }
+ryo_typescript = { package = "idiomatic-sh-ryo-typescript", path = "../crates/languages/adapters/typescript" }
+
+[[bin]]
+name = "lang_css"
+path = "fuzz_targets/lang_css.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "lang_go"
+path = "fuzz_targets/lang_go.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "lang_html"
+path = "fuzz_targets/lang_html.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "lang_json"
+path = "fuzz_targets/lang_json.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "lang_markdown"
+path = "fuzz_targets/lang_markdown.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "lang_python"
+path = "fuzz_targets/lang_python.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "lang_rust"
+path = "fuzz_targets/lang_rust.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "lang_toml"
+path = "fuzz_targets/lang_toml.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "lang_typescript"
+path = "fuzz_targets/lang_typescript.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ryoql_syntax"
+path = "fuzz_targets/ryoql_syntax.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ryoql_validate"
+path = "fuzz_targets/ryoql_validate.rs"
+test = false
+doc = false
+bench = false

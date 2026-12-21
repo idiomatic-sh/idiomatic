@@ -240,9 +240,10 @@ domain-collection = "0.1.9"
 domain-crate = ["0.4.54", "0.4.55"]
 domain-structure = ["0.1.14", "0.1.15"]
 entry = "0.2.14"
+fuzz-suite = "0.1.0"
 hex-replays = "0.1.1"
-idiomatic-project = "0.4.3"
-idiomatic-rust = "0.3.21"
+idiomatic-project = "0.4.4"
+idiomatic-rust = "0.3.22"
 injected-components = "0.2.31"
 item = "0.1.10"
 nu-hex = "0.7.26"
@@ -306,7 +307,7 @@ path = "tastemaker"
 dependencies = ["idiomatic.arch", "idiomatic.ryo.engine", "idiomatic.ryo.kernel", "idiomatic.ryo.language"]
 
 [packages."idiomatic.ryo".specs]
-workspace = "0.3.67"
+workspace = "0.3.68"
 
 [packages."idiomatic.ryo.engine"]
 path = "crates/engine/tastemaker"

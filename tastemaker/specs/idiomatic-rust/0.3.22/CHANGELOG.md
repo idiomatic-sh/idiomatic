@@ -1,3 +1,7 @@
+## 0.3.22
+
+Allow input paths in standalone cargo-fuzz targets.
+
 ## 0.3.21
 
 Audit only bracketed Tastemaker directives. Prove legacy comments leave the underlying finding visible.
