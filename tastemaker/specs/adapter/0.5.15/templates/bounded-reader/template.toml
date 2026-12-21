@@ -1,0 +1,197 @@
+description = "An adapter-private reader that rejects inputs exceeding an injected byte budget."
+why = "Use this capability for file or cache adapters that materialize bytes. Declare mod bounded_reader beside the adapter and bind the opened File and the supplied ByteLimit with BoundedReader::new. Call read before decoding. The extra byte distinguishes an exact fit from a truncated prefix, even when the file grows. The template fixes the algorithm and its tests together. Prove the adapter maps oversize input to its port failure in adapter_test.rs."
+match = "text"
+content = '''//! Read one adapter input within its byte budget.
+use std::io::{ErrorKind, Read, Result};
+
+/// Inclusive byte budget for one input.
+#[derive(Debug)]
+pub(super) struct ByteLimit(
+    /// Maximum accepted length, leaving room for a one-byte probe.
+    pub(super) u64,
+);
+
+/// Complete input that fits within the budget.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct InputBytes(
+    /// Bytes in source order, ready for decoding.
+    pub(super) Vec<u8>,
+);
+
+/// Reads a single input and rejects an oversized prefix before decoding.
+#[derive(Debug)]
+pub(super) struct BoundedReader<R> {
+    /// Stream to consume from its current position.
+    source: R,
+    /// Maximum size of an accepted input.
+    limit: ByteLimit,
+}
+
+impl<R: Read> BoundedReader<R> {
+    /// Bind the stream to its budget without reading from it.
+    pub(super) fn new(source: R, limit: ByteLimit) -> Self {
+        Self { source, limit }
+    }
+
+    /// Read to EOF, probing at most one byte beyond the budget.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::InvalidInput`] if the probe would overflow and
+    /// [`ErrorKind::InvalidData`] if the input exceeds the budget.
+    /// Propagates errors from the underlying stream.
+    pub(super) fn read(self) -> Result<InputBytes> {
+        let probe = self.limit.0.checked_add(1).ok_or(ErrorKind::InvalidInput)?;
+        let mut bounded = self.source.take(probe);
+        let mut bytes = Vec::new();
+        let _: usize = bounded.read_to_end(&mut bytes)?;
+        if bounded.limit() == 0 {
+            return Err(ErrorKind::InvalidData.into());
+        }
+        Ok(InputBytes(bytes))
+    }
+}
+
+/// Accept both a short input and an exact fit.
+#[test]
+fn accepts_short_and_exact_inputs() -> Result<()> {
+    let short = BoundedReader::new(&[1][..], ByteLimit(2));
+    let exact = BoundedReader::new(&[1, 2][..], ByteLimit(2));
+    assert_eq!(short.read()?.0, [1]);
+    assert_eq!(exact.read()?.0, [1, 2]);
+    Ok(())
+}
+
+/// Stop at the first excess byte and leave the rest unread.
+#[test]
+fn refuses_oversize_after_one_extra_byte() {
+    let mut source = &[1, 2, 3, 4][..];
+    let reader = BoundedReader::new(&mut source, ByteLimit(2));
+    assert_eq!(
+        reader.read().map_err(|error| error.kind()),
+        Err(ErrorKind::InvalidData)
+    );
+    assert_eq!(source, &[4]);
+}
+
+/// Check zero and overflowing budgets.
+#[test]
+fn handles_budget_edges() -> Result<()> {
+    let empty = BoundedReader::new(&[][..], ByteLimit(0));
+    assert_eq!(empty.read()?.0, []);
+    let nonempty = BoundedReader::new(&[1][..], ByteLimit(0));
+    assert_eq!(
+        nonempty.read().map_err(|error| error.kind()),
+        Err(ErrorKind::InvalidData)
+    );
+    let overflow = BoundedReader::new(&[][..], ByteLimit(u64::MAX));
+    assert_eq!(
+        overflow.read().map_err(|error| error.kind()),
+        Err(ErrorKind::InvalidInput)
+    );
+    Ok(())
+}
+'''
+
+[given]
+file = "bounded_reader.rs"
+
+[[scenarios]]
+id = "bounded-input"
+scenario = "The generated capability includes the limit, refusal and executable boundary tests."
+given.files."bounded_reader.rs" = '''//! Read one adapter input within its byte budget.
+use std::io::{ErrorKind, Read, Result};
+
+/// Inclusive byte budget for one input.
+#[derive(Debug)]
+pub(super) struct ByteLimit(
+    /// Maximum accepted length, leaving room for a one-byte probe.
+    pub(super) u64,
+);
+
+/// Complete input that fits within the budget.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct InputBytes(
+    /// Bytes in source order, ready for decoding.
+    pub(super) Vec<u8>,
+);
+
+/// Reads a single input and rejects an oversized prefix before decoding.
+#[derive(Debug)]
+pub(super) struct BoundedReader<R> {
+    /// Stream to consume from its current position.
+    source: R,
+    /// Maximum size of an accepted input.
+    limit: ByteLimit,
+}
+
+impl<R: Read> BoundedReader<R> {
+    /// Bind the stream to its budget without reading from it.
+    pub(super) fn new(source: R, limit: ByteLimit) -> Self {
+        Self { source, limit }
+    }
+
+    /// Read to EOF, probing at most one byte beyond the budget.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::InvalidInput`] if the probe would overflow and
+    /// [`ErrorKind::InvalidData`] if the input exceeds the budget.
+    /// Propagates errors from the underlying stream.
+    pub(super) fn read(self) -> Result<InputBytes> {
+        let probe = self.limit.0.checked_add(1).ok_or(ErrorKind::InvalidInput)?;
+        let mut bounded = self.source.take(probe);
+        let mut bytes = Vec::new();
+        let _: usize = bounded.read_to_end(&mut bytes)?;
+        if bounded.limit() == 0 {
+            return Err(ErrorKind::InvalidData.into());
+        }
+        Ok(InputBytes(bytes))
+    }
+}
+
+/// Accept both a short input and an exact fit.
+#[test]
+fn accepts_short_and_exact_inputs() -> Result<()> {
+    let short = BoundedReader::new(&[1][..], ByteLimit(2));
+    let exact = BoundedReader::new(&[1, 2][..], ByteLimit(2));
+    assert_eq!(short.read()?.0, [1]);
+    assert_eq!(exact.read()?.0, [1, 2]);
+    Ok(())
+}
+
+/// Stop at the first excess byte and leave the rest unread.
+#[test]
+fn refuses_oversize_after_one_extra_byte() {
+    let mut source = &[1, 2, 3, 4][..];
+    let reader = BoundedReader::new(&mut source, ByteLimit(2));
+    assert_eq!(
+        reader.read().map_err(|error| error.kind()),
+        Err(ErrorKind::InvalidData)
+    );
+    assert_eq!(source, &[4]);
+}
+
+/// Check zero and overflowing budgets.
+#[test]
+fn handles_budget_edges() -> Result<()> {
+    let empty = BoundedReader::new(&[][..], ByteLimit(0));
+    assert_eq!(empty.read()?.0, []);
+    let nonempty = BoundedReader::new(&[1][..], ByteLimit(0));
+    assert_eq!(
+        nonempty.read().map_err(|error| error.kind()),
+        Err(ErrorKind::InvalidData)
+    );
+    let overflow = BoundedReader::new(&[][..], ByteLimit(u64::MAX));
+    assert_eq!(
+        overflow.read().map_err(|error| error.kind()),
+        Err(ErrorKind::InvalidInput)
+    );
+    Ok(())
+}
+'''
+
+[[scenarios]]
+id = "missing-reader"
+scenario = "A required placement includes the executable reader."
+then.findings = [{ rule = "bounded-reader#count", path = "." }]

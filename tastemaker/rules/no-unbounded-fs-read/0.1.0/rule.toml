@@ -1,0 +1,312 @@
+description = "Avoid std::fs::read, std::fs::read_to_string and std::io::read_to_string in production Rust."
+why = "These helpers consume the whole input and can allocate until EOF. Check references to the helpers, including function values and imports. Stream methods such as Read::read_to_end and Read::read_to_string are outside this check. File adapters can enforce a byte budget with the bounded reader."
+
+query = '''
+let paths = select occurrence as id,file,span,target from "reference";
+let direct = select file,span from paths where glob_any(target,"{std,::std}::{fs::read,fs::read_to_string,io::read_to_string}");
+let scopes = select id from "syntax-tree" where glob_any(kind,"{source-file,item-list,stmt-list,fn,closure-expr,if-expr,while-expr,for-expr,match-arm}");
+let imports = select occurrence as id,file,binding,target from "static-import";
+let declared = axis(from=imports,relation="syntax-child",direction=nearest-ancestor,domain=scopes);
+let enclosing = axis(from=imports,relation="syntax-child",direction=ancestor,domain=scopes);
+let roots = select * from declared where glob_any(target,"{std,::std}");
+let modules = select * from declared where glob_any(target,"{std,::std}::{fs,io}");
+let chained = select i.id as id,i.file as file,i.binding as binding,i.target as target from enclosing as i join roots as r on i.related=r.related where i.target=concat(r.binding,"::fs") or i.target=concat(r.binding,"::io");
+let nested = axis(from=chained,relation="syntax-child",direction=nearest-ancestor,domain=scopes);
+let libraries = union(left=modules,right=nested);
+
+let functions = select id,file,binding,target from imports where glob_any(target,"{std,::std}::{fs::read,fs::read_to_string,io::read_to_string,fs::[*],io::[*]}");
+let via-root = select i.id as id,i.file as file,i.binding as binding,i.target as target from enclosing as i join roots as r on i.related=r.related where
+    i.target=concat(r.binding,"::fs::read") or i.target=concat(r.binding,"::fs::read_to_string") or i.target=concat(r.binding,"::io::read_to_string")
+    or i.target=concat(r.binding,"::fs::*") or i.target=concat(r.binding,"::io::*");
+let via-module = select i.id as id,i.file as file,i.binding as binding,i.target as target from enclosing as i join libraries as m on i.related=m.related where
+    (glob_any(m.target,"*::fs") and i.target=concat(m.binding,"::read"))
+    or i.target=concat(m.binding,"::read_to_string") or i.target=concat(m.binding,"::*");
+let stream-globs = select i.id as id from enclosing as i join libraries as m on i.related=m.related where glob_any(m.target,"*::io") and i.target=concat(m.binding,"::*");
+let helpers = union(left=functions,right=via-root);
+let local = union(left=helpers,right=via-module);
+let names = axis(from=local,relation="syntax-child",direction=nearest-ancestor,domain=scopes);
+let qualified-paths = select * from paths where glob_any(target,"{*::read,*::read_to_string}");
+let uses = axis(from=qualified-paths,relation="syntax-child",direction=ancestor,domain=scopes);
+let qualified = select p.id as id,p.file as file,p.span as span,r.binding as name,r.id as source,r.related as scope from uses as p join roots as r on p.related=r.related where
+    p.target=concat(r.binding,"::fs::read") or p.target=concat(r.binding,"::fs::read_to_string") or p.target=concat(r.binding,"::io::read_to_string");
+let module-reads = select p.id as id,p.file as file,p.span as span,m.binding as name,m.id as source,m.related as scope from uses as p join libraries as m on p.related=m.related where
+    (glob_any(m.target,"*::fs") and p.target=concat(m.binding,"::read")) or p.target=concat(m.binding,"::read_to_string");
+let via-path = union(left=qualified,right=module-reads);
+
+let named = select p.id as id,p.file as file,p.span as span,p.target as target from paths as p join names as i on p.file=i.file and p.target=i.binding;
+let conventional = select * from paths where glob_any(target,"{read,read_to_string}");
+let possible = union(left=conventional,right=named);
+let bare = axis(from=possible,relation="syntax-child",direction=ancestor,domain=scopes);
+let candidates = select p.id as id,p.file as file,p.span as span,p.target as name,i.id as source,i.related as scope from bare as p join names as i on p.related=i.related where
+    p.target=i.binding or (i.binding="*" and (p.target="read_to_string" or (p.target="read" and not glob_any(i.target,"*::io::[*]"))));
+let unrelated = select c.id as id,c.source as source from candidates as c join stream-globs as g on c.source=g.id where c.name="read";
+let via-name = antijoin(left=candidates,right=unrelated,left-on=["id","source"],right-on=["id","source"]);
+
+let all-imported = union(left=via-path,right=via-name);
+let namespaces = select id from "syntax-tree" where glob_any(kind,"{source-file,item-list}");
+let import-modules = axis(from=imports,relation="syntax-child",direction=nearest-ancestor,domain=namespaces);
+let use-modules = axis(from=all-imported,relation="syntax-child",direction=nearest-ancestor,domain=namespaces);
+let local-uses = select u.id as id,u.file as file,u.span as span,u.name as name,u.source as source,u.scope as scope from use-modules as u join import-modules as i on u.source=i.id and u.related=i.related;
+let items = select id,name from "defines" where glob_any(kind,"{function,constant,import,namespace}");
+let owners = axis(from=items,relation="syntax-child",direction=nearest-ancestor,domain=scopes);
+let outer = axis(from=items,relation="syntax-child",direction=ancestor,domain=scopes);
+let visible = axis(from=local-uses,relation="syntax-child",direction=ancestor,domain=scopes);
+let competing = select u.id as id,u.source as source,u.scope as scope,d.id as item from visible as u join owners as d on u.related=d.related and u.name=d.name where u.source!=d.id;
+let hidden = select c.id as id,c.source as source from competing as c join outer as d on c.item=d.id and c.scope=d.related;
+let unhidden = antijoin(left=local-uses,right=hidden,left-on=["id","source"],right-on=["id","source"]);
+
+let patterns = select id from "syntax-tree" where kind="ident-pat";
+let identifiers = select e.child as id from patterns as p join "syntax-child" as e on p.id=e.parent where e.field="name";
+let tokens = select e.parent as id,t.text as name,t.span as span from "syntax-child" as e join "syntax-tree" as t on e.child=t.id where t.kind="ident";
+let variables = select n.id as id,t.name as name,t.span as span from identifiers as n join tokens as t on n.id=t.id;
+let bindings = axis(from=variables,relation="syntax-child",direction=nearest-ancestor,domain=scopes);
+let declarations = span-bounds(from=bindings,span="span",start-output="pos",end-output="end");
+let sites = span-bounds(from=bare,span="span",start-output="pos",end-output="end");
+let prior = select u.id as id,b.id as binding from sites as u join declarations as b on u.related=b.related and u.target=b.name where b.pos<u.pos;
+let lets = select id from "syntax-tree" where kind="let-stmt";
+let boundaries = union(left=lets,right=scopes);
+let owners-of-patterns = axis(from=variables,relation="syntax-child",direction=nearest-ancestor,domain=boundaries);
+let initializers = axis(from=candidates,relation="syntax-child",direction=ancestor,domain=lets);
+let pending = select u.id as id,b.id as binding from initializers as u join owners-of-patterns as b on u.related=b.related;
+let shadowed = antijoin(left=prior,right=pending,left-on=["id","binding"],right-on=["id","binding"]);
+let active = antijoin(left=unhidden,right=shadowed,left-on=["id"],right-on=["id"]);
+let imported = select file,span from active;
+let reads = union(left=direct,right=imported);
+emit reads subject "file" key("span");
+'''
+
+[diagnostic]
+primary = "span"
+message = "this whole-input helper reads to EOF"
+help = "Use the adapter’s bounded reader for files. For other streams, cap the read with Read::take and check for one byte beyond the budget."
+
+[given]
+include = ["**/src/**/*.rs"]
+exclude = ["**/tests/**", "**/test/**", "**/*_test.rs", "**/*_test/**", "**/test.rs", "**/tests.rs", "**/benches/**", "**/benchmarks/**", "**/bench.rs", "**/benches.rs", "**/*_bench.rs", "**/fixtures/**", "**/fixtures.rs", "**/acceptance.rs", "**/cases.rs"]
+
+[[scenarios]]
+id = "bytes"
+scenario = "A cache reads the entire file before checking the size."
+given.files."data/src/cache.rs" = 'fn load() { let bytes = std::fs::read(path); }'
+then.findings = [{ path = "data/src/cache.rs", line = 1 }]
+
+[[scenarios]]
+id = "text"
+scenario = "Qualified and absolute text reads cannot bypass the budget."
+given.files."src/lib.rs" = '''
+fn load() {
+    std::fs::read_to_string(path);
+    ::std::fs::read_to_string(path);
+}
+'''
+then.findings = [{ path = "src/lib.rs", line = 2 }, { path = "src/lib.rs", line = 3 }]
+
+[[scenarios]]
+id = "imported"
+scenario = "Report the actual use of each imported helper, including a renamed function value."
+given.files."src/store.rs" = '''
+use std::fs::read_to_string;
+use std::fs::read as load;
+fn open() {
+    read_to_string(path);
+    paths.map(load);
+}
+'''
+then.findings = [{ path = "src/store.rs", line = 4 }, { path = "src/store.rs", line = 5 }]
+
+[[scenarios]]
+id = "module-import"
+scenario = "Both the standard module and a renamed module expose unbounded reads."
+given.files."src/store.rs" = '''
+use std::fs;
+use std::fs as disk;
+fn open() {
+    fs::read(path);
+    disk::read_to_string(path);
+}
+'''
+then.findings = [{ path = "src/store.rs", line = 4 }, { path = "src/store.rs", line = 5 }]
+
+[[scenarios]]
+id = "wildcard"
+scenario = "A glob import brings both helpers into scope."
+given.files."src/lib.rs" = 'use std::fs::*; fn open() { read(path); }'
+then.findings = [{ path = "src/lib.rs", line = 1 }]
+
+[[scenarios]]
+id = "bounded"
+scenario = "Both method and trait syntax can cap a file before reading bytes or UTF-8."
+given.files."src/reader.rs" = '''
+use std::fs::File;
+use std::io::{self, Read};
+fn read(path: &str, limit: u64, text: &mut String) -> io::Result<usize> {
+    File::open(path)?.take(limit).read_to_string(text)
+}
+fn bytes(path: &str, limit: u64, out: &mut Vec<u8>) -> io::Result<usize> {
+    Read::take(File::open(path)?, limit).read_to_end(out)
+}
+'''
+
+[[scenarios]]
+id = "unrelated"
+scenario = "Local functions, other imports, methods and comments are independent of std::fs."
+given.files."src/lib.rs" = '''
+use crate::storage::read_to_string;
+// std::fs::read(path)
+fn load() {
+    read_to_string(path);
+    stream.read(buf);
+    other::read(path);
+}
+fn separate() { use std::fs::read_to_string; }
+'''
+
+[[scenarios]]
+id = "outside-production"
+given.files."src/lib.rs" = "pub mod store;"
+scenario = "Test targets, fixtures, benchmarks and build scripts can read complete inputs."
+given.files."src/store_test.rs" = 'fn sample() { std::fs::read(path); }'
+given.files."src/store_test/data.rs" = 'fn sample() { std::fs::read(path); }'
+given.files."src/fixtures.rs" = 'fn sample() { std::fs::read(path); }'
+given.files."src/fixtures/data.rs" = 'fn sample() { std::fs::read(path); }'
+given.files."src/tests/data.rs" = 'fn sample() { std::fs::read(path); }'
+given.files."src/benches/data.rs" = 'fn sample() { std::fs::read(path); }'
+given.files."build.rs" = 'fn main() { std::fs::read(path); }'
+
+[[scenarios]]
+id = "grouped-and-renamed"
+scenario = "Grouped imports and a renamed standard library still expose the two helpers."
+given.files."src/lib.rs" = '''
+use std as system;
+use std::fs::{File, read as bytes};
+fn load() {
+    system::fs::read_to_string(path);
+    bytes(path);
+}
+'''
+then.findings = [{ path = "src/lib.rs", line = 4 }, { path = "src/lib.rs", line = 5 }]
+
+[[scenarios]]
+id = "io-helper"
+scenario = "Reject the whole-stream free function, including absolute, module, glob and renamed imports. The io module has no corresponding read helper."
+given.files."src/load.rs" = '''
+use std::io;
+use ::std::io::read_to_string as load;
+fn run() {
+    std::io::read_to_string(stream);
+    ::std::io::read_to_string(stream);
+    io::read_to_string(stream);
+    files.map(load);
+}
+fn glob() {
+    use std::io::*;
+    read_to_string(stream);
+    read(path);
+}
+'''
+then.findings = [
+  { path = "src/load.rs", line = 4 },
+  { path = "src/load.rs", line = 5 },
+  { path = "src/load.rs", line = 6 },
+  { path = "src/load.rs", line = 7 },
+  { path = "src/load.rs", line = 11 },
+]
+
+[[scenarios]]
+id = "chained-aliases"
+scenario = "Follow standard library aliases through module aliases and grouped helper renames in enclosing scopes."
+given.files."src/store.rs" = '''
+use std as s;
+use s::fs as d;
+use s::io as streams;
+fn load() {
+    use d::{read_to_string as text, read as bytes};
+    d::read(path);
+    text(path);
+    paths.map(bytes);
+    streams::read_to_string(input);
+    s::io::read_to_string(input);
+}
+fn separate() { bytes(path); }
+'''
+then.findings = [
+  { path = "src/store.rs", line = 6 },
+  { path = "src/store.rs", line = 7 },
+  { path = "src/store.rs", line = 8 },
+  { path = "src/store.rs", line = 9 },
+  { path = "src/store.rs", line = 10 },
+]
+
+[[scenarios]]
+id = "shadowed-helpers"
+scenario = "Local functions and explicit imports override globs. Local bindings shadow a renamed helper only after initialization."
+given.files."src/lib.rs" = '''
+use std::fs::*;
+use std::fs::read as load;
+fn run() {
+    read(path);
+    read_to_string(path);
+    let load = choose(load);
+    load(path);
+}
+fn read(path: Path) {}
+fn other() {
+    use crate::storage::read_to_string;
+    read_to_string(path);
+}
+fn parameter(load: Loader) { load(path); }
+fn still_imported() { load(path); }
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 5 },
+  { path = "src/lib.rs", line = 6 },
+  { path = "src/lib.rs", line = 15 },
+]
+
+[[scenarios]]
+id = "file-methods"
+scenario = "The helper policy leaves stream methods to adapter checks, with or without a take limit."
+given.files."src/stream.rs" = '''
+use std::fs::File;
+use std::io::Read;
+fn load() {
+    File::open(path)?.read_to_end(&mut bytes)?;
+    File::open(path)?.read_to_string(&mut text)?;
+    let mut file = File::open(path)?;
+    file.read_to_end(&mut bytes)?;
+    file.take(limit).read_to_string(&mut text)?;
+}
+'''
+
+[[scenarios]]
+id = "nearest-import"
+scenario = "An explicit inner helper can shadow a local function. A local module alias can shadow the standard module."
+given.files."src/readers.rs" = '''
+use std::fs as disk;
+fn read(path: Path) {}
+fn run() {
+    use std::fs::read;
+    read(path);
+    {
+        use crate::local as disk;
+        disk::read(path);
+    }
+    disk::read(path);
+}
+fn other() { read(path); }
+'''
+then.findings = [{ path = "src/readers.rs", line = 5 }, { path = "src/readers.rs", line = 10 }]
+
+[[scenarios]]
+id = "io-glob-through-alias"
+scenario = "Only the text helper comes from an aliased io glob."
+given.files."src/lib.rs" = '''
+use std as s;
+use s::io as streams;
+use streams::*;
+fn run() {
+    read(path);
+    read_to_string(reader);
+}
+'''
+then.findings = [{ path = "src/lib.rs", line = 6 }]

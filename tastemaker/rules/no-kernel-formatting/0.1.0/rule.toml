@@ -1,0 +1,527 @@
+description = "Keep diagnostic formatting out of kernel execution."
+why = """
+Kernel services and executable items should return typed failures so the cold reporting path pays for text only when needed. This covers service and item implementations under a kernel tree, kernel modules within a domain and operator collection items. The placement excludes cold renderers and test support.
+Query keys can convert numbers, string slices, booleans and characters to text. Recognize primitive literals, casts, conversions and simple bindings with explicit types or primitive initializers. Rust syntax does not infer arbitrary expression types.
+"""
+
+query = '''
+let nodes = select id,file,kind,span from "syntax-tree" where text="";
+let hot = select id,file,kind,span from nodes where
+    glob_any(file,"**/src/**/{kernel,kernels,kernel_execution}/**/*.rs")
+    or glob_any(file,"**/src/**/{kernel,kernels,kernel_execution}.rs") or glob_any(file,"**/src/**/collections/operators/*/item.rs")
+    or (glob_any(file,"**/kernel/**/src/**/*.rs") and (glob_any(file,"**/{service,item}.rs") or glob_any(file,"**/{service,item}/**/*.rs")));
+let macros = select id from hot where kind="macro-call";
+let macro-paths = select e.child as id from macros as m join "syntax-child" as e on m.id=e.parent;
+let invocations = select m.id as id,r.file as file,r.span as span,r.target as target from macro-paths as m join "reference" as r on m.id=r.occurrence;
+let impls = select i.occurrence as id,i.file as file,i.span as span,i.target as target from "inherits" as i join hot as n on i.declaration=n.id where n.kind="impl";
+let calls = select c.occurrence as id,c.file as file,c.span as span,c.target as target,n.kind as kind from "static-call" as c join hot as n on c.occurrence=n.id;
+let functions = select id,file,span,target from calls where kind="path-expr";
+
+let syntax = union(left=invocations,right=impls);
+let accesses = union(left=syntax,right=functions);
+let namespaced = replace(from=accesses,text="target",pattern="::.*$",replacement="",output="head");
+let imports = select occurrence as id,binding,target from "static-import";
+let modules = select id from hot where glob_any(kind,"{source-file,item-list}");
+let blocks = select id from hot where glob_any(kind,"{source-file,item-list,stmt-list}");
+let import-modules = axis(from=imports,relation="syntax-child",direction=nearest-ancestor,domain=modules);
+let local-imports = select id,binding,target,related as namespace from import-modules;
+let declared = axis(from=local-imports,relation="syntax-child",direction=nearest-ancestor,domain=blocks);
+let use-modules = axis(from=namespaced,relation="syntax-child",direction=nearest-ancestor,domain=modules);
+let local-uses = select id,head,related as namespace from use-modules;
+let use-blocks = axis(from=local-uses,relation="syntax-child",direction=ancestor,domain=blocks);
+let matches = select u.id as id,i.id as source,i.related as scope,i.binding as binding,i.target as target from use-blocks as u join declared as i on u.related=i.related and u.namespace=i.namespace and u.head=i.binding;
+let outer = axis(from=imports,relation="syntax-child",direction=ancestor,domain=blocks);
+let competing = select m.id as id,m.scope as scope,o.related as ancestor from matches as m join outer as o on m.source=o.id where m.scope!=o.related;
+let obscured = select m.id as id,m.source as source from matches as m join competing as c on m.id=c.id and m.scope=c.ancestor;
+let resolved = antijoin(left=matches,right=obscured,left-on=["id","source"],right-on=["id","source"]);
+
+let standard = select file,span from invocations where glob_any(target,"{format,format_args,write}") or glob_any(target,"{std,::std,alloc,::alloc}::format") or glob_any(target,"{std,::std,core,::core}::{write,format_args}");
+let indirect = select m.file as file,m.span as span from invocations as m join resolved as i on m.id=i.id where
+    (m.target=i.binding and (glob_any(i.target,"{std,::std,alloc,::alloc}::format") or glob_any(i.target,"{std,::std,core,::core}::{write,format_args}")))
+    or (glob_any(i.target,"{std,::std,alloc,::alloc}") and m.target=concat(i.binding,"::format"))
+    or (glob_any(i.target,"{std,::std,core,::core}") and (m.target=concat(i.binding,"::write") or m.target=concat(i.binding,"::format_args")));
+let formats = union(left=standard,right=indirect);
+
+let display = select file,span from impls where glob_any(target,"{Display,fmt::Display}") or glob_any(target,"{std,core,alloc,::std,::core,::alloc}::fmt::Display");
+let renamed = select m.file as file,m.span as span from impls as m join resolved as i on m.id=i.id where
+    (glob_any(i.target,"{std,core,alloc,::std,::core,::alloc}::fmt::Display") and m.target=i.binding)
+    or (glob_any(i.target,"{std,core,alloc,::std,::core,::alloc}::fmt") and m.target=concat(i.binding,"::Display"))
+    or (glob_any(i.target,"{std,core,alloc,::std,::core,::alloc}") and m.target=concat(i.binding,"::fmt::Display"));
+let traits = union(left=display,right=renamed);
+
+let fmt = select file,span from functions where glob_any(target,"{std,alloc,::std,::alloc}::fmt::format");
+let imported-fmt = select f.file as file,f.span as span from functions as f join resolved as i on f.id=i.id where
+    (glob_any(i.target,"{std,alloc,::std,::alloc}::fmt::format") and f.target=i.binding)
+    or (glob_any(i.target,"{std,alloc,::std,::alloc}::fmt") and f.target=concat(i.binding,"::format"))
+    or (glob_any(i.target,"{std,alloc,::std,::alloc}") and f.target=concat(i.binding,"::fmt::format"));
+let formatted = union(left=fmt,right=imported-fmt);
+let explicit = union(left=formats,right=traits);
+let rendering = union(left=explicit,right=formatted);
+
+let methods = select id,file,span from calls where kind="name-ref" and target="to_string";
+let ufcs = select id,file,span from functions where target="ToString::to_string" or glob_any(target,"{std,::std,alloc,::alloc}::string::ToString::to_string");
+let imported-ufcs = select f.id as id,f.file as file,f.span as span from functions as f join resolved as i on f.id=i.id where
+    (glob_any(i.target,"{std,::std,alloc,::alloc}::string::ToString") and f.target=concat(i.binding,"::to_string"))
+    or (glob_any(i.target,"{std,::std,alloc,::alloc}::string") and f.target=concat(i.binding,"::ToString::to_string"))
+    or (glob_any(i.target,"{std,::std,alloc,::alloc}") and f.target=concat(i.binding,"::string::ToString::to_string"));
+let anchors = select id from hot where kind="type-anchor";
+let anchored = select id,file,span from functions where target="to_string";
+let qualified = axis(from=anchored,relation="syntax-child",direction=descendant,domain=anchors);
+let trait-paths = select occurrence as id from "reference" where target="ToString" or glob_any(target,"{std,alloc,::std,::alloc}::string::ToString");
+let in-anchor = axis(from=trait-paths,relation="syntax-child",direction=nearest-ancestor,domain=anchors);
+let fully-qualified = select q.id as id,q.file as file,q.span as span from qualified as q join in-anchor as t on q.related=t.related;
+let associated = union(left=ufcs,right=imported-ufcs);
+let conversions = union(left=associated,right=fully-qualified);
+let strings = union(left=methods,right=conversions);
+let arguments = select s.id as call,a.expression as id from strings as s join "call-argument" as a on s.id=a.call where a.position=0;
+let wrappers = select id from hot where glob_any(kind,"{paren-expr,ref-expr}");
+let edges = select w.id as src,e.child as dst from wrappers as w join "syntax-child" as e on w.id=e.parent where e.field="expr";
+let unwrap = closure(edges=edges,source="src",destination="dst");
+let inner = select a.call as call,u.dst as id from arguments as a join unwrap as u on a.id=u.src;
+let receivers = union(left=arguments,right=inner);
+
+let tokens-of-values = select id from "syntax-tree" where glob_any(kind,"{int-number,float-number,string,char,true-kw,false-kw}");
+let literals = select e.parent as id from "syntax-child" as e join tokens-of-values as n on e.child=n.id;
+let constructors = select id from calls where glob_any(target,"{i8,i16,i32,i64,i128,isize,u8,u16,u32,u64,u128,usize,f32,f64,bool,char}::from") or (kind="name-ref" and glob_any(target,"{cast_signed,cast_unsigned}"));
+let converted = select e.parent as id from "syntax-child" as e join constructors as c on e.child=c.id;
+let primitives = select occurrence as id from "reference" where glob_any(target,"{i8,i16,i32,i64,i128,isize,u8,u16,u32,u64,u128,usize,f32,f64,str,bool,char}");
+let types = select e.parent as id from "syntax-child" as e join primitives as p on e.child=p.id where e.field="path";
+let typed = select e.parent as id,e.field as field from "syntax-child" as e join types as t on e.child=t.id;
+let casts = select n.id as id from typed as t join nodes as n on t.id=n.id where n.kind="cast-expr";
+let values = union(left=literals,right=converted);
+let simple = union(left=values,right=casts);
+let wrapped = select u.src as id from unwrap as u join simple as s on u.dst=s.id;
+let expressions = union(left=simple,right=wrapped);
+
+let references = select n.id as id from typed as t join nodes as n on t.id=n.id where n.kind="ref-type";
+let primitive-types = union(left=types,right=references);
+let annotations = select a.owner as id from "annotates" as a join primitive-types as t on a.occurrence=t.id;
+let initialized = select e.parent as id from "syntax-child" as e join expressions as n on e.child=n.id where e.field="initializer";
+let patterns = select e.child as id from initialized as l join "syntax-child" as e on l.id=e.parent where e.field="pat";
+let inferred = select e.child as id from patterns as p join "syntax-child" as e on p.id=e.parent where e.field="name";
+let bindings = union(left=annotations,right=inferred);
+let identifiers = select id from nodes where kind="ident-pat";
+let names = select e.child as id from identifiers as i join "syntax-child" as e on i.id=e.parent where e.field="name";
+let tokens = select e.parent as id,t.text as name,t.span as span from "syntax-child" as e join "syntax-tree" as t on e.child=t.id where t.kind="ident";
+let variables = select t.id as id,t.name as name,t.span as span from names as n join tokens as t on n.id=t.id;
+let scopes = select id from nodes where glob_any(kind,"{fn,closure-expr,stmt-list,if-expr,while-expr,for-expr,match-arm}");
+let owners = axis(from=variables,relation="syntax-child",direction=nearest-ancestor,domain=scopes);
+let paths = select e.parent as id,r.target as name from "reference" as r join "syntax-child" as e on r.occurrence=e.child where e.field="path";
+let named = select r.id as id,p.name as name from receivers as r join paths as p on r.id=p.id;
+let uses = select r.id as id,r.name as name,n.span as span from named as r join nodes as n on r.id=n.id;
+let enclosing = axis(from=uses,relation="syntax-child",direction=ancestor,domain=scopes);
+let sites = span-bounds(from=enclosing,span="span",start-output="pos",end-output="end");
+let declarations = span-bounds(from=owners,span="span",start-output="pos",end-output="end");
+let prior = select u.id as id,b.id as binding,b.pos as pos from sites as u join declarations as b on u.related=b.related and u.name=b.name where b.pos<u.pos;
+let lets = select id from nodes where kind="let-stmt";
+let boundaries = union(left=lets,right=scopes);
+let introduced = axis(from=variables,relation="syntax-child",direction=nearest-ancestor,domain=boundaries);
+let initializing = axis(from=uses,relation="syntax-child",direction=ancestor,domain=lets);
+let pending = select u.id as id,b.id as binding from initializing as u join introduced as b on u.related=b.related;
+let visible = antijoin(left=prior,right=pending,left-on=["id","binding"],right-on=["id","binding"]);
+let shadowed = select a.id as id,a.binding as binding from visible as a join visible as b on a.id=b.id where a.pos<b.pos;
+let nearest = antijoin(left=visible,right=shadowed,left-on=["id","binding"],right-on=["id","binding"]);
+let bound = select u.id as id from nearest as u join bindings as b on u.binding=b.id;
+let primitive-impls = select id from typed where field="self-ty";
+let self-uses = select id from named where name="self";
+let self-owners = axis(from=self-uses,relation="syntax-child",direction=nearest-ancestor,domain=primitive-impls);
+let primitive-self = select id from self-owners;
+let known = union(left=bound,right=primitive-self);
+let allowed = union(left=expressions,right=known);
+let keys = select r.call as id from receivers as r join allowed as a on r.id=a.id;
+let diagnostic = antijoin(left=strings,right=keys,left-on=["id"],right-on=["id"]);
+let messages = select file,span from diagnostic;
+let found = union(left=rendering,right=messages);
+emit found subject "file" key("span");
+'''
+
+[diagnostic]
+primary = "span"
+message = "kernel execution renders diagnostic text"
+help = "Return typed failure data and render it in errors.rs, diagnostics.rs or a cold renderer. For a query key, make the primitive type explicit."
+
+[given]
+include = ["**/src/**/*.rs"]
+exclude = ["**/errors.rs", "**/diagnostics.rs", "**/render*.rs", "**/render/**/*.rs", "**/tests/**", "**/test/**", "**/*_test.rs", "**/*_test/**", "**/test.rs", "**/tests.rs", "**/benches/**", "**/benchmarks/**", "**/bench.rs", "**/benches.rs", "**/*_bench.rs", "**/fixtures/**", "**/fixtures.rs", "**/acceptance.rs", "**/cases.rs"]
+
+[[scenarios]]
+id = "format-macros"
+scenario = "Reject bare and qualified format invocations in a nested kernel service."
+given.files."crates/kernel/rows/src/scan/service/step.rs" = '''
+fn run() {
+    format!("row {key}");
+    std::format!("{error}");
+}
+'''
+then.findings = [{ path = "crates/kernel/rows/src/scan/service/step.rs", line = 2 }, { path = "crates/kernel/rows/src/scan/service/step.rs", line = 3 }]
+
+[[scenarios]]
+id = "display-impl"
+scenario = "A kernel cannot hide Display behind an import or an alias."
+given.files."src/kernel/step.rs" = '''
+use std::fmt::Display;
+use core::fmt::Display as Show;
+impl std::fmt::Display for Fault {}
+impl Display for Refusal {}
+impl Show for Reason {}
+'''
+then.findings = [{ path = "src/kernel/step.rs", line = 3 }, { path = "src/kernel/step.rs", line = 4 }, { path = "src/kernel/step.rs", line = 5 }]
+
+[[scenarios]]
+id = "message"
+scenario = "Building a string from a failure, even chained or passed numeric arguments, is diagnostic work."
+given.files."src/scan/collections/operators/filter/item.rs" = '''
+fn evaluate(error: Fault, number: i64) {
+    error.to_string();
+    error.reason(number).to_string().into_bytes();
+    error.0.to_string();
+}
+'''
+then.findings = [{ path = "src/scan/collections/operators/filter/item.rs", line = 2 }, { path = "src/scan/collections/operators/filter/item.rs", line = 3 }, { path = "src/scan/collections/operators/filter/item.rs", line = 4 }]
+
+[[scenarios]]
+id = "numeric-query-values"
+scenario = "Numeric parameters, locals, casts and operator order keys become text for query comparisons."
+given.files."kernel/rows/src/compare/service.rs" = '''
+fn compare(index: usize, word: u32) {
+    index.to_string();
+    let value: i64 = integer();
+    value.to_string();
+    let number = u64::from(word);
+    number.to_string().into_bytes();
+    number.cast_signed().to_string().into_bytes();
+    i64::from(word).to_string();
+    (word as u64).to_string();
+    42_u32.to_string();
+    1.25_f64.to_string();
+}
+'''
+
+[[scenarios]]
+id = "same-name"
+scenario = "A numeric parameter in one function does not exempt an error in another."
+given.files."src/kernels/service.rs" = '''
+fn key(value: u64) -> String { value.to_string() }
+fn message(value: Fault) -> String { value.to_string() }
+'''
+then.findings = [{ path = "src/kernels/service.rs", line = 2 }]
+
+[[scenarios]]
+id = "unrelated-syntax"
+scenario = "A formatting function, a trait bound, a literal and a similarly named method are independent."
+given.files."src/kernel.rs" = '''
+fn check<T: std::fmt::Display>(item: T) {
+    let message = "format!(failure)";
+    format(item);
+    item.to_string_lossy();
+}
+'''
+
+[[scenarios]]
+id = "cold-paths"
+scenario = "Presentation and cold diagnostic modules may render failures."
+given.files."src/kernel/run.rs" = "struct Step;"
+given.files."src/kernel/errors.rs" = "impl std::fmt::Display for Fault {}"
+given.files."src/kernel/diagnostics.rs" = 'fn report() { error.to_string(); }'
+given.files."src/kernel/render.rs" = 'fn render() { format!("{error}"); }'
+given.files."src/kernel/render_fault.rs" = 'fn report() { error.to_string(); }'
+given.files."src/report/service.rs" = 'fn report() { format!("{error}"); }'
+given.files."kernel/store/src/metadata/types.rs" = "impl std::fmt::Display for Label {}"
+
+[[scenarios]]
+id = "test-support"
+scenario = "Tests, fixtures and benchmarks can render actual and expected outcomes."
+given.files."src/kernel/run.rs" = "struct Step;"
+given.files."src/kernel/run_test.rs" = 'fn test() { error.to_string(); }'
+given.files."src/kernel/run_test/check.rs" = 'fn test() { error.to_string(); }'
+given.files."src/kernel/tests/check.rs" = 'fn test() { format!("{error}"); }'
+given.files."src/kernel/fixtures.rs" = "impl std::fmt::Display for Case {}"
+given.files."src/kernel/fixtures/case.rs" = 'fn make() { error.to_string(); }'
+given.files."src/kernel/benches/work.rs" = 'fn bench() { format!("{error}"); }'
+
+[[scenarios]]
+id = "renamed-macro"
+scenario = "Renaming the formatting macro cannot move reporting into execution."
+given.files."src/kernel_execution/service.rs" = '''
+use std::format as describe;
+fn step() { describe!("{error}"); }
+'''
+then.findings = [{ path = "src/kernel_execution/service.rs", line = 2 }]
+
+[[scenarios]]
+id = "shadowed-number"
+scenario = "The nearest binding determines whether a conversion is numeric."
+given.files."src/kernel/scan.rs" = '''
+fn key(value: usize) {
+    let text = value.to_string();
+    let value = failure();
+    value.to_string();
+    let value = 17;
+    value.to_string();
+}
+'''
+then.findings = [{ path = "src/kernel/scan.rs", line = 4 }]
+
+[[scenarios]]
+id = "initializer-scope"
+scenario = "The new name is unavailable throughout its initializer, even inside a nested block. A later use sees the new binding."
+given.files."src/kernel.rs" = '''
+fn key(value: u64) {
+    let value = value.to_string();
+    value.to_string();
+}
+fn nested(value: &str) {
+    let value = { let key = value.to_string(); failure(key) };
+    value.to_string();
+}
+fn fault(value: Fault) {
+    let value: usize = parse(value.to_string());
+    value.to_string();
+}
+'''
+then.findings = [
+  { path = "src/kernel.rs", line = 3 },
+  { path = "src/kernel.rs", line = 7 },
+  { path = "src/kernel.rs", line = 10 },
+]
+
+[[scenarios]]
+id = "pattern-scopes"
+scenario = "Each pattern binds its own fault. Sibling match arms and following statements still see the numeric key."
+given.files."src/kernel.rs" = '''
+fn check(value: usize) {
+    if let Some(value) = fault() { value.to_string(); }
+    value.to_string();
+    while let Some(value) = next() { value.to_string(); }
+    value.to_string();
+    for value in faults { value.to_string(); }
+    value.to_string();
+    match fault() {
+        Some(value) => value.to_string(),
+        None => value.to_string(),
+    };
+    value.to_string();
+}
+'''
+then.findings = [
+  { path = "src/kernel.rs", line = 2 },
+  { path = "src/kernel.rs", line = 4 },
+  { path = "src/kernel.rs", line = 6 },
+  { path = "src/kernel.rs", line = 9 },
+]
+
+[[scenarios]]
+id = "formatting-entry-points"
+scenario = "Absolute macros, argument construction, writing and the fmt function all format inside execution."
+given.files."src/kernel.rs" = '''
+fn run() {
+    ::std::format!("{error}");
+    ::alloc::format!("{error}");
+    format_args!("{error}");
+    write!(dst, "{error}");
+    std::fmt::format(args);
+    ::std::fmt::format(args);
+    core::format_args!("{error}");
+    ::std::write!(dst, "{error}");
+}
+'''
+then.findings = [
+  { path = "src/kernel.rs", line = 2 },
+  { path = "src/kernel.rs", line = 3 },
+  { path = "src/kernel.rs", line = 4 },
+  { path = "src/kernel.rs", line = 5 },
+  { path = "src/kernel.rs", line = 6 },
+  { path = "src/kernel.rs", line = 7 },
+  { path = "src/kernel.rs", line = 8 },
+  { path = "src/kernel.rs", line = 9 },
+]
+
+[[scenarios]]
+id = "absolute-display"
+scenario = "Implementing Display through any standard re-export is diagnostic work."
+given.files."src/kernel.rs" = '''
+impl ::std::fmt::Display for A {}
+impl ::core::fmt::Display for B {}
+impl alloc::fmt::Display for C {}
+impl ::alloc::fmt::Display for D {}
+'''
+then.findings = [
+  { path = "src/kernel.rs", line = 1 },
+  { path = "src/kernel.rs", line = 2 },
+  { path = "src/kernel.rs", line = 3 },
+  { path = "src/kernel.rs", line = 4 },
+]
+
+[[scenarios]]
+id = "enclosing-imports"
+scenario = "Absolute and grouped aliases apply within the enclosing block and its children. Identical spellings in another function remain independent."
+given.files."src/kernel.rs" = '''
+fn inside() {
+    use ::alloc::format as describe;
+    use ::std::{write as send, format_args as args};
+    use ::core::fmt::Display as Show;
+    use ::std::fmt::format as make;
+    use ::std::string::ToString as Text;
+    {
+        describe!("{error}");
+        send!(dst, "{error}");
+        args!("{error}");
+        impl Show for Fault {}
+        make(arguments);
+        Text::to_string(&error);
+    }
+}
+fn outside() {
+    describe!();
+    send!();
+    args!();
+    impl Show for Other {}
+    make(arguments);
+    Text::to_string(&other);
+}
+'''
+then.findings = [
+  { path = "src/kernel.rs", line = 8 },
+  { path = "src/kernel.rs", line = 9 },
+  { path = "src/kernel.rs", line = 10 },
+  { path = "src/kernel.rs", line = 11 },
+  { path = "src/kernel.rs", line = 12 },
+  { path = "src/kernel.rs", line = 13 },
+]
+
+[[scenarios]]
+id = "module-aliases"
+scenario = "Module aliases qualify standard macros, traits and functions only in their own scope."
+given.files."src/kernel.rs" = '''
+fn check() {
+    use std as s;
+    use std::fmt as output;
+    use alloc::string as strings;
+    s::format!("fault");
+    impl output::Display for Fault {}
+    output::format(args);
+    strings::ToString::to_string(&error);
+}
+fn separate() {
+    s::format!();
+    impl output::Display for Other {}
+    output::format(args);
+    strings::ToString::to_string(&other);
+}
+'''
+then.findings = [
+  { path = "src/kernel.rs", line = 5 },
+  { path = "src/kernel.rs", line = 6 },
+  { path = "src/kernel.rs", line = 7 },
+  { path = "src/kernel.rs", line = 8 },
+]
+
+[[scenarios]]
+id = "ufcs"
+scenario = "Trait calls on failures follow the same policy as method calls. An unrelated associated function is independent."
+given.files."src/kernel.rs" = '''
+fn report(error: Fault, index: usize, name: &str) {
+    ToString::to_string(&error);
+    std::string::ToString::to_string(&error);
+    ::alloc::string::ToString::to_string(&error);
+    <Fault as ToString>::to_string(&error);
+    ToString::to_string(&index);
+    ToString::to_string(name);
+    ToString::to_string(&42);
+    ToString::to_string(&false);
+    Other::to_string(&error);
+}
+'''
+then.findings = [
+  { path = "src/kernel.rs", line = 2 },
+  { path = "src/kernel.rs", line = 3 },
+  { path = "src/kernel.rs", line = 4 },
+  { path = "src/kernel.rs", line = 5 },
+]
+
+[[scenarios]]
+id = "primitive-keys"
+scenario = "String slices, booleans and characters can become query keys as literals, annotated bindings or inferred locals."
+given.files."src/kernel.rs" = '''
+fn keys<'a>(name: &str, label: &'a str, enabled: bool, separator: char, error: Fault) {
+    "col".to_string();
+    'a'.to_string();
+    true.to_string();
+    false.to_string();
+    name.to_string();
+    label.to_string();
+    enabled.to_string();
+    separator.to_string();
+    let field = "col";
+    let flag = true;
+    let marker = 'x';
+    field.to_string();
+    flag.to_string();
+    marker.to_string();
+    let key: &str = lookup();
+    key.to_string();
+    error.with_label("col").to_string();
+}
+impl Key for str {
+    fn key(&self) -> String { self.to_string() }
+}
+'''
+then.findings = [{ path = "src/kernel.rs", line = 18 }]
+
+[[scenarios]]
+id = "renderer-directory"
+scenario = "A renderer can split formatting into nested modules."
+given.files."src/kernel/service.rs" = "struct Step;"
+given.files."src/kernel/render/message.rs" = 'fn show() { format!("failed"); }'
+given.files."src/kernel/render/fields/label.rs" = 'fn show() { error.to_string(); }'
+
+[[scenarios]]
+id = "alias-boundaries"
+scenario = "A child module does not inherit imports. A nearer import can replace an alias inside a block."
+given.files."src/kernel.rs" = '''
+use std::format as describe;
+use core::fmt::Display as Show;
+use std::fmt::format as make;
+use std::string::ToString as Text;
+fn active() {
+    describe!("failure");
+    {
+        use other::{describe, Show, make, Text};
+        describe!();
+        impl Show for Local {}
+        make(input);
+        Text::to_string(&other);
+    }
+}
+mod separate {
+    use other::{describe, Show, make, Text};
+    describe!();
+    impl Show for Other {}
+    fn local() { make(input); Text::to_string(&other); }
+}
+'''
+then.findings = [{ path = "src/kernel.rs", line = 6 }]
+
+[[scenarios]]
+id = "sibling-imports"
+scenario = "Block-local macro and trait aliases cannot affect a sibling function, even when imports omit the absolute prefix."
+given.files."src/kernel.rs" = '''
+fn first() {
+    use std::format as explain;
+    use std::fmt::Display as Show;
+    use std::fmt::format;
+    explain!("fault");
+    impl Show for Fault {}
+    format(args);
+}
+fn sibling() {
+    explain!();
+    impl Show for Other {}
+    format(value);
+}
+'''
+then.findings = [
+  { path = "src/kernel.rs", line = 5 },
+  { path = "src/kernel.rs", line = 6 },
+  { path = "src/kernel.rs", line = 7 },
+]

@@ -1,0 +1,32 @@
+description = "Keep the private use case implementation behind its local constructor."
+why = "Only the placed constructor may name the implementation. The separate import direction check continues to enforce sibling and adapter boundaries on the constructor itself."
+query = '''
+let imports = project(from="static-import", columns=["file", "span", "target"]);
+let references = project(from="reference", columns=["file", "span", "target"]);
+let mentions = union(left=imports, right=references);
+let forbidden = select file, span from mentions where glob_any(target, "{*::use_case,*::use_case::*Impl,*::use_case::*Impl::*}");
+emit forbidden subject "file" key("span");
+'''
+
+[diagnostic]
+primary = "span"
+message = "This module names a private use case implementation."
+help = "Use the contract. Bind the implementation inside the component factory."
+
+[given]
+include = ["src/**/*.rs"]
+
+[[scenarios]]
+id = "implementation"
+scenario = "The concrete module and implementation stay private."
+given.files.'src/helpers.rs' = '''
+use super::use_case;
+fn run(kit: Kit) { super::use_case::PlanUseCaseImpl::new(kit); }
+'''
+then.findings = [{ path = "src/helpers.rs", line = 1 }, { path = "src/helpers.rs", line = 2 }]
+
+[[scenarios]]
+id = "contract"
+scenario = "The contract remains available."
+given.files.'src/helpers.rs' = 'use super::interface::PlanUseCase;'
+then.findings = []
