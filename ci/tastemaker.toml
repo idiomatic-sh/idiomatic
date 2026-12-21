@@ -4,9 +4,12 @@ workspace = { name = "ci", dependencies = [
   { package = "idiomatic.ci", path = "tastemaker" },
 ] }
 
+templates = [
+  { template = "idiomatic.arch/tastemaker-lock", file = "tests/fixtures/ci-0.3.11/tastemaker.lock", description = "The shipped CI lock used to test the upgrade to ci@0.3.12." },
+]
 
 specs = [
-  { spec = "idiomatic.arch/ci", include = ["."], description = "Prove the repository workflow contract." },
+  { spec = "idiomatic.arch/ci", include = ["."], description = "Prove the workflow contract for shared definitions and per-platform crate matrices." },
   { spec = "idiomatic.ci/workspace", include = ["."], description = "Portable Python CI package." },
 ]
 

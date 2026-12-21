@@ -61,7 +61,9 @@ def recording(monkeypatch) -> list[list[str]]:
 def test_what_every_target_shares_is_the_launcher_depending_on_every_planned_platform(tmp_path, monkeypatch) -> None:
     registry(tmp_path)
     calls = recording(monkeypatch)
-    (artifact,) = contract.check(build_factory.new(tmp_path, tmp_path / "dist"), PRODUCT, SHARED, tmp_path / "out", "npm")
+    (artifact,) = contract.check(
+        build_factory.new(tmp_path, tmp_path / "dist"), PRODUCT, SHARED, tmp_path / "out", "npm"
+    )
     assert (artifact.registry, artifact.scope, artifact.path.name) == ("npm", SHARED, "launcher.tgz")
     assert ["npm", "pkg", "set", "version=1.2.3", "license=MIT", "repository=https://example.invalid/repo"] in calls
     assert [

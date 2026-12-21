@@ -1,35 +1,41 @@
 from collections import deque
+from enum import IntEnum
 
 from ci.core.changed_scope.domain.changes.errors import Refused
+from ci.core.changed_scope.domain.changes.types import CrateTarget, Plan
 from ci.kernel.products.domain.types import ARCHITECTURE_PRODUCT, PRODUCTS
 
-SHARED = (
-    ".github",
-    "ci",
+FULL_CHECKS = (
     "tools",
     "rust-toolchain.toml",
     ".cargo",
-    ".vale",
-    ".vale.ini",
     "clippy.toml",
     "rustfmt.toml",
-    ARCHITECTURE_PRODUCT,
-    "tastemaker.toml",
-    "tastemaker.lock",
-    "asymptote.toml",
     ".gitattributes",
     ".gitignore",
 )
+HARNESS = (".github", "ci", "tastemaker.toml", "asymptote.toml")
+SHARED = (*FULL_CHECKS, *HARNESS, ARCHITECTURE_PRODUCT)
+CAPABILITY_PREFIXES = (
+    ("ci/src/ci/core/coverage/", "coverage"),
+    ("ci/src/ci/cli/coverage/", "coverage"),
+    ("ci/src/ci/core/lint_code/", "msrv"),
+    ("ci/src/ci/cli/lint_code/", "msrv"),
+    ("ci/src/ci/core/performance/", "performance"),
+    ("ci/src/ci/cli/performance/", "performance"),
+)
 
 ROOT_ONLY = (
+    ".vale.ini",
+    "tastemaker.lock",
     "pytest.toml",
     "AGENTS.md",
     "CLAUDE.md",
-    ".agents",
     "README.md",
     "LICENSE",
     "_typos.toml",
     "taplo.toml",
+    "ruff.toml",
     ".yamllint.yaml",
     ".editorconfig",
     ".editorconfig-checker.json",
@@ -37,24 +43,23 @@ ROOT_ONLY = (
     "cz.toml",
 )
 
-ROOT_ONLY_DIRS = (".agents", "docs")
+ROOT_ONLY_DIRS = (".agents", ".vale")
 
 ROOT_ONLY_CI_PREFIXES = (
+    "ci/tests/",
+    f"ci/{ARCHITECTURE_PRODUCT}/",
     "ci/src/ci/core/release/",
     "ci/src/ci/cli/release/",
 )
 
-ROOT_ONLY_CI_FILES = frozenset(
-    {
-        "ci/src/ci/core/changed_scope/workflows_test.py",
-    }
+ROOT_ONLY_CI_FILES = frozenset({"ci/tastemaker.toml", "ci/tastemaker.lock"})
+
+PRODUCT_SCOPED_PREFIXES = (
+    ("tools/perf/e2e-gate/", "ryo"),
+    (f"{ARCHITECTURE_PRODUCT}/benchmarks/", ARCHITECTURE_PRODUCT),
 )
 
-PRODUCT_SCOPED_PREFIXES = (("tools/perf/e2e-gate/", "ryo"),)
-
-BUILD_JOBS = ("architecture", "cross-os", "coverage", "gates", "tests", "msrv")
-
-DECIDED = ("lint", *BUILD_JOBS, "crate", "performance")
+DECIDED = ("lint", "architecture", "cross-os", "coverage", "gates", "tests", "msrv", "crate", "performance")
 
 PERF_PRODUCTS = ("ryo",)
 
@@ -79,31 +84,98 @@ def owned_product(path: str) -> str | None:
     return None
 
 
-def place(path: str) -> str | None:
-    """Where `path`, written from the repository's top, lies: the product whose directory or scoped prefix holds it, or None
-    for a path outside every product's scope, shared or not (`shared` tells them apart)."""
-    if owned := owned_product(path):
-        return owned
+class Scope(IntEnum):
+    """Shared verification breadth. Definition replays remain independent of canaries."""
+
+    ROOT = 0
+    ARCHITECTURE = 1
+    CANARY = 2
+    FULL = 3
+
+
+def classify(path: str) -> tuple[Scope, str | None]:
+    """Return the shared checks and any product whose dependency graph owns this path."""
     top, _, rest = path.partition("/")
+    if top == ARCHITECTURE_PRODUCT and documentation(path):
+        return Scope.ROOT, None
+    if owned := owned_product(path):
+        return Scope.ROOT, owned
     if top == "projects":
         product = rest.partition("/")[0]
         if product in PRODUCTS and "/" in rest:
-            return product
+            return Scope.ROOT, product
         raise Refused(f"{path} is in no product's directory: {', '.join(PRODUCTS)}")
-    if top in SHARED or top in ROOT_ONLY_DIRS or (top in ROOT_ONLY and not rest):
-        return None
+    if top in ROOT_ONLY_DIRS or path in ROOT_ONLY:
+        return Scope.ROOT, None
+    if top == "ci" and (
+        path.startswith(ROOT_ONLY_CI_PREFIXES) or path.endswith("_test.py") or path in ROOT_ONLY_CI_FILES
+    ):
+        return Scope.ROOT, None
+    if top == ARCHITECTURE_PRODUCT:
+        return Scope.ARCHITECTURE, None
+    if top in HARNESS:
+        return Scope.CANARY, None
+    if top in FULL_CHECKS:
+        return Scope.FULL, None
     raise Refused(
-        f"{path} is neither shared nor the root's alone: name it in SHARED or ROOT_ONLY of ci/src/ci/core/changed_scope/domain/changes/service.py"
+        f"{path} has no verification scope: classify it in ci/src/ci/core/changed_scope/domain/changes/service.py"
     )
 
 
-def shared(path: str) -> bool:
-    """Whether every product's verification reads `path`."""
-    return (
-        path.partition("/")[0] in SHARED
-        and owned_product(path) is None
-        and not path.startswith(ROOT_ONLY_CI_PREFIXES)
-        and path not in ROOT_ONLY_CI_FILES
+def harness_capability(path: str) -> str | None:
+    """Select the suite implemented by a changed core or CLI feature."""
+    for prefix, capability in CAPABILITY_PREFIXES:
+        if path.startswith(prefix):
+            return capability
+    return None
+
+
+def plan_checks(
+    scopes: set[Scope],
+    products: tuple[str, ...],
+    affected: tuple[CrateTarget, ...],
+    canaries: tuple[CrateTarget, ...],
+    lint: set[str],
+    lock_products: frozenset[str],
+    harness_checks: frozenset[str],
+) -> Plan:
+    """Combine repository checks with product obligations without promoting canaries to release proofs."""
+    scope = max(scopes)
+    replay_crates = ()
+    if Scope.ARCHITECTURE in scopes and scope != Scope.FULL:
+        replay_crates = tuple(CrateTarget(ARCHITECTURE_PRODUCT, name) for name in ("core", "cli"))
+    if scope == Scope.FULL:
+        harness_checks = frozenset()
+    architecture_only = tuple(p for p in PRODUCTS if scope >= Scope.ARCHITECTURE and p not in products)
+    lint_only = tuple(p for p in PRODUCTS if p in lint and p not in products and p not in architecture_only)
+    perf_products = tuple(p for p in PERF_PRODUCTS if p in products or "performance" in harness_checks)
+    enabled = set(harness_checks)
+    if products or architecture_only or lint_only:
+        enabled.add("lint")
+    if products or architecture_only:
+        enabled.add("architecture")
+    if products:
+        enabled.update(("gates", "tests", "msrv"))
+    if affected:
+        enabled.add("coverage")
+    if affected or canaries:
+        enabled.add("cross-os")
+    if affected or canaries or replay_crates:
+        enabled.add("crate")
+    if perf_products:
+        enabled.add("performance")
+    skips = tuple(name for name in DECIDED if name not in enabled)
+    return Plan(
+        products=products,
+        affected_crates=affected,
+        perf_products=perf_products,
+        skips=skips,
+        lint_only=lint_only,
+        lock_products=lock_products,
+        architecture_only=architecture_only,
+        canaries=canaries,
+        replay_crates=replay_crates,
+        harness_checks=harness_checks,
     )
 
 

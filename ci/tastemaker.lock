@@ -7,7 +7,10 @@ dependencies = ["idiomatic.arch", "idiomatic.ci"]
 path = "../tastemaker"
 
 [packages."idiomatic.arch".specs]
-ci = "0.3.11"
+ci = "0.3.12"
+
+[packages."idiomatic.arch".templates]
+tastemaker-lock = "0.1.0"
 
 [packages."idiomatic.ci"]
 path = "tastemaker"

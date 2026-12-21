@@ -1,0 +1,45 @@
+# Written by Tastemaker: the packages this workspace resolved,
+# direct and transitive, and the definition releases it uses. Do not edit it by hand.
+version = 1
+dependencies = ["idiomatic.arch", "idiomatic.ci"]
+
+[packages."idiomatic.arch"]
+path = "../tastemaker"
+
+[packages."idiomatic.arch".specs]
+ci = "0.3.11"
+
+[packages."idiomatic.ci"]
+path = "tastemaker"
+
+[packages."idiomatic.ci".rules]
+command-core = "0.1.0"
+concept-vocabulary = "0.1.0"
+feature-job = "0.1.0"
+feature-pair = "0.1.0"
+feature-policy = "0.1.0"
+feature-port = "0.1.0"
+job-proof = "0.1.0"
+job-service = "0.1.0"
+provider-present = "0.1.0"
+provider-proof = "0.1.0"
+
+[packages."idiomatic.ci".specs]
+feature-cli = "0.1.0"
+feature-core = "0.1.0"
+kernel-lib = "0.1.0"
+kernel-port = "0.1.0"
+workspace = "0.1.0"
+
+[packages."idiomatic.ci".templates]
+application-service-port = "0.1.0"
+behavior = "0.1.0"
+factory = "0.1.0"
+feature-adapter = "0.1.0"
+feature-interface = "0.1.0"
+package = "0.1.0"
+proof = "0.1.0"
+service = "0.1.0"
+unchecked = "0.1.0"
+use-case = "0.1.0"
+use-case-port = "0.1.0"

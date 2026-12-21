@@ -9,6 +9,8 @@ from .types import Selection, Workspace
 
 
 def is_repo_workspace_trigger(path: str) -> bool:
+    if path.startswith("ci/") and path.endswith("_test.py"):
+        return False
     if path.startswith(("ci/src/ci/cli/release/", "ci/src/ci/core/release/")):
         return False
     return path in {

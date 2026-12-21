@@ -63,6 +63,7 @@ templates = [
   { template = "idiomatic.arch/unchecked", file = "clippy.toml", description = "The clippy settings every workspace inherits." },
   { template = "idiomatic.arch/unchecked", file = "cz.toml", description = "The commit message settings." },
   { template = "idiomatic.arch/unchecked", file = "rust-toolchain.toml", description = "The pinned Rust toolchain." },
+  { template = "idiomatic.arch/unchecked", file = "ruff.toml", description = "The Python formatting width for repository tools." },
   { template = "idiomatic.arch/unchecked", file = "rustfmt.toml", description = "The rustfmt settings." },
   { template = "idiomatic.arch/unchecked", file = "taplo.toml", description = "The TOML formatter's settings." },
 ]

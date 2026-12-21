@@ -30,9 +30,7 @@ def child_environment(source: dict[str, str] | None = None) -> dict[str, str]:
     if venv and "PATH" in env:
         prefix = os.path.normpath(venv)
         entries = env["PATH"].split(os.pathsep)
-        env["PATH"] = os.pathsep.join(
-            entry for entry in entries if not os.path.normpath(entry).startswith(prefix)
-        )
+        env["PATH"] = os.pathsep.join(entry for entry in entries if not os.path.normpath(entry).startswith(prefix))
     return env
 
 
