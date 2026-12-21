@@ -75,7 +75,8 @@ let outputs = select e.child as id from api as f join "syntax-child" as e on f.i
 let signatures = union(left=inputs, right=outputs);
 let fields = select e.child as id from nodes as n join "syntax-child" as e on n.id = e.parent where glob_any(n.kind, "{struct,variant}") and glob_any(e.field, "{record-field-list,tuple-field-list}");
 let slots = union(left=fields, right=signatures);
-let stored = axis(from=written, relation="syntax-child", direction=nearest-ancestor, domain=slots);
+let in-slots = axis(from=written, relation="syntax-child", direction=nearest-ancestor, domain=slots);
+let stored = project(from=in-slots, columns=["id","file","span"]);
 let derives = select occurrence as id, declaration from "decorates" where target = "derive";
 let serde = select id from "attribute-path" where glob_any(name, "{,::}serde::{Serialize,Deserialize}");
 let direct = antijoin(left=serde, right=current, left-on=["id"], right-on=["site"]);
