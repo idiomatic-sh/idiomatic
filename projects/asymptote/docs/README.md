@@ -255,6 +255,11 @@ Each invocation of `check` runs its selected commands. It stores their findings,
 commit, manifest, files listed in the product by Git, and any additional paths named by findings and accepted records. An edit to a recorded source file or a failed tool prevents applying a stale
 judgement. Run `check` again after a repair to obtain fresh results.
 
+Before running tools, a working-tree check removes the previous report from disk. If removal fails, the check stops
+before running the tools. If writing diagnostics or publishing the new report fails, `check` returns an error and
+`up` and `down` have no report to apply. Fix the cache problem and rerun `check`. A plan or staged check leaves
+the working-tree report alone.
+
 ## Design decisions
 
 The lock is immutable, content-addressed operations in `.asymptote/operations/<blake3>.lock`, each stating `version = 1`

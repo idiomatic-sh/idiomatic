@@ -8,18 +8,39 @@ use super::fixtures::{
 };
 use super::interface::CheckUseCase as _;
 use super::types::{Against, CheckRequest, Fixing, Reuse};
-use crate::cases::{Case, CaseName, Expect, Selection, Word, run};
+use crate::cases::{Case, CaseName, Expect, Seed, Selection, Word, run};
 use crate::domain::ratchet::service::accepting;
 use crate::inbound::use_cases::down::interface::DownUseCase as _;
+use crate::inbound::use_cases::up::errors::UpError;
 use crate::inbound::use_cases::up::interface::UpUseCase as _;
+use crate::outbound::bmf::factory as bmf;
+use crate::outbound::bmf::fixtures::fake as metrics;
+use crate::outbound::check_store::factory as stores;
+use crate::outbound::check_store::fixtures::fake::kept_beneath;
+use crate::outbound::check_store::interface::CheckStorePort as _;
 use crate::outbound::check_store::types::KeptReport;
+use crate::outbound::junit::fixtures::fake as tests;
+use crate::outbound::lock::errors::LockError;
+use crate::outbound::lock::factory as locks;
 use crate::outbound::lock::interface::LockPort as _;
+use crate::outbound::manifest::fixtures::fake as manifests;
+use crate::outbound::sarif::fixtures::fake;
 use crate::outbound::sarif::fixtures::fake::{SarifFake, reading};
+use crate::outbound::tools::fixtures::fake as commands;
 use asymptote_values::domain::judgement::types::Status;
+use asymptote_values::domain::judgement::types::{Failure as ToolFailure, Verdict};
+use asymptote_values::domain::manifest::types as manifest;
 use asymptote_values::domain::manifest::types::{Pathspec, ProductRoot, Target};
+use asymptote_values::domain::operations::errors::OperationsError;
+use asymptote_values::domain::operations::service::fold;
+use asymptote_values::domain::operations::types::Number;
 use asymptote_values::domain::operations::types::{Day, Operation, Provenance, Reason, Revision};
+use asymptote_values::domain::perf::types::Spread;
 use asymptote_values::domain::reports::service::failures;
 use asymptote_values::domain::selection::types::Selectors;
+use asymptote_values::domain::violations::types::RuleId;
+use std::fs;
+use std::path::Path;
 
 /// Which `JUnit` test-output scenario runs.
 #[derive(Clone, Copy, Debug)]
@@ -39,6 +60,12 @@ enum JunitScene {
 /// What happens before the check that is judged.
 #[derive(Clone, Copy, Debug)]
 enum Scene {
+    FailedPublication,
+    ExtremeMetrics,
+    DiskSchedule,
+    SeededMetrics,
+    SeededFindings,
+    SeededFailures,
     /// Nothing: the first check.
     First,
     /// A stdout-only exit failure must retain output and rerun unchanged inputs.
@@ -128,6 +155,44 @@ type Value = std::borrow::Cow<'static, str>;
 type Failure = CheckError;
 
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName(
+            "failed_publication_on_unchanged_inputs_cannot_authorize_the_older_regression",
+        ),
+        word: Word::Succeeds,
+        input: || Scene::FailedPublication,
+        expect: Expect::Value(std::borrow::Cow::Borrowed("accepted 110 after retry")),
+    },
+    Case {
+        name: CaseName("finite_extremes_round_trip_and_nonfinite_samples_cannot_poison_the_lock"),
+        word: Word::Succeeds,
+        input: || Scene::ExtremeMetrics,
+        expect: Expect::Value(std::borrow::Cow::Borrowed("two directions")),
+    },
+    Case {
+        name: CaseName("seeded_disk_faults_and_interleavings_replay_without_losing_a_finding"),
+        word: Word::Succeeds,
+        input: || Scene::DiskSchedule,
+        expect: Expect::Value(std::borrow::Cow::Borrowed("24 schedules")),
+    },
+    Case {
+        name: CaseName("seeded_bmf_ratchets_tighten_and_only_up_accepts_a_regression"),
+        word: Word::Succeeds,
+        input: || Scene::SeededMetrics,
+        expect: Expect::Value(std::borrow::Cow::Borrowed("512 seeds")),
+    },
+    Case {
+        name: CaseName("seeded_finding_sets_tighten_independently_of_order"),
+        word: Word::Succeeds,
+        input: || Scene::SeededFindings,
+        expect: Expect::Value(std::borrow::Cow::Borrowed("512 seeds")),
+    },
+    Case {
+        name: CaseName("seeded_junit_and_exit_failures_are_never_accepted"),
+        word: Word::Succeeds,
+        input: || Scene::SeededFailures,
+        expect: Expect::Value(std::borrow::Cow::Borrowed("512 seeds")),
+    },
     Case {
         name: CaseName("higher_is_better_regression_is_accepted_by_up_and_then_passes"),
         word: Word::Succeeds,
@@ -402,14 +467,16 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Value(std::borrow::Cow::Borrowed("lint ran, docs ran")),
     },
     Case {
-        name: CaseName(
-            "a_check_whose_store_cannot_be_saved_still_answers_and_keeps_the_previous_store",
-        ),
-        word: Word::Succeeds,
+        name: CaseName("a_check_whose_store_cannot_be_saved_reports_the_failure"),
+        word: Word::Fails,
         input: || Scene::SaveRefused,
-        expect: Expect::Value(std::borrow::Cow::Borrowed(
-            "2/0/0 Changed ran 2; store kept",
-        )),
+        expect: Expect::Refusal(|error| {
+            if matches!(error, CheckError::Store(_)) {
+                Selection::Matches
+            } else {
+                Selection::Differs
+            }
+        }),
     },
     Case {
         name: CaseName("a_check_in_which_a_tool_fails_keeps_the_failure_and_rechecks_after_repair"),
@@ -484,6 +551,25 @@ fn said(scenario: &Scenario, check: CheckRequest) -> Result<String, Failure> {
     ))
 }
 
+fn captured_scenario(scene: Scene) -> Scenario {
+    let mut tools = crate::outbound::tools::fixtures::fake::ToolsFake::default().answering(
+        "lint",
+        2,
+        "diagnostic only on stdout",
+    );
+    if matches!(scene, Scene::LongStderrFailure) {
+        for answer in tools.answers.values_mut() {
+            answer.stderr = crate::outbound::tools::types::Captured(
+                "first important error\n".repeat(400).into(),
+            );
+        }
+    }
+    Scenario {
+        tools: std::sync::Arc::new(tools),
+        ..scenario()
+    }
+}
+
 fn initial(scene: Input) -> Scenario {
     match scene {
         Scene::DualFailure => Scenario {
@@ -499,26 +585,9 @@ fn initial(scene: Input) -> Scenario {
             ),
             ..scenario()
         },
-        Scene::StdoutFailure | Scene::LongStderrFailure => {
-            let mut tools = crate::outbound::tools::fixtures::fake::ToolsFake::default().answering(
-                "lint",
-                2,
-                "diagnostic only on stdout",
-            );
-            if matches!(scene, Scene::LongStderrFailure) {
-                for answer in tools.answers.values_mut() {
-                    answer.stderr = crate::outbound::tools::types::Captured(
-                        "first important error\n".repeat(400).into(),
-                    );
-                }
-            }
-            Scenario {
-                tools: std::sync::Arc::new(tools),
-                ..scenario()
-            }
-        }
+        Scene::StdoutFailure | Scene::LongStderrFailure => captured_scenario(scene),
         Scene::ExitStatusBothStreams => exit_tail_scenario(
-            asymptote_values::domain::manifest::types::Output::ExitStatus,
+            manifest::Output::ExitStatus,
             "stdout detail\n",
             "stderr error\n",
         ),
@@ -527,24 +596,16 @@ fn initial(scene: Input) -> Scenario {
                 .map(|index| format!("line {index}"))
                 .collect();
             lines.push("FAILED ci/foo_test.py:42".to_owned());
-            exit_tail_scenario(
-                asymptote_values::domain::manifest::types::Output::ExitStatus,
-                &lines.join("\n"),
-                "",
-            )
+            exit_tail_scenario(manifest::Output::ExitStatus, &lines.join("\n"), "")
         }
         Scene::ExitStatusWhitespaceStderrUsesStdout => exit_tail_scenario(
-            asymptote_values::domain::manifest::types::Output::ExitStatus,
+            manifest::Output::ExitStatus,
             "FAILED ci/ws_test.py:9\n",
             "  \n\t \r\n ",
         ),
-        Scene::ExitStatusBothEmpty => exit_tail_scenario(
-            asymptote_values::domain::manifest::types::Output::ExitStatus,
-            "",
-            "",
-        ),
+        Scene::ExitStatusBothEmpty => exit_tail_scenario(manifest::Output::ExitStatus, "", ""),
         Scene::BmfExitDoesNotDumpStdout => exit_tail_scenario(
-            asymptote_values::domain::manifest::types::Output::Bmf,
+            manifest::Output::Bmf,
             r#"{"bench":{"measure":{"value":1.0}}}"#,
             "",
         ),
@@ -580,7 +641,13 @@ fn initial(scene: Input) -> Scenario {
         Scene::ImprovedPlain | Scene::ImprovedFixing | Scene::ImprovedSince => improving(),
         Scene::HigherIsBetterRegressedUp => higher_is_better_scenario(72.0),
         Scene::HigherIsBetterImproved | Scene::ImprovedDryRun => higher_is_better_scenario(85.0),
-        Scene::First
+        Scene::FailedPublication
+        | Scene::ExtremeMetrics
+        | Scene::DiskSchedule
+        | Scene::SeededMetrics
+        | Scene::SeededFindings
+        | Scene::SeededFailures
+        | Scene::First
         | Scene::Warm
         | Scene::Edited
         | Scene::Accepted
@@ -703,13 +770,13 @@ fn save_refused(scenario: Scenario) -> Result<String, Failure> {
         ),
         ..scenario
     };
-    let before = refusing.store.kept();
-    let answer = said(&refusing, request())?;
-    Ok(if refusing.store.kept() == before {
-        format!("{answer}; store kept")
-    } else {
-        format!("{answer}; store rewritten")
-    })
+    let answer = use_case(&refusing).check(request());
+    assert_eq!(
+        refusing.store.kept().report,
+        KeptReport::Nothing,
+        "no stale report"
+    );
+    answer.map(|report| format!("{:?}", report.verdict))
 }
 
 /// A failed result remains visible until a fresh check succeeds.
@@ -1063,9 +1130,7 @@ fn junit_check(scenario: &Scenario, scene: JunitScene) -> Result<String, Failure
                 "empty normalized path degrades to TestLocation::Unknown"
             );
             let up_word = match up(scenario).up(up_request(Selectors::default())) {
-                Err(crate::inbound::use_cases::up::errors::UpError::ToolsFailed { .. }) => {
-                    "up refused"
-                }
+                Err(UpError::ToolsFailed { .. }) => "up refused",
                 other => panic!("expected ToolsFailed from up, got {other:?}"),
             };
             Ok(format!(
@@ -1135,6 +1200,76 @@ fn exit_tail_check(scenario: &Scenario, scene: Scene) -> Result<String, Failure>
     Ok(summary)
 }
 
+fn previously_accepted(scene: Scene, scenario: &Scenario) -> Result<String, Failure> {
+    let first = use_case(scenario).check(request())?;
+    let lock = std::sync::Arc::clone(&scenario.lock);
+    let made = accepting(
+        &[],
+        &first.outcome.new,
+        &Provenance::Unknown,
+        &Day("2026-10-19".into()),
+        Some(&Reason("why".into())),
+        &|key| lock.id(key),
+    );
+    let operation = Operation {
+        parents: Vec::new(),
+        covers: Vec::new(),
+        accepted: made.records,
+        removed: Vec::new(),
+        perf: Vec::new(),
+        perf_removed: Vec::new(),
+    };
+    // The accepting operation's id is not needed: the check reads the lock back through the same fake.
+    lock.append(&operation)?;
+    let asked = if matches!(scene, Scene::SinceAccepted) {
+        CheckRequest {
+            against: Against::Since(Revision("origin/main".into())),
+            ..request()
+        }
+    } else {
+        request()
+    };
+    said(scenario, asked)
+}
+
+fn since_resolution(scene: Scene, scenario: Scenario) -> Result<String, Failure> {
+    let first = use_case(&scenario).check(request())?;
+    let accepted = up(&scenario)
+        .up(up_request(Selectors::default()))
+        .expect("up accepts the findings");
+    assert_eq!(accepted.recorded.len(), 2, "both findings recorded");
+    assert_eq!(first.outcome.new.len(), 2, "two findings reported");
+    let clean = with_sarif(scenario, reading(LOG, Vec::new()));
+    let diff_request = CheckRequest {
+        against: Against::Since(Revision("origin/main".into())),
+        ..request()
+    };
+    if matches!(scene, Scene::SinceResolvedStale) {
+        said(&clean, diff_request)
+    } else {
+        let stale = use_case(&clean).check(diff_request.clone())?;
+        assert_eq!(stale.outcome.resolved.len(), 2, "both findings resolved");
+        let drained = down(&clean)
+            .down(down_request())
+            .expect("down drains the resolved findings");
+        assert_eq!(drained.dropped.len(), 2, "both findings drained");
+        said(&clean, diff_request)
+    }
+}
+
+fn fix_diagnostic(scenario: &Scenario) -> Result<String, Failure> {
+    let report = use_case(scenario).check(CheckRequest {
+        fixing: Fixing::Fix,
+        ..request()
+    })?;
+    let failed = report.failed_fixes.first().expect("one failed fix");
+    if let ToolFailure::Exited { stderr, .. } = &failed.failure {
+        Ok(stderr.0.to_string())
+    } else {
+        Ok(format!("unexpected fix failure {:?}", failed.failure))
+    }
+}
+
 fn told(scene: Input) -> Result<String, Failure> {
     let scenario = initial(scene);
     match scene {
@@ -1157,22 +1292,14 @@ fn told(scene: Input) -> Result<String, Failure> {
         | Scene::ExitStatusWhitespaceStderrUsesStdout
         | Scene::ExitStatusBothEmpty
         | Scene::BmfExitDoesNotDumpStdout => exit_tail_check(&scenario, scene),
-        Scene::FixEmptyStderrUsesStdout => {
-            let report = use_case(&scenario).check(CheckRequest {
-                fixing: Fixing::Fix,
-                ..request()
-            })?;
-            let Some(failed) = report.failed_fixes.first() else {
-                panic!("one failed fix");
-            };
-            let asymptote_values::domain::judgement::types::Failure::Exited { stderr, .. } =
-                &failed.failure
-            else {
-                panic!("fix exited failure");
-            };
-            Ok(stderr.0.to_string())
-        }
+        Scene::FixEmptyStderrUsesStdout => fix_diagnostic(&scenario),
         Scene::Junit(kind) => junit_check(&scenario, kind),
+        Scene::FailedPublication => failed_publication(),
+        Scene::ExtremeMetrics => extreme_metrics(),
+        Scene::DiskSchedule => disk_schedules(),
+        Scene::SeededMetrics => replay(ratchet_metrics),
+        Scene::SeededFindings => replay(ratchet_findings),
+        Scene::SeededFailures => replay(command_failures),
         Scene::First | Scene::Unreadable => said(&scenario, request()),
         Scene::ImprovedPlain | Scene::ImprovedFixing | Scene::ImprovedSince => improved(
             if matches!(scene, Scene::ImprovedFixing) {
@@ -1216,60 +1343,9 @@ fn told(scene: Input) -> Result<String, Failure> {
                 .write("src/a.rs", "fn a() {}\nfn b() {}\n// more\n");
             said(&scenario, request())
         }
-        Scene::Accepted | Scene::SinceAccepted => {
-            let first = use_case(&scenario).check(request())?;
-            let lock = std::sync::Arc::clone(&scenario.lock);
-            let made = accepting(
-                &[],
-                &first.outcome.new,
-                &Provenance::Unknown,
-                &Day("2026-10-19".into()),
-                Some(&Reason("why".into())),
-                &|key| lock.id(key),
-            );
-            let operation = Operation {
-                parents: Vec::new(),
-                covers: Vec::new(),
-                accepted: made.records,
-                removed: Vec::new(),
-                perf: Vec::new(),
-                perf_removed: Vec::new(),
-            };
-            // The accepting operation's id is not needed: the check reads the lock back through the same fake.
-            lock.append(&operation)?;
-            let asked = if matches!(scene, Scene::SinceAccepted) {
-                CheckRequest {
-                    against: Against::Since(Revision("origin/main".into())),
-                    ..request()
-                }
-            } else {
-                request()
-            };
-            said(&scenario, asked)
-        }
+        Scene::Accepted | Scene::SinceAccepted => previously_accepted(scene, &scenario),
         Scene::SinceResolvedStale | Scene::SinceResolvedDrained => {
-            let first = use_case(&scenario).check(request())?;
-            let accepted = up(&scenario)
-                .up(up_request(Selectors::default()))
-                .expect("up accepts the findings");
-            assert_eq!(accepted.recorded.len(), 2, "both findings recorded");
-            assert_eq!(first.outcome.new.len(), 2, "two findings reported");
-            let clean = with_sarif(scenario, reading(LOG, Vec::new()));
-            let diff_request = CheckRequest {
-                against: Against::Since(Revision("origin/main".into())),
-                ..request()
-            };
-            if matches!(scene, Scene::SinceResolvedStale) {
-                said(&clean, diff_request)
-            } else {
-                let stale = use_case(&clean).check(diff_request.clone())?;
-                assert_eq!(stale.outcome.resolved.len(), 2, "both findings resolved");
-                let drained = down(&clean)
-                    .down(down_request())
-                    .expect("down drains the resolved findings");
-                assert_eq!(drained.dropped.len(), 2, "both findings drained");
-                said(&clean, diff_request)
-            }
+            since_resolution(scene, scenario)
         }
         Scene::SinceLockOnly => since_lock_only(scenario),
         Scene::Since | Scene::Detached => said(
@@ -1374,7 +1450,7 @@ fn higher_is_better_regressed_up(scenario: &Scenario) -> Result<String, Failure>
 fn higher_is_better_improved(scenario: &Scenario) -> Result<String, Failure> {
     let report = use_case(scenario).check(request())?;
     let direction = report.perf.improved[0].direction;
-    let folded = asymptote_values::domain::operations::service::fold(&scenario.lock.held())?;
+    let folded = fold(&scenario.lock.held())?;
     Ok(format!(
         "{:?} improved {} {:?}; best {}; operations {}",
         report.verdict,
@@ -1419,12 +1495,7 @@ fn tool_scoped_check() -> Result<String, Failure> {
                 .answering("style", 0, LOG)
                 .answering("bench", 0, LOG),
         ),
-        sarif: std::sync::Arc::new(reading(
-            LOG,
-            vec![crate::outbound::sarif::fixtures::fake::result(
-                "src/a.rs", 1,
-            )],
-        )),
+        sarif: std::sync::Arc::new(reading(LOG, vec![fake::result("src/a.rs", 1)])),
         ..scenario()
     };
     let _first = use_case(&base).check(request())?;
@@ -1856,4 +1927,751 @@ fn refuses() {
 #[test]
 fn fails() {
     run(CASES, Word::Fails, subject);
+}
+
+/// Each seed starts a fresh product. The seed alone reproduces the sequence.
+fn replay(trial: fn(u64) -> Result<(), Failure>) -> Result<String, Failure> {
+    let seeds = 0..512_u64;
+    for seed in seeds.clone() {
+        trial(seed)?;
+    }
+    Ok(format!("{} seeds", seeds.count()))
+}
+
+/// Supply tool stdout so the production BMF reader decodes the median and its optional bound.
+fn bench_output(
+    workspace: &mut Scenario,
+    value: f64,
+    bound: Spread,
+    direction: manifest::Direction,
+) {
+    let mut metric = serde_json::json!({ "value": value });
+    if let Spread::Given(limit) = bound {
+        let field = match direction {
+            manifest::Direction::LowerIsBetter => "lower_value",
+            manifest::Direction::HigherIsBetter => "upper_value",
+        };
+        metric[field] = serde_json::json!(limit.0);
+    }
+    let output = serde_json::json!({ "case": { "rate": metric } });
+    workspace.tools = std::sync::Arc::new(commands::ToolsFake::default().answering(
+        "bench",
+        0,
+        &output.to_string(),
+    ));
+}
+
+/// Decode the command output with the same BMF adapter as the CLI.
+fn run_benchmark(workspace: &Scenario) -> Result<super::types::CheckReport, Failure> {
+    super::fixtures::use_case_with(
+        workspace,
+        std::sync::Arc::clone(&workspace.lock),
+        std::sync::Arc::clone(&workspace.store),
+        std::sync::Arc::new(bmf::json()),
+    )
+    .check(request())
+}
+
+/// Multiples of 100 give exact integer percentage boundaries independent of `threshold()`.
+fn ratchet_metrics(seed: u64) -> Result<(), Failure> {
+    let mut random = Seed(seed);
+    for direction in [
+        manifest::Direction::LowerIsBetter,
+        manifest::Direction::HigherIsBetter,
+    ] {
+        let lower = direction == manifest::Direction::LowerIsBetter;
+        let percent = random.draw().0 % 100;
+        let mut product = benchmark(direction, percent);
+        let sample = |workspace: &mut Scenario, value, bound| {
+            bench_output(workspace, value, bound, direction);
+            run_benchmark(workspace)
+        };
+        let accept = |workspace: &Scenario| {
+            up(workspace)
+                .up(up_request(Selectors::default()))
+                .expect("valid report")
+                .perf
+        };
+        let mut units = 1000 + random.draw().0 % 100_000;
+        let initial = f64::from(units * 100);
+        let first = sample(&mut product, initial, Spread::Absent)?;
+        assert_eq!(first.verdict, Verdict::Changed, "unseeded {seed}");
+        assert_eq!(first.perf.unseeded.len(), 1, "seed {seed}");
+        assert_eq!(accept(&product).len(), 1, "seed {seed}");
+        let context = format!("seed {seed} {direction:?} {percent}%");
+        for _round in 0..3_u32 {
+            let change = 1 + random.draw().0 % 200;
+            units = if lower {
+                units - change
+            } else {
+                units + change
+            };
+            let best = f64::from(units * 100);
+            let improved = sample(&mut product, best, Spread::Absent)?;
+            assert_eq!(improved.verdict, Verdict::Pass, "{context}");
+            assert_eq!(improved.perf.improved.len(), 1, "{context}");
+            let tightened = product.lock.held();
+            let records = fold(&tightened)?.perf;
+            assert_eq!(records.len(), 1, "{context}");
+            assert_eq!(
+                records.first().map(|row| row.best),
+                Some(Number(best)),
+                "{context}"
+            );
+            let offset =
+                |amount| f64::from(units * if lower { 100 + amount } else { 100 - amount });
+            let limit = offset(percent);
+            let outside = if lower {
+                limit.next_up()
+            } else {
+                limit.next_down()
+            };
+            let jitter = offset(random.draw().0 % (percent + 1));
+            for (value, bound) in [
+                (best, Spread::Absent),
+                (jitter, Spread::Absent),
+                (limit, Spread::Absent),
+                (outside, Spread::Given(Number(limit))),
+            ] {
+                let check = sample(&mut product, value, bound)?;
+                assert_eq!(check.verdict, Verdict::Pass, "{context} at {value}");
+                assert_eq!(check.perf.held.0, 1, "{context} at {value}");
+                assert!(
+                    accept(&product).is_empty(),
+                    "{context} jitter changed baseline"
+                );
+            }
+            let regression = sample(&mut product, outside, Spread::Absent)?;
+            assert_eq!(
+                regression.verdict,
+                Verdict::Changed,
+                "{context} at {outside}"
+            );
+            assert_eq!(regression.perf.regressed.len(), 1, "{context}");
+            assert_eq!(
+                regression.perf.regressed.first().map(|row| row.value),
+                Some(Number(outside)),
+                "{context}"
+            );
+            assert_eq!(
+                product.lock.held(),
+                tightened,
+                "{context} check loosened lock"
+            );
+        }
+        assert_eq!(accept(&product).len(), 1, "{context}");
+        let accepted = product.lock.held();
+        assert!(accept(&product).is_empty(), "{context} repeated up");
+        assert_eq!(run_benchmark(&product)?.verdict, Verdict::Pass, "{context}");
+        assert_eq!(product.lock.held(), accepted, "{context}");
+    }
+    Ok(())
+}
+
+fn ratchet_findings(seed: u64) -> Result<(), Failure> {
+    let mut random = Seed(seed);
+    let count = 2 + random.draw().0 % 12;
+    let mut original: Vec<_> = (0..count)
+        .map(|index| {
+            let mut finding = fake::result("src/a.rs", 1);
+            finding.rule = RuleId(format!("rule-{index}").into());
+            finding
+        })
+        .collect();
+    let mut product = with_sarif(scenario(), reading(LOG, original.clone()));
+    let check = |workspace: &Scenario| use_case(workspace).check(request());
+    let accept = |workspace: &Scenario| {
+        up(workspace)
+            .up(up_request(Selectors::default()))
+            .expect("fresh report")
+            .recorded
+    };
+    let first = check(&product)?;
+    assert_eq!(first.verdict, Verdict::Changed, "seed {seed}");
+    assert_eq!(first.outcome.new.len(), original.len(), "seed {seed}");
+    assert_eq!(accept(&product).len(), original.len(), "seed {seed}");
+    let baseline = product.lock.held();
+    original.sort_by_cached_key(|_| random.draw().0);
+    product.sarif = std::sync::Arc::new(reading(LOG, original.clone()));
+    let permuted = check(&product)?;
+    assert_eq!(permuted.verdict, Verdict::Pass, "seed {seed}");
+    assert_eq!(permuted.outcome.accepted, first.outcome.new, "seed {seed}");
+    assert!(accept(&product).is_empty(), "seed {seed} repeated up");
+    let keep = usize::try_from(random.draw().0 % count).expect("small subset");
+    let subset: Vec<_> = original.iter().take(keep).cloned().collect();
+    product.sarif = std::sync::Arc::new(reading(LOG, subset.clone()));
+    let fewer = check(&product)?;
+    assert_eq!(fewer.verdict, Verdict::Changed, "seed {seed} pending down");
+    assert!(fewer.outcome.new.is_empty(), "seed {seed}");
+    assert_eq!(fewer.outcome.accepted.len(), keep, "seed {seed}");
+    assert_eq!(
+        fewer.outcome.resolved.len(),
+        original.len() - keep,
+        "seed {seed}"
+    );
+    assert_eq!(product.lock.held(), baseline, "seed {seed}");
+    let drained = down(&product).down(down_request()).expect("drain subset");
+    assert_eq!(drained.dropped.len(), original.len() - keep, "seed {seed}");
+    assert_eq!(
+        check(&product)?.verdict,
+        Verdict::Pass,
+        "seed {seed} after down"
+    );
+    let tightened = product.lock.held();
+    let mut expected: Vec<_> = original
+        .iter()
+        .skip(keep)
+        .map(|item| item.rule.clone())
+        .collect();
+    expected.sort();
+    original.reverse();
+    product.sarif = std::sync::Arc::new(reading(LOG, original));
+    let restored = check(&product)?;
+    assert_eq!(restored.verdict, Verdict::Changed, "seed {seed}");
+    let actual: Vec<_> = restored
+        .outcome
+        .new
+        .iter()
+        .map(|item| item.rule.clone())
+        .collect();
+    assert_eq!(actual, expected, "seed {seed} reintroduced");
+    assert_eq!(product.lock.held(), tightened, "seed {seed}");
+    Ok(())
+}
+
+fn command_failures(seed: u64) -> Result<(), Failure> {
+    let mut random = Seed(seed);
+    let count = 2 + random.draw().0 % 8;
+    let mut cases: Vec<_> = (1..=count)
+        .map(|line| tests::failure("suite", &format!("test-{line}"), "src/a.rs", line, "broken"))
+        .collect();
+    cases.sort_by_cached_key(|_| random.draw().0);
+    let mut product = scenario();
+    let mut manifest = manifests::ManifestFake::of(super::fixtures::ROOT, &["unit", "status"]);
+    for tool in &mut manifest.manifest.tools {
+        tool.output = if &*tool.id.0 == "unit" {
+            manifest::Output::Junit
+        } else {
+            manifest::Output::ExitStatus
+        };
+    }
+    product.manifest = std::sync::Arc::new(manifest);
+    let code = 1_i32 + i32::try_from(random.draw().0 % 125).expect("exit code");
+    for (remaining, exit) in [
+        (count, 0_i32),
+        (1, 0_i32),
+        (count, code),
+        (0, code),
+        (0, 0_i32),
+    ] {
+        cases.reverse();
+        let subset: Vec<_> = cases
+            .iter()
+            .take(usize::try_from(remaining).expect("small count"))
+            .cloned()
+            .collect();
+        product.junit = std::sync::Arc::new(tests::reading(LOG, subset.clone()));
+        product.tools = std::sync::Arc::new(
+            commands::ToolsFake::default()
+                .answering("unit", 0, LOG)
+                .answering("status", exit, ""),
+        );
+        let report = use_case(&product).check(request())?;
+        let failed = usize::from(remaining > 0) + usize::from(exit != 0_i32);
+        let answer = up(&product).up(up_request(Selectors::default()));
+        if failed == 0 {
+            assert_eq!(report.verdict, Verdict::Pass, "seed {seed}");
+            assert!(
+                answer.expect("recovered").recorded.is_empty(),
+                "seed {seed}"
+            );
+        } else {
+            assert_eq!(report.verdict, Verdict::Undetermined, "seed {seed}");
+            assert!(
+                matches!(answer, Err(UpError::ToolsFailed {count: total, ..}) if total == failed),
+                "seed {seed}"
+            );
+        }
+        if remaining > 0 {
+            assert!(
+                matches!(report.runs.first().map(|item| &item.run.status), Some(Status::Failed(ToolFailure::TestsFailed {failures})) if *failures == subset),
+                "seed {seed}"
+            );
+        }
+        assert!(
+            product.lock.held().is_empty(),
+            "seed {seed} accepted a tool failure"
+        );
+    }
+    Ok(())
+}
+
+fn benchmark(direction: manifest::Direction, percent: u32) -> Scenario {
+    let mut manifest = manifests::ManifestFake::of(super::fixtures::ROOT, &["bench"]);
+    let tool = manifest.manifest.tools.first_mut().expect("benchmark");
+    tool.output = manifest::Output::Bmf;
+    tool.direction.extend([(
+        asymptote_values::domain::operations::types::MeasureName("rate".into()),
+        direction,
+    )]);
+    tool.tolerance.extend([(
+        asymptote_values::domain::operations::types::MeasureName("rate".into()),
+        manifest::Percent(percent),
+    )]);
+    Scenario {
+        manifest: std::sync::Arc::new(manifest),
+        tools: std::sync::Arc::new(commands::ToolsFake::default().answering("bench", 0, LOG)),
+        ..scenario()
+    }
+}
+
+/// Reopen both adapters for every operation, including retries.
+fn disk_lock(root: &Path) -> impl crate::outbound::lock::interface::LockPort + use<> {
+    locks::toml(ProductRoot(root.display().to_string().into()))
+}
+
+fn disk_run(root: &Path, workspace: &Scenario) -> Result<super::types::CheckReport, Failure> {
+    super::fixtures::use_case_with(
+        workspace,
+        std::sync::Arc::new(disk_lock(root)),
+        std::sync::Arc::new(stores::postcard(kept_beneath(root))),
+        std::sync::Arc::new(bmf::json()),
+    )
+    .check(request())
+}
+
+fn disk_accept(
+    root: &Path,
+    workspace: &Scenario,
+) -> Result<crate::inbound::use_cases::up::types::UpReport, UpError> {
+    super::fixtures::up_with(
+        workspace,
+        std::sync::Arc::new(disk_lock(root)),
+        std::sync::Arc::new(stores::postcard(kept_beneath(root))),
+    )
+    .up(up_request(Selectors::default()))
+}
+
+/// Only stdout changes between checks. Neither HEAD nor the source digests can detect a stale median.
+fn failed_publication() -> Result<String, Failure> {
+    let directory =
+        tempfile::tempdir().unwrap_or_else(|error| panic!("product directory: {error}"));
+    let root = directory.path();
+    let direction = manifest::Direction::LowerIsBetter;
+    let mut product = benchmark(direction, 0);
+    bench_output(&mut product, 100.0, Spread::Absent, direction);
+    assert_eq!(disk_run(root, &product)?.perf.unseeded.len(), 1, "seed");
+    let seeded =
+        disk_accept(root, &product).unwrap_or_else(|error| panic!("seed baseline: {error}"));
+    assert_eq!(
+        seeded.perf.first().map(|row| row.best),
+        Some(Number(100.0)),
+        "baseline"
+    );
+    let baseline = disk_lock(root).read()?;
+
+    bench_output(&mut product, 150.0, Spread::Absent, direction);
+    let first = disk_run(root, &product)?;
+    assert_eq!(
+        first.perf.regressed.first().map(|row| row.value),
+        Some(Number(150.0)),
+        "older regression"
+    );
+    let stored = stores::postcard(kept_beneath(root)).load();
+    let KeptReport::Kept(report) = stored.report else {
+        panic!("first check did not publish a report");
+    };
+    assert_eq!(
+        report
+            .scanned
+            .iter()
+            .flat_map(|scan| &scan.measurements)
+            .map(|metric| metric.value)
+            .collect::<Vec<_>>(),
+        [Number(150.0)],
+        "the earlier report really is on disk"
+    );
+    let diagnostics = kept_beneath(root).directory.join("check.failures.json");
+    fs::remove_file(&diagnostics).unwrap_or_else(|error| panic!("clear artifact: {error}"));
+    fs::create_dir_all(&diagnostics).unwrap_or_else(|error| panic!("block publication: {error}"));
+    bench_output(&mut product, 110.0, Spread::Absent, direction);
+    let second = disk_run(root, &product);
+    assert_eq!(
+        product.tools.ran().len(),
+        1,
+        "the check measured 110 before publication failed"
+    );
+    fs::remove_dir(&diagnostics).unwrap_or_else(|error| panic!("remove obstruction: {error}"));
+    assert_eq!(
+        disk_accept(root, &product),
+        Err(UpError::NoReport),
+        "stale 150"
+    );
+    assert!(
+        matches!(second, Err(CheckError::Store(_))),
+        "publication error"
+    );
+    assert_eq!(disk_lock(root).read()?, baseline, "no loosening");
+
+    assert_eq!(disk_run(root, &product)?.perf.regressed.len(), 1, "retry");
+    let accepted = disk_accept(root, &product).unwrap_or_else(|error| panic!("retry up: {error}"));
+    let [fresh] = accepted.perf.as_slice() else {
+        panic!("expected one newly accepted measurement");
+    };
+    Ok(format!("accepted {} after retry", fresh.best.0))
+}
+
+fn disk_schedules() -> Result<String, Failure> {
+    let seeds = 0..24_u64;
+    for seed in seeds.clone() {
+        let first = disk_schedule(seed)?;
+        assert_eq!(disk_schedule(seed)?, first, "seed {seed} changed on replay");
+    }
+    Ok(format!("{} schedules", seeds.count()))
+}
+
+/// Two clients read different revisions of the same product. The second check
+/// replaces the first report before the first client can accept it.
+fn interleave(root: &Path, seed: u64, random: &mut Seed) -> Result<Scenario, Failure> {
+    let first = with_sarif(
+        initial(Scene::Detached),
+        reading(LOG, vec![fake::result("src/a.rs", 1)]),
+    );
+    let second = initial(Scene::Detached);
+    second.sources.write(
+        "src/a.rs",
+        &format!("fn a() {{}}\nfn second_{seed}() {{}}\n"),
+    );
+    let (older, latest) = if random.draw().0.is_multiple_of(2) {
+        (&first, &second)
+    } else {
+        (&second, &first)
+    };
+    assert_eq!(
+        disk_run(root, older)?.verdict,
+        Verdict::Changed,
+        "seed {seed}"
+    );
+    assert_eq!(
+        disk_run(root, latest)?.verdict,
+        Verdict::Changed,
+        "seed {seed}"
+    );
+    assert_eq!(
+        disk_accept(root, older),
+        Err(UpError::Moved {
+            first: "src/a.rs".into(),
+            count: 1
+        }),
+        "seed {seed} stale client"
+    );
+    assert!(disk_lock(root).listing()?.files.is_empty(), "seed {seed}");
+    assert_eq!(disk_run(root, &first)?.outcome.new.len(), 1, "seed {seed}");
+    let accepted = disk_accept(root, &first).expect("first acceptance");
+    assert_eq!(accepted.recorded.len(), 1, "seed {seed}");
+    assert_eq!(
+        accepted.recorded.first().map(|row| &*row.since.0),
+        Some("2026-10-19"),
+        "seed {seed} clock"
+    );
+    Ok(second)
+}
+
+fn disk_schedule(seed: u64) -> Result<crate::outbound::lock::types::Operations, Failure> {
+    let directory = tempfile::tempdir().expect("product");
+    let root = directory.path();
+    let mut random = Seed(seed);
+    let workspace = interleave(root, seed, &mut random)?;
+    let lock = disk_lock(root);
+    let before = lock.read()?;
+    let parent = before.0.keys().next().expect("one operation");
+    let path = root
+        .join(&*lock.directory().0)
+        .join(format!("{}.lock", parent.0));
+    let original = fs::read(&path).expect("original operation");
+    let expected = disk_run(root, &workspace)?;
+    assert_eq!(expected.verdict, Verdict::Changed, "seed {seed}");
+    assert_eq!(expected.outcome.accepted.len(), 1, "seed {seed}");
+    assert_eq!(expected.outcome.new.len(), 1, "seed {seed}");
+    let mut schedule = [
+        Fault::BitFlip,
+        Fault::Truncate,
+        Fault::Missing,
+        Fault::Blocked,
+        Fault::Diagnostics,
+        Fault::TornLock,
+        Fault::EditedLock,
+        Fault::UnreadableLock,
+    ];
+    schedule.sort_by_cached_key(|_| random.draw().0);
+    for fault in schedule {
+        let context = format!("seed {seed} {fault:?}");
+        inject(root, &workspace, &path, fault, &mut random, &context)?;
+        assert_eq!(
+            fs::read(&path).expect("intact operation"),
+            original,
+            "{context}"
+        );
+        assert_eq!(lock.read()?, before, "{context} changed lock");
+        assert_eq!(disk_run(root, &workspace)?, expected, "{context} recovery");
+        assert_eq!(disk_run(root, &workspace)?, expected, "{context} warm");
+    }
+    let next = disk_accept(root, &workspace).expect("recovered report");
+    assert_eq!(next.recorded.len(), 1, "seed {seed}");
+    let recovered = lock.read()?;
+    assert_eq!(recovered.0.len(), 2, "seed {seed}");
+    fs::remove_file(&path).expect("lose parent");
+    assert!(
+        matches!(
+            disk_accept(root, &workspace),
+            Err(UpError::Fold(OperationsError::MissingParent { .. }))
+        ),
+        "seed {seed}"
+    );
+    assert!(
+        matches!(
+            disk_run(root, &workspace),
+            Err(CheckError::Fold(OperationsError::MissingParent { .. }))
+        ),
+        "seed {seed}"
+    );
+    fs::write(&path, original).expect("restore parent");
+    assert_eq!(
+        disk_run(root, &workspace)?.verdict,
+        Verdict::Pass,
+        "seed {seed}"
+    );
+    assert!(
+        disk_accept(root, &workspace)
+            .expect("repeat up")
+            .recorded
+            .is_empty(),
+        "seed {seed}"
+    );
+    assert_eq!(lock.read()?, recovered, "seed {seed} repeat changed lock");
+    Ok(recovered)
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Fault {
+    BitFlip,
+    Truncate,
+    Missing,
+    Blocked,
+    Diagnostics,
+    TornLock,
+    EditedLock,
+    UnreadableLock,
+}
+
+fn truncate(bytes: &mut Vec<u8>, random: &mut Seed) {
+    let length = u32::try_from(bytes.len()).expect("small fixture");
+    bytes.truncate(usize::try_from(random.draw().0 % length).expect("prefix"));
+}
+
+fn inject(
+    root: &Path,
+    workspace: &Scenario,
+    operation: &Path,
+    fault: Fault,
+    random: &mut Seed,
+    context: &str,
+) -> Result<(), Failure> {
+    let directory = kept_beneath(root).directory;
+    let path = directory.join("check.store");
+    let mut bytes = fs::read(&path).expect("cache");
+    match fault {
+        Fault::BitFlip => {
+            let offset = usize::try_from(random.draw().0).expect("offset") % bytes.len();
+            *bytes.get_mut(offset).expect("payload or checksum") ^= 1 << (random.draw().0 % 8);
+            fs::write(&path, bytes).expect("corrupt store");
+        }
+        Fault::Truncate => {
+            truncate(&mut bytes, random);
+            fs::write(&path, bytes).expect("torn store");
+        }
+        Fault::Missing | Fault::Blocked => {
+            fs::remove_file(&path).expect("evict");
+            if matches!(fault, Fault::Blocked) {
+                fs::create_dir_all(&path).expect("block read and rename");
+            }
+        }
+        Fault::Diagnostics => {
+            let json = directory.join("check.failures.json");
+            let valid = fs::read(&json).expect("diagnostics");
+            let mut torn = valid.clone();
+            truncate(&mut torn, random);
+            fs::write(&json, torn).expect("truncate diagnostics");
+            assert_eq!(
+                disk_run(root, workspace)?.verdict,
+                Verdict::Changed,
+                "{context}"
+            );
+            assert_eq!(
+                fs::read(json).expect("rebuilt diagnostics"),
+                valid,
+                "{context}"
+            );
+            return Ok(());
+        }
+        Fault::TornLock | Fault::EditedLock | Fault::UnreadableLock => {
+            damage_lock(root, workspace, operation, fault, random, context);
+            return Ok(());
+        }
+    }
+    for _attempt in 0..2_u32 {
+        assert_eq!(
+            disk_accept(root, workspace),
+            Err(UpError::NoReport),
+            "{context}"
+        );
+    }
+    if matches!(fault, Fault::Blocked) {
+        let before = workspace.tools.ran();
+        assert!(
+            matches!(disk_run(root, workspace), Err(CheckError::Store(_))),
+            "{context} blocked"
+        );
+        assert_eq!(
+            workspace.tools.ran(),
+            before,
+            "{context} must stop before running tools"
+        );
+        assert_eq!(
+            disk_accept(root, workspace),
+            Err(UpError::NoReport),
+            "{context} failed publish"
+        );
+        fs::remove_dir(path).expect("unblock");
+    }
+    let cold = disk_run(root, workspace)?;
+    assert_eq!(cold.verdict, Verdict::Changed, "{context} cold");
+    assert_eq!(disk_run(root, workspace)?, cold, "{context} cold and warm");
+    Ok(())
+}
+
+fn damage_lock(
+    root: &Path,
+    workspace: &Scenario,
+    path: &Path,
+    fault: Fault,
+    random: &mut Seed,
+    context: &str,
+) {
+    let original = fs::read(path).expect("operation");
+    if matches!(fault, Fault::UnreadableLock) {
+        fs::remove_file(path).expect("move operation");
+        fs::create_dir_all(path).expect("unreadable as a file");
+    } else {
+        let mut bytes = original.clone();
+        if matches!(fault, Fault::TornLock) {
+            truncate(&mut bytes, random);
+        } else {
+            bytes.push(b' ');
+        }
+        fs::write(path, bytes).expect("damage operation");
+    }
+    let error = disk_lock(root).read().expect_err("damaged lock");
+    if matches!(fault, Fault::UnreadableLock) {
+        assert!(matches!(error, LockError::Unreadable { .. }), "{context}");
+    } else {
+        assert!(matches!(error, LockError::Address { .. }), "{context}");
+    }
+    for _retry in 0..2_u32 {
+        assert_eq!(
+            disk_accept(root, workspace),
+            Err(UpError::Lock(error.clone())),
+            "{context}"
+        );
+    }
+    for _retry in 0..2_u32 {
+        assert_eq!(
+            disk_run(root, workspace),
+            Err(CheckError::Lock(error.clone())),
+            "{context}"
+        );
+        assert_eq!(
+            disk_accept(root, workspace),
+            Err(UpError::NoReport),
+            "{context}"
+        );
+    }
+    if matches!(fault, Fault::UnreadableLock) {
+        fs::remove_dir(path).expect("clear obstruction");
+    }
+    fs::write(path, original).expect("restore operation");
+}
+
+/// The smallest positive subnormal and the largest finite value must survive both codecs.
+/// Each regression is one representable step beyond a zero-tolerance baseline.
+fn extreme_metrics() -> Result<String, Failure> {
+    let tiny = f64::from_bits(1);
+    for (direction, initial, improved, worse) in [
+        (manifest::Direction::LowerIsBetter, f64::MAX, 0.0_f64, tiny),
+        (
+            manifest::Direction::HigherIsBetter,
+            tiny,
+            f64::MAX,
+            f64::MAX.next_down(),
+        ),
+    ] {
+        let directory = tempfile::tempdir().expect("product");
+        let root = directory.path();
+        let mut workspace = benchmark(direction, 0);
+        let mut sample = |value: f64| {
+            if value.is_finite() && value >= 0.0_f64 {
+                bench_output(&mut workspace, value, Spread::Absent, direction);
+                return disk_run(root, &workspace);
+            }
+            // Inject invalid typed values to exercise the domain guard even for non-JSON numbers.
+            workspace.tools =
+                std::sync::Arc::new(commands::ToolsFake::default().answering("bench", 0, LOG));
+            workspace.bmf = std::sync::Arc::new(metrics::reading(
+                LOG,
+                vec![metrics::measurement("case", "rate", value)],
+            ));
+            super::fixtures::use_case_with(
+                &workspace,
+                std::sync::Arc::new(disk_lock(root)),
+                std::sync::Arc::new(stores::postcard(kept_beneath(root))),
+                std::sync::Arc::clone(&workspace.bmf),
+            )
+            .check(request())
+        };
+        assert_eq!(sample(initial)?.verdict, Verdict::Changed, "{direction:?}");
+        let reader = benchmark(direction, 0);
+        let seeded = disk_accept(root, &reader).expect("seed extreme");
+        assert_eq!(
+            seeded.perf.first().map(|row| row.best),
+            Some(Number(initial)),
+            "{direction:?}"
+        );
+        assert_eq!(sample(initial)?.verdict, Verdict::Pass, "{direction:?}");
+        assert_eq!(sample(improved)?.perf.improved.len(), 1, "{direction:?}");
+        let baseline = disk_lock(root).read()?;
+        assert_eq!(
+            fold(&baseline.0)?.perf.first().map(|row| row.best),
+            Some(Number(improved)),
+            "{direction:?}"
+        );
+        for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -tiny] {
+            assert_eq!(
+                sample(value)?.verdict,
+                Verdict::Changed,
+                "{direction:?} {value}"
+            );
+            assert!(
+                disk_accept(root, &reader).expect("decoded").perf.is_empty(),
+                "{direction:?} {value}"
+            );
+        }
+        assert_eq!(sample(worse)?.verdict, Verdict::Changed, "{direction:?}");
+        assert_eq!(
+            disk_lock(root).read()?,
+            baseline,
+            "{direction:?} baseline poisoned"
+        );
+        assert_eq!(sample(improved)?.verdict, Verdict::Pass, "{direction:?}");
+    }
+    Ok("two directions".to_owned())
 }

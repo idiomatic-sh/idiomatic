@@ -11,6 +11,14 @@ type Failure = String;
 
 const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
+        name: CaseName("one_step_below_the_floor_does_not_round_up_to_91584"),
+        word: Word::Succeeds,
+        input: || r#"{"case":{"rate":{"value":91583.99999999999}}}"#,
+        expect: Expect::Value(std::borrow::Cow::Borrowed(
+            "case/rate=91583.99999999999[None,None]",
+        )),
+    },
+    Case {
         name: CaseName("a_metric_with_both_bounds_is_read"),
         word: Word::Succeeds,
         input: || r#"{"b": {"latency": {"value": 3.5, "lower_value": 3, "upper_value": 4}}}"#,

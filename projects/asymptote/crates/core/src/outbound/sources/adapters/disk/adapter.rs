@@ -140,7 +140,7 @@ fn resolve_missing(base: &Path, relative: &Path) -> PathBuf {
             PathStep::Prefix(prefix) => current = PathBuf::from(prefix),
             PathStep::Root => current.push(Component::RootDir.as_os_str()),
             PathStep::Parent => {
-                let _: bool = current.pop();
+                let _removed = current.pop();
             }
             PathStep::Normal(segment) => {
                 current.push(segment);
@@ -150,7 +150,7 @@ fn resolve_missing(base: &Path, relative: &Path) -> PathBuf {
                     && hops < MAX_SYMLINK_HOPS
                     && let Ok(target) = std::fs::read_link(&current)
                 {
-                    let _: bool = current.pop();
+                    let _removed = current.pop();
                     hops += 1;
                     push_steps_front(&mut queue, &target);
                 }

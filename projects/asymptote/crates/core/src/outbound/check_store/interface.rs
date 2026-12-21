@@ -6,11 +6,17 @@ use super::types::Stored;
 /// What every `check_store` adapter implements.
 pub trait CheckStorePort: std::fmt::Debug + Send + Sync {
     /// What the product's store keeps, read whole; nothing when there is no store, it cannot be read, or another build
-    /// wrote it. A check reads it once, at its start.
+    /// wrote it.
     fn load(&self) -> Stored;
 
-    /// Keeps `stored` in place of what the store kept, in one atomic write: a check calls it once, at its end, only
-    /// when it succeeded, and a write that fails leaves the previous store in place.
+    /// Withdraw the previous report before running tools. Only this check may reuse its contents.
+    ///
+    /// # Errors
+    ///
+    /// `Unwritable` if the previous report cannot be withdrawn. The check must stop before measuring.
+    fn take(&self) -> Result<Stored, CheckStoreError>;
+
+    /// Publish diagnostics first, then atomically install `stored` as the report for `up` and `down`.
     ///
     /// # Errors
     ///

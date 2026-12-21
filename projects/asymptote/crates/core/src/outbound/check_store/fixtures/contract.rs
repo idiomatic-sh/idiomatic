@@ -9,7 +9,7 @@ use asymptote_values::domain::reports::types::{Moment, Recorded};
 type Input = u128;
 /// Whether the load answered the last kept.
 type Value = bool;
-/// The rows only load, so none has an error to expect.
+/// Every operation in the contract must succeed.
 type Failure = ();
 
 /// The contract's rows: every implementation runs them.
@@ -46,6 +46,17 @@ pub fn check(adapter: &impl CheckStorePort) {
             };
             assert!(adapter.keep(&last).is_ok(), "what is given is kept");
         }
-        Ok(adapter.load() == last)
+        assert_eq!(adapter.load(), last, "readers see the last publication");
+        assert_eq!(
+            adapter.take(),
+            Ok(last),
+            "a check can reuse the previous contents"
+        );
+        assert_eq!(
+            adapter.load(),
+            Stored::default(),
+            "readers have no report during a check"
+        );
+        Ok(adapter.take() == Ok(Stored::default()))
     });
 }

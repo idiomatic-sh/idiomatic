@@ -9,11 +9,14 @@ use super::use_case::CheckUseCaseImpl;
 use crate::application::accepted_state::service::AcceptedState;
 use crate::application::cached_report::service::CachedReport;
 use crate::outbound::bmf::fixtures::fake::BmfFake;
+use crate::outbound::bmf::interface::BmfPort;
 use crate::outbound::check_store::fixtures::fake::CheckStoreFake;
+use crate::outbound::check_store::interface::CheckStorePort;
 use crate::outbound::clock::fixtures::fake::ClockFake;
 use crate::outbound::digest::fixtures::fake::DigestFake;
 use crate::outbound::junit::fixtures::fake::JunitFake;
 use crate::outbound::lock::fixtures::fake::LockFake;
+use crate::outbound::lock::interface::LockPort;
 use crate::outbound::manifest::fixtures::fake::ManifestFake;
 use crate::outbound::matching::fixtures::fake::MatchingFake;
 use crate::outbound::repository::fixtures::fake::RepositoryFake;
@@ -123,20 +126,40 @@ pub fn ignoring() -> Scenario {
 /// `check` over the scenario's fakes.
 #[must_use]
 pub fn use_case(scenario: &Scenario) -> CheckUseCaseImpl {
+    use_case_with(
+        scenario,
+        Arc::clone(&scenario.lock),
+        Arc::clone(&scenario.store),
+        Arc::clone(&scenario.bmf),
+    )
+}
+
+/// Use the scenario's commands with the selected persistence adapters and metric reader.
+pub(crate) fn use_case_with<L, S, B>(
+    scenario: &Scenario,
+    lock: Arc<L>,
+    store: Arc<S>,
+    bmf: Arc<B>,
+) -> CheckUseCaseImpl
+where
+    L: LockPort + 'static,
+    S: CheckStorePort + 'static,
+    B: BmfPort + 'static,
+{
     CheckUseCaseImpl::new(CheckPorts {
         manifest: Arc::<ManifestFake>::clone(&scenario.manifest),
         accepted: AcceptedState::new(
-            Arc::<LockFake>::clone(&scenario.lock),
+            Arc::<L>::clone(&lock),
             Arc::<RepositoryFake>::clone(&scenario.repository),
         ),
         tools: Arc::<ToolsFake>::clone(&scenario.tools),
         sarif: Arc::<SarifFake>::clone(&scenario.sarif),
-        bmf: Arc::<BmfFake>::clone(&scenario.bmf),
+        bmf,
         junit: Arc::<JunitFake>::clone(&scenario.junit),
-        lock: Arc::<LockFake>::clone(&scenario.lock),
+        lock,
         sources: Arc::<SourcesFake>::clone(&scenario.sources),
         digest: Arc::<DigestFake>::clone(&scenario.digest),
-        store: Arc::<CheckStoreFake>::clone(&scenario.store),
+        store,
         repository: Arc::<RepositoryFake>::clone(&scenario.repository),
     })
 }
@@ -168,16 +191,33 @@ pub fn with_sarif(scenario: Scenario, sarif: SarifFake) -> Scenario {
 /// `up` over the scenario's fakes.
 #[must_use]
 pub fn up(scenario: &Scenario) -> crate::inbound::use_cases::up::use_case::UpUseCaseImpl {
+    up_with(
+        scenario,
+        Arc::clone(&scenario.lock),
+        Arc::clone(&scenario.store),
+    )
+}
+
+/// Use the scenario's commands, history, clock and digests with the selected persistence adapters.
+pub(crate) fn up_with<L, S>(
+    scenario: &Scenario,
+    lock: Arc<L>,
+    store: Arc<S>,
+) -> crate::inbound::use_cases::up::use_case::UpUseCaseImpl
+where
+    L: LockPort + 'static,
+    S: CheckStorePort + 'static,
+{
     crate::inbound::use_cases::up::use_case::UpUseCaseImpl::new(
         crate::inbound::use_cases::up::use_case::UpPorts {
             accepted: AcceptedState::new(
-                Arc::<LockFake>::clone(&scenario.lock),
+                Arc::<L>::clone(&lock),
                 Arc::<RepositoryFake>::clone(&scenario.repository),
             ),
             report: CachedReport::new(Arc::<SourcesFake>::clone(&scenario.sources)),
             manifest: Arc::<ManifestFake>::clone(&scenario.manifest),
-            lock: Arc::<LockFake>::clone(&scenario.lock),
-            store: Arc::<CheckStoreFake>::clone(&scenario.store),
+            lock,
+            store,
             repository: Arc::<RepositoryFake>::clone(&scenario.repository),
             clock: Arc::<ClockFake>::clone(&scenario.clock),
             matching: Arc::<MatchingFake>::clone(&scenario.matching),
@@ -294,7 +334,6 @@ pub fn seed_lock(
     root: &std::path::Path,
     records: Vec<PerfRecord>,
 ) -> Result<(), crate::outbound::lock::errors::LockError> {
-    use crate::outbound::lock::interface::LockPort as _;
     use asymptote_values::domain::operations::types::Operation;
     // The new operation's id is not needed: a scenario reads the lock back from disk.
     crate::outbound::lock::factory::toml(ProductRoot(root.display().to_string().into())).append(
@@ -318,7 +357,6 @@ pub fn seed_lock(
 pub fn lock_state(
     root: &std::path::Path,
 ) -> Result<String, crate::inbound::use_cases::check::errors::CheckError> {
-    use crate::outbound::lock::interface::LockPort as _;
     let operations =
         crate::outbound::lock::factory::toml(ProductRoot(root.display().to_string().into()))
             .read()?
@@ -542,7 +580,6 @@ pub fn improved(
     scenario: &Scenario,
 ) -> Result<String, crate::inbound::use_cases::check::errors::CheckError> {
     use crate::inbound::use_cases::check::interface::CheckUseCase as _;
-    use crate::outbound::lock::interface::LockPort as _;
     use asymptote_values::domain::operations::types::Operation;
     scenario.lock.append(&Operation {
         parents: Vec::new(),
@@ -781,7 +818,6 @@ fn disk_down(root: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
 /// When filesystem, Git, or ratchet setup fails.
 pub fn diff_product(input: &str) -> Result<tempfile::TempDir, Box<dyn std::error::Error>> {
     use crate::inbound::use_cases::check::interface::CheckUseCase as _;
-    use crate::outbound::lock::interface::LockPort as _;
     use asymptote_values::domain::operations::types::{
         Count, Day, Operation, Provenance, Reason, Record,
     };

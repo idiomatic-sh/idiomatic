@@ -101,8 +101,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
-/// Answers one row's question about the disk adapter over a fresh product beside a file outside it.
-fn subject(question: Input) -> Result<Value, Failure> {
+/// Make a product with links and a file outside its root.
+fn linked_product() -> tempfile::TempDir {
     let directory = tempfile::tempdir().expect("a temporary directory");
     let product = directory.path().join("product");
     let outside_dir = directory.path().join("outside_dir");
@@ -143,6 +143,13 @@ fn subject(question: Input) -> Result<Value, Failure> {
         std::os::windows::fs::symlink_file("loop_b", product.join("loop_a")).expect("loop a");
         std::os::windows::fs::symlink_file("loop_a", product.join("loop_b")).expect("loop b");
     }
+    directory
+}
+
+/// Answers one row's question about the disk adapter over a fresh product beside a file outside it.
+fn subject(question: Input) -> Result<Value, Failure> {
+    let directory = linked_product();
+    let product = directory.path().join("product");
     let root = ProductRoot(product.display().to_string().into());
     let source = RepoPath("src/a.rs".into());
     Ok(match question {

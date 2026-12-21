@@ -6,8 +6,8 @@ use crate::outbound::check_store::types::Build;
 /// composition chooses.
 #[derive(Debug)]
 pub(crate) struct CheckStorePostcardSettings {
-    /// The store's file.
-    pub file: std::path::PathBuf,
+    /// The directory shared by the report and its diagnostics.
+    pub directory: std::path::PathBuf,
     /// The build that runs: a store another build wrote reads as empty.
     pub build: Build,
 }

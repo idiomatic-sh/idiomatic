@@ -1,4 +1,4 @@
-//! `check`'s store: one postcard file of flat tables, read whole and replaced in one atomic write.
+//! `check` withdraws the previous postcard file before measuring and publishes its replacement last.
 #[cfg(unix)]
 use super::constants::ORDINARY_MODE;
 use super::constants::{DIAGNOSTICS, FILE, GITIGNORE, GITIGNORE_TEXT, TAG, TAG_TEXT};
@@ -29,16 +29,33 @@ fn ordinary() -> tempfile::Builder<'static, 'static> {
 /// The store adapter: it owns its file.
 #[derive(Debug)]
 pub(crate) struct CheckStorePostcardAdapter {
-    /// Its file and the build that runs.
+    /// Its directory and the build that runs.
     pub settings: CheckStorePostcardSettings,
 }
 
 impl CheckStorePostcardAdapter {
-    /// The adapter over `store`: its file is named here, in the store's directory.
+    /// Report failures from both withdrawal and publication against the same cache directory.
+    fn failure(&self, error: impl std::fmt::Display) -> CheckStoreError {
+        CheckStoreError::Unwritable {
+            directory: self.settings.directory.display().to_string(),
+            reason: error.to_string(),
+        }
+    }
+
+    /// Remove the directory entry without opening the old file for writing or following links.
+    fn invalidate(&self) -> Result<(), CheckStoreError> {
+        match std::fs::remove_file(self.settings.directory.join(FILE)) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(self.failure(error)),
+        }
+    }
+
+    /// Bind the adapter to the product's cache directory and build.
     pub(crate) fn new(store: Store) -> Self {
         Self {
             settings: CheckStorePostcardSettings {
-                file: store.directory.join(FILE),
+                directory: store.directory,
                 build: store.build,
             },
         }
@@ -47,7 +64,7 @@ impl CheckStorePostcardAdapter {
 
 impl CheckStorePort for CheckStorePostcardAdapter {
     fn load(&self) -> Stored {
-        std::fs::read(&self.settings.file)
+        std::fs::read(self.settings.directory.join(FILE))
             .ok() // ignore: idiomatic.arch/no-ok-on-result - a store that cannot be read is no store: the run finds nothing kept and writes it anew
             .map_or_else(Stored::default, |bytes| {
                 // Bytes that are no store of this build are a cold miss whatever the reason: the run writes the store anew.
@@ -55,17 +72,17 @@ impl CheckStorePort for CheckStorePostcardAdapter {
             })
     }
 
+    fn take(&self) -> Result<Stored, CheckStoreError> {
+        let previous = self.load();
+        self.invalidate()?;
+        Ok(previous)
+    }
+
     fn keep(&self, stored: &Stored) -> Result<(), CheckStoreError> {
-        let file = &self.settings.file;
-        let directory = file
-            .parent()
-            .map(std::path::Path::to_path_buf)
-            .unwrap_or_default();
-        let failure = |error: &dyn std::fmt::Display| CheckStoreError::Unwritable {
-            directory: directory.display().to_string(),
-            reason: error.to_string(),
-        };
-        std::fs::create_dir_all(&directory).map_err(|error| failure(&error))?;
+        // Another check may have published since take(). Withdraw that report before any fallible writes.
+        self.invalidate()?;
+        let directory = &self.settings.directory;
+        std::fs::create_dir_all(directory).map_err(|error| self.failure(error))?;
         for (name, text) in [(TAG, TAG_TEXT), (GITIGNORE, GITIGNORE_TEXT)] {
             // Written once: a file that is there already is kept as it is.
             match std::fs::OpenOptions::new()
@@ -75,32 +92,36 @@ impl CheckStorePort for CheckStorePostcardAdapter {
             {
                 Ok(mut created) => created
                     .write_all(text.as_bytes())
-                    .map_err(|error| failure(&error))?,
+                    .map_err(|error| self.failure(error))?,
                 Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-                Err(error) => return Err(failure(&error)),
+                Err(error) => return Err(self.failure(error)),
             }
         }
-        let bytes = write(stored, &self.settings.build).map_err(|error| failure(&error))?;
+        let bytes = write(stored, &self.settings.build).map_err(|error| self.failure(error))?;
         let diagnostics = diagnostic_artifact(stored, &self.settings.build, &bytes)
-            .map_err(|error| failure(&error))?;
+            .map_err(|error| self.failure(error))?;
         let mut artifact = ordinary()
-            .tempfile_in(&directory)
-            .map_err(|error| failure(&error))?;
+            .tempfile_in(directory)
+            .map_err(|error| self.failure(error))?;
         artifact
             .write_all(&diagnostics)
-            .map_err(|error| failure(&error))?;
+            .map_err(|error| self.failure(error))?;
         let mut writing = ordinary()
-            .tempfile_in(&directory)
-            .map_err(|error| failure(&error))?;
-        writing.write_all(&bytes).map_err(|error| failure(&error))?;
-        // The open handle is not needed: the store is read back by its name.
-        drop(writing.persist(file).map_err(|error| failure(&error))?);
-        // Each artifact names the exact store digest. Even an interrupted two-file replacement cannot
-        // make an earlier artifact describe different store bytes. Empty current failures replace old ones.
+            .tempfile_in(directory)
+            .map_err(|error| self.failure(error))?;
+        writing
+            .write_all(&bytes)
+            .map_err(|error| self.failure(error))?;
+        // Only the final rename authorizes ratchet changes.
         drop(
             artifact
                 .persist(directory.join(DIAGNOSTICS))
-                .map_err(|error| failure(&error))?,
+                .map_err(|error| self.failure(error))?,
+        );
+        drop(
+            writing
+                .persist(directory.join(FILE))
+                .map_err(|error| self.failure(error))?,
         );
         Ok(())
     }

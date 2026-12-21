@@ -8,6 +8,7 @@ use asymptote_values::domain::operations::types::Reason;
 use asymptote_values::domain::operations::types::{
     BenchmarkName, MeasureName, Number, PerfKey, PerfRecord,
 };
+use asymptote_values::domain::perf::service;
 use asymptote_values::domain::perf::types::{Measured, Spread, ToleranceKey};
 use asymptote_values::domain::violations::types::ToolId;
 use std::collections::BTreeMap;
@@ -15,6 +16,7 @@ use std::collections::BTreeMap;
 /// Which question is asked.
 #[derive(Clone, Copy, Debug)]
 enum Question {
+    InvalidNumbers,
     /// A median with no record.
     Seed,
     /// A median over its record's best, with no spread.
@@ -147,6 +149,12 @@ fn written_with(
 
 const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
+        name: CaseName("nonfinite_or_negative_values_and_bounds_never_hold_or_seed"),
+        word: Word::Succeeds,
+        input: || Question::InvalidNumbers,
+        expect: Expect::Value(std::borrow::Cow::Borrowed("refused")),
+    },
+    Case {
         name: CaseName("a_median_with_no_record_is_seeded_with_the_reason"),
         word: Word::Succeeds,
         input: || Question::Seed,
@@ -254,6 +262,10 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 )]
 fn subject(question: Input) -> Result<Value, Failure> {
     let text = match question {
+        Question::InvalidNumbers => {
+            invalid_numbers();
+            "refused".to_owned()
+        }
         Question::Seed => written(&[measured("bench", 120.0)], &[], &[]),
         Question::Raise => written(&[measured("bench", 120.0)], &[record()], &["bench"]),
         Question::RaiseBySpread => written(
@@ -350,4 +362,36 @@ fn subject(question: Input) -> Result<Value, Failure> {
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, subject);
+}
+
+fn invalid_numbers() {
+    for oriented in [higher(), BTreeMap::new()] {
+        for bad in [
+            f64::NAN,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            -f64::from_bits(1),
+        ] {
+            let bound = Spread::Given(Number(bad));
+            for sample in [
+                measured("bench", bad),
+                spread("bench", 100.0, bound, Spread::Absent),
+                spread("bench", 100.0, Spread::Absent, bound),
+            ] {
+                let values = std::slice::from_ref(&sample);
+                let outcome = service::judge(values, &[record()], &[], &five_percent(), &oriented);
+                assert_eq!(
+                    outcome.regressed.len(),
+                    1,
+                    "invalid measurement {sample:?} {oriented:?}"
+                );
+                for records in [[record()].as_slice(), &[]] {
+                    assert!(
+                        written_with(values, records, &[], &five_percent(), &oriented).is_empty(),
+                        "up must refuse {sample:?}"
+                    );
+                }
+            }
+        }
+    }
 }

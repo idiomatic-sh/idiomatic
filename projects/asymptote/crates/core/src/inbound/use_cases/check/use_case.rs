@@ -329,12 +329,12 @@ impl CheckUseCase for CheckUseCaseImpl {
         }
         let SelectedTools { tools, excluded } =
             service::select(&manifest.tools, &request, changes.as_ref(), &selection);
-        let failed_fixes = self.fix(&root, &tools, request.fixing);
-        let tree = if matches!(request.against, Against::Staged) {
-            ExecutionTree::Staged
+        let (tree, previous) = if matches!(request.against, Against::Staged) {
+            (ExecutionTree::Staged, None)
         } else {
-            ExecutionTree::Working
+            (ExecutionTree::Working, Some(self.ports.store.take()?))
         };
+        let failed_fixes = self.fix(&root, &tools, request.fixing);
         let jobs = match request.jobs {
             Concurrency::Manifest => job_limit(manifest.jobs),
             Concurrency::Override(count) => Jobs(count.0.max(1_u32)),
@@ -365,8 +365,7 @@ impl CheckUseCase for CheckUseCaseImpl {
         let outcome = compare(&violations, &accepted, &runs);
         let perf = self.perf(&scanned, &runs, &excluded, &manifest.tools, &request)?;
         let verdict = with_perf(verdict(&runs, &outcome), &perf);
-        if tree == ExecutionTree::Working {
-            let mut stored = self.ports.store.load();
+        if let Some(mut stored) = previous {
             let repo_files = match self.ports.repository.files(&[Pathspec(ROOT.into())]) {
                 Ok(files) => files.0,
                 Err(RepositoryError::NotARepository { .. }) => Vec::new(),
@@ -384,7 +383,7 @@ impl CheckUseCase for CheckUseCaseImpl {
                 head,
                 scanned: kept,
             }));
-            let _: Option<()> = self.ports.store.keep(&stored).ok(); // ignore: idiomatic.arch/no-ok-on-result - a check whose store cannot be saved still answers; the next one runs every tool
+            self.ports.store.keep(&stored)?;
         }
         Ok(CheckReport {
             root,

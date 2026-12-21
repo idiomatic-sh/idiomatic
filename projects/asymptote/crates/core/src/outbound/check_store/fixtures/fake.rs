@@ -48,8 +48,17 @@ impl CheckStorePort for CheckStoreFake {
         self.kept()
     }
 
+    fn take(&self) -> Result<Stored, CheckStoreError> {
+        let mut stored = self
+            .stored
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        Ok(std::mem::take(&mut *stored))
+    }
+
     fn keep(&self, stored: &Stored) -> Result<(), CheckStoreError> {
         if self.refusing {
+            drop(self.take()?);
             return Err(CheckStoreError::Unwritable {
                 directory: "/fake".to_owned(),
                 reason: "the fake refuses every write".to_owned(),

@@ -1,5 +1,5 @@
 //! The disk store's lifecycle and the shared port contract: what is kept reads back whole through a new adapter,
-//! another build reads it as empty, a failed write keeps the previous store, damaged bytes are a cold miss, and the
+//! another build reads it as empty, a failed publication leaves no report, damaged bytes are a cold miss, and the
 //! store has the mode any written file has.
 use super::constants::{DIAGNOSTICS, FILE};
 use super::errors::CheckStorePostcardError;
@@ -20,8 +20,10 @@ enum Question {
     /// The current artifact replaces stale failed output after a successful check.
     Diagnostics,
     OtherBuild,
-    FailedWrite,
+    FailedWithdrawal,
     Corrupt,
+    ChangedMedian,
+    BlockedDiagnostics,
     Blocked,
     /// The mode of the store, beside a file `std::fs::write` makes there.
     Mode,
@@ -54,6 +56,18 @@ impl From<CheckStorePostcardError> for Refusal {
 type Failure = Refusal;
 const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
+        name: CaseName("a_bit_flip_in_a_decodable_median_invalidates_the_report"),
+        word: Word::Succeeds,
+        input: || Question::ChangedMedian,
+        expect: Expect::Value(true),
+    },
+    Case {
+        name: CaseName("a_failed_diagnostics_rename_leaves_no_report"),
+        word: Word::Succeeds,
+        input: || Question::BlockedDiagnostics,
+        expect: Expect::Value(true),
+    },
+    Case {
         name: CaseName("current_failure_artifact_replaces_stale_output"),
         word: Word::Succeeds,
         input: || Question::Diagnostics,
@@ -78,9 +92,9 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Value(true),
     },
     Case {
-        name: CaseName("a_failed_write_preserves_the_previous_store"),
+        name: CaseName("an_unremovable_report_prevents_a_new_check_from_starting"),
         word: Word::Succeeds,
-        input: || Question::FailedWrite,
+        input: || Question::FailedWithdrawal,
         expect: Expect::Value(true),
     },
     Case {
@@ -176,6 +190,58 @@ fn diagnostics(
     Ok(fresh["failures"].as_array().is_some_and(Vec::is_empty))
 }
 
+fn blocked_diagnostics(
+    adapter: &impl crate::outbound::check_store::interface::CheckStorePort,
+    cache: &std::path::Path,
+) -> Result<Value, Failure> {
+    adapter.keep(&checked())?;
+    let target = cache.join(DIAGNOSTICS);
+    std::fs::remove_file(&target).expect("clear artifact");
+    std::fs::create_dir_all(&target).expect("block rename");
+    let attempt = || adapter.keep(&checked());
+    let first = attempt();
+    assert!(
+        matches!(first, Err(CheckStoreError::Unwritable { .. })),
+        "rename must fail"
+    );
+    assert_eq!(attempt(), first, "same publication error on retry");
+    assert_eq!(
+        adapter.load(),
+        Stored::default(),
+        "previous report withdrawn"
+    );
+    std::fs::remove_dir(target).expect("clear obstruction");
+    attempt()?;
+    Ok(adapter.load() == checked())
+}
+
+/// Runs `attempt` while `cache/FILE` cannot be unlinked: on unix via a read-only cache directory; on Windows via an
+/// open handle that withholds `FILE_SHARE_DELETE` (since `remove_file` clears the read-only attribute).
+fn while_withdrawal_blocked<T>(cache: &std::path::Path, attempt: impl FnOnce() -> T) -> T {
+    #[cfg(windows)]
+    {
+        let mut options = std::fs::OpenOptions::new();
+        let guard = std::os::windows::fs::OpenOptionsExt::share_mode(options.read(true), 1_u32)
+            .open(cache.join(FILE))
+            .expect("open store without delete sharing");
+        let outcome = attempt();
+        drop(guard);
+        outcome
+    }
+    #[cfg(not(windows))]
+    {
+        let original = std::fs::metadata(cache)
+            .expect("the store's place")
+            .permissions();
+        let mut permissions = original.clone();
+        permissions.set_readonly(true);
+        std::fs::set_permissions(cache, permissions).expect("a read-only place");
+        let outcome = attempt();
+        std::fs::set_permissions(cache, original).expect("a writable place");
+        outcome
+    }
+}
+
 fn subject(question: Input) -> Result<Value, Failure> {
     let directory = tempfile::tempdir().expect("temporary product");
     let cache = directory.path().join("cache");
@@ -190,7 +256,7 @@ fn subject(question: Input) -> Result<Value, Failure> {
         Question::Diagnostics => diagnostics(&adapter, &cache),
         Question::Contract => {
             check(&adapter);
-            Ok(open("build-1").load() != Stored::default())
+            Ok(open("build-1").load() == Stored::default())
         }
         Question::Blocked => {
             std::fs::write(&cache, "unchanged").expect("obstruction");
@@ -211,32 +277,14 @@ fn subject(question: Input) -> Result<Value, Failure> {
             adapter.keep(&checked())?;
             Ok(open("build-2").load() == Stored::default())
         }
-        Question::FailedWrite => {
+        Question::FailedWithdrawal => {
             let stored = checked();
             adapter.keep(&stored)?;
             let before = std::fs::read(cache.join(FILE)).expect("the store");
-            // What cannot be written: the directory on unix, where a file is replaced through it; the store itself on
-            // Windows, where a read-only file cannot be replaced and a directory's read-only flag holds nothing back.
-            let locked = if cfg!(windows) {
-                cache.join(FILE)
-            } else {
-                cache.clone()
-            };
-            let mut permissions = std::fs::metadata(&locked)
-                .expect("the store's place")
-                .permissions();
-            permissions.set_readonly(true);
-            std::fs::set_permissions(&locked, permissions.clone()).expect("a read-only place");
-            let refused = adapter.keep(&Stored::default());
-            #[expect(
-                clippy::permissions_set_readonly_false,
-                reason = "the temporary directory is made writable again so it can be removed"
-            )]
-            permissions.set_readonly(false);
-            std::fs::set_permissions(&locked, permissions).expect("a writable place");
+            let refused = while_withdrawal_blocked(&cache, || adapter.take());
             assert!(
                 matches!(refused, Err(CheckStoreError::Unwritable { .. })),
-                "a store that cannot be written fails the write"
+                "the check must stop if the report cannot be withdrawn"
             );
             Ok(open("build-1").load() == stored
                 && std::fs::read(cache.join(FILE)).expect("the preserved store") == before)
@@ -252,6 +300,20 @@ fn subject(question: Input) -> Result<Value, Failure> {
             let bytes = std::fs::read(cache.join(FILE)).expect("the store's bytes");
             Ok(super::schemas::read(&bytes, &Build("build-2".into()))? == checked())
         }
+        Question::ChangedMedian => {
+            adapter.keep(&checked())?;
+            let path = cache.join(FILE);
+            let mut bytes = std::fs::read(&path).expect("stored report");
+            let median = 12.5_f64.to_le_bytes();
+            let offset = bytes
+                .windows(median.len())
+                .position(|row| row == median)
+                .expect("fixture median");
+            *bytes.get_mut(offset).expect("mantissa") ^= 1;
+            std::fs::write(path, bytes).expect("flip a bit");
+            Ok(open("build-1").load() == Stored::default())
+        }
+        Question::BlockedDiagnostics => blocked_diagnostics(&adapter, &cache),
         Question::Corrupt => {
             adapter.keep(&checked())?;
             std::fs::write(cache.join(FILE), "corrupt").expect("damage the store");

@@ -3,6 +3,7 @@
 //! operation edited by hand, one that is no TOML and a lock beneath a file refused.
 
 use super::adapter::LockTomlAdapter;
+use crate::cases::Seed;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::outbound::lock::errors::LockError;
 use crate::outbound::lock::fixtures::contract::check;
@@ -10,6 +11,7 @@ use crate::outbound::lock::interface::LockPort as _;
 use asymptote_values::domain::manifest::types::ProductRoot;
 use asymptote_values::domain::operations::service::fold;
 use asymptote_values::domain::operations::types::{Operation, OperationId, OperationText};
+use std::io::Write as _;
 
 /// Two operations of ryo's lock, copied unchanged.
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/lock");
@@ -35,6 +37,7 @@ enum Question {
     Rewritten,
     /// the fixture operations beside what an interrupted append leaves: its temporary file, outside the lock's directory.
     Interrupted,
+    Publication,
     /// The same operation appended from many threads at once.
     Concurrent,
     /// A file in the lock's directory that is no operation.
@@ -48,51 +51,31 @@ type Input = Question;
 type Value = bool;
 type Failure = LockError;
 
+const fn succeeds_with(name: &'static str, input: fn() -> Input) -> Case<Input, Value, Failure> {
+    Case {
+        name: CaseName(name),
+        word: Word::Succeeds,
+        input,
+        expect: Expect::Value(true),
+    }
+}
+
 const CASES: &[Case<Input, Value, Failure>] = &[
-    Case {
-        name: CaseName("an_appended_operation_has_the_mode_any_written_file_has"),
-        word: Word::Succeeds,
-        input: || Question::Mode,
-        expect: Expect::Value(true),
-    },
-    Case {
-        name: CaseName("the_adapter_keeps_the_contract"),
-        word: Word::Succeeds,
-        input: || Question::Contract,
-        expect: Expect::Value(true),
-    },
-    Case {
-        name: CaseName("the_first_asymptotes_operations_read_unchanged_and_fold"),
-        word: Word::Succeeds,
-        input: || Question::FirstAsymptotes,
-        expect: Expect::Value(true),
-    },
-    Case {
-        name: CaseName("a_crlf_checkout_reads_as_its_lf_text"),
-        word: Word::Succeeds,
-        input: || Question::Crlf,
-        expect: Expect::Value(true),
-    },
-    Case {
-        name: CaseName(
-            "an_operation_appended_again_is_written_byte_for_byte_as_the_first_asymptote_wrote_it",
-        ),
-        word: Word::Succeeds,
-        input: || Question::Rewritten,
-        expect: Expect::Value(true),
-    },
-    Case {
-        name: CaseName("an_interrupted_append_leaves_the_lock_readable_by_either_asymptote"),
-        word: Word::Succeeds,
-        input: || Question::Interrupted,
-        expect: Expect::Value(true),
-    },
-    Case {
-        name: CaseName("the_same_operation_appended_at_once_from_many_threads_is_one_whole_file"),
-        word: Word::Succeeds,
-        input: || Question::Concurrent,
-        expect: Expect::Value(true),
-    },
+    succeeds_with(
+        "a_short_write_or_failed_rename_preserves_the_previous_lock",
+        || Question::Publication,
+    ),
+    succeeds_with("ordinary_file_mode", || Question::Mode),
+    succeeds_with("the_adapter_keeps_the_contract", || Question::Contract),
+    succeeds_with("fixture_operations_fold", || Question::FirstAsymptotes),
+    succeeds_with("a_crlf_checkout_reads_as_its_lf_text", || Question::Crlf),
+    succeeds_with("byte_exact_rewrite", || Question::Rewritten),
+    succeeds_with("interrupted_append_keeps_lock_readable", || {
+        Question::Interrupted
+    }),
+    succeeds_with("concurrent_appends_leave_one_whole_file", || {
+        Question::Concurrent
+    }),
     Case {
         name: CaseName("a_file_in_the_lock_that_is_no_operation_is_refused"),
         word: Word::Refuses,
@@ -276,6 +259,10 @@ fn subject(question: Input) -> Result<Value, Failure> {
     let answer = match question {
         Question::Rewritten => rewritten(&root, &operations),
         Question::Concurrent => concurrent(&root, &operations),
+        Question::Publication => {
+            copied();
+            publication(&adapter(&root))
+        }
         Question::Interrupted => {
             copied();
             std::fs::write(
@@ -372,4 +359,39 @@ fn refuses() {
 #[test]
 fn fails() {
     run(CASES, Word::Fails, subject);
+}
+
+fn publication(lock: &LockTomlAdapter) -> Result<Value, Failure> {
+    let before = lock.read()?;
+    let next = Operation {
+        parents: fold(&before.0).expect("valid fixture").heads,
+        covers: vec![],
+        accepted: vec![],
+        removed: vec![],
+        perf: vec![],
+        perf_removed: vec![],
+    };
+    for seed in 0..16_u64 {
+        let cut = 1 + usize::try_from(Seed(seed).draw().0 % 10).expect("short prefix");
+        let attempt = lock.append_with(&next, |file, text, path| {
+            let bytes = text.0.as_bytes();
+            file.write_all(bytes.get(..cut).expect("prefix"))?;
+            assert_eq!(lock.read(), Ok(before.clone()), "seed {seed} during write");
+            if seed % 2 == 0 {
+                return Err(std::io::Error::other("short write"));
+            }
+            file.write_all(bytes.get(cut..).expect("rest"))?;
+            std::fs::create_dir_all(path)
+        });
+        let LockError::Unwritable { path, .. } = attempt.expect_err("publication") else {
+            return Ok(false);
+        };
+        if seed % 2 == 1 {
+            std::fs::remove_dir(path).expect("unblock rename");
+        }
+        assert_eq!(lock.read(), Ok(before.clone()), "seed {seed} after failure");
+    }
+    lock.append(&next)?;
+    lock.append(&next)?;
+    Ok(lock.read()?.0.len() == before.0.len() + 1)
 }

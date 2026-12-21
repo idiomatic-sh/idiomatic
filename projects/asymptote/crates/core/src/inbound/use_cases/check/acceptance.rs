@@ -237,6 +237,7 @@ fn diff_checked(
     input: String,
     reference: String,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    let input: Box<str> = input.into();
     let product = diff_product(&input)?;
     let report = real_check(product.path()).check(CheckRequest {
         start: ProductRoot(product.path().display().to_string().into()),

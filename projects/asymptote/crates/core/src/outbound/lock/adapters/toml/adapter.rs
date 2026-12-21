@@ -125,6 +125,58 @@ impl LockTomlAdapter {
             reason: error.to_string(),
         })
     }
+
+    /// Stage bytes outside the operations directory. Only a complete, synced file can become visible.
+    pub(super) fn append_with(
+        &self,
+        operation: &Operation,
+        write: impl FnOnce(&mut std::fs::File, &OperationText, &Path) -> std::io::Result<()>,
+    ) -> Result<(), LockError> {
+        let text = OperationText(render(operation).into());
+        let id = address(&text);
+        let directory = kept(&self.settings.root);
+        let path = directory.join(format!("{}.{EXTENSION}", id.0));
+        let unwritable = |error: std::io::Error| LockError::Unwritable {
+            path: path.display().to_string(),
+            reason: error.to_string(),
+        };
+        match std::fs::read_to_string(&path) {
+            Ok(existing) if existing.replace(CRLF, LF) == *text.0 => return Ok(()),
+            Ok(existing) => {
+                return Err(LockError::Address {
+                    expected: id.0.to_string(),
+                    actual: address(&OperationText(existing.into())).0.to_string(),
+                });
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(unwritable(error)),
+        }
+        std::fs::create_dir_all(&directory).map_err(unwritable)?;
+        // An exclusive temporary file beside the operations, never among them, so
+        // an interrupted append leaves nothing a reader takes for an operation, synced and then renamed into place. A
+        // concurrent append of the same operation that renamed first leaves the same bytes, which is no failure.
+        let parent = directory.parent().unwrap_or(&directory);
+        // An operation is a file of the repository like any other, readable as `std::fs::write` would make it.
+        let written = ordinary()
+            .prefix(&format!(".{}.", id.0))
+            .suffix(TEMPORARY)
+            .tempfile_in(parent)
+            .and_then(|mut temporary| {
+                write(temporary.as_file_mut(), &text, &path)?;
+                temporary.as_file().sync_all()?;
+                temporary
+                    .persist(&path)
+                    .map(drop)
+                    .map_err(|error| error.error)
+            });
+        match written {
+            Ok(()) => Ok(()),
+            Err(_) if std::fs::read_to_string(&path).is_ok_and(|existing| existing == *text.0) => {
+                Ok(())
+            }
+            Err(error) => Err(unwritable(error)),
+        }
+    }
 }
 
 impl LockPort for LockTomlAdapter {
@@ -157,50 +209,9 @@ impl LockPort for LockTomlAdapter {
     }
 
     fn append(&self, operation: &Operation) -> Result<(), LockError> {
-        let text = render(operation);
-        let id = address(&OperationText(text.as_str().into()));
-        let directory = kept(&self.settings.root);
-        let path = directory.join(format!("{}.{EXTENSION}", id.0));
-        let unwritable = |error: std::io::Error| LockError::Unwritable {
-            path: path.display().to_string(),
-            reason: error.to_string(),
-        };
-        match std::fs::read_to_string(&path) {
-            Ok(existing) if existing.replace(CRLF, LF) == text => return Ok(()),
-            Ok(existing) => {
-                return Err(LockError::Address {
-                    expected: id.0.to_string(),
-                    actual: address(&OperationText(existing.into())).0.to_string(),
-                });
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(unwritable(error)),
-        }
-        std::fs::create_dir_all(&directory).map_err(unwritable)?;
-        // An exclusive temporary file beside the operations, never among them, so
-        // an interrupted append leaves nothing a reader takes for an operation, synced and then renamed into place. A
-        // concurrent append of the same operation that renamed first leaves the same bytes, which is no failure.
-        let parent = directory.parent().unwrap_or(&directory);
-        // An operation is a file of the repository like any other, readable as `std::fs::write` would make it.
-        let written = ordinary()
-            .prefix(&format!(".{}.", id.0))
-            .suffix(TEMPORARY)
-            .tempfile_in(parent)
-            .and_then(|mut temporary| {
-                std::io::Write::write_all(&mut temporary, text.as_bytes())?;
-                temporary.as_file().sync_all()?;
-                temporary
-                    .persist(&path)
-                    .map(drop)
-                    .map_err(|error| error.error)
-            });
-        match written {
-            Ok(()) => Ok(()),
-            Err(_) if std::fs::read_to_string(&path).is_ok_and(|existing| existing == text) => {
-                Ok(())
-            }
-            Err(error) => Err(unwritable(error)),
-        }
+        self.append_with(operation, |file, text, _| {
+            std::io::Write::write_all(file, text.0.as_bytes())
+        })
     }
 
     fn compact(&self, snapshot: &Operation) -> Result<(), LockError> {
