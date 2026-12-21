@@ -37,12 +37,15 @@ def main() -> int:
         print("kani: no workspace test target at tests/kani/main.rs", file=sys.stderr)
         return 1
     status = 0
+    # sccache does not preserve Kani's symbol tables and metadata.
+    env = {**os.environ, "RUSTC_WRAPPER": "", "CARGO_BUILD_RUSTC_WRAPPER": ""}
+    if home := os.environ.get("MODEL_CHECK_HOME"):
+        env["KANI_HOME"] = os.path.expanduser(home)
     for package in selected:
         print(f"Checking Kani proofs in {package}", file=sys.stderr, flush=True)
-        # sccache does not preserve Kani's symbol tables and metadata.
         result = subprocess.run(
             ["cargo", "kani", "--locked", "--test", "kani", "-p", package],
-            env={**os.environ, "RUSTC_WRAPPER": "", "CARGO_BUILD_RUSTC_WRAPPER": ""},
+            env=env,
             capture_output=True, text=True, check=False,
         )
         print(result.stdout, end="", flush=True)

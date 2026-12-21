@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 import shlex
 import subprocess
 import sys
@@ -712,12 +713,14 @@ def test_check_profiles_provide_every_binary_in_their_asymptote_groups() -> None
 
 
 @pytest.mark.parametrize(("profile", "crate", "version"), [
-    ("kani", "kani-verifier", "0.68.0"),
+    ("model-check", "kani-verifier", "0.68.0"),
     ("fuzz", "cargo-fuzz", "0.13.2"),
 ])
 def test_verification_profiles_install_only_the_pinned_tools(monkeypatch, tmp_path, profile, crate, version):
     monkeypatch.setenv("CARGO_HOME", str(tmp_path))
-    monkeypatch.setenv("KANI_HOME", str(tmp_path / "kani"))
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("MODEL_CHECK_HOME", "~/model-check")
+    monkeypatch.setenv("KANI_HOME", str(tmp_path / "default"))
     monkeypatch.delenv("GITHUB_PATH", raising=False)
     host = "x86_64-unknown-linux-gnu"
     monkeypatch.setattr(install, "host_target", lambda: host)
@@ -732,7 +735,8 @@ def test_verification_profiles_install_only_the_pinned_tools(monkeypatch, tmp_pa
     assert binary[-1] == f"{crate}@{version}"
     assert binary[binary.index("--disable-strategies") + 1] == "compile"
     assert binary[binary.index("--targets") + 1] == host
-    if profile == "kani":
+    if profile == "model-check":
+        assert os.environ["KANI_HOME"] == str(tmp_path / "model-check")
         assert setup == [["cargo", "kani", "setup"]]
     else:
         assert setup == [
@@ -745,6 +749,7 @@ def test_verification_profiles_install_only_the_pinned_tools(monkeypatch, tmp_pa
 
 
 def test_kani_setup_repairs_partial_bundles_and_restores_missing_toolchains(monkeypatch, tmp_path):
+    monkeypatch.delenv("MODEL_CHECK_HOME", raising=False)
     monkeypatch.setenv("KANI_HOME", str(tmp_path))
     bundle = tmp_path / "kani-1.2.3"
     bundle.mkdir()

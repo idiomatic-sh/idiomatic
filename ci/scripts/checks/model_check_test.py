@@ -6,7 +6,7 @@ import subprocess
 
 import pytest
 
-from ci.scripts.checks import kani_check
+from ci.scripts.checks import model_check
 
 
 def member(package: str, **overrides) -> dict:
@@ -18,6 +18,7 @@ def member(package: str, **overrides) -> dict:
 def test_runs_every_matching_member_and_keeps_failures(monkeypatch, capsys, status):
     monkeypatch.setenv("RUSTC_WRAPPER", "sccache")
     monkeypatch.setenv("CARGO_BUILD_RUSTC_WRAPPER", "sccache")
+    monkeypatch.setenv("MODEL_CHECK_HOME", "~/model-check")
     metadata = {
         "workspace_members": ["core", "cli", "other", "bench", "values"],
         "packages": [
@@ -32,12 +33,15 @@ def test_runs_every_matching_member_and_keeps_failures(monkeypatch, capsys, stat
         calls.append(command)
         if command[1] == "metadata":
             return subprocess.CompletedProcess(command, 0, json.dumps(metadata))
-        assert kwargs["env"] == {**os.environ, "RUSTC_WRAPPER": "", "CARGO_BUILD_RUSTC_WRAPPER": ""}
+        assert kwargs["env"] == {
+            **os.environ, "RUSTC_WRAPPER": "", "CARGO_BUILD_RUSTC_WRAPPER": "",
+            "KANI_HOME": os.path.expanduser("~/model-check"),
+        }
         code = status if command[-1] == "demo-core" else 0
         return subprocess.CompletedProcess(command, code, "" if code else summary, f"Building {command[-1]}\n")
 
     monkeypatch.setattr(subprocess, "run", run)
-    assert kani_check.main() == status
+    assert model_check.main() == status
     output = capsys.readouterr()
     assert summary in output.out
     assert "Building demo-core" in output.err
@@ -59,7 +63,7 @@ def test_each_package_must_verify_at_least_one_harness(monkeypatch, capsys, outp
         return subprocess.CompletedProcess(command, 0, summary, "")
 
     monkeypatch.setattr(subprocess, "run", run)
-    assert kani_check.main() == 1
+    assert model_check.main() == 1
     captured = capsys.readouterr()
     assert "demo-core verified no harnesses" in captured.err
     assert "demo-cli verified no harnesses" not in captured.err
@@ -73,6 +77,6 @@ def test_missing_targets_and_failed_metadata_cannot_pass(monkeypatch, capsys, st
         return subprocess.CompletedProcess(command, status, '{"workspace_members":[],"packages":[]}' if not status else "")
 
     monkeypatch.setattr(subprocess, "run", run)
-    assert kani_check.main() == (status or 1)
+    assert model_check.main() == (status or 1)
     if not status:
         assert "tests/kani/main.rs" in capsys.readouterr().err

@@ -1,4 +1,4 @@
-# The groups planner selects slow suites, including product opt-ins for kani and fuzz.
+# The groups planner selects slow suites, including product opt-ins for model-check and fuzz.
 name: nightly
 on:
   schedule:
@@ -42,6 +42,8 @@ jobs:
         include: ${{ fromJSON(needs.groups.outputs.rows) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 390
+    env:
+      MODEL_CHECK_HOME: ~/.cache/idiomatic/model-check
     defaults:
       run:
         shell: bash
@@ -86,12 +88,12 @@ jobs:
             ~/.cargo/.crates.toml
             ~/.cargo/.crates2.json
           key: cargo-bin-${{ matrix.profile }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml', 'tastemaker.toml', 'tools/lints/Cargo.toml') }}
-      - name: Cache the pinned Kani verifier bundle
-        if: matrix.group == 'kani'
+      - name: Cache the pinned model checker bundle
+        if: matrix.group == 'model-check'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.kani
-          key: kani-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py') }}
+          path: ${{ env.MODEL_CHECK_HOME }}
+          key: model-check-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py') }}
       - name: Restore and roll forward the product fuzz corpus
         if: matrix.group == 'fuzz'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

@@ -21,7 +21,7 @@ def test_nightly_rows_prints_full_matrix(capsys, monkeypatch, tmp_path) -> None:
     assert [row["group"] for row in rows if row["root"] == "."] == ["tool-audit"]
     assert any(row["label"] == "ryo-benchmarks" for row in rows)
     assert any(row["label"] == "ryo-cpu-instructions" for row in rows)
-    assert {row["selector"] for row in rows} >= {"--groups=kani", "--groups=fuzz"}
+    assert {row["selector"] for row in rows} >= {"--groups=model-check", "--groups=fuzz"}
     assert any(row["group"] == "mutants" and row["tool"] == "mutants/core" for row in rows)
     assert not any(row["group"] == "api" for row in rows)
 
@@ -37,7 +37,7 @@ def test_invalid_product_writes_no_matrix(tmp_path, capsys, monkeypatch) -> None
 
 def test_empty_scheduled_input_selects_all_products(monkeypatch, capsys) -> None:
     monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
-    manifest = FakeManifest({"ryo": ALL_GROUPS, "tastemaker": {"fuzz"}, "asymptote": {"kani"}})
+    manifest = FakeManifest({"ryo": ALL_GROUPS, "tastemaker": {"fuzz"}, "asymptote": {"model-check"}})
     job = composition.compose(composition.Parts(manifest=manifest))
     assert command.run(["--nightly-rows", "--product="], job) == 0
     assert json.loads(capsys.readouterr().out) == list(job.nightly_rows("all"))

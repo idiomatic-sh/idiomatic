@@ -1,6 +1,6 @@
 ## 0.3.9
 
-Require the Kani and fuzz runners and their tests. Check that each suite runs only for products that declare it.
+Require the `model-check` and `fuzz` runners and their tests. Check that each suite runs only for products that declare it.
 
 ## 0.3.8
 

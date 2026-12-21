@@ -17,8 +17,8 @@ templates = [
   # The scripts: explicitly closed CI glue scripts (no wildcard escape hatch!), their tests, and test fixtures.
   { alias = "cargo-scope-script", template = "script", file = "scripts/checks/cargo_scope.py", description = "Select workspace packages and matching Cargo targets for checks and tests." },
   { alias = "cargo-scope-test", template = "script", file = "scripts/checks/cargo_scope_test.py", description = "Tests for Cargo package resolution and target selection." },
-  { alias = "kani-check", template = "script", file = "scripts/checks/kani_check.py", description = "Run bounded model checking for workspace packages with a Kani test target." },
-  { alias = "kani-check-test", template = "script", file = "scripts/checks/kani_check_test.py", description = "Test Kani package selection and failure handling." },
+  { alias = "model-check", template = "script", file = "scripts/checks/model_check.py", description = "Run bounded model checking for workspace packages with proof harnesses." },
+  { alias = "model-check-test", template = "script", file = "scripts/checks/model_check_test.py", description = "Test model checking package selection and failure handling." },
   { alias = "fuzz-check", template = "script", file = "scripts/checks/fuzz_check.py", description = "Run time-boxed cargo-fuzz targets on a rolling corpus." },
   { alias = "fuzz-check-test", template = "script", file = "scripts/checks/fuzz_check_test.py", description = "Test fuzz target discovery, time budgets, corpus reuse and crash detection." },
   { alias = "test-benches-script", template = "script", file = "scripts/checks/test_benches.py", description = "Run Cargo bench executables in parallel in test mode." },
@@ -68,8 +68,8 @@ norecursedirs = .* __pycache__
 files.'ci/scripts/checks/betterleaks_test.py' = ''
 files.'ci/scripts/checks/cargo_scope.py' = ''
 files.'ci/scripts/checks/cargo_scope_test.py' = ''
-files.'ci/scripts/checks/kani_check.py' = ''
-files.'ci/scripts/checks/kani_check_test.py' = ''
+files.'ci/scripts/checks/model_check.py' = ''
+files.'ci/scripts/checks/model_check_test.py' = ''
 files.'ci/scripts/checks/fuzz_check.py' = ''
 files.'ci/scripts/checks/fuzz_check_test.py' = ''
 files.'ci/scripts/checks/test_benches.py' = ''
@@ -487,13 +487,13 @@ def test_nightly_verification_requires_product_opt_in() -> None:
     rows = groups_composition.build().nightly_rows("all")
     for product in PRODUCTS:
         tools = tomllib.loads(read(ROOT / "projects" / product / "asymptote.toml"))["tools"]
-        for group in ("kani", "fuzz"):
+        for group, script in (("model-check", "model_check.py"), ("fuzz", "fuzz_check.py")):
             declared = [tool for tool in tools if group in tool["groups"]]
             selected = [row for row in rows if row["product"] == product and row["group"] == group]
             assert len(selected) == len(declared) <= 1
             if declared:
                 assert declared[0]["groups"] == [group]
-                assert declared[0]["run"] == ["python3", f"../../ci/scripts/checks/{group}_check.py"]
+                assert declared[0]["run"] == ["python3", f"../../ci/scripts/checks/{script}"]
                 assert selected[0]["profile"] == group
                 assert selected[0]["selector"] == f"--groups={group}"
                 assert selected[0]["runner"] == "ubuntu-26.04"
@@ -957,13 +957,13 @@ def test_nightly_verification_requires_product_opt_in() -> None:
     rows = groups_composition.build().nightly_rows("all")
     for product in PRODUCTS:
         tools = tomllib.loads(read(ROOT / "projects" / product / "asymptote.toml"))["tools"]
-        for group in ("kani", "fuzz"):
+        for group, script in (("model-check", "model_check.py"), ("fuzz", "fuzz_check.py")):
             declared = [tool for tool in tools if group in tool["groups"]]
             selected = [row for row in rows if row["product"] == product and row["group"] == group]
             assert len(selected) == len(declared) <= 1
             if declared:
                 assert declared[0]["groups"] == [group]
-                assert declared[0]["run"] == ["python3", f"../../ci/scripts/checks/{group}_check.py"]
+                assert declared[0]["run"] == ["python3", f"../../ci/scripts/checks/{script}"]
                 assert selected[0]["profile"] == group
                 assert selected[0]["selector"] == f"--groups={group}"
                 assert selected[0]["runner"] == "ubuntu-26.04"
@@ -1484,13 +1484,13 @@ def test_nightly_verification_requires_product_opt_in() -> None:
     rows = groups_composition.build().nightly_rows("all")
     for product in PRODUCTS:
         tools = tomllib.loads(read(ROOT / "projects" / product / "asymptote.toml"))["tools"]
-        for group in ("kani", "fuzz"):
+        for group, script in (("model-check", "model_check.py"), ("fuzz", "fuzz_check.py")):
             declared = [tool for tool in tools if group in tool["groups"]]
             selected = [row for row in rows if row["product"] == product and row["group"] == group]
             assert len(selected) == len(declared) <= 1
             if declared:
                 assert declared[0]["groups"] == [group]
-                assert declared[0]["run"] == ["python3", f"../../ci/scripts/checks/{group}_check.py"]
+                assert declared[0]["run"] == ["python3", f"../../ci/scripts/checks/{script}"]
                 assert selected[0]["profile"] == group
                 assert selected[0]["selector"] == f"--groups={group}"
                 assert selected[0]["runner"] == "ubuntu-26.04"
@@ -1982,13 +1982,13 @@ def test_nightly_verification_requires_product_opt_in() -> None:
     rows = groups_composition.build().nightly_rows("all")
     for product in PRODUCTS:
         tools = tomllib.loads(read(ROOT / "projects" / product / "asymptote.toml"))["tools"]
-        for group in ("kani", "fuzz"):
+        for group, script in (("model-check", "model_check.py"), ("fuzz", "fuzz_check.py")):
             declared = [tool for tool in tools if group in tool["groups"]]
             selected = [row for row in rows if row["product"] == product and row["group"] == group]
             assert len(selected) == len(declared) <= 1
             if declared:
                 assert declared[0]["groups"] == [group]
-                assert declared[0]["run"] == ["python3", f"../../ci/scripts/checks/{group}_check.py"]
+                assert declared[0]["run"] == ["python3", f"../../ci/scripts/checks/{script}"]
                 assert selected[0]["profile"] == group
                 assert selected[0]["selector"] == f"--groups={group}"
                 assert selected[0]["runner"] == "ubuntu-26.04"
@@ -2515,13 +2515,13 @@ def test_nightly_verification_requires_product_opt_in() -> None:
     rows = groups_composition.build().nightly_rows("all")
     for product in PRODUCTS:
         tools = tomllib.loads(read(ROOT / "projects" / product / "asymptote.toml"))["tools"]
-        for group in ("kani", "fuzz"):
+        for group, script in (("model-check", "model_check.py"), ("fuzz", "fuzz_check.py")):
             declared = [tool for tool in tools if group in tool["groups"]]
             selected = [row for row in rows if row["product"] == product and row["group"] == group]
             assert len(selected) == len(declared) <= 1
             if declared:
                 assert declared[0]["groups"] == [group]
-                assert declared[0]["run"] == ["python3", f"../../ci/scripts/checks/{group}_check.py"]
+                assert declared[0]["run"] == ["python3", f"../../ci/scripts/checks/{script}"]
                 assert selected[0]["profile"] == group
                 assert selected[0]["selector"] == f"--groups={group}"
                 assert selected[0]["runner"] == "ubuntu-26.04"
@@ -3039,13 +3039,13 @@ def test_nightly_verification_requires_product_opt_in() -> None:
     rows = groups_composition.build().nightly_rows("all")
     for product in PRODUCTS:
         tools = tomllib.loads(read(ROOT / "projects" / product / "asymptote.toml"))["tools"]
-        for group in ("kani", "fuzz"):
+        for group, script in (("model-check", "model_check.py"), ("fuzz", "fuzz_check.py")):
             declared = [tool for tool in tools if group in tool["groups"]]
             selected = [row for row in rows if row["product"] == product and row["group"] == group]
             assert len(selected) == len(declared) <= 1
             if declared:
                 assert declared[0]["groups"] == [group]
-                assert declared[0]["run"] == ["python3", f"../../ci/scripts/checks/{group}_check.py"]
+                assert declared[0]["run"] == ["python3", f"../../ci/scripts/checks/{script}"]
                 assert selected[0]["profile"] == group
                 assert selected[0]["selector"] == f"--groups={group}"
                 assert selected[0]["runner"] == "ubuntu-26.04"

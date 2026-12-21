@@ -12,7 +12,7 @@
     uv run --script tools/install.py --profile pr-dylint --no-build
     uv run --script tools/install.py --profile pr-rust --no-build
     uv run --script tools/install.py --profile full --no-build
-    uv run --script tools/install.py --profile kani --no-build
+    uv run --script tools/install.py --profile model-check --no-build
     uv run --script tools/install.py --profile fuzz --no-build
 
 Where a version is declared:
@@ -225,7 +225,7 @@ PROFILES: dict[str, Profile] = {
     "pr-msrv": check_profile("cargo-msrv"),
     "pr-perf": check_profile(),
     "pr-rust": check_profile("idiomatic-sh-tastemaker", "cargo-nextest", "cargo-deny", "clippy-sarif"),
-    "kani": check_profile("kani-verifier"),
+    "model-check": check_profile("kani-verifier"),
     "fuzz": check_profile("cargo-fuzz", nightly=True),
     "cpu-instructions": check_profile(),
     "full": Profile(
@@ -710,6 +710,8 @@ def selected_crates(profile: Profile, root: Path = ROOT) -> list[Crate]:
 
 def setup_kani(version: str) -> None:
     """The cached bundle links to a Rust toolchain outside KANI_HOME."""
+    if home := os.environ.get("MODEL_CHECK_HOME"):
+        os.environ["KANI_HOME"] = os.path.expanduser(home)
     bundle = Path(os.environ.get("KANI_HOME", Path.home() / ".kani")) / f"kani-{version}"
     pin = bundle / "rust-toolchain-version"
     if not pin.is_file() or not (bundle / "toolchain").is_symlink():

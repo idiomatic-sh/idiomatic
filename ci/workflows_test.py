@@ -273,7 +273,7 @@ def test_every_cargo_step_has_sccache_or_disables_the_wrapper() -> None:
                 action = step.get("uses", "")
                 if command == NIGHTLY_INSTALL:
                     assert path.name == "nightly.yml" and step["env"]["PROFILE"] == "${{ matrix.profile }}"
-                    profiles = {row["profile"] for row in groups_composition.build().nightly_rows()} | {"kani", "fuzz"}
+                    profiles = {row["profile"] for row in groups_composition.build().nightly_rows()} | {"model-check", "fuzz"}
                     assert "if" not in step and not step.get("continue-on-error")
                     for profile in profiles:
                         archives = install.PROFILES[profile].archives
@@ -624,8 +624,7 @@ def test_nightly_verification_requires_product_opt_in() -> None:
     rows = groups_composition.build().nightly_rows("all")
     for product in PRODUCTS:
         tools = tomllib.loads(read(ROOT / "projects" / product / "asymptote.toml"))["tools"]
-        for group in ("kani", "fuzz"):
-            script = f"{group}_check.py"
+        for group, script in (("model-check", "model_check.py"), ("fuzz", "fuzz_check.py")):
             declared = [tool for tool in tools if group in tool["groups"]]
             runners = [tool for tool in tools if any(Path(arg).name == script for arg in tool["run"])]
             assert declared == runners, (product, group)
@@ -671,7 +670,7 @@ def test_nightly_yml_covers_only_nightly_exclusive_checks() -> None:
     cache, = [step for step in workflow["jobs"]["check"]["steps"] if step.get("uses", "").startswith("Swatinem/rust-cache@")]
     assert cache["with"]["save-if"] == "${{ matrix.group != 'mutants' }}"
     groups = {row["group"] for row in rows}
-    assert groups - {"kani", "fuzz"} == {
+    assert groups - {"model-check", "fuzz"} == {
         "tool-audit",
         "32bit",
         "cpu-instructions",
@@ -705,14 +704,17 @@ def test_nightly_yml_covers_only_nightly_exclusive_checks() -> None:
 
 
 def test_nightly_verification_caches_and_crash_upload_are_scoped() -> None:
-    steps = yaml.safe_load(read(DIRECTORY / "nightly.yml"))["jobs"]["check"]["steps"]
+    job = yaml.safe_load(read(DIRECTORY / "nightly.yml"))["jobs"]["check"]
+    steps = job["steps"]
     setup, = [step for step in steps if step.get("run") == NIGHTLY_INSTALL]
     caches = {step["with"]["path"]: step for step in steps if step.get("uses", "").startswith("actions/cache@")}
-    kani = caches["~/.kani"]
-    assert kani["if"] == "matrix.group == 'kani'"
-    assert "hashFiles('tools/install.py')" in kani["with"]["key"]
-    assert "restore-keys" not in kani["with"]
-    assert steps.index(kani) < steps.index(setup)
+    assert job["env"]["MODEL_CHECK_HOME"] == "~/.cache/idiomatic/model-check"
+    model_check = caches["${{ env.MODEL_CHECK_HOME }}"]
+    assert model_check["if"] == "matrix.group == 'model-check'"
+    assert model_check["with"]["key"].startswith("model-check-")
+    assert "hashFiles('tools/install.py')" in model_check["with"]["key"]
+    assert "restore-keys" not in model_check["with"]
+    assert steps.index(model_check) < steps.index(setup)
     corpus = caches["${{ matrix.root }}/fuzz/corpus"]
     assert corpus["if"] == "matrix.group == 'fuzz'"
     prefix = corpus["with"]["restore-keys"]

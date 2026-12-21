@@ -99,7 +99,7 @@ def test_nightly_rows_include_only_nightly_exclusive_checks() -> None:
         "cpu-instructions",
         "benchmarks",
         "mutants",
-        "kani",
+        "model-check",
         "fuzz",
     }
 
@@ -114,18 +114,18 @@ def test_a_nightly_row_whose_group_no_product_declares_is_refused() -> None:
 
 
 def test_verification_is_independent_per_product_and_optional_everywhere() -> None:
-    required = ALL_GROUPS - {"kani", "fuzz"}
+    required = ALL_GROUPS - {"model-check", "fuzz"}
     declared = {"ryo": required, "tastemaker": {"mutants"}, "asymptote": {"mutants"}}
     planner = UseCase(FakeManifest(declared))
     assert {row["group"] for row in planner.nightly_rows()} == required | {"tool-audit"}
-    declared.update(ryo=required | {"kani"}, tastemaker={"fuzz"}, asymptote={"kani", "fuzz"})
+    declared.update(ryo=required | {"model-check"}, tastemaker={"fuzz"}, asymptote={"model-check", "fuzz"})
     rows = planner.nightly_rows()
-    assert [(row["product"], row["group"]) for row in rows if row["group"] in {"kani", "fuzz"}] == [
-        ("ryo", "kani"), ("tastemaker", "fuzz"), ("asymptote", "kani"), ("asymptote", "fuzz"),
+    assert [(row["product"], row["group"]) for row in rows if row["group"] in {"model-check", "fuzz"}] == [
+        ("ryo", "model-check"), ("tastemaker", "fuzz"), ("asymptote", "model-check"), ("asymptote", "fuzz"),
     ]
     for row in rows:
         group = row["group"]
-        if group in {"kani", "fuzz"}:
+        if group in {"model-check", "fuzz"}:
             assert row["label"] == f"{row['product']}-{group}"
             assert row["profile"] == group
             assert row["runner"] == "ubuntu-26.04"

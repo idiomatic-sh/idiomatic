@@ -70,7 +70,7 @@ specs = [
   { spec = "idiomatic.arch/global-instrumentation", include = ["tools/perf/instrumentation/interface"], description = "The standalone shared instrumentation utility and its proofs." },
   { spec = "idiomatic.arch/replay-runner", include = ["tools/perf/runners/replay"], description = "Generic workload replay and corpus-matrix sampling harness." },
   { spec = "idiomatic.arch/profiler-tool", include = ["tools/perf/runners/profiler"], description = "Generic profiler CLI over replay and instrumentation." },
-  { spec = "idiomatic.arch/ci", include = ["ci"], description = "CI jobs, workflow tests and check scripts, including selective Kani proofs and time-boxed corpus fuzzing." },
+  { spec = "idiomatic.arch/ci", include = ["ci"], description = "CI jobs, workflow tests and check scripts, including selective model checking and time-boxed corpus fuzzing." },
   { spec = "idiomatic.arch/workflows", include = [".github/workflows"], description = "The workflows, with one Asymptote call per checking job and a separate release workflow." },
 ]
 

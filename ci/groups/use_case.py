@@ -23,10 +23,10 @@ NIGHTLY_ROWS = (
     ("ubuntu-26.04-arm", "cpu-instructions", "cpu-instructions"),
     ("ubuntu-26.04", "benchmarks", "full"),
     ("ubuntu-26.04", "mutants", "full"),
-    ("ubuntu-26.04", "kani", "kani"),
+    ("ubuntu-26.04", "model-check", "model-check"),
     ("ubuntu-26.04", "fuzz", "fuzz"),
 )
-OPT_IN = {"kani", "fuzz"}
+OPT_IN = {"model-check", "fuzz"}
 
 
 class Refused(Exception):
