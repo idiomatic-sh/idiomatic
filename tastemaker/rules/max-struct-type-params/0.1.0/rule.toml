@@ -1,0 +1,134 @@
+description = "Limit the type parameters of production structs by role and name."
+why = "Each generic collaborator multiplies the nested concrete type in caller symbols and debug information. Put dependencies behind associated types on one environment. Count direct Rust type parameters, including defaults, independently of lifetimes, const parameters and bounds."
+
+query = '''
+param max-service-params: integer;
+param max-data-params: integer;
+let tree-nodes = select id, kind from "syntax-tree" where text = "";
+let generic-lists = select * from tree-nodes where kind = "generic-param-list";
+let type-param-nodes = select * from tree-nodes where kind = "type-param";
+let struct-list-edges = select l."id" as "struct", r."child" as "child" from "defines" as l join "syntax-child" as r on l."id" = r."parent" where l."kind" = "struct";
+let struct-lists = select l."struct" as "struct", r."id" as "list" from struct-list-edges as l join generic-lists as r on l."child" = r."id";
+let struct-param-edges = select l."struct" as "struct", r."child" as "child" from struct-lists as l join "syntax-child" as r on l."list" = r."parent";
+let type-params = select l."struct" as "struct", r."id" as "param" from struct-param-edges as l join type-param-nodes as r on l."child" = r."id";
+let declarations = select id, file, span, name from "defines" where kind = "struct";
+let test-only = select declaration as id from "decorates" where target = "cfg" and matches(arguments, "^\s*test\s*$");
+let nested = axis(from=test-only, relation="syntax-child", direction=descendant, domain=declarations);
+let test-items = select related as id from nested;
+let excluded = union(left=test-only, right=test-items);
+let production = antijoin(left=declarations, right=excluded, left-on=["id"], right-on=["id"]);
+let counts = group-count(from=type-params, keys=["struct"], count="params", distinct="param");
+let measured = select l.id as id, l.file as file, l.span as span, l.name as name, r.params as params from production as l join counts as r on l.id = r."struct";
+let components = select * from measured where matches(file, "(^|/)(service|use_case|adapter|factory)[.]rs$") or glob_any(name, "{*Service,*UseCaseImpl,*Adapter,*Env,*Kit,*Ports,*Parts,*Wiring,*Policies}");
+let data = antijoin(left=measured, right=components, left-on=["id"], right-on=["id"]);
+let services = extend(from=components, values={"maximum": $max-service-params});
+let values = extend(from=data, values={"maximum": $max-data-params});
+let limits = union(left=services, right=values);
+let findings = select * from limits where params > maximum;
+emit findings subject "file" key("span");
+'''
+
+[params]
+max-service-params = { type = "integer", description = "Maximum for component roles and collaborator bundles." }
+max-data-params = { type = "integer", description = "Maximum for other structs, including passive data." }
+
+[diagnostic]
+primary = "span"
+message = "`{name}` declares {params} type parameters (maximum {maximum})"
+help = "Group collaborators under one E: <Stem>Env with associated types. Bind them in concrete ProdKit and TestKit witnesses. Split independent data responsibilities."
+
+[given]
+include = ["**/src/**/*.rs"]
+exclude = ["**/*_test.rs", "**/test.rs", "**/*_test/**", "**/tests/**", "**/fixtures.rs", "**/fixtures/**", "**/benches/**"]
+params = { max-service-params = 2, max-data-params = 3 }
+
+[[scenarios]]
+id = "boundaries"
+scenario = "Lifetimes, consts, nested bounds and default arguments do not add type parameters."
+given.files.'src/read/service.rs' = "struct ReadService<'a, A: Into<Result<B, Error>>, B, const N: usize>(&'a A, [B; N]);"
+given.files.'src/read/types.rs' = 'struct Row<A, B, C = Vec<(A, B)>>(A, B, C);'
+given.files.'src/read/interface.rs' = 'struct Contract<A, B, C>(A, B, C);'
+given.files.'src/schema.rs' = 'struct Plain; struct Dimensions<T>(T);'
+
+[[scenarios]]
+id = "role-overrides-name"
+scenario = "Neutral spellings, multiline declarations and defaulted parameters cannot evade component limits."
+given.files.'src/run/service.rs' = 'struct Leaf<A, B, C = ()>(A, B, C);'
+given.files.'src/run/use_case.rs' = 'struct Leaf<A, B, C = ()>(A, B, C);'
+given.files.'src/run/adapter.rs' = 'struct Leaf<A, B, C = ()>(A, B, C);'
+given.files.'src/run/factory.rs' = 'struct Leaf<A, B, C = ()>(A, B, C);'
+then.findings = [
+  { path = "src/run/service.rs", line = 1 },
+  { path = "src/run/use_case.rs", line = 1 },
+  { path = "src/run/adapter.rs", line = 1 },
+  { path = "src/run/factory.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "symbols"
+scenario = "Large production shapes remain visible in any role."
+given.files.'src/read/types.rs' = '''
+struct ExecutionPoliciesService<A, B, C, D, E, F, G, H, I, J, K, L, M>(PhantomData<(A, B, C, D, E, F, G, H, I, J, K, L, M)>);
+struct BoundPipelineEnv<A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, V, W, X, Y, Z>(PhantomData<(A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, V, W, X, Y, Z)>);
+struct WalkPorts<A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T>(PhantomData<(A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T)>);
+'''
+then.findings = [
+  { path = "src/read/types.rs", line = 1 },
+  { path = "src/read/types.rs", line = 2 },
+  { path = "src/read/types.rs", line = 3 },
+]
+
+[[scenarios]]
+id = "suffix"
+scenario = "Three collaborators exceed the limit even in a data file."
+given.files.'src/read/types.rs' = '''
+struct ReadService<A, B, C>(PhantomData<(A, B, C)>);
+struct ReadUseCaseImpl<A, B, C>(PhantomData<(A, B, C)>);
+struct ReadAdapter<A, B, C>(PhantomData<(A, B, C)>);
+struct ReadEnv<A, B, C>(PhantomData<(A, B, C)>);
+struct ReadKit<A, B, C>(PhantomData<(A, B, C)>);
+struct ReadPorts<A, B, C>(PhantomData<(A, B, C)>);
+struct ReadParts<A, B, C>(PhantomData<(A, B, C)>);
+struct ReadWiring<A, B, C>(PhantomData<(A, B, C)>);
+struct ReadPolicies<A, B, C>(PhantomData<(A, B, C)>);
+'''
+then.findings = [
+  { path = "src/read/types.rs", line = 1 },
+  { path = "src/read/types.rs", line = 2 },
+  { path = "src/read/types.rs", line = 3 },
+  { path = "src/read/types.rs", line = 4 },
+  { path = "src/read/types.rs", line = 5 },
+  { path = "src/read/types.rs", line = 6 },
+  { path = "src/read/types.rs", line = 7 },
+  { path = "src/read/types.rs", line = 8 },
+  { path = "src/read/types.rs", line = 9 },
+]
+
+[[scenarios]]
+id = "ordinary-data"
+scenario = "A fourth type is too many in any remaining production role."
+given.files.'src/schema.rs' = '''
+struct Table<
+    A, B, C, D
+>(A, B, C, D);
+'''
+given.files.'src/item.rs' = 'struct Entry<A, B, C, D>(A, B, C, D);'
+then.findings = [{ path = "src/schema.rs", line = 1 }, { path = "src/item.rs", line = 1 }]
+
+[[scenarios]]
+id = "custom-limits"
+scenario = "Both policy knobs control their own category."
+given.params = { max-service-params = 1, max-data-params = 4 }
+given.files.'src/types.rs' = 'struct StoreService<A, B>(A, B); struct Row<A, B, C, D>(A, B, C, D);'
+then.findings = [{ path = "src/types.rs", line = 1 }]
+
+[[scenarios]]
+id = "test-scope"
+scenario = "Production placement excludes fixtures, benches, sibling proofs and inline test items."
+given.files.'src/service_test.rs' = 'struct FakeService<A, B, C>(A, B, C);'
+given.files.'src/fixtures/service.rs' = 'struct Fake<A, B, C>(A, B, C);'
+given.files.'benches/src/service.rs' = 'struct Bench<A, B, C>(A, B, C);'
+given.files.'src/service.rs' = '''
+#[cfg(test)] struct Fake<A, B, C>(A, B, C);
+#[cfg(test)] mod tests { struct Other<A, B, C>(A, B, C); }
+'''
