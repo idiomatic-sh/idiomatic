@@ -16,6 +16,13 @@ Green linters and `tm check == 0` aren't enough.
    - Never merge a release PR until both return GO and all Blocking/Major findings are fixed.
    - Triage every Blocking/Major finding into a general rule/CI check or a contract test (tighten the rule first if a workaround slipped past Tastemaker).
 
+## Automatic NO-GO gates
+
+Every review must return **NO-GO** immediately if the plan or diff:
+1. **Reinvents a solved algorithm or tool** without citing established prior art (`prior-art-first`).
+2. **Bolts a workaround, fallback, or degraded/disabled mode** onto conflicting existing code instead of replacing the conflicting layer cleanly (`fix-at-source`).
+3. **Leaks tool, library, infra, or schedule names** into concept-owned feature, domain, port, or CLI interfaces instead of isolating them inside `outbound/<concept>/adapters/<tool>/`.
+
 ## Pessimistic take & tables
 
 - At every milestone, plan, or benchmark readout, include a brief **Pessimistic Take** (ceilings, drag, blind spots) with concrete mitigations baked into the plan.
