@@ -14,7 +14,7 @@ from ci.release.use_case import Artifact, Product
 
 
 def make_product() -> Product:
-    return Product("ryo", "idiomatic-sh-ryo", "0.2.0", "MIT", "https://github.com/idiomatic-sh/idiomatic", True, "ryo", ("x86_64-unknown-linux-gnu",))
+    return Product("asymptote", "idiomatic-sh-asymptote", "0.2.0", "MIT", "https://github.com/idiomatic-sh/idiomatic", True, "asymptote", ("x86_64-unknown-linux-gnu",))
 
 
 def test_the_github_adapter_implements_the_port() -> None:
@@ -23,11 +23,11 @@ def test_the_github_adapter_implements_the_port() -> None:
 
 
 def test_dry_run_writes_sha256sums_without_calling_gh(tmp_path, monkeypatch) -> None:
-    archives = tmp_path / "dist/archives/idiomatic-sh-ryo-v0.2.0"
+    archives = tmp_path / "dist/archives/idiomatic-sh-asymptote-v0.2.0"
     archives.mkdir(parents=True)
-    linux = archives / "idiomatic-sh-ryo-x86_64-unknown-linux-gnu.tar.gz"
+    linux = archives / "idiomatic-sh-asymptote-x86_64-unknown-linux-gnu.tar.gz"
     linux.write_bytes(b"linux-binary")
-    mac = archives / "idiomatic-sh-ryo-aarch64-apple-darwin.tar.gz"
+    mac = archives / "idiomatic-sh-asymptote-aarch64-apple-darwin.tar.gz"
     mac.write_bytes(b"mac-binary")
 
     calls: list[list[str]] = []
@@ -45,11 +45,11 @@ def test_dry_run_writes_sha256sums_without_calling_gh(tmp_path, monkeypatch) -> 
 
 
 def test_publish_creates_uploads_and_publishes_release_once_per_tag(tmp_path, monkeypatch) -> None:
-    archives = tmp_path / "dist/archives/idiomatic-sh-ryo-v0.2.0"
+    archives = tmp_path / "dist/archives/idiomatic-sh-asymptote-v0.2.0"
     archives.mkdir(parents=True)
-    linux = archives / "idiomatic-sh-ryo-x86_64-unknown-linux-gnu.tar.gz"
+    linux = archives / "idiomatic-sh-asymptote-x86_64-unknown-linux-gnu.tar.gz"
     linux.write_bytes(b"linux-binary")
-    mac = archives / "idiomatic-sh-ryo-aarch64-apple-darwin.tar.gz"
+    mac = archives / "idiomatic-sh-asymptote-aarch64-apple-darwin.tar.gz"
     mac.write_bytes(b"mac-binary")
 
     calls: list[list[str]] = []
@@ -69,21 +69,21 @@ def test_publish_creates_uploads_and_publishes_release_once_per_tag(tmp_path, mo
     assert calls == [
         ["git", "rev-parse", "HEAD"],
         [
-            "gh", "release", "create", "idiomatic-sh-ryo-v0.2.0",
-            "--draft", "--target", "deadbeef1234", "--title", "idiomatic-sh-ryo-v0.2.0", "--generate-notes",
+            "gh", "release", "create", "idiomatic-sh-asymptote-v0.2.0",
+            "--draft", "--target", "deadbeef1234", "--title", "idiomatic-sh-asymptote-v0.2.0", "--generate-notes",
         ],
         [
-            "gh", "release", "upload", "idiomatic-sh-ryo-v0.2.0",
+            "gh", "release", "upload", "idiomatic-sh-asymptote-v0.2.0",
             str(archives / "SHA256SUMS"), str(mac), str(linux),
         ],
-        ["gh", "release", "edit", "idiomatic-sh-ryo-v0.2.0", "--draft=false"],
+        ["gh", "release", "edit", "idiomatic-sh-asymptote-v0.2.0", "--draft=false"],
     ]
 
 
 def test_publish_without_gh_token_raises(tmp_path, monkeypatch) -> None:
-    archives = tmp_path / "dist/archives/idiomatic-sh-ryo-v0.2.0"
+    archives = tmp_path / "dist/archives/idiomatic-sh-asymptote-v0.2.0"
     archives.mkdir(parents=True)
-    linux = archives / "idiomatic-sh-ryo-x86_64-unknown-linux-gnu.tar.gz"
+    linux = archives / "idiomatic-sh-asymptote-x86_64-unknown-linux-gnu.tar.gz"
     linux.write_bytes(b"linux-binary")
     monkeypatch.delenv("GH_TOKEN", raising=False)
     with pytest.raises(RuntimeError, match="GH_TOKEN"):

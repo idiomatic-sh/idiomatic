@@ -34,7 +34,7 @@ File counts describe the scaffold. For example, the [language design](language.m
 ### What remains after scaffolding
 
 * **Choose the instances.** Supply the operations, adapters, relations and capture paths the domain needs. The spec owns their layout and discovers the resulting directories.
-* **Fill the marked dependencies and behavior.** A generated item includes its constructor, contract implementation and local cases. The generated Ryo CLI [build script](cli.md#ryo-provider-registration) produces `src/languages.rs` from the linked provider crates during the build. In a disposable workspace, the script refused a missing Cargo dependency, generated the registry after the dependency was supplied, reproduced the same bytes and refused to overwrite an authored file.
+* **Fill the marked dependencies and behavior.** A generated item includes its constructor, contract implementation and local cases. Ryo callers choose providers through the [SDK registration API](cli.md#ryo-provider-registration).
 * **Supply independent evidence.** The six draft replay manifests produced six missing-output findings and 90 unfilled capture fields. Fill in the input, expected output and measured path. An empty or generated answer cannot establish correctness. The [language example](language.md) checks a nonempty result as well as a boundary case.
 
 ## What each spec must prove
@@ -50,7 +50,7 @@ The spec owns the behavior, its boundary and the evidence for both. Discover the
 | Performance | Attributable timings, counts and allocation measurements | Compare with the same workload on the parent and confirm the effect on the full program. |
 | Tooling | Checks selected locally and on the PR | Check the actual Asymptote plan. Removing a required runner or silently skipping an implementation must fail. |
 
-All six Ryo crate designs inherit one [selection of executable roles](../../../../projects/ryo/tastemaker/specs/injected-components). The [evidence spec](../../../../tastemaker/specs/component-evidence) applies that selection to unit and replay checks together. Each Ryo crate spec requires unit evidence, an operation for each executable role and pinned expected comparisons. A single manifest can serve several selectors. The capture layout belongs to the [shared Ryo component spec](../../../../projects/ryo/tastemaker/specs/injected-components). From `projects/ryo`, scaffold a new capture only when existing fixtures cannot represent the workload.
+Ryo crate designs inherit one [selection of executable roles](../../../../tastemaker/specs/injected-components). The [evidence spec](../../../../tastemaker/specs/component-evidence) applies that selection to unit and replay checks together. Each Ryo crate spec requires unit evidence, an operation for each executable role and pinned expected comparisons. A single manifest can serve several selectors. The capture layout belongs to the [shared Ryo component spec](../../../../tastemaker/specs/injected-components). From `projects/ryo`, scaffold a new capture only when existing fixtures cannot represent the workload.
 
 ```sh
 tm scaffold replay-case --at crates/edges/sdk --set case=ports/anchor
@@ -58,9 +58,9 @@ tm scaffold replay-case --at crates/edges/sdk --set case=ports/anchor
 
 The scaffold marks inputs, output provenance, hashes, operation names, production source, point counts and comparisons for completion. The runner checks the actual bytes and recorded behavior. A passing TM scenario establishes a structural obligation. Executed evidence remains necessary.
 
-Each package identifies a capture by its operation and the SHA-256 digest of its manifest. Share fixture data across selectors. Copying an identical manifest to a second directory produces the same identity and fails both readers. The [runner](../../runners/replay/src/suite.rs) reports named counters on each timed point. A measured run must supply every named comparison, operation count, active point, outcome and clock. The [audit](../../../../ci/scripts/checks/replay_audit.py) also requires a rejected wrong answer after the unchanged case passes.
+Each package identifies a capture by its operation and the SHA-256 digest of its manifest. Share fixture data across selectors. Copying an identical manifest to a second directory produces the same identity and fails both readers. The [runner](../../runners/replay/src/suite.rs) reports named counters on each timed point. A measured run must supply every named comparison, operation count, active point, outcome and clock. The [audit](../../runners/replay/src/audit.rs) also requires a rejected wrong answer after the unchanged case passes.
 
-The [PR tools](../../../../projects/ryo/asymptote.toml) run port and collection contracts, individual replays, wrong-answer checks, timings and public API checks. The [service rule](../../../../tastemaker/rules/service-contract-test/0.1.7/rule.toml) and [inbound rule](../../../../tastemaker/specs/use-case/0.3.6/rules/shared-behavior/rule.toml) check the required test structure. The service checker calls each operation on the supplied port. An explicit `Result` needs success and refusal examples. The inbound checker runs the two case groups against an instance supplied through the factory. [Outbound](../../../../ci/scripts/checks/port_contracts.py) and [collection](../../../../ci/scripts/checks/collection_contracts.py) checks compare the compiled test subject against the production implementation.
+The [PR tools](../../../../projects/ryo/asymptote.toml) run port and collection contracts, individual replays, wrong-answer checks, timings and public API checks. The [service rule](../../../../tastemaker/rules/service-contract-test/0.1.19/rule.toml) and [inbound rule](../../../../tastemaker/specs/use-case/0.3.10/rules/shared-behavior/rule.toml) check the required test structure. The service checker calls each operation on the supplied port. An explicit `Result` needs success and refusal examples. The inbound checker runs the two case groups against an instance supplied through the factory. [Outbound](../../../../tastemaker/rules/port-contract-test) and [collection](../../../../tastemaker/rules/collection-contract-test) rules check that tests exercise the production implementation.
 
 ## Local and whole-program evidence
 
@@ -79,12 +79,11 @@ Use the component selector to run a single production operation with a pinned an
 
 | Architecture spec | Ryo placement | Libraries | Proposal |
 |---|---|---:|---|
-| [nu-hex](../../../../tastemaker/specs/nu-hex) | [workflow-crate](../../../../projects/ryo/tastemaker/specs/workflow-crate) | 2 | [Workflow with inbound use cases, application, domain and outbound ports](workflow.md) |
-| [domain](../../../../tastemaker/specs/domain) | [domain-crate](../../../../projects/ryo/tastemaker/specs/domain-crate) | 8 | [Domain services and collections](domain.md) |
-| [domain-adapter](../../../../tastemaker/specs/domain-adapter) | [domain-adapter-crate](../../../../projects/ryo/tastemaker/specs/domain-adapter-crate) | 3 | [Contract implementations and storage](domain-adapter.md) |
-| [language](../../../../projects/ryo/tastemaker/specs/language) | [language-crate](../../../../projects/ryo/tastemaker/specs/language-crate) | 9 | [Language providers](language.md) |
-| [cli](../../../../tastemaker/specs/cli) | [cli-crate](../../../../projects/ryo/tastemaker/specs/cli-crate) | 1 | [CLI and commands](cli.md) |
-| [sdk](../../../../tastemaker/specs/sdk) | [sdk-crate](../../../../projects/ryo/tastemaker/specs/sdk-crate) | 1 | [SDK and entries](sdk.md) |
+| [nu-hex](../../../../tastemaker/specs/nu-hex) | [Workflows](../../../../projects/ryo/crates/workflows) | 2 | [Workflow with inbound use cases, application, domain and outbound ports](workflow.md) |
+| [domain](../../../../tastemaker/specs/domain) | [domain-crate](../../../../tastemaker/specs/domain-crate) | 8 | [Domain services and collections](domain.md) |
+| [domain-adapter](../../../../tastemaker/specs/domain-adapter) | [domain-adapter-crate](../../../../tastemaker/specs/domain-adapter-crate) | 3 | [Contract implementations and storage](domain-adapter.md) |
+| [language](../../../../projects/ryo/crates/languages/interface/tastemaker/specs/language) | [language-crate](../../../../projects/ryo/crates/languages/interface/tastemaker/specs/language-crate) | 9 | [Language providers](language.md) |
+| [sdk](../../../../tastemaker/specs/sdk) | [sdk-crate](../../../../tastemaker/specs/sdk-crate) | 1 | [SDK and entries](sdk.md) |
 
 [Executable collection items](collections.md) and [nested services](domain.md#nested-services) follow the same pattern wherever they occur. See the [placement audit](placements.md) for the full resolved inventory and the distinction between a domain feature and a mandatory component.
 

@@ -1,0 +1,7 @@
+version = 1
+parents = ["627b0741dc81f884929be1cc922bff6f06d84409394c10755885051dabce6bd6"]
+
+suppressed-removed = [
+  { tool = "tastemaker", rule = "idiomatic.arch/file-length", path = "crates/edges/cli/src/factory.rs", level = "error", fingerprint = "b38a6c348fd3539f" },
+  { tool = "tastemaker", rule = "idiomatic.arch/file-length", path = "crates/edges/cli/build.rs", level = "error", fingerprint = "b38a6c348fd3539f" },
+]

@@ -746,29 +746,29 @@ def test_product_scoped_pr_selection() -> None:
     all_ryo = tuple(ChangesCrateTarget("ryo", short) for short, _ in manifest.crates("ryo"))
     all_tm = tuple(ChangesCrateTarget("tastemaker", short) for short, _ in manifest.crates("tastemaker"))
     all_asy = tuple(ChangesCrateTarget("asymptote", short) for short, _ in manifest.crates("asymptote"))
-    assert len(all_ryo) == 28
+    assert len(all_ryo) == 27
     assert [c.crate for c in all_tm] == ["values", "core", "cli"]
     assert [c.crate for c in all_asy] == ["values", "core", "cli"]
-    # Ryo CLI-only PR runs ONLY ryo and ONLY the cli crate (zero other crates!); CHANGELOG.md is non-code.
-    ryo_cli = changed("projects/ryo/crates/edges/cli/src/main.rs", "projects/ryo/CHANGELOG.md")
-    assert ryo_cli == ChangesPlan(
+    # Only the SDK changes. CHANGELOG.md is documentation.
+    ryo_sdk = changed("projects/ryo/crates/edges/sdk/src/lib.rs", "projects/ryo/CHANGELOG.md")
+    assert ryo_sdk == ChangesPlan(
         products=("ryo",),
-        crates=(ChangesCrateTarget("ryo", "cli"),),
+        crates=(ChangesCrateTarget("ryo", "sdk"),),
         perf_products=("ryo",),
         skips=(),
     )
     # Product README edits fail closed so executable README tests (`tests/readme.rs`, `schemas_test.rs`) always run.
     assert changed("projects/ryo/README.md").crates == all_ryo
     assert changed("projects/asymptote/README.md").crates == all_asy
-    # Ryo engine PR closes over engine -> query -> sdk -> cli.
+    # Ryo engine PR closes over engine -> query -> sdk.
     ryo_engine = changed("projects/ryo/crates/engine/src/lib.rs")
-    assert [c.crate for c in ryo_engine.crates] == ["engine", "query", "sdk", "cli"]
-    # Ryo CSS PR closes over css -> cli (2 crates, not 28!).
+    assert [c.crate for c in ryo_engine.crates] == ["engine", "query", "sdk"]
+    # SDK callers choose their providers.
     ryo_css = changed("projects/ryo/crates/languages/adapters/css/src/lib.rs")
-    assert [c.crate for c in ryo_css.crates] == ["cli", "css"]
+    assert [c.crate for c in ryo_css.crates] == ["css"]
     gate = changes_composition.build()
-    assert gate.workspace_rows(ryo_css)[0]["packages"] == "idiomatic-sh-ryo,idiomatic-sh-ryo-css"
-    assert gate.workspace_rows(ryo_cli)[0]["packages"] == "idiomatic-sh-ryo"
+    assert gate.workspace_rows(ryo_css)[0]["packages"] == "idiomatic-sh-ryo-css"
+    assert gate.workspace_rows(ryo_sdk)[0]["packages"] == "idiomatic-sh-ryo-sdk"
     assert gate.workspace_rows(changed("projects/ryo/Cargo.lock"))[0]["packages"] == ""
     # E2E-gate-only PR runs Ryo workspace checks without crate shards.
     assert changed("tools/perf/e2e-gate/runner/src/gate.rs") == ChangesPlan(
@@ -1001,11 +1001,13 @@ def test_manual_release_tags_verified_main_and_publishes_only_from_tags() -> Non
         checkout = job["steps"][0]["with"]
         assert checkout == {"ref": "${{ github.sha }}", "persist-credentials": False}
     tagged = "github.ref_type == 'tag' && startsWith(github.ref_name, format('idiomatic-sh-{0}-v', inputs.product))"
-    assert jobs["build"]["if"] == tagged
+    assert jobs["build"]["if"] == tagged + " && inputs.product != 'ryo'"
     assert not needs(jobs["build"]) and not any("run" in step for step in jobs["build"]["steps"])
     publish = jobs["publish"]
     assert needs(publish) == ["build"]
-    assert publish["if"] == tagged + " && ((" + maintainer + ") || (github.actor_id == '41898282' && github.triggering_actor == github.actor))"
+    actor = "((" + maintainer + ") || (github.actor_id == '41898282' && github.triggering_actor == github.actor))"
+    built = "!cancelled() && ((inputs.product == 'ryo' && needs.build.result == 'skipped') || (inputs.product != 'ryo' && needs.build.result == 'success'))"
+    assert publish["if"] == f"{tagged} && {actor} && {built}"
     assert publish["environment"] == "release"
     assert publish["steps"][-1]["env"]["GH_TOKEN"] == "${{ github.token }}"
     assert publish["steps"][-1]["run"] == 'uv run ci/release/command.py --dist dist --product="$PRODUCT" --publish'
@@ -1138,6 +1140,15 @@ def test_the_release_builds_every_target_in_one_matrix_whose_rows_run_the_same_s
     packaged: dict[str, list[str]] = {}
     for package in sorted(ROOT.glob("projects/*/distribution/npm/platforms/*/package.json")):
         packaged.setdefault(package.parents[4].name, []).append(package.parent.name)
+    assert set(packaged) == {"asymptote", "tastemaker"}
+    wheels = [step for step in build["steps"] if step["uses"].startswith("PyO3/maturin-action@")]
+    assert [(step["if"], step["with"]["working-directory"]) for step in wheels] == [
+        (f"inputs.product == '{product}'", f"projects/{product}/distribution/pypi")
+        for product in sorted(packaged)
+    ]
+    for action in ("setup-node", "download-artifact"):
+        (step,) = [step for step in workflow["jobs"]["publish"]["steps"] if step.get("uses", "").startswith(f"actions/{action}@")]
+        assert step["if"] == "inputs.product != 'ryo'"
     assert {product: sorted(names) for product, names in packaged.items()} == {product: sorted(targets) for product in packaged}
 
 
@@ -1171,18 +1182,18 @@ def test_ryo_ownership_contracts_and_bench_tool() -> None:
     assert by_id["bench"]["run"] == [
         "bash",
         "-c",
-        'set -euo pipefail; cargo fetch --locked; cp Cargo.lock ../../tools/perf/e2e-gate/runner/Cargo.lock; cargo run --release --offline --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml --features jemalloc --target-dir "${CARGO_TARGET_DIR:-../../target}" -- gate --nightly --report-dir ../../target/benchmark/e2e-gate',
+        'set -euo pipefail; cargo fetch --locked; cp Cargo.lock ../../tools/perf/e2e-gate/runner/Cargo.lock; cargo fetch --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml; cargo run --release --offline --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml --features jemalloc --target-dir "${CARGO_TARGET_DIR:-../../target}" -- gate --nightly --report-dir ../../target/benchmark/e2e-gate',
     ]
     assert by_id["bench"]["groups"] == ["benchmarks"]
     assert by_id["check-e2e-gate"]["run"] == [
         "bash",
         "-c",
-        'set -euo pipefail; cargo fetch --locked; cp Cargo.lock ../../tools/perf/e2e-gate/runner/Cargo.lock; cargo test --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml --all-targets --offline --target-dir "${CARGO_TARGET_DIR:-../../target}"',
+        'set -euo pipefail; cargo fetch --locked; cp Cargo.lock ../../tools/perf/e2e-gate/runner/Cargo.lock; cargo fetch --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml; cargo test --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml --all-targets --offline --target-dir "${CARGO_TARGET_DIR:-../../target}"',
     ]
     assert "target" not in by_id["check-e2e-gate"]
     assert {"pr", "pr-perf", "pr-perf-main", "check"} <= set(by_id["check-e2e-gate"]["groups"])
-    # Every single one of the 28 workspace members in projects/ryo/Cargo.toml gets pure-Rust colocated per-crate tools
-    # (`<crate>/clippy`, `<crate>/test`, `<crate>/doc`), and all 25 `crates/*` packages also get `<crate>/replay`.
+    # Every single one of the 27 workspace members in projects/ryo/Cargo.toml gets pure-Rust colocated per-crate tools
+    # (`<crate>/clippy`, `<crate>/test`, `<crate>/doc`), and all 24 `crates/*` packages also get `<crate>/replay`.
     # Zero bucketing (`test-core`, `test-cli`, `test-language/*`) and zero Python wrappers (`test-main`, `test-affected`).
     retired_buckets = (
         "test-core",
@@ -1211,7 +1222,7 @@ def test_ryo_ownership_contracts_and_bench_tool() -> None:
         ws_members[pkg_name] = (rel, member_dir.is_relative_to((ryo_root / "crates").resolve()))
 
     declared_ryo_crates = FileManifest(ROOT).crates("ryo")
-    assert len(declared_ryo_crates) == len(ws_members) == 28
+    assert len(declared_ryo_crates) == len(ws_members) == 27
     assert {pkg for _, pkg in declared_ryo_crates} == set(ws_members)
     replay_count = 0
     for short, pkg in declared_ryo_crates:
@@ -1249,7 +1260,7 @@ def test_ryo_ownership_contracts_and_bench_tool() -> None:
             assert {f"crate/{short}", "crate-replay", "check", "pr"} <= set(replay_tool["groups"])
         else:
             assert f"{short}/replay" not in by_id
-    assert replay_count == 25
+    assert replay_count == 24
 
     # Operator baseline lives in `crate/operators`; engine DHAT keeps its lockfile id `memory-allocation` in `crate/engine`.
     assert by_id["operator-baseline"]["run"] == [
@@ -1478,9 +1489,10 @@ def test_upfront_groups_prove_each_platform_and_partition_linux_without_duplicat
     def members(*groups: str) -> set[str]:
         return {tool["id"] for tool in tools if set(groups).intersection(tool["groups"])}
 
-    assert members("workspace-tests") == {"test-default", "smoke"}
+    smoke = set() if product == "ryo" else {"smoke"}
+    assert members("workspace-tests") == {"test-default"} | smoke
     assert members("default-tests") == {"test-default"}
-    assert members("smoke") == {"smoke"}
+    assert members("smoke") == smoke
     for group in ("test-benches", "test-bdd", "test-default"):
         assert members(group) == {group}
     assert members("clippy") == {"cargo-clippy"}
@@ -1523,16 +1535,16 @@ def test_upfront_groups_prove_each_platform_and_partition_linux_without_duplicat
             seen |= bucket
         expected = members("lint", "check", "clippy", "memory", "python-release")
         expected |= members("dylint", "coverage", "msrv", "clippy-all", "hack", "resolution", "workspace-tests")
-        assert len(expected) == (102 if product == "ryo" else 21)
+        assert len(expected) == (98 if product == "ryo" else 21)
         assert seen & members("cross-os") == {"test-bdd"}
         # Default-feature Nextest compiles all targets on each platform in one pass.
         assert seen | members("cross-os") == (expected - {"check-all-targets"}) | members(perf, "crate-clippy"), product
 
 
 def test_linux_runs_memory_even_when_the_owning_crate_is_unaffected() -> None:
-    plan = changed("projects/ryo/crates/edges/cli/src/main.rs")
+    plan = changed("projects/ryo/crates/edges/sdk/src/lib.rs")
     assert changes_composition.build().release_test_rows(plan) == [
-        {"product": "ryo", "suite": suite} for suite in ("linux-check", "smoke", "memory", "python-release")
+        {"product": "ryo", "suite": suite} for suite in ("linux-check", "memory", "python-release")
     ]
 
 

@@ -358,27 +358,6 @@ id = "sdk/replay"
 groups = ["crate/sdk", "crate-replay", "check", "pr"]
 target = "crates/edges/sdk/**"
 run = ["cargo", "run", "--locked", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "verify", "--package", "idiomatic-sh-ryo-sdk"]
-# --- cli (crates/edges/cli) ---
-[[tools]]
-id = "cli/clippy"
-groups = ["crate/cli", "crate-clippy", "pr", "pr-clippy"]
-target = "crates/edges/cli/**"
-run = ["cargo", "clippy", "--locked", "--all-features", "--no-deps", "--all-targets", "-p", "idiomatic-sh-ryo"]
-[[tools]]
-id = "cli/test"
-groups = ["crate/cli", "crate-test", "check", "pr", "pr-test"]
-target = "crates/edges/cli/**"
-run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail", "-p", "idiomatic-sh-ryo"]
-[[tools]]
-id = "cli/doc"
-groups = ["crate/cli", "crate-doc", "check", "pr", "pr-test"]
-target = "crates/edges/cli/**"
-run = ["cargo", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo"]
-[[tools]]
-id = "cli/replay"
-groups = ["crate/cli", "crate-replay", "check", "pr"]
-target = "crates/edges/cli/**"
-run = ["cargo", "run", "--locked", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "verify", "--package", "idiomatic-sh-ryo"]
 # --- css (crates/languages/adapters/css) ---
 [[tools]]
 id = "css/clippy"
@@ -621,7 +600,7 @@ run = ["cargo", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-
 id = "check-e2e-gate"
 groups = ["pr", "pr-perf", "pr-perf-main", "check"]
 # Exercise the standalone pure-Rust E2E gate runner tests outside the Ryo Cargo workspace.
-run = ["bash", "-c", "set -euo pipefail; cargo fetch --locked; cp Cargo.lock ../../tools/perf/e2e-gate/runner/Cargo.lock; cargo test --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml --all-targets --offline --target-dir \"${CARGO_TARGET_DIR:-../../target}\""]
+run = ["bash", "-c", "set -euo pipefail; cargo fetch --locked; cp Cargo.lock ../../tools/perf/e2e-gate/runner/Cargo.lock; cargo fetch --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml; cargo test --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml --all-targets --offline --target-dir \"${CARGO_TARGET_DIR:-../../target}\""]
 timeout-seconds = 1800
 [[tools]]
 id = "component-timings"
@@ -694,15 +673,9 @@ timeout-seconds = 3600
 [[tools]]
 id = "cargo-msrv"
 groups = ["msrv"]
-# The declared `rust-version` checks the whole workspace: cargo-msrv reads it from the command line crate, the one every product has.
-run = ["cargo", "msrv", "verify", "--path", "crates/edges/cli", "--output-format", "minimal", "--", "cargo", "check", "--workspace", "--all-targets", "--all-features", "--locked"]
+# Read the workspace MSRV from the SDK.
+run = ["cargo", "msrv", "verify", "--path", "crates/edges/sdk", "--output-format", "minimal", "--", "cargo", "check", "--workspace", "--all-targets", "--all-features", "--locked"]
 timeout-seconds = 3600
-[[tools]]
-id = "smoke"
-groups = ["workspace-tests", "smoke"]
-# Build, install and run the CLI package and any npm and PyPI distributions in scratch directories.
-run = ["bash", "-c", "set -e; cargo test --locked --workspace --test smoke; if [ -f distribution/Cargo.toml ]; then cargo test --locked --manifest-path distribution/Cargo.toml --test npm --test pypi; fi"]
-timeout-seconds = 7200
 [[tools]]
 id = "fresh-resolution"
 groups = ["resolution"]
@@ -729,7 +702,7 @@ timeout-seconds = 3600
 [[tools]]
 id = "bench"
 groups = ["benchmarks"]
-run = ["bash", "-c", "set -euo pipefail; cargo fetch --locked; cp Cargo.lock ../../tools/perf/e2e-gate/runner/Cargo.lock; cargo run --release --offline --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml --features jemalloc --target-dir \"${CARGO_TARGET_DIR:-../../target}\" -- gate --nightly --report-dir ../../target/benchmark/e2e-gate"]
+run = ["bash", "-c", "set -euo pipefail; cargo fetch --locked; cp Cargo.lock ../../tools/perf/e2e-gate/runner/Cargo.lock; cargo fetch --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml; cargo run --release --offline --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml --features jemalloc --target-dir \"${CARGO_TARGET_DIR:-../../target}\" -- gate --nightly --report-dir ../../target/benchmark/e2e-gate"]
 timeout-seconds = 3600
 [[tools]]
 id = "mutants/table-storage"
@@ -789,7 +762,7 @@ timeout-seconds = 14400
 [[tools]]
 id = "mutants/edges"
 groups = ["mutants"]
-run = ["cargo", "mutants", "--in-place", "--package", "idiomatic-sh-ryo-validate", "--package", "idiomatic-sh-ryo-sdk", "--package", "idiomatic-sh-ryo", "--test-tool=nextest", "--timeout=60", "--build-timeout=300", "--cap-lints=true", "--cargo-arg=--locked", "--output", "target/checks/mutants/edges"]
+run = ["cargo", "mutants", "--in-place", "--package", "idiomatic-sh-ryo-validate", "--package", "idiomatic-sh-ryo-sdk", "--test-tool=nextest", "--timeout=60", "--build-timeout=300", "--cap-lints=true", "--cargo-arg=--locked", "--output", "target/checks/mutants/edges"]
 timeout-seconds = 10800
 [[tools]]
 id = "build"

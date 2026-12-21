@@ -17,3 +17,10 @@ def test_the_crate_is_one_package_every_target_shares(tmp_path) -> None:
     product = Product("demo", "demo-cli", "0.1.0", "MIT", "", False, "demo", ("x86_64-unknown-linux-gnu",))
     assert CargoBuild(tmp_path).build(product, SHARED, tmp_path / "out") == [Artifact("cargo", tmp_path / "projects/demo/cli", SHARED)]
     assert CargoBuild(tmp_path).build(product, "x86_64-unknown-linux-gnu", tmp_path / "out") == []
+
+
+def test_the_sdk_ships_from_the_workspace_manifest_without_a_target_build(tmp_path) -> None:
+    product = Product("demo", "demo-sdk", "0.1.0", "MIT", "", True, None, ())
+    build = CargoBuild(tmp_path)
+    assert build.build(product, SHARED, tmp_path / "out") == [Artifact("cargo", tmp_path / "projects/demo", SHARED)]
+    assert build.build(product, "x86_64-unknown-linux-gnu", tmp_path / "out") == []

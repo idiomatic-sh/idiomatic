@@ -42,7 +42,7 @@ def _pkg(
 
 
 def _ryo_like_graph(tmp_path: Path) -> affected.WorkspaceGraph:
-    """Synthetic workspace mirroring Ryo's dependency layers, external path dep, and distribution crate."""
+    """Synthetic workspace mirroring Ryo's dependency layers and external path dependency."""
     ws = tmp_path / "projects/ryo"
     ext_inst = tmp_path / "tools/perf/instrumentation/interface"
     packages = [
@@ -67,21 +67,17 @@ def _ryo_like_graph(tmp_path: Path) -> affected.WorkspaceGraph:
         ),
         _pkg(tmp_path, "ryo-query", "projects/ryo/crates/workflows/query", [{"name": "ryo-engine", "kind": None}]),
         _pkg(tmp_path, "ryo-validate", "projects/ryo/crates/workflows/validate", [{"name": "ryo-plan", "kind": None}]),
-        _pkg(tmp_path, "ryo-sdk", "projects/ryo/crates/edges/sdk", [{"name": "ryo-query", "kind": None}, {"name": "ryo-store", "kind": None}]),
         _pkg(
             tmp_path,
-            "ryo-cli",
-            "projects/ryo/crates/edges/cli",
+            "ryo-sdk",
+            "projects/ryo/crates/edges/sdk",
             [
                 {"name": "ryo-query", "kind": None},
                 {"name": "ryo-validate", "kind": None},
-                {"name": "ryo-python", "kind": None},
-                {"name": "ryo-rust", "kind": None},
-                {"name": "ryo-sdk", "kind": "dev"},
+                {"name": "ryo-store", "kind": None},
             ],
         ),
         _pkg(tmp_path, "ryo-replay", "tools/perf/runners/replay", [{"name": "ryo-table", "kind": "build"}]),
-        _pkg(tmp_path, "ryo-distribution", "projects/ryo/distribution", testable=False),
     ]
     metadata = {
         "workspace_root": str(ws),
@@ -96,8 +92,7 @@ def test_single_leaf_crate_edit_selects_only_crate_and_rdeps_once(tmp_path: Path
     selection = affected.select_targets(graph, tmp_path, ["projects/ryo/crates/kernel/table/adapters/store/src/lib.rs"])
     assert selection.mode == "packages"
     assert selection.direct == ("ryo-store",)
-    # Dev-dep edge from ryo-cli -> ryo-sdk propagates cleanly too.
-    assert selection.packages == ("ryo-cli", "ryo-sdk", "ryo-store")
+    assert selection.packages == ("ryo-sdk", "ryo-store")
     cmd = affected.build_nextest_command(selection)
     assert cmd == [
         "cargo",
@@ -106,8 +101,6 @@ def test_single_leaf_crate_edit_selects_only_crate_and_rdeps_once(tmp_path: Path
         "--locked",
         "--all-features",
         "--no-tests=pass",
-        "-p",
-        "ryo-cli",
         "-p",
         "ryo-sdk",
         "-p",
@@ -129,7 +122,6 @@ def test_multi_crate_edit_deduplicates_and_skips_unrelated_language_adapters(tmp
     assert selection.mode == "packages"
     assert selection.direct == ("ryo-engine", "ryo-operators", "ryo-query")
     assert selection.packages == (
-        "ryo-cli",
         "ryo-engine",
         "ryo-operators",
         "ryo-plan",
@@ -155,7 +147,7 @@ def test_fixture_file_edit_inside_language_adapter_selects_adapter_and_rdeps(tmp
     )
     assert selection.mode == "packages"
     assert selection.direct == ("ryo-python",)
-    assert selection.packages == ("ryo-cli", "ryo-python")
+    assert selection.packages == ("ryo-python",)
 
 
 def test_workspace_manifest_lockfile_nextest_config_and_unmatched_files_fail_closed_to_workspace(tmp_path: Path) -> None:
@@ -274,10 +266,15 @@ def test_transitive_non_member_local_path_dependency_is_tracked_via_resolve(tmp_
 
 
 def test_non_testable_distribution_package_only_edit_skips_instead_of_failing_no_tests(tmp_path: Path) -> None:
-    graph = _ryo_like_graph(tmp_path)
-    selection = affected.select_targets(graph, tmp_path, ["projects/ryo/distribution/npm/test.rs"])
+    package = _pkg(tmp_path, "demo-distribution", "projects/demo/distribution", testable=False)
+    graph = affected.load_graph({
+        "workspace_root": str(tmp_path / "projects/demo"),
+        "workspace_members": [package["id"]],
+        "packages": [package],
+    })
+    selection = affected.select_targets(graph, tmp_path, ["projects/demo/distribution/npm/test.rs"])
     assert selection.mode == "skip"
-    assert selection.direct == ("ryo-distribution",)
+    assert selection.direct == ("demo-distribution",)
     assert "no runnable nextest targets" in selection.reason
 
 
@@ -286,7 +283,7 @@ def test_external_path_dep_and_out_of_tree_workspace_member_map_accurately(tmp_p
     ext = affected.select_targets(graph, tmp_path, ["tools/perf/instrumentation/interface/src/lib.rs"])
     assert ext.mode == "packages"
     assert ext.direct == ("ryo-operators",)
-    assert "ryo-engine" in ext.packages and "ryo-cli" in ext.packages
+    assert "ryo-engine" in ext.packages and "ryo-sdk" in ext.packages
 
     out_of_tree = affected.select_targets(graph, tmp_path, ["tools/perf/runners/replay/src/lib.rs"])
     assert out_of_tree.mode == "packages"

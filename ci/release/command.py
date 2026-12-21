@@ -7,7 +7,7 @@ It runs the same on a laptop and in CI: `uv run ci/release/command.py --help`.
 
     uv run ci/release/command.py --dist dist --dry-run
 
-The build job made, on each target's own machine, the wheel of every shipped product; `--dist` is the
+Library workspaces publish only to crates.io. For each command line product the build job made one wheel per target. `--dist` is the
 directory that holds them, one directory per target. The job installs and runs what this machine can, hands
 every package to its registry's dry-run publish (the wheels, npm's platform packages and launchers made from
 the wheels' binaries, the crates) and writes each product's GitHub Release archives to

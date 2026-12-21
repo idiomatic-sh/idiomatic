@@ -9,7 +9,7 @@ from ci.changes.use_case_test import FakeBuilds, FakeDiff, FakeGroups, FakeManif
 
 def job(*paths: str) -> composition.UseCase:
     return composition.compose(composition.Parts(
-        diff=FakeDiff(paths), builds=FakeBuilds(), manifest=FakeManifest(), groups=FakeGroups({"ryo": set(), "tastemaker": set()}),
+        diff=FakeDiff(paths), builds=FakeBuilds(), manifest=FakeManifest(), groups=FakeGroups({"ryo": set(), "tastemaker": {"smoke"}}),
     ))
 
 
@@ -45,10 +45,10 @@ def test_a_ryo_only_pull_request_selects_only_affected_ryo_crates(capsys, monkey
     assert printed.splitlines() == [
         'products=["ryo"]',
         'lint_products=["ryo"]',
-        'workspaces=[{"product":"ryo","msrv":"1.97","packages":"idiomatic-sh-ryo-engine,idiomatic-sh-ryo"}]',
-        'release_tests=[{"product":"ryo","suite":"linux-check"},{"product":"ryo","suite":"smoke"}]',
+        'workspaces=[{"product":"ryo","msrv":"1.97","packages":"idiomatic-sh-ryo-engine,idiomatic-sh-ryo-sdk"}]',
+        'release_tests=[{"product":"ryo","suite":"linux-check"}]',
         'crates=[{"product":"ryo","groups":"crate/engine","package":"idiomatic-sh-ryo-engine","macos_groups":"cross-os","first":true,"macos_writer":true},'
-        '{"product":"ryo","groups":"crate/cli","package":"idiomatic-sh-ryo","macos_groups":"cross-os","first":false,"macos_writer":false}]',
+        '{"product":"ryo","groups":"crate/sdk","package":"idiomatic-sh-ryo-sdk","macos_groups":"cross-os","first":false,"macos_writer":false}]',
         'perf_products=["ryo"]',
         'skips=[]',
     ]

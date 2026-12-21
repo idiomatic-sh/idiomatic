@@ -1,6 +1,5 @@
 [workspace]
 members = [
-  "crates/edges/cli",
   "crates/edges/sdk",
   "crates/engine",
   "crates/kernel/operators",
@@ -77,14 +76,7 @@ sysinfo = { version = "=0.39.6", default-features = false, features = ["system"]
 tempfile = "=3.27.0"
 toml = "=1.1.4"
 tracing = "=0.1.44"
-anstream = "=1.0.0"
-clap = { version = "=4.6.6", features = ["color", "derive", "wrap_help"] }
-indicatif = "=0.18.6"
-mimalloc = { version = "=0.1.52", default-features = false, features = ["v2"] }
-snapbox = { version = "=0.6.24", features = ["cmd"] }
-tikv-jemallocator = { version = "=0.6.1", default-features = false, features = ["background_threads_runtime_support"] }
 tracing-subscriber = { version = "=0.3.23", default-features = false, features = ["fmt", "registry", "std"] }
-trycmd = "=0.15.11"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
@@ -307,14 +299,10 @@ codegen-units = 1
 [profile.bench]
 debug = "line-tables-only"
 
-[profile.dist]
-inherits = "release"
-
 [profile.gate]
 inherits = "dev"
 
 # Keep workspace crates at opt-level = 0 for fast incremental PR builds while keeping third-party dependencies at opt-level = 1
-# (the 267 engine + CLI tests complete in <1s under opt-level = 0; large corpus replays run in release via `e2e-shootout gate`).
 [profile.dev]
 opt-level = 0
 debug = "line-tables-only"
@@ -322,9 +310,9 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 opt-level = 1
 
-# Zero-dyn monomorphization across all 9 languages in `idiomatic-sh-ryo` tests exceeds the 4 GiB
-# 32-bit `.debug_str` relocation ceiling on x86_64 Linux under `line-tables-only`; disable DWARF
-# in test builds while keeping line tables in `[profile.bench]` and `[profile.dev]`.
+# Monomorphizing tests across all language providers can exceed the 4 GiB limit for 32-bit
+# `.debug_str` relocations on x86_64 Linux even with `line-tables-only`. Disable test DWARF
+# and keep line tables in dev and bench builds for profiling.
 [profile.test]
 debug = false
 

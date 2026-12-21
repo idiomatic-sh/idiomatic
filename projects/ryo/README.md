@@ -1,44 +1,15 @@
 # Ryo
 
-The `ryo` command line and its SDK: query a repository's source with RyoQL, over independent language providers.
+Query source repositories with RyoQL from Rust. The SDK validates queries, runs them against caller-selected language providers and returns typed results.
 
 ## Install
 
 | Language | Command |
 | --- | --- |
-| rust | `cargo install --locked idiomatic-sh-ryo` |
-| rust, the SDK as a library | `cargo add idiomatic-sh-ryo-sdk` |
-
-The command is `ryo`; the SDK's library is `ryo`.
+| rust | `cargo add idiomatic-sh-ryo-sdk` |
 
 ## Usage
 
-`ryo query run` runs a query over the repository at `--root` and prints its own columns, then the line and the character of each row. On a terminal the text goes through the pager, `PAGER` or `less -FRX`; a pipe or a file gets it whole:
+The library name is `ryo`. Start with the [SDK example](crates/edges/sdk/README.md) to validate a query against the built-in filesystem relation.
 
-```console
-$ ryo query run --root crates/languages/adapters/rust/tests/fixtures/manifests/packages --text 'let f = select name, file, span from "function"; emit f subject file key(span);'
-name	file	span	line	column
-ready	app/src/lib.rs	11..50	3	1
-double	app/src/util.rs	0..48	1	1
-ready	support/src/lib.rs	0..17	1	1
-ready	tool/src/lib.rs	0..17	1	1
-
-```
-
-Give `--text` more than once to run several queries over one read of the repository. The answer starts with a `rule` column, the query's place among them, and has every query's columns, empty where a query has none (here as JSON, with `--json`):
-
-```console
-$ ryo query run --root crates/languages/adapters/rust/tests/fixtures/manifests/packages --text 'let f = select name, file, span from "function"; emit f subject file key(span);' --text 'let d = select source, target, kind from "package-dependency"; emit d subject source key(target);' --json
-{"columns":["rule","name","file","span","source","target","kind","line","column"],"rows":[["1","ready","app/src/lib.rs",{"start":11,"end":50},null,null,null,3,1],["1","double","app/src/util.rs",{"start":0,"end":48},null,null,null,1,1],["1","ready","support/src/lib.rs",{"start":0,"end":17},null,null,null,1,1],["1","ready","tool/src/lib.rs",{"start":0,"end":17},null,null,null,1,1],["2",null,null,null,"app/Cargo.toml",null,"normal",null,null],["2",null,null,null,"app/Cargo.toml","support/Cargo.toml","normal",null,null],["2",null,null,null,"app/Cargo.toml","tool/Cargo.toml","build",null,null],["2",null,null,null,"app/Cargo.toml","tool/Cargo.toml","dev",null,null]],"count":8,"shown":8,"unread":[]}
-
-```
-
-`ryo query validate` checks a RyoQL query without scanning a repository and prints the relations and operators it uses:
-
-```console
-$ ryo query validate --text 'let f = select name, file, span from "function"; emit f subject file key(span);'
-ok
-relations: function
-operators: select
-
-```
+For language-specific queries, add the [provider crates](crates/languages/adapters) your application needs. Use `LanguageRegistrations::with_provider` for one connection or `with_connections` for a group, then call `into_bundle` to build a validator or linter.

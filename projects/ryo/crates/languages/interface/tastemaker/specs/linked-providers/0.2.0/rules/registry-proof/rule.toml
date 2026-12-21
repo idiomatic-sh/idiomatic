@@ -1,0 +1,156 @@
+description = "Exercise single and batch SDK provider registration in an active contract test."
+why = "The Rust suite checks ordinals, duplicate rejection and results. Calls in a disabled test cannot provide that coverage."
+query = '''
+let files = select path as file from "filesystem.file";
+let tests = select declaration as id,file from "decorates" where target="test";
+let gates = select declaration as id from "decorates" where glob_any(target,"{ignore,cfg,cfg_attr,should_panic}");
+let active = antijoin(left=tests,right=gates,left-on=["id"],right-on=["id"]);
+let methods = select id from "syntax-tree" where kind="method-call-expr";
+let registrations = select occurrence as id,target as method from "static-call" where glob_any(target,"{with_provider,with_connections}");
+let parents = select r.method as method,e.parent as id from registrations as r join "syntax-child" as e on r.id=e.child;
+let calls = select p.method as method,p.id as id from parents as p join methods as m on p.id=m.id;
+let hidden = axis(from=gates,relation="syntax-child",direction=descendant,domain=calls);
+let live = antijoin(left=calls,right=hidden,left-on=["id"],right-on=["related"]);
+let scopes = select id from "syntax-tree" where glob_any(kind,"{fn,closure-expr}");
+let statements = select id from "syntax-tree" where kind="let-stmt";
+let owners = axis(from=statements,relation="syntax-child",direction=nearest-ancestor,domain=scopes);
+let locals = select o.id as id,a.id as test from owners as o join active as a on o.related=a.id;
+let boundaries = select id from "syntax-tree" where glob_any(kind,"{fn,closure-expr,let-stmt,expr-stmt}");
+let sites = axis(from=live,relation="syntax-child",direction=nearest-ancestor,domain=boundaries);
+let results = select l.id as stmt,s.method as method from sites as s join locals as l on s.related=l.id;
+
+let identifiers = select id,text from "syntax-tree" where kind="ident";
+let variables = select id,owner,name from "defines" where kind="variable";
+let definitions = group-count(from=variables,keys=["owner","name"],count="total",distinct="id");
+let unique = select v.id as id,v.owner as test,v.name as name from variables as v join definitions as d on v.owner=d.owner and v.name=d.name where d.total=1;
+let bindings = axis(from=unique,relation="syntax-child",direction=nearest-ancestor,domain=statements);
+let bound = select b.related as stmt,b.test as test,b.name as name from bindings as b join locals as l on b.related=l.id and b.test=l.test;
+
+let references = select id from "syntax-tree" where kind="path-expr";
+let readers = axis(from=references,relation="syntax-child",direction=nearest-ancestor,domain=boundaries);
+let inputs = select r.id as id,l.id as stmt,l.test as test from readers as r join locals as l on r.related=l.id;
+let tokens = axis(from=inputs,relation="syntax-child",direction=descendant,domain=identifiers);
+let reads = select t.stmt as stmt,t.test as test,i.text as name from tokens as t join identifiers as i on t.related=i.id;
+let links = select b.stmt as source,r.stmt as consumer from reads as r join bound as b on r.test=b.test and r.name=b.name where b.stmt!=r.stmt;
+let flow = closure(edges=links,source="source",destination="consumer");
+let derived = select f.consumer as stmt,r.method as method from flow as f join results as r on f.source=r.stmt;
+let observed = union(left=results,right=derived);
+let values = select b.test as test,o.method as method,b.name as name from observed as o join bound as b on o.stmt=b.stmt;
+
+let macros = select id from "syntax-tree" where kind="macro-call";
+let names = select id,text as macro_name from identifiers where glob_any(text,"{assert,assert_eq,assert_ne}");
+let delimiters = select id from "syntax-tree" where glob_any(kind,"{macro-call,token-tree}");
+let assertions = axis(from=names,relation="syntax-child",direction=nearest-ancestor,domain=delimiters);
+let checks = select m.id as id,a.macro_name as macro_name from assertions as a join macros as m on a.related=m.id;
+let disabled = axis(from=gates,relation="syntax-child",direction=descendant,domain=checks);
+let enabled = antijoin(left=checks,right=disabled,left-on=["id"],right-on=["related"]);
+let check-owners = axis(from=enabled,relation="syntax-child",direction=nearest-ancestor,domain=scopes);
+let arguments = select e.child as id,c.related as test,c.macro_name as macro_name from check-owners as c join "syntax-child" as e on c.id=e.parent;
+let groups = select a.id as id,a.test as test,a.macro_name as macro_name from arguments as a join "syntax-tree" as t on a.id=t.id where t.kind="token-tree";
+let contents = select g.id as group,g.test as test,g.macro_name as macro_name,e.child as child,e.ordinal as pos from groups as g join "syntax-child" as e on g.id=e.parent;
+let commas = select c.group as group,c.macro_name as macro_name,c.pos as pos from contents as c join "syntax-tree" as t on c.child=t.id where t.kind="comma";
+let later-commas = select l.group as group,l.pos as pos from commas as l join commas as r on l.group=r.group where l.pos>r.pos;
+let first-comma = antijoin(left=commas,right=later-commas,left-on=["group","pos"],right-on=["group","pos"]);
+let assert-msg = select group,pos from first-comma where macro_name="assert";
+let after-first = select c.group as group,c.pos as pos from commas as c join first-comma as f on c.group=f.group where c.pos>f.pos and glob_any(c.macro_name,"{assert_eq,assert_ne}");
+let later-second = select l.group as group,l.pos as pos from after-first as l join after-first as r on l.group=r.group where l.pos>r.pos;
+let eq-msg = antijoin(left=after-first,right=later-second,left-on=["group","pos"],right-on=["group","pos"]);
+let msg-start = union(left=assert-msg,right=eq-msg);
+let msg-children = select c.group as group,c.pos as pos from contents as c join msg-start as m on c.group=m.group where c.pos>=m.pos;
+let live-children = antijoin(left=contents,right=msg-children,left-on=["group","pos"],right-on=["group","pos"]);
+let child-nodes = select child as id,test from live-children;
+let direct-idents = select c.test as test,i.text as name from child-nodes as c join identifiers as i on c.id=i.id;
+let nested-idents = axis(from=child-nodes,relation="syntax-child",direction=descendant,domain=identifiers);
+let nested-names = select c.test as test,i.text as name from nested-idents as c join identifiers as i on c.related=i.id;
+let compared = union(left=direct-idents,right=nested-names);
+let paths = select v.test as id,v.method as method from values as v join compared as c on v.test=c.test and v.name=c.name;
+let counts = group-count(from=paths,keys=["id"],count="total",distinct="method");
+let proven = select a.file as file from active as a join counts as c on a.id=c.id where c.total=2;
+let missing = antijoin(left=files,right=proven,left-on=["file"],right-on=["file"]);
+emit missing subject file key(file);
+'''
+[diagnostic]
+primary = "file"
+message = "No active contract test asserts results of both single and batch provider registration."
+help = "Register a provider with with_provider, add more with with_connections and assert the returned ordinals or bundle."
+
+[given]
+include = ["tests/contracts/main.rs"]
+
+[[scenarios]]
+id = "both"
+scenario = "An external caller registers both forms."
+given.files.'tests/contracts/main.rs' = '#[test] fn roundtrip() { let (bundle, first) = a.with_provider(one).expect("single"); assert_eq!(first, 0); let (_, rest) = bundle.with_connections(more).expect("batch"); assert_eq!(rest, [1]); }'
+
+[[scenarios]]
+id = "disabled"
+scenario = "Conditional proof cannot stand in for an active test."
+given.files.'tests/contracts/main.rs' = '#[cfg(feature="test")] #[test] fn roundtrip() { let result = a.with_provider(one).with_connections(more); assert!(result.is_ok()); }'
+then.findings = [{ path = "tests/contracts/main.rs" }]
+
+[[scenarios]]
+id = "duplicate"
+scenario = "Two single registrations cannot prove batch registration."
+given.files.'tests/contracts/main.rs' = '#[test] fn roundtrip() { let result = a.with_provider(one).with_provider(two); assert!(result.is_ok()); }'
+then.findings = [{ path = "tests/contracts/main.rs" }]
+
+[[scenarios]]
+id = "discarded"
+scenario = "Disconnected calls without an assertion do not prove registration."
+given.files.'tests/contracts/main.rs' = '#[test] fn roundtrip() { a.with_provider(one); b.with_connections(more); }'
+then.findings = [{ path = "tests/contracts/main.rs" }]
+
+[[scenarios]]
+id = "unrelated"
+scenario = "An assertion must observe registration results."
+given.files.'tests/contracts/main.rs' = '#[test] fn roundtrip() { let result = a.with_provider(one).with_connections(more); assert!(other.is_ok()); }'
+then.findings = [{ path = "tests/contracts/main.rs" }]
+
+[[scenarios]]
+id = "unchecked-batch"
+scenario = "Checking only the first result leaves the batch unobserved."
+given.files.'tests/contracts/main.rs' = '#[test] fn roundtrip() { let first = a.with_provider(one); assert!(first.is_ok()); let batch = b.with_connections(more); }'
+then.findings = [{ path = "tests/contracts/main.rs" }]
+
+[[scenarios]]
+id = "disabled-assertion"
+scenario = "A conditional assertion cannot observe either result for every run."
+given.files.'tests/contracts/main.rs' = '#[test] fn roundtrip() { let result = a.with_provider(one).with_connections(more); #[cfg(feature="extra")] assert!(result.is_ok()); }'
+then.findings = [{ path = "tests/contracts/main.rs" }]
+
+[[scenarios]]
+id = "derived"
+scenario = "An assertion can observe a result derived from both registrations."
+given.files.'tests/contracts/main.rs' = '''
+#[test]
+fn roundtrip() {
+    let bundle = registry.with_provider(one);
+    let result = bundle.with_connections(more);
+    let count = result.len();
+    assert_eq!(count, 2);
+}
+'''
+
+[[scenarios]]
+id = "discarded-in-block"
+scenario = "Returning a constant after the calls does not observe their results."
+given.files.'tests/contracts/main.rs' = '#[test] fn roundtrip() { let ok = { a.with_provider(one); b.with_connections(more); true }; assert!(ok); }'
+then.findings = [{ path = "tests/contracts/main.rs" }]
+
+[[scenarios]]
+id = "shadowed"
+scenario = "A replacement value with the same local name is unrelated."
+given.files.'tests/contracts/main.rs' = '#[test] fn roundtrip() { let result = a.with_provider(one).with_connections(more); let result = true; assert!(result); }'
+then.findings = [{ path = "tests/contracts/main.rs" }]
+
+[[scenarios]]
+id = "message-only"
+scenario = "Mentioning a registration result only in an assertion failure message does not observe it."
+given.files.'tests/contracts/main.rs' = '#[test] fn roundtrip() { let first = a.with_provider(one); assert!(first.is_ok()); let batch = b.with_connections(more); assert!(true, "{}", batch.is_ok()); }'
+then.findings = [{ path = "tests/contracts/main.rs" }]
+
+[[scenarios]]
+id = "eq-message-only"
+scenario = "Mentioning a registration result only in an assert_eq failure message does not observe it."
+given.files.'tests/contracts/main.rs' = '#[test] fn roundtrip() { let first = a.with_provider(one); assert!(first.is_ok()); let batch = b.with_connections(more); assert_eq!(1, 1, "{}", batch.is_ok()); }'
+then.findings = [{ path = "tests/contracts/main.rs" }]

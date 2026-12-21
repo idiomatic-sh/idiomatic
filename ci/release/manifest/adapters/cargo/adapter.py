@@ -9,12 +9,10 @@ from pathlib import Path
 from ci.release.manifest.interface import Manifest
 from ci.release.use_case import Product
 
-# A product ships when its command line crate holds the crates.io smoke test (the `cli` spec): every product ships to crates.io.
+# A command line ships its tested binary. An SDK ships its workspace libraries.
 SHIPPED = "cli/tests/smoke.rs"
-SHIPPED_PATHS = (SHIPPED, "crates/edges/cli/tests/smoke.rs")
-# The platforms of a product that ships to npm are the directory names of its npm platform packages; a product that ships to
-# crates.io alone has the release's, the one set every product's npm platforms name (the `distribution` spec), which its GitHub
-# Release archives.
+SDK = "crates/edges/sdk/Cargo.toml"
+SHIPPED_PATHS = (SHIPPED, SDK)
 PLATFORMS = "distribution/npm/platforms"
 
 
@@ -37,9 +35,7 @@ def platform_names(platforms: Path) -> list[str]:
 
 
 class CargoManifest(Manifest):
-    """`manifest` through cargo: `cargo metadata` for the command line package, and the
-    platforms of npm's platform packages, the ones the distribution spec fixes for every registry
-    that has platforms."""
+    """Read the shipping crate from Cargo and the CLI targets from npm platform packages."""
 
     def __init__(self, root: Path) -> None:
         self.root = root
@@ -67,10 +63,18 @@ class CargoManifest(Manifest):
                 text=True, encoding="utf-8",
             ).stdout
         )
-        package = cli_package(metadata)
-        (command,) = [target["name"] for target in package["targets"] if "bin" in target["kind"]]
-        platforms = directory / PLATFORMS
-        targets = platform_names(platforms) if platforms.is_dir() else self.release_targets()
+        sdk = directory / SDK
+        if sdk.is_file() and not (directory / SHIPPED).is_file():
+            (package,) = [entry for entry in metadata["packages"] if Path(entry["manifest_path"]) == sdk.resolve()]
+            command = None
+            targets = []
+        else:
+            package = cli_package(metadata)
+            (command,) = [target["name"] for target in package["targets"] if "bin" in target["kind"]]
+            platforms = directory / PLATFORMS
+            targets = platform_names(platforms) if platforms.is_dir() else []
+            if not targets:
+                raise ValueError(f"{product}: no distribution targets")
         return Product(
             name=product,
             package=package["name"],
@@ -82,13 +86,6 @@ class CargoManifest(Manifest):
             command=command,
             targets=tuple(sorted(targets)),
         )
-
-    def release_targets(self) -> list[str]:
-        """The release's targets: the one set every product's npm platform packages name."""
-        fixed = {tuple(platform_names(path)) for path in self.root.glob(f"projects/*/{PLATFORMS}")}
-        if len(fixed) > 1:
-            raise ValueError(f"the npm platforms disagree on the release's targets: {sorted(fixed)}")
-        return list(next(iter(fixed), ()))
 
     def host(self) -> str:
         said = subprocess.run(["rustc", "-vV"], cwd=self.root, check=True, capture_output=True, text=True, encoding="utf-8").stdout

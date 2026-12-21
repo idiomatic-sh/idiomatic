@@ -52,6 +52,9 @@ def test_a_product_reads_from_cargo_metadata_and_npm_s_platform_packages(tmp_pat
     platforms(tmp_path / "projects/demo", ["x86_64-unknown-linux-gnu", "aarch64-apple-darwin"])
     (tmp_path / "projects/demo" / SHIPPED).parent.mkdir(parents=True)
     (tmp_path / "projects/demo" / SHIPPED).write_text("")
+    sdk = tmp_path / "projects/demo/crates/edges/sdk/Cargo.toml"
+    sdk.parent.mkdir(parents=True)
+    sdk.touch()
     (tmp_path / "projects/other").mkdir()
 
     def fake(argv, **_):
@@ -60,30 +63,35 @@ def test_a_product_reads_from_cargo_metadata_and_npm_s_platform_packages(tmp_pat
 
     monkeypatch.setattr(subprocess, "run", fake)
     manifest = CargoManifest(tmp_path)
-    assert manifest.shipped() == ("demo",), "only a product with the crates.io smoke test ships"
+    assert manifest.shipped() == ("demo",), "a product with both edges ships once as a CLI"
     product = manifest.read("demo")
     assert (product.package, product.command, product.version) == ("demo-cli", "demo", "0.1.0")
     assert product.targets == ("aarch64-apple-darwin", "x86_64-unknown-linux-gnu")
     assert not product.publishable, "`publish = false` is `publish: []` in Cargo's metadata"
 
 
-def test_a_product_that_ships_to_crates_io_alone_plans_the_targets_the_other_products_npm_platforms_name(tmp_path, monkeypatch) -> None:
-    """Its GitHub Release archives the release's targets, the one set every product's npm platforms name (the `distribution` spec)."""
-    (tmp_path / "projects/demo" / SHIPPED).parent.mkdir(parents=True)
-    (tmp_path / "projects/demo" / SHIPPED).write_text("")
-    for other in ("first", "second"):
-        platforms(tmp_path / "projects" / other, ["x86_64-unknown-linux-gnu", "aarch64-apple-darwin"])
-    monkeypatch.setattr(subprocess, "run", lambda argv, **_: subprocess.CompletedProcess(argv, 0, json.dumps(METADATA), ""))
-    assert CargoManifest(tmp_path).read("demo").targets == ("aarch64-apple-darwin", "x86_64-unknown-linux-gnu")
+def test_sdk_ships_without_a_binary_or_platforms(tmp_path, monkeypatch) -> None:
+    sdk = tmp_path / "projects/demo/crates/edges/sdk/Cargo.toml"
+    sdk.parent.mkdir(parents=True)
+    sdk.touch()
+    platforms(tmp_path / "projects/other", ["x86_64-unknown-linux-gnu"])
+    library = package("demo-sdk", [("demo", "lib")], None)
+    metadata = {"packages": [dict(library, manifest_path=str(sdk))]}
+    monkeypatch.setattr(subprocess, "run", lambda argv, **_: subprocess.CompletedProcess(argv, 0, json.dumps(metadata), ""))
+    manifest = CargoManifest(tmp_path)
+    assert manifest.shipped() == ("demo",)
+    product = manifest.read("demo")
+    assert product.package == "demo-sdk" and product.publishable
+    assert product.command is None and product.targets == ()
 
 
-def test_npm_platforms_that_disagree_on_the_targets_are_refused(tmp_path, monkeypatch) -> None:
-    (tmp_path / "projects/demo" / SHIPPED).parent.mkdir(parents=True)
-    (tmp_path / "projects/demo" / SHIPPED).write_text("")
-    for other, target in (("first", "x86_64-unknown-linux-gnu"), ("second", "aarch64-apple-darwin")):
-        platforms(tmp_path / "projects" / other, [target])
+@pytest.mark.parametrize("exists", [False, True])
+def test_missing_cli_platforms_cannot_inherit_another_products_targets(tmp_path, monkeypatch, exists) -> None:
+    if exists:
+        (tmp_path / "projects/demo" / PLATFORMS).mkdir(parents=True)
+    platforms(tmp_path / "projects/other", ["x86_64-unknown-linux-gnu"])
     monkeypatch.setattr(subprocess, "run", lambda argv, **_: subprocess.CompletedProcess(argv, 0, json.dumps(METADATA), ""))
-    with pytest.raises(ValueError, match="disagree"):
+    with pytest.raises(ValueError, match="no distribution targets"):
         CargoManifest(tmp_path).read("demo")
 
 

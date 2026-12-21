@@ -282,31 +282,24 @@ def test_another_failure_stops_the_publish(tmp_path, cargo, monkeypatch) -> None
     assert cargo.published() == ["base"]
 
 
-COMMAND_LINES = {
+ENTRY_PACKAGES = {
     "tastemaker": "idiomatic-sh-tastemaker",
-    "ryo": "idiomatic-sh-ryo",
+    "ryo": "idiomatic-sh-ryo-sdk",
     "asymptote": "idiomatic-sh-asymptote",
 }
-
-
-def cli_manifest(product: str) -> Path:
-    for candidate in (ROOT / "projects" / product / "cli" / "Cargo.toml", ROOT / "projects" / product / "crates" / "edges" / "cli" / "Cargo.toml"):
-        if candidate.is_file():
-            return candidate
-    return ROOT / "projects" / product / "cli" / "Cargo.toml"
 
 
 @pytest.fixture
 def metadata(product: str, monkeypatch: pytest.MonkeyPatch) -> dict:
     # Match the release job, which queries Cargo without the repository build tools.
     monkeypatch.setenv("RUSTC_WRAPPER", "")
-    return cargo_metadata(cli_manifest(product))
+    return cargo_metadata(ROOT / "projects" / product / "Cargo.toml")
 
 
-@pytest.mark.parametrize(("product", "package"), COMMAND_LINES.items())
+@pytest.mark.parametrize(("product", "package"), ENTRY_PACKAGES.items())
 def test_each_products_real_order_puts_every_dependency_before_its_dependent(package: str, metadata: dict) -> None:
-    """Over this repository's own Cargo metadata, not a list: every crate the command line
-    needs is before the crate that needs it, and the command line is last."""
+    """Over this repository's own Cargo metadata, not a list: every crate the entry crate
+    needs is before the crate that needs it, and the entry crate is last."""
     order = publication_order(metadata, package)
     position = {each["name"]: index for index, each in enumerate(order)}
     assert names(order)[-1] == package
@@ -319,10 +312,10 @@ def test_each_products_real_order_puts_every_dependency_before_its_dependent(pac
         assert not [d for d in each["dependencies"] if d["req"] == "*" and d["kind"] != "dev"], each["name"]
 
 
-@pytest.mark.parametrize(("product", "package"), COMMAND_LINES.items())
-def test_each_products_real_order_holds_every_crate_of_this_checkout_the_command_line_links(package: str, metadata: dict) -> None:
+@pytest.mark.parametrize(("product", "package"), ENTRY_PACKAGES.items())
+def test_each_products_real_order_holds_every_crate_of_this_checkout_the_entry_links(package: str, metadata: dict) -> None:
     """Completeness, from Cargo's resolved graph and not from the dependency lists the order
-    is built from: every crate of this checkout that the command line's normal and build
+    is built from: every crate of this checkout that the entry crate's normal and build
     dependencies reach, renamed ones included, is published."""
     local = {each["id"]: each["name"] for each in metadata["packages"] if each["source"] is None}
     nodes = {node["id"]: node for node in metadata["resolve"]["nodes"]}
@@ -347,16 +340,17 @@ def test_each_products_real_order_holds_every_crate_of_this_checkout_the_command
         if each["id"] in workspace_members and each["publish"] != []
     }
     assert publishable_members <= published
-    if package == "idiomatic-sh-ryo":
-        assert "idiomatic-sh-ryo-sdk" in published
+    if package == "idiomatic-sh-ryo-sdk":
+        assert "idiomatic-sh-ryo-rust" in published
 
 
-@pytest.mark.parametrize(("product", "package"), COMMAND_LINES.items())
+@pytest.mark.parametrize(("product", "package"), ENTRY_PACKAGES.items())
 def test_each_product_publishes_only_its_own_crates(product: str, package: str, metadata: dict) -> None:
-    """Each product is released on its own: of the crates its command line needs, it publishes those of its own workspace, all
+    """Each product is released on its own: of the crates its entry crate needs, it publishes those of its own workspace, all
     named for it (ryo's every `idiomatic-sh-ryo-*`, tastemaker's and asymptote's their command line and core), and none of another
     product's (tastemaker's ryo crates come from ryo's release)."""
     order = publication_order(metadata, package)
     own = {each["name"] for each in order if owned(metadata, each)}
-    assert own and all(name == package or name.startswith(f"{package}-") for name in own)
-    assert not [each["name"] for each in order if not owned(metadata, each) and each["name"].startswith(f"{package}-")]
+    prefix = f"idiomatic-sh-{product}-"
+    assert own and all(name == package or name.startswith(prefix) for name in own)
+    assert not [each["name"] for each in order if not owned(metadata, each) and each["name"].startswith(prefix)]

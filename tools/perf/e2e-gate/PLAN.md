@@ -2161,7 +2161,7 @@ The two reader rules have 183 native scenarios, including the final repeated-cal
 
 | Evidence | Result |
 |---|---|
-| Stack | Based on [#910](https://github.com/idiomatic-sh/idiomatic/pull/910). The [selector](../../../projects/ryo/crates/languages/interface/src/project/concepts/inputs/service.rs) measures only the selected constructor. One recorder clone before the clock preserves the original handle for the constructor. Each port retains its original behavior and its own replay. |
+| Stack | Based on [#910](https://github.com/idiomatic-sh/idiomatic/pull/910). The [selector](../../../projects/ryo/crates/languages/interface/src/project) measures only the selected constructor. One recorder clone before the clock preserves the original handle for the constructor. Each port retains its original behavior and its own replay. |
 | Evidence | Both new [captures](../../../projects/ryo/crates/languages/interface/tests/fixtures/project_inputs) first matched their independent answers and failed three recording checks each without the production clocks. With the clocks present, each selector ran exactly once and matched its own entry. The downstream behavior still runs to verify the answer. Removing an expected output or changing it must fail. |
 | Review | Opus initially questioned whether the replay bypassed selection or relabeled a downstream clock. On review of the complete run methods, named-point selection and negative logs, it confirmed that both production calls run and only the requested point supplies the timing. |
 | Local | Language verification passed 246 unit tests, contracts, compile and allocation checks, 1,426 replay checks across 40 component and four workflow operations and 104 wrong-answer controls. Both focused replays matched their named point’s wall and thread CPU times exactly. Combined integration passed 882 library tests across 12 crates, 45 provider integration targets, 22 SDK tests, nine provider capture controls, the standalone workload runner and strict Clippy. The integration run of Asymptote covered format, Clippy, replay, audit, port, collection and allocation checks. All 12 allocation comparisons held. These are correctness results. They do not establish a performance gain. |
@@ -2185,7 +2185,7 @@ The two reader rules have 183 native scenarios, including the final repeated-cal
 
 | Evidence | Result |
 |---|---|
-| Stack | Based on [#908](https://github.com/idiomatic-sh/idiomatic/pull/908). The six crate designs and the kernel resolver now select [service-contract-test 0.1.2](../../../tastemaker/rules/service-contract-test/0.1.2/rule.toml) through the shared evidence and injected component specs. No manifest registration is required. |
+| Stack | Based on [#908](https://github.com/idiomatic-sh/idiomatic/pull/908). The six crate designs and the kernel resolver now select [service-contract-test 0.1.2](../../../tastemaker/rules/service-contract-test) through the shared evidence and injected component specs. No manifest registration is required. |
 | Behavior | The checker must receive every consumed subject from the sibling factory in one call. It can prove an opaque returned port by comparing one of that port’s local, infallible value operations against an independent answer. The rule matches the implemented contract by crate and module path. Borrowed selectors and direct methods on the same service also have coverage. Unit and fallible operations retain their dedicated effect and result obligations. |
 | Negative controls | The prototype missed mixed fake and real constructors, an answer from a sibling, and a nested placeholder. Review found file-local assertion replacements, compound writes and two mutations in bindings. The corresponding scenarios now reject all of them. A third independently consumed subject works. A circular direct answer and a second implementation failed even before the additional guard tying both proofs to the same checker and service. |
 | Local | TM 0.1.7 validated 391 definitions, including 67 scenarios in the shared rule. All six fresh crate designs generated with 20 edited factories preserved. The real nested checker passed in isolation. All nine provider checks initially misclassified a helper calling assert_eq! as a replacement macro. A regression failed before restricting the check to the declared macro name, then passed alongside the nine real fill checkers. Root Asymptote checks covered TM, TOML formatting, editor configuration, spelling and merge markers. Claude Opus reviewed the changes and the first follow-up. |
@@ -2742,14 +2742,14 @@ The [inventory](specs/inventory.md) lists every crate, rule and template. Produc
 
 | Evidence | Result |
 |---|---|
-| Local | TM 0.1.6 validated 385 definitions. [#847](https://github.com/idiomatic-sh/idiomatic/pull/847) added 401 findings for collaborators stored in operation data. The [parser proposal](specs/language.md#runtime-requests-and-failures) adds three findings per provider for the syntax adapter, shared checker and fake. The combined result is **14,647 findings and 52 suppressions** across 24 crates. Asymptote repository checks passed. |
+| Local | TM 0.1.6 validated 385 definitions. [#847](https://github.com/idiomatic-sh/idiomatic/pull/847) added 401 findings for collaborators stored in operation data. The [parser proposal](specs/language.md#syntax-adapter) adds three findings per provider for the syntax adapter, shared checker and fake. The combined result is **14,647 findings and 52 suppressions** across 24 crates. Asymptote repository checks passed. |
 | Isolated Rust | The rendered walk factory and selected methods ran seven requests each with owned and borrowed models. The reader cases passed. The lifetime and missing reset controls failed as intended. Opus identified generic shadowing and asked about retained syntax state. The syntax contract retains no per-file state. Reader scratch is reset by the engine visitor. |
 | Remote | #846 and #847 were running at 02:49 UTC. The first #847 run rejected the PR title. The corrected title passed the local Asymptote pull-request check. |
 | Still open | The 101-file provider scaffold has no misplaced files. A fresh render under a Cargo workspace still exposes benchmark, wiring, shared test, vocabulary and fixture gaps. Correct those before migrating production providers. Test the actual implementation through the edge and the production replay runner. |
 
 ### Engine and provider ownership · 2026-12-14
 
-The [language design](specs/language.md#one-layout-for-different-languages) compares JSON, TOML, Python and Rust. The engine visitor owns demand and its request buffers. The provider implements language-specific reads. The [walk scaffold](specs/language.md#runtime-requests-and-failures) borrows the tree and forwards only the request and tree.
+The [language design](specs/language.md#one-layout-for-different-languages) compares JSON, TOML, Python and Rust. The engine visitor owns demand and its request buffers. The provider implements language-specific reads. The [walk scaffold](specs/language.md#required-walk-reader-layout) borrows the tree and forwards only the request and tree.
 
 | Evidence | Result |
 |---|---|
@@ -2919,7 +2919,7 @@ The new compiled check first failed for the Rust syntax fake. The fake now uses 
 |---|---|
 | Published base | [#815](https://github.com/idiomatic-sh/idiomatic/pull/815) carries the role checks and two scaffold fixes. Branch CI must confirm the fixes. |
 | Local execution | Asymptote 0.2.4 ran all 920 component and 61 workflow selectors across 24 crates. The independent wrong-answer audit passed all 1,791 operation and manifest pairs. Both gates returned zero new findings. |
-| Regression checks | 114 Python tests passed, including malformed clocks, missing comparisons, duplicate observations, copied manifests and both baseline verifier formats. The reader checks the [runner format](../../runners/replay/src/suite.rs) against the selected revision's manifests. |
+| Regression checks | 114 Python tests passed, including malformed clocks, missing comparisons, duplicate observations, copied manifests and both baseline verifier formats. The reader checks the [runner format](../runners/replay/src/suite.rs) against the selected revision's manifests. |
 | Still open | Confirm remote CI. A successful challenge shows at least one comparison rejected the edited value. It cannot establish the provenance of an expected answer or the completeness of every service's tests. |
 
 ### Migration order after enforcement
@@ -2949,7 +2949,7 @@ The original two failures and three other scaffold tests passed locally after th
 
 The first 67 additions were 39 missing service tests, nine missing provider calls and 19 CLI or SDK test, module and generator findings. The review also exposed checks for the generated registry, the linked walk and the baseline and replacement cases. Restricting discovery to manifests and library roots cleared 5,545 inconclusive results from reading malformed parser fixtures. A native scenario guards this case.
 
-The [replay harness](../../../ci/scripts/checks/component_replays.py) read 356 manifests across all 24 crates. Its inventory found 920 component selectors and 61 workflow selectors, covering 1,791 operation and capture pairs. All 772 distinct source paths exist. These are declarations. Execution and wrong-answer coverage must be reported separately.
+The [replay harness](../runners/replay) read 356 manifests across all 24 crates. Its inventory found 920 component selectors and 61 workflow selectors, covering 1,791 operation and capture pairs. All 772 distinct source paths exist. These are declarations. Execution and wrong-answer coverage must be reported separately.
 
 Opus found that the unit and replay lists could drift, trivial tests could count as evidence and the generator could discard errors. One shared role selection now drives both checks. Native scenarios reject constant-only assertions, missing or identical composition cases, ignored generation failures and empty registry tests. Opus rechecked the two subsequent fixes for disabled tests and fixed-size registry assertions. These structural checks follow names and syntax. Shadowing can mislead them and they cannot establish runtime behavior or prove the origin of a reference answer.
 

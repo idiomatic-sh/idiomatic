@@ -101,7 +101,7 @@ def test_asymptote_is_the_version_the_root_asymptote_toml_pins(tmp_path) -> None
 def test_the_own_tools_are_their_published_releases_pinned_apart_from_their_workspaces() -> None:
     crates = {crate.name: crate for crate in [*install.ROOT_CRATES, *install.declared_crates()]}
     assert (crates["idiomatic-sh-tastemaker"].version, crates["idiomatic-sh-tastemaker"].bins) == (install.pinned("tastemaker"), ("tm",))
-    assert (crates["idiomatic-sh-ryo"].version, crates["idiomatic-sh-ryo"].bins) == ("0.2.4", ("ryo",))
+    assert "idiomatic-sh-ryo" not in crates
     assert install.ARCHIVES["taplo"]["version"] == "0.10.0"
     assert install.ARCHIVES["betterleaks"]["version"] == "2.0.3"
 
@@ -314,22 +314,22 @@ def test_an_own_tool_is_kept_only_when_it_is_the_command_of_the_release_archive_
 
     packed = io.BytesIO()
     with tarfile.open(fileobj=packed, mode="w:gz") as archive:
-        info = tarfile.TarInfo("ryo")
+        info = tarfile.TarInfo("asymptote")
         info.size = 7
         archive.addfile(info, io.BytesIO(b"release"))
     data = packed.getvalue()
-    name = "idiomatic-sh-ryo-x86_64-unknown-linux-gnu.tar.gz"
+    name = "idiomatic-sh-asymptote-x86_64-unknown-linux-gnu.tar.gz"
     files = {"SHA256SUMS": f"{hashlib.sha256(data).hexdigest()}  {name}\n".encode(), name: data}
     monkeypatch.setattr(install.urllib.request, "urlopen", lambda req: io.BytesIO(files[req.full_url.rsplit("/", 1)[1]]))
     monkeypatch.setattr(install.os, "name", "posix")
-    crate = install.Crate("idiomatic-sh-ryo", "0.1.1", bins=("ryo",))
-    (tmp_path / "ryo").write_bytes(b"release")
+    crate = install.Crate("idiomatic-sh-asymptote", "0.1.1", bins=("asymptote",))
+    (tmp_path / "asymptote").write_bytes(b"release")
     install.verify_release(crate, "x86_64-unknown-linux-gnu", tmp_path)
-    (tmp_path / "ryo").write_bytes(b"another")
+    (tmp_path / "asymptote").write_bytes(b"another")
     with pytest.raises(SystemExit):
         install.verify_release(crate, "x86_64-unknown-linux-gnu", tmp_path)
     files[name] = data + b"tampered"
-    (tmp_path / "ryo").write_bytes(b"release")
+    (tmp_path / "asymptote").write_bytes(b"release")
     with pytest.raises(SystemExit):
         install.verify_release(crate, "x86_64-unknown-linux-gnu", tmp_path)
 
