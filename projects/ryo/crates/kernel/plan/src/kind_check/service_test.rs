@@ -276,3 +276,29 @@ fn derived_fields_retain_their_vocabulary_across_renames() {
         }
     }
 }
+
+#[test]
+fn preserved_columns_refuse_unknown_words_after_relational_steps() {
+    let service = lower_fixture::lower_service();
+    for step in [
+        r#"antijoin(left=n,right=n,left-on=["id"],right-on=["id"])"#,
+        r#"group-min(from=n,keys=["file"],order="begin")"#,
+        "union(left=n,right=n)",
+        r#"source-matches(from=n,span="span",pattern="abc",output="hit")"#,
+        r#"group-count(from=n,keys=["file","role"],count="total")"#,
+    ] {
+        let query = format!(
+            r#"
+            let tree = select id, file, span, kind as role from "syntax-tree";
+            let n = span-bounds(from=tree,span="span",start-output="begin",end-output="finish");
+            let derived = {step};
+            let result = select file, role from derived where role = "no-such-kind";
+            emit result subject file key(role);"#
+        );
+        let result = service.judge(&cases::check_query(&query), &cases::sample_kinds());
+        assert!(
+            matches!(result, Err(PlanError::UnknownKind(_))),
+            "{step} {result:?}"
+        );
+    }
+}

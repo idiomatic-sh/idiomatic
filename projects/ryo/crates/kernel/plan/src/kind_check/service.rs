@@ -14,14 +14,16 @@ use ryo_operators::compare::types::PlanConstant;
 use ryo_operators::compare::types::PlanExpression;
 use ryo_operators::compare::types::PredicateOutcome;
 use ryo_operators::compare::types::SourceAlias;
-use ryo_operators::operands::types::{RowCondition, SelectedColumns};
+use ryo_operators::operands::types::{EdgeKeys, OutputColumn, RowCondition, SelectedColumns, Side};
 use ryo_operators::operator_catalog::types::OperatorCall;
 use ryo_operators::operator_catalog::types::SelectArguments;
+use ryo_operators::steps::types::{RelationInput, StepNumber};
 use ryo_relations::catalog::interface::CatalogServicePort;
 use ryo_relations::catalog::types::TreeReading;
 use ryo_relations::description::types::KindVocabularies;
 use ryo_relations::description::types::{FieldWord, KindWord};
 use ryo_ryoql::query_tokens::types::QueryView;
+use ryo_table::table::types::ColumnName;
 
 /// A catalog source that exposes a provider vocabulary.
 struct VocabularySource<'a> {
@@ -89,57 +91,120 @@ where
         KindVerdict::Known
     }
 
+    /// Only catalog tree readings introduce provider vocabulary.
+    fn base_columns(&self, base: RelationInput, relations: &[PlanRelation]) -> Columns<'static> {
+        let index = usize::try_from(u32::from(base)).unwrap_or(usize::MAX);
+        let Some(PlanRelation {
+            source: RelationSource::Catalog(relation),
+            ..
+        }) = relations.get(index)
+        else {
+            return Vec::new();
+        };
+        match self.catalog.tree_reading(*relation) {
+            TreeReading::Nodes => vec![NamedColumn {
+                name: KIND_COLUMN.into(),
+                column: VocabularyColumn::Kind,
+            }],
+            TreeReading::Edges => vec![NamedColumn {
+                name: FIELD_COLUMN.into(),
+                column: VocabularyColumn::Field,
+            }],
+            TreeReading::Places | TreeReading::TokenLinks | TreeReading::Filled => Vec::new(),
+        }
+    }
+
     /// Collect all kind-column words compared by `steps` in written walk order.
     fn asked_kinds(&self, steps: &[OperatorCall], relations: &[PlanRelation]) -> Vec<AskedKind> {
         let mut found = Vec::new();
-        let mut outputs: Vec<Vec<(QueryView<'_>, VocabularyColumn)>> =
-            Vec::with_capacity(steps.len());
+        let mut outputs: Vec<Columns<'_>> = Vec::with_capacity(steps.len());
         for step in steps {
             let mut columns = Vec::new();
-            if let OperatorCall::Base(input) = step {
-                let index = usize::try_from(u32::from(*input)).unwrap_or(usize::MAX);
-                if let Some(PlanRelation {
-                    source: RelationSource::Catalog(relation),
-                    ..
-                }) = relations.get(index)
-                {
-                    match self.catalog.tree_reading(*relation) {
-                        TreeReading::Nodes => {
-                            columns.push((KIND_COLUMN.into(), VocabularyColumn::Kind));
-                        }
-                        TreeReading::Edges => {
-                            columns.push((FIELD_COLUMN.into(), VocabularyColumn::Field));
-                        }
-                        TreeReading::Places | TreeReading::TokenLinks | TreeReading::Filled => {}
-                    }
+            match step {
+                OperatorCall::Base(base) => columns = self.base_columns(*base, relations),
+                OperatorCall::Select(select) => {
+                    columns = selected(select, &outputs, &mut found);
                 }
-            }
-            if let OperatorCall::Select(select) = step {
-                let mut sources = Vec::new();
-                for source in &select.sources {
-                    if let Some(input) = outputs.get(usize::from(source.step)) {
-                        sources.extend(input.iter().map(|&(name, column)| VocabularySource {
-                            alias: &source.alias,
-                            name,
-                            column,
-                        }));
-                    }
-                }
-                if let RowCondition::Tested(condition) = &select.condition {
-                    walk_expression(condition.as_ref(), select, &sources, &mut found);
-                }
-                match &select.columns {
-                    SelectedColumns::All => {
-                        columns.extend(sources.iter().map(|source| (source.name, source.column)));
-                    }
-                    SelectedColumns::Items(items) => {
-                        for item in items.as_ref() {
-                            if let Some(column) = vocabulary_column(&item.value, select, &sources) {
-                                columns.push((item.name.as_ref().into(), column));
+                OperatorCall::Rows(_) => {}
+                OperatorCall::Union(args) => {
+                    for source in [args.left, args.right].iter().chain(&args.extra) {
+                        for column in input(&outputs, *source) {
+                            if !columns.contains(&column) {
+                                columns.push(column);
                             }
                         }
                     }
                 }
+                OperatorCall::AsOf(args) => {
+                    columns = joined(&outputs, args.left, args.right, &args.output);
+                }
+                OperatorCall::OrderedMatch(args) => {
+                    columns = joined(&outputs, args.left, args.right, &args.output);
+                }
+                OperatorCall::GroupCount(args) => {
+                    columns = project(&outputs, args.from, &args.keys);
+                }
+                OperatorCall::GroupDigest(args) => {
+                    columns = project(&outputs, args.from, &args.keys);
+                }
+                OperatorCall::Project(args) => {
+                    columns = project(&outputs, args.from, &args.columns);
+                }
+                OperatorCall::Closure(args) | OperatorCall::Follow(args) => {
+                    if let EdgeKeys::Written(keys) = &args.keys {
+                        columns = project(&outputs, args.edges, keys);
+                    }
+                    columns.extend(project(
+                        &outputs,
+                        args.edges,
+                        [&args.source, &args.destination],
+                    ));
+                }
+                OperatorCall::Cycles(args) => {
+                    columns = project(&outputs, args.edges, [&args.source, &args.destination]);
+                }
+                OperatorCall::OrderedDfs(args) => {
+                    columns = project(&outputs, args.from, args.keys.iter().chain([&args.root]));
+                    columns.extend(project(
+                        &outputs,
+                        args.edges,
+                        [&args.source, &args.destination, &args.edge],
+                    ));
+                }
+                OperatorCall::Worklist(args) => {
+                    columns = project(
+                        &outputs,
+                        args.from,
+                        args.root_keys.iter().chain([&args.root]),
+                    );
+                    columns.extend(project(
+                        &outputs,
+                        args.edges,
+                        [&args.source, &args.destination, &args.before],
+                    ));
+                }
+                OperatorCall::Antijoin(args) => columns.extend(input(&outputs, args.left)),
+                OperatorCall::Difference(args) | OperatorCall::Intersection(args) => {
+                    columns.extend(input(&outputs, args.left));
+                }
+                OperatorCall::GroupMin(args) | OperatorCall::GroupMax(args) => {
+                    columns.extend(input(&outputs, args.from));
+                }
+                OperatorCall::Axis(args) => columns.extend(input(&outputs, args.from)),
+                OperatorCall::Capture(args) => columns.extend(input(&outputs, args.from)),
+                OperatorCall::Extend(args) => columns.extend(input(&outputs, args.from)),
+                OperatorCall::FitsRendered(args) => columns.extend(input(&outputs, args.from)),
+                OperatorCall::GroupOrdinal(args) => columns.extend(input(&outputs, args.from)),
+                OperatorCall::Order(args) => columns.extend(input(&outputs, args.from)),
+                OperatorCall::Prefixes(args) => columns.extend(input(&outputs, args.from)),
+                OperatorCall::Rank(args) => columns.extend(input(&outputs, args.from)),
+                OperatorCall::RenderSyntax(args) => columns.extend(input(&outputs, args.from)),
+                OperatorCall::Replace(args) => columns.extend(input(&outputs, args.from)),
+                OperatorCall::SourceMatches(args) => columns.extend(input(&outputs, args.from)),
+                OperatorCall::SpanBetween(args) => columns.extend(input(&outputs, args.from)),
+                OperatorCall::SpanBounds(args) => columns.extend(input(&outputs, args.from)),
+                OperatorCall::SubtreeClass(args) => columns.extend(input(&outputs, args.from)),
+                OperatorCall::Words(args) => columns.extend(input(&outputs, args.from)),
             }
             outputs.push(columns);
         }
@@ -202,6 +267,110 @@ where
         self.instruments.leave(start, &[]);
         verdict
     }
+}
+
+/// Provenance retained by a projected column.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct NamedColumn<'a> {
+    /// Name visible to the next operator.
+    name: QueryView<'a>,
+    /// Source vocabulary of the values.
+    column: VocabularyColumn,
+}
+
+/// Vocabulary-bearing names in a step's output.
+type Columns<'a> = Vec<NamedColumn<'a>>;
+
+/// Borrow vocabulary entries produced by the referenced step.
+fn input<'a, 'b>(
+    outputs: &'b [Columns<'a>],
+    step: StepNumber,
+) -> impl Iterator<Item = NamedColumn<'a>> + 'b {
+    outputs
+        .get(usize::from(step))
+        .into_iter()
+        .flatten()
+        .copied()
+}
+
+/// Walk the condition before replacing the source names with projected aliases.
+fn selected<'a>(
+    select: &'a SelectArguments,
+    outputs: &[Columns<'a>],
+    found: &mut Vec<AskedKind>,
+) -> Columns<'a> {
+    let mut columns = Vec::new();
+    let mut sources = Vec::new();
+    for source in &select.sources {
+        sources.extend(
+            input(outputs, source.step).map(|NamedColumn { name, column }| VocabularySource {
+                alias: &source.alias,
+                name,
+                column,
+            }),
+        );
+    }
+    if let RowCondition::Tested(condition) = &select.condition {
+        walk_expression(condition.as_ref(), select, &sources, found);
+    }
+    match &select.columns {
+        SelectedColumns::All => {
+            columns.extend(sources.iter().map(|source| NamedColumn {
+                name: source.name,
+                column: source.column,
+            }));
+        }
+        SelectedColumns::Items(items) => {
+            for item in items.as_ref() {
+                if let Some(column) = vocabulary_column(&item.value, select, &sources) {
+                    columns.push(NamedColumn {
+                        name: item.name.as_ref().into(),
+                        column,
+                    });
+                }
+            }
+        }
+    }
+    columns
+}
+
+/// Only retained names carry a vocabulary across a projection or aggregation.
+fn project<'a>(
+    outputs: &[Columns<'a>],
+    step: StepNumber,
+    names: impl IntoIterator<Item = &'a ColumnName>,
+) -> Columns<'a> {
+    let mut result = Vec::new();
+    for name in names {
+        result
+            .extend(input(outputs, step).filter(|entry| <&str>::from(entry.name) == name.as_ref()));
+    }
+    result
+}
+
+/// Ordered joins write explicit aliases from either side.
+fn joined<'a>(
+    outputs: &[Columns<'a>],
+    left: StepNumber,
+    right: StepNumber,
+    names: &'a [OutputColumn],
+) -> Columns<'a> {
+    let mut result = Vec::new();
+    for output in names {
+        let source = match output.side {
+            Side::Left => left,
+            Side::Right => right,
+        };
+        for NamedColumn { name, column } in input(outputs, source) {
+            if <&str>::from(name) == output.column.as_ref() {
+                result.push(NamedColumn {
+                    name: output.name.as_ref().into(),
+                    column,
+                });
+            }
+        }
+    }
+    result
 }
 
 /// Resolve a column only on a catalog node or edge source.

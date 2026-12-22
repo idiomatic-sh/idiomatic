@@ -3,10 +3,10 @@ use instrumentation::Off;
 use ryo_replay::{
     Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
 };
-use ryo_ryoql::pattern::types::PatternLibrary;
+use ryo_ryoql::pattern::types::{PatternError, PatternLibrary};
 use ryo_ryoql::{
     pattern::{self, interface::PatternServicePort as _, types::MatchRule},
-    query_tokens::{self, types::ByteOffset},
+    query_tokens,
 };
 /// One independently selected service replay.
 pub(crate) struct PatternReplay;
@@ -14,7 +14,7 @@ impl ReplayCase<RecordingKit> for PatternReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.pattern");
     type Prepared = (String, RecordingKit);
     type Expected = String;
-    type Output<'a> = Result<MatchRule, ByteOffset>;
+    type Output<'a> = Result<MatchRule, PatternError>;
     fn prepare(
         capture: &Capture,
         kit: RecordingKit,

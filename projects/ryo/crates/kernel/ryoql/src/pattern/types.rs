@@ -1,5 +1,5 @@
 //! Structural patterns retain scope and cardinality instead of relation names.
-use crate::query_tokens::types::{QueryText, WordText};
+use crate::query_tokens::types::{ByteOffset, QueryText, WordText};
 use ryo_relations::cells::types::Integer;
 use std::collections::BTreeMap;
 
@@ -181,3 +181,12 @@ pub struct StepDefinition {
 /// Closed catalog of standalone pattern and step declarations.
 #[derive(Clone, Debug, Default)]
 pub struct PatternLibrary(pub BTreeMap<WordText, QueryText>);
+
+/// Location of a structural grammar error in its own document.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PatternError {
+    /// Byte offset in the rule.
+    Rule(ByteOffset),
+    /// Module identifier and byte offset in its declaration.
+    Module(WordText, ByteOffset),
+}
