@@ -1256,6 +1256,7 @@ fn expression_compatibility_respects_cast_and_macro_boundaries() {
     let key = |text: &str| {
         worker.fact(
             &mut Default::default(),
+            "case.rs".into(),
             text.as_bytes().into(),
             SyntaxProperty::ExpressionKey,
         )
@@ -1310,6 +1311,7 @@ fn expression_structure_and_effects() -> Value {
     let key = |text: &str| {
         worker.fact(
             &mut Default::default(),
+            "case.rs".into(),
             text.as_bytes().into(),
             SyntaxProperty::ExpressionKey,
         )
@@ -1317,6 +1319,7 @@ fn expression_structure_and_effects() -> Value {
     let order = |text: &str| {
         let SyntaxValue::FloatOrder { key: value, .. } = worker.fact(
             &mut Default::default(),
+            "case.rs".into(),
             text.as_bytes().into(),
             SyntaxProperty::NumericOrder,
         ) else {
@@ -1336,6 +1339,7 @@ fn expression_structure_and_effects() -> Value {
     assert_eq!(
         worker.fact(
             &mut Default::default(),
+            "case.rs".into(),
             b"0.1bad".as_slice().into(),
             SyntaxProperty::NumericOrder
         ),
@@ -1350,6 +1354,7 @@ fn expression_structure_and_effects() -> Value {
         assert_eq!(
             worker.fact(
                 &mut Default::default(),
+                "case.rs".into(),
                 text.as_bytes().into(),
                 SyntaxProperty::ExpressionPure
             ),

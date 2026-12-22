@@ -156,6 +156,7 @@ fn check(service: &impl SyntaxServicePort) {
         .map(NameText::from)
         .collect::<Vec<_>>();
     let vocabulary = WalkVocabulary {
+        roots: vec!["program".into()],
         node_kinds: usize::from(ryo_language::kinds!(@count Node)).into(),
         kinds: WalkKinds(expected),
         fields:FieldNames("none alternate argument arguments attributes block body callee cases check-type children closing-element closing-fragment consequent constraint declaration declarations decorators default discriminant element-type element-types elements exported expr-name expression expressions extends extends-type false-type finalizer handler id implements imported index-type init initializer key label left literal local members meta module-reference name name-type namespace object object-type opening-element opening-fragment operator options param parameter parameter-name parameters params properties property qualifier quasi quasis return-type right source specifiers super-class super-type-arguments tag test true-type type-annotation type-arguments type-name type-parameter type-parameters types update value".split_whitespace().map(NameText::from).collect()),

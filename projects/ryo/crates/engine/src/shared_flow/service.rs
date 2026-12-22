@@ -3,8 +3,8 @@ use super::concepts::directives::interface::DirectivesServicePort;
 use super::concepts::flow_reachability::interface::FlowReachabilityServicePort;
 use super::interface::SharedFlowServicePort;
 use super::schema::{
-    DirectiveBatch, FactStorage, FileLocations, GuardEvaluation, Projections, SpellingCatalog,
-    WindowMaximum,
+    DirectiveBatch, FactDomain, FactStorage, FileLocations, GuardEvaluation, ItemText, Projections,
+    SpellingCatalog, WindowMaximum,
 };
 use crate::anchor_match::interface::AnchorMatchServicePort;
 use crate::anchor_match::interface::AnchorSinkServicePort as _;
@@ -96,6 +96,7 @@ where
     fn read(
         &self,
         cache: &mut SpellingCatalog<W::Storage>,
+        file: NameText<'_>,
         bytes: &SourceBytes,
         property: SyntaxProperty,
     ) -> SyntaxValue
@@ -110,7 +111,9 @@ where
         {
             return value.clone();
         }
-        let value = self.worker.fact(&mut cache.storage, bytes.into(), property);
+        let value = self
+            .worker
+            .fact(&mut cache.storage, file, bytes.into(), property);
         let size = bytes.len()
             + size_of::<Box<SourceBytes>>()
             + size_of::<SyntaxValue>()
@@ -261,8 +264,9 @@ where
                     .ok_or(WalkError::Library)?
                     .clone()
             } else {
-                self.read(catalog, bytes, property)
+                self.read(catalog, locations.file.file, bytes, property)
             };
+            let FactDomain = FactDomain::try_from((property, &fact))?;
             if let MatchValue::Path(query) = &guard.condition.right {
                 let SyntaxValue::Number(index) = fact else {
                     return Ok(false);
@@ -320,6 +324,8 @@ where
     {
         let mut output = Projections::default();
         let mut catalog = self.catalog.borrow_mut();
+        catalog.entries.clear();
+        catalog.size = 0;
         let mut values = Vec::new();
         let mut pending = Vec::new();
         let mut groups = BTreeMap::new();
@@ -723,7 +729,11 @@ fn expand(
             }
         }
         let mut projected = values.to_vec();
-        projected.push((slot, property, SyntaxValue::Text(item.key.to_string())));
+        projected.push((
+            slot,
+            property,
+            SyntaxValue::Text(ItemText::try_from((property, item))?.0),
+        ));
         pending.push((next, projected));
     }
 

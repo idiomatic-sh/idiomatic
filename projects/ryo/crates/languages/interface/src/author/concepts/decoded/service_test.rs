@@ -366,7 +366,7 @@ fn binary64_writer_preserves_negative_zero_and_reuses_the_worker_and_buffer() {
     );
     assert_eq!(
         *kit.0
-            .lock()
+            .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner),
         [point; 3],
         "one leaf per formatted value"

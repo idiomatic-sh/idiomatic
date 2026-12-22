@@ -272,6 +272,7 @@ fn check(service: &impl ValidationLanguagesServicePort) {
         ["alpha", "beta"]
             .into_iter()
             .map(|name| KindVocabulary {
+                roots: Vec::new(),
                 language: LanguageName::from(name.to_owned()),
                 kinds: Vec::new(),
                 fields: Vec::new(),

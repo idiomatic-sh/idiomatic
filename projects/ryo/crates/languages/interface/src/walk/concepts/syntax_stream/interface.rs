@@ -1,10 +1,10 @@
 //! Construction of provider sessions bound to engine visitors.
 use super::schema::SyntaxValue;
-use crate::SyntaxProperty;
 use crate::author::types::ByteSlice;
 use crate::connection::concepts::vocabulary::types::WalkVocabulary;
 use crate::walk::concepts::syntax_session::interface::SyntaxSessionServicePort;
 use crate::walk::concepts::syntax_visit::interface::SyntaxVisitServicePort;
+use crate::{NameText, SyntaxProperty};
 
 /// Byte compared before contextual decoding.
 type PrefixByte = u8;
@@ -25,10 +25,11 @@ pub trait SyntaxStreamServicePort: Sized {
     /// Bytes required to agree before the first context-dependent literal or comment.
     fn expression_prefix<'a>(&self, source: ByteSlice<'a>)
     -> impl Iterator<Item = PrefixByte> + 'a;
-    /// Read a fact from the original bytes of one surviving capture.
+    /// Read a fact from the original bytes of one surviving capture in its file's dialect.
     fn fact(
         &self,
         storage: &mut Self::Storage,
+        file: NameText<'_>,
         source: ByteSlice<'_>,
         property: SyntaxProperty,
     ) -> SyntaxValue;

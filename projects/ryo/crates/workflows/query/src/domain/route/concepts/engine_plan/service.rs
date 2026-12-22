@@ -24,6 +24,7 @@ use ryo_engine::scan::types::{
     ScanCounters, SelectionNumber, SyntaxGate,
 };
 use ryo_engine::screen::types::{Availability, Numbering, Offered, RelationOffer, ScreenLanguage};
+use ryo_language::NameText;
 use ryo_language::author::types::SourcePath;
 use ryo_language::connection::concepts::language_port::interface::LanguagePortServicePort;
 use ryo_language::connection::concepts::language_port::types::LanguageNumber;
@@ -41,9 +42,7 @@ use ryo_programs::load::types::{
 use ryo_relations::catalog::interface::CatalogServicePort;
 use ryo_relations::catalog::types::Class;
 use ryo_relations::description::interface::DescriptionServicePort;
-use ryo_relations::description::types::{
-    FieldWord, FixedName, KindVocabulary, KindWord, RelationName,
-};
+use ryo_relations::description::types::{KindVocabulary, RelationName};
 use ryo_ryoql::parse::types::RuleText;
 use ryo_ryoql::query_tokens::types::{QueryText, QueryView};
 use ryo_ryoql::ryo_ql_syntax::schema::QueryModuleCatalog;
@@ -210,6 +209,17 @@ impl<'a, P, L> From<(&'a P, &'a L)> for LanguagePlanReader<'a, P, L> {
     }
 }
 
+/// Own the grammar spellings in the linked vocabulary.
+fn vocabulary_words<W>(names: &[NameText<'static>]) -> Vec<W>
+where
+    W: From<String>,
+{
+    names
+        .iter()
+        .map(|word| W::from(<&str>::from(*word).to_owned()))
+        .collect()
+}
+
 impl<C, D, A, R, I, L> LanguagePlanServicePort
     for LanguagePlanReader<
         '_,
@@ -232,25 +242,11 @@ where
             let walk = reg.walk.as_ref();
             let vocab = walk.vocabulary();
             let kinds_vocab = KindVocabulary {
+                roots: vocabulary_words(&vocab.roots),
                 language: reg.identity.name.clone(),
-                kinds: vocab
-                    .kinds
-                    .0
-                    .iter()
-                    .map(|word| KindWord::from(<&str>::from(*word).to_owned()))
-                    .collect(),
-                fields: vocab
-                    .fields
-                    .0
-                    .iter()
-                    .map(|word| FieldWord::from(<&str>::from(*word).to_owned()))
-                    .collect(),
-                fixed: vocab
-                    .fixed
-                    .0
-                    .iter()
-                    .map(|word| FixedName::from(<&str>::from(*word).to_owned()))
-                    .collect(),
+                kinds: vocabulary_words(&vocab.kinds.0),
+                fields: vocabulary_words(&vocab.fields.0),
+                fixed: vocabulary_words(&vocab.fixed.0),
             };
             let projections = walk.projections();
             let project = reg.project.as_ref();

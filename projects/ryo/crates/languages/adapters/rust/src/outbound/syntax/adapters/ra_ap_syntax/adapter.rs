@@ -1,6 +1,5 @@
 //! Stream rust-analyzer events directly into the file writer bound for this visit.
-use super::constants::RUST_SOURCE_WORD_COLUMNS;
-use super::constants::{BOM, CONTEXTUAL};
+use super::constants::{BOM, CONTEXTUAL, RUST_SOURCE_WORD_COLUMNS};
 use ryo_language::walk::concepts::syntax_stream::schema::ScopedAnnotation;
 use ryo_language::walk::concepts::syntax_stream::schema::{CommentDemand, FileFacts};
 
@@ -13,17 +12,14 @@ use crate::domain::fields::interface::FieldsServicePort;
 use crate::domain::labels::types::{Field, Precedence};
 
 use crate::domain::syntax::types as syntax_types;
-use crate::domain::syntax::types::Directive;
-use crate::domain::syntax::types::{Kind, LexemeText, LiteralDecoder};
-use ra_ap_parser::TopEntryPoint;
-use ra_ap_parser::{LexedStr, Output, Step as ParserStep, StrStep};
+use crate::domain::syntax::types::{Directive, Kind, LexemeText, LiteralDecoder};
+use ra_ap_parser::{LexedStr, Output, Step as ParserStep, StrStep, TopEntryPoint};
 use ra_ap_syntax::SyntaxKind;
-use ra_ap_syntax::ast::Attr;
-use ra_ap_syntax::ast::{Expr, Meta, String as StringToken, TokenTree};
+use ra_ap_syntax::ast::{Attr, Expr, Meta, String as StringToken, TokenTree};
 use ra_ap_syntax::{AstToken as _, NodeOrToken, SyntaxElement, TextRange};
 use ryo_language::author::types::ByteSlice;
 use ryo_language::walk::concepts::syntax_session::interface::SyntaxSessionServicePort;
-use ryo_language::walk::concepts::syntax_stream::schema::{SyntaxItem, SyntaxValue};
+use ryo_language::walk::concepts::syntax_stream::schema::{SyntaxItem, SyntaxItemKey, SyntaxValue};
 use ryo_language::walk::concepts::syntax_visit::interface::SyntaxVisitServicePort;
 use ryo_language::walk::concepts::syntax_visit::schema::{ChildKinds, SyntaxNode};
 use ryo_language::{SyntaxAcceptance, SyntaxProperty, TokenDemand};
@@ -88,7 +84,15 @@ where
 {
     type Native<'a, F: FieldsServicePort + 'a, V: SyntaxVisitServicePort + 'a> =
         GrammarSyntaxSessionService<'a, Self, F, V>;
-    fn fact(&self, source: ByteSlice<'_>, property: SyntaxProperty) -> SyntaxValue {
+    fn fact(
+        &self,
+        file: NameText<'_>,
+        source: ByteSlice<'_>,
+        property: SyntaxProperty,
+    ) -> SyntaxValue {
+        if file.0.as_bytes().contains(&0) {
+            return SyntaxValue::Absent;
+        }
         let Ok(text) = std::str::from_utf8(source.into()) else {
             return SyntaxValue::Absent;
         };
@@ -694,7 +698,7 @@ fn leaf(
         }
     }
     Some(SyntaxItem {
-        key: key.into_boxed_str(),
+        key: SyntaxItemKey::Text(key.into_boxed_str()),
         span: ByteSpan {
             start: u32::from(range.start()).into(),
             end: u32::from(range.end()).into(),

@@ -1,7 +1,8 @@
 //! Unit tests for control-flow catalog vocabulary words and graph clearing.
 use super::interface::FlowServicePort;
+use crate::walk::concepts::syntax_stream::schema::FlowEdge;
 
-use super::types::{FlowEdgeKind, FlowStepKind};
+use super::types::FlowStepKind;
 use instrumentation::Off;
 
 #[test]
@@ -9,17 +10,7 @@ fn each_edge_kind_has_its_catalog_word() {
     check(&super::factory::new(Off));
 }
 fn check(service: &impl FlowServicePort) {
-    let kinds = [
-        FlowEdgeKind::Normal,
-        FlowEdgeKind::Jump,
-        FlowEdgeKind::Backedge,
-        FlowEdgeKind::Join,
-        FlowEdgeKind::Finalize,
-        FlowEdgeKind::NewFunction,
-        FlowEdgeKind::Unreachable,
-        FlowEdgeKind::ErrorExplicit,
-        FlowEdgeKind::ErrorImplicit,
-    ];
+    let kinds = [FlowEdge::Control, FlowEdge::Exception];
     let vocabulary = service;
     let words = kinds.map(|kind| {
         let measured = vocabulary.flow_edge_word(kind);
@@ -28,17 +19,7 @@ fn check(service: &impl FlowServicePort) {
     });
     assert_eq!(
         words,
-        [
-            "normal",
-            "jump",
-            "backedge",
-            "join",
-            "finalize",
-            "new-function",
-            "unreachable",
-            "error-explicit",
-            "error-implicit",
-        ],
+        ["control", "exception"],
         "edge kinds should match catalog spellings"
     );
 }

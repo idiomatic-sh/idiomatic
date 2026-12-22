@@ -171,7 +171,6 @@ fn requires_context(property: SyntaxProperty) -> Required {
         | SyntaxProperty::ScopeId
         | SyntaxProperty::FlowReachable
         | SyntaxProperty::FlowImplicitReturn
-        | SyntaxProperty::FlowExit
         | SyntaxProperty::PatternStatus
         | SyntaxProperty::PatternFlags
         | SyntaxProperty::PatternCharacter

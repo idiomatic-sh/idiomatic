@@ -100,6 +100,7 @@ impl<Q: TreeLookup, I: Instruments, C: Cells> SyntaxServicePort for SyntaxServic
 
     fn vocabulary(&self) -> WalkVocabulary {
         WalkVocabulary {
+            roots: vec![<&str>::from(Node::SourceFile).into()],
             node_kinds: usize::from(ryo_language::kinds!(@count Node)).into(),
             kinds: kind_names(&self.instruments),
             fields: FieldNames(Field::iter().map(NameText::from).collect()),

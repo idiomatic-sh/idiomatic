@@ -118,6 +118,8 @@ pub struct KindVocabularies(pub Vec<KindVocabulary>);
 /// Kind vocabulary in the description contract.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KindVocabulary {
+    /// Grammar productions that span an entire file.
+    pub roots: Vec<KindWord>,
     /// Language that owns these spellings.
     pub language: LanguageName,
     /// Node kinds recognized by this language.
@@ -231,7 +233,7 @@ pub(super) enum DescriptionPoint {
 }
 
 /// One catalog property requested on an already bound source range.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, strum::EnumCount, strum::EnumIter)]
 pub enum SyntaxProperty {
     /// Shape independent of source positions.
     ExpressionKey,
@@ -297,8 +299,6 @@ pub enum SyntaxProperty {
     FlowReachable,
     /// Whether the block exits implicitly.
     FlowImplicitReturn,
-    /// Exit category of the block.
-    FlowExit,
     /// Parse outcome of a pattern literal.
     PatternStatus,
     /// Flags of a pattern literal.

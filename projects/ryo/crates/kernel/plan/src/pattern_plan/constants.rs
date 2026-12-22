@@ -118,8 +118,6 @@ pub(super) const SCOPE_ID: &str = "scope_id";
 pub(super) const FLOW_REACHABLE: &str = "flow_reachable";
 /// Whether the block exits implicitly.
 pub(super) const FLOW_IMPLICIT_RETURN: &str = "flow_implicit_return";
-/// Exit category of the block.
-pub(super) const FLOW_EXIT: &str = "flow_exit";
 /// Parse outcome of a pattern literal.
 pub(super) const PATTERN_STATUS: &str = "pattern_status";
 /// Flags of a pattern literal.

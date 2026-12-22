@@ -66,6 +66,7 @@ fn validate_growth(bencher: Bencher<'_, '_>, size: u16) -> Result<(), ReplayErro
         });
     }
     let kinds = KindVocabularies(vec![KindVocabulary {
+        roots: Vec::new(),
         language: LanguageName::from(String::from("growth")),
         kinds: GROWTH_KINDS
             .iter()

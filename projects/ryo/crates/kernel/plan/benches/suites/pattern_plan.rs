@@ -28,6 +28,7 @@ impl ReplayCase<RecordingKit> for PatternPlanReplay {
             prepared: (
                 source,
                 KindVocabulary {
+                    roots: Vec::new(),
                     language: LanguageName::from(String::from("unit")),
                     kinds: vec![KindWord::from(String::from("root"))],
                     fields: Vec::new(),

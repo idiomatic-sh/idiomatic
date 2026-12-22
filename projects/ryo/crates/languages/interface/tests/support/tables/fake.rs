@@ -17,7 +17,7 @@ use ryo_table::table_write::interface::TableWriteServicePort as TableWrite;
 use ryo_table::tables::interface::TablesServicePort as StoreFactory;
 use ryo_table::tables::types::WorkerShare;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, OnceLock, RwLock, RwLockWriteGuard};
 
 mod factory;
 
@@ -31,9 +31,12 @@ pub(crate) fn fail_fake(message: &'static str) -> ! {
     panic!("{message}")
 }
 
-/// Locks `mutex` or fails loudly if poisoned.
-pub(crate) fn lock_mutex<'m, T>(mutex: &'m Mutex<T>, label: &'static str) -> MutexGuard<'m, T> {
-    match mutex.lock() {
+/// Locks `lock` or fails loudly if poisoned.
+pub(crate) fn write_lock<'m, T>(
+    lock: &'m RwLock<T>,
+    label: &'static str,
+) -> RwLockWriteGuard<'m, T> {
+    match lock.write() {
         Ok(guard) => guard,
         Err(_) => fail_fake(label),
     }
@@ -254,11 +257,11 @@ pub(crate) struct TestWriter<I: Instruments> {
     /// Logical row count written via `TableWrite::row` or `TableFill::column`.
     rows: usize,
     /// Shared shape registry for finishing without per-write `Shape` clones.
-    shapes: Arc<Mutex<Vec<Arc<Shape>>>>,
+    shapes: Arc<RwLock<Vec<Arc<Shape>>>>,
     /// Worker-local O(1) pool of recycled table shells.
-    pool: Arc<Mutex<Vec<Arc<Contents>>>>,
+    pool: Arc<RwLock<Vec<Arc<Contents>>>>,
     /// Worker-local O(1) pool of cleared column value buffers stored inside one `Contents` carrier.
-    buffers: Arc<Mutex<Contents>>,
+    buffers: Arc<RwLock<Contents>>,
     /// Measuring kit recording `store.fill.take` and `store.fill.column`.
     instruments: I,
 }
@@ -271,7 +274,7 @@ impl<I: Instruments> Drop for TestWriter<I> {
         }
         let mut cols = std::mem::take(&mut self.columns);
         if !cols.is_empty() {
-            let mut buffers = lock_mutex(&self.buffers, "TestWriter::drop buffers mutex poisoned");
+            let mut buffers = write_lock(&self.buffers, "TestWriter::drop buffers lock poisoned");
             for mut column in cols.drain(..) {
                 if column.capacity() > 0_usize {
                     column.clear();
@@ -284,9 +287,9 @@ impl<I: Instruments> Drop for TestWriter<I> {
         {
             slot.columns = cols;
             slot.rows = 0_usize;
-            lock_mutex(&self.pool, "TestWriter::drop pool mutex poisoned").push(handle);
+            write_lock(&self.pool, "TestWriter::drop pool lock poisoned").push(handle);
         } else if cols.capacity() > 0_usize {
-            lock_mutex(&self.pool, "TestWriter::drop pool mutex poisoned").push(Arc::new(
+            write_lock(&self.pool, "TestWriter::drop pool lock poisoned").push(Arc::new(
                 Contents {
                     shape: self.shape(),
                     columns: cols,
@@ -303,7 +306,10 @@ impl<I: Instruments> Drop for TestWriter<I> {
 impl<I: Instruments> TestWriter<I> {
     /// Returns the shared shape handle from the registry for `self.shape_id`.
     pub(crate) fn shape(&self) -> Arc<Shape> {
-        let shapes = lock_mutex(&self.shapes, "TestWriter::shape registry mutex poisoned");
+        let shapes = self
+            .shapes
+            .read()
+            .unwrap_or_else(|_| fail_fake("TestWriter::shape registry lock poisoned"));
         assert!(
             self.shape_id < shapes.len(),
             "prepared shape {} not found in registry (len {})",
@@ -318,7 +324,7 @@ impl<I: Instruments> TestWriter<I> {
     /// Publishes `cols` and `rows` into a recycled or fresh `TestTable`.
     pub(crate) fn publish_table(&mut self, cols: Vec<Vec<CellWord>>, rows: usize) -> TestTable {
         let candidate = self.recycled.take().or_else(|| {
-            lock_mutex(&self.pool, "TestWriter::publish_table pool mutex poisoned").pop()
+            write_lock(&self.pool, "TestWriter::publish_table pool lock poisoned").pop()
         });
         if let Some(mut handle) = candidate
             && let Some(slot) = Arc::get_mut(&mut handle)
@@ -341,7 +347,7 @@ impl<I: Instruments> TestWriter<I> {
 impl<I: Instruments> TableFill for TestWriter<I> {
     fn take(&mut self) -> CellColumn {
         let start = self.instruments.enter(POINT_FILL_TAKE);
-        let mut buf = lock_mutex(&self.buffers, "TableFill::take buffers mutex poisoned")
+        let mut buf = write_lock(&self.buffers, "TableFill::take buffers lock poisoned")
             .columns
             .pop()
             .unwrap_or_default();
@@ -464,11 +470,11 @@ fn empty_buffer_carrier() -> Contents {
 /// Worker-local pooled mock `Tables` store parameterized by `I: Instruments`.
 pub(crate) struct Store<I: Instruments> {
     /// Shared prepared shapes indexed by `PreparedShape` across factory and workers.
-    pub shapes: Arc<Mutex<Vec<Arc<Shape>>>>,
+    pub shapes: Arc<RwLock<Vec<Arc<Shape>>>>,
     /// Worker-local O(1) pool of recycled table shells.
-    pub pool: Arc<Mutex<Vec<Arc<Contents>>>>,
+    pub pool: Arc<RwLock<Vec<Arc<Contents>>>>,
     /// Worker-local O(1) pool of cleared column value buffers stored inside one `Contents` carrier.
-    pub buffers: Arc<Mutex<Contents>>,
+    pub buffers: Arc<RwLock<Contents>>,
     /// Measuring kit forwarded to `TestWriter` for `store.fill.*` observations.
     pub instruments: I,
 }
@@ -477,9 +483,9 @@ impl<I: Instruments> Store<I> {
     /// Creates a new pooled mock worker store wired with `instruments`.
     pub(crate) fn new(instruments: I) -> Self {
         Self {
-            shapes: Arc::new(Mutex::new(Vec::new())),
-            pool: Arc::new(Mutex::new(Vec::new())),
-            buffers: Arc::new(Mutex::new(empty_buffer_carrier())),
+            shapes: Arc::new(RwLock::new(Vec::new())),
+            pool: Arc::new(RwLock::new(Vec::new())),
+            buffers: Arc::new(RwLock::new(empty_buffer_carrier())),
             instruments,
         }
     }
@@ -487,7 +493,10 @@ impl<I: Instruments> Store<I> {
     /// Opens a `TestWriter` for `shape` with an optional row-capacity `room`.
     pub(crate) fn open_writer(&self, shape: PreparedShape, room: usize) -> TestWriter<I> {
         let width = {
-            let shapes = lock_mutex(&self.shapes, "Store::open_writer shape mutex poisoned");
+            let shapes = self
+                .shapes
+                .read()
+                .unwrap_or_else(|_| fail_fake("Store::open_writer shape lock poisoned"));
             assert!(
                 shape.0 < shapes.len(),
                 "prepared shape {} not found in registry (len {})",
@@ -499,7 +508,7 @@ impl<I: Instruments> Store<I> {
                 |entry| entry.as_ref().as_ref().len(),
             )
         };
-        let mut recycled = lock_mutex(&self.pool, "Store::open_writer pool mutex poisoned").pop();
+        let mut recycled = write_lock(&self.pool, "Store::open_writer pool lock poisoned").pop();
         let mut cols = if let Some(handle) = recycled.as_mut()
             && let Some(slot) = Arc::get_mut(handle)
         {
@@ -539,8 +548,8 @@ impl<I: Instruments> StoreFactory for Store<I> {
     fn worker(&self, _share: WorkerShare) -> Self {
         Self {
             shapes: Arc::clone(&self.shapes),
-            pool: Arc::new(Mutex::new(Vec::new())),
-            buffers: Arc::new(Mutex::new(empty_buffer_carrier())),
+            pool: Arc::new(RwLock::new(Vec::new())),
+            buffers: Arc::new(RwLock::new(empty_buffer_carrier())),
             instruments: self.instruments.clone(),
         }
     }

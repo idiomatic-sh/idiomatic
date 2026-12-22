@@ -827,6 +827,7 @@ impl WalkEngine for DummyWalkEngine {
 
     fn vocabulary(&self) -> WalkVocabulary {
         WalkVocabulary {
+            roots: Vec::new(),
             node_kinds: 0_usize.into(),
             kinds: WalkKinds(Vec::new()),
             fields: FieldNames(Vec::new()),
@@ -853,6 +854,7 @@ fn make_language() -> TestLanguage {
     let connection = test_connection();
     let linked = LinkedLanguage {
         vocabulary: KindVocabulary {
+            roots: Vec::new(),
             language: LanguageName::from("unsupported-lang".to_owned()),
             kinds: Vec::new(),
             fields: Vec::new(),

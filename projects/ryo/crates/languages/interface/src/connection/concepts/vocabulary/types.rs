@@ -48,6 +48,8 @@ pub struct FieldNames(pub Vec<NameText<'static>>);
 /// Static names declared once for a language: kinds, fields, and fixed words.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WalkVocabulary {
+    /// Grammar productions that span an entire file.
+    pub roots: Vec<NameText<'static>>,
     /// Width of the leading grammar node range. Text-bearing property leaves are classified separately.
     pub node_kinds: Count,
     /// Grammar kinds indexed by `KindBits`.

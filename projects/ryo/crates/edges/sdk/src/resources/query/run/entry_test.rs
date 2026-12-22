@@ -1404,6 +1404,7 @@ impl<K: Instruments, Words: InternServicePort<Instruments = K>> Fillers for Mini
 
     fn vocabulary(&self) -> WalkVocabulary {
         WalkVocabulary {
+            roots: Vec::new(),
             node_kinds: 0_usize.into(),
             kinds: WalkKinds(vec![
                 NameText::from("blank"),
@@ -1620,6 +1621,7 @@ macro_rules! impl_named_stub_walk {
             }
             fn vocabulary(&self) -> WalkVocabulary {
                 WalkVocabulary {
+                    roots: Vec::new(),
                     node_kinds: 0_usize.into(),
                     kinds: WalkKinds(vec![NameText::from("blank")]),
                     fields: FieldNames(vec![NameText::from("")]),

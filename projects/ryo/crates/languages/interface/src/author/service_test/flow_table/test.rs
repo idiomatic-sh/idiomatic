@@ -2,12 +2,13 @@
 use super::fixtures;
 use crate::author::concepts::builders::interface::BuildersServicePort as _;
 use crate::author::types_test::author_fixture;
+use crate::walk::concepts::syntax_stream::schema::FlowEdge;
 use instrumentation::Off;
 
 use crate::author::concepts::element_reads::types::{Elements, TableBuilder};
 use crate::author::concepts::flow::types::{
-    BlockNumber, EdgeOrdinal, FlowBlockFact, FlowEdgeFact, FlowEdgeKind, FlowMemberFact,
-    FlowStepFact, FlowStepKind, StepOrdinal,
+    BlockNumber, EdgeOrdinal, FlowBlockFact, FlowEdgeFact, FlowMemberFact, FlowStepFact,
+    FlowStepKind, StepOrdinal,
 };
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::ByteSlice;
@@ -34,13 +35,13 @@ fn write_sample_graph(builder: &mut TableBuilder<'_>) -> [BlockNumber; 3] {
         FlowEdgeFact {
             source: BlockNumber::from(0_u32),
             target: BlockNumber::from(2_u32),
-            kind: FlowEdgeKind::Jump,
+            kind: FlowEdge::Control,
             ordinal: EdgeOrdinal::from(0_u32),
         },
         FlowEdgeFact {
             source: BlockNumber::from(2_u32),
             target: BlockNumber::from(1_u32),
-            kind: FlowEdgeKind::Backedge,
+            kind: FlowEdge::Exception,
             ordinal: EdgeOrdinal::from(1_u32),
         },
     ];
@@ -105,7 +106,7 @@ fn blocks_are_numbered_from_zero_in_the_order_given() {
     assert_eq!(graph.members.len(), 2_usize, "two members stored");
     assert_eq!(
         graph.edges.get(1_usize).map(|edge| edge.kind),
-        Some(FlowEdgeKind::Backedge),
+        Some(FlowEdge::Exception),
         "edge ordering and kinds are preserved"
     );
     assert_eq!(

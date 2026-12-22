@@ -2,8 +2,8 @@
 use super::interface::FlowReachabilityServicePort;
 use crate::pack_compile::schema::Capture;
 use instrumentation::Off;
-use ryo_language::author::concepts::flow::types::FlowEdgeKind;
 use ryo_language::connection::errors::WalkError;
+use ryo_language::walk::concepts::syntax_stream::schema::FlowEdge;
 use ryo_language::walk::concepts::syntax_stream::schema::{FileFlow, FlowBlock, FlowEnd, FlowSite};
 use ryo_language::{ByteSpan, Flag};
 use ryo_ryoql::pattern::types::{InstructionSelector, OccurrenceTest, PathQuery, WitnessSelection};
@@ -95,10 +95,7 @@ fn ignores_independent_entries_and_terminates_on_cycles() {
         sites: vec![],
         blocks: vec![block(FlowEnd::Open), block(FlowEnd::Implicit)],
     };
-    graph.blocks[0].edges = vec![
-        (FlowEdgeKind::Normal, 0_usize.into()),
-        (FlowEdgeKind::NewFunction, 1_usize.into()),
-    ];
+    graph.blocks[0].edges = vec![(FlowEdge::Control, 0_usize.into())];
     assert_eq!(
         evaluator.paths(&graph, 0_usize.into(), &PathQuery::Void, owner),
         Ok(vec![])
@@ -114,7 +111,7 @@ fn owner() -> Capture {
     }
 }
 
-fn block(end: FlowEnd, edges: &[(FlowEdgeKind, usize)]) -> FlowBlock {
+fn block(end: FlowEnd, edges: &[(FlowEdge, usize)]) -> FlowBlock {
     FlowBlock {
         reachable: Flag::Raised,
         end,
@@ -173,10 +170,10 @@ fn branch_order_cannot_turn_an_alternative_into_a_repeat() {
         blocks: vec![
             block(
                 FlowEnd::Open,
-                &[(FlowEdgeKind::Jump, 1), (FlowEdgeKind::Normal, 2)],
+                &[(FlowEdge::Control, 1), (FlowEdge::Control, 2)],
             ),
-            block(FlowEnd::Open, &[(FlowEdgeKind::Normal, 3)]),
-            block(FlowEnd::Open, &[(FlowEdgeKind::Normal, 3)]),
+            block(FlowEnd::Open, &[(FlowEdge::Control, 3)]),
+            block(FlowEnd::Open, &[(FlowEdge::Control, 3)]),
             block(FlowEnd::Implicit, &[]),
         ],
     };
@@ -202,12 +199,12 @@ fn while_can_skip_and_do_while_must_enter_but_both_can_repeat() {
     let mut graph = FileFlow {
         sites: vec![],
         blocks: vec![
-            block(FlowEnd::Open, &[(FlowEdgeKind::Normal, 1)]),
+            block(FlowEnd::Open, &[(FlowEdge::Control, 1)]),
             block(
                 FlowEnd::Open,
-                &[(FlowEdgeKind::Jump, 2), (FlowEdgeKind::Normal, 3)],
+                &[(FlowEdge::Control, 2), (FlowEdge::Control, 3)],
             ),
-            block(FlowEnd::Open, &[(FlowEdgeKind::Backedge, 1)]),
+            block(FlowEnd::Open, &[(FlowEdge::Control, 1)]),
             block(FlowEnd::Implicit, &[]),
         ],
     };
@@ -226,13 +223,10 @@ fn catch_observes_the_entry_and_finally_joins_both_completions() {
         blocks: vec![
             block(
                 FlowEnd::Open,
-                &[
-                    (FlowEdgeKind::ErrorExplicit, 1),
-                    (FlowEdgeKind::Finalize, 2),
-                ],
+                &[(FlowEdge::Exception, 1), (FlowEdge::Control, 2)],
             ),
-            block(FlowEnd::Open, &[(FlowEdgeKind::Finalize, 2)]),
-            block(FlowEnd::Open, &[(FlowEdgeKind::Join, 3)]),
+            block(FlowEnd::Open, &[(FlowEdge::Control, 2)]),
+            block(FlowEnd::Open, &[(FlowEdge::Control, 3)]),
             block(FlowEnd::Empty, &[]),
         ],
     };
@@ -253,7 +247,7 @@ fn before_stops_at_the_boundary_but_follows_the_uncompleted_exception_edge() {
     let mut graph = FileFlow {
         sites: vec![],
         blocks: vec![
-            block(FlowEnd::Open, &[(FlowEdgeKind::Normal, 1)]),
+            block(FlowEnd::Open, &[(FlowEdge::Control, 1)]),
             block(FlowEnd::Implicit, &[]),
         ],
     };
@@ -265,7 +259,6 @@ fn before_stops_at_the_boundary_but_follows_the_uncompleted_exception_edge() {
         vec!["read".to_owned().into()],
         "call".to_owned().into(),
         "callee".to_owned().into(),
-        vec![],
     );
     let before = |file: &FileFlow| {
         super::factory::new(Off)
@@ -275,7 +268,7 @@ fn before_stops_at_the_boundary_but_follows_the_uncompleted_exception_edge() {
     assert_eq!(before(&graph), vec![]);
     graph.blocks[0]
         .edges
-        .push((FlowEdgeKind::ErrorExplicit, 1_usize.into()));
+        .push((FlowEdge::Exception, 1_usize.into()));
     assert_eq!(before(&graph), [region()]);
     let _edge = graph.blocks[0].edges.pop();
     graph.sites[0].kind = "read";
@@ -287,7 +280,7 @@ fn throw_after_completion_carries_the_repeat_into_the_handler() {
     let mut graph = FileFlow {
         sites: vec![],
         blocks: vec![
-            block(FlowEnd::Throw, &[(FlowEdgeKind::ErrorExplicit, 1)]),
+            block(FlowEnd::Throw, &[(FlowEdge::Exception, 1)]),
             block(FlowEnd::Implicit, &[]),
         ],
     };
@@ -303,12 +296,12 @@ fn before_includes_conditional_operands_but_excludes_deferred_bodies() {
     let mut graph = FileFlow {
         sites: vec![],
         blocks: vec![
-            block(FlowEnd::Open, &[(FlowEdgeKind::Normal, 1)]),
+            block(FlowEnd::Open, &[(FlowEdge::Control, 1)]),
             block(
                 FlowEnd::Open,
-                &[(FlowEdgeKind::Jump, 2), (FlowEdgeKind::Normal, 3)],
+                &[(FlowEdge::Control, 2), (FlowEdge::Control, 3)],
             ),
-            block(FlowEnd::Open, &[(FlowEdgeKind::Normal, 3)]),
+            block(FlowEnd::Open, &[(FlowEdge::Control, 3)]),
             block(FlowEnd::Implicit, &[]),
         ],
     };
@@ -324,14 +317,13 @@ fn before_includes_conditional_operands_but_excludes_deferred_bodies() {
         vec!["read".to_owned().into()],
         "call".to_owned().into(),
         "callee".to_owned().into(),
-        vec![],
     );
     let evaluator = super::factory::new(Off);
     assert_eq!(
         evaluator.paths(&graph, 0_usize.into(), &query, owner()),
         Ok(vec![region()])
     );
-    graph.blocks[1].edges[0].0 = FlowEdgeKind::NewFunction;
+    let _deferred = graph.blocks[1].edges.remove(0);
     assert_eq!(
         evaluator.paths(&graph, 0_usize.into(), &query, owner()),
         Ok(vec![])
@@ -376,5 +368,66 @@ fn one_instruction_projects_all_witnesses_once_in_completion_order() {
     assert_eq!(
         evaluator.paths(&graph, 0_usize.into(), &repeated, owner()),
         Ok(vec![graph.sites[3].span, graph.sites[5].span])
+    );
+}
+
+#[test]
+fn before_reaches_handlers_and_finalizers_with_explicit_errors() {
+    let query = PathQuery::Before(
+        vec!["read".to_owned().into()],
+        "call".to_owned().into(),
+        "callee".to_owned().into(),
+    );
+    let evaluator = super::factory::new(Off);
+    for target in [1, 2, 3] {
+        let mut graph = FileFlow {
+            sites: vec![],
+            blocks: vec![
+                block(
+                    FlowEnd::Open,
+                    &[(FlowEdge::Exception, 1), (FlowEdge::Control, 2)],
+                ),
+                block(FlowEnd::Open, &[(FlowEdge::Control, 3)]),
+                block(FlowEnd::Implicit, &[]),
+                block(FlowEnd::Implicit, &[]),
+            ],
+        };
+        let _read = occurrence(&mut graph, target, "read");
+        assert_eq!(
+            evaluator.paths(&graph, 0_usize.into(), &query, owner()),
+            Ok(vec![region()])
+        );
+    }
+}
+
+#[test]
+fn before_follows_a_caught_throw_and_void_checks_the_handler_exit() {
+    let mut graph = FileFlow {
+        sites: vec![],
+        blocks: vec![
+            block(FlowEnd::Throw, &[(FlowEdge::Exception, 1)]),
+            block(FlowEnd::Value, &[]),
+        ],
+    };
+    let _read = occurrence(&mut graph, 1, "read");
+    let query = PathQuery::Before(
+        vec!["read".to_owned().into()],
+        "call".to_owned().into(),
+        "callee".to_owned().into(),
+    );
+    let evaluator = super::factory::new(Off);
+    assert_eq!(
+        evaluator.paths(&graph, 0_usize.into(), &query, owner()),
+        Ok(vec![region()])
+    );
+    graph.blocks[0].end = FlowEnd::Open;
+    assert_eq!(
+        evaluator.paths(&graph, 0_usize.into(), &PathQuery::Void, owner()),
+        Ok(vec![])
+    );
+    graph.blocks[1].end = FlowEnd::Empty;
+    assert_eq!(
+        evaluator.paths(&graph, 0_usize.into(), &PathQuery::Void, owner()),
+        Ok(vec![region()])
     );
 }

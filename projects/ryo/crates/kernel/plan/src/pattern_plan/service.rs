@@ -1,7 +1,7 @@
 //! Bind structural patterns to a single provider's closed vocabulary.
 use super::constants as words;
 use super::interface::PatternPlanServicePort;
-use super::schema::ScalarDomain;
+use super::schema::{DescendantScans, ScalarDomain};
 use super::types::{
     CaptureMode, Comparison, EdgePath, EmissionPolicy, MatchClause, MatchCondition, MatchElement,
     MatchExtent, MatchPlan, MatchProperty, MatchValue, Navigation, PatternFault, PolicyRequest,
@@ -82,15 +82,79 @@ where
             }
         }
         let bind = |clause: &WrittenClause| bind_clause(&rule, clause, vocabulary, node_count);
-        Ok(MatchPlan {
+        let plan = MatchPlan {
             first: bind(&rule.first)?,
             alternatives: rule
                 .alternatives
                 .iter()
                 .map(bind)
                 .collect::<Result<_, _>>()?,
-        })
+        };
+        for clause in std::iter::once(&plan.first).chain(&plan.alternatives) {
+            let _scans = DescendantScans::try_from((&clause.root, vocabulary))?;
+        }
+        Ok(plan)
     }
+}
+
+/// Bind a closed grammar or catalog column.
+fn property(word: &WordText) -> Result<MatchProperty, PatternFault> {
+    Ok(match word.as_ref() {
+        words::TEXT | words::SOURCE => MatchProperty::Text,
+        words::LINE | words::START_LINE => MatchProperty::Line,
+        words::END_LINE => MatchProperty::EndLine,
+        words::START => MatchProperty::Start,
+        words::END => MatchProperty::End,
+        words::COLUMN => MatchProperty::Column,
+        words::EXPRESSION_KEY => MatchProperty::Fact(SyntaxProperty::ExpressionKey),
+        words::EXPRESSION_PURE => MatchProperty::Fact(SyntaxProperty::ExpressionPure),
+        words::NUMERIC_RADIX => MatchProperty::Fact(SyntaxProperty::NumericRadix),
+        words::NUMERIC_VALUE => MatchProperty::Fact(SyntaxProperty::NumericValue),
+        words::NUMERIC_DIGITS => MatchProperty::Fact(SyntaxProperty::NumericDigits),
+        words::NUMERIC_SUFFIX => MatchProperty::Fact(SyntaxProperty::NumericSuffix),
+        words::NUMERIC_FLOAT => MatchProperty::Fact(SyntaxProperty::NumericFloat),
+        words::NUMERIC_INTEGER_GROUP => MatchProperty::Fact(SyntaxProperty::NumericIntegerGroup),
+        words::NUMERIC_FRACTION_GROUP => MatchProperty::Fact(SyntaxProperty::NumericFractionGroup),
+        words::NUMERIC_INTEGER_LENGTH => MatchProperty::Fact(SyntaxProperty::NumericIntegerLength),
+        words::NUMERIC_FRACTION_LENGTH => {
+            MatchProperty::Fact(SyntaxProperty::NumericFractionLength)
+        }
+        words::RANGE_END => MatchProperty::Fact(SyntaxProperty::RangeEnd),
+        words::NUMERIC_ORDER => MatchProperty::Fact(SyntaxProperty::NumericOrder),
+        words::RANGE_START => MatchProperty::Fact(SyntaxProperty::RangeStart),
+        words::NUMERIC_WIDTH => MatchProperty::Fact(SyntaxProperty::NumericWidth),
+        words::STATIC_NAME => MatchProperty::Fact(SyntaxProperty::StaticName),
+        words::NUMERIC_EXACT => MatchProperty::Fact(SyntaxProperty::NumericExact),
+        words::STRING_DECODED => MatchProperty::Fact(SyntaxProperty::StringDecoded),
+        words::STRING_RAW => MatchProperty::Fact(SyntaxProperty::StringRaw),
+        words::STRING_ESCAPED => MatchProperty::Fact(SyntaxProperty::StringEscaped),
+        words::FILE => MatchProperty::File,
+        words::BINDING_ID => MatchProperty::Fact(SyntaxProperty::BindingId),
+        words::BINDING_KIND => MatchProperty::Fact(SyntaxProperty::BindingKind),
+        words::BINDING_STATE => MatchProperty::Fact(SyntaxProperty::BindingState),
+        words::BINDING_ACCESS => MatchProperty::Fact(SyntaxProperty::BindingAccess),
+        words::BINDING_READS => MatchProperty::Fact(SyntaxProperty::BindingReads),
+        words::BINDING_WRITES => MatchProperty::Fact(SyntaxProperty::BindingWrites),
+        words::SCOPE_ID => MatchProperty::Fact(SyntaxProperty::ScopeId),
+        words::FLOW_REACHABLE => MatchProperty::Fact(SyntaxProperty::FlowReachable),
+        words::FLOW_IMPLICIT_RETURN => MatchProperty::Fact(SyntaxProperty::FlowImplicitReturn),
+        words::PATTERN_STATUS => MatchProperty::Fact(SyntaxProperty::PatternStatus),
+        words::PATTERN_FLAGS => MatchProperty::Fact(SyntaxProperty::PatternFlags),
+        words::PATTERN_CHARACTER => MatchProperty::Fact(SyntaxProperty::PatternCharacter),
+        words::PATTERN_CLASS => MatchProperty::Fact(SyntaxProperty::PatternClass),
+        words::BINDING_DEPTH => MatchProperty::Fact(SyntaxProperty::BindingDepth),
+        words::BINDING_VALUE_READS => MatchProperty::Fact(SyntaxProperty::BindingValueReads),
+        words::BINDING_DECLARATION => MatchProperty::Fact(SyntaxProperty::BindingDeclaration),
+        words::PATTERN_SEQUENCE => MatchProperty::Fact(SyntaxProperty::PatternSequence),
+        words::PATTERN_ISSUE => MatchProperty::Fact(SyntaxProperty::PatternIssue),
+        words::PATTERN_REFERENCE => MatchProperty::Fact(SyntaxProperty::PatternReference),
+        words::BINDING_TARGET => MatchProperty::Fact(SyntaxProperty::BindingTarget),
+
+        words::DECORATION_ITEM => MatchProperty::Fact(SyntaxProperty::DecorationItem),
+        words::DECORATION_TARGET => MatchProperty::Fact(SyntaxProperty::DecorationTarget),
+        words::DECORATION_ARGUMENTS => MatchProperty::Fact(SyntaxProperty::DecorationArguments),
+        _ => return Err(PatternFault::Element),
+    })
 }
 
 /// Bind each alternative independently to the same lexical definitions.
@@ -298,16 +362,6 @@ fn resolve_edge(
         PatternPath::Through(name) => EdgePath::Through(resolve_wrapper(scope, name)?),
     };
     let target = resolve_shape(scope, &edge.target)?;
-    if navigation == Navigation::Ancestor
-        && target
-            .edges
-            .iter()
-            .filter(|branch| branch.navigation == Navigation::Descendant)
-            .nth(1)
-            .is_some()
-    {
-        return Err(PatternFault::Element);
-    }
     if matches!(seal, Seal::Absent | Seal::Count(_) | Seal::MoreThan(_))
         && let Some(index) = first_capture(&target)
     {
@@ -545,67 +599,6 @@ fn slot(names: &mut Vec<WordText>, name: &WordText) -> Count {
     (names.len() - 1).into()
 }
 
-/// Bind a closed grammar or catalog column.
-fn property(word: &WordText) -> Result<MatchProperty, PatternFault> {
-    Ok(match word.as_ref() {
-        words::TEXT | words::SOURCE => MatchProperty::Text,
-        words::LINE | words::START_LINE => MatchProperty::Line,
-        words::END_LINE => MatchProperty::EndLine,
-        words::START => MatchProperty::Start,
-        words::END => MatchProperty::End,
-        words::COLUMN => MatchProperty::Column,
-        words::EXPRESSION_KEY => MatchProperty::Fact(SyntaxProperty::ExpressionKey),
-        words::EXPRESSION_PURE => MatchProperty::Fact(SyntaxProperty::ExpressionPure),
-        words::NUMERIC_RADIX => MatchProperty::Fact(SyntaxProperty::NumericRadix),
-        words::NUMERIC_VALUE => MatchProperty::Fact(SyntaxProperty::NumericValue),
-        words::NUMERIC_DIGITS => MatchProperty::Fact(SyntaxProperty::NumericDigits),
-        words::NUMERIC_SUFFIX => MatchProperty::Fact(SyntaxProperty::NumericSuffix),
-        words::NUMERIC_FLOAT => MatchProperty::Fact(SyntaxProperty::NumericFloat),
-        words::NUMERIC_INTEGER_GROUP => MatchProperty::Fact(SyntaxProperty::NumericIntegerGroup),
-        words::NUMERIC_FRACTION_GROUP => MatchProperty::Fact(SyntaxProperty::NumericFractionGroup),
-        words::NUMERIC_INTEGER_LENGTH => MatchProperty::Fact(SyntaxProperty::NumericIntegerLength),
-        words::NUMERIC_FRACTION_LENGTH => {
-            MatchProperty::Fact(SyntaxProperty::NumericFractionLength)
-        }
-        words::RANGE_END => MatchProperty::Fact(SyntaxProperty::RangeEnd),
-        words::NUMERIC_ORDER => MatchProperty::Fact(SyntaxProperty::NumericOrder),
-        words::RANGE_START => MatchProperty::Fact(SyntaxProperty::RangeStart),
-        words::NUMERIC_WIDTH => MatchProperty::Fact(SyntaxProperty::NumericWidth),
-        words::STATIC_NAME => MatchProperty::Fact(SyntaxProperty::StaticName),
-        words::NUMERIC_EXACT => MatchProperty::Fact(SyntaxProperty::NumericExact),
-        words::STRING_DECODED => MatchProperty::Fact(SyntaxProperty::StringDecoded),
-        words::STRING_RAW => MatchProperty::Fact(SyntaxProperty::StringRaw),
-        words::STRING_ESCAPED => MatchProperty::Fact(SyntaxProperty::StringEscaped),
-        words::FILE => MatchProperty::File,
-        words::BINDING_ID => MatchProperty::Fact(SyntaxProperty::BindingId),
-        words::BINDING_KIND => MatchProperty::Fact(SyntaxProperty::BindingKind),
-        words::BINDING_STATE => MatchProperty::Fact(SyntaxProperty::BindingState),
-        words::BINDING_ACCESS => MatchProperty::Fact(SyntaxProperty::BindingAccess),
-        words::BINDING_READS => MatchProperty::Fact(SyntaxProperty::BindingReads),
-        words::BINDING_WRITES => MatchProperty::Fact(SyntaxProperty::BindingWrites),
-        words::SCOPE_ID => MatchProperty::Fact(SyntaxProperty::ScopeId),
-        words::FLOW_REACHABLE => MatchProperty::Fact(SyntaxProperty::FlowReachable),
-        words::FLOW_IMPLICIT_RETURN => MatchProperty::Fact(SyntaxProperty::FlowImplicitReturn),
-        words::FLOW_EXIT => MatchProperty::Fact(SyntaxProperty::FlowExit),
-        words::PATTERN_STATUS => MatchProperty::Fact(SyntaxProperty::PatternStatus),
-        words::PATTERN_FLAGS => MatchProperty::Fact(SyntaxProperty::PatternFlags),
-        words::PATTERN_CHARACTER => MatchProperty::Fact(SyntaxProperty::PatternCharacter),
-        words::PATTERN_CLASS => MatchProperty::Fact(SyntaxProperty::PatternClass),
-        words::BINDING_DEPTH => MatchProperty::Fact(SyntaxProperty::BindingDepth),
-        words::BINDING_VALUE_READS => MatchProperty::Fact(SyntaxProperty::BindingValueReads),
-        words::BINDING_DECLARATION => MatchProperty::Fact(SyntaxProperty::BindingDeclaration),
-        words::PATTERN_SEQUENCE => MatchProperty::Fact(SyntaxProperty::PatternSequence),
-        words::PATTERN_ISSUE => MatchProperty::Fact(SyntaxProperty::PatternIssue),
-        words::PATTERN_REFERENCE => MatchProperty::Fact(SyntaxProperty::PatternReference),
-        words::BINDING_TARGET => MatchProperty::Fact(SyntaxProperty::BindingTarget),
-
-        words::DECORATION_ITEM => MatchProperty::Fact(SyntaxProperty::DecorationItem),
-        words::DECORATION_TARGET => MatchProperty::Fact(SyntaxProperty::DecorationTarget),
-        words::DECORATION_ARGUMENTS => MatchProperty::Fact(SyntaxProperty::DecorationArguments),
-        _ => return Err(PatternFault::Element),
-    })
-}
-
 /// Bind and type-check a scalar expression.
 fn scalar(value: &WrittenValue, names: &mut Vec<WordText>) -> Result<MatchValue, PatternFault> {
     Ok(match value {
@@ -781,9 +774,8 @@ fn validate_path(scope: &Resolution<'_>, query: &PathQuery) -> Result<(), Patter
     };
     match query {
         PathQuery::Void => {}
-        PathQuery::Before(targets, parent, child, excluded) => {
+        PathQuery::Before(targets, parent, child) => {
             targets.iter().chain([parent, child]).try_for_each(node)?;
-            excluded.iter().try_for_each(operator)?;
         }
         PathQuery::Count(_, selectors) => {
             for path in selectors {

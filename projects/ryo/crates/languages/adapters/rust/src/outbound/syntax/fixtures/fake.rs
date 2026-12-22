@@ -30,7 +30,12 @@ pub(crate) struct SyntaxFake(pub(crate) Vec<Piece>);
 
 impl SyntaxOutboundPort for SyntaxFake {
     type Native<'a, F: FieldsServicePort + 'a, V: SyntaxVisitServicePort + 'a> = FailedSession;
-    fn fact(&self, _source: ByteSlice<'_>, _property: SyntaxProperty) -> SyntaxValue {
+    fn fact(
+        &self,
+        _file: NameText<'_>,
+        _source: ByteSlice<'_>,
+        _property: SyntaxProperty,
+    ) -> SyntaxValue {
         SyntaxValue::Absent
     }
     fn directives(

@@ -1,5 +1,4 @@
 //! Candidate-scoped catalog values and policy inputs.
-use crate::author::concepts::flow::types::FlowEdgeKind;
 use crate::{ByteSpan, Integer, NameText, SuppressionKind, SyntaxProperty};
 use crate::{Count, Flag};
 
@@ -21,6 +20,12 @@ pub enum SyntaxValue {
     Number(Integer),
     /// Textual or structural key.
     Text(String),
+    /// Parse outcome of a pattern.
+    PatternStatus(PatternStatus),
+    /// Resolution of a lexical name.
+    BindingState(BindingState),
+    /// Reference or declaration role.
+    BindingAccess(BindingAccess),
     /// Token structure and numeric constraints, aligned in preorder.
     Expression(ExpressionKey),
     /// Floating order in the declared or default precision and the contextual binary32 order.
@@ -72,7 +77,59 @@ pub struct SyntaxItem {
     /// Relative to the original capture.
     pub span: ByteSpan,
     /// Canonical element key.
-    pub key: Box<str>,
+    pub key: SyntaxItemKey,
+}
+
+/// Collection members keep their semantic domain until guard evaluation.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum SyntaxItemKey {
+    /// A source-derived name or spelling.
+    Text(Box<str>),
+    /// Pattern diagnostic category.
+    PatternIssue(PatternStatus),
+    /// Position of a backreference.
+    PatternReference(PatternReference),
+    /// Unicode sequence in a class.
+    PatternSequence(PatternSequence),
+    /// Structure of a character class.
+    PatternClass(PatternClass),
+    /// Character spelling and Unicode code point, including isolated surrogates.
+    PatternCharacter {
+        /// Notation in the source.
+        escape: CharacterEscape,
+        /// Unicode code point.
+        code_point: u32,
+    },
+}
+
+/// Source notation of a pattern character.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CharacterEscape {
+    /// Unescaped text.
+    Literal,
+    /// Named control character.
+    Control,
+    /// Hexadecimal byte.
+    Hex,
+    /// Unicode escape.
+    Unicode,
+    /// Octal escape with its digit count, including leading zeros.
+    Octal(usize),
+    /// Other escaped character.
+    Escaped,
+}
+
+impl From<CharacterEscape> for NameText<'static> {
+    fn from(value: CharacterEscape) -> Self {
+        match value {
+            CharacterEscape::Literal => "literal".into(),
+            CharacterEscape::Control => "control".into(),
+            CharacterEscape::Hex => "hex".into(),
+            CharacterEscape::Unicode => "unicode".into(),
+            CharacterEscape::Octal(_) => "octal".into(),
+            CharacterEscape::Escaped => "escaped".into(),
+        }
+    }
 }
 
 /// Structural spelling with one entry for each contextual numeric literal.
@@ -216,12 +273,12 @@ pub enum FlowEnd {
 }
 
 /// Edges retain their native order.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct FlowBlock {
     /// Reachability as recorded by the front end.
     pub reachable: Flag,
     /// Normal and exceptional successors.
-    pub edges: Vec<(FlowEdgeKind, Count)>,
+    pub edges: Vec<(FlowEdge, Count)>,
     /// Ordered syntax positions of instructions.
     pub instructions: Vec<Count>,
     /// Terminating effect.
@@ -245,4 +302,163 @@ pub struct FlowSite {
     pub block: Count,
     /// Index among the block's members.
     pub ordinal: Count,
+}
+
+/// Transfers within a control-flow graph.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum FlowEdge {
+    /// Execution continues after the block completes.
+    Control,
+    /// An exception transfers control during execution of the block.
+    Exception,
+}
+
+/// Parse outcome of a pattern and its flags.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PatternStatus {
+    /// The pattern parsed successfully.
+    Valid,
+    /// The pattern body is invalid.
+    Malformed,
+    /// The flags are invalid.
+    MalformedFlags,
+}
+
+/// Position of a backreference relative to its capture.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PatternReference {
+    /// The reference occurs within the group.
+    Nested,
+    /// The group and reference occupy different alternatives.
+    Disjunctive,
+    /// The group is inside a separate negative assertion.
+    Negated,
+    /// The group lies behind the reference in reverse matching.
+    Backward,
+    /// The reference occurs before the group in forward matching.
+    Forward,
+    /// The group precedes the reference in matching order.
+    Preceding,
+}
+
+/// Adjacent Unicode sequence in a character class.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PatternSequence {
+    /// High and low UTF-16 surrogates.
+    SurrogatePair,
+    /// A base followed by a combining mark.
+    CombiningMark,
+    /// A character followed by an emoji modifier.
+    EmojiModifier,
+    /// Two regional indicators.
+    RegionalIndicator,
+    /// Characters linked by a zero-width joiner.
+    JoinedCluster,
+}
+
+/// Structure of a bracketed character class.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PatternClass {
+    /// No members.
+    Empty,
+    /// One or more members.
+    Populated,
+    /// The complement of the listed members.
+    Negated,
+}
+
+/// Resolution of an identifier in its scope.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BindingState {
+    /// Provided by the language environment.
+    Builtin,
+    /// No declaration is visible.
+    Unbound,
+    /// One visible declaration.
+    UniqueDeclaration,
+    /// Multiple declarations of the same symbol.
+    AlternativeDeclarations,
+}
+
+/// Role of a single occurrence of a name.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BindingAccess {
+    /// Read a value.
+    Read,
+    /// Assign a value.
+    Write,
+    /// Read and update a value.
+    ReadWrite,
+    /// Refer to a type.
+    Type,
+    /// Introduce a binding.
+    Declaration,
+}
+
+impl From<BindingAccess> for NameText<'static> {
+    fn from(value: BindingAccess) -> Self {
+        match value {
+            BindingAccess::Read => "read".into(),
+            BindingAccess::Write => "write".into(),
+            BindingAccess::ReadWrite => "read-write".into(),
+            BindingAccess::Type => "type".into(),
+            BindingAccess::Declaration => "declaration".into(),
+        }
+    }
+}
+
+impl From<BindingState> for NameText<'static> {
+    fn from(value: BindingState) -> Self {
+        match value {
+            BindingState::Builtin => "builtin".into(),
+            BindingState::Unbound => "unbound".into(),
+            BindingState::UniqueDeclaration => "unique-declaration".into(),
+            BindingState::AlternativeDeclarations => "alternative-declarations".into(),
+        }
+    }
+}
+
+impl From<PatternReference> for NameText<'static> {
+    fn from(value: PatternReference) -> Self {
+        match value {
+            PatternReference::Nested => "nested".into(),
+            PatternReference::Disjunctive => "disjunctive".into(),
+            PatternReference::Negated => "negated".into(),
+            PatternReference::Backward => "backward".into(),
+            PatternReference::Forward => "forward".into(),
+            PatternReference::Preceding => "preceding".into(),
+        }
+    }
+}
+
+impl From<PatternSequence> for NameText<'static> {
+    fn from(value: PatternSequence) -> Self {
+        match value {
+            PatternSequence::SurrogatePair => "surrogate-pair".into(),
+            PatternSequence::CombiningMark => "combining-mark".into(),
+            PatternSequence::EmojiModifier => "emoji-modifier".into(),
+            PatternSequence::RegionalIndicator => "regional-indicator".into(),
+            PatternSequence::JoinedCluster => "joined-cluster".into(),
+        }
+    }
+}
+
+impl From<PatternClass> for NameText<'static> {
+    fn from(value: PatternClass) -> Self {
+        match value {
+            PatternClass::Empty => "empty".into(),
+            PatternClass::Populated => "populated".into(),
+            PatternClass::Negated => "negated".into(),
+        }
+    }
+}
+
+impl From<PatternStatus> for NameText<'static> {
+    fn from(value: PatternStatus) -> Self {
+        match value {
+            PatternStatus::Valid => "valid".into(),
+            PatternStatus::Malformed => "malformed".into(),
+            PatternStatus::MalformedFlags => "malformed-flags".into(),
+        }
+    }
 }

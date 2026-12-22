@@ -5,11 +5,11 @@ use rustc_hash::FxHashMap;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::ScopedAnnotation;
-use ryo_language::walk::concepts::syntax_stream::schema::{FactValue, FileFacts, FileFlow};
 use ryo_language::walk::concepts::syntax_stream::schema::{
-    FloatPrecision, LiteralKey, RawComment, SyntaxValue,
+    CharacterEscape, FloatPrecision, LiteralKey, RawComment, SyntaxItem, SyntaxItemKey, SyntaxValue,
 };
-use ryo_language::{ByteSpan, SyntaxProperty};
+use ryo_language::walk::concepts::syntax_stream::schema::{FactValue, FileFacts, FileFlow};
+use ryo_language::{ByteSpan, NameText, SyntaxProperty};
 use ryo_table::table::types::Count;
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -55,7 +55,18 @@ impl From<&SyntaxValue> for FactStorage {
                         .sum::<CatalogSize>()
             }
             SyntaxValue::Items(items) => {
-                size_of_val(&**items) + items.iter().map(|item| item.key.len()).sum::<CatalogSize>()
+                size_of_val(&**items)
+                    + items
+                        .iter()
+                        .map(|item| match &item.key {
+                            SyntaxItemKey::Text(text) => text.len(),
+                            SyntaxItemKey::PatternIssue(_)
+                            | SyntaxItemKey::PatternReference(_)
+                            | SyntaxItemKey::PatternSequence(_)
+                            | SyntaxItemKey::PatternClass(_)
+                            | SyntaxItemKey::PatternCharacter { .. } => 0,
+                        })
+                        .sum::<CatalogSize>()
             }
             SyntaxValue::FloatOrder { key, precision } => {
                 key.capacity()
@@ -64,7 +75,11 @@ impl From<&SyntaxValue> for FactStorage {
                         FloatPrecision::Single | FloatPrecision::Double => 0,
                     }
             }
-            SyntaxValue::Absent | SyntaxValue::Number(_) => 0,
+            SyntaxValue::Absent
+            | SyntaxValue::PatternStatus(_)
+            | SyntaxValue::BindingState(_)
+            | SyntaxValue::BindingAccess(_)
+            | SyntaxValue::Number(_) => 0,
         })
     }
 }
@@ -107,8 +122,8 @@ pub(super) struct WindowMaximum<'a> {
     pub(super) value: Option<SignedValue>,
 }
 
-/// Facts depend exclusively on a property and its captured bytes. All returned
-/// spans are relative, so identical spellings can share the provider result.
+/// Identical spellings share answers within one file. The next file may use a
+/// different grammar even when its captured bytes are identical.
 #[derive(Default)]
 pub(super) struct SpellingCatalog<S> {
     /// Provider scratch reused between files and spelling reads.
@@ -166,5 +181,104 @@ impl<'a> TryFrom<(FileCoordinates<'a>, FileFacts)> for FileLocations<'a> {
             answers,
             file,
         })
+    }
+}
+
+/// Refuse a provider that answers a closed property with an unrelated value,
+/// including a source spelling that happens to match a category name.
+pub(super) struct FactDomain;
+impl TryFrom<(SyntaxProperty, &SyntaxValue)> for FactDomain {
+    type Error = WalkError;
+    fn try_from((property, fact): (SyntaxProperty, &SyntaxValue)) -> Result<Self, WalkError> {
+        if matches!(fact, SyntaxValue::Absent) {
+            return Ok(Self);
+        }
+        let valid = match property {
+            SyntaxProperty::PatternStatus => matches!(fact, SyntaxValue::PatternStatus(_)),
+            SyntaxProperty::BindingAccess => matches!(fact, SyntaxValue::BindingAccess(_)),
+            SyntaxProperty::BindingState => matches!(fact, SyntaxValue::BindingState(_)),
+            SyntaxProperty::PatternSequence
+            | SyntaxProperty::PatternClass
+            | SyntaxProperty::PatternCharacter
+            | SyntaxProperty::PatternIssue
+            | SyntaxProperty::PatternReference
+            | SyntaxProperty::DecorationItem
+            | SyntaxProperty::BindingDeclaration => matches!(fact, SyntaxValue::Items(_)),
+            SyntaxProperty::BindingTarget => {
+                matches!(fact, SyntaxValue::Items(_) | SyntaxValue::Text(_))
+            }
+            SyntaxProperty::ExpressionKey => matches!(fact, SyntaxValue::Expression(_)),
+            SyntaxProperty::NumericOrder => {
+                matches!(fact, SyntaxValue::FloatOrder { .. } | SyntaxValue::Text(_))
+            }
+            SyntaxProperty::NumericDigits
+            | SyntaxProperty::NumericSuffix
+            | SyntaxProperty::StaticName
+            | SyntaxProperty::StringDecoded
+            | SyntaxProperty::DecorationTarget
+            | SyntaxProperty::DecorationArguments
+            | SyntaxProperty::PatternFlags
+            | SyntaxProperty::BindingKind => matches!(fact, SyntaxValue::Text(_)),
+            SyntaxProperty::ExpressionPure
+            | SyntaxProperty::NumericRadix
+            | SyntaxProperty::NumericValue
+            | SyntaxProperty::NumericFloat
+            | SyntaxProperty::NumericWidth
+            | SyntaxProperty::RangeStart
+            | SyntaxProperty::RangeEnd
+            | SyntaxProperty::NumericFractionLength
+            | SyntaxProperty::NumericIntegerLength
+            | SyntaxProperty::NumericFractionGroup
+            | SyntaxProperty::NumericIntegerGroup
+            | SyntaxProperty::NumericExact
+            | SyntaxProperty::StringRaw
+            | SyntaxProperty::StringEscaped
+            | SyntaxProperty::BindingId
+            | SyntaxProperty::BindingReads
+            | SyntaxProperty::BindingWrites
+            | SyntaxProperty::ScopeId
+            | SyntaxProperty::FlowReachable
+            | SyntaxProperty::FlowImplicitReturn
+            | SyntaxProperty::BindingDepth
+            | SyntaxProperty::BindingValueReads
+            | SyntaxProperty::FlowPath => matches!(fact, SyntaxValue::Number(_)),
+        };
+        valid.then_some(Self).ok_or(WalkError::Library)
+    }
+}
+
+/// Render only keys belonging to the requested collection.
+pub(super) struct ItemText(pub(super) String);
+impl TryFrom<(SyntaxProperty, &SyntaxItem)> for ItemText {
+    type Error = WalkError;
+    fn try_from((property, item): (SyntaxProperty, &SyntaxItem)) -> Result<Self, WalkError> {
+        let name: NameText<'static> = match (property, &item.key) {
+            (SyntaxProperty::PatternReference, SyntaxItemKey::PatternReference(value)) => {
+                (*value).into()
+            }
+            (SyntaxProperty::PatternIssue, SyntaxItemKey::PatternIssue(value)) => (*value).into(),
+            (SyntaxProperty::PatternSequence, SyntaxItemKey::PatternSequence(value)) => {
+                (*value).into()
+            }
+            (SyntaxProperty::PatternClass, SyntaxItemKey::PatternClass(value)) => (*value).into(),
+            (
+                SyntaxProperty::PatternCharacter,
+                SyntaxItemKey::PatternCharacter { escape, code_point },
+            ) => {
+                let notation = NameText::from(*escape);
+                if let CharacterEscape::Octal(digits) = escape {
+                    return Ok(Self(format!("{} {digits} U+{code_point:04X}", notation.0)));
+                }
+                return Ok(Self(format!("{} U+{code_point:04X}", notation.0)));
+            }
+            (
+                SyntaxProperty::DecorationItem
+                | SyntaxProperty::BindingTarget
+                | SyntaxProperty::BindingDeclaration,
+                SyntaxItemKey::Text(text),
+            ) => return Ok(Self(text.to_string())),
+            (_, _) => return Err(WalkError::Library),
+        };
+        Ok(Self(name.0.to_owned()))
     }
 }

@@ -3,13 +3,13 @@ use super::types::{
     BaseRoles, ExpansionRoles, FlowRoles, ReaderRoles, TargetRoles, TextRoles, WalkSelection,
 };
 use crate::author::concepts::flow::interface::FlowServicePort as _;
-use crate::author::concepts::flow::types::FlowEdgeKind;
 use crate::author::concepts::names::interface::NamesServicePort as _;
 use crate::author::concepts::source_trees::interface::SourceTreesServicePort as _;
 use crate::author::concepts::targets::interface::TargetsServicePort as _;
 use crate::author::concepts::targets::types::WrittenTarget;
 use crate::author::types::{ByteSlice, SourcePath};
 use crate::author::types_test::author_fixture;
+use crate::walk::concepts::syntax_stream::schema::FlowEdge;
 
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
@@ -97,8 +97,8 @@ fn flow_reparse_uses_the_valid_utf8_prefix() {
         decoded: crate::author::types_test::fixture_inputs::decoded(Off),
     };
     assert_eq!(
-        <&str>::from(roles.flow_words.flow_edge_word(FlowEdgeKind::Join)),
-        "join"
+        <&str>::from(roles.flow_words.flow_edge_word(FlowEdge::Control)),
+        "control"
     );
     let input = ByteSlice::from(b"word\xff".as_slice());
     assert_eq!(

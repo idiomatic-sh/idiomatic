@@ -17,7 +17,7 @@ use ryo_language::walk::concepts::syntax_stream::schema::{
     CommentDemand, FactValue, FileFacts, RawComment,
 };
 use ryo_language::walk::concepts::syntax_stream::schema::{
-    Disposition, SuppressionRequest, SyntaxItem, SyntaxValue,
+    Disposition, SuppressionRequest, SyntaxItem, SyntaxItemKey, SyntaxValue,
 };
 use ryo_language::walk::concepts::syntax_stream::schema::{FileFlow, FlowBlock, FlowEnd};
 use ryo_language::walk::concepts::{
@@ -55,15 +55,24 @@ impl SyntaxStreamServicePort for Grammar {
     fn expression_prefix<'a>(&self, source: ByteSlice<'a>) -> impl Iterator<Item = u8> + 'a {
         <&[u8]>::from(source).iter().copied()
     }
-    fn fact(&self, (): &mut (), _source: ByteSlice<'_>, property: SyntaxProperty) -> SyntaxValue {
+    fn fact(
+        &self,
+        _storage: &mut Self::Storage,
+        file: NameText<'_>,
+        _source: ByteSlice<'_>,
+        property: SyntaxProperty,
+    ) -> SyntaxValue {
         self.spelling.set(self.spelling.get() + 1);
+        if property == SyntaxProperty::StaticName {
+            return SyntaxValue::Text(file.0.to_owned());
+        }
         if property == SyntaxProperty::StringDecoded {
             SyntaxValue::Text(String::with_capacity(1024 * 1024))
         } else {
             assert_eq!(property, SyntaxProperty::DecorationItem);
             SyntaxValue::Items(
                 vec![SyntaxItem {
-                    key: "x".repeat(1024 * 1024).into_boxed_str(),
+                    key: SyntaxItemKey::Text("x".repeat(1024 * 1024).into_boxed_str()),
                     span: ByteSpan {
                         start: 0_u32.into(),
                         end: 1_u32.into(),
@@ -228,7 +237,13 @@ impl SyntaxStreamServicePort for PairGrammar {
     fn expression_prefix<'a>(&self, source: ByteSlice<'a>) -> impl Iterator<Item = u8> + 'a {
         <&[u8]>::from(source).iter().copied()
     }
-    fn fact(&self, (): &mut (), source: ByteSlice<'_>, property: SyntaxProperty) -> SyntaxValue {
+    fn fact(
+        &self,
+        _storage: &mut Self::Storage,
+        _file: NameText<'_>,
+        source: ByteSlice<'_>,
+        property: SyntaxProperty,
+    ) -> SyntaxValue {
         let bytes = <&[u8]>::from(source);
         match (property, bytes) {
             (SyntaxProperty::NumericValue, [value, ..]) => {
@@ -237,7 +252,7 @@ impl SyntaxStreamServicePort for PairGrammar {
             (SyntaxProperty::DecorationTarget, b"ab") => SyntaxValue::Text("group".into()),
             (SyntaxProperty::DecorationItem, b"ab") => SyntaxValue::Items(
                 vec![SyntaxItem {
-                    key: "b".into(),
+                    key: SyntaxItemKey::Text("b".into()),
                     span: ByteSpan {
                         start: 1_u32.into(),
                         end: 2_u32.into(),
@@ -802,4 +817,37 @@ fn void_path_distinguishes_empty_and_value_exits() {
             Ok(expected)
         );
     }
+}
+
+#[test]
+fn spelling_cache_respects_the_file_and_reuses_identical_captures() {
+    let grammar = Grammar::default();
+    let plan = service_test::lower(r#"match n: token word where n.static_name = "first"; emit n;"#);
+    let program = pack_compile::factory::new(
+        pack_compile::concepts::flow_compile::factory::new(grammar.contextual(), Off),
+        Off,
+    )
+    .compile(&[plan])
+    .expect("spelling grammar");
+    let calls = Cell::new(0);
+    let policy = Policy(&calls);
+    let worker = super::factory::new(
+        super::concepts::directives::factory::new(Off),
+        super::concepts::flow_reachability::factory::new(Off),
+        &grammar,
+        &policy,
+        crate::anchor_match::factory::new(
+            crate::anchor_match::concepts::guards::factory::new(Off),
+            crate::anchor_match::concepts::transitions::factory::new(Off),
+            Off,
+        ),
+        Off,
+    );
+    for (file, expected) in [("first", 2), ("second", 0)] {
+        let hits = worker
+            .execute(&program, file.into(), b"a\na".as_slice().into())
+            .expect("visit");
+        assert_eq!(hits.len(), expected);
+    }
+    assert_eq!(grammar.spelling.get(), 2);
 }

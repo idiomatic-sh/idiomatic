@@ -1,5 +1,5 @@
 //! Project the live Oxc CFG onto positions assigned during the syntax walk.
-use super::super::{constants as words, schemas};
+use super::super::schemas;
 use super::{NativeReader, SyntaxOxcPassReader};
 use crate::domain::file_view::types::FlowFacts;
 use crate::domain::packages::constants::EMPTY;
@@ -21,8 +21,8 @@ use ryo_language::walk::concepts::syntax_stream::schema::{FileFlow, FlowBlock, F
 use ryo_language::{ByteSpan, connection::errors::WalkError};
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
+use std::collections::btree_map::Entry;
 
-use ryo_language::Flag;
 use ryo_language::Instruments;
 use ryo_language::PointName;
 use ryo_language::Position;
@@ -30,11 +30,12 @@ use ryo_language::author::concepts::flow::types::BlockNumber;
 use ryo_language::author::concepts::flow::types::EdgeOrdinal;
 use ryo_language::author::concepts::flow::types::FlowBlockFact;
 use ryo_language::author::concepts::flow::types::FlowEdgeFact;
-use ryo_language::author::concepts::flow::types::FlowEdgeKind;
 use ryo_language::author::concepts::flow::types::FlowMemberFact;
 use ryo_language::author::concepts::flow::types::FlowStepFact;
 use ryo_language::author::concepts::flow::types::FlowStepKind;
 use ryo_language::author::concepts::flow::types::StepOrdinal;
+use ryo_language::walk::concepts::syntax_stream::schema::FlowEdge;
+use ryo_language::{Count, Flag};
 
 /// Populates CFG blocks and edges directly onto `out` without node-position remapping or
 /// intermediate draft buffering. `live` is the reach of control once a loop whose test is the
@@ -82,16 +83,16 @@ fn graph_facts(semantic: &Semantic<'_>, out: &mut FlowFacts) {
         }
     }
     out.edges.reserve(graph.edge_count());
-    out.edges.extend(graph.edge_references().map(|edge| {
-        FlowEdgeFact {
+    out.edges.extend(graph.edge_references().filter_map(|edge| {
+        Some(FlowEdgeFact {
             source: number(edge.source()),
             target: number(edge.target()),
-            kind: edge_kind(edge.weight()),
+            kind: edge_kind(edge.weight())?,
             ordinal: ordinals
                 .get(edge.id().index())
                 .copied()
                 .unwrap_or(EdgeOrdinal::from(0_u32)),
-        }
+        })
     }));
 }
 
@@ -209,18 +210,16 @@ fn step_kind(kind: InstructionKind) -> Option<FlowStepKind> {
     })
 }
 
-/// The kind of an edge of oxc's graph.
-pub(super) fn edge_kind(kind: &EdgeType) -> FlowEdgeKind {
+/// Only executable transfers belong in a function's graph.
+fn edge_kind(kind: &EdgeType) -> Option<FlowEdge> {
     match kind {
-        EdgeType::Normal => FlowEdgeKind::Normal,
-        EdgeType::Jump => FlowEdgeKind::Jump,
-        EdgeType::Backedge => FlowEdgeKind::Backedge,
-        EdgeType::Join => FlowEdgeKind::Join,
-        EdgeType::Finalize => FlowEdgeKind::Finalize,
-        EdgeType::NewFunction => FlowEdgeKind::NewFunction,
-        EdgeType::Unreachable => FlowEdgeKind::Unreachable,
-        EdgeType::Error(ErrorEdgeKind::Explicit) => FlowEdgeKind::ErrorExplicit,
-        EdgeType::Error(ErrorEdgeKind::Implicit) => FlowEdgeKind::ErrorImplicit,
+        EdgeType::Normal
+        | EdgeType::Jump
+        | EdgeType::Backedge
+        | EdgeType::Join
+        | EdgeType::Finalize => Some(FlowEdge::Control),
+        EdgeType::Error(_) => Some(FlowEdge::Exception),
+        EdgeType::NewFunction | EdgeType::Unreachable => None,
     }
 }
 
@@ -286,8 +285,247 @@ impl<I: Instruments, T, L> OxcGraphCollectionServicePort for SyntaxOxcPassReader
     }
 }
 
+/// Successor category and dense destination.
+type Successor = (FlowEdge, Count);
 /// Subscription to graph reachability.
 type Requested = bool;
+
+/// Oxc finishes each try by connecting its entry and then its continuation.
+/// The second transfer is ordinary when a catch is present. Pair them while
+/// both the syntax identities and the native edge insertion order are available.
+fn cleanup_regions(
+    nodes: &AstNodes<'_>,
+    cfg: &ControlFlowGraph,
+) -> Result<BTreeMap<BlockNodeId, BlockNodeId>, WalkError> {
+    let mut bodies = BTreeMap::new();
+    for node in nodes.iter() {
+        if let AstKind::TryStatement(stmt) = node.kind()
+            && let Some(cleanup) = &stmt.finalizer
+        {
+            let _prior = bodies.insert(
+                nodes.cfg_id(stmt.block.node_id.get()),
+                nodes.cfg_id(cleanup.node_id.get()),
+            );
+        }
+    }
+    let mut regions = BTreeMap::new();
+    let mut transfers = cfg.graph().edge_references().filter(|edge| {
+        matches!(
+            edge.weight(),
+            EdgeType::Normal | EdgeType::Join | EdgeType::Unreachable
+        )
+    });
+    while let Some(edge) = transfers.next() {
+        if let Some(body) = bodies.remove(&edge.target()) {
+            let exit = transfers.next().ok_or(WalkError::Library)?;
+            if !(body..exit.target()).contains(&exit.source()) {
+                return Err(WalkError::Library);
+            }
+            let _prior = regions.insert(body, exit.target());
+        }
+    }
+    if !bodies.is_empty() {
+        return Err(WalkError::Library);
+    }
+    Ok(regions)
+}
+
+/// Skip the empty native harness to compare the handler scopes inside
+/// and outside the protected region.
+fn cleanup_body(cfg: &ControlFlowGraph, block: BlockNodeId) -> Option<BlockNodeId> {
+    let graph = cfg.graph();
+    let harness = graph
+        .edges(block)
+        .find(|edge| matches!(edge.weight(), EdgeType::Finalize))?;
+    graph
+        .edges(harness.target())
+        .find(|edge| matches!(edge.weight(), EdgeType::Normal))
+        .map(|edge| edge.target())
+}
+
+/// An explicit handler can intercept a throw. An implicit error sink cannot.
+fn handler(cfg: &ControlFlowGraph, block: BlockNodeId) -> Option<BlockNodeId> {
+    cfg.graph()
+        .edges(block)
+        .find(|edge| matches!(edge.weight(), EdgeType::Error(ErrorEdgeKind::Explicit)))
+        .map(|edge| edge.target())
+}
+
+/// The pending transfer determines where a cleanup can resume.
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+enum Continuation {
+    /// A completed return bypasses the following statement.
+    Return(BlockNodeId),
+    /// An exception crosses this cleanup before its handler.
+    Throw(BlockNodeId),
+    /// The implicit error sink observes cleanup effects during unwinding.
+    Uncaught(BlockNodeId),
+    /// A branch interrupted at the function's last cleanup can finish that
+    /// region without reaching the function's implicit return.
+    Interrupted(BlockNodeId),
+}
+
+impl Continuation {
+    /// First executable block of the cleanup.
+    fn body(self) -> BlockNodeId {
+        match self {
+            Self::Return(body)
+            | Self::Throw(body)
+            | Self::Uncaught(body)
+            | Self::Interrupted(body) => body,
+        }
+    }
+}
+
+/// Allocate the cleanup region once, before wiring its internal branches.
+fn unwind(
+    output: &mut FileFlow,
+    regions: &BTreeMap<BlockNodeId, BlockNodeId>,
+    copies: &mut BTreeMap<Continuation, Count>,
+    transfer: Continuation,
+) -> Result<Count, WalkError> {
+    let body = transfer.body();
+    let entry = copies.entry(transfer);
+    match entry {
+        Entry::Occupied(slot) => Ok(*slot.get()),
+        Entry::Vacant(slot) => {
+            let after = regions.get(&body).ok_or(WalkError::Library)?;
+            let index = output.blocks.len().into();
+            output
+                .blocks
+                .extend_from_within(body.index()..after.index());
+            Ok(*slot.insert(index))
+        }
+    }
+}
+
+/// Only a completed block can leave normally through a cleanup. An
+/// exception crosses it before an enclosing catch, but after a local catch.
+fn connect(
+    cfg: &ControlFlowGraph,
+    nodes: &AstNodes<'_>,
+    output: &mut FileFlow,
+) -> Result<(), WalkError> {
+    let regions = cleanup_regions(nodes, cfg)?;
+    let mut copies = BTreeMap::new();
+    for index in cfg.graph().node_indices() {
+        let mut edges: Vec<Successor> = Vec::new();
+        let end = output
+            .blocks
+            .get(index.index())
+            .ok_or(WalkError::Library)?
+            .end;
+        if end == FlowEnd::Open {
+            for edge in cfg.graph().edges(index) {
+                if matches!(
+                    edge.weight(),
+                    EdgeType::Normal | EdgeType::Jump | EdgeType::Backedge | EdgeType::Join
+                ) {
+                    edges.push((FlowEdge::Control, edge.target().index().into()));
+                }
+            }
+        }
+        let catch = handler(cfg, index);
+        let mut exceptional = catch.map(|target| target.index().into());
+        if let Some(body) = cleanup_body(cfg, index) {
+            // Oxc attaches Finalize to every protected block. An open block
+            // with a control successor is still evaluating the try or catch.
+            // Only its normal exit can enter the fallthrough cleanup.
+            let continued = !edges.is_empty();
+            if !continued && end != FlowEnd::Throw {
+                let to = if end == FlowEnd::Open
+                    && !cfg
+                        .graph()
+                        .edges(index)
+                        .any(|edge| matches!(edge.weight(), EdgeType::Unreachable))
+                {
+                    body.index().into()
+                } else {
+                    unwind(output, &regions, &mut copies, Continuation::Return(body))?
+                };
+                edges.push((FlowEdge::Control, to));
+            }
+            if catch == handler(cfg, body) {
+                let transfer = if catch.is_some() || end == FlowEnd::Throw {
+                    Continuation::Throw(body)
+                } else if continued {
+                    interrupted_branch(output, &regions, body)?
+                } else {
+                    Continuation::Uncaught(body)
+                };
+                exceptional = Some(unwind(output, &regions, &mut copies, transfer)?);
+            }
+        }
+        if let Some(target) = exceptional {
+            edges.push((FlowEdge::Exception, target));
+        }
+        output
+            .blocks
+            .get_mut(index.index())
+            .ok_or(WalkError::Library)?
+            .edges = edges;
+    }
+    for (transfer, entry) in copies {
+        let body = transfer.body();
+        let after = regions.get(&body).ok_or(WalkError::Library)?.index();
+        for source in body.index()..after {
+            let mut edges = output
+                .blocks
+                .get(source)
+                .ok_or(WalkError::Library)?
+                .edges
+                .clone();
+            edges.retain_mut(|(_, target)| {
+                if (body.index()..after).contains(&target.0) {
+                    *target = (entry.0 + target.0 - body.index()).into();
+                    return true;
+                }
+                if target.0 == after {
+                    if matches!(transfer, Continuation::Throw(_))
+                        && let Some(catch) = handler(cfg, body)
+                    {
+                        *target = catch.index().into();
+                    } else {
+                        return false;
+                    }
+                }
+                true
+            });
+            let block = output
+                .blocks
+                .get_mut(entry.0 + source - body.index())
+                .ok_or(WalkError::Library)?;
+            if !edges.iter().any(|(edge, _)| *edge == FlowEdge::Control) {
+                block.end = match transfer {
+                    Continuation::Uncaught(_) => FlowEnd::Throw,
+                    Continuation::Throw(_) if block.end == FlowEnd::Open => FlowEnd::Throw,
+                    Continuation::Return(_) if block.end == FlowEnd::Open => FlowEnd::Value,
+                    Continuation::Return(_)
+                    | Continuation::Throw(_)
+                    | Continuation::Interrupted(_) => block.end,
+                };
+            }
+            block.edges = edges;
+        }
+    }
+    Ok(())
+}
+
+/// An implicit return with no intervening statement bounds the cleanup region.
+fn interrupted_branch(
+    output: &FileFlow,
+    regions: &BTreeMap<BlockNodeId, BlockNodeId>,
+    body: BlockNodeId,
+) -> Result<Continuation, WalkError> {
+    let after = regions.get(&body).ok_or(WalkError::Library)?;
+    let next = output.blocks.get(after.index()).ok_or(WalkError::Library)?;
+    if next.end == FlowEnd::Implicit && next.instructions.is_empty() {
+        Ok(Continuation::Interrupted(body))
+    } else {
+        Ok(Continuation::Uncaught(body))
+    }
+}
+
 /// Keep syntax identities and graph edges independent of any path query.
 fn project(semantic: &Semantic<'_>, output: &mut FileFlow) -> Result<(), WalkError> {
     let cfg = semantic.cfg().ok_or(WalkError::Library)?;
@@ -326,10 +564,7 @@ fn project(semantic: &Semantic<'_>, output: &mut FileFlow) -> Result<(), WalkErr
             } else {
                 Flag::Raised
             },
-            edges: graph
-                .edges(index)
-                .map(|edge| (edge_kind(edge.weight()), edge.target().index().into()))
-                .collect(),
+            edges: Vec::new(),
             instructions,
             end,
             members: Vec::new(),
@@ -348,10 +583,6 @@ fn project(semantic: &Semantic<'_>, output: &mut FileFlow) -> Result<(), WalkErr
                 expr.operator.as_str()
             } else if let AstKind::BinaryExpression(expr) = node.kind() {
                 expr.operator.as_str()
-            } else if matches!(node.kind(), AstKind::ComputedMemberExpression(_)) {
-                words::INDEX
-            } else if matches!(node.kind(), AstKind::PrivateFieldExpression(_)) {
-                words::PRIVATE
             } else {
                 EMPTY
             },
@@ -366,7 +597,7 @@ fn project(semantic: &Semantic<'_>, output: &mut FileFlow) -> Result<(), WalkErr
         });
         members.push(node.id().index().into());
     }
-    Ok(())
+    connect(cfg, nodes, output)
 }
 
 /// Trace only requested reachability, including non-breaking loops.
@@ -469,20 +700,7 @@ pub(super) fn answer(
             .into(),
         ));
     }
-    let exit = instructions.iter().rev().find_map(|it| match it.kind {
-        InstructionKind::ImplicitReturn => Some(words::IMPLICIT_RETURN),
-        InstructionKind::Return(_) => Some(words::RETURN),
-        InstructionKind::Throw => Some(words::THROW),
-        InstructionKind::Break(_) => Some(words::BREAK),
-        InstructionKind::Continue(_) => Some(words::CONTINUE),
-        InstructionKind::Unreachable => Some(words::UNREACHABLE),
-        InstructionKind::Statement | InstructionKind::Condition | InstructionKind::Iteration(_) => {
-            None
-        }
-    });
-    Some(SyntaxValue::Text(
-        exit.unwrap_or(words::FALLTHROUGH).to_owned(),
-    ))
+    None
 }
 /// Resolve requests that require binding or control-flow analysis.
 pub(super) trait GraphServicePort {

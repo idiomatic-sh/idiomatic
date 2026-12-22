@@ -1,5 +1,9 @@
 //! Literal compatibility depends on both peers.
-use super::schema::{Compatibility, ExpressionKey, LiteralKey};
+use super::schema::{
+    BindingAccess, BindingState, CharacterEscape, CommentDemand, Compatibility, Disposition,
+    ExpressionKey, FactValue, FloatPrecision, FlowEdge, FlowEnd, LiteralKey, PatternClass,
+    PatternReference, PatternSequence, PatternStatus, SyntaxItemKey, SyntaxValue,
+};
 
 #[test]
 fn inferred_precision_rounds_independently_for_each_peer() {
@@ -22,4 +26,79 @@ fn inferred_precision_rounds_independently_for_each_peer() {
         Compatibility::from((&inferred, &key(LiteralKey::Double(3)))),
         Compatibility::Distinct
     );
+}
+
+/// Each pattern must be irrefutable. A new variant makes the test fail to compile.
+#[test]
+fn syntax_value_surface_is_frozen() {
+    let (SyntaxValue::Absent
+    | SyntaxValue::Number(_)
+    | SyntaxValue::Text(_)
+    | SyntaxValue::PatternStatus(_)
+    | SyntaxValue::BindingState(_)
+    | SyntaxValue::BindingAccess(_)
+    | SyntaxValue::Expression(_)
+    | SyntaxValue::FloatOrder { .. }
+    | SyntaxValue::Items(_)) = SyntaxValue::Absent;
+    let (SyntaxItemKey::Text(_)
+    | SyntaxItemKey::PatternIssue(_)
+    | SyntaxItemKey::PatternReference(_)
+    | SyntaxItemKey::PatternSequence(_)
+    | SyntaxItemKey::PatternClass(_)
+    | SyntaxItemKey::PatternCharacter { .. }) = SyntaxItemKey::PatternClass(PatternClass::Empty);
+    let (FloatPrecision::Single | FloatPrecision::Double | FloatPrecision::Inferred(_)) =
+        FloatPrecision::Single;
+    let (LiteralKey::Integer(_)
+    | LiteralKey::Single(_)
+    | LiteralKey::Double(_)
+    | LiteralKey::Inferred(_, _)) = LiteralKey::Single(0);
+    let (Compatibility::Compatible | Compatibility::Distinct) = Compatibility::Compatible;
+    let (FactValue::Pending | FactValue::Ready(_)) = FactValue::Pending;
+    let (Disposition::Publish | Disposition::Suppress) = Disposition::Publish;
+    let (CommentDemand::Dormant | CommentDemand::Requested) = CommentDemand::Dormant;
+}
+
+#[test]
+fn pattern_domains_are_frozen() {
+    let (PatternStatus::Valid | PatternStatus::Malformed | PatternStatus::MalformedFlags) =
+        PatternStatus::Valid;
+    let (PatternReference::Nested
+    | PatternReference::Disjunctive
+    | PatternReference::Negated
+    | PatternReference::Backward
+    | PatternReference::Forward
+    | PatternReference::Preceding) = PatternReference::Nested;
+    let (PatternSequence::SurrogatePair
+    | PatternSequence::CombiningMark
+    | PatternSequence::EmojiModifier
+    | PatternSequence::RegionalIndicator
+    | PatternSequence::JoinedCluster) = PatternSequence::CombiningMark;
+    let (PatternClass::Empty | PatternClass::Populated | PatternClass::Negated) =
+        PatternClass::Empty;
+    let (CharacterEscape::Literal
+    | CharacterEscape::Control
+    | CharacterEscape::Hex
+    | CharacterEscape::Unicode
+    | CharacterEscape::Octal(_)
+    | CharacterEscape::Escaped) = CharacterEscape::Literal;
+}
+
+#[test]
+fn binding_domains_are_frozen() {
+    let (BindingState::Builtin
+    | BindingState::Unbound
+    | BindingState::UniqueDeclaration
+    | BindingState::AlternativeDeclarations) = BindingState::Builtin;
+    let (BindingAccess::Read
+    | BindingAccess::Write
+    | BindingAccess::ReadWrite
+    | BindingAccess::Type
+    | BindingAccess::Declaration) = BindingAccess::Read;
+}
+
+#[test]
+fn flow_edge_and_end_domains_are_frozen() {
+    let (FlowEdge::Control | FlowEdge::Exception) = FlowEdge::Control;
+    let (FlowEnd::Open | FlowEnd::Implicit | FlowEnd::Empty | FlowEnd::Value | FlowEnd::Throw) =
+        FlowEnd::Open;
 }

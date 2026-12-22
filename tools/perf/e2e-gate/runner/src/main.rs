@@ -3383,6 +3383,11 @@ mod structural {
     fn vocabulary(worker: &impl SyntaxStreamServicePort, language: LanguageName) -> KindVocabulary {
         let grammar = worker.grammar();
         KindVocabulary {
+            roots: grammar
+                .roots
+                .iter()
+                .map(|root| KindWord::from(<&str>::from(*root).to_owned()))
+                .collect(),
             language,
             kinds: grammar
                 .kinds
@@ -3632,12 +3637,48 @@ mod structural {
         }
 
         #[test]
+        fn json_text_root_forbids_direct_and_expanded_ancestor_scans() {
+            let kit = ExclusiveProfiler::default();
+            let planner = pattern_plan::factory::new(
+                pattern::factory::new(
+                    query_tokens::factory::new(kit.clone()),
+                    Default::default(),
+                    kit.clone(),
+                ),
+                kit,
+            );
+            let vocabulary = KindVocabulary {
+                language: LanguageName::from("json".to_owned()),
+                roots: vec![KindWord::from("json-text".to_owned())],
+                kinds: ["json-text", "member"]
+                    .map(|name| KindWord::from(name.to_owned()))
+                    .to_vec(),
+                fields: vec![],
+                fixed: vec![],
+            };
+            for query in [
+                r#"match x: member { ancestor "json-text" { contains member } }; emit x;"#,
+                r#"pattern scope = "json-text" { contains member }; match x: member { ancestor @scope }; emit x;"#,
+                r#"pattern scope = "json-text"; match x: member { ancestor @scope { contains member } }; emit x;"#,
+            ] {
+                assert!(
+                    matches!(
+                        planner.lower(query.into(), &vocabulary, 2_usize.into()),
+                        Err(pattern_plan::types::PatternFault::Element)
+                    ),
+                    "{query}"
+                );
+            }
+        }
+
+        #[test]
         fn typescript_expression_keys() {
             let (walk, _) = register_typescript(ExclusiveProfiler::default()).unwrap();
             let worker = walk.try_worker().unwrap();
             let key = |source: &str| {
                 let value = worker.fact(
                     &mut Default::default(),
+                    "case.ts".into(),
                     source.as_bytes().into(),
                     SyntaxProperty::ExpressionKey,
                 );
@@ -3735,6 +3776,21 @@ mod structural {
                 ]
             };
             let baseline = kit.snapshot().unwrap();
+            let key = |file: &str, source: &str| {
+                worker.fact(
+                    &mut Default::default(),
+                    file.into(),
+                    source.as_bytes().into(),
+                    SyntaxProperty::ExpressionKey,
+                )
+            };
+            assert!(matches!(key("case.ts", "<T>x"), SyntaxValue::Expression(_)));
+            assert_eq!(key("case.tsx", "<T>x"), SyntaxValue::Absent);
+            assert!(matches!(
+                key("case.tsx", "<T />"),
+                SyntaxValue::Expression(_)
+            ));
+            assert_eq!(key("case.ts", "<T />"), SyntaxValue::Absent);
             let guarded_pattern = r#"match n: literal where n.file matches "^used" and n.pattern_status = "valid"; emit n;"#;
             assert!(
                 run(guarded_pattern, "other.js", "/hello/;")
@@ -3872,23 +3928,6 @@ mod structural {
                 "function f(x?){return x;}",
                 &["x?"],
             );
-            for (kind, exit, source, expected) in [
-                ("throw-statement", "throw", "throw x;", "throw x;"),
-                ("break-statement", "break", "while(x){break;}", "break;"),
-                (
-                    "continue-statement",
-                    "continue",
-                    "while(x){continue;}",
-                    "continue;",
-                ),
-                ("expression-statement", "fallthrough", "if(x){f();}", "f();"),
-            ] {
-                check(
-                    &format!(r#"match x: "{kind}" where x.flow_exit = "{exit}"; emit x;"#),
-                    source,
-                    &[expected],
-                );
-            }
             check(unreachable, "while(true){} dead();", &["dead();"]);
             check(unreachable, "while(true){if(x) break;} alive();", &[]);
             check(
@@ -3898,7 +3937,7 @@ mod structural {
             );
             check(unreachable, "if(x){while(true){}} alive();", &[]);
             check(
-                r#"match x: "return-statement" where x.flow_exit = "return" and x.flow_implicit_return = 0; emit x;"#,
+                r#"match x: "return-statement" where x.flow_implicit_return = 0; emit x;"#,
                 "function f(){return 1;}",
                 &["return 1;"],
             );
@@ -4281,6 +4320,73 @@ mod structural {
                 (
                     "eslint.no-this-before-super",
                     "class A extends B { constructor(){ super(a ? () => this.x : 1); } }",
+                    0,
+                ),
+                (
+                    "eslint.no-this-before-super",
+                    "class A extends B { constructor(){ try { f(); } catch {} finally {} this.x; super(); } }",
+                    1,
+                ),
+                (
+                    "eslint.no-this-before-super",
+                    "class A extends B { constructor(){ try { f(); } catch { this.x } finally {} super(); } }",
+                    1,
+                ),
+                (
+                    "eslint.no-this-before-super",
+                    "class A extends B { constructor(){ try { f(); } catch {} finally { this.x } super(); } }",
+                    1,
+                ),
+                (
+                    "eslint.no-this-before-super",
+                    "class A extends B { constructor(){ try { throw e; } catch { this.x; } super(); } }",
+                    1,
+                ),
+                ("eslint.no-control-regex", r#"RegExp("\\0")"#, 1),
+                ("eslint.no-control-regex", r#"RegExp("\\01")"#, 0),
+                (
+                    "eslint.getter-return",
+                    "class A { get x() { try { return 1; } catch { return 2; } finally { c(); } } }",
+                    0,
+                ),
+                (
+                    "eslint.getter-return",
+                    "class A { get x() { try { if (a) { return 1; } return 2; } catch { return 3; } finally { c(); } } }",
+                    0,
+                ),
+                (
+                    "eslint.getter-return",
+                    "class A { get x() { try { return a && b; } catch { return 3; } finally { c(); } } }",
+                    0,
+                ),
+                (
+                    "eslint.getter-return",
+                    "class A { get x() { try { return a ? 1 : 2; } catch { return 3; } finally { c(); } } }",
+                    0,
+                ),
+                (
+                    "eslint.getter-return",
+                    "class A { get x() { try { try { return a ? 1 : 2; } finally { c(); } } catch { return 3; } finally { d(); } } }",
+                    0,
+                ),
+                (
+                    "eslint.getter-return",
+                    "class A { get x() { try { if (a) { return 1; } } catch { return 3; } finally { c(); } } }",
+                    1,
+                ),
+                (
+                    "eslint.getter-return",
+                    "class A { get x() { try { return a && b; } catch { f(); } finally { c(); } } }",
+                    1,
+                ),
+                (
+                    "eslint.no-this-before-super",
+                    "class A extends B { constructor(){ try { try { throw e; } finally { this.x; } } catch {} super(); } }",
+                    1,
+                ),
+                (
+                    "eslint.constructor-super",
+                    "class A extends B { constructor(){ try { super(); } finally { return; } } }",
                     0,
                 ),
                 ("eslint.no-invalid-regexp", r#"new RegExp("a+")"#, 0),

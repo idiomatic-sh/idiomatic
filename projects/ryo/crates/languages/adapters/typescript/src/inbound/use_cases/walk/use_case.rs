@@ -1,8 +1,7 @@
 //! The provider recognizes TypeScript files. The walk use case builds the syntax tree
 //! and lends the parsed file to `ParsedVisitServicePort`.
 //! Embedded readers locate TypeScript regions before parsing.
-use super::readers::fills::interface::EmbeddedReadersServicePort;
-use super::readers::fills::interface::FillsServicePort;
+use super::readers::fills::interface::{EmbeddedReadersServicePort, FillsServicePort};
 use crate::domain::buffers::interface::BuffersServicePort;
 use crate::domain::buffers::types::TypeScriptBuffers;
 use crate::domain::extras::types::Extra;
@@ -18,9 +17,9 @@ use crate::domain::model::interface::ModelServicePort;
 use crate::domain::model::types::ReadIndexes;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::{CONTEXTUAL, FLOW_OPERATORS, NO_CONFIGURATION};
-use crate::domain::syntax::types as syntax_types;
-use crate::domain::syntax::types::ScriptStretches;
-use crate::domain::syntax::types::{Dialect, Kind, MaskedScript, PatternNode, ScriptSource};
+use crate::domain::syntax::types::{
+    self as syntax_types, Dialect, Kind, MaskedScript, PatternNode, ScriptSource, ScriptStretches,
+};
 use crate::domain::tokens::types::Token;
 use crate::outbound::embedded::interface::EmbeddedOutboundPort;
 use crate::outbound::embedded::types::Markup;
@@ -720,10 +719,11 @@ impl<S: SyntaxOutboundPort, E, H, N, I: Instruments, L, F, R, K: SyntaxServicePo
     fn fact(
         &self,
         storage: &mut Self::Storage,
+        file: NameText<'_>,
         source: ByteSlice<'_>,
         property: SyntaxProperty,
     ) -> SyntaxValue {
-        self.ports.syntax.fact(storage, source, property)
+        self.ports.syntax.fact(storage, file, source, property)
     }
 }
 
@@ -766,12 +766,9 @@ where
         demand: TokenDemand,
         facts: &mut FileFacts,
     ) -> Result<SyntaxAcceptance, WalkError> {
-        S::Native::from((
-            &self.worker.ports.syntax,
-            &mut *self.sink,
-            &mut *self.storage,
-        ))
-        .visit(file, source, demand, facts)
+        let syntax = &self.worker.ports.syntax;
+        S::Native::from((syntax, &mut *self.sink, &mut *self.storage))
+            .visit(file, source, demand, facts)
     }
 }
 

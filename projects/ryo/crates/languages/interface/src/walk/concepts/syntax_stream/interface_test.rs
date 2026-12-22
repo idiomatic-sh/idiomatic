@@ -22,9 +22,15 @@ impl SyntaxStreamServicePort for DocumentGrammar {
     fn expression_prefix<'a>(&self, source: ByteSlice<'a>) -> impl Iterator<Item = u8> + 'a {
         <&[u8]>::from(source).iter().copied()
     }
-    fn fact(&self, (): &mut (), _source: ByteSlice<'_>, property: SyntaxProperty) -> SyntaxValue {
-        if property == SyntaxProperty::ExpressionKey {
-            return SyntaxValue::Text(String::from("document"));
+    fn fact(
+        &self,
+        _storage: &mut Self::Storage,
+        file: NameText<'_>,
+        _source: ByteSlice<'_>,
+        property: SyntaxProperty,
+    ) -> SyntaxValue {
+        if property == SyntaxProperty::StaticName {
+            return SyntaxValue::Text(file.0.to_owned());
         }
         if property == SyntaxProperty::NumericValue {
             return SyntaxValue::Number(19_i64.into());
@@ -36,6 +42,7 @@ impl SyntaxStreamServicePort for DocumentGrammar {
     }
     fn grammar(&self) -> WalkVocabulary {
         WalkVocabulary {
+            roots: Vec::new(),
             node_kinds: 20_usize.into(),
             ..WalkVocabulary::default()
         }
@@ -117,7 +124,12 @@ fn bound_worker_preserves_the_borrow_and_restarts_offsets() {
     let grammar = DocumentGrammar(19);
     let source = b"abc".as_slice().into();
     assert_eq!(
-        grammar.fact(&mut (), source, SyntaxProperty::ExpressionKey),
+        grammar.fact(
+            &mut (),
+            "document".into(),
+            source,
+            SyntaxProperty::StaticName
+        ),
         SyntaxValue::Text(String::from("document"))
     );
 

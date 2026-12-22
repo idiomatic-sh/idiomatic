@@ -2,10 +2,35 @@
 //! fixture helpers.
 use crate::fixtures;
 use crate::fixtures::{ObservedFile, ReplayProgramsLoad};
+use crate::language::{EmptyLinkedProject, EmptyWalkReader};
+use core::marker::PhantomData;
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
+use ryo_language::TokenDemand;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
 use ryo_language::author::types::{
     Bytes, FilePath, GivenProjectInventory, ObservedEntryState, ProjectSearchScope,
 };
+use ryo_language::author::types::{FixedNames, ProjectEntries, SourcePath};
+use ryo_language::connection as language_connection;
+use ryo_language::connection::concepts::language_port::errors::LanguageError;
+use ryo_language::connection::concepts::language_port::interface::LanguagePortServicePort;
+use ryo_language::connection::concepts::language_port::types::{
+    ManifestReading, ProjectAnswer, ProjectToRead,
+};
+use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
+use ryo_language::connection::concepts::source_words::types::SourceWords;
+use ryo_language::connection::concepts::vocabulary::types::{
+    FieldNames, LinkedName, LinkedNames, ParseConfigurationIdentity, SkippedDirectory,
+    UnknownReasons, WalkKinds, WalkVocabulary, WordForm,
+};
+use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort;
+use ryo_language::connection::concepts::walk_engine::types::OptionalCapabilities;
+use ryo_language::connection::interface::ConnectionServicePort as _;
+use ryo_language::connection::types::{
+    Coverage, FileRelation, FillDemand, LanguageBuild, LanguageConnection, ProjectUse, Recognition,
+    RenderSupport,
+};
+use ryo_operators::run::types::TextCarriage;
 use ryo_plan::lower::errors::WrittenText;
 use ryo_plan::lower::schema::RuleId;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase as _;
@@ -15,12 +40,17 @@ use ryo_query::inbound::use_cases::query::types::{
     QueryProjectAuthority, QueryProjectScope, QueryReport, QueryRule, RuleApplicability,
     RulePathFilter, SchedulerSelection, SessionReportSelection,
 };
+use ryo_relations::catalog::types::{Expansions, Relation};
+use ryo_relations::description::types::{KindVocabularies, KindVocabulary, KindWord, LanguageName};
+use ryo_relations::terms::types::{AbsenceCause, UnknownName};
 use ryo_replay::{
     Capture, ComponentKit, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit,
     ReplayCase, ReplayError,
 };
 use ryo_ryoql::query_tokens::types::QueryView;
 use ryo_ryoql::ryo_ql_syntax::schema::RyoQlQuery;
+use ryo_table::table::types::{Count, NameText};
+use ryo_tree::tree_read::types::KindBits;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -507,5 +537,163 @@ pub(crate) fn verify_corpus_observations(
                 )))
             },
         );
+    }
+}
+
+/// Minimal walk engine supplying `SyntaxTree` with kinds `["entry", "comment"]` for the
+/// persisted `.ryopack` fixture (`tests/fixtures/load/persisted`).
+#[derive(Debug, Default)]
+pub(crate) struct SampleWalk;
+
+impl WalkEngineServicePort for SampleWalk {
+    type Reader<'a>
+        = EmptyWalkReader
+    where
+        Self: 'a;
+
+    fn capabilities(&self) -> OptionalCapabilities {
+        OptionalCapabilities::default()
+    }
+    fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> {
+        ParseConfigurationIdentity::from("sample")
+    }
+    fn coverage(&self, relation: Relation) -> Coverage {
+        if relation == Relation::SyntaxTree {
+            Coverage::Answers
+        } else {
+            Coverage::Absent(AbsenceCause::NoSuchConstruct)
+        }
+    }
+    fn includes_expansions(&self, _relation: Relation) -> Expansions {
+        Expansions::Excluded
+    }
+    fn kind_count(&self) -> Count {
+        Count::from(2_usize)
+    }
+    fn named_declarations(&self) -> &'static [FileRelation] {
+        &[]
+    }
+    fn open(&self) -> Self::Reader<'_> {
+        EmptyWalkReader
+    }
+    fn fill_demand(&self, _: Relation) -> FillDemand {
+        FillDemand::Unwanted
+    }
+    fn node_id_demand(&self) -> TokenDemand {
+        TokenDemand::NodesOnly
+    }
+    fn projections(&self) -> &'static [Relation] {
+        &[Relation::SyntaxTree]
+    }
+    fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
+        if path.as_ref().ends_with(".sample") {
+            Recognition::Reads
+        } else {
+            Recognition::Declines
+        }
+    }
+    fn render_support(&self) -> RenderSupport {
+        RenderSupport::Unsupported
+    }
+    fn skips(&self) -> &'static [SkippedDirectory] {
+        &[]
+    }
+    fn source_words(&self) -> SourceWords {
+        SourceWords::Undeclared
+    }
+
+    fn classify_source_words(&self, texts: &[NameText<'_>], out: &mut [WordForm]) {
+        for (_, slot) in texts.iter().zip(out) {
+            *slot = WordForm::NotIdentifier;
+        }
+    }
+    fn spells(&self, _kind: KindBits) -> TextCarriage {
+        TextCarriage::Omitted
+    }
+    fn unknown_reasons(&self) -> &'static [UnknownName] {
+        &[]
+    }
+    fn uses_project(&self) -> ProjectUse {
+        ProjectUse::Ignores
+    }
+    fn vocabulary(&self) -> WalkVocabulary {
+        WalkVocabulary {
+            roots: Vec::new(),
+            node_kinds: 0_usize.into(),
+            kinds: WalkKinds(vec![NameText::from("entry"), NameText::from("comment")]),
+            fields: FieldNames(Vec::new()),
+            fixed: FixedNames(Vec::new()),
+        }
+    }
+}
+
+/// Language port matching the persisted `.ryopack` fixture's `"sample"` language vocabulary.
+pub(crate) struct SampleLanguage<I> {
+    /// Single `"sample"` language connection.
+    connections: Vec<LanguageConnection<SampleWalk, EmptyLinkedProject>>,
+    /// Measurement kit type witness.
+    instruments: PhantomData<I>,
+}
+
+impl<I: Instruments> SampleLanguage<I> {
+    /// Builds the `"sample"` language port supplying `SyntaxTree` with kinds `entry` and `comment`.
+    pub(crate) fn new() -> Self {
+        let connection = language_connection::factory::new(SampleWalk, EmptyLinkedProject, Off)
+            .connect(
+                LanguageName::from("sample".to_owned()),
+                LanguageBuild::from("sample-v1".to_owned()),
+            );
+        Self {
+            connections: vec![connection],
+            instruments: PhantomData,
+        }
+    }
+}
+
+impl<I: Instruments> LanguagePortServicePort for SampleLanguage<I> {
+    type Walk = SampleWalk;
+    type Project = EmptyLinkedProject;
+    type Instruments = I;
+
+    fn connections(&self) -> &[LanguageConnection<Self::Walk, Self::Project>] {
+        &self.connections
+    }
+
+    fn kind_vocabularies(&self) -> KindVocabularies {
+        KindVocabularies(vec![KindVocabulary {
+            roots: Vec::new(),
+            language: LanguageName::from("sample".to_owned()),
+            kinds: vec![
+                KindWord::from("entry".to_owned()),
+                KindWord::from("comment".to_owned()),
+            ],
+            fields: Vec::new(),
+            fixed: Vec::new(),
+        }])
+    }
+
+    fn linked(&self) -> LinkedNames {
+        LinkedNames(vec![LinkedName::from("sample".to_owned())])
+    }
+
+    fn project(
+        &self,
+        _project: &ProjectToRead<'_>,
+        _symbols: &mut Symbols,
+        _rows: &mut ProjectFileRows,
+    ) -> Result<ProjectAnswer, LanguageError> {
+        Ok(ProjectAnswer::default())
+    }
+
+    fn project_entries(&self, _project: &ProjectToRead<'_>) -> ProjectEntries {
+        ProjectEntries::default()
+    }
+
+    fn reads_manifest(&self, _path: &FilePath) -> ManifestReading {
+        ManifestReading::NotRead
+    }
+
+    fn unknown_reasons(&self) -> UnknownReasons {
+        UnknownReasons::default()
     }
 }

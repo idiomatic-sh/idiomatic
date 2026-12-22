@@ -10,6 +10,7 @@ fn allocation_budget() {
         return;
     }
     let vocabulary = KindVocabulary {
+        roots: Vec::new(),
         language: LanguageName::from(String::from("unit")),
         kinds: vec![KindWord::from(String::from("root"))],
         fields: Vec::new(),

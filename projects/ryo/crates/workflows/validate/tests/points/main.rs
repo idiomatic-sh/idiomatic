@@ -254,6 +254,7 @@ fn record_real_traces(kit: &TestInstruments, pts: &ExpectedPoints, all: &mut Vec
         check_svc,
         lower_svc,
         PointLanguage(KindVocabularies(vec![KindVocabulary {
+            roots: Vec::new(),
             language: LanguageName::from(String::from("demo")),
             kinds: vec![KindWord::from(String::from("function_item"))],
             fields: Vec::new(),

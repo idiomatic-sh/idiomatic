@@ -277,6 +277,7 @@ impl<K: Instruments, Words: InternServicePort<Instruments = K>, H: Fn(&str) + Se
 
     fn vocabulary(&self) -> WalkVocabulary {
         WalkVocabulary {
+            roots: Vec::new(),
             node_kinds: 0_usize.into(),
             kinds: WalkKinds(vec![
                 NameText::from("blank"),
@@ -556,6 +557,7 @@ impl<Words: InternServicePort<Instruments = Off>> Fillers for BetaWalk<Words> {
 
     fn vocabulary(&self) -> WalkVocabulary {
         WalkVocabulary {
+            roots: Vec::new(),
             node_kinds: 0_usize.into(),
             kinds: WalkKinds(vec![
                 NameText::from("blank"),

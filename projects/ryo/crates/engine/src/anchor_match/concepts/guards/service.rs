@@ -3,10 +3,10 @@ use super::interface::GuardsServicePort;
 use crate::anchor_match::schema::{FileCoordinates, GuardTest, GuardValue, SourceLineOffsets};
 use crate::pack_compile::schema::{Capture, Guard};
 use instrumentation::Instruments;
-use ryo_language::SyntaxProperty;
 use ryo_language::walk::concepts::syntax_stream::schema::{
     Compatibility, FloatPrecision, SyntaxValue,
 };
+use ryo_language::{NameText, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{Comparison, MatchProperty, MatchValue};
 use ryo_table::table::types::Count;
 use std::borrow::Cow;
@@ -75,7 +75,12 @@ fn property<'a>(
             let (_, _, value) = values
                 .iter()
                 .find(|(index, property, _)| *index == slot.slot && *property == fact)?;
+            let category =
+                |name: NameText<'static>| Some(GuardValue::Bytes(name.0.as_bytes().into()));
             return match value {
+                SyntaxValue::BindingState(state) => category((*state).into()),
+                SyntaxValue::BindingAccess(access) => category((*access).into()),
+                SyntaxValue::PatternStatus(status) => category((*status).into()),
                 SyntaxValue::Absent | SyntaxValue::Items(_) => None,
                 SyntaxValue::Number(value) => Some(GuardValue::Number((*value).into())),
                 SyntaxValue::FloatOrder { key, precision } => {

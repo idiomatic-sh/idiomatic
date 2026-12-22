@@ -760,7 +760,7 @@ fn check_flow_words() -> Result<(), String> {
             [
                 number(1),
                 number(0),
-                Cell::Name("error-implicit".to_owned()),
+                Cell::Name("exception".to_owned()),
                 number(0),
                 file,
             ],

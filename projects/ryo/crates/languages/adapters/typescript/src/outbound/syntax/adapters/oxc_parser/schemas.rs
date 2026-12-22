@@ -15,6 +15,7 @@ use oxc_ast_visit::Visit;
 use oxc_parser::{Kind as Lexeme, ParseOptions};
 use oxc_span::GetSpan as _;
 use oxc_span::SourceType;
+use ryo_language::connection::errors::WalkError;
 /// Exhaustive `AstKind -> Option<Node>` conversion table keeping `From::from` compact.
 macro_rules! map_ast_kind {
     ($kind:expr) => {
@@ -371,7 +372,7 @@ pub(super) fn parse_options() -> ParseOptions {
 
 /// What Oxc reads a file of `dialect` as: what it reads a file of that extension as, a file of declarations as declarations, and
 /// every JavaScript file with JSX, as oxlint reads `.js`, `.mjs` and `.cjs` files.
-pub(super) fn source_type_of(dialect: Dialect) -> SourceType {
+pub(super) fn source_type_of(dialect: Dialect) -> Result<SourceType, WalkError> {
     let (extension, declarations) = match dialect {
         Dialect::TypeScript => (PLAIN_EXTENSION, false),
         Dialect::Tsx => (JSX_EXTENSION, false),
@@ -386,13 +387,13 @@ pub(super) fn source_type_of(dialect: Dialect) -> SourceType {
         Dialect::JavaScriptCommonJs => (SCRIPT_COMMONJS_EXTENSION, false),
     };
     let source = SourceType::from_extension(extension)
-        .unwrap_or_else(|_| SourceType::ts())
+        .map_err(|_error| WalkError::Unsupported)?
         .with_typescript_definition(declarations);
-    if source.is_typescript() {
+    Ok(if source.is_typescript() {
         source
     } else {
         source.with_jsx(true)
-    }
+    })
 }
 
 impl<'a> Visit<'a> for ExpressionReader<'a> {

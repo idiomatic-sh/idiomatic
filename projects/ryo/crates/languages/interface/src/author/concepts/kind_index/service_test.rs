@@ -12,7 +12,7 @@ use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName
 use ryo_table::table::types::{Count, Offset, Position};
 use ryo_tree::tree_read::types::KindBits;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, PoisonError, RwLock};
 
 /// Fixture node kinds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -327,26 +327,26 @@ fn vocabulary_batches_preserve_every_kind_in_numeric_order() {
 }
 
 #[derive(Clone, Default)]
-struct GrammarProbe(Arc<AtomicUsize>, Arc<Mutex<Vec<PointName>>>);
+struct GrammarProbe(Arc<AtomicUsize>, Arc<RwLock<Vec<PointName>>>);
 
 impl Instruments for GrammarProbe {
     type Start = PointName;
     fn enter(&self, point: Self::Start) -> Self::Start {
         self.1
-            .lock()
+            .write()
             .unwrap_or_else(PoisonError::into_inner)
             .push(point);
         point
     }
     fn leave(&self, start: Self::Start, _counts: &[MeasurementCount]) {
         self.1
-            .lock()
+            .write()
             .unwrap_or_else(PoisonError::into_inner)
             .push(start);
     }
     fn measure_leaf<T>(&self, point: Self::Start, operation: impl FnOnce() -> T) -> T {
         self.1
-            .lock()
+            .write()
             .unwrap_or_else(PoisonError::into_inner)
             .push(point);
         operation()
@@ -373,7 +373,7 @@ fn preparing_vocabulary_does_not_dispatch_a_second_lending_component() {
         "ryo_language::author::concepts::kind_index::service::KindIndexService.collect_names",
     );
     assert_eq!(
-        *probe.1.lock().unwrap_or_else(PoisonError::into_inner),
+        *probe.1.read().unwrap_or_else(PoisonError::into_inner),
         [outer, inner, outer],
         "one selected kind collection inside the provider clock"
     );
@@ -390,7 +390,7 @@ fn split_vocabulary_runs_once_under_the_collecting_module() {
         "ryo_language::author::concepts::kind_index::service::KindIndexService.collect_names",
     );
     assert_eq!(
-        *probe.1.lock().unwrap_or_else(PoisonError::into_inner),
+        *probe.1.read().unwrap_or_else(PoisonError::into_inner),
         [outer, inner, outer]
     );
 }

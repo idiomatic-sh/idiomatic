@@ -1,11 +1,11 @@
 //! Services implementing control-flow catalog words and graph clearing.
 use super::constants::{
-    BACKEDGE, BREAK, BREAK_LABELED, CONDITION, CONTINUE, CONTINUE_LABELED, ERROR_EXPLICIT,
-    ERROR_IMPLICIT, FINALIZE, ITERATION_IN, ITERATION_OF, JOIN, JUMP, NEW_FUNCTION, NORMAL, RETURN,
-    RETURN_UNDEFINED, STATEMENT, THROW, UNREACHABLE,
+    BREAK, BREAK_LABELED, CONDITION, CONTINUE, CONTINUE_LABELED, CONTROL, EXCEPTION, ITERATION_IN,
+    ITERATION_OF, RETURN, RETURN_UNDEFINED, STATEMENT, THROW,
 };
 use super::interface::FlowServicePort;
-use super::types::{BlockNumber, EdgeOrdinal, FlowEdgeKind, FlowStepKind, StepOrdinal};
+use super::types::{BlockNumber, EdgeOrdinal, FlowStepKind, StepOrdinal};
+use crate::walk::concepts::syntax_stream::schema::FlowEdge;
 use instrumentation::Instruments;
 use ryo_table::table::types::NameText;
 
@@ -52,7 +52,7 @@ impl<I: Instruments> FlowService<I> {
     }
 }
 impl<I: Instruments> FlowServicePort for FlowService<I> {
-    fn flow_edge_word(&self, kind: FlowEdgeKind) -> NameText<'static> {
+    fn flow_edge_word(&self, kind: FlowEdge) -> NameText<'static> {
         self.instruments.measure_leaf(
             concat!(
                 module_path!(),
@@ -62,15 +62,8 @@ impl<I: Instruments> FlowServicePort for FlowService<I> {
             .into(),
             || {
                 NameText::from(match kind {
-                    FlowEdgeKind::Normal => NORMAL,
-                    FlowEdgeKind::Jump => JUMP,
-                    FlowEdgeKind::Backedge => BACKEDGE,
-                    FlowEdgeKind::Join => JOIN,
-                    FlowEdgeKind::Finalize => FINALIZE,
-                    FlowEdgeKind::NewFunction => NEW_FUNCTION,
-                    FlowEdgeKind::Unreachable => UNREACHABLE,
-                    FlowEdgeKind::ErrorExplicit => ERROR_EXPLICIT,
-                    FlowEdgeKind::ErrorImplicit => ERROR_IMPLICIT,
+                    FlowEdge::Control => CONTROL,
+                    FlowEdge::Exception => EXCEPTION,
                 })
             },
         )

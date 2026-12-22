@@ -103,6 +103,7 @@ impl<K: Fn() -> FieldNames, Q: TreeLookup, I: Instruments, C: Cells> SyntaxServi
 
     fn vocabulary(&self) -> WalkVocabulary {
         WalkVocabulary {
+            roots: vec![<&str>::from(Node::Program).into()],
             node_kinds: usize::from(ryo_language::kinds!(@count Node)).into(),
             kinds: kind_names(&self.instruments),
             fields: (self.fields)(),

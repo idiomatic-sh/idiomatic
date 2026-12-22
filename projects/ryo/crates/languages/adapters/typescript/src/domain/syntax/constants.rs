@@ -74,8 +74,6 @@ pub(crate) const FLOW_OPERATORS: &[&str] = &[
     "&",
     "in",
     "instanceof",
-    "[]",
-    ".#",
 ];
 
 /// Properties read from the live program.
@@ -89,7 +87,6 @@ pub(crate) const CONTEXTUAL: &[SyntaxProperty] = &[
     SyntaxProperty::ScopeId,
     SyntaxProperty::FlowReachable,
     SyntaxProperty::FlowImplicitReturn,
-    SyntaxProperty::FlowExit,
     SyntaxProperty::PatternStatus,
     SyntaxProperty::PatternFlags,
     SyntaxProperty::PatternCharacter,

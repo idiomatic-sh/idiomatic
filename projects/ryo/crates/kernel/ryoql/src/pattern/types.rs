@@ -300,7 +300,7 @@ pub enum PathQuery {
     /// A terminal block has no value-producing or exceptional exit.
     Void,
     /// Reach a selected node without an intervening witness.
-    Before(Vec<WordText>, WordText, WordText, Vec<WordText>),
+    Before(Vec<WordText>, WordText, WordText),
     /// Test the distribution of instruction witnesses over paths.
     Count(OccurrenceTest, Vec<InstructionSelector>),
 }

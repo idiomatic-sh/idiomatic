@@ -15,8 +15,10 @@ use oxc_regular_expression::Options;
 use oxc_semantic::{AstNode, Semantic, SymbolId};
 use oxc_span::{GetSpan as _, Span};
 use ryo_language::connection::errors::WalkError;
+use ryo_language::walk::concepts::syntax_stream::schema::{BindingAccess, BindingState};
 use ryo_language::walk::concepts::syntax_stream::schema::{
-    CommentDemand, FactRequest, FactValue, FileFacts, RawComment, SyntaxItem, SyntaxValue,
+    CommentDemand, FactRequest, FactValue, FileFacts, RawComment, SyntaxItem, SyntaxItemKey,
+    SyntaxValue,
 };
 use ryo_language::{ByteSpan, Flag, Instruments, SyntaxProperty as Property};
 use std::collections::{BTreeMap, BTreeSet};
@@ -81,10 +83,7 @@ impl<I: Instruments, V, H> ContextServicePort for NativeReader<'_, '_, I, V, H> 
                 | Property::PatternSequence
                 | Property::StringEscaped
                 | Property::StringDecoded => {}
-                Property::FlowPath
-                | Property::FlowReachable
-                | Property::FlowImplicitReturn
-                | Property::FlowExit => {
+                Property::FlowPath | Property::FlowReachable | Property::FlowImplicitReturn => {
                     cfg = true;
                     reach |= read.property == Property::FlowReachable;
                 }
@@ -328,10 +327,7 @@ fn answer(
     }
     if matches!(
         property,
-        Property::FlowPath
-            | Property::FlowReachable
-            | Property::FlowImplicitReturn
-            | Property::FlowExit
+        Property::FlowPath | Property::FlowReachable | Property::FlowImplicitReturn
     ) {
         return flow::answer(semantic, node, property, live);
     }
@@ -349,26 +345,28 @@ fn binding(
     let (symbol, access) = if let AstKind::IdentifierReference(id) = node.kind() {
         let reference = scopes.get_reference(id.reference_id.get()?);
         if property == Property::BindingState && reference.symbol_id().is_none() {
-            return Some(text(if bindings::BUILTINS.contains(&id.name.as_str()) {
-                bindings::BUILTIN
-            } else {
-                bindings::UNBOUND
-            }));
+            return Some(SyntaxValue::BindingState(
+                if bindings::BUILTINS.contains(&id.name.as_str()) {
+                    BindingState::Builtin
+                } else {
+                    BindingState::Unbound
+                },
+            ));
         }
         let access = match (reference.is_read(), reference.is_write()) {
-            (true, true) => bindings::READ_WRITE,
-            (false, true) => bindings::WRITE,
-            (true, false) => words::READ,
-            (false, false) => bindings::TYPE,
+            (true, true) => BindingAccess::ReadWrite,
+            (false, true) => BindingAccess::Write,
+            (true, false) => BindingAccess::Read,
+            (false, false) => BindingAccess::Type,
         };
         (reference.symbol_id(), access)
     } else if let AstKind::BindingIdentifier(id) = node.kind() {
-        (id.symbol_id.get(), words::DECLARATION)
+        (id.symbol_id.get(), BindingAccess::Declaration)
     } else {
         return None;
     };
     if property == Property::BindingAccess {
-        return Some(text(access));
+        return Some(SyntaxValue::BindingAccess(access));
     }
     let symbol = symbol?;
     Some(match (property, scopes.symbol_flags(symbol)) {
@@ -385,12 +383,14 @@ fn binding(
                 declarations
                     .map(|span| SyntaxItem {
                         span: bytes(span),
-                        key: if span == primary {
-                            words::PRIMARY
-                        } else {
-                            words::ADDITIONAL
-                        }
-                        .into(),
+                        key: SyntaxItemKey::Text(
+                            if span == primary {
+                                words::PRIMARY
+                            } else {
+                                words::ADDITIONAL
+                            }
+                            .into(),
+                        ),
                     })
                     .collect(),
             )
@@ -420,11 +420,13 @@ fn binding(
                 _ => words::VARIABLE,
             })
         }
-        (Property::BindingState, _) => text(if scopes.symbol_redeclarations(symbol).is_empty() {
-            bindings::UNIQUE_DECLARATION
-        } else {
-            bindings::ALTERNATIVE_DECLARATIONS
-        }),
+        (Property::BindingState, _) => {
+            SyntaxValue::BindingState(if scopes.symbol_redeclarations(symbol).is_empty() {
+                BindingState::UniqueDeclaration
+            } else {
+                BindingState::AlternativeDeclarations
+            })
+        }
         (Property::BindingReads, _) => number(*counts.reads.entry(symbol).or_insert_with(|| {
             scopes
                 .get_resolved_references(symbol)
@@ -566,7 +568,7 @@ fn destination(kind: AstKind<'_>, depth: Magnitude) -> Option<SyntaxValue> {
     };
     Some(SyntaxValue::Items(Box::new([SyntaxItem {
         span: bytes(kind.span()),
-        key: key.into(),
+        key: SyntaxItemKey::Text(key.into()),
     }])))
 }
 /// Borrow the body and flags of a regex literal.

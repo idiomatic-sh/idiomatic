@@ -80,33 +80,6 @@ pub(super) const DEBUG_FIELD_ALLOCATOR_CAPACITY: &str = "allocator_capacity";
 /// `FileColumns` element positions `0..element_count` and diagnostics `0x8000_0000..`).
 pub(super) const PATTERN_ELEMENT_BASE: u32 = 0xC000_0000_u32;
 
-/// Catalog spelling for `implicit-return`.
-pub(super) const IMPLICIT_RETURN: &str = "implicit-return";
-
-/// Catalog spelling for `return`.
-pub(super) const RETURN: &str = "return";
-
-/// Catalog spelling for `throw`.
-pub(super) const THROW: &str = "throw";
-
-/// Catalog spelling for `break`.
-pub(super) const BREAK: &str = "break";
-
-/// Catalog spelling for `continue`.
-pub(super) const CONTINUE: &str = "continue";
-
-/// Catalog spelling for `unreachable`.
-pub(super) const UNREACHABLE: &str = "unreachable";
-
-/// Catalog spelling for `fallthrough`.
-pub(super) const FALLTHROUGH: &str = "fallthrough";
-
-/// Catalog spelling for `read`.
-pub(super) const READ: &str = "read";
-
-/// Catalog spelling for `declaration`.
-pub(super) const DECLARATION: &str = "declaration";
-
 /// Catalog spelling for `parameter`.
 pub(super) const PARAMETER: &str = "parameter";
 
@@ -141,17 +114,8 @@ pub(super) const ADDITIONAL: &str = "additional";
 /// Namespace import.
 pub(super) const NAMESPACE: &str = "namespace";
 
-/// Computed member access.
-pub(super) const INDEX: &str = "[]";
-/// Private member access.
-pub(super) const PRIVATE: &str = ".#";
-
 /// Import assignment declaration.
 pub(super) const IMPORT_EQUALS: &str = "import-equals";
-/// Numeric character escape.
-pub(super) const NUMERIC_ESCAPE: &str = "numeric";
-/// Other character spelling.
-pub(super) const CHARACTER: &str = "character";
 /// Parser spelling for global this.
 pub(super) const GLOBAL_THIS: &str = "globalThis";
 /// Parser spelling for global.
@@ -162,31 +126,3 @@ pub(super) const WINDOW: &str = "window";
 pub(super) const HEX_ESCAPE: &str = "\\x";
 /// Parser spelling for unicode escape.
 pub(super) const UNICODE_ESCAPE: &str = "\\u";
-/// Parser spelling for nested kind.
-pub(super) const NESTED_KIND: &str = "nested";
-/// Parser spelling for disjunctive kind.
-pub(super) const DISJUNCTIVE_KIND: &str = "disjunctive";
-/// Parser spelling for negated kind.
-pub(super) const NEGATED_KIND: &str = "negated";
-/// Parser spelling for backward kind.
-pub(super) const BACKWARD_KIND: &str = "backward";
-/// Parser spelling for forward kind.
-pub(super) const FORWARD_KIND: &str = "forward";
-/// Parser spelling for valid kind.
-pub(super) const VALID_KIND: &str = "valid";
-/// Parser spelling for surrogate kind.
-pub(super) const SURROGATE_KIND: &str = "surrogate";
-/// Parser spelling for regional kind.
-pub(super) const REGIONAL_KIND: &str = "regional";
-/// Parser spelling for modifier kind.
-pub(super) const MODIFIER_KIND: &str = "modifier";
-/// Parser spelling for combining kind.
-pub(super) const COMBINING_KIND: &str = "combining";
-/// Parser spelling for joined kind.
-pub(super) const JOINED_KIND: &str = "joined";
-/// Parser spelling for empty kind.
-pub(super) const EMPTY_KIND: &str = "empty";
-/// Parser spelling for populated kind.
-pub(super) const POPULATED_KIND: &str = "populated";
-/// The capture precedes its reference in matching order.
-pub(super) const PRECEDING_KIND: &str = "preceding";

@@ -19,6 +19,7 @@ pub(crate) trait SyntaxOutboundPort: Sized + Send + Sync + 'static {
     fn fact(
         &self,
         storage: &mut Self::Projection,
+        file: NameText<'_>,
         source: ByteSlice<'_>,
         property: SyntaxProperty,
     ) -> SyntaxValue;

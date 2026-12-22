@@ -60,8 +60,8 @@ fn allocation_budget() {
     assert_eq!(miss, []);
     drop(miss);
     let distinct = HeapStats::get();
-    // A new catalog entry retains just the three-byte key and decoded text.
-    assert_eq!(distinct.curr_bytes, after.curr_bytes + 6);
+    // The file-local spelling catalog resets per file, so distinct spellings retain no extra bytes.
+    assert_eq!(distinct.curr_bytes, after.curr_bytes);
     run("src/fourth.rs");
     assert_eq!(HeapStats::get().curr_bytes, distinct.curr_bytes);
     assert!(

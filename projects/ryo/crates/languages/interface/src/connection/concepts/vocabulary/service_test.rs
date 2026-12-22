@@ -58,6 +58,7 @@ fn projection_keeps_repeat_and_empty_slots_at_their_original_codes() {
 fn check(service: &impl VocabularyServicePort) {
     let language = LanguageName::from("sample".to_owned());
     let names = WalkVocabulary {
+        roots: vec!["Z".into()],
         node_kinds: 0_usize.into(),
         kinds: WalkKinds(vec![
             NameText::from("Z"),
@@ -71,6 +72,7 @@ fn check(service: &impl VocabularyServicePort) {
     assert_eq!(
         exported,
         KindVocabulary {
+            roots: vec![KindWord::from("Z".to_owned())],
             language,
             kinds: vec![
                 KindWord::from("Z".to_owned()),
