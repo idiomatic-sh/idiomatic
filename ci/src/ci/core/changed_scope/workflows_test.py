@@ -936,21 +936,21 @@ def test_nightly_yml_covers_only_nightly_exclusive_checks() -> None:
 
 def test_nightly_checks_every_selected_crate_on_macos() -> None:
     jobs = yaml.safe_load(read(DIRECTORY / "nightly.yml"))["jobs"]
-    assert jobs["groups"]["outputs"]["macos"] == "${{ steps.groups.outputs.macos }}"
+    assert jobs["groups"]["outputs"]["cross_os"] == "${{ steps.groups.outputs.cross_os }}"
     job = jobs["cross-os"]
     assert job["needs"] == "groups"
     assert job["runs-on"] == "macos-26"
     assert job["strategy"] == {
         "fail-fast": False,
         "max-parallel": 5,
-        "matrix": {"include": "${{ fromJSON(needs.groups.outputs.macos) }}"},
+        "matrix": {"include": "${{ fromJSON(needs.groups.outputs.cross_os) }}"},
     }
     assert job["defaults"]["run"]["shell"] == "bash"
     steps = job["steps"]
     assert steps[0]["with"]["fetch-depth"] == 0
-    (mold,) = [step for step in jobs["check"]["steps"] if "setup-mold" in step.get("uses", "")]
-    assert mold["if"] == "runner.os == 'Linux'"
     assert not any("setup-mold" in step.get("uses", "") for step in steps)
+    (python_setup,) = [step for step in steps if step.get("uses", "").startswith("actions/setup-python@")]
+    assert python_setup["with"]["python-version"] == "3.12.10"
     for action in ("actions/setup-node@", "actions/setup-go@"):
         setup = next(step for step in steps if step.get("uses", "").startswith(action))
         assert setup["if"] == "matrix.product == 'tastemaker' && matrix.crate == 'cli'"

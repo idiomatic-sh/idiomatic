@@ -29,8 +29,10 @@ def test_suite_rows_prints_full_matrix(capsys, monkeypatch, tmp_path) -> None:
     matrices = json.loads(capsys.readouterr().out)
     outputs = dict(line.split("=", 1) for line in output.read_text().splitlines())
     assert {name: json.loads(value) for name, value in outputs.items()} == matrices
-    assert {row["product"] for row in matrices["macos"]} == {"ryo"}
-    assert [row["package"] for row in matrices["macos"] if row["groups"] == "cross-os,api"] == ["idiomatic-sh-ryo-sdk"]
+    assert {row["product"] for row in matrices["cross_os"]} == {"ryo"}
+    assert [row["package"] for row in matrices["cross_os"] if row["groups"] == "cross-os,api"] == [
+        "idiomatic-sh-ryo-sdk"
+    ]
     rows = matrices["rows"]
     assert {row["product"] for row in rows} == {"root", "ryo"}
     assert [row["group"] for row in rows if row["root"] == "."] == ["tool-audit"]
@@ -57,7 +59,7 @@ def test_empty_scheduled_input_selects_all_products(monkeypatch, capsys) -> None
     assert run(["--product="], job) == 0
     assert json.loads(capsys.readouterr().out) == {
         "rows": list(composition.matrix().suites(job.suite_rows("all"))),
-        "macos": job.cross_os_rows("all"),
+        "cross_os": job.cross_os_rows("all"),
     }
 
 

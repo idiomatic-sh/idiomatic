@@ -94,7 +94,7 @@ def run_suites(argv: argparse.Namespace, job: SuitesUseCase) -> int:
         product = parse_suites(argv)
         matrices = {
             "rows": composition.matrix().suites(job.suite_rows(product)),
-            "macos": job.cross_os_rows(product),
+            "cross_os": job.cross_os_rows(product),
         }
     except SuitesRefused as refused:
         print(f"groups: {refused}", file=sys.stderr)

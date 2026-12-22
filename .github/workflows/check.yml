@@ -310,7 +310,6 @@ jobs:
           CI_PACKAGES: ${{ matrix.crate.package }}
           CHECK_GROUPS: cross-os
         run: uv run --project ci --locked ci acceptance_test suite --hosted --timings --root "projects/$PRODUCT" --groups "$CHECK_GROUPS"
-  # Limit simultaneous requests for hosted macOS runners while retaining one job per crate.
   check-coverage:
     name: check-coverage (${{ matrix.package }})
     needs: changes
