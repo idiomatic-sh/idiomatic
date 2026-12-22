@@ -1,2 +1,2 @@
-match "type-param" { name: n: name where n.matches = "^(?:r#)?(?:bool|char|str|[iu](?:8|16|32|64|128|size)|f(?:16|32|64|128))$" };
+match "type-param" { name: name { has n: token ident where n.matches = "^(?:r#)?(?:bool|char|str|[iu](?:8|16|32|64|128|size)|f(?:16|32|64|128))$" } };
 emit n suppress attributes("clippy::builtin_type_shadow,clippy::style,clippy::all");

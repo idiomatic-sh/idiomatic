@@ -8,7 +8,7 @@ producer = "Handwritten contract and expected projection on the base revision."
 [[files]]
 path = "rule.txt"
 roles = ["input"]
-sha256 = "41b6d7948df486a44d8909537ce0fcedfbce05196657120a2807fa4704e19dd9"
+sha256 = "b66a422f67199b562011bccaef6f4463453a0674231ae9505d2d5830be28cf02"
 
 [[files]]
 path = "expected.txt"
@@ -23,16 +23,19 @@ sha256 = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
 [components]
 "engine.pack_compile" = "src/pack_compile/service.rs"
 "engine.anchor_match" = "src/anchor_match/service.rs"
+"engine.transitions" = "src/anchor_match/concepts/transitions/service.rs"
 "engine.shared_flow" = "src/shared_flow/service.rs"
 
 [operations]
 "engine.pack_compile" = 1
 "engine.anchor_match" = 1
+"engine.transitions" = 1
 "engine.shared_flow" = 1
 
 [expected_outputs]
 "engine.pack_compile" = ["projection"]
 "engine.anchor_match" = ["projection"]
+"engine.transitions" = ["projection"]
 "engine.shared_flow" = ["projection"]
 
 [[points]]
@@ -56,5 +59,11 @@ counts = {}
 [[points]]
 operation = "engine.shared_flow"
 point = "ryo_engine::shared_flow::service.publish"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.transitions"
+point = "ryo_engine::anchor_match::concepts::transitions::service"
 calls = 1
 counts = {}

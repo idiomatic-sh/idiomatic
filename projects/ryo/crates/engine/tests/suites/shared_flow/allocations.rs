@@ -17,22 +17,29 @@ fn allocation_budget() {
             .expect("fixture");
     let compiler = pack_compile::factory::new(Off);
     let program = compiler.compile(&[plan]).expect("valid");
-    let worker = shared_flow::factory::new(&Document, &Whole, anchor_match::factory::new(Off), Off);
     let _profiler = Profiler::builder().testing().build();
     let before = HeapStats::get();
     {
-        let hit = worker
-            .execute(&program, "src/lib.rs".into(), b"abc".as_slice().into())
-            .expect("published");
-        assert_eq!(
-            hit,
-            [BoundCandidate {
-                rule: 0,
-                id: 0,
-                start: 0,
-                end: 3
-            }]
+        let worker = shared_flow::factory::new(
+            &Document,
+            &Whole,
+            anchor_match::factory::new(anchor_match::concepts::transitions::factory::new(Off), Off),
+            Off,
         );
+        for _ in 0_u8..2 {
+            let hit = worker
+                .execute(&program, "src/lib.rs".into(), b"abc".as_slice().into())
+                .expect("published");
+            assert_eq!(
+                hit,
+                [BoundCandidate {
+                    rule: 0,
+                    id: 0,
+                    start: 0,
+                    end: 3
+                }]
+            );
+        }
     }
     let after = HeapStats::get();
     assert_eq!(after.curr_bytes, before.curr_bytes);

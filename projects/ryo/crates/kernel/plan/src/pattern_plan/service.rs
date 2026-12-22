@@ -134,6 +134,29 @@ fn bind_clause(
     if let Some(missing) = scope.names.iter().find(|name| !scope.bound.contains(*name)) {
         return Err(PatternFault::Binding(missing.clone()));
     }
+    for guard in &conditions {
+        if matches!(guard.comparison, Comparison::Matches | Comparison::Excludes)
+            && !matches!(
+                &guard.left,
+                MatchValue::Between(_, _)
+                    | MatchValue::Read(
+                        _,
+                        MatchProperty::Fact(
+                            SyntaxProperty::StringDecoded
+                                | SyntaxProperty::DecorationArguments
+                                | SyntaxProperty::DecorationItem
+                                | SyntaxProperty::DecorationTarget
+                                | SyntaxProperty::NumericDigits
+                                | SyntaxProperty::NumericSuffix,
+                        ),
+                    )
+            )
+            && !matches!(&guard.left,MatchValue::Read(slot, MatchProperty::Text | MatchProperty::File)
+                    if binding_class(&root, *slot) == Some(MatchElement::Token))
+        {
+            return Err(PatternFault::Element);
+        }
+    }
     Ok(MatchClause {
         root,
         extent,
@@ -150,6 +173,23 @@ fn bind_clause(
             }),
         },
     })
+}
+
+/// Only lexical bindings expose raw bytes to a regular expression.
+fn binding_class(shape: &StructuralMatch, slot: Count) -> Option<MatchElement> {
+    let mode = if slot == Count(0) {
+        CaptureMode::Project
+    } else {
+        CaptureMode::Operand(slot)
+    };
+    if shape.capture == mode {
+        Some(shape.element)
+    } else {
+        shape
+            .edges
+            .iter()
+            .find_map(|edge| binding_class(&edge.target, slot))
+    }
 }
 
 /// Reject negative values and architecture-dependent overflow.
@@ -301,8 +341,55 @@ fn resolve_kinds(
     Ok(kinds)
 }
 
+/// Repeated constraints on a single operator intersect in one dispatch tag.
+fn refine_tag(tests: &mut Vec<StructuralTest>, wanted: &[KindBits]) {
+    if let Some(StructuralTest::Tag(tags)) = tests
+        .iter_mut()
+        .find(|constraint| matches!(constraint, StructuralTest::Tag(_)))
+    {
+        tags.retain(|kind| wanted.contains(kind));
+    } else {
+        tests.push(StructuralTest::Tag(wanted.to_vec()));
+    }
+}
+
 /// Resolve a typed structural pattern without creating relational operators.
 fn resolve_shape(
+    scope: &mut Resolution<'_>,
+    tree: &WrittenPattern,
+) -> Result<StructuralMatch, PatternFault> {
+    let mut shape = expand(scope, tree)?;
+    // Refine the complete pattern, including all properties at reference sites.
+    if let Some(index) = scope
+        .vocabulary
+        .fields
+        .iter()
+        .position(|field| field.as_ref() == words::OP)
+    {
+        let op = Navigation::Field(
+            u16::try_from(index)
+                .map_err(|_err| PatternFault::Element)?
+                .into(),
+        );
+        shape.edges.retain(|edge| {
+            if edge.navigation != op
+                || edge.through != EdgePath::Direct
+                || !matches!(edge.seal, Seal::Exists | Seal::First | Seal::Last)
+                || edge.target.element != MatchElement::Token
+            {
+                return true;
+            }
+            refine_tag(&mut shape.tests, &edge.target.kinds);
+            edge.target.capture != CaptureMode::Local
+                || !edge.target.tests.is_empty()
+                || !edge.target.edges.is_empty()
+        });
+    }
+    Ok(shape)
+}
+
+/// Expand references before specializing any operator constraints.
+fn expand(
     scope: &mut Resolution<'_>,
     tree: &WrittenPattern,
 ) -> Result<StructuralMatch, PatternFault> {
@@ -317,7 +404,7 @@ fn resolve_shape(
                 .iter()
                 .find(|def| def.name == *name)
                 .ok_or_else(|| PatternFault::Definition(name.clone()))?;
-            let body = resolve_shape(scope, &definition.body)?;
+            let body = expand(scope, &definition.body)?;
             let _removed = scope.active.remove(name);
             body
         }
@@ -365,7 +452,15 @@ fn resolve_shape(
         .iter()
         .all(|kind| usize::from(u16::from(*kind)) >= usize::from(scope.node_count));
     for test in &tree.properties {
-        shape.tests.push(match test {
+        if shape.element != MatchElement::Token
+            && matches!(
+                test,
+                NodeProperty::Matches(_) | NodeProperty::Excludes(_) | NodeProperty::Capture(_)
+            )
+        {
+            return Err(PatternFault::Element);
+        }
+        let predicate = match test {
             NodeProperty::Matches(word) => StructuralTest::Matches(word.clone()),
             NodeProperty::Excludes(word) => StructuralTest::Excludes(word.clone()),
             NodeProperty::Capture(word) if shape.capture != CaptureMode::Local => {
@@ -375,14 +470,16 @@ fn resolve_shape(
                 StructuralTest::Source(bytes.clone())
             }
             NodeProperty::Op(word) if !token => {
-                StructuralTest::Tag(vec![resolve_kind(scope, word)?])
+                refine_tag(&mut shape.tests, &[resolve_kind(scope, word)?]);
+                continue;
             }
             NodeProperty::LineHead => StructuralTest::LineHead,
             NodeProperty::StartLine(value) => StructuralTest::Line(count(*value)?),
             NodeProperty::Capture(_) | NodeProperty::Op(_) => {
                 return Err(PatternFault::Element);
             }
-        });
+        };
+        shape.tests.push(predicate);
     }
     for edge in &tree.edges {
         if token
@@ -393,28 +490,7 @@ fn resolve_shape(
         {
             return Err(PatternFault::Element);
         }
-        let resolved = resolve_edge(scope, edge)?;
-        // The operator tag is available before any operands arrive.
-        if matches!(&edge.axis,PatternAxis::Field(name) if name.as_ref()==words::OP)
-            && resolved.through == EdgePath::Direct
-            && matches!(resolved.seal, Seal::Exists | Seal::First | Seal::Last)
-            && resolved.target.element == MatchElement::Token
-            && !shape
-                .tests
-                .iter()
-                .any(|test| matches!(test, StructuralTest::Tag(_)))
-        {
-            shape
-                .tests
-                .push(StructuralTest::Tag(resolved.target.kinds.clone()));
-            if resolved.target.capture == CaptureMode::Local
-                && resolved.target.tests.is_empty()
-                && resolved.target.edges.is_empty()
-            {
-                continue;
-            }
-        }
-        shape.edges.push(resolved);
+        shape.edges.push(resolve_edge(scope, edge)?);
     }
     Ok(shape)
 }

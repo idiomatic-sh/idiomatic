@@ -91,7 +91,8 @@ fn replay() -> Result<(), ReplayError> {
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/structural/projection"),
     );
     suite.run::<PackCompileReplay>(&structural_case)?;
-    suite.run::<AnchorMatchReplay>(&structural_case)?;
+    suite.run::<AnchorMatchReplay<false>>(&structural_case)?;
+    suite.run::<AnchorMatchReplay<true>>(&structural_case)?;
     suite.run::<SharedFlowReplay>(&structural_case)?;
     replay_services(&mut suite, &dir)?;
     suite.run_corpus_matrix_with::<ScreenPlan, _>(&dir, ScreenPlan::bind)?;

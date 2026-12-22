@@ -13,7 +13,12 @@ fn bound_projection() {
             .expect("fixture");
     let compiler = pack_compile::factory::new(Off);
     let program = compiler.compile(&[plan]).expect("valid");
-    let worker = shared_flow::factory::new(&Document, &Whole, anchor_match::factory::new(Off), Off);
+    let worker = shared_flow::factory::new(
+        &Document,
+        &Whole,
+        anchor_match::factory::new(anchor_match::concepts::transitions::factory::new(Off), Off),
+        Off,
+    );
     let hit = worker
         .execute(&program, "src/lib.rs".into(), b"abc".as_slice().into())
         .expect("published");

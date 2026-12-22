@@ -173,7 +173,10 @@ pub(super) fn run<K: Instruments>(
         let executor = shared_flow::factory::new(
             &worker,
             &worker,
-            ryo_engine::anchor_match::factory::new(kit.clone()),
+            ryo_engine::anchor_match::factory::new(
+                ryo_engine::anchor_match::concepts::transitions::factory::new(kit.clone()),
+                kit.clone(),
+            ),
             kit.clone(),
         );
         let mut findings = Vec::new();
@@ -297,7 +300,10 @@ mod tests {
         let executor = shared_flow::factory::new(
             &worker,
             &filter,
-            ryo_engine::anchor_match::factory::new(kit),
+            ryo_engine::anchor_match::factory::new(
+                ryo_engine::anchor_match::concepts::transitions::factory::new(kit.clone()),
+                kit,
+            ),
             kit,
         );
         assert!(
@@ -332,7 +338,10 @@ mod tests {
         let native = shared_flow::factory::new(
             &worker,
             &worker,
-            ryo_engine::anchor_match::factory::new(kit),
+            ryo_engine::anchor_match::factory::new(
+                ryo_engine::anchor_match::concepts::transitions::factory::new(kit.clone()),
+                kit,
+            ),
             kit,
         );
         let lower = |source: &str| {
@@ -459,7 +468,10 @@ mod tests {
         let executor = shared_flow::factory::new(
             worker,
             worker,
-            ryo_engine::anchor_match::factory::new(kit.clone()),
+            ryo_engine::anchor_match::factory::new(
+                ryo_engine::anchor_match::concepts::transitions::factory::new(kit.clone()),
+                kit.clone(),
+            ),
             kit.clone(),
         );
         // Registration may intern grammar names. Capture a baseline after compilation.
@@ -536,6 +548,21 @@ mod tests {
                 "four_forward_slashes",
                 "//// detached\n\n//// attached\nfn g() {}",
                 vec!["//// detached\n\n//// attached\n"],
+            ),
+            (
+                "impossible_comparisons",
+                "fn f(x:f32){let _=x >= 0.1f32 && x <= 0.1;}",
+                vec![],
+            ),
+            (
+                "four_forward_slashes",
+                "//// hi\n#[allow(clippy::four_forward_slashes)]\nfn a(){}",
+                vec![],
+            ),
+            (
+                "four_forward_slashes",
+                "//// hi\n\n//// hi\nfn a(){}",
+                vec!["//// hi\n\n//// hi\n"],
             ),
             ("four_forward_slashes", "//// macro\ncall!();", vec![]),
             (

@@ -2,9 +2,11 @@ import pattern item from "rust/clippy/item";
 pattern boundary = element attr | comment | visibility | abi | path | "fn-kw" | "struct-kw" | "union-kw" | "enum-kw" | "mod-kw" | "use-kw" | "impl-kw" | "trait-kw" | "extern-kw" | "macro-rules-kw" | "macro-kw" | "type-kw" | "static-kw" | "const-kw" | "async-kw" | "unsafe-kw" {
     prev gap: token whitespace {
         prev element attr | comment,
-        not exists prev attr { has "path-meta" | "token-tree-meta" { has path { has "path-segment" { has previous: "name-ref" where previous.matches = "^(derive|test)$" } } } }
+        not exists prev attr { has "path-meta" | "token-tree-meta" { has path { has "path-segment" { has previous_derive: "name-ref" where previous_derive.text = derive } } } },
+        not exists prev attr { has "path-meta" | "token-tree-meta" { has path { has "path-segment" { has previous_test: "name-ref" where previous_test.text = test } } } }
     } where gap.capture = "^([ \t]*\r?\n(?:[ \t]*\r?\n)*[ \t]*)\r?\n",
-    not exists has "path-meta" | "token-tree-meta" { has path { has "path-segment" { has following: "name-ref" where following.matches = "^(derive|test)$" } } }
+    not exists has "path-meta" | "token-tree-meta" { has path { has "path-segment" { has following_derive: "name-ref" where following_derive.text = derive } } },
+    not exists has "path-meta" | "token-tree-meta" { has path { has "path-segment" { has following_test: "name-ref" where following_test.text = test } } }
 };
 match item: @item {
     not exists parent "extern-item-list",

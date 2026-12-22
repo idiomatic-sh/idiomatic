@@ -1829,8 +1829,15 @@ fn build_python_request(
     } else {
         walk_matching_files(&cli.repo_root, cli.subdir.as_deref(), &["py", "pyi"])?
     };
-    if matches!(cli.mode.as_str(),"mixed-single"|"mixed-batch") {
-        files.retain(|file|matches!(Path::new(file.as_ref()).extension().and_then(|ext|ext.to_str()),Some("py" | "pyi")));
+    if matches!(cli.mode.as_str(), "mixed-single" | "mixed-batch") {
+        files.retain(|file| {
+            matches!(
+                Path::new(file.as_ref())
+                    .extension()
+                    .and_then(|ext| ext.to_str()),
+                Some("py" | "pyi")
+            )
+        });
     }
     let files_count = files.len();
 
@@ -1925,8 +1932,15 @@ fn build_rust_request(
     } else {
         walk_matching_files(&cli.repo_root, cli.subdir.as_deref(), &["rs"])?
     };
-    if matches!(cli.mode.as_str(),"mixed-single"|"mixed-batch") {
-        files.retain(|file|matches!(Path::new(file.as_ref()).extension().and_then(|ext|ext.to_str()),Some("rs")));
+    if matches!(cli.mode.as_str(), "mixed-single" | "mixed-batch") {
+        files.retain(|file| {
+            matches!(
+                Path::new(file.as_ref())
+                    .extension()
+                    .and_then(|ext| ext.to_str()),
+                Some("rs")
+            )
+        });
     }
     let files_count = files.len();
 

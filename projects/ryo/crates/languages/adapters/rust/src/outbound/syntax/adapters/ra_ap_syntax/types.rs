@@ -81,7 +81,8 @@ pub(super) struct GrammarParent {
 }
 
 /// Index into the file lookahead.
-type HeaderIndex = usize;
+#[derive(Clone, Copy)]
+pub(super) struct HeaderIndex(pub(super) usize);
 /// Header index for one open contextual production.
 #[derive(Clone, Copy)]
 pub(super) struct GrammarPosition {

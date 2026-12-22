@@ -1,5 +1,5 @@
 pattern level = attr {
-    has "token-tree-meta" { has path { has "path-segment" { has id: "name-ref" where id.matches = "^(allow|warn|deny|expect|forbid)$" } } }
+    has "token-tree-meta" { has path { has "path-segment" { has "name-ref" { has id: token ident where id.matches = "^(allow|warn|deny|expect|forbid)$" } } } }
 };
 pattern permitted = "token-tree" {
     has lint: token ident where lint.matches = "^(rustdoc|ambiguous_glob_reexports|dead_code|deprecated|deprecated_in_future|exported_private_dependencies|hidden_glob_reexports|unreachable_pub|unused|unused_braces|unused_import_braces|unused_imports|redundant_imports|wildcard_imports|enum_glob_use|redundant_pub_crate|macro_use_imports|unsafe_removed_from_name|module_name_repetitions|single_component_path_imports|disallowed_types|unused_trait_names)$"
@@ -8,7 +8,7 @@ match use {
     has n: @level {
         not exists has "token-tree-meta" { has @permitted },
         not exists after attr { has "token-tree-meta" {
-            has path { has "path-segment" { has earlier: "name-ref" where earlier.matches = "^(allow|warn|deny|expect|forbid)$" } },
+            has path { has "path-segment" { has "name-ref" { has earlier: token ident where earlier.matches = "^(allow|warn|deny|expect|forbid)$" } } },
             has "token-tree" { has previous: token ident where previous.matches = "^(rustdoc|ambiguous_glob_reexports|dead_code|deprecated|deprecated_in_future|exported_private_dependencies|hidden_glob_reexports|unreachable_pub|unused|unused_braces|unused_import_braces|unused_imports|redundant_imports|wildcard_imports|enum_glob_use|redundant_pub_crate|macro_use_imports|unsafe_removed_from_name|module_name_repetitions|single_component_path_imports|disallowed_types|unused_trait_names)$" }
         } }
     }

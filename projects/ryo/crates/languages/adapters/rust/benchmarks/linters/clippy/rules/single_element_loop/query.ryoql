@@ -2,7 +2,7 @@ pattern one = "array-expr" { count(fields: _) = 1, not exists has token semicolo
 pattern range = @one { has "range-expr" { start: _ } };
 pattern value = @one { not exists has "range-expr" { start: _ } };
 pattern method = "method-call-expr" {
-    "name-ref": method_name: "name-ref" where method_name.matches = "^(iter|iter_mut|into_iter)$"
+    "name-ref": "name-ref" { has method_name: token ident where method_name.matches = "^(iter|iter_mut|into_iter)$" }
 };
 pattern body = "block-expr" {
     has "stmt-list" {

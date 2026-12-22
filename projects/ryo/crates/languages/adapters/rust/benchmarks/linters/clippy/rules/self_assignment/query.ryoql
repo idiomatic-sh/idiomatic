@@ -2,5 +2,5 @@ import step peel from "rust/clippy/peel";
 match n: "bin-expr" {
     lhs: through(peel)* a: _,
     rhs: through(peel)* b: _
-} where n.op = eq and a.expression_pure = 1 and a.expression_key = b.expression_key;
+} where n.op = eq and a.expression_key = b.expression_key and a.expression_pure = 1;
 emit n suppress attributes("clippy::self_assignment,clippy::correctness,clippy::all");

@@ -27,7 +27,8 @@ fn allocation_budget() {
         let program = compiler
             .compile(std::slice::from_ref(&plan))
             .expect("valid");
-        let matcher = anchor_match::factory::new(Off);
+        let matcher =
+            anchor_match::factory::new(anchor_match::concepts::transitions::factory::new(Off), Off);
         let mut sink = matcher.open(&program, b"abc".as_slice().into());
         sink.enter(structural::root());
         sink.leave(3);

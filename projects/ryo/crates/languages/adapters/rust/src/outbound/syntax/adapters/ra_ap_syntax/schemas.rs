@@ -10,13 +10,11 @@ use crate::domain::syntax::types::{
 };
 use crate::domain::tokens::types::Token;
 use ra_ap_syntax::SyntaxKind;
-use ra_ap_syntax::ast::{
-    BinExpr, BinaryOp, Expr, FloatNumber, IntNumber, LiteralKind, RangeItem as _, RangeOp, UnaryOp,
-};
-use ra_ap_syntax::{AstNode as _, AstToken as _, Edition, NodeOrToken, WalkEvent};
+use ra_ap_syntax::ast::{BinExpr, BinaryOp, Expr, LiteralKind, RangeItem as _, RangeOp, UnaryOp};
+use ra_ap_syntax::{AstNode as _, Edition};
 use ryo_language::SyntaxProperty;
 use ryo_language::author::types::ValidatedSource;
-use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
+use ryo_language::walk::concepts::syntax_stream::schema::{FloatPrecision, SyntaxValue};
 use ryo_language::{ByteSpan, Offset};
 use std::borrow::Cow;
 
@@ -448,55 +446,8 @@ pub(super) fn contextual(kind: SyntaxKind) -> Option<SyntaxKind> {
     .then_some(kind)
 }
 
-/// Encoded shape of a captured expression.
-type ExpressionKey = String;
 /// UTF-8 spelling of a captured production.
 type Spelling = str;
-
-/// Normalize token boundaries, integer magnitudes and transparent grouping.
-fn expression_key(expr: &Expr) -> ExpressionKey {
-    let mut key = String::new();
-    for event in expr.syntax().preorder_with_tokens() {
-        let token = match event {
-            WalkEvent::Enter(NodeOrToken::Node(node)) => {
-                if node.kind() != SyntaxKind::PAREN_EXPR {
-                    key.push('(');
-                }
-                continue;
-            }
-            WalkEvent::Leave(NodeOrToken::Node(node)) => {
-                if node.kind() != SyntaxKind::PAREN_EXPR {
-                    key.push(')');
-                }
-                continue;
-            }
-            WalkEvent::Enter(NodeOrToken::Token(token)) => token,
-            WalkEvent::Leave(NodeOrToken::Token(_)) => continue,
-        };
-        if token.kind().is_trivia()
-            || (matches!(token.kind(), SyntaxKind::L_PAREN | SyntaxKind::R_PAREN)
-                && token
-                    .parent()
-                    .is_some_and(|node| node.kind() == SyntaxKind::PAREN_EXPR))
-        {
-            continue;
-        }
-        if let Some(number) = IntNumber::cast(token.clone())
-            && let Ok(value) = number.value()
-        {
-            key.push_str(&value.to_string());
-        } else if let Some(number) = FloatNumber::cast(token.clone())
-            && let Ok(value) = number.value_string().parse::<f64>()
-        {
-            key.push('f');
-            key.push_str(&value.to_bits().to_string());
-        } else {
-            key.push_str(token.text());
-        }
-        key.push('\0');
-    }
-    key
-}
 
 /// Read a requested expression property from a captured production.
 pub(super) fn expression_property(
@@ -530,9 +481,6 @@ pub(super) fn expression_property(
     }
     if property == SyntaxProperty::NumericOrder {
         return numeric_order(expr);
-    }
-    if property == SyntaxProperty::ExpressionKey {
-        return Some(SyntaxValue::Text(expression_key(&expr)));
     }
     if property == SyntaxProperty::ExpressionPure {
         return Some(flag(!expr.syntax().descendants().any(|node| {
@@ -722,20 +670,24 @@ fn numeric_order(mut expr: Expr) -> Option<SyntaxValue> {
                 format!("{domain}{sign}{bits:032x}")
             };
             let float = |text: &Spelling, suffix: Option<&Spelling>| {
-                let order = |suffix| {
-                    Some(key(
-                        'f',
-                        u128::from(super::adapter::float_bits(text, suffix)?),
-                    ))
+                let order = |precision| {
+                    let value = if precision == Some(F32_SUFFIX) {
+                        text.parse::<f32>().map(f64::from)
+                    } else {
+                        text.parse::<f64>()
+                    };
+                    let Ok(value) = value else {
+                        return None;
+                    };
+                    Some(key('f', u128::from(value.to_bits())))
                 };
                 Some(SyntaxValue::FloatOrder {
                     key: order(suffix)?,
-                    inferred: if suffix.is_none() {
-                        Some(order(Some(F32_SUFFIX))?)
-                    } else {
-                        None
+                    precision: match suffix {
+                        None => FloatPrecision::Inferred(order(Some(F32_SUFFIX))?),
+                        Some(F32_SUFFIX) => FloatPrecision::Single,
+                        Some(_) => FloatPrecision::Double,
                     },
-                    single: suffix == Some(F32_SUFFIX),
                 })
             };
             return match literal.kind() {

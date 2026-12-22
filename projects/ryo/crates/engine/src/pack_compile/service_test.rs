@@ -58,7 +58,7 @@ fn invalid_byte_patterns_fail_before_any_visit() {
         r#"n.capture = "(a)?b""#,
         r#"n.capture = "(a)|(b)""#,
     ] {
-        let plan = lower(&format!("match n: item where {test}; emit n;"));
+        let plan = lower(&format!("match n: token word where {test}; emit n;"));
         assert!(matches!(
             super::factory::new(Off).compile(&[plan]),
             Err(ScheduleError::InvalidExpression)

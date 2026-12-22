@@ -34,8 +34,10 @@ use ryo_language::{
     TreeReadServicePort as TreeRead,
 };
 
-use ra_ap_parser::TopEntryPoint;
+use ra_ap_parser::{LexedStr, StrStep, TopEntryPoint};
+use ra_ap_syntax::Edition;
 use ra_ap_syntax::SyntaxKind;
+use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 
 use ryo_language::Instruments;
 use ryo_language::NameText;
@@ -378,4 +380,54 @@ fn projections<'a>(
             }
         }
     })
+}
+
+/// Serialize the grammar's expression events directly. Grouping is transparent,
+/// but call delimiters, token boundaries and nesting remain significant.
+pub(in super::super) fn expression_key(input: LexemeText<'_>) -> Option<SyntaxValue> {
+    let lexed = LexedStr::new(Edition::CURRENT, input.0);
+    if lexed.errors().next().is_some() {
+        return None;
+    }
+    let output = TopEntryPoint::Expr.parse(&lexed.to_input(Edition::CURRENT));
+    let mut key = String::with_capacity(input.0.len());
+    let mut stack = Vec::new();
+    let mut valid = true;
+    let complete = lexed.intersperse_trivia(&output, &mut |step| match step {
+        StrStep::Error { .. } => valid = false,
+        StrStep::Enter { kind } => {
+            stack.push(kind);
+            if kind != SyntaxKind::PAREN_EXPR {
+                key.push('(');
+            }
+        }
+        StrStep::Exit => {
+            if stack.pop() != Some(SyntaxKind::PAREN_EXPR) {
+                key.push(')');
+            }
+        }
+        StrStep::Token { kind, text } => {
+            if kind.is_trivia()
+                || (matches!(kind, SyntaxKind::L_PAREN | SyntaxKind::R_PAREN)
+                    && stack.last() == Some(&SyntaxKind::PAREN_EXPR))
+            {
+                return;
+            }
+            if matches!(kind, SyntaxKind::INT_NUMBER | SyntaxKind::FLOAT_NUMBER)
+                && let Some(number) = decoded(LexemeText(text))
+            {
+                match number.value {
+                    NumberValue::Integer(value) => key.push_str(&value.0.to_string()),
+                    NumberValue::Float(bits) => {
+                        key.push('f');
+                        key.push_str(&u64::from(bits).to_string());
+                    }
+                }
+            } else {
+                key.push_str(text);
+            }
+            key.push('\0');
+        }
+    });
+    (complete && valid && stack.is_empty()).then_some(SyntaxValue::Text(key))
 }

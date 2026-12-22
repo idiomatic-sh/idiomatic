@@ -3,13 +3,13 @@ use super::constants::RUST_SOURCE_WORD_COLUMNS;
 use super::constants::{BOM, ERROR_LEVELS, SILENT_LEVELS, WARN_LEVEL};
 
 use super::passes::RustPassesReader;
-use super::types::{GrammarHeader, GrammarParent, GrammarPosition, GrammarScratch};
+use super::types::{GrammarHeader, GrammarParent, GrammarPosition, GrammarScratch, HeaderIndex};
 use crate::domain::fact_extraction::constants::RAW_PREFIX;
 use crate::domain::fields::interface::FieldsServicePort;
 use crate::domain::fields::types::SiblingContext;
 use crate::domain::labels::types::{Closing, Field, Following, Precedence};
 use crate::domain::nodes::types::Node;
-use crate::domain::numeric_literals::constants::F32_SUFFIX;
+
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::{Directive, DirectiveName, Level};
 use crate::domain::syntax::types::{Kind, LexemeText, LiteralDecoder};
@@ -28,7 +28,7 @@ use ryo_language::{SyntaxAcceptance, SyntaxProperty, TokenDemand};
 use std::collections::BTreeSet;
 
 use super::passes::arguments::ArgumentExpansionServicePort;
-use super::passes::writer::SourceStreamServicePort;
+use super::passes::writer::{self, SourceStreamServicePort};
 use super::schemas;
 use crate::domain::syntax::types::{OpaqueMacros, ParserScratch};
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
@@ -282,13 +282,16 @@ impl<I, F: FieldsServicePort, S> GrammarSyntaxSessionService<'_, I, F, S> {
                 ParserStep::Enter { kind } => {
                     if let Some(Some(GrammarPosition { index, .. })) = trace.last() {
                         let parent: &mut GrammarHeader =
-                            heads.get_mut(*index).ok_or(WalkError::Library)?;
+                            heads.get_mut(index.0).ok_or(WalkError::Library)?;
                         parent.children = (u32::from(parent.children) + 1).into();
                     }
                     trace.push(schemas::contextual(kind).map(|production| {
                         let index = heads.len();
                         heads.push(empty_header());
-                        GrammarPosition { production, index }
+                        GrammarPosition {
+                            production,
+                            index: HeaderIndex(index),
+                        }
                     }));
                 }
                 ParserStep::Token { kind, .. } => {
@@ -296,7 +299,7 @@ impl<I, F: FieldsServicePort, S> GrammarSyntaxSessionService<'_, I, F, S> {
                     else {
                         continue;
                     };
-                    let head = heads.get_mut(index).ok_or(WalkError::Library)?;
+                    let head = heads.get_mut(index.0).ok_or(WalkError::Library)?;
                     if matches!(
                         (production, kind),
                         (SyntaxKind::IF_EXPR, SyntaxKind::ELSE_KW)
@@ -405,17 +408,14 @@ impl<I: Instruments, D, F: FieldsServicePort, S: SyntaxVisitServicePort> SyntaxS
         source: ByteSlice<'_>,
         demand: TokenDemand,
     ) -> Result<SyntaxAcceptance, WalkError> {
-        let _span = self
-            .parser
-            .instruments
-            .span(PointName::from(concat!(module_path!(), stringify!(.parse))));
+        let kit = &self.parser.instruments;
+        let _span = kit.span(concat!(module_path!(), stringify!(.parse)).into());
         let bytes = <&[u8]>::from(source);
         let valid = ValidatedSource::from(source);
         let repaired = schemas::repaired(&valid, bytes.len());
         let text = repaired.0.strip_prefix(BOM).unwrap_or(&repaired.0);
         let bom =
             u32::try_from(repaired.0.len() - text.len()).map_err(|_error| WalkError::Library)?;
-        let kit = &self.parser.instruments;
         let lexed = kit.measure(concat!(module_path!(), stringify!(.lex)).into(), || {
             LexedStr::new(Edition::CURRENT, text)
         });
@@ -603,6 +603,9 @@ fn catalog(input: LexemeText<'_>, property: SyntaxProperty) -> Option<SyntaxValu
             },
         ));
     }
+    if property == SyntaxProperty::ExpressionKey {
+        return writer::expression_key(input);
+    }
     if property == SyntaxProperty::LeadingComments {
         let parsed = Expr::parse(text, Edition::CURRENT);
         if !parsed.errors().is_empty() {
@@ -778,19 +781,4 @@ fn decoration_items(attr: &Attr) -> Option<Vec<SyntaxItem>> {
         Meta::CfgMeta(_) | Meta::CfgAttrMeta(_) | Meta::UnsafeMeta(_) => return None,
     }
     Some(items)
-}
-
-/// Numeric literal body or suffix.
-type Spelling = str;
-/// Round in the declared precision before widening to the common sort domain.
-pub(super) fn float_bits(text: &Spelling, suffix: Option<&Spelling>) -> Option<u64> {
-    let value = if suffix == Some(F32_SUFFIX) {
-        text.parse::<f32>().map(f64::from)
-    } else {
-        text.parse::<f64>()
-    };
-    let Ok(value) = value else {
-        return None;
-    };
-    Some(value.to_bits())
 }

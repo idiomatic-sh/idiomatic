@@ -229,7 +229,7 @@ pub enum MatchExtent {
     ThroughLine(Count),
     /// Exclude both endpoints.
     Gap(Count),
-    /// Half-open projection using the LineUntil boundary.
+    /// Half-open projection using the `LineUntil` boundary.
     LineUntil(Count),
     /// Half-open projection using the Since boundary.
     Since(Count),

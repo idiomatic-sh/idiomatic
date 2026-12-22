@@ -99,7 +99,7 @@ pub(super) const PRIOR: Terminal = Terminal("prior");
 pub(super) const UNTIL: Terminal = Terminal("until");
 /// The since keyword.
 pub(super) const SINCE: Terminal = Terminal("since");
-/// The line_until keyword.
+/// The `line_until` keyword.
 pub(super) const LINE_UNTIL: Terminal = Terminal("line_until");
 /// The except keyword.
 pub(super) const EXCEPT: Terminal = Terminal("except");
