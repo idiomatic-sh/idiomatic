@@ -1,3 +1,7 @@
+## 0.3.1
+
+Upgrade embedded Ryo engine and language adapters to 0.4.0 (P1 register VM, P2 lazy tokens across all 9 languages, and Wave 1 pipeline monomorphization collapse).
+
 # Changelog
 
 All notable changes to this project will be documented in this file.
