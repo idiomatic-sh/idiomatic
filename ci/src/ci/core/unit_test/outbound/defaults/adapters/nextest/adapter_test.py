@@ -13,4 +13,4 @@ def test_invocation_and_exit_status(monkeypatch):
 
     monkeypatch.setattr(subprocess, "run", run)
     contract.check(factory.new())
-    assert calls == [["cargo", "nextest", "run", "-p", "demo", "--locked"]]
+    assert calls == [["cargo", "nextest", "run", "-p", "demo", "--locked", "--failure-output", "immediate-final"]]
