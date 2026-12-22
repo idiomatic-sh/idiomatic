@@ -50,5 +50,21 @@ fn main() -> std::process::ExitCode {
                 },
             )
         });
-    tastemaker_cli::resources::run(&start, &build.0)
+    std::thread::scope(|scope| {
+        let spawned = std::thread::Builder::new()
+            .stack_size(COMMAND_STACK_BYTES)
+            .spawn_scoped(scope, || tastemaker_cli::resources::run(&start, &build.0));
+        match spawned {
+            Ok(handle) => match handle.join() {
+                Ok(code) => code,
+                Err(_panic) => std::process::ExitCode::FAILURE,
+            },
+            Err(_spawn) => std::process::ExitCode::FAILURE,
+        }
+    })
 }
+
+/// The stack each command runs on: Windows gives the main thread only 1 MiB, which inline ryo
+/// evaluation during `scaffold` or single-worker runs overflows in unoptimized builds. Only
+/// touched pages use memory.
+const COMMAND_STACK_BYTES: usize = 64 * 1024 * 1024;

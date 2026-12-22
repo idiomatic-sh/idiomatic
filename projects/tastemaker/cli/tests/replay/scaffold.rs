@@ -214,7 +214,12 @@ specs = [{{ alias = "subject", spec = "idiomatic.arch/use-case", include = ["src
             .current_dir(directory)
             .output()
             .expect("the command starts");
-        assert!(planned.status.success(), "the dry run ends 0");
+        assert!(
+            planned.status.success(),
+            "the dry run ends 0:\n{}\n{}",
+            String::from_utf8_lossy(&planned.stdout),
+            String::from_utf8_lossy(&planned.stderr),
+        );
         assert!(planned.stdout.is_empty(), "a plan is not said on stdout");
         let dry = String::from_utf8_lossy(&planned.stderr).into_owned();
         assert!(!directory.join("src").exists(), "dry run wrote files");

@@ -1251,9 +1251,9 @@ checksum = "0d998a94b57aec158e76ed7cc32e2d0765f125fe85878aeff9aec35de1f848cd"
 
 [[package]]
 name = "idiomatic-sh-ryo-column-pool"
-version = "0.3.4"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "953c1231e1b272ad7d406ff1a3d2cec60d0bd3f50a999a239b03f951f004039b"
+checksum = "7095d2cfaed80b649a3bf6c4e1be352004195562a4a36c020d65dec7b2006946"
 dependencies = [
  "idiomatic-instrumentation",
  "idiomatic-sh-ryo-table",
@@ -1262,9 +1262,9 @@ dependencies = [
 
 [[package]]
 name = "idiomatic-sh-ryo-css"
-version = "0.3.4"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "08ac4887905bd9f130db1a0aa53d77dfc43f8cf2977bb853837e89b3dcce2e36"
+checksum = "d2e0e5996eda2a29d0271035b319b376376291d340b4865f77c193a19a98906a"
 dependencies = [
  "cssparser",
  "idiomatic-sh-ryo-language",
@@ -1273,9 +1273,9 @@ dependencies = [
 
 [[package]]
 name = "idiomatic-sh-ryo-engine"
-version = "0.3.4"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f46478005de8f12e5e39af3f0553ac27049aad971f744e6d7ebadf188154447b"
+checksum = "97dddcf28c5a7b197a354863293924a612dec16b55aee7b308b4fe65e4e8c256"
 dependencies = [
  "hashbrown 0.17.1",
  "idiomatic-instrumentation",
@@ -1294,9 +1294,9 @@ dependencies = [
 
 [[package]]
 name = "idiomatic-sh-ryo-go"
-version = "0.3.4"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3652cb7af7f417007f0b1e6c50d6e5806ef75a1cc288ef05b051fa71206d5d75"
+checksum = "dec875d6eeae70f7f470190e78b09664d2c74b66839b71c47b6234d95039de19"
 dependencies = [
  "idiomatic-sh-ryo-language",
  "postcard",
@@ -1309,9 +1309,9 @@ dependencies = [
 
 [[package]]
 name = "idiomatic-sh-ryo-html"
-version = "0.3.4"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f64cbbba2f969efbabcf6e3a9de617adc7a7d6708f223008dab9d1ac7f7722cb"
+checksum = "d31a120d0a867f4d076a9df1c43b5536f23ee11bc9b8c50d45734d1b902dee1f"
 dependencies = [
  "idiomatic-sh-ryo-language",
  "strum",
@@ -1323,9 +1323,9 @@ dependencies = [
 
 [[package]]
 name = "idiomatic-sh-ryo-json"
-version = "0.3.4"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5c7f25e6d4790e1876eca086e57d09eaeef1df42e26474e9ac92005629061a7f"
+checksum = "1d3d34a92e2550c33022bf98b7bee089dfdd4e7e48d7960c8a700ed8475d46d3"
 dependencies = [
  "idiomatic-sh-ryo-language",
  "jsonc-parser",
@@ -1334,9 +1334,9 @@ dependencies = [
 
 [[package]]
 name = "idiomatic-sh-ryo-language"
-version = "0.3.4"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "44daa1d8d785c26ffbb728d12a1945d6fa1738a06f4f7b88189a62122e80494f"
+checksum = "80d4ebaccfe511c96b284ef99297a2bd08e905fd030f45b9be3c7e3eeac60fe4"
 dependencies = [
  "hashbrown 0.17.1",
  "idiomatic-instrumentation",
@@ -1351,9 +1351,9 @@ dependencies = [
 
 [[package]]
 name = "idiomatic-sh-ryo-markdown"
-version = "0.3.4"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c3b8c94c22c2370a7e48f484df843a77603c7c2af3e4ee811b8f0c42d3131b74"
+checksum = "2b432ad16661d3389ac536c72d0906c94d3d182e62f5ac7c8ae8caca8ae69d49"
 dependencies = [
  "idiomatic-sh-ryo-language",
  "pulldown-cmark",
@@ -1362,9 +1362,9 @@ dependencies = [
 
 [[package]]
 name = "idiomatic-sh-ryo-operators"
-version = "0.3.4"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ae5631ff2f6afbf8bde4df9807b3756a224162fbf94915b09d6efa462f440cef"
+checksum = "6df7b4692d0a1bb58fa5d4d9bc4d9c1d459e8c19dfeb7af1282ed8ce54131ed1"
 dependencies = [
  "hashbrown 0.17.1",
  "heck",
@@ -1381,9 +1381,9 @@ dependencies = [
 
 [[package]]
 name = "idiomatic-sh-ryo-plan"
-version = "0.3.4"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bc77baa2445846a7fe2f8ce3a1105f8d01fd986d40a5b05aa9ff4d05500e75ea"
+checksum = "16101adebde0ea527de6a4b7746728343195a6faaefd078c73ab4d6127b68665"
 dependencies = [
  "hashbrown 0.17.1",
  "idiomatic-instrumentation",
@@ -1401,9 +1401,9 @@ dependencies = [
 
 [[package]]
 name = "idiomatic-sh-ryo-programs"
-version = "0.3.4"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "734558cd7879aee51c4be1d59140e3108bf64cf98e2662f890219d6bfe674f1c"
+checksum = "c3191033335dd7a69f69178947a7f3b7f89cc9567f5f14285fce36a48f84bd22"
 dependencies = [
  "idiomatic-instrumentation",
  "idiomatic-sh-ryo-operators",
@@ -1417,9 +1417,9 @@ dependencies = [
 
 [[package]]
 name = "idiomatic-sh-ryo-python"
-version = "0.3.4"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8e3b84ee85bb1eb9d04c86e5ed721831a29951fce6f1f2a51569dc8271c5d989"
+checksum = "1e400a2dabd98f6399fe9a37d5bc63b76d43a6c0aa8aecac63cea5de8f74ee70"
 dependencies = [
  "idiomatic-sh-ryo-language",
  "num-bigint 0.4.8",
@@ -1440,9 +1440,9 @@ dependencies = [
 
 [[package]]
 name = "idiomatic-sh-ryo-query"
-version = "0.3.4"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7eba0f9923090e0e4b63ce30b8ce9df317e518fb4a4e3200c941fb95f2ec12fa"
+checksum = "5490465a2da5883774c1a63e893f08148c23bf40cbd62d0630020d729652ff4f"
 dependencies = [
  "blake3",
  "globset",
@@ -1471,9 +1471,9 @@ dependencies = [
 
 [[package]]
 name = "idiomatic-sh-ryo-relations"
-version = "0.3.4"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "895baa238b4b9735732aa8b89f8048661cd2f958260e8783b89828aabe69dbd5"
+checksum = "6c55561b7adec32d4bad00a433c2d8cbff529ebc3af53c5e2dc20897620156eb"
 dependencies = [
  "idiomatic-instrumentation",
  "idiomatic-sh-ryo-table",
@@ -1483,9 +1483,9 @@ dependencies = [
 
 [[package]]
 name = "idiomatic-sh-ryo-rust"
-version = "0.3.4"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d43cf9379ef6da511e1d1ebb8ca67865647475b85a0dd043b67206186e7045f9"
+checksum = "7c85601d1992897f511f463c95c9abe43854e32d4f9a22f8c18a0a41a5789555"
 dependencies = [
  "cargo-platform",
  "globset",
@@ -1505,9 +1505,9 @@ dependencies = [
 
 [[package]]
 name = "idiomatic-sh-ryo-ryoql"
-version = "0.3.4"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3fffdb81f3de00d348ce59d8f5f049dd314fe0b9f096d4f2f8f0ddaa707cdfea"
+checksum = "8008fb23cf83e47d1fc6d385be6a57f3384c21810bbaf1f16fdedd8ca43b8c28"
 dependencies = [
  "idiomatic-instrumentation",
  "idiomatic-sh-ryo-operators",
@@ -1519,9 +1519,9 @@ dependencies = [
 
 [[package]]
 name = "idiomatic-sh-ryo-sdk"
-version = "0.3.4"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "46b62e22544178e238c5cf73758688d5a2f14ec7225f1fdef754bb7af4ec430b"
+checksum = "22c36f2f69f02e6c5cce1626ecd47faa568fe677720e42371b4dab975d13ca79"
 dependencies = [
  "idiomatic-instrumentation",
  "idiomatic-sh-ryo-column-pool",
@@ -1544,9 +1544,9 @@ dependencies = [
 
 [[package]]
 name = "idiomatic-sh-ryo-store"
-version = "0.3.4"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b108c7d21cb861292fecc2b5817c4fcd531f8ddce1d351149ab21e89732462b8"
+checksum = "3f4a600c2c066a8343d21d3f850a6fb66f06d72bffcea313678cb056d4626549"
 dependencies = [
  "idiomatic-instrumentation",
  "idiomatic-sh-ryo-table",
@@ -1555,9 +1555,9 @@ dependencies = [
 
 [[package]]
 name = "idiomatic-sh-ryo-symbols"
-version = "0.3.4"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a2e2ab6ec073b255c4fea9efe338c030fb518696ce5c37afd375ba15d2c5b6dc"
+checksum = "23268c4fc313fbc27fb804c0a642f8f27d18e22b5995e88153e017c59daf6f65"
 dependencies = [
  "hashbrown 0.17.1",
  "idiomatic-instrumentation",
@@ -1566,9 +1566,9 @@ dependencies = [
 
 [[package]]
 name = "idiomatic-sh-ryo-table"
-version = "0.3.4"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f65d46b7875c931a7e4fc55769885c741235be693a459d8afb3e48231e87347a"
+checksum = "343125411538f9ee99e5e4d1ade249cc302bcef88e807c0b054323f3f7aff733"
 dependencies = [
  "idiomatic-instrumentation",
  "rustc-hash 2.1.3",
@@ -1579,9 +1579,9 @@ dependencies = [
 
 [[package]]
 name = "idiomatic-sh-ryo-toml"
-version = "0.3.4"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fa501c087f9fbbeda3a5dadff215c30df05f41b74b81565ee2965c4f94da1c2b"
+checksum = "bbdb7770bc227444651241f061e8f8004ad993cb7e4204a0821af3eb6437427b"
 dependencies = [
  "idiomatic-sh-ryo-language",
  "strum",
@@ -1591,9 +1591,9 @@ dependencies = [
 
 [[package]]
 name = "idiomatic-sh-ryo-tree"
-version = "0.3.4"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1264b4a153ae16fbaffba2095524b9fe7db5865bf96b625c3cf069a96db3c4a4"
+checksum = "8417085f0bac5820c13c8c8f3e12754d00756e70a0c4d422166af96757067044"
 dependencies = [
  "idiomatic-instrumentation",
  "idiomatic-sh-ryo-table",
@@ -1602,9 +1602,9 @@ dependencies = [
 
 [[package]]
 name = "idiomatic-sh-ryo-typescript"
-version = "0.3.4"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f3e892bb1df81a3eceb518dc3944910d5fee07e539fb1f619de2310fbc5e0373"
+checksum = "8be780170809bdbdb7cf902fa5693481b44537879207df46107d9be463e50c1b"
 dependencies = [
  "globset",
  "idiomatic-sh-ryo-language",
@@ -1628,9 +1628,9 @@ dependencies = [
 
 [[package]]
 name = "idiomatic-sh-ryo-validate"
-version = "0.3.4"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9e6f3007db53f907de0a18634d925fc5544fae81713504f1293f0e6febed85db"
+checksum = "bab2c28edeb4ba957814dad7fc0d530a16572c4815eeba4025ae0ef651f19b4d"
 dependencies = [
  "idiomatic-instrumentation",
  "idiomatic-sh-ryo-language",
@@ -1644,7 +1644,7 @@ dependencies = [
 
 [[package]]
 name = "idiomatic-sh-tastemaker"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "anstream 1.0.0",
  "clap",
@@ -1685,7 +1685,7 @@ dependencies = [
 
 [[package]]
 name = "idiomatic-sh-tastemaker-core"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "blake3",
  "cargo_metadata",
@@ -1713,7 +1713,7 @@ dependencies = [
 
 [[package]]
 name = "idiomatic-sh-tastemaker-distribution"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "snapbox",
  "tempfile",
@@ -1722,7 +1722,7 @@ dependencies = [
 
 [[package]]
 name = "idiomatic-sh-tastemaker-values"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "foldhash 0.2.0",
  "rayon",
