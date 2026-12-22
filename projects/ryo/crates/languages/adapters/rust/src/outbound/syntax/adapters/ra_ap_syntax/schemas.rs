@@ -623,7 +623,6 @@ fn number_parts(
         | SyntaxProperty::ScopeId
         | SyntaxProperty::FlowReachable
         | SyntaxProperty::FlowImplicitReturn
-        | SyntaxProperty::FlowExit
         | SyntaxProperty::PatternStatus
         | SyntaxProperty::PatternFlags
         | SyntaxProperty::PatternCharacter

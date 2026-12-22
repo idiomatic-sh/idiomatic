@@ -141,6 +141,7 @@ impl WalkEngineServicePort for EmptyWalk {
     }
     fn vocabulary(&self) -> WalkVocabulary {
         WalkVocabulary {
+            roots: Vec::new(),
             node_kinds: 0_usize.into(),
             kinds: WalkKinds(Vec::new()),
             fields: FieldNames(Vec::new()),

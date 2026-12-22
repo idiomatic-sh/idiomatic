@@ -210,6 +210,7 @@ pub(crate) fn sample_language() -> LinkedLanguage {
     let kind = |word: &str| KindWord::from(word.to_owned());
     LinkedLanguage {
         vocabulary: KindVocabulary {
+            roots: Vec::new(),
             language: LanguageName::from("alpha".to_owned()),
             kinds: vec![kind("entry"), kind("comment")],
             fields: Vec::new(),

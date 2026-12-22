@@ -181,12 +181,14 @@ fn path_predicates_require_declared_node_kinds() {
         let source = format!("match x: root where x.flow_path = {query}; emit x;");
         planner.lower(source.as_str().into(), &vocabulary, 2_usize.into())
     };
-    for invalid in [
-        r#"missing(root["["]/child)"#,
-        r#"before(child,root/child,"[")"#,
-    ] {
-        assert!(matches!(lower(invalid), Err(PatternFault::Element)));
-    }
+    assert!(matches!(
+        lower(r#"missing(root["["]/child)"#),
+        Err(PatternFault::Element)
+    ));
+    assert!(matches!(
+        lower(r#"before(child,root/child,"[")"#),
+        Err(PatternFault::Syntax(_))
+    ));
     for query in [
         "missing(root/unknown)",
         "present(unknown/child)",
@@ -232,5 +234,72 @@ fn ancestor_products_are_checked_after_substitution() {
             planner.lower(query.into(), &vocabulary, 2_usize.into()),
             Err(PatternFault::Element)
         ));
+    }
+}
+
+#[test]
+fn rejects_whole_file_and_cartesian_scans_in_lowered_ancestors() {
+    let planner = crate::cases_test::graph::patterns(Off, Off);
+    let mut vocabulary = cases::sample_kinds().0.remove(0);
+    vocabulary.roots = ["program", "source-file"]
+        .map(|word| KindWord::from(word.to_owned()))
+        .to_vec();
+    vocabulary.kinds = ["leaf", "scope", "program", "source-file"]
+        .map(|word| KindWord::from(word.to_owned()))
+        .to_vec();
+    let lower = |query: &str| planner.lower(query.into(), &vocabulary, 4_usize.into());
+    for query in [
+        "match x: leaf { ancestor program { contains leaf } }; emit x;",
+        r#"match x: leaf { ancestor "source-file" { has scope { contains leaf } } }; emit x;"#,
+        "pattern whole = program { contains leaf }; match x: leaf { ancestor @whole }; emit x;",
+        "pattern whole = program; match x: leaf { ancestor @whole { contains leaf } }; emit x;",
+        "match x: leaf { ancestor scope { contains leaf, contains scope } }; emit x;",
+        "pattern pair = scope { contains leaf, has scope { contains leaf } }; match x: leaf { ancestor @pair }; emit x;",
+        "match x: leaf { ancestor scope { contains scope { contains leaf } } }; emit x;",
+        "match x: leaf; emit x; match x: leaf { ancestor _ { contains leaf } }; emit x;",
+    ] {
+        assert!(
+            matches!(lower(query), Err(PatternFault::Element)),
+            "{query}"
+        );
+    }
+    for query in [
+        "match x: leaf { ancestor program { has leaf } }; emit x;",
+        "match x: leaf { ancestor scope { has scope { contains leaf } } }; emit x;",
+        "match x: scope { contains scope, contains leaf }; emit x;",
+    ] {
+        let _plan = lower(query).expect(query);
+    }
+}
+
+#[test]
+fn ancestor_scans_depend_on_the_declared_file_root() {
+    let planner = crate::cases_test::graph::patterns(Off, Off);
+    for (root, ancestor, accepted) in [("source-file", "module", true), ("module", "module", false)]
+    {
+        let mut vocabulary = cases::sample_kinds().0.remove(0);
+        vocabulary.kinds = ["leaf", "source-file", "module"]
+            .map(|name| KindWord::from(name.to_owned()))
+            .to_vec();
+        vocabulary.roots = vec![KindWord::from(root.to_owned())];
+        for query in [
+            format!("match x: leaf {{ ancestor {ancestor} {{ contains leaf }} }}; emit x;"),
+            format!(
+                "pattern scope = {ancestor} {{ contains leaf }}; match x: leaf {{ ancestor @scope }}; emit x;"
+            ),
+            format!(
+                "pattern scope = {ancestor}; match x: leaf {{ ancestor @scope {{ contains leaf }} }}; emit x;"
+            ),
+        ] {
+            let result = planner.lower(query.as_str().into(), &vocabulary, 3_usize.into());
+            if accepted {
+                let _plan = result.expect(&query);
+            } else {
+                assert!(
+                    matches!(result, Err(PatternFault::Element)),
+                    "{root} {query}"
+                );
+            }
+        }
     }
 }

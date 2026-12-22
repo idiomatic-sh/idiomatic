@@ -246,6 +246,7 @@ impl<
             .dialect
             .or_else(|| ScriptPath(request.path).into())
             .ok_or(WalkError::Unsupported)?;
+        let source_type = schemas::source_type_of(dialect)?;
         let mark = self.parser.instruments.enter(PointName::from(concat!(
             module_path!(),
             stringify!(::),
@@ -258,7 +259,6 @@ impl<
         writer.defer_tokens();
         let source = ValidatedSource::from(request.source);
         let prefix = <&str>::from(&source);
-        let source_type = schemas::source_type_of(dialect);
         let projection = &mut self.buffers.projection;
         release(projection);
         let allocator = mem::take(&mut projection.allocator);
@@ -376,6 +376,7 @@ impl<I, T, F, R, D: Decoded, H> SyntaxOxcParserAdapter<I, T, F, R, D, H> {
     fn spelling<'a, Reader>(
         &self,
         arena: &'a Allocator,
+        file: NameText<'_>,
         source: ByteSlice<'a>,
         property: SyntaxProperty,
     ) -> SyntaxValue
@@ -385,7 +386,7 @@ impl<I, T, F, R, D: Decoded, H> SyntaxOxcParserAdapter<I, T, F, R, D, H> {
         let Ok(source) = str::from_utf8(source.into()) else {
             return SyntaxValue::Absent;
         };
-        let Some(expression) = parse_spelling(arena, source) else {
+        let Some(expression) = parse_spelling(arena, file, source) else {
             return SyntaxValue::Absent;
         };
         if matches!(
@@ -508,7 +509,8 @@ impl<
     type Native<'a, V: SyntaxVisitServicePort + 'a> = NativeSyntaxSessionService<'a, Self, V>;
     fn fact(
         &self,
-        storage: &mut OxcBuffers,
+        storage: &mut Self::Projection,
+        file: NameText<'_>,
         source: ByteSlice<'_>,
         property: SyntaxProperty,
     ) -> SyntaxValue {
@@ -517,7 +519,7 @@ impl<
             || {
                 let arena = &mut storage.allocator;
                 let value = self.spelling::<<Self as OxcPassSession<I, T, F>>::Expression<'_>>(
-                    arena, source, property,
+                    arena, file, source, property,
                 );
                 reset(arena);
                 value
@@ -633,13 +635,7 @@ impl<I: Instruments, T, F, R, D, H: FieldHoldingServicePort, V: SyntaxVisitServi
         facts: &mut FileFacts,
     ) -> Result<SyntaxAcceptance, WalkError> {
         let source = str::from_utf8(source.into()).map_err(|_error| WalkError::Rejected)?;
-        let dialect =
-            SourceType::from_path(<&str>::from(file)).map_err(|_error| WalkError::Unsupported)?;
-        let dialect = if dialect.is_typescript() {
-            dialect
-        } else {
-            dialect.with_jsx(true)
-        };
+        let dialect = source_type(file)?;
         let storage = &mut self.storage.allocator;
         let result = (|| {
             let arena = &*storage;
@@ -688,17 +684,31 @@ impl<I: Instruments, T, F, R, D, H: FieldHoldingServicePort, V: SyntaxVisitServi
     }
 }
 
+/// Resolve the same grammar for whole files and their captured spellings.
+fn source_type(file: NameText<'_>) -> Result<SourceType, WalkError> {
+    let dialect =
+        SourceType::from_path(<&str>::from(file)).map_err(|_error| WalkError::Unsupported)?;
+    Ok(if dialect.is_typescript() {
+        dialect
+    } else {
+        dialect.with_jsx(true)
+    })
+}
+
 /// Parse a complete captured expression.
-fn parse_spelling<'a>(arena: &'a Allocator, source: &'a SourceText) -> Option<Expression<'a>> {
-    [SourceType::tsx(), SourceType::ts()]
-        .into_iter()
-        .find_map(|dialect| {
-            let Ok(expression) = Parser::new(arena, source, dialect)
-                .with_options(schemas::parse_options())
-                .parse_expression()
-            else {
-                return None;
-            };
-            (expression.span().source_text(source) == source).then_some(expression)
-        })
+fn parse_spelling<'a>(
+    arena: &'a Allocator,
+    file: NameText<'_>,
+    source: &'a SourceText,
+) -> Option<Expression<'a>> {
+    let Ok(dialect) = source_type(file) else {
+        return None;
+    };
+    let Ok(expression) = Parser::new(arena, source, dialect)
+        .with_options(schemas::parse_options())
+        .parse_expression()
+    else {
+        return None;
+    };
+    (expression.span().source_text(source) == source).then_some(expression)
 }

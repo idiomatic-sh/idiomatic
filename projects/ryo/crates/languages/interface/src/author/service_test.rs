@@ -7,7 +7,6 @@ use crate::author::concepts::element_reads::interface::ElementReadsServicePort a
 use crate::author::concepts::element_reads::types::{Elements, TableBuilder};
 use crate::author::concepts::files::interface::FilesServicePort as _;
 use crate::author::concepts::flow::interface::FlowServicePort as _;
-use crate::author::concepts::flow::types::FlowEdgeKind;
 use crate::author::concepts::keys::interface::KeysServicePort as _;
 use crate::author::concepts::keys::types::{KeyWordPush, RetainedKeyIndex, ShapeWord};
 use crate::author::concepts::names::interface::NamesServicePort as _;
@@ -21,6 +20,7 @@ use crate::author::concepts::symbol_table::types::{SymbolText, Symbols};
 use crate::author::concepts::targets::interface::TargetsServicePort as _;
 use crate::author::concepts::targets::types::{TargetReach, WrittenTarget};
 use crate::author::schema::CheckedNames;
+use crate::walk::concepts::syntax_stream::schema::FlowEdge;
 
 use crate::author::types::{
     ByteSlice, FilePath, InvalidSequences, ManifestName, ObservedEntries, ObservedEntryState,
@@ -104,9 +104,9 @@ fn author_components_share_tree_symbols_and_names() {
     );
     assert_eq!(
         <&str>::from(
-            crate::author::concepts::flow::factory::new(Off).flow_edge_word(FlowEdgeKind::Normal)
+            crate::author::concepts::flow::factory::new(Off).flow_edge_word(FlowEdge::Control)
         ),
-        "normal",
+        "control",
         "flow maps edge kind"
     );
 

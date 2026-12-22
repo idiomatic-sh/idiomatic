@@ -87,7 +87,7 @@ impl<I: Instruments> WorkerTablesServicePort for Store<I> {
     }
 
     fn prepare(&mut self, shape: &Shape) -> Self::Prepared {
-        let mut shapes = super::lock_mutex(&self.shapes, "Tables::prepare shape mutex poisoned");
+        let mut shapes = super::write_lock(&self.shapes, "Tables::prepare shape lock poisoned");
         let next = shapes.len();
         shapes.push(Arc::new(shape.clone()));
         PreparedShape(next)
@@ -181,7 +181,7 @@ impl<I: Instruments> WorkerTablesServicePort for Store<I> {
         if let Some(slot) = Arc::get_mut(&mut table.0) {
             if !slot.columns.is_empty() {
                 let mut buffers =
-                    super::lock_mutex(&self.buffers, "Tables::release buffers mutex poisoned");
+                    super::write_lock(&self.buffers, "Tables::release buffers lock poisoned");
                 for mut column in slot.columns.drain(..) {
                     if column.capacity() > 0_usize {
                         column.clear();
@@ -190,7 +190,7 @@ impl<I: Instruments> WorkerTablesServicePort for Store<I> {
                 }
             }
             slot.rows = 0_usize;
-            super::lock_mutex(&self.pool, "Tables::release pool mutex poisoned").push(table.0);
+            super::write_lock(&self.pool, "Tables::release pool lock poisoned").push(table.0);
         }
     }
 

@@ -2,8 +2,6 @@
 use super::super::constants as words;
 use super::PatternInput;
 use super::{NativeReader, PatternReader, Visitors};
-use crate::domain::packages::constants::EMPTY;
-use crate::domain::patterns::constants::{MALFORMED, MALFORMED_FLAGS};
 use oxc_regular_expression::ast::{
     Character, CharacterClassContents, CharacterKind, LookAroundAssertionKind as Assertion,
 };
@@ -13,7 +11,10 @@ use oxc_regular_expression::{
 };
 use oxc_span::{GetSpan as _, Span};
 use ryo_language::walk::concepts::syntax_stream::schema::{
-    FactRequest, FactValue, SyntaxItem, SyntaxValue,
+    CharacterEscape, FactRequest, FactValue, SyntaxItem, SyntaxItemKey as Key, SyntaxValue,
+};
+use ryo_language::walk::concepts::syntax_stream::schema::{
+    PatternClass, PatternReference, PatternSequence, PatternStatus,
 };
 use ryo_language::{ByteSpan, SyntaxProperty as Property};
 use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory as _};
@@ -27,7 +28,7 @@ impl<'a> Visit<'a> for PatternReader<'_, RegExpAstKind<'a>> {
 
 /// Map parser locations to the owning occurrence. Indirect values belong to
 /// the use site when their initializer lies outside the capture.
-fn item(owner: Span, span: Span, key: &Spelling) -> SyntaxItem {
+fn item(owner: Span, span: Span, key: Key) -> SyntaxItem {
     let relative = if owner.contains_inclusive(span) {
         Span::new(span.start - owner.start, span.end - owner.start)
     } else {
@@ -38,14 +39,14 @@ fn item(owner: Span, span: Span, key: &Spelling) -> SyntaxItem {
             start: relative.start.into(),
             end: relative.end.into(),
         },
-        key: key.into(),
+        key,
     }
 }
 
 /// Determine the alternative, assertion boundary and matching direction.
-fn relation(nodes: &[RegExpAstKind<'_>], group: Span, reference: Span) -> &'static Spelling {
+fn relation(nodes: &[RegExpAstKind<'_>], group: Span, reference: Span) -> PatternReference {
     if group.contains_inclusive(reference) {
-        return words::NESTED_KIND;
+        return PatternReference::Nested;
     }
     let mut reverse = false;
     for node in nodes {
@@ -57,7 +58,7 @@ fn relation(nodes: &[RegExpAstKind<'_>], group: Span, reference: Span) -> &'stat
                 alt.span.contains_inclusive(group) && alt.span.contains_inclusive(reference)
             })
         {
-            return words::DISJUNCTIVE_KIND;
+            return PatternReference::Disjunctive;
         }
         if let RegExpAstKind::LookAroundAssertion(assertion) = node
             && assertion.span.contains_inclusive(group)
@@ -74,16 +75,16 @@ fn relation(nodes: &[RegExpAstKind<'_>], group: Span, reference: Span) -> &'stat
                     Assertion::NegativeLookbehind | Assertion::NegativeLookahead
                 )
             {
-                return words::NEGATED_KIND;
+                return PatternReference::Negated;
             }
         }
     }
     if reverse && group.end <= reference.start {
-        words::BACKWARD_KIND
+        PatternReference::Backward
     } else if !reverse && reference.end <= group.start {
-        words::FORWARD_KIND
+        PatternReference::Forward
     } else {
-        words::PRECEDING_KIND
+        PatternReference::Preceding
     }
 }
 
@@ -106,17 +107,17 @@ fn sequences(body: &[CharacterClassContents<'_>], owner: Span, out: &mut Vec<Syn
         if let Some(left) = previous {
             let left: &Character = left;
             let category = match (left.value, next.value) {
-                (0xd800..=0xdbff, 0xdc00..=0xdfff) => words::SURROGATE_KIND,
-                (0x1f1e6..=0x1f1ff, 0x1f1e6..=0x1f1ff) => words::REGIONAL_KIND,
-                (_, 0x1f3fb..=0x1f3ff) => words::MODIFIER_KIND,
-                _ if !mark(left) && mark(next) => words::COMBINING_KIND,
-                _ => EMPTY,
+                (0xd800..=0xdbff, 0xdc00..=0xdfff) => Some(PatternSequence::SurrogatePair),
+                (0x1f1e6..=0x1f1ff, 0x1f1e6..=0x1f1ff) => Some(PatternSequence::RegionalIndicator),
+                (_, 0x1f3fb..=0x1f3ff) => Some(PatternSequence::EmojiModifier),
+                _ if !mark(left) && mark(next) => Some(PatternSequence::CombiningMark),
+                _ => None,
             };
-            if !category.is_empty() {
+            if let Some(category) = category {
                 out.push(item(
                     owner,
                     Span::new(left.span.start, next.span.end),
-                    category,
+                    Key::PatternSequence(category),
                 ));
             }
             if left.value == 0x200d
@@ -125,7 +126,7 @@ fn sequences(body: &[CharacterClassContents<'_>], owner: Span, out: &mut Vec<Syn
                 out.push(item(
                     owner,
                     Span::new(start, next.span.end),
-                    words::JOINED_KIND,
+                    Key::PatternSequence(PatternSequence::JoinedCluster),
                 ));
             }
             prefix = Some(left.span.start);
@@ -175,10 +176,10 @@ impl<I, V, H> PatternFactsServicePort for NativeReader<'_, '_, I, V, H> {
                 }) {
                     <Self as Visitors>::Pattern::from(&mut leaves).visit_pattern(pattern);
                 }
-                words::VALID_KIND
+                PatternStatus::Valid
             }
             Err(error) => {
-                let mut status = MALFORMED;
+                let mut status = PatternStatus::Malformed;
                 if let Some(label) = error.labels.as_slice().first() {
                     let start = label.offset();
                     if input.quoted.is_some_and(|raw| {
@@ -186,19 +187,19 @@ impl<I, V, H> PatternFactsServicePort for NativeReader<'_, '_, I, V, H> {
                             && usize::try_from(start - flag_start)
                                 .is_ok_and(|offset| offset < raw.len())
                     }) {
-                        status = MALFORMED_FLAGS;
+                        status = PatternStatus::MalformedFlags;
                     }
                     issues.push(item(
                         owner,
                         Span::new(
                             start,
-                            if status == MALFORMED_FLAGS {
+                            if status == PatternStatus::MalformedFlags {
                                 start
                             } else {
                                 start + label.len()
                             },
                         ),
-                        status,
+                        Key::PatternIssue(status),
                     ));
                 }
                 status
@@ -219,6 +220,41 @@ impl<I, V, H> PatternFactsServicePort for NativeReader<'_, '_, I, V, H> {
         }
     }
 }
+/// Preserve the parsed character form separately from its original spelling.
+fn character_key(character: &Character, source: &Spelling) -> Key {
+    let raw = character.span.source_text(source);
+    let escape = match character.kind {
+        CharacterKind::HexadecimalEscape => CharacterEscape::Hex,
+        CharacterKind::UnicodeEscape => CharacterEscape::Unicode,
+        CharacterKind::Null => CharacterEscape::Octal(1),
+        CharacterKind::Octal1 | CharacterKind::Octal2 | CharacterKind::Octal3 => {
+            // Constructor spans include the string escape for the backslash.
+            let digits = raw
+                .chars()
+                .rev()
+                .take_while(|digit| digit.is_digit(8))
+                .count();
+            CharacterEscape::Octal(digits)
+        }
+        CharacterKind::ControlLetter | CharacterKind::SingleEscape => CharacterEscape::Control,
+        CharacterKind::Identifier | CharacterKind::Symbol => {
+            if raw.starts_with(words::HEX_ESCAPE) {
+                CharacterEscape::Hex
+            } else if raw.starts_with(words::UNICODE_ESCAPE) {
+                CharacterEscape::Unicode
+            } else if raw.starts_with('\\') {
+                CharacterEscape::Escaped
+            } else {
+                CharacterEscape::Literal
+            }
+        }
+    };
+    Key::PatternCharacter {
+        escape,
+        code_point: character.value,
+    }
+}
+
 /// Select a single column without re-parsing the carrier.
 fn project(
     property: Property,
@@ -226,13 +262,13 @@ fn project(
     owner: Span,
     input: &PatternInput<'_>,
     nodes: &[RegExpAstKind<'_>],
-    status: &Spelling,
+    status: PatternStatus,
     issues: &[SyntaxItem],
 ) -> Option<SyntaxValue> {
     let mut items = Vec::new();
     let result = match property {
-        Property::PatternStatus if input.known || status == MALFORMED_FLAGS => {
-            SyntaxValue::Text(status.into())
+        Property::PatternStatus if input.known || status == PatternStatus::MalformedFlags => {
+            SyntaxValue::PatternStatus(status)
         }
         Property::PatternFlags => SyntaxValue::Text(input.flags.into()),
         Property::PatternIssue => SyntaxValue::Items(issues.into()),
@@ -240,26 +276,10 @@ fn project(
         Property::PatternCharacter => {
             for node in nodes {
                 if let RegExpAstKind::Character(character) = node {
-                    let raw = character.span.source_text(source);
-                    let numeric = matches!(
-                        character.kind,
-                        CharacterKind::Null
-                            | CharacterKind::HexadecimalEscape
-                            | CharacterKind::UnicodeEscape
-                            | CharacterKind::Octal1
-                            | CharacterKind::Octal3
-                    ) || (input.constructor
-                        && (raw.starts_with(words::HEX_ESCAPE)
-                            || raw.starts_with(words::UNICODE_ESCAPE)));
-                    let category = if numeric {
-                        words::NUMERIC_ESCAPE
-                    } else {
-                        words::CHARACTER
-                    };
                     items.push(item(
                         owner,
                         character.span,
-                        &format!("{category} {:?} U+{:04X}", character.kind, character.value),
+                        character_key(character, source),
                     ));
                 }
             }
@@ -275,13 +295,13 @@ fn project(
                     continue;
                 }
                 let kind = if character.negative {
-                    words::NEGATED_KIND
+                    PatternClass::Negated
                 } else if character.body.is_empty() {
-                    words::EMPTY_KIND
+                    PatternClass::Empty
                 } else {
-                    words::POPULATED_KIND
+                    PatternClass::Populated
                 };
-                items.push(item(owner, character.span, kind));
+                items.push(item(owner, character.span, Key::PatternClass(kind)));
             }
             SyntaxValue::Items(items.into())
         }
@@ -301,7 +321,6 @@ fn project(
         | Property::StringRaw
         | Property::ScopeId
         | Property::FlowPath
-        | Property::FlowExit
         | Property::FlowReachable
         | Property::FlowImplicitReturn
         | Property::ExpressionPure
@@ -357,7 +376,7 @@ fn references(nodes: &[RegExpAstKind<'_>], owner: Span) -> SyntaxValue {
             items.push(item(
                 owner,
                 node.span(),
-                relation(nodes, group.span, node.span()),
+                Key::PatternReference(relation(nodes, group.span, node.span())),
             ));
         }
     }

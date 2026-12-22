@@ -125,6 +125,7 @@ where
     assert_eq!(
         adapter.fact(
             &mut Default::default(),
+            "case.ts".into(),
             b"name".as_slice().into(),
             SyntaxProperty::NumericValue
         ),

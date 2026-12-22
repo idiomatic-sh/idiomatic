@@ -31,6 +31,7 @@ use ryo_ryoql::{pattern, query_tokens};
 /// Resolve the captured rule before measurement.
 pub(crate) fn plan(text: &str) -> Result<MatchPlan, PatternFault> {
     let vocabulary = KindVocabulary {
+        roots: Vec::new(),
         language: LanguageName::from(String::from("unit")),
         kinds: vec![KindWord::from(String::from("root"))],
         fields: Vec::new(),
@@ -85,7 +86,13 @@ impl SyntaxStreamServicePort for Document {
     fn expression_prefix<'a>(&self, source: ByteSlice<'a>) -> impl Iterator<Item = u8> + 'a {
         <&[u8]>::from(source).iter().copied()
     }
-    fn fact(&self, (): &mut (), source: ByteSlice<'_>, property: SyntaxProperty) -> SyntaxValue {
+    fn fact(
+        &self,
+        _storage: &mut Self::Storage,
+        _file: NameText<'_>,
+        source: ByteSlice<'_>,
+        property: SyntaxProperty,
+    ) -> SyntaxValue {
         assert_eq!(
             property,
             SyntaxProperty::StringDecoded,

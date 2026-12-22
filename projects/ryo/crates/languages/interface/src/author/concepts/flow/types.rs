@@ -1,5 +1,6 @@
 //! Control-flow graph identifiers, edge and step vocabularies, and fact rows.
 
+use crate::walk::concepts::syntax_stream::schema::FlowEdge;
 use ryo_relations::cells::types::Flag;
 use ryo_table::table::types::Position;
 
@@ -57,29 +58,6 @@ impl From<EdgeOrdinal> for u32 {
     }
 }
 
-/// Closed vocabulary of control-flow edge kinds.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum FlowEdgeKind {
-    /// Fall-through or a condition's false branch.
-    Normal,
-    /// A condition's true branch or a jump to a label.
-    Jump,
-    /// Backedge from a loop's end to its start.
-    Backedge,
-    /// Join block after a cleanup region.
-    Join,
-    /// Entry into a cleanup region.
-    Finalize,
-    /// Entry from an enclosing block into a nested function.
-    NewFunction,
-    /// Edge into an unreachable block after an exit.
-    Unreachable,
-    /// Edge into an explicit error handler.
-    ErrorExplicit,
-    /// Uncaught error exit out of the enclosing function.
-    ErrorImplicit,
-}
-
 /// Closed vocabulary of control-flow step kinds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum FlowStepKind {
@@ -126,7 +104,7 @@ pub struct FlowEdgeFact {
     /// Target basic block.
     pub target: BlockNumber,
     /// Kind of control transition.
-    pub kind: FlowEdgeKind,
+    pub kind: FlowEdge,
     /// Ordinal among outgoing edges from `source`.
     pub ordinal: EdgeOrdinal,
 }

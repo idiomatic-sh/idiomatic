@@ -88,6 +88,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Value(String::new()),
     },
     Case {
+        name: CaseName("expression_facts_use_the_file_dialect"),
+        word: Word::Succeeds,
+        input: || Input::Projection(expression_facts_use_the_file_dialect),
+        expect: Expect::Value(String::new()),
+    },
+    Case {
         name: CaseName("numeric_exact_distinguishes_rounding_from_spelling"),
         word: Word::Succeeds,
         input: || Input::Projection(numeric_exact_distinguishes_rounding_from_spelling),
@@ -1112,8 +1118,27 @@ fn arena_retains_normal_chunks_and_drops_oversized_chunks() {
     assert!(buffers.allocator.capacity() <= ALLOCATOR_RETAIN_BYTES);
 }
 
+fn expression_facts_use_the_file_dialect() {
+    let worker = recording_adapter(&OxcPassLog::default());
+    let key = |file: &str, source: &str| {
+        worker.fact(
+            &mut OxcBuffers::default(),
+            file.into(),
+            source.as_bytes().into(),
+            SyntaxProperty::ExpressionKey,
+        )
+    };
+    assert!(matches!(key("case.ts", "<T>x"), SyntaxValue::Expression(_)));
+    assert_eq!(key("case.tsx", "<T>x"), SyntaxValue::Absent);
+    assert!(matches!(
+        key("case.tsx", "<T />"),
+        SyntaxValue::Expression(_)
+    ));
+    assert_eq!(key("case.ts", "<T />"), SyntaxValue::Absent);
+    assert_eq!(key("case.unknown", "x"), SyntaxValue::Absent);
+}
+
 fn numeric_exact_distinguishes_rounding_from_spelling() {
-    let mut storage = OxcBuffers::default();
     let worker = recording_adapter(&OxcPassLog::default());
     for (source, expected) in [
         ("9_007_199_254_740_992", 1_i64),
@@ -1123,7 +1148,8 @@ fn numeric_exact_distinguishes_rounding_from_spelling() {
     ] {
         assert_eq!(
             worker.fact(
-                &mut storage,
+                &mut OxcBuffers::default(),
+                "case.ts".into(),
                 source.as_bytes().into(),
                 SyntaxProperty::NumericExact
             ),

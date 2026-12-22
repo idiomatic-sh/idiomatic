@@ -3,6 +3,7 @@ use super::interface::BuildersServicePort;
 use super::service;
 use crate::author::concepts::diagnostics::types::Diagnostics;
 use crate::author::types_test::author_fixture;
+use crate::walk::concepts::syntax_stream::schema::FlowEdge;
 
 use crate::author::concepts::decoded;
 use crate::author::concepts::decoded::interface::DecodedServicePort as _;
@@ -17,8 +18,8 @@ use crate::author::concepts::element_reads::types::{
 };
 use crate::author::concepts::element_reads::types::{Elements, SourceOrder};
 use crate::author::concepts::flow::types::{
-    BlockNumber, EdgeOrdinal, FlowBlockFact, FlowEdgeFact, FlowEdgeKind, FlowGraph, FlowMemberFact,
-    FlowStepFact, FlowStepKind, StepOrdinal,
+    BlockNumber, EdgeOrdinal, FlowBlockFact, FlowEdgeFact, FlowGraph, FlowMemberFact, FlowStepFact,
+    FlowStepKind, StepOrdinal,
 };
 use crate::author::concepts::names::interface::NamesServicePort as _;
 use crate::author::concepts::symbol_table::interface::SymbolTableServicePort as _;
@@ -356,7 +357,7 @@ fn reopening_a_dirty_table_keeps_only_the_new_source_and_its_first_symbol() {
     );
     assert_eq!(
         *kit.0
-            .lock()
+            .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner),
         [instrumentation::PointName::from(
             "ryo_language::author::concepts::builders::service::BuildersService.table_builder"
@@ -375,7 +376,7 @@ fn a_cleared_graph_writes_no_row() {
         edges: vec![FlowEdgeFact {
             source: BlockNumber::from(0_u32),
             target: BlockNumber::from(0_u32),
-            kind: FlowEdgeKind::Backedge,
+            kind: FlowEdge::Exception,
             ordinal: EdgeOrdinal::from(0_u32),
         }],
         steps: vec![FlowStepFact {

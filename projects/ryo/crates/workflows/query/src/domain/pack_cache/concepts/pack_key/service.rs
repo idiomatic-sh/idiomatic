@@ -222,6 +222,10 @@ impl KeyBuffer {
     /// Write one [`LinkedLanguage`] vocabulary and declared shapes (supplies hashed by caller).
     fn hash_language_vocabulary(&mut self, lang: &LinkedLanguage) {
         self.hash_str(KeyText(lang.vocabulary.language.as_ref()));
+        self.hash_len(Count::from(lang.vocabulary.roots.len()));
+        for root in &lang.vocabulary.roots {
+            self.hash_str(KeyText(root.as_ref()));
+        }
         self.hash_len(Count::from(lang.vocabulary.kinds.len()));
         for kind in &lang.vocabulary.kinds {
             self.hash_str(KeyText(kind.as_ref()));

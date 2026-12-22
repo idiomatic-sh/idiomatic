@@ -93,7 +93,7 @@ fn check(names: &impl NamesServicePort, kit: &LeafLog) {
         PointName::from("ryo_language::author::concepts::names::service::NamesService.end_name");
     assert_eq!(
         *kit.0
-            .lock()
+            .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner),
         [point, point],
         "both insert and reuse reach the requesting worker"

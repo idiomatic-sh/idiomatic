@@ -344,6 +344,7 @@ pub(crate) fn linked_language(
     let catalog = graph::relations(Off);
     LinkedLanguage {
         vocabulary: KindVocabulary {
+            roots: Vec::new(),
             language: LanguageName::from(name.to_owned()),
             kinds: kind_names
                 .iter()

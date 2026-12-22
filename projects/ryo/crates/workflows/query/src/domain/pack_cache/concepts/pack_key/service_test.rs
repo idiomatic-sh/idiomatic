@@ -27,6 +27,7 @@ use ryo_ryoql::ryo_ql_syntax::types::QueryModuleText;
 fn single_kind_lang(kind: &str) -> [LinkedLanguage; 1] {
     [LinkedLanguage {
         vocabulary: KindVocabulary {
+            roots: Vec::new(),
             language: LanguageName::from("sample".to_owned()),
             kinds: vec![KindWord::from(kind.to_owned())],
             fields: Vec::new(),
@@ -201,6 +202,22 @@ fn group_key_is_sensitive_to_hosted_and_language_inputs() {
     };
     let keys = factory::new(fixtures::catalog(Off), fixtures::catalog(Off), Off);
     let k_base = keys.compute_group_key(V1, &build, &base_group);
+    let mut rooted = single_kind_lang("fn_item");
+    rooted[0]
+        .vocabulary
+        .roots
+        .push(KindWord::from("fn_item".to_owned()));
+    assert_ne!(
+        k_base,
+        keys.compute_group_key(
+            V1,
+            &build,
+            &PackGroup {
+                languages: &rooted,
+                ..base_group
+            }
+        )
+    );
     assert_ne!(
         k_base,
         keys.compute_group_key(

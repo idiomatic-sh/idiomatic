@@ -124,6 +124,7 @@ where
 /// Builds a linked language supplying `function` and `token-link`.
 pub(crate) fn bench_linked_language() -> LinkedLanguage {
     let vocab = KindVocabulary {
+        roots: Vec::new(),
         language: LanguageName::from("corpus".to_owned()),
         kinds: Vec::new(),
         fields: Vec::new(),

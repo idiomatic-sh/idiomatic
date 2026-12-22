@@ -1,9 +1,9 @@
 //! Replay corpus loads, cold compilation, and `.ryopack` restoration via `ryo_query::factory::new`.
 use crate::fixtures;
-use crate::fixtures::SampleLanguage;
 use crate::load_queries;
 use crate::outbound::corpus::memory as mem;
 use crate::outbound::corpus::memory::CorpusFixture;
+use crate::outbound::corpus::memory::SampleLanguage;
 use crate::snapshots;
 use instrumentation::{Instruments, Off};
 use ryo_language::author::types::{Bytes, FilePath, GivenProjectInventory};

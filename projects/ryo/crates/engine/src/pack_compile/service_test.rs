@@ -21,6 +21,7 @@ use ryo_ryoql::{pattern, query_tokens};
 
 pub(crate) fn lower(source: &str) -> MatchPlan {
     let vocabulary = KindVocabulary {
+        roots: Vec::new(),
         language: LanguageName::from(String::from("unit")),
         kinds: ["root", "list", "item", "wrap", "gap", "word", "plus"]
             .map(|name| KindWord::from(name.to_owned()))

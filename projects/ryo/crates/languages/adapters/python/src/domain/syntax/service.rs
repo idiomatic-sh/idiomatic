@@ -108,6 +108,7 @@ impl<Q: TreeLookup, I: Instruments, C: Cells, L: LabelsServicePort, W: Copy + In
 
     fn vocabulary(&self) -> WalkVocabulary {
         WalkVocabulary {
+            roots: vec![<&str>::from(Node::Module).into()],
             node_kinds: usize::from(ryo_language::kinds!(@count Node)).into(),
             kinds: kind_names(&self.instruments),
             fields: self.labels.names(),

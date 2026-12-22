@@ -1,7 +1,7 @@
 //! Local `Instruments` recorder (`PointLog`) tracking enters, leaves, and outcomes.
 
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, RwLock};
 
 /// One recorded point's enter and leave counts.
 struct PointCount {
@@ -34,13 +34,13 @@ struct Book {
 #[derive(Clone, Default)]
 pub(crate) struct PointLog {
     /// Shared recording book across clones handed to walks, projects, and ports.
-    book: Arc<Mutex<Book>>,
+    book: Arc<RwLock<Book>>,
 }
 
 impl PointLog {
     /// Returns `(enters, leaves)` recorded for `point`.
     pub(crate) fn pair(&self, point: PointName) -> (usize, usize) {
-        let book = self.book.lock().expect("lock point log");
+        let book = self.book.read().expect("lock point log");
         book.counts
             .iter()
             .find(|entry| entry.point == point)
@@ -49,7 +49,7 @@ impl PointLog {
 
     /// Returns recorded outcomes for `point` in emission order.
     pub(crate) fn outcomes(&self, point: PointName) -> Vec<OutcomeName> {
-        let book = self.book.lock().expect("lock point log");
+        let book = self.book.read().expect("lock point log");
         book.outcomes
             .iter()
             .find(|entry| entry.point == point)
@@ -59,7 +59,7 @@ impl PointLog {
 
     /// Asserts that every recorded point across the entire run had balanced enters and leaves.
     pub(crate) fn assert_all_balanced(&self) {
-        let book = self.book.lock().expect("lock point log");
+        let book = self.book.read().expect("lock point log");
         for entry in &book.counts {
             assert_eq!(
                 entry.enters, entry.leaves,
@@ -74,7 +74,7 @@ impl Instruments for PointLog {
     type Start = PointName;
 
     fn enter(&self, point: PointName) -> Self::Start {
-        let mut book = self.book.lock().expect("lock point log");
+        let mut book = self.book.write().expect("lock point log");
         if let Some(entry) = book.counts.iter_mut().find(|entry| entry.point == point) {
             entry.enters += 1_usize;
         } else {
@@ -88,7 +88,7 @@ impl Instruments for PointLog {
     }
 
     fn leave(&self, start: Self::Start, _counts: &[MeasurementCount]) {
-        let mut book = self.book.lock().expect("lock point log");
+        let mut book = self.book.write().expect("lock point log");
         if let Some(entry) = book.counts.iter_mut().find(|entry| entry.point == start) {
             entry.leaves += 1_usize;
         } else {
@@ -101,7 +101,7 @@ impl Instruments for PointLog {
     }
 
     fn outcome(&self, point: PointName, outcome: OutcomeName) {
-        let mut book = self.book.lock().expect("lock point log");
+        let mut book = self.book.write().expect("lock point log");
         if let Some(entry) = book.outcomes.iter_mut().find(|entry| entry.point == point) {
             entry.values.push(outcome);
         } else {

@@ -347,11 +347,7 @@ where
             let parent = self.read_name(cursor)?;
             require(cursor, Punctuation('/'))?;
             let child = self.read_name(cursor)?;
-            let mut stops = Vec::new();
-            while read_mark(cursor, Punctuation(',')).is_some() {
-                stops.push(self.read_name(cursor)?);
-            }
-            PathQuery::Before(targets, parent, child, stops)
+            PathQuery::Before(targets, parent, child)
         } else {
             let test = if mode.as_ref() == words::MISSING.0 {
                 OccurrenceTest::Missing

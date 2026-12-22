@@ -173,7 +173,13 @@ impl IdentifierTest for FakeIdentifierTest {
 
 impl SyntaxOutboundPort for SyntaxFake {
     type Native<'a, V: SyntaxVisitServicePort + 'a> = FakeSession<'a, V>;
-    fn fact(&self, (): &mut (), _: ByteSlice<'_>, _: SyntaxProperty) -> SyntaxValue {
+    fn fact(
+        &self,
+        _storage: &mut Self::Projection,
+        _file: NameText<'_>,
+        _: ByteSlice<'_>,
+        _: SyntaxProperty,
+    ) -> SyntaxValue {
         SyntaxValue::Absent
     }
     type Projection = ();

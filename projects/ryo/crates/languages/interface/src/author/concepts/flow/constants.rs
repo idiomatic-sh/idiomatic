@@ -1,23 +1,9 @@
 //! Closed vocabulary spellings for control-flow edge and step kinds.
 
-/// Edge kind for fall-through or a branch's false arm.
-pub(super) const NORMAL: &str = "normal";
-/// Edge kind for a branch's true arm or labeled jump.
-pub(super) const JUMP: &str = "jump";
-/// Edge kind from the end of a loop back to its header.
-pub(super) const BACKEDGE: &str = "backedge";
-/// Edge kind into a cleanup join block.
-pub(super) const JOIN: &str = "join";
-/// Edge kind entering a cleanup block.
-pub(super) const FINALIZE: &str = "finalize";
-/// Edge kind entering a nested function's first block.
-pub(super) const NEW_FUNCTION: &str = "new-function";
-/// Edge kind entering the unreachable block after an abrupt exit.
-pub(super) const UNREACHABLE: &str = "unreachable";
-/// Edge kind entering an explicit error handler.
-pub(super) const ERROR_EXPLICIT: &str = "error-explicit";
-/// Edge kind exiting a function on an uncaught error.
-pub(super) const ERROR_IMPLICIT: &str = "error-implicit";
+/// Normal completion.
+pub(super) const CONTROL: &str = "control";
+/// Exceptional transfer.
+pub(super) const EXCEPTION: &str = "exception";
 /// Step kind for an ordinary statement.
 pub(super) const STATEMENT: &str = "statement";
 /// Step kind for a return with a value.

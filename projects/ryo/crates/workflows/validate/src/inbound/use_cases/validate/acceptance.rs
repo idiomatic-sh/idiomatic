@@ -431,6 +431,7 @@ fn given_multi_fault_query(world: &mut Behavior) {
     world.query = Some(source);
     world.root_len = Some(source.len());
     world.kinds = vec![KindVocabulary {
+        roots: Vec::new(),
         language: LanguageName::from(String::from("demo")),
         kinds: vec![KindWord::from(String::from("function_item"))],
         fields: Vec::new(),
@@ -451,6 +452,7 @@ fn given_observed_with_kinds(world: &mut Behavior) {
         scope: StepScope::PerFile,
     }];
     world.kinds = vec![KindVocabulary {
+        roots: Vec::new(),
         language: LanguageName::from(String::from("demo")),
         kinds: vec![KindWord::from(String::from("function_item"))],
         fields: Vec::new(),

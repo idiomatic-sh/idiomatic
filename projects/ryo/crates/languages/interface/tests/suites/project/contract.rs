@@ -24,7 +24,7 @@ use ryo_relations::catalog::types::Relation;
 use ryo_relations::cells::types::FileId;
 use ryo_relations::description::types::LanguageName;
 use ryo_relations::row_writer::types::Missing;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, RwLock};
 
 /// Fixture manifest list mixing one refused manifest and two readable manifests across languages.
 fn mixed_manifests() -> [ManifestFile; 3] {
@@ -63,8 +63,8 @@ fn mixed_notes() -> [FileNote; 3] {
 fn assert_mixed_project_outcome(
     answer: &ProjectAnswer,
     sink: &ProjectRowSink,
-    seen_one: &Arc<Mutex<Vec<Vec<u8>>>>,
-    seen_two: &Arc<Mutex<Vec<Vec<u8>>>>,
+    seen_one: &Arc<RwLock<Vec<Vec<u8>>>>,
+    seen_two: &Arc<RwLock<Vec<Vec<u8>>>>,
 ) {
     assert_eq!(
         answer.refused,
@@ -95,12 +95,12 @@ fn assert_mixed_project_outcome(
         "consulted dependencies sorted and collected"
     );
     assert_eq!(
-        *seen_one.lock().expect("lock seen_one"),
+        *seen_one.read().expect("lock seen_one"),
         vec![b"note-for-primary".to_vec(), Vec::new(), Vec::new()],
         "primary sees only language 0 notes",
     );
     assert_eq!(
-        *seen_two.lock().expect("lock seen_two"),
+        *seen_two.read().expect("lock seen_two"),
         vec![Vec::new(), b"note-for-secondary".to_vec(), Vec::new()],
         "secondary sees only language 1 notes",
     );

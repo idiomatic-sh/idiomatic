@@ -265,6 +265,7 @@ fn check(service: &impl SyntaxServicePort) {
         .map(NameText::from)
         .collect::<Vec<_>>();
     let vocabulary = WalkVocabulary {
+        roots: vec!["file".into()],
         node_kinds: usize::from(ryo_language::kinds!(@count Node)).into(),
         kinds: WalkKinds(expected),
         fields: FieldNames({

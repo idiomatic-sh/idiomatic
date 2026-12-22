@@ -14,7 +14,7 @@ use ryo_relations::cells::types::FileId;
 use ryo_relations::terms::types::Symbol;
 use ryo_table::table::types::{Count, NameText};
 use ryo_tree::tree_read::types::{FieldCode, Flags, KindBits};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, PoisonError, RwLock};
 
 /// Mixing constant combining a kind's code and spelling hash into the vocabulary checksum.
 const MIX: u64 = 0x9E37_79B9_7F4A_7C15;
@@ -134,7 +134,7 @@ pub(super) fn name_field(
 
 /// Record author operations offered to a selecting observer, rejecting ordinary nested spans.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct LeafLog(pub(crate) Arc<Mutex<Vec<PointName>>>);
+pub(crate) struct LeafLog(pub(crate) Arc<RwLock<Vec<PointName>>>);
 
 impl Instruments for LeafLog {
     type Start = ();
@@ -147,7 +147,7 @@ impl Instruments for LeafLog {
     fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
     fn measure_leaf<T>(&self, point: PointName, operation: impl FnOnce() -> T) -> T {
         self.0
-            .lock()
+            .write()
             .unwrap_or_else(PoisonError::into_inner)
             .push(point);
         operation()

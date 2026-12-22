@@ -226,6 +226,7 @@ impl<I: Instruments, C: CellsServicePort + Send + Sync + 'static> Fillers for Ba
 
     fn vocabulary(&self) -> WalkVocabulary {
         WalkVocabulary {
+            roots: Vec::new(),
             node_kinds: 0_usize.into(),
             kinds: WalkKinds(vec![
                 NameText::from("root"),

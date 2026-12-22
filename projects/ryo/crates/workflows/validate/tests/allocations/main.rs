@@ -191,6 +191,7 @@ fn assert_linear_validation(batch_size: usize) {
     let check_svc = runtime_factory::check_service(AllocOff);
     let lower_svc = runtime_factory::lower_service(AllocOff);
     let vocab = KindVocabularies(vec![KindVocabulary {
+        roots: Vec::new(),
         language: LanguageName::from(String::from("demo")),
         kinds: TEST_KINDS
             .iter()

@@ -17,7 +17,12 @@ pub(crate) trait SyntaxOutboundPort: Send + Sync + 'static {
     type Native<'a,F:FieldsServicePort+'a,V:SyntaxVisitServicePort+'a>: SyntaxSessionServicePort
         + From<(&'a Self,&'a F,&'a mut V)>;
     /// Read one scalar on a captured range.
-    fn fact(&self, source: ByteSlice<'_>, property: SyntaxProperty) -> SyntaxValue;
+    fn fact(
+        &self,
+        file: NameText<'_>,
+        source: ByteSlice<'_>,
+        property: SyntaxProperty,
+    ) -> SyntaxValue;
     /// Read scoped level directives from parsed attributes.
     fn directives(
         &self,

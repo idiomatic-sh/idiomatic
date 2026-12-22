@@ -123,6 +123,7 @@ impl<I: Instruments> Fillers for FakeWalk<I> {
 
     fn vocabulary(&self) -> WalkVocabulary {
         WalkVocabulary {
+            roots: Vec::new(),
             node_kinds: 0_usize.into(),
             kinds: WalkKinds(vec![NameText::from("root")]),
             fields: FieldNames(vec![NameText::from("")]),
@@ -386,7 +387,7 @@ fn worker_checks_the_larger_probe_at_the_inclusive_ceiling() {
     );
     assert_eq!(
         *kit.0
-            .lock()
+            .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner),
         [
             PointName::from(

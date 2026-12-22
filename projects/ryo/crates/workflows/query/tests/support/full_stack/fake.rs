@@ -268,6 +268,7 @@ impl<D: Dictionaries<Instruments = Off>> Fillers for ExtWalk<D> {
 
     fn vocabulary(&self) -> WalkVocabulary {
         WalkVocabulary {
+            roots: Vec::new(),
             node_kinds: 0_usize.into(),
             kinds: WalkKinds(vec![
                 NameText::from("blank"),

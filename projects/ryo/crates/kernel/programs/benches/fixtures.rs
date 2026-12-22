@@ -186,6 +186,7 @@ pub(crate) fn load_inputs(capture: &Capture) -> Result<CorpusInputs, ReplayError
         .map(|word| KindWord::from(word.to_owned()))
         .collect();
     let vocabulary = KindVocabulary {
+        roots: Vec::new(),
         language: LanguageName::from(String::from("corpus")),
         kinds,
         fields: Vec::new(),
@@ -277,6 +278,7 @@ pub(crate) fn generate_rules(size: u32) -> Result<CorpusInputs, ReplayError> {
         ordinals,
         language: LinkedLanguage {
             vocabulary: KindVocabulary {
+                roots: Vec::new(),
                 language: LanguageName::from(String::from("alpha")),
                 kinds: Vec::new(),
                 fields: Vec::new(),

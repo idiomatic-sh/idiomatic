@@ -202,6 +202,7 @@ pub(super) fn hosted_relation(name: &str, kind: HostKind) -> HostedRelation {
 pub(super) fn sample_language() -> LinkedLanguage {
     LinkedLanguage {
         vocabulary: KindVocabulary {
+            roots: Vec::new(),
             language: LanguageName::from(String::from("sample")),
             kinds: vec![
                 KindWord::from(String::from("entry")),

@@ -92,7 +92,7 @@ use ryo_tree::tree_read::types::{
 };
 use ryo_tree::trees::interface::TreesServicePort as FileTrees;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, PoisonError, RwLock};
 
 struct NativeExtension(&'static str);
 
@@ -191,6 +191,7 @@ impl<I: Instruments, D: DiagnosticsServicePort + Clone + Send + Sync + 'static> 
         }
         fn vocabulary(&self) -> WalkVocabulary {
             WalkVocabulary {
+                roots: Vec::new(),
                 node_kinds: 0_usize.into(),
                 kinds: WalkKinds(vec![NameText::from("blank"), NameText::from("root"), NameText::from("word")]),
                 fields: FieldNames(vec![NameText::from(""), NameText::from("item")]),
@@ -1257,7 +1258,7 @@ fn keyed_fill_dispatches_once_for_first_second_and_missing_arms() {
 
 /// Record worker-selected walk checks without opening ordinary spans.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct WalkLeafLog(pub(crate) Arc<Mutex<Vec<PointName>>>);
+pub(crate) struct WalkLeafLog(pub(crate) Arc<RwLock<Vec<PointName>>>);
 
 impl Instruments for WalkLeafLog {
     type Start = ();
@@ -1274,7 +1275,7 @@ impl Instruments for WalkLeafLog {
     fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
     fn measure_leaf<T>(&self, point: PointName, operation: impl FnOnce() -> T) -> T {
         self.0
-            .lock()
+            .write()
             .unwrap_or_else(PoisonError::into_inner)
             .push(point);
         operation()
@@ -1286,6 +1287,7 @@ struct Grammar(NameText<'static>);
 impl SyntaxServicePort for Grammar {
     fn vocabulary(&self) -> WalkVocabulary {
         WalkVocabulary {
+            roots: Vec::new(),
             node_kinds: 0_usize.into(),
             kinds: WalkKinds(vec![NameText::from("root"), self.0]),
             ..WalkVocabulary::default()

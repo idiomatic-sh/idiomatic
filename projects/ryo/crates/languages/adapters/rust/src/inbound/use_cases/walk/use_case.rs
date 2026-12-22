@@ -568,8 +568,14 @@ where
             .take_while(|byte| byte.is_ascii() && !byte.is_ascii_digit() && *byte != b'/')
             .filter(|byte| *byte > 0x20 && !matches!(byte, b'(' | b')'))
     }
-    fn fact(&self, (): &mut (), source: ByteSlice<'_>, property: SyntaxProperty) -> SyntaxValue {
-        self.ports.syntax.fact(source, property)
+    fn fact(
+        &self,
+        (): &mut Self::Storage,
+        file: NameText<'_>,
+        source: ByteSlice<'_>,
+        property: SyntaxProperty,
+    ) -> SyntaxValue {
+        self.ports.syntax.fact(file, source, property)
     }
     fn contextual(&self) -> &'static [SyntaxProperty] {
         &[]

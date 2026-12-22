@@ -3,8 +3,8 @@ use super::interface::FlowReachabilityServicePort;
 use crate::pack_compile::schema::Capture;
 use instrumentation::Instruments;
 use ryo_language::Flag;
-use ryo_language::author::concepts::flow::types::FlowEdgeKind as Edge;
 use ryo_language::connection::errors::WalkError;
+use ryo_language::walk::concepts::syntax_stream::schema::FlowEdge;
 use ryo_language::walk::concepts::syntax_stream::schema::{FileFlow, FlowEnd};
 use ryo_language::{ByteSpan, Count};
 use ryo_ryoql::pattern::types::{InstructionSelector, OccurrenceTest, PathQuery, WitnessSelection};
@@ -41,66 +41,68 @@ impl<I: Instruments> FlowReachabilityServicePort for FlowReachabilityService<I> 
             start: owner.start.into(),
             end: owner.end.into(),
         };
-        if let PathQuery::Count(mode, selectors) = query {
-            return count_paths(graph, entry, *mode, selectors, span);
-        }
-        let mut pending = vec![(entry, false)];
+        let mut events = BTreeMap::new();
+        let mut targets = BTreeSet::new();
+        let mut pending = vec![entry];
         let mut seen = BTreeSet::new();
-        while let Some((index, join)) = pending.pop() {
-            if !seen.insert((index, join)) {
+        while let Some(index) = pending.pop() {
+            let block = graph.blocks.get(index).ok_or(WalkError::Library)?;
+            if block.reachable == Flag::Lowered || !seen.insert(index) {
                 continue;
             }
-            let block = graph.blocks.get(index).ok_or(WalkError::Library)?;
-            let mut stopped = false;
-            if let PathQuery::Before(targets, parent, child, excluded) = query {
-                for &id in &block.members {
-                    let site = graph.sites.get(id.0).ok_or(WalkError::Library)?;
-                    let enclosing = graph.sites.get(site.parent.0).ok_or(WalkError::Library)?;
-                    if site.kind == child.as_ref() && enclosing.kind == parent.as_ref() {
-                        if operand_target(graph, id.0, enclosing.span, targets, excluded)?
-                            == Flag::Raised
-                        {
-                            return Ok(vec![span]);
+            match query {
+                PathQuery::Count(_, selectors) => {
+                    for root in &block.instructions {
+                        for selector in selectors {
+                            for (target, hit) in instruction(graph, index, root.0, selector)? {
+                                events.entry(target).or_insert_with(Vec::new).push(hit);
+                            }
                         }
-                        stopped = true;
-                        break;
                     }
-                    if targets.iter().any(|name| name.as_ref() == site.kind) {
-                        return Ok(vec![span]);
+                }
+                PathQuery::Before(names, parent, child) => {
+                    for &id in &block.members {
+                        let site = graph.sites.get(id.0).ok_or(WalkError::Library)?;
+                        let enclosing = graph.sites.get(site.parent.0).ok_or(WalkError::Library)?;
+                        if site.kind == child.as_ref() && enclosing.kind == parent.as_ref() {
+                            if operand_target(graph, id.0, enclosing.span, names)? == Flag::Raised {
+                                let _found = targets.insert(index);
+                            }
+                            let _previous = events.insert(index, vec![enclosing.span]);
+                            break;
+                        }
+                        if names.iter().any(|name| name.as_ref() == site.kind) {
+                            let _found = targets.insert(index);
+                            break;
+                        }
+                    }
+                }
+                PathQuery::Void => {
+                    if matches!(block.end, FlowEnd::Implicit | FlowEnd::Empty) {
+                        let _found = targets.insert(index);
                     }
                 }
             }
-            let terminal = !block.edges.iter().any(|(edge, _)| {
-                matches!(
-                    edge,
-                    Edge::Normal | Edge::Jump | Edge::ErrorExplicit | Edge::Backedge
-                )
-            });
-            if matches!(query, PathQuery::Void)
-                && terminal
-                && !matches!(block.end, FlowEnd::Value | FlowEnd::Throw)
-            {
-                return Ok(vec![span]);
-            }
-            for &(edge, to) in &block.edges {
-                let follow = match edge {
-                    Edge::Normal | Edge::Jump | Edge::Backedge => !stopped,
-                    Edge::Join => !stopped && join,
-                    Edge::ErrorExplicit => matches!(query, PathQuery::Void) || stopped || terminal,
-                    Edge::Finalize => {
-                        matches!(query, PathQuery::Before(..)) && (stopped || terminal)
-                    }
-                    Edge::Unreachable | Edge::NewFunction | Edge::ErrorImplicit => false,
-                };
-                if follow {
-                    pending.push((
-                        to.0,
-                        edge == Edge::ErrorExplicit || join && edge != Edge::Finalize,
-                    ));
-                }
-            }
+            pending.extend(block.edges.iter().map(|(_, to)| to.0));
         }
-        Ok(Vec::new())
+        for sites in events.values_mut() {
+            sites.sort_unstable_by_key(|hit| (hit.end, hit.start));
+            sites.dedup();
+        }
+        let entries = propagate(graph, entry, &events)?;
+        if let PathQuery::Count(mode, _) = query {
+            return occurrences(graph, entries, &events, *mode, span);
+        }
+        Ok(targets
+            .into_iter()
+            .find(|index| {
+                entries
+                    .get(index)
+                    .is_some_and(|state| state & HAS_ZERO != 0)
+            })
+            .map(|_| span)
+            .into_iter()
+            .collect())
     }
 }
 /// Operands can branch before the enclosing operation completes. Stay inside
@@ -110,7 +112,6 @@ fn operand_target(
     boundary: SourceIndex,
     extent: ByteSpan,
     targets: &[WordText],
-    excluded: &[WordText],
 ) -> Result<Flag, WalkError> {
     let start = graph.sites.get(boundary).ok_or(WalkError::Library)?;
     let mut pending = vec![start.block.0];
@@ -131,67 +132,20 @@ fn operand_target(
                 break;
             }
             if targets.iter().any(|name| name.as_ref() == site.kind) {
-                let parent = graph.sites.get(site.parent.0).ok_or(WalkError::Library)?;
-                if !excluded.iter().any(|op| op.as_ref() == parent.operator) {
-                    return Ok(Flag::Raised);
-                }
+                return Ok(Flag::Raised);
             }
         }
         if !completed && block.end == FlowEnd::Open {
-            pending.extend(block.edges.iter().filter_map(|(edge, to)| {
-                matches!(edge, Edge::Normal | Edge::Jump).then_some(to.0)
-            }));
+            pending.extend(block.edges.iter().map(|(_, to)| to.0));
         }
     }
     Ok(Flag::Lowered)
 }
 
-/// A selector can descend into a conditionally evaluated operand. Attribute
-/// its occurrence to the operand's own block, even when the enclosing
-/// instruction belongs to an earlier block.
-fn witnesses(
-    graph: &FileFlow,
-    entry: SourceIndex,
-    selectors: &[InstructionSelector],
-) -> Result<BTreeMap<SourceIndex, Vec<ByteSpan>>, WalkError> {
-    let mut events = BTreeMap::new();
-    let mut seen = BTreeSet::new();
-    let mut pending = vec![entry];
-    while let Some(index) = pending.pop() {
-        if !seen.insert(index) {
-            continue;
-        }
-        let block = graph.blocks.get(index).ok_or(WalkError::Library)?;
-        if block.reachable == Flag::Lowered {
-            continue;
-        }
-        for root in &block.instructions {
-            for selector in selectors {
-                for (target, span) in instruction(graph, root.0, selector)? {
-                    events.entry(target).or_insert_with(Vec::new).push(span);
-                }
-            }
-        }
-        for &(edge, to) in &block.edges {
-            if !matches!(
-                edge,
-                Edge::NewFunction | Edge::Unreachable | Edge::ErrorImplicit
-            ) {
-                pending.push(to.0);
-            }
-        }
-    }
-    for sites in events.values_mut() {
-        // An enclosing operation completes after its nested operands.
-        sites.sort_unstable_by_key(|span| (span.end, span.start));
-        sites.dedup();
-    }
-    Ok(events)
-}
-
 /// Each step descends exactly one edge, preserving sibling order.
 fn instruction(
     graph: &FileFlow,
+    block: SourceIndex,
     root: SourceIndex,
     selector: &InstructionSelector,
 ) -> Result<Vec<Occurrence>, WalkError> {
@@ -239,7 +193,13 @@ fn instruction(
         } else {
             graph.sites.get(node.parent.0).ok_or(WalkError::Library)?
         };
-        events.push((occurrence.block.0, occurrence.span));
+        let origin = graph.sites.get(root).ok_or(WalkError::Library)?.block;
+        let target = if origin == occurrence.block {
+            block
+        } else {
+            occurrence.block.0
+        };
+        events.push((target, occurrence.span));
     }
     Ok(events)
 }
@@ -260,16 +220,13 @@ fn advance(state: Counts) -> Counts {
 
 /// Forward may analysis. Each entry gains at most three bits. Exceptional
 /// control can leave before the instruction completes.
-fn count_paths(
+fn propagate(
     graph: &FileFlow,
     entry: SourceIndex,
-    mode: OccurrenceTest,
-    selectors: &[InstructionSelector],
-    owner: ByteSpan,
-) -> Result<Vec<ByteSpan>, WalkError> {
+    events: &BTreeMap<SourceIndex, Vec<ByteSpan>>,
+) -> Result<BTreeMap<SourceIndex, Counts>, WalkError> {
     let mut entries = BTreeMap::from([(entry, HAS_ZERO)]);
     let mut pending = vec![entry];
-    let events = witnesses(graph, entry, selectors)?;
     while let Some(index) = pending.pop() {
         let block = graph.blocks.get(index).ok_or(WalkError::Library)?;
         if block.reachable == Flag::Lowered {
@@ -286,20 +243,8 @@ fn count_paths(
         }
         for &(edge, to) in &block.edges {
             let incoming = match edge {
-                Edge::ErrorExplicit => exceptional,
-                Edge::Finalize => after,
-                Edge::Normal | Edge::Jump | Edge::Join | Edge::Backedge
-                    if block.end == FlowEnd::Open =>
-                {
-                    after
-                }
-                Edge::Normal
-                | Edge::Jump
-                | Edge::Join
-                | Edge::Backedge
-                | Edge::Unreachable
-                | Edge::NewFunction
-                | Edge::ErrorImplicit => continue,
+                FlowEdge::Exception => exceptional,
+                FlowEdge::Control => after,
             };
             let state = entries.entry(to.0).or_default();
             if incoming & !*state != 0 {
@@ -309,6 +254,17 @@ fn count_paths(
         }
     }
 
+    Ok(entries)
+}
+
+/// Select completed witnesses after the fixed point, independently of discovery order.
+fn occurrences(
+    graph: &FileFlow,
+    entries: BTreeMap<SourceIndex, Counts>,
+    events: &BTreeMap<SourceIndex, Vec<ByteSpan>>,
+    mode: OccurrenceTest,
+    owner: ByteSpan,
+) -> Result<Vec<ByteSpan>, WalkError> {
     let mut result = Vec::new();
     for (index, mut state) in entries {
         let block = graph.blocks.get(index).ok_or(WalkError::Library)?;
@@ -326,10 +282,10 @@ fn count_paths(
             }
             state = advance(state);
         }
-        if mode == OccurrenceTest::Missing
-            && state & HAS_ZERO != 0
-            && matches!(block.end, FlowEnd::Implicit | FlowEnd::Empty)
-        {
+        // A cleanup can finish a path without returning from its enclosing function.
+        let completed = matches!(block.end, FlowEnd::Implicit | FlowEnd::Empty)
+            || (block.end == FlowEnd::Open && block.edges.is_empty());
+        if mode == OccurrenceTest::Missing && state & HAS_ZERO != 0 && completed {
             return Ok(vec![owner]);
         }
     }
@@ -337,5 +293,6 @@ fn count_paths(
         result.push(owner);
     }
     result.sort_unstable();
+    result.dedup();
     Ok(result)
 }

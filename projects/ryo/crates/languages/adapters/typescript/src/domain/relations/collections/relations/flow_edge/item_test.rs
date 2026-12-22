@@ -26,7 +26,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
             )],
             expected: relations::named("flow_edge"),
         },
-        expect: Expect::Value(63),
+        expect: Expect::Value(56),
     },
     Case {
         name: CaseName("empty_module_has_only_the_implicit_error_edge"),
@@ -37,7 +37,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
             expected: reading::expected_rows::<FlowEdgeExpectedRow>(&[FlowEdgeExpectedRow {
                 source: reading::number(1),
                 target: reading::number(0),
-                edge_kind: reading::name("error-implicit"),
+                edge_kind: reading::name("exception"),
                 ordinal: reading::number(0),
                 file: reading::file("flow_edge/boundary.ts"),
             }]),
