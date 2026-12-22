@@ -39,3 +39,7 @@ mod store_recorder;
 mod suites;
 #[path = "support/walk/fake.rs"]
 mod walk_fixture;
+
+/// Structural execution dependencies.
+#[path = "support/structural/factory.rs"]
+mod structural;

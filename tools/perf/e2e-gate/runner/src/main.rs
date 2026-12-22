@@ -3272,3 +3272,6 @@ emit s subject "file" key("span");"#;
         assert_eq!(recorded_count(&second, "cache.keep"), 0);
     }
 }
+
+#[cfg(test)]
+mod structural;

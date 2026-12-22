@@ -96,3 +96,7 @@ fn isolated(qualified: &str) -> bool {
     }
     false
 }
+
+/// Structural execution dependencies.
+#[path = "support/structural/factory.rs"]
+mod structural;

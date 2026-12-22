@@ -51,3 +51,6 @@ mod remapping;
 
 #[path = "observation_inputs/allocations_suite.rs"]
 mod observation_inputs;
+
+#[path = "pattern/allocations.rs"]
+mod pattern;

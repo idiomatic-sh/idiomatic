@@ -67,6 +67,7 @@ use ryo_language::project::types::TextRoles;
 use ryo_language::walk::concepts::bound_walk::interface::BoundWalkServicePort as _;
 use ryo_language::walk::concepts::numbered::interface::NumberedServicePort;
 use ryo_language::walk::concepts::registrar::interface::RegistrarServicePort;
+use ryo_language::walk::concepts::syntax_stream::interface::SyntaxStreamServicePort;
 
 use ryo_language::walk::concepts::walk_factory::interface::WalkFactoryServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
@@ -354,7 +355,9 @@ pub(crate) fn build_walk<
 >(
     instruments: I,
     dependencies: D,
-) -> impl WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>
+) -> impl WalkFactoryServicePort<
+    Worker: WalkProviderServicePort<Instruments = I> + SyntaxStreamServicePort,
+>
 where
     I: Instruments,
     D: Fn(
@@ -494,7 +497,7 @@ pub fn new<
     registrar: &R,
 ) -> Result<
     LanguageConnection<
-        impl NumberedServicePort
+        impl NumberedServicePort<Worker: SyntaxStreamServicePort>
         + 'static
         + use<
             I,

@@ -18,13 +18,17 @@ use dispatch::{
 };
 use divan::{Bencher, Divan};
 use population::FileTablesReplay;
+use ryo_replay::Capture;
 use ryo_replay::{ReplayError, Suite};
 use std::io;
 use std::io::{BufRead, Error, ErrorKind, Result as IoResult, Write as _};
 use std::path::Path;
 use std::process::{Command, Stdio};
+use suites::anchor_match::AnchorMatchReplay;
+use suites::pack_compile::PackCompileReplay;
 use suites::scan::ScanReplay;
 use suites::screen::ScreenReplay;
+use suites::shared_flow::SharedFlowReplay;
 use suites::{cross_file, scan, screen};
 
 /// Shared `RYOENG01` corpus decoder and synthetic file builder.
@@ -83,6 +87,12 @@ struct StackPad<const BYTES: usize>([u8; BYTES]);
 fn replay() -> Result<(), ReplayError> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/engine");
     let mut suite = Suite::from_env(io::stdout())?;
+    let structural_case = Capture::manifest(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/structural/projection"),
+    );
+    suite.run::<PackCompileReplay>(&structural_case)?;
+    suite.run::<AnchorMatchReplay>(&structural_case)?;
+    suite.run::<SharedFlowReplay>(&structural_case)?;
     replay_services(&mut suite, &dir)?;
     suite.run_corpus_matrix_with::<ScreenPlan, _>(&dir, ScreenPlan::bind)?;
     suite.run_corpus_matrix_with::<BindAtoms, _>(&dir, BindAtoms::bind)?;
@@ -371,3 +381,7 @@ fn main() -> IoResult<()> {
     }
     Ok(())
 }
+
+/// Structural execution dependencies.
+#[path = "../tests/support/structural/factory.rs"]
+mod structural;

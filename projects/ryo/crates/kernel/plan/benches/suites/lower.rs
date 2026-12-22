@@ -14,12 +14,10 @@ use ryo_operators::steps::types::PlanNodeId;
 use ryo_plan::expansion::types::Steps;
 use ryo_plan::lower::errors::PlanError;
 use ryo_plan::lower::interface::LowerServicePort;
-use ryo_plan::lower::types::BindingNumber;
-use ryo_plan::lower::types::JudgedQuery;
-use ryo_plan::lower::types::LowerRequest;
-use ryo_plan::lower::types::Plan;
 use ryo_plan::lower::types::StepNodes;
 use ryo_plan::lower::types::WorkerRule;
+use ryo_plan::lower::types::{BindingNumber, JudgedQuery};
+use ryo_plan::lower::types::{LowerRequest, Plan};
 use ryo_plan::passes::interface::PassesServicePort as _;
 use ryo_relations::description::types::KindVocabularies;
 use ryo_replay::Capture;
@@ -103,12 +101,13 @@ where
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        state.service.lower(LowerRequest {
+        let request = LowerRequest {
             packs: std::slice::from_ref(&state.inputs.pack),
             hosted: &[],
             declared: &state.inputs.declared,
             kinds: &state.inputs.kinds,
-        })
+        };
+        LowerServicePort::lower(&state.service, request)
     }
 
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)

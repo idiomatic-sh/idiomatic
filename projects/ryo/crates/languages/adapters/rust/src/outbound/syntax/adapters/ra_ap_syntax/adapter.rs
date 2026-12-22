@@ -1,8 +1,25 @@
 //! Stream rust-analyzer events directly into the file writer bound for this visit.
+use super::constants::BOM;
 use super::constants::RUST_SOURCE_WORD_COLUMNS;
 use super::passes::RustPassesReader;
+use super::types::{GrammarHeader, GrammarParent};
+use crate::domain::fields::interface::FieldsServicePort;
+use crate::domain::fields::types::SiblingContext;
+use crate::domain::labels::types::{Closing, Field, Following, Precedence};
+use crate::domain::nodes::types::Node;
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::Kind;
 use crate::domain::syntax::types::LexemeText;
 use crate::domain::syntax::types::LiteralDecoder;
+use ra_ap_parser::TopEntryPoint;
+use ra_ap_parser::{LexedStr, Output, Step as ParserStep, StrStep};
+use ra_ap_syntax::SyntaxKind;
+use ryo_language::SyntaxAcceptance;
+use ryo_language::TokenDemand;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::walk::concepts::syntax_session::interface::SyntaxSessionServicePort;
+use ryo_language::walk::concepts::syntax_visit::interface::SyntaxVisitServicePort;
+use ryo_language::walk::concepts::syntax_visit::schema::SyntaxNode;
 
 use super::passes::arguments::ArgumentExpansionServicePort;
 use super::passes::writer::SourceStreamServicePort;
@@ -56,9 +73,11 @@ impl<I, D> AsRef<SourceWords> for SyntaxRaApSyntaxAdapter<I, D> {
 
 impl<I, D> SyntaxOutboundPort for SyntaxRaApSyntaxAdapter<I, D>
 where
-    I: Send + Sync + 'static,
+    I: Instruments,
     D: Send + Sync + 'static,
 {
+    type Native<'a, F: FieldsServicePort + 'a, V: SyntaxVisitServicePort + 'a> =
+        GrammarSyntaxSessionService<'a, Self, F, V>;
     fn string_decoder(&self) -> LiteralDecoder {
         schemas::string_value
     }
@@ -197,6 +216,259 @@ impl<'a, I, T, D>
             opaque,
             scratch,
             fields,
+        }
+    }
+}
+
+/// Grammar session bound to an engine sink for a sequence of independent files.
+pub(super) struct GrammarSyntaxSessionService<'a, I, F, S> {
+    /// Selected parser instrumentation.
+    parser: &'a I,
+    /// Grammar field attribution.
+    fields: &'a F,
+    /// Borrowed visitor.
+    sink: &'a mut S,
+}
+/// Grammar productions requiring right context before the first child.
+fn contextual(kind: SyntaxKind) -> Option<SyntaxKind> {
+    matches!(
+        kind,
+        SyntaxKind::BIN_EXPR
+            | SyntaxKind::PREFIX_EXPR
+            | SyntaxKind::RANGE_EXPR
+            | SyntaxKind::RANGE_PAT
+            | SyntaxKind::IMPL
+            | SyntaxKind::IF_EXPR
+            | SyntaxKind::FOR_EXPR
+            | SyntaxKind::WHILE_EXPR
+            | SyntaxKind::STMT_LIST
+    )
+    .then_some(kind)
+}
+
+/// Header for productions whose fields are independent of right context.
+fn empty_header() -> GrammarHeader {
+    GrammarHeader {
+        tag: 0_u16.into(),
+        children: 0_u32.into(),
+        boundary: None,
+    }
+}
+
+/// Start a child list with independent grammar and delivery ordinals.
+fn open_parent(element: Kind, header: GrammarHeader) -> GrammarParent {
+    GrammarParent {
+        kind: element,
+        ordinal: 0_u32.into(),
+        next: 0_u32.into(),
+        prior: Precedence::Alone,
+        trees: Precedence::Alone,
+        header,
+    }
+}
+
+impl<I, F: FieldsServicePort, S> GrammarSyntaxSessionService<'_, I, F, S> {
+    /// Read only right-context facts from the parser's packed output. Neither trivia
+    /// nor grammar events are copied. Float splits close the enclosing field accesses.
+    fn headers(&self, output: &Output) -> Result<Vec<GrammarHeader>, WalkError> {
+        let mut heads = Vec::new();
+        let mut trace: Vec<Option<(SyntaxKind, usize)>> = Vec::new();
+        for step in output.iter() {
+            match step {
+                ParserStep::Enter { kind } => {
+                    if let Some(Some((_, index))) = trace.last() {
+                        let parent: &mut GrammarHeader =
+                            heads.get_mut(*index).ok_or(WalkError::Library)?;
+                        parent.children = (u32::from(parent.children) + 1).into();
+                    }
+                    trace.push(contextual(kind).map(|production| {
+                        let index = heads.len();
+                        heads.push(empty_header());
+                        (production, index)
+                    }));
+                }
+                ParserStep::Token { kind, .. } => {
+                    let Some(Some((production, index))) = trace.last().copied() else {
+                        continue;
+                    };
+                    let head = heads.get_mut(index).ok_or(WalkError::Library)?;
+                    if matches!(
+                        (production, kind),
+                        (SyntaxKind::IF_EXPR, SyntaxKind::ELSE_KW)
+                            | (SyntaxKind::IMPL, SyntaxKind::FOR_KW)
+                            | (
+                                SyntaxKind::RANGE_EXPR | SyntaxKind::RANGE_PAT,
+                                SyntaxKind::DOT2 | SyntaxKind::DOT2EQ
+                            )
+                    ) {
+                        head.boundary = Some(head.children);
+                    }
+                    let token = schemas::kind_of(kind);
+                    if self.fields.token_role(schemas::kind_of(production), token) == Field::Op {
+                        head.tag = syntax_types::kind_bits(token);
+                    }
+                }
+                ParserStep::Exit => {
+                    let _closed = trace.pop();
+                }
+                ParserStep::FloatSplit { ends_in_dot } => {
+                    let _first = trace.pop();
+                    if !ends_in_dot {
+                        let _second = trace.pop();
+                    }
+                }
+                ParserStep::Error { .. } => {}
+            }
+        }
+        Ok(heads)
+    }
+
+    /// Consume one grammar child and retain its contribution to subsequent roles.
+    fn child_context(parent: &mut GrammarParent, element: Kind) -> SiblingContext {
+        let ordinal = u32::from(parent.next);
+        let context = SiblingContext {
+            prior: parent.prior,
+            trees: parent.trees,
+            closing: if ordinal + 1 == u32::from(parent.header.children) {
+                Closing::Last
+            } else {
+                Closing::NotLast
+            },
+            separator: parent.header.boundary.map(|position| {
+                if ordinal < u32::from(position) {
+                    Following::Before
+                } else {
+                    Following::After
+                }
+            }),
+        };
+        parent.next = (ordinal + 1).into();
+        if element != Kind::Node(Node::Attr) {
+            parent.prior = Precedence::Preceded;
+        }
+        if element == Kind::Node(Node::TokenTree) {
+            parent.trees = Precedence::Preceded;
+        }
+        context
+    }
+}
+
+impl<I: Instruments, D, F: FieldsServicePort, S: SyntaxVisitServicePort> SyntaxSessionServicePort
+    for GrammarSyntaxSessionService<'_, SyntaxRaApSyntaxAdapter<I, D>, F, S>
+{
+    fn visit(
+        &mut self,
+        source: ByteSlice<'_>,
+        demand: TokenDemand,
+    ) -> Result<SyntaxAcceptance, WalkError> {
+        let _span = self
+            .parser
+            .instruments
+            .span(PointName::from(concat!(module_path!(), stringify!(.parse))));
+        let bytes = <&[u8]>::from(source);
+        let valid = ValidatedSource::from(source);
+        let repaired = schemas::repaired(&valid, bytes.len());
+        let text = repaired.0.strip_prefix(BOM).unwrap_or(&repaired.0);
+        let bom =
+            u32::try_from(repaired.0.len() - text.len()).map_err(|_error| WalkError::Library)?;
+        let lexed = LexedStr::new(Edition::CURRENT, text);
+        let output = TopEntryPoint::SourceFile.parse(&lexed.to_input(Edition::CURRENT));
+        let mut ahead = self.headers(&output)?.into_iter();
+        let mut stack = Vec::<GrammarParent>::new();
+        let mut cursor = 0_u32;
+        let mut next = 0_u32;
+        let mut recovered = lexed.errors().next().is_some();
+        let mut deliver = |step: StrStep<'_>| -> Result<(), WalkError> {
+            match step {
+                StrStep::Enter { kind } => {
+                    let element = schemas::kind_of(kind);
+                    let header = if contextual(kind).is_some() {
+                        ahead.next().ok_or(WalkError::Library)?
+                    } else {
+                        empty_header()
+                    };
+                    let mut node = SyntaxNode {
+                        id: next,
+                        kind: u32::from(u16::from(syntax_types::kind_bits(element))),
+                        tag: u16::from(header.tag),
+                        field: 0,
+                        ordinal: 0,
+                        start: cursor,
+                    };
+                    if let Some(parent) = stack.last_mut() {
+                        node.ordinal = u32::from(parent.ordinal);
+                        parent.ordinal = (node.ordinal + 1).into();
+                        node.field = u32::from(u16::from(self.fields.role(
+                            parent.kind,
+                            element,
+                            Self::child_context(parent, element),
+                        )));
+                    } else {
+                        cursor = bom;
+                    }
+                    self.sink.enter(node);
+                    stack.push(open_parent(element, header));
+                    next = next.checked_add(1).ok_or(WalkError::Library)?;
+                }
+                StrStep::Exit => {
+                    let _parent = stack.pop().ok_or(WalkError::Library)?;
+                    self.sink.leave(cursor);
+                }
+                StrStep::Token {
+                    text: spelling,
+                    kind,
+                } => {
+                    let start = cursor;
+                    cursor = cursor
+                        .checked_add(
+                            u32::try_from(spelling.len()).map_err(|_error| WalkError::Library)?,
+                        )
+                        .ok_or(WalkError::Library)?;
+                    if demand == TokenDemand::WithTokens {
+                        let parent = stack.last_mut().ok_or(WalkError::Library)?;
+                        let token = schemas::kind_of(kind);
+                        let role = self.fields.token_role(parent.kind, token);
+                        self.sink.enter(SyntaxNode {
+                            id: next,
+                            kind: u32::from(u16::from(syntax_types::kind_bits(token))),
+                            tag: 0,
+                            field: u32::from(u16::from(self.fields.field_bits(role))),
+                            ordinal: u32::from(parent.ordinal),
+                            start,
+                        });
+                        parent.ordinal = (u32::from(parent.ordinal) + 1).into();
+                        self.sink.leave(cursor);
+                        next = next.checked_add(1).ok_or(WalkError::Library)?;
+                    }
+                }
+                StrStep::Error { .. } => recovered = true,
+            }
+            Ok(())
+        };
+        let mut status = Ok(());
+        let whole = lexed.intersperse_trivia(&output, &mut |step| {
+            if status.is_ok() {
+                status = deliver(step);
+            }
+        });
+        status?;
+        if !whole || !stack.is_empty() || ahead.len() != 0 {
+            return Err(WalkError::Library);
+        }
+        Ok(if recovered {
+            SyntaxAcceptance::Rejected
+        } else {
+            SyntaxAcceptance::Accepted
+        })
+    }
+}
+
+impl<'a, P, F, S> From<(&'a P, &'a F, &'a mut S)> for GrammarSyntaxSessionService<'a, P, F, S> {
+    fn from((parser, fields, sink): (&'a P, &'a F, &'a mut S)) -> Self {
+        Self {
+            parser,
+            fields,
+            sink,
         }
     }
 }

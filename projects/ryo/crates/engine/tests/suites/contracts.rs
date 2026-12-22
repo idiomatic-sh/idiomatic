@@ -20,3 +20,12 @@ mod scan;
 mod screen;
 #[path = "shard_spread/contracts_suite.rs"]
 mod shard_spread;
+
+#[path = "pack_compile/contract.rs"]
+mod pack_compile;
+
+#[path = "anchor_match/contract.rs"]
+mod anchor_match;
+
+#[path = "shared_flow/contract.rs"]
+mod shared_flow;

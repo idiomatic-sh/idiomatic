@@ -1,23 +1,30 @@
 //! The fake of the `syntax` port: replays trees written by hand (`script.rs`) into the bound file tree.
 use super::script;
 use super::script::Piece;
+use crate::domain::fields::interface::FieldsServicePort;
 use crate::domain::syntax::types::LiteralDecoder;
 use crate::domain::syntax::types::ParserScratch;
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use ryo_language::Instruments;
 use ryo_language::NameText;
+use ryo_language::SyntaxAcceptance;
+use ryo_language::TokenDemand;
 use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::concepts::vocabulary::types::WordForm;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::connection::types::WalkRequest;
 use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort as BoundSyntaxServicePort;
 use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort;
+use ryo_language::walk::concepts::syntax_session::interface::SyntaxSessionServicePort;
+use ryo_language::walk::concepts::syntax_visit::interface::SyntaxVisitServicePort;
 
 /// Fake syntax adapter that replays the scripted tree spelling the input.
 #[derive(Clone, Debug)]
 pub(crate) struct SyntaxFake(pub(crate) Vec<Piece>);
 
 impl SyntaxOutboundPort for SyntaxFake {
+    type Native<'a, F: FieldsServicePort + 'a, V: SyntaxVisitServicePort + 'a> = FailedSession;
     fn string_decoder(&self) -> LiteralDecoder {
         crate::outbound::syntax::adapters::ra_ap_syntax::fixtures::decoder()
     }
@@ -87,5 +94,23 @@ impl SyntaxFake {
     /// Bind all expected scripts for this conformance run.
     pub(crate) fn new(scripts: Vec<Piece>) -> Self {
         Self(scripts)
+    }
+}
+
+/// Session for tests injecting a parser failure before any grammar event.
+pub(crate) struct FailedSession;
+
+impl<P, F, V> From<(&P, &F, &mut V)> for FailedSession {
+    fn from(_: (&P, &F, &mut V)) -> Self {
+        Self
+    }
+}
+impl SyntaxSessionServicePort for FailedSession {
+    fn visit(
+        &mut self,
+        _source: ByteSlice<'_>,
+        _demand: TokenDemand,
+    ) -> Result<SyntaxAcceptance, WalkError> {
+        Err(WalkError::Library)
     }
 }

@@ -1,0 +1,60 @@
+format = 1
+corpus = "Structural projection contract"
+corpus_revision = "8ce7c3a95a223201921df37282685ce475518d36"
+engine_revision = "8ce7c3a95a223201921df37282685ce475518d36"
+workload = "One byte-constrained root projection with a whole-source policy."
+producer = "Handwritten contract and expected projection on the base revision."
+
+[[files]]
+path = "rule.txt"
+roles = ["input"]
+sha256 = "41b6d7948df486a44d8909537ce0fcedfbce05196657120a2807fa4704e19dd9"
+
+[[files]]
+path = "expected.txt"
+roles = ["expected"]
+sha256 = "4e07408562bedb8b60ce05c1decfe3ad16b72230967de01f640b7e4729b49fce"
+
+[[files]]
+path = "source.txt"
+roles = ["input"]
+sha256 = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+
+[components]
+"engine.pack_compile" = "src/pack_compile/service.rs"
+"engine.anchor_match" = "src/anchor_match/service.rs"
+"engine.shared_flow" = "src/shared_flow/service.rs"
+
+[operations]
+"engine.pack_compile" = 1
+"engine.anchor_match" = 1
+"engine.shared_flow" = 1
+
+[expected_outputs]
+"engine.pack_compile" = ["projection"]
+"engine.anchor_match" = ["projection"]
+"engine.shared_flow" = ["projection"]
+
+[[points]]
+operation = "engine.pack_compile"
+point = "ryo_engine::pack_compile::service"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.anchor_match"
+point = "ryo_engine::anchor_match::service"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "engine.shared_flow"
+point = "ryo_engine::shared_flow::service"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.shared_flow"
+point = "ryo_engine::shared_flow::service.publish"
+calls = 1
+counts = {}

@@ -1,6 +1,9 @@
 //! Data borrowed or owned by a single rust-analyzer visit.
+use crate::domain::labels::types::Precedence;
+use crate::domain::syntax::types::Kind;
 use ra_ap_syntax::SyntaxKind;
 use ryo_language::Offset;
+use ryo_language::{ChildOrdinal, KindBits};
 
 /// A parser event and its segment-relative byte position.
 #[derive(Clone, Copy)]
@@ -45,4 +48,31 @@ pub(super) enum ParseStatus {
     Clean,
     /// One or more diagnostics.
     Recovered,
+}
+
+/// Lookahead for constructs whose role or operator depends on a later token.
+#[derive(Clone, Copy)]
+pub(super) struct GrammarHeader {
+    /// Operator kind, zero for a construct without one.
+    pub(super) tag: KindBits,
+    /// Total direct grammar children for last-child roles.
+    pub(super) children: ChildOrdinal,
+    /// Child count before a grammar separator, if present.
+    pub(super) boundary: Option<ChildOrdinal>,
+}
+
+/// Open parent. Only active ancestors retain sibling state.
+pub(super) struct GrammarParent {
+    /// Provider kind of the parent.
+    pub(super) kind: Kind,
+    /// Ordinal of the next delivered element, including requested token leaves.
+    pub(super) ordinal: ChildOrdinal,
+    /// Sibling index of the next node.
+    pub(super) next: ChildOrdinal,
+    /// Whether an earlier child was a non-attribute node.
+    pub(super) prior: Precedence,
+    /// Whether an earlier child was a token tree.
+    pub(super) trees: Precedence,
+    /// Sparse lookahead for positional fields.
+    pub(super) header: GrammarHeader,
 }

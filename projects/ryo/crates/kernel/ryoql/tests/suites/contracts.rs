@@ -52,3 +52,6 @@ mod remapping;
 
 #[path = "observation_inputs/contracts_suite.rs"]
 mod observation_inputs;
+
+#[path = "pattern/contract.rs"]
+mod pattern;

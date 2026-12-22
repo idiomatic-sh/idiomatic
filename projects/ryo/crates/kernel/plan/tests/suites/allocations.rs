@@ -31,3 +31,6 @@ mod instruments;
 
 #[path = "statement_typing/allocations.rs"]
 mod statement_typing;
+
+#[path = "pattern_plan/allocations.rs"]
+mod pattern_plan;

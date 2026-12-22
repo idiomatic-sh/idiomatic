@@ -1,5 +1,7 @@
 //! Replay multi-corpus plan lowering and measure each public operation at two input sizes.
 use crate::graph as setup;
+use ryo_replay::Capture;
+use suites::pattern_plan::PatternPlanReplay;
 use suites::statement_typing::StatementTypesReplay;
 
 use divan::Divan;
@@ -87,6 +89,10 @@ register!(partition, partition_cut);
 fn replay() -> Result<(), ReplayError> {
     let subject_dir = suites::kind_check::subject_dir();
     let mut suite = Suite::from_env(io::stdout())?;
+    let structural_case = Capture::manifest(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/structural/projection"),
+    );
+    suite.run::<PatternPlanReplay>(&structural_case)?;
     replay_core_plans(&mut suite, &subject_dir)?;
     replay_partition_and_merge(&mut suite, &subject_dir)?;
     replay_passes_and_typing(&mut suite, &subject_dir)?;

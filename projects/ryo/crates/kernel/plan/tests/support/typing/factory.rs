@@ -38,6 +38,7 @@ use ryo_plan::partition::concepts::subtree::interface::SubtreeServicePort;
 use ryo_plan::partition::interface::PartitionServicePort;
 use ryo_plan::passes::concepts::{axis_marks, plan_expressions, reachability, select_marks};
 use ryo_plan::passes::interface::PassesServicePort;
+use ryo_plan::pattern_plan::interface::PatternPlanServicePort;
 use ryo_plan::statement_typing::interface::StatementTypingServicePort;
 use ryo_plan::typing::concepts as ty;
 use ryo_plan::typing::concepts::calls::interface::CallsServicePort;
@@ -480,4 +481,14 @@ pub(crate) fn lower_with(
     );
     let parts = lower_parts(kit.clone(), merge, passes, partition);
     ryo_plan::lower::factory::new(kit.clone(), parts, stages(kit, normalization))
+}
+
+/// Bind the structural grammar for public admission proofs.
+pub(crate) fn patterns(
+    kit: impl Instruments,
+    grammar_kit: impl Instruments,
+) -> impl PatternPlanServicePort {
+    let tokens = ryo_ryoql::query_tokens::factory::new(grammar_kit.clone());
+    let grammar = ryo_ryoql::pattern::factory::new(tokens, grammar_kit);
+    ryo_plan::pattern_plan::factory::new(grammar, kit)
 }
