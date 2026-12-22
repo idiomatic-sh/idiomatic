@@ -1,0 +1,59 @@
+//! Structural grammar successes and refusals.
+use super::interface::PatternServicePort;
+use super::types::{
+    ElementClass, NodeProperty, PatternAxis, PatternHead, Quantifier, WrittenSuppression,
+};
+use crate::query_tokens;
+use instrumentation::Off;
+
+#[test]
+fn retains_nested_scopes_and_policy_arguments() {
+    let parser = super::factory::new(query_tokens::factory::new(Off), Off);
+    check(&parser);
+}
+fn check(parser: &impl PatternServicePort) {
+    let source = r#"step peel = "wrap".inner;
+        pattern leaf = token "word" | "number";
+        match x: node "pair" {
+            first left: through(peel)* t: @leaf,
+            not exists contains "gap",
+            count(right: "item") > 7,
+            last has "tail",
+            exists after "other"
+        } within nearest scope: "container";
+        emit x.span suppress policy("group");"#;
+    let rule = parser.parse(source.into()).expect("structural grammar");
+    assert_eq!(rule.patterns[0].body.class, ElementClass::Token);
+    assert!(matches!(&rule.patterns[0].body.head,PatternHead::Kinds(kinds) if kinds.len()==2));
+    assert_eq!(rule.root.edges.len(), 6);
+    assert_eq!(rule.root.edges[0].seal, Quantifier::First);
+    assert_eq!(rule.root.edges[1].seal, Quantifier::Absent);
+    assert_eq!(rule.root.edges[2].seal, Quantifier::MoreThan(7_i64.into()));
+    assert_eq!(rule.root.edges[3].seal, Quantifier::Last);
+    assert_eq!(rule.root.edges[4].axis, PatternAxis::After);
+    assert_eq!(rule.root.edges[5].axis, PatternAxis::Nearest);
+    assert!(
+        matches!(rule.suppression,WrittenSuppression::Call(call) if call.argument.as_ref()=="group")
+    );
+}
+
+#[test]
+fn property_binding_and_terminal_are_checked() {
+    let parser = super::factory::new(query_tokens::factory::new(Off), Off);
+    let rule = parser
+        .parse(r#"match n: "a" | "b" where n.op = "+" and n.start_line = 2; emit n;"#.into())
+        .expect("property");
+    assert!(matches!(
+        rule.root.properties.as_slice(),
+        [NodeProperty::Op(_), NodeProperty::StartLine(_)]
+    ));
+    for source in [
+        "match a: node x where b.text = x; emit a;",
+        "match a: x {field: }; emit a;",
+        "match a: x; emit a; extra",
+        "match x: a | ; emit x;",
+    ] {
+        let fault = parser.parse(source.into()).expect_err("invalid grammar");
+        assert!(usize::from(fault) > 0, "{source}");
+    }
+}

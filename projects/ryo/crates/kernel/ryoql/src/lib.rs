@@ -16,6 +16,7 @@ pub mod linking;
 pub mod observation_inputs;
 pub mod operation_shapes;
 pub mod parse;
+pub mod pattern;
 pub mod program;
 pub mod program_line;
 pub mod program_text;

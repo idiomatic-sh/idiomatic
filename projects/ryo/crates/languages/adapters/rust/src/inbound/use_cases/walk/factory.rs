@@ -24,6 +24,7 @@ use ryo_language::walk::concepts::bound_walk::types::WalkParts;
 use ryo_language::walk::concepts::language::interface::LanguageServicePort;
 use ryo_language::walk::concepts::syntax::interface::SyntaxServicePort;
 use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort as SyntaxOutboundPort;
+use ryo_language::walk::concepts::syntax_stream::interface::SyntaxStreamServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
 
 /// Keep the selected ports for the lifetime of this worker.
@@ -81,7 +82,7 @@ pub(crate) fn new<
 >(
     instruments: I,
     parts: WalkParts<TextRoles<Words, Lookup, Cells, (), (), Policies>, Constructors>,
-) -> impl WalkProviderServicePort<Instruments = I>
+) -> impl WalkProviderServicePort<Instruments = I> + SyntaxStreamServicePort
 where
     I: Instruments,
     Constructors: Into<(

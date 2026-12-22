@@ -1,0 +1,31 @@
+format = 1
+corpus = "Structural projection contract"
+corpus_revision = "8ce7c3a95a223201921df37282685ce475518d36"
+engine_revision = "8ce7c3a95a223201921df37282685ce475518d36"
+workload = "One byte-constrained root projection with a whole-source policy."
+producer = "Handwritten contract and expected projection on the base revision."
+
+[[files]]
+path = "rule.txt"
+roles = ["input"]
+sha256 = "41b6d7948df486a44d8909537ce0fcedfbce05196657120a2807fa4704e19dd9"
+
+[[files]]
+path = "expected.txt"
+roles = ["expected"]
+sha256 = "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881"
+
+[components]
+"ryoql.pattern" = "src/pattern/service.rs"
+
+[operations]
+"ryoql.pattern" = 1
+
+[expected_outputs]
+"ryoql.pattern" = ["projection"]
+
+[[points]]
+operation = "ryoql.pattern"
+point = "ryo_ryoql::pattern::service"
+calls = 1
+counts = {}

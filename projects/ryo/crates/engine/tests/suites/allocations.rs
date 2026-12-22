@@ -20,3 +20,12 @@ mod scan;
 mod screen;
 #[path = "shard_spread/allocations_suite.rs"]
 mod shard_spread;
+
+#[path = "pack_compile/allocations.rs"]
+mod pack_compile;
+
+#[path = "anchor_match/allocations.rs"]
+mod anchor_match;
+
+#[path = "shared_flow/allocations.rs"]
+mod shared_flow;

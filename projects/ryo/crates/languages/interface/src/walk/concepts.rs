@@ -8,5 +8,8 @@ pub mod language;
 pub mod registrar;
 pub mod syntax;
 pub mod syntax_read;
+pub mod syntax_session;
+pub mod syntax_stream;
+pub mod syntax_visit;
 pub mod walk_factory;
 pub mod walk_provider;

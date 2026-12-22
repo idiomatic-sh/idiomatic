@@ -519,8 +519,10 @@ fn check_tokens(built: &impl TreeRead, source: &[u8], prefix: usize) {
 #[cfg(test)]
 mod tests {
     //! The `syntax` port's contract holds an adapter to account: one that makes no elements fails it.
+    use crate::domain::fields::interface::FieldsServicePort;
     use crate::domain::syntax::types::LiteralDecoder;
     use crate::domain::syntax::types::ParserScratch;
+    use crate::outbound::syntax::fixtures::fake::FailedSession;
     use crate::outbound::syntax::interface::SyntaxOutboundPort as RustSyntaxOutboundPort;
     use ryo_language::Instruments;
     use ryo_language::NameText;
@@ -530,11 +532,13 @@ mod tests {
     use ryo_language::connection::types::WalkRequest;
     use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort as SyntaxReadServicePort;
     use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort as SyntaxOutboundPort;
+    use ryo_language::walk::concepts::syntax_visit::interface::SyntaxVisitServicePort;
 
     /// An adapter that makes nothing of any source.
     struct Nothing;
 
     impl RustSyntaxOutboundPort for Nothing {
+        type Native<'a, F: FieldsServicePort + 'a, V: SyntaxVisitServicePort + 'a> = FailedSession;
         fn string_decoder(&self) -> LiteralDecoder {
             crate::outbound::syntax::adapters::ra_ap_syntax::fixtures::decoder()
         }

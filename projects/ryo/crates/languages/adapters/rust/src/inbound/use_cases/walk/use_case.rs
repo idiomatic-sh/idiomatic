@@ -13,6 +13,9 @@ use crate::domain::mention::constants::MENTION;
 use crate::domain::mention::interface::MentionServicePort;
 use crate::domain::model::interface::ModelServicePort;
 use crate::domain::syntax::types::{Kind, ParserScratch};
+use ryo_language::SyntaxAcceptance;
+use ryo_language::TokenDemand;
+use ryo_language::author::types::ByteSlice;
 use ryo_language::author::types::{Bytes, SourcePath, SyntaxCompleteness};
 use ryo_language::connection::concepts::fillers::interface::{
     FileNotes, FillersServicePort, NamedFills,
@@ -21,6 +24,9 @@ use ryo_language::connection::types::{
     Coverage, FieldRequest, FileCompleteness, FileRelation, FileRows, Fill, FillCompleteness,
     ProjectUse, Recognition, WalkRequest,
 };
+use ryo_language::walk::concepts::syntax_session::interface::SyntaxSessionServicePort;
+use ryo_language::walk::concepts::syntax_stream::interface::SyntaxStreamServicePort;
+use ryo_language::walk::concepts::syntax_visit::interface::SyntaxVisitServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::{
     WalkProviderServicePort, WalkServicePort as WalkUseCase,
 };
@@ -529,5 +535,56 @@ where
 
     fn vocabulary(&self) -> WalkVocabulary {
         self.ports.vocabulary.vocabulary()
+    }
+}
+
+impl<S, N, I, F, H, M, V, D, L, A, Y, Reset> SyntaxStreamServicePort
+    for WalkProviderService<WalkPorts<S, N, I, F, H, M, V, D, L, A, Y>, Reset>
+where
+    S: RustSyntaxOutboundPort,
+    A: FieldsServicePort,
+    Y: SyntaxServicePort,
+{
+    type Session<'a, Sink: SyntaxVisitServicePort + 'a>
+        = SyntaxSessionService<'a, Self, Sink>
+    where
+        Self: 'a;
+    fn grammar(&self) -> WalkVocabulary {
+        self.ports.vocabulary.vocabulary()
+    }
+}
+
+/// A grammar traversal borrows both the worker and its downstream sink.
+pub(super) struct SyntaxSessionService<'a, W, V> {
+    /// Registered worker.
+    worker: &'a W,
+    /// Destination of balanced grammar events.
+    sink: &'a mut V,
+}
+
+impl<'a, W, V> From<(&'a W, &'a mut V)> for SyntaxSessionService<'a, W, V> {
+    fn from((worker, sink): (&'a W, &'a mut V)) -> Self {
+        Self { worker, sink }
+    }
+}
+
+impl<S, N, I, F, H, M, V, D, L, A, Y, Reset, Sink> SyntaxSessionServicePort
+    for SyntaxSessionService<
+        '_,
+        WalkProviderService<WalkPorts<S, N, I, F, H, M, V, D, L, A, Y>, Reset>,
+        Sink,
+    >
+where
+    S: RustSyntaxOutboundPort,
+    A: FieldsServicePort,
+    Sink: SyntaxVisitServicePort,
+{
+    fn visit(
+        &mut self,
+        source: ByteSlice<'_>,
+        demand: TokenDemand,
+    ) -> Result<SyntaxAcceptance, WalkError> {
+        let ports = &self.worker.ports;
+        S::Native::from((&ports.syntax, &ports.fields, &mut *self.sink)).visit(source, demand)
     }
 }

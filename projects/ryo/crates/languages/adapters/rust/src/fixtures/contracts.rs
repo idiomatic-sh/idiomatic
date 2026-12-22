@@ -38,6 +38,7 @@ use ryo_language::walk::concepts::bound_walk::types::WalkParts;
 use ryo_language::walk::concepts::language::interface::LanguageServicePort;
 use ryo_language::walk::concepts::numbered::interface::NumberedServicePort;
 use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort as SyntaxOutboundPort;
+use ryo_language::walk::concepts::syntax_stream::interface::SyntaxStreamServicePort;
 use ryo_language::walk::concepts::walk_factory::interface::WalkFactoryServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
 
@@ -82,13 +83,16 @@ pub(crate) fn linked()
 
 /// The `walk` use case over the language's real syntax and notes adapters.
 #[must_use = "builds the concrete Rust walk for crate unit tests"]
-pub(crate) fn walk() -> impl WalkProviderServicePort<Instruments = QuietKit> {
+pub(crate) fn walk()
+-> impl WalkProviderServicePort<Instruments = QuietKit> + SyntaxStreamServicePort {
     walk_with(QuietKit)
 }
 
 /// The production walk with a kit supplied by the unit test.
 #[must_use = "builds the Rust walk with the caller's instruments"]
-pub(crate) fn walk_with<I>(instruments: I) -> impl WalkProviderServicePort<Instruments = I>
+pub(crate) fn walk_with<I>(
+    instruments: I,
+) -> impl WalkProviderServicePort<Instruments = I> + SyntaxStreamServicePort
 where
     I: Instruments,
 {
@@ -108,7 +112,10 @@ pub(crate) fn project() -> impl ProjectUseCase<Derived = Linked, PerFile = NoPer
 }
 
 /// Select a real worker with a separate kit for tree storage.
-pub(crate) fn worker<I>(kit: I, storage: I) -> impl WalkProviderServicePort<Instruments = I>
+pub(crate) fn worker<I>(
+    kit: I,
+    storage: I,
+) -> impl WalkProviderServicePort<Instruments = I> + SyntaxStreamServicePort
 where
     I: Instruments,
 {
@@ -172,7 +179,7 @@ pub(crate) fn build_worker<I>(
     cells: impl Cells + Clone + Send + Sync + 'static,
     scopes: impl ScopesServicePort + Clone + Send + Sync + 'static,
     decoded: impl Decoded + Clone + Send + Sync + 'static,
-) -> impl WalkProviderServicePort<Instruments = I>
+) -> impl WalkProviderServicePort<Instruments = I> + SyntaxStreamServicePort
 where
     I: Instruments,
 {
@@ -209,7 +216,7 @@ pub(crate) fn worker_with_syntax<I>(
         + RustSyntaxOutboundPort,
         impl Decoded + Clone + Send + Sync + 'static,
     >,
-) -> impl WalkProviderServicePort<Instruments = I>
+) -> impl WalkProviderServicePort<Instruments = I> + SyntaxStreamServicePort
 where
     I: Instruments,
 {

@@ -28,6 +28,7 @@ pub mod parsers;
 pub mod partition;
 /// Marking passes over expanded steps.
 pub mod passes;
+pub mod pattern_plan;
 /// Check a prepared query in declaration order.
 pub mod statement_typing;
 /// Typed operator call builders for span, text, render, prefix, and subtree-class operators.

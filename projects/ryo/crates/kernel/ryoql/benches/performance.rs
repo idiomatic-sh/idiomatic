@@ -3,6 +3,7 @@ use divan::Divan;
 use instrumentation::{Instruments, Off};
 use ryo_replay::{Capture, ReplayError, Suite};
 use ryo_ryoql::check::types::{CallBinding, ModuleChecks};
+use suites::pattern::PatternReplay;
 
 use ryo_ryoql::parse::interface::ParseServicePort;
 use std::io;
@@ -126,6 +127,10 @@ fn verify_tokens(capture: &Capture) -> Result<(), ReplayError> {
 fn replay() -> Result<(), ReplayError> {
     let subject_dir = fixtures::subject_dir();
     let mut suite = Suite::from_env(io::stdout())?;
+    let structural_case = Capture::manifest(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/structural/projection"),
+    );
+    suite.run::<PatternReplay>(&structural_case)?;
     suite.run_corpus_matrix_with::<CheckReplay, _>(&subject_dir, suites::check::checker)?;
     suite.run_corpus_matrix_with::<SyntaxReplay, _>(&subject_dir, suites::check::reader)?;
     suite.run_corpus_matrix_with::<ParseReplay, _>(&subject_dir, parser)?;

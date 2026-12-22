@@ -2,14 +2,21 @@
 //! trees against every `.rast` dump pinned under `tests/fixtures/standard/`.
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::fields::interface::FieldsServicePort as _;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::{
     NUMERIC_KIND, NUMERIC_SUFFIX, NUMERIC_VALUE, OPAQUE_MACROS,
 };
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::{Kind, OpaqueMacros, ParserScratch};
+use crate::domain::tokens::types::Token;
+use crate::domain::{fields, labels};
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::decode::RewrittenNumber;
+use ryo_language::walk::concepts::syntax_session::interface::SyntaxSessionServicePort as _;
+use ryo_language::walk::concepts::syntax_stream::interface::SyntaxStreamServicePort;
+use ryo_language::walk::concepts::syntax_visit::interface::SyntaxVisitServicePort;
+use ryo_language::walk::concepts::syntax_visit::schema::SyntaxNode;
 
 use ryo_language::ElementForm;
 
@@ -437,6 +444,9 @@ fn check_invalid_numbers() {
 
 #[test]
 fn succeeds() {
+    native_stream_matches_grammar_fields_and_delivers_operators_at_enter(
+        &crate::fixtures::contracts::walk(),
+    );
     nodes_only_preserves_node_spans_through_macro_arguments();
     reused_worker_projects_only_requested_segments();
     check_invalid_numbers();
@@ -480,4 +490,72 @@ fn reused_worker_projects_only_requested_segments() {
         QuietKit,
         ryo_language::author::concepts::decoded::factory::new(QuietKit),
     ));
+}
+
+#[derive(Default)]
+struct GrammarTrace {
+    nodes: Vec<(SyntaxNode, u32)>,
+    stack: Vec<usize>,
+}
+
+impl SyntaxVisitServicePort for GrammarTrace {
+    fn enter(&mut self, node: SyntaxNode) {
+        assert_eq!(
+            usize::try_from(node.id).expect("small source"),
+            self.nodes.len()
+        );
+        self.stack.push(self.nodes.len());
+        self.nodes.push((node, 0));
+    }
+    fn leave(&mut self, end: u32) {
+        let index = self.stack.pop().expect("balanced leave");
+        assert!(self.nodes[index].0.start <= end);
+        self.nodes[index].1 = end;
+    }
+}
+
+fn native_stream_matches_grammar_fields_and_delivers_operators_at_enter<Worker>(worker: &Worker)
+where
+    Worker: SyntaxStreamServicePort,
+{
+    let grammar = fields::factory::new(QuietKit, labels::factory::new(QuietKit));
+    for source in [
+        "fn sum(a:i32,b:i32)->i32{a+b*2}",
+        "impl X for Y { fn f(){ if a { b() } else { c() } } }",
+        "\u{feff}fn f(){ for x in 0..3 { let _ = x.1.0; } }",
+    ] {
+        let mut trace = GrammarTrace::default();
+        let acceptance = Worker::Session::from((worker, &mut trace))
+            .visit(source.as_bytes().into(), TokenDemand::NodesOnly)
+            .expect("valid file");
+        assert_eq!(acceptance, ryo_language::SyntaxAcceptance::Accepted);
+        assert_eq!(trace.stack.len(), 0);
+        let (tree, scratch) = recorded_tree(source, QuietKit);
+        let role = grammar.classify(&scratch.boundaries);
+        let mut nodes = crate::outbound::syntax::fixtures::contract::positions(tree.as_ref())
+            .filter(|at| tree.form_of(*at) == ElementForm::Node);
+        for (node, end) in &trace.nodes {
+            let at = nodes.next().expect("grammar node");
+            let element = Element::from((tree.as_ref(), at));
+            assert_eq!(u32::from(at), node.id);
+            assert_eq!(node.kind, u32::from(u16::from(element.kind)));
+            assert_eq!(node.start, u32::from(element.span.start));
+            assert_eq!(*end, u32::from(element.span.end));
+            assert_eq!(
+                node.field,
+                u32::from(u16::from(role(tree.as_ref(), at))),
+                "{node:?}"
+            );
+        }
+        assert_eq!(nodes.next(), None);
+        if source.contains('+') {
+            let tags: Vec<_> = trace
+                .nodes
+                .iter()
+                .filter(|(node, _)| node.tag != 0)
+                .map(|(node, _)| syntax_types::kind_of(node.tag.into()))
+                .collect();
+            assert_eq!(tags, [Kind::Token(Token::Plus), Kind::Token(Token::Star)]);
+        }
+    }
 }

@@ -17,3 +17,6 @@ pub(crate) mod remapping;
 pub(crate) mod rooting;
 pub(crate) mod ryo_ql_syntax;
 pub(crate) mod validation;
+
+/// Replay the structural pattern operation.
+pub(crate) mod pattern;

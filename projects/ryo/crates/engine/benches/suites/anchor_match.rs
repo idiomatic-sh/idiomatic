@@ -1,0 +1,68 @@
+//! Replay the captured structural projection and verify the independent answer.
+use crate::structural;
+use instrumentation::Off;
+use ryo_engine::anchor_match::{
+    self,
+    interface::{AnchorMatchServicePort as _, AnchorSinkServicePort as _},
+};
+use ryo_engine::pack_compile::{
+    self,
+    interface::PackCompileServicePort as _,
+    schema::{AnchorProgram, BoundCandidate},
+};
+use ryo_language::connection::errors::WalkError;
+use ryo_language::walk::concepts::syntax_visit::interface::SyntaxVisitServicePort as _;
+use ryo_replay::{
+    Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
+};
+/// One independently selected service replay.
+pub(crate) struct AnchorMatchReplay;
+impl ReplayCase<RecordingKit> for AnchorMatchReplay {
+    const OPERATION: OperationId = OperationId::new("engine.anchor_match");
+    type Prepared = (AnchorProgram, Vec<u8>, RecordingKit);
+    type Expected = usize;
+    type Output<'a> = Result<Vec<BoundCandidate>, WalkError>;
+    fn prepare(
+        capture: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let source = str::from_utf8(capture.file("rule.txt")?)
+            .map_err(|error| ReplayError::new(error.to_string()))?
+            .to_owned();
+        let oracle = str::from_utf8(capture.file("expected.txt")?)
+            .map_err(|error| ReplayError::new(error.to_string()))?;
+        let plan =
+            structural::plan(&source).map_err(|error| ReplayError::new(format!("{error:?}")))?;
+        let input = capture.file("source.txt")?.to_vec();
+        let program = pack_compile::factory::new(Off)
+            .compile(&[plan])
+            .map_err(|error| ReplayError::new(format!("{error:?}")))?;
+        Ok(Preparation {
+            prepared: (program, input, kit),
+            expected: oracle
+                .parse::<usize>()
+                .map_err(|error| ReplayError::new(error.to_string()))?,
+        })
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        let sessions = anchor_match::factory::new(state.2.clone());
+        let mut sink = sessions.open(&state.0, state.1.as_slice().into());
+        sink.enter(structural::root());
+        sink.leave(u32::try_from(state.1.len()).map_err(|_err| WalkError::Library)?);
+        sink.finish()
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        let correct=actual.is_ok_and(|hits|matches!(hits.as_slice(),[hit] if hit.rule==0 && hit.id==0 && hit.start==0 && usize::try_from(hit.end)==Ok(*expected)));
+        checks.check(
+            "projection",
+            if correct {
+                Ok(())
+            } else {
+                Err(ReplayError::new("unexpected structural projection"))
+            },
+        );
+    }
+}

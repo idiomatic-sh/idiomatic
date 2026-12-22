@@ -31,3 +31,6 @@ mod partition;
 
 #[path = "statement_typing/contract.rs"]
 mod statement_typing;
+
+#[path = "pattern_plan/contract.rs"]
+mod pattern_plan;

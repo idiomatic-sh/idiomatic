@@ -13,3 +13,6 @@ pub(crate) mod typing;
 pub(crate) mod typing_sessions;
 
 pub(crate) mod statement_typing;
+
+/// Replay the structural pattern plan operation.
+pub(crate) mod pattern_plan;

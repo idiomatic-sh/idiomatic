@@ -1,6 +1,6 @@
 //! Implementation of `FieldsServicePort`: says the grammar role of an element under its parent.
 use super::interface::FieldsServicePort;
-use super::types::WrittenFieldTree;
+use super::types::{SiblingContext, WrittenFieldTree};
 use crate::domain::labels::interface::LabelsServicePort;
 use crate::domain::labels::types::{Category, Closing, Field, Following, Precedence};
 use crate::domain::nodes::types::Node;
@@ -168,7 +168,7 @@ fn nodes_before_of_kind(view: &WrittenFieldTree<'_>, wanted: Kind) -> Precedence
 
 /// The role of a node distinguished by position or category under its parent.
 fn positional_role(
-    view: &WrittenFieldTree<'_>,
+    view: SiblingContext,
     parent_kind: Kind,
     element: Kind,
     what: Category,
@@ -191,19 +191,19 @@ fn positional_role(
     }
     if parent_node == Node::StmtList {
         return match what {
-            Category::Expression if closing(view) == Closing::Last => Field::TailExpr,
+            Category::Expression if view.closing == Closing::Last => Field::TailExpr,
             Category::Statement | Category::Item | Category::Expression => Field::Statements,
             Category::Pattern | Category::Type | Category::Other => Field::None,
         };
     }
     if parent_node == Node::BinExpr && what == Category::Expression {
-        return match nodes_before(view) {
+        return match view.prior {
             Precedence::Alone => Field::Lhs,
             Precedence::Preceded => Field::Rhs,
         };
     }
     if parent_node == Node::IndexExpr && what == Category::Expression {
-        return match nodes_before(view) {
+        return match view.prior {
             Precedence::Alone => Field::Base,
             Precedence::Preceded => Field::Index,
         };
@@ -230,16 +230,11 @@ fn positional_role(
 }
 
 /// The role of an element under a branch or loop construct.
-fn branch_role(
-    view: &WrittenFieldTree<'_>,
-    parent_node: Node,
-    element: Kind,
-    what: Category,
-) -> Field {
+fn branch_role(view: SiblingContext, parent_node: Node, element: Kind, what: Category) -> Field {
     if parent_node == Node::IfExpr {
         return match what {
             Category::Expression if view.separator == Some(Following::After) => Field::ElseBranch,
-            Category::Expression if nodes_before(view) == Precedence::Alone => Field::Condition,
+            Category::Expression if view.prior == Precedence::Alone => Field::Condition,
             Category::Expression => Field::ThenBranch,
             Category::Pattern
             | Category::Type
@@ -249,7 +244,7 @@ fn branch_role(
         };
     }
     if parent_node == Node::WhileExpr && what == Category::Expression {
-        return if closing(view) == Closing::Last {
+        return if view.closing == Closing::Last {
             Field::LoopBody
         } else {
             Field::Condition
@@ -261,7 +256,7 @@ fn branch_role(
     if parent_node == Node::ForExpr {
         return match what {
             Category::Pattern => Field::Pat,
-            Category::Expression if closing(view) == Closing::Last => Field::LoopBody,
+            Category::Expression if view.closing == Closing::Last => Field::LoopBody,
             Category::Expression => Field::Iterable,
             Category::Type | Category::Item | Category::Statement | Category::Other => Field::None,
         };
@@ -292,12 +287,7 @@ fn branch_role(
 }
 
 /// The role of an element under a construct that lists members.
-fn member_role(
-    view: &WrittenFieldTree<'_>,
-    parent_node: Node,
-    element: Kind,
-    what: Category,
-) -> Field {
+fn member_role(view: SiblingContext, parent_node: Node, element: Kind, what: Category) -> Field {
     if parent_node == Node::RecordExprFieldList {
         if element == Kind::Node(Node::RecordExprField) {
             return Field::Fields;
@@ -332,7 +322,7 @@ fn member_role(
 
 /// The role of an element under an argument, parameter, generic list, or declaration.
 fn declaration_role(
-    view: &WrittenFieldTree<'_>,
+    view: SiblingContext,
     parent_node: Node,
     element: Kind,
     what: Category,
@@ -383,7 +373,7 @@ fn declaration_role(
         return Field::Body;
     }
     if parent_node == Node::MacroDef && element == Kind::Node(Node::TokenTree) {
-        return if nodes_before_of_kind(view, Kind::Node(Node::TokenTree)) == Precedence::Alone {
+        return if view.trees == Precedence::Alone {
             Field::Args
         } else {
             Field::Body
@@ -488,6 +478,19 @@ where
 {
     type Instruments = I;
 
+    fn role(&self, parent: Kind, element: Kind, siblings: SiblingContext) -> FieldCode {
+        let role = positional_role(siblings, parent, element, self.labels.category(element));
+        self.field_bits(if role == Field::None {
+            self.labels.kind_role(element)
+        } else {
+            role
+        })
+    }
+
+    fn token_role(&self, parent: Kind, token: Kind) -> Field {
+        self.labels.token_role(parent, token)
+    }
+
     fn field_bits(&self, field: Field) -> FieldCode {
         field_code_of(field)
     }
@@ -517,7 +520,7 @@ where
                 syntax_types::kind_of(Element::from((table, at)).kind),
             );
             if matches!(element, Kind::Token(_)) {
-                return self.field_bits(self.labels.token_role(parent_kind, element));
+                return self.field_bits(self.token_role(parent_kind, element));
             }
             let separator = if matches!(
                 parent_kind,
@@ -537,21 +540,42 @@ where
             } else {
                 None
             };
-            let role = positional_role(
-                &WrittenFieldTree {
-                    tree: table,
-                    at,
-                    separator,
-                },
+            let view = WrittenFieldTree {
+                tree: table,
+                at,
+                separator,
+            };
+            let prior = if matches!(
+                parent_kind,
+                Kind::Node(Node::BinExpr | Node::IndexExpr | Node::IfExpr)
+            ) {
+                nodes_before(&view)
+            } else {
+                Precedence::Alone
+            };
+            let trees = if parent_kind == Kind::Node(Node::MacroDef) {
+                nodes_before_of_kind(&view, Kind::Node(Node::TokenTree))
+            } else {
+                Precedence::Alone
+            };
+            let closing = if matches!(
+                parent_kind,
+                Kind::Node(Node::WhileExpr | Node::ForExpr | Node::StmtList)
+            ) {
+                closing(&view)
+            } else {
+                Closing::Last
+            };
+            self.role(
                 parent_kind,
                 element,
-                self.labels.category(element),
-            );
-            self.field_bits(if matches!(role, Field::None) {
-                self.labels.kind_role(element)
-            } else {
-                role
-            })
+                SiblingContext {
+                    prior,
+                    trees,
+                    closing,
+                    separator: view.separator,
+                },
+            )
         }
     }
 }

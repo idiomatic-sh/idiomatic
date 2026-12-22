@@ -1,0 +1,172 @@
+//! Structural patterns retain scope and cardinality instead of relation names.
+use crate::query_tokens::types::WordText;
+use ryo_relations::cells::types::Integer;
+
+/// The source of an element's bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ElementClass {
+    /// A grammar production.
+    Node,
+    /// A lexical leaf.
+    Token,
+}
+
+/// Selection at the end of an edge's scope.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Quantifier {
+    /// At least one witness.
+    Exists,
+    /// No witnesses.
+    Absent,
+    /// Exactly this many witnesses.
+    Count(Integer),
+    /// More than this many witnesses.
+    MoreThan(Integer),
+    /// First witness in source order.
+    First,
+    /// Last witness in source order.
+    Last,
+}
+
+/// A property of the current capture.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NodeProperty {
+    /// Provider operator.
+    Op(WordText),
+    /// Exact source bytes.
+    Source(WordText),
+    /// Exact token bytes.
+    Text(WordText),
+    /// One-based line number.
+    StartLine(Integer),
+}
+
+/// Named step through a wrapper.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WrapperStep {
+    /// Wrapper production.
+    pub kind: WordText,
+    /// Field followed on each iteration.
+    pub field: WordText,
+}
+
+/// One navigation from the enclosing node.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PatternAxis {
+    /// Named direct child.
+    Field(WordText),
+    /// Any direct child.
+    Has,
+    /// Proper descendant.
+    Contains,
+    /// Nearest matching ancestor.
+    Nearest,
+    /// Later sibling.
+    After,
+}
+
+/// Names can be supplied or left anonymous at any pattern depth.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CaptureName {
+    /// No name exported from this position.
+    Anonymous,
+    /// Written binding.
+    Named(WordText),
+}
+
+/// Selection of a named wrapper path.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PatternPath {
+    /// No intervening productions.
+    Direct,
+    /// Repeat the selected wrapper.
+    Through(WordText),
+}
+
+/// Source of the kind alternatives.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PatternHead {
+    /// Direct list of grammar alternatives.
+    Kinds(Vec<WordText>),
+    /// Shared declaration.
+    Reference(WordText),
+}
+
+/// Whether emission invokes a separate policy.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WrittenSuppression {
+    /// Emit immediately.
+    Unconditional,
+    /// Consult the named policy first.
+    Call(SuppressionCall),
+}
+
+/// A correlated subpattern.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PatternEdge {
+    /// Navigation from the enclosing node.
+    pub axis: PatternAxis,
+    /// Optional named wrapper path.
+    pub through: PatternPath,
+    /// Reduction performed once per parent.
+    pub seal: Quantifier,
+    /// Required nested pattern.
+    pub target: WrittenPattern,
+}
+
+/// Production alternatives share one set of child constraints.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WrittenPattern {
+    /// Optional name of this capture.
+    pub bind: CaptureName,
+    /// Reference to a shared definition, in place of a kind list.
+    pub head: PatternHead,
+    /// Grammar or lexical vocabulary.
+    pub class: ElementClass,
+    /// Restrictions on the current binding.
+    pub properties: Vec<NodeProperty>,
+    /// Nested correlated scopes.
+    pub edges: Vec<PatternEdge>,
+}
+
+/// Suppression is a demand on a successful binding.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SuppressionCall {
+    /// Pack policy.
+    pub name: WordText,
+    /// Parameter supplied to the policy.
+    pub argument: WordText,
+}
+
+/// First-class structural rule.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MatchRule {
+    /// Lexically scoped pattern definitions.
+    pub patterns: Vec<PatternDefinition>,
+    /// Lexically scoped wrapper steps.
+    pub steps: Vec<StepDefinition>,
+    /// Structural root.
+    pub root: WrittenPattern,
+    /// Output binding.
+    pub emit: WordText,
+    /// Optional per-emission demand.
+    pub suppression: WrittenSuppression,
+}
+
+/// A reusable structural definition.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PatternDefinition {
+    /// Name in this module.
+    pub name: WordText,
+    /// Definition body.
+    pub body: WrittenPattern,
+}
+
+/// A reusable wrapper step.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StepDefinition {
+    /// Name in this module.
+    pub name: WordText,
+    /// Wrapper shape.
+    pub body: WrapperStep,
+}
