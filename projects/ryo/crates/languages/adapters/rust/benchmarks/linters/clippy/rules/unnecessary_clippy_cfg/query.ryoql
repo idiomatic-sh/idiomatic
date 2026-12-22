@@ -1,18 +1,22 @@
-match n: attr {
+pattern lint = "token-tree-meta" {
+    has path { has "path-segment" { has id: "name-ref" where id.matches = "^(allow|warn|deny|expect|forbid)$" } }
+};
+pattern directive = attr {
     has "cfg-attr-meta" {
-        has a: "cfg-atom" where a.text = clippy,
-        count(has "path-meta" | "token-tree-meta" | "key-value-meta" | "unsafe-meta" | "cfg-meta" | "cfg-attr-meta") = 1,
-        has b: "token-tree-meta" where b.matches = "^(?:allow|warn|deny|expect|forbid)\s*\(\s*clippy\s*::\s*\w+\s*(?:,\s*clippy\s*::\s*\w+\s*)*,?\s*\)$"
+        has atom: "cfg-atom" where atom.text = clippy,
+        count(has "path-meta" | "token-tree-meta" | "key-value-meta" | "unsafe-meta" | "cfg-meta" | "cfg-attr-meta") = 1
     }
+};
+pattern member = token ident {
+    prior token colon { prev token colon { prior a: token ident where a.text = clippy } }
+};
+pattern other = flag: token ident { prior token "l-paren" | comma } where flag.excludes = "^clippy$";
+match n: @directive {
+    has "cfg-attr-meta" { has @lint { has "token-tree" { has @member, not exists has @other } } }
 };
 emit n suppress attributes("clippy::unnecessary_clippy_cfg,clippy::suspicious,clippy::all");
 
-match n: attr {
-    has "cfg-attr-meta" {
-        has a: "cfg-atom" where a.text = clippy,
-        count(has "path-meta" | "token-tree-meta" | "key-value-meta" | "unsafe-meta" | "cfg-meta" | "cfg-attr-meta") = 1,
-        has b: "token-tree-meta" where b.matches = "^(?:allow|warn|deny|expect|forbid)\s*\(" and b.excludes = "^(?:allow|warn|deny|expect|forbid)\s*\(\s*clippy\s*::\s*\w+\s*(?:,\s*clippy\s*::\s*\w+\s*)*,?\s*\)$"
-            and b.capture = "^[^(]*\((?:\s*\w+\s*,)*\s*(clippy\s*::\s*\w+)"
-    }
+match @directive {
+    has "cfg-attr-meta" { has @lint { has "token-tree" { first has b: @member, has @other } } }
 };
-emit b suppress attributes("clippy::unnecessary_clippy_cfg,clippy::suspicious,clippy::all");
+emit span(a,b) suppress attributes("clippy::unnecessary_clippy_cfg,clippy::suspicious,clippy::all");

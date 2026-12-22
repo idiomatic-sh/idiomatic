@@ -1,16 +1,13 @@
-import pattern item from "rust/clippy/item";
-match n: @item { not exists parent "assoc-item-list" | "extern-item-list", has token comment, not exists prev space: token whitespace where space.matches = "[ \t]$" }
-where n.capture = "(?m)^(////(?:[^/!\n][^\n]*)?\n(?:[ \t]*(?://[^\n]*|#\[[^\n]*\])?\n)*[ \t]*)";
-emit n suppress attributes("clippy::four_forward_slashes,clippy::suspicious,clippy::all");
+pattern target = "fn" | struct | module | impl | trait | enum | union | "extern-block" | "extern-crate" | "macro-rules" | "macro-def" | use | const | static | "type-alias" {
+    parent "source-file" | "item-list" | "stmt-list",
+    first has head: element except attr | comment | whitespace
+};
+pattern slash = marker: token comment where marker.matches = "^////(?:[^/!]|$)" and marker.line_head = true;
+match n: @target { first leading c: @slash };
+emit line_until(c,head) suppress attributes("clippy::four_forward_slashes,clippy::suspicious,clippy::all",n);
 
-match n: @item {
-    not exists parent "assoc-item-list" | "extern-item-list",
-    prev indent: token whitespace where indent.capture = "([ \t]+)$", has token comment
-} where n.capture = "^(////(?:[^/!\n][^\n]*)?\n(?:[ \t]*(?://[^\n]*|#\[[^\n]*\])?\n)*[ \t]*)";
-emit span(indent,n) suppress attributes("clippy::four_forward_slashes,clippy::suspicious,clippy::all", n);
-
-match n: @item {
-    not exists parent "assoc-item-list" | "extern-item-list",
-    first after c: token comment where c.matches = "^////(?:[^/!]|$)"
-} where n.capture = "^((?:[ \t]*(?://[^\n]*|#\[[^\n]*\])?\n)*[ \t]*)" and between(c,n) matches "^(?:\s|//[^\n]*)*$";
-emit span(c,n) suppress attributes("clippy::four_forward_slashes,clippy::suspicious,clippy::all", n);
+match n: @target {
+    not exists leading @slash,
+    first has c: token comment where c.matches = "^////(?:[^/!]|$)" and c.line_head = true
+};
+emit line_until(c,head) suppress attributes("clippy::four_forward_slashes,clippy::suspicious,clippy::all",n);

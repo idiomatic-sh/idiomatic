@@ -1,7 +1,8 @@
 match "ident-pat" {
     name: n: name where n.matches = "^(foo|baz|quux)$",
-    not exists ancestor "fn" | module { has a: attr where a.matches = "^#\[\s*(?:test\s*\]|cfg\s*\(\s*test\s*\))" }
-    , not exists ancestor "fn-ptr-type",
+    not exists ancestor "fn" | module { has attr { has "path-meta" { has path { not exists has path, has "path-segment" { has ref: "name-ref" where ref.text = test } } } } },
+    not exists ancestor "fn" | module { has attr { has "cfg-meta" { has testKey: "cfg-atom" where testKey.text = test } } },
+    not exists ancestor "fn-ptr-type",
     not exists ancestor "fn" { not exists has "block-expr" }
 } where n.file excludes "(?:^|/)tests/";
 emit n suppress attributes("clippy::disallowed_names,clippy::style,clippy::all");

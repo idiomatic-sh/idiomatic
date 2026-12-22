@@ -5,7 +5,7 @@ match n: "bin-expr" {
 emit n suppress attributes("clippy::temporary_assignment,clippy::complexity,clippy::all");
 
 match n: "bin-expr" {
-    lhs: through(peel)* "field-expr" { expr: through(peel)* "record-expr" { has "record-expr-field-list" { has f: "record-expr-field" where f.capture = "^((?:r#)?\w+)" } }, "name-ref": key: "name-ref" }
+    lhs: through(peel)* "field-expr" { expr: through(peel)* "record-expr" { has "record-expr-field-list" { has "record-expr-field" { has f: "name-ref" } } }, "name-ref": key: "name-ref" }
 } where n.op = eq and f.text = key.text;
 emit n suppress attributes("clippy::temporary_assignment,clippy::complexity,clippy::all");
 
@@ -15,7 +15,7 @@ match n: "bin-expr" {
 emit n suppress attributes("clippy::temporary_assignment,clippy::complexity,clippy::all");
 
 match n: "bin-expr" {
-    lhs: through(peel)* "field-expr" | "index-expr" { has through(peel)* "field-expr" { expr: through(peel)* "record-expr" { has "record-expr-field-list" { has f: "record-expr-field" where f.capture = "^((?:r#)?\w+)" } }, "name-ref": key: "name-ref" } }
+    lhs: through(peel)* "field-expr" | "index-expr" { has through(peel)* "field-expr" { expr: through(peel)* "record-expr" { has "record-expr-field-list" { has "record-expr-field" { has f: "name-ref" } } }, "name-ref": key: "name-ref" } }
 } where n.op = eq and f.text = key.text;
 emit n suppress attributes("clippy::temporary_assignment,clippy::complexity,clippy::all");
 
@@ -24,4 +24,13 @@ match n: "bin-expr" {
         expr: through(peel)* "record-expr" { has "record-expr-field-list" { has token dot2 } }
     }
 } where n.op = eq;
+emit n suppress attributes("clippy::temporary_assignment,clippy::complexity,clippy::all");
+
+match n: "bin-expr" {
+    lhs: through(peel)* "field-expr" { expr: through(peel)* "record-expr" { has "record-expr-field-list" { has "record-expr-field" { not exists has token colon, has f: "path-expr" } } }, "name-ref": key: "name-ref" }
+} where n.op = eq and f.text = key.text;
+emit n suppress attributes("clippy::temporary_assignment,clippy::complexity,clippy::all");
+match n: "bin-expr" {
+    lhs: through(peel)* "field-expr" | "index-expr" { has through(peel)* "field-expr" { expr: through(peel)* "record-expr" { has "record-expr-field-list" { has "record-expr-field" { not exists has token colon, has f: "path-expr" } } }, "name-ref": key: "name-ref" } }
+} where n.op = eq and f.text = key.text;
 emit n suppress attributes("clippy::temporary_assignment,clippy::complexity,clippy::all");

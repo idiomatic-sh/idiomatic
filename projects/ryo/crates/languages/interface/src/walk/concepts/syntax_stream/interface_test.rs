@@ -49,6 +49,7 @@ impl<Sink: SyntaxVisitServicePort> SyntaxSessionServicePort for DocumentSession<
             kind: self.0.0,
             tag: 0,
             ordinal: 0,
+            significant: 0,
             field: 0,
             start: 0,
         });

@@ -148,6 +148,8 @@ where
         };
         let class = if self.consume_keyword(cursor, words::TOKEN).is_some() {
             ElementClass::Token
+        } else if self.consume_keyword(cursor, words::ELEMENT).is_some() {
+            ElementClass::Element
         } else {
             let _node = self.consume_keyword(cursor, words::NODE);
             ElementClass::Node
@@ -156,11 +158,16 @@ where
         let head = if read_mark(cursor, Punctuation('@')).is_some() {
             PatternHead::Reference(self.read_name(cursor)?)
         } else {
+            let complement = self.consume_keyword(cursor, words::EXCEPT).is_some();
             kinds.push(self.read_name(cursor)?);
             while read_mark(cursor, Punctuation('|')).is_some() {
                 kinds.push(self.read_name(cursor)?);
             }
-            PatternHead::Kinds(kinds)
+            if complement {
+                PatternHead::Except(kinds)
+            } else {
+                PatternHead::Kinds(kinds)
+            }
         };
         let mut edges = Vec::new();
         if read_mark(cursor, Punctuation('{')).is_some()
@@ -216,6 +223,10 @@ where
     fn read_property(&self, cursor: &mut QueryCursor<'_>) -> Result<NodeProperty, ByteOffset> {
         let name = self.read_name(cursor)?;
         require(cursor, Punctuation('='))?;
+        if name.as_ref() == words::LINE_HEAD.0 {
+            self.read_keyword(cursor, words::YES)?;
+            return Ok(NodeProperty::LineHead);
+        }
         if name.as_ref() == words::LINE.0 {
             return Ok(NodeProperty::StartLine(self.read_number(cursor)?));
         }
@@ -275,6 +286,10 @@ where
             PatternAxis::Next
         } else if self.consume_keyword(cursor, words::PREV).is_some() {
             PatternAxis::Prev
+        } else if self.consume_keyword(cursor, words::PRIOR).is_some() {
+            PatternAxis::Prior
+        } else if self.consume_keyword(cursor, words::LEADING).is_some() {
+            PatternAxis::Leading
         } else {
             let field = self.read_name(cursor)?;
             require(cursor, Punctuation(':'))?;
@@ -286,6 +301,14 @@ where
             require(cursor, Punctuation(')'))?;
             require(cursor, Punctuation('*'))?;
             PatternPath::Through(step)
+        } else if self.consume_keyword(cursor, words::OUTSIDE).is_some() {
+            require(cursor, Punctuation('('))?;
+            let mut stops = vec![self.read_name(cursor)?];
+            while read_mark(cursor, Punctuation('|')).is_some() {
+                stops.push(self.read_name(cursor)?);
+            }
+            require(cursor, Punctuation(')'))?;
+            PatternPath::Outside(stops)
         } else {
             PatternPath::Direct
         };
@@ -418,6 +441,16 @@ where
             require(cursor, Punctuation(')'))?;
             if mode.as_ref() == words::SPAN.0 {
                 WrittenExtent::Span(end)
+            } else if mode.as_ref() == words::FROM_LINE.0 {
+                WrittenExtent::FromLine(end)
+            } else if mode.as_ref() == words::THROUGH_LINE.0 {
+                WrittenExtent::ThroughLine(end)
+            } else if mode.as_ref() == words::UNTIL.0 {
+                WrittenExtent::Until(end)
+            } else if mode.as_ref() == words::SINCE.0 {
+                WrittenExtent::Since(end)
+            } else if mode.as_ref() == words::LINE_UNTIL.0 {
+                WrittenExtent::LineUntil(end)
             } else if mode.as_ref() == words::GAP.0 {
                 WrittenExtent::Gap(end)
             } else {

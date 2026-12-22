@@ -40,10 +40,11 @@ sha2 = "0.10"
 cpu-time = "1"
 tempfile = "=3.27.0"
 
-[dev-dependencies]
 ryo_engine = { package = "idiomatic-sh-ryo-engine", path = "../../../../projects/ryo/crates/engine" }
 ryo_plan = { package = "idiomatic-sh-ryo-plan", path = "../../../../projects/ryo/crates/kernel/plan" }
 ryo_relations = { package = "idiomatic-sh-ryo-relations", path = "../../../../projects/ryo/crates/kernel/relations" }
+
+[dev-dependencies]
 instrumentation = { package = "idiomatic-instrumentation", path = "../../instrumentation/interface", features = ["recording"] }
 
 [features]

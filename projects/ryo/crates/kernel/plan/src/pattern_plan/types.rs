@@ -79,6 +79,10 @@ pub enum Navigation {
     Before,
     /// Immediately preceding sibling.
     Prev,
+    /// Immediately preceding non-trivia sibling.
+    Prior,
+    /// Earlier trivia belonging to this significant sibling.
+    Leading,
     /// Immediately following sibling.
     Next,
 }
@@ -93,12 +97,14 @@ pub struct Wrapper {
 }
 
 /// Repeated transitions between this node and a child.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum EdgePath {
     /// One edge.
     Direct,
     /// Follow the indicated role through zero or more wrappers.
     Through(Wrapper),
+    /// Stop descending at these kinds.
+    Outside(Vec<KindBits>),
 }
 
 /// Correlated nested match.
@@ -124,11 +130,13 @@ pub enum StructuralTest {
     /// Emit the first group of every occurrence.
     Capture(WordText),
     /// Operator or modifier known at entry.
-    Tag(KindBits),
+    Tag(Vec<KindBits>),
     /// Original source bytes.
     Source(WordText),
     /// One-based start line.
     Line(Count),
+    /// Only indentation may precede this element on its line.
+    LineHead,
 }
 
 /// Input events selected by a compiled transition.
@@ -138,6 +146,8 @@ pub enum MatchElement {
     Node,
     /// Lexical leaf.
     Token,
+    /// A union of grammar nodes and lexical leaves.
+    Element,
 }
 
 /// One first-class structural plan node.
@@ -213,8 +223,18 @@ pub enum MatchExtent {
     Single,
     /// Include both endpoints.
     Span(Count),
+    /// Begin at the start of the first line, end at the second binding.
+    FromLine(Count),
+    /// Include the line terminator after the second binding.
+    ThroughLine(Count),
     /// Exclude both endpoints.
     Gap(Count),
+    /// Half-open projection using the LineUntil boundary.
+    LineUntil(Count),
+    /// Half-open projection using the Since boundary.
+    Since(Count),
+    /// Half-open projection using the Until boundary.
+    Until(Count),
 }
 
 /// A scalar derived from a captured range.
@@ -241,6 +261,8 @@ pub enum MatchProperty {
 /// Numeric columns over the witnesses of a single projected binding.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Series {
+    /// Source start of a binding in each row.
+    Start(Count),
     /// One numeric fact per row.
     Column(Count, SyntaxProperty),
     /// Row-wise subtraction.

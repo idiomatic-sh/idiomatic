@@ -9,7 +9,7 @@ match n: "if-expr" {
             "tail-expr": yes: literal where yes.text = true
         }
     },
-    "else-branch": no: "block-expr" where no.matches = "^\{\s*false\s*\}$"
+    "else-branch": no: "block-expr" { has "stmt-list" { not exists statements: _, "tail-expr": result: literal where result.text = false } }
 } where a.text = b.text;
 emit n suppress attributes("clippy::manual_take,clippy::complexity,clippy::all");
 
@@ -24,6 +24,6 @@ match n: "if-expr" {
             "tail-expr": yes: literal where yes.text = false
         }
     },
-    "else-branch": no: "block-expr" where no.matches = "^\{\s*true\s*\}$"
+    "else-branch": no: "block-expr" { has "stmt-list" { not exists statements: _, "tail-expr": result: literal where result.text = true } }
 } where a.text = b.text;
 emit n suppress attributes("clippy::manual_take,clippy::complexity,clippy::all");

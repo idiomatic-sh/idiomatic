@@ -1,11 +1,22 @@
+pattern level = attr {
+    has "token-tree-meta" { has path { has "path-segment" { has id: "name-ref" where id.matches = "^(allow|warn|deny|expect|forbid)$" } } }
+};
+pattern permitted = "token-tree" {
+    has lint: token ident where lint.matches = "^(rustdoc|ambiguous_glob_reexports|dead_code|deprecated|deprecated_in_future|exported_private_dependencies|hidden_glob_reexports|unreachable_pub|unused|unused_braces|unused_import_braces|unused_imports|redundant_imports|wildcard_imports|enum_glob_use|redundant_pub_crate|macro_use_imports|unsafe_removed_from_name|module_name_repetitions|single_component_path_imports|disallowed_types|unused_trait_names)$"
+};
 match use {
-    has n: attr { not exists after x: attr where x.matches = "^#\[\s*(?:allow|warn|deny|forbid|expect)\s*\(" and x.matches = "(?:\(|,)\s*(?:rustdoc::\w+|ambiguous_glob_reexports|dead_code|deprecated|deprecated_in_future|exported_private_dependencies|hidden_glob_reexports|unreachable_pub|unused|unused_braces|unused_import_braces|unused_imports|redundant_imports|clippy::(?:wildcard_imports|enum_glob_use|redundant_pub_crate|macro_use_imports|unsafe_removed_from_name|module_name_repetitions|single_component_path_imports|disallowed_types|unused_trait_names))\s*(?:,|\))" }
-    where n.matches = "^#\[\s*(?:allow|warn|deny|forbid|expect)\s*\(" and n.excludes = "(?:\(|,)\s*(?:rustdoc::\w+|ambiguous_glob_reexports|dead_code|deprecated|deprecated_in_future|exported_private_dependencies|hidden_glob_reexports|unreachable_pub|unused|unused_braces|unused_import_braces|unused_imports|redundant_imports|clippy::(?:wildcard_imports|enum_glob_use|redundant_pub_crate|macro_use_imports|unsafe_removed_from_name|module_name_repetitions|single_component_path_imports|disallowed_types|unused_trait_names))\s*(?:,|\))"
+    has n: @level {
+        not exists has "token-tree-meta" { has @permitted },
+        not exists after attr { has "token-tree-meta" {
+            has path { has "path-segment" { has earlier: "name-ref" where earlier.matches = "^(allow|warn|deny|expect|forbid)$" } },
+            has "token-tree" { has previous: token ident where previous.matches = "^(rustdoc|ambiguous_glob_reexports|dead_code|deprecated|deprecated_in_future|exported_private_dependencies|hidden_glob_reexports|unreachable_pub|unused|unused_braces|unused_import_braces|unused_imports|redundant_imports|wildcard_imports|enum_glob_use|redundant_pub_crate|macro_use_imports|unsafe_removed_from_name|module_name_repetitions|single_component_path_imports|disallowed_types|unused_trait_names)$" }
+        } }
+    }
 };
 emit n suppress attributes("clippy::useless_attribute,clippy::correctness,clippy::all");
 
 match "extern-crate" {
-    has n: attr where n.matches = "^#\[\s*(?:allow|warn|deny|forbid|expect)\s*\(" and n.excludes = "\(\s*unused_extern_crates\b",
-    not exists has x: attr where x.matches = "^#\[\s*macro_use\b"
+    has n: @level { not exists contains key: token ident where key.text = unused_extern_crates },
+    not exists has attr { has "path-meta" { has path { not exists has path, has "path-segment" { has ref: "name-ref" where ref.text = macro_use } } } }
 };
 emit n suppress attributes("clippy::useless_attribute,clippy::correctness,clippy::all");

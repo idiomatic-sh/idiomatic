@@ -1,26 +1,16 @@
 import pattern item from "rust/clippy/item";
 match module {
-    not exists after module { has other: attr where other.matches = "cfg\s*\(\s*test" },
-    not exists has silenced: attr where silenced.matches = "(?:allow|expect)\s*\(\s*(?:warnings|clippy::(?:all|style|items_after_test_module))\b",
-    has cfg: attr where cfg.matches = "^#\[\s*cfg\s*\(\s*test\s*\)\s*\]",
-    has h: visibility,
+    not exists after module { has attr { has "cfg-meta" { has previousKey: "cfg-atom" where previousKey.text = test } } },
+    not exists has attr { has "token-tree-meta" {
+        has path { has "path-segment" { has id: "name-ref" where id.matches = "^(allow|expect)$" } },
+        has "token-tree" { has level: token ident where level.matches = "^(warnings|all|style|items_after_test_module)$" }
+    } },
+    has attr { has "cfg-meta" { has testKey: "cfg-atom" where testKey.text = test } },
+    first has h: element visibility | "mod-kw",
     name: n: name,
-    has "item-list" {not exists has inner: attr where inner.matches = "allow"},
+    has "item-list" {not exists has attr { has "token-tree-meta" { has path { not exists has path, has "path-segment" { has ref: "name-ref" where ref.text = allow } } } }},
     first before later: "fn" | struct | enum | use | trait | impl | const | static | "type-alias",
     not exists before module | "macro-call",
-    not exists before @item { has test: attr where test.matches = "(?:test|derive|allow)" }
-};
-emit span(h,n) suppress attributes("clippy::items_after_test_module,clippy::style,clippy::all", later);
-
-match module {
-    not exists after module { has other: attr where other.matches = "cfg\s*\(\s*test" },
-    not exists has silenced: attr where silenced.matches = "(?:allow|expect)\s*\(\s*(?:warnings|clippy::(?:all|style|items_after_test_module))\b",
-    has cfg: attr where cfg.matches = "^#\[\s*cfg\s*\(\s*test\s*\)\s*\]",
-    not exists has visibility, first has h: token "mod-kw",
-    name: n: name,
-    has "item-list" {not exists has inner: attr where inner.matches = "allow"},
-    first before later: "fn" | struct | enum | use | trait | impl | const | static | "type-alias",
-    not exists before module | "macro-call",
-    not exists before @item { has test: attr where test.matches = "(?:test|derive|allow)" }
+    not exists before @item { has attr { has "path-meta" | "token-tree-meta" { has path { has "path-segment" { has laterKey: "name-ref" where laterKey.matches = "^(test|derive|allow)$" } } } } }
 };
 emit span(h,n) suppress attributes("clippy::items_after_test_module,clippy::style,clippy::all", later);

@@ -1,12 +1,13 @@
+pattern suspicious = marker: token comment where marker.matches = "^(?:///!|/\*\*!)";
 import pattern item from "rust/clippy/item";
 match @item {
-    first has a: token comment where a.matches = "^(?:///!|/\*\*!)",
+    first has a: @suspicious,
     last has b: token comment where b.matches = "^(?:///!|/\*\*!)"
 };
 emit span(a,b) suppress attributes("clippy::suspicious_doc_comments,clippy::suspicious,clippy::all");
 
 match "record-field" | "tuple-field" | variant {
-    first has a: token comment where a.matches = "^(?:///!|/\*\*!)",
+    first has a: @suspicious,
     last has b: token comment where b.matches = "^(?:///!|/\*\*!)"
 };
 emit span(a,b) suppress attributes("clippy::suspicious_doc_comments,clippy::suspicious,clippy::all");

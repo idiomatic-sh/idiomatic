@@ -1,10 +1,10 @@
-match n: token string | "byte-string" | "c-string" { not exists ancestor "macro-rules" | "macro-def", not exists ancestor "macro-call" { path: p: path where p.matches = "(?:^|::)(?:format|format_args|println|eprintln|print|eprint|panic|write|writeln)$" } }
+match n: token string | "byte-string" | "c-string" { not exists ancestor "macro-rules" | "macro-def", not exists ancestor "macro-call" { path: path { has "path-segment" { has id: "name-ref" where id.matches = "^(?:format|format_args|println|eprintln|print|eprint|panic|write|writeln)$" } } } }
 where n.matches = "^[bc]?\x22" and n.excludes = "\\\\0" and n.capture = "(?:\\\\)*(\\0[0-7]{1,2})";
 emit n suppress attributes("clippy::octal_escapes,clippy::suspicious,clippy::all");
 
 match n: token string | "byte-string" | "c-string" {
     not exists ancestor "macro-rules" | "macro-def",
-    ancestor "macro-call" { path: p: path where p.matches = "(?:^|::)(?:format|format_args|println|eprintln|print|eprint|panic|write|writeln)$" },
+    ancestor "macro-call" { path: path { has "path-segment" { has id: "name-ref" where id.matches = "^(?:format|format_args|println|eprintln|print|eprint|panic|write|writeln)$" } } },
     after token string
 } where n.matches = "^[bc]?\x22" and n.excludes = "\\\\0" and n.capture = "(\\0[0-7]{1,2})";
 emit n suppress attributes("clippy::octal_escapes,clippy::suspicious,clippy::all");

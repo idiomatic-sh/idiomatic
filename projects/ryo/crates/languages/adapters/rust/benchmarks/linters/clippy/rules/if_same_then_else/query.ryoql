@@ -1,16 +1,33 @@
-pattern branch = "block-expr" { has "stmt-list" { not exists has token comment { not exists after "bin-expr" | "path-expr" | "call-expr" | literal | "method-call-expr" | "block-expr" | "if-expr" | "match-expr" | "paren-expr" | "field-expr" } } };
+pattern value = "block-expr" { has "stmt-list" { "tail-expr": _ } };
+pattern statements = "block-expr" { has "stmt-list" { not exists "tail-expr": _ } };
 match "if-expr" {
     not exists condition: "let-expr",
-    not exists condition: "bin-expr" { contains "let-expr" },
-    "then-branch": t: @branch,
-    "else-branch": e: @branch
-} where t.expression_key = e.expression_key;
+    not exists condition: _ { contains "let-expr" },
+    "then-branch": t: @value,
+    "else-branch": e: @value
+} where t.expression_key = e.expression_key and t.leading_comments = e.leading_comments;
 emit t suppress attributes("clippy::if_same_then_else,clippy::style,clippy::all");
 
 match "if-expr" {
     not exists condition: "let-expr",
-    not exists condition: "bin-expr" { contains "let-expr" },
-    "then-branch": t: @branch,
-    "else-branch": "if-expr" { not exists condition: "let-expr", "then-branch": e: @branch }
-} where t.expression_key = e.expression_key;
+    not exists condition: _ { contains "let-expr" },
+    "then-branch": t: @value,
+    "else-branch": "if-expr" { not exists condition: "let-expr", not exists condition: _ { contains "let-expr" }, "then-branch": e: @value }
+} where t.expression_key = e.expression_key and t.leading_comments = e.leading_comments;
+emit t suppress attributes("clippy::if_same_then_else,clippy::style,clippy::all");
+
+match "if-expr" {
+    not exists condition: "let-expr",
+    not exists condition: _ { contains "let-expr" },
+    "then-branch": t: @statements,
+    "else-branch": e: @statements
+} where t.expression_key = e.expression_key and t.leading_comments = e.leading_comments;
+emit t suppress attributes("clippy::if_same_then_else,clippy::style,clippy::all");
+
+match "if-expr" {
+    not exists condition: "let-expr",
+    not exists condition: _ { contains "let-expr" },
+    "then-branch": t: @statements,
+    "else-branch": "if-expr" { not exists condition: "let-expr", not exists condition: _ { contains "let-expr" }, "then-branch": e: @statements }
+} where t.expression_key = e.expression_key and t.leading_comments = e.leading_comments;
 emit t suppress attributes("clippy::if_same_then_else,clippy::style,clippy::all");

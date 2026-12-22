@@ -1253,6 +1253,20 @@ fn literal_rows_keep_preorder_and_repaired_values_before_sorting() {
 fn expression_structure_and_effects() -> Value {
     let worker = contracts::walk();
     let key = |text: &str| worker.fact(text.as_bytes().into(), SyntaxProperty::ExpressionKey);
+    let order = |text: &str| {
+        let SyntaxValue::FloatOrder { key: value, .. } =
+            worker.fact(text.as_bytes().into(), SyntaxProperty::NumericOrder)
+        else {
+            panic!("missing numeric order for {text}");
+        };
+        value
+    };
+    // x < 2.0 && x > 1f64 is satisfiable.
+    assert!(order("1f64") < order("2.0"));
+    assert_eq!(order("1f32"), order("1.0"));
+    assert_eq!(order("16777217f32"), order("16777216.0f32"));
+    assert_eq!(order("1.00000001f32"), order("1.0f32"));
+    assert_ne!(order("1.00000001f64"), order("1.0f64"));
     assert_ne!(key("(a + b) * c"), key("a + (b * c)"));
     assert_ne!(key("1"), SyntaxValue::Absent);
     assert_eq!(key("1"), key("1_u32"));

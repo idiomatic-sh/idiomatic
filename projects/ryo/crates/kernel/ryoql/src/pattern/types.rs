@@ -10,6 +10,8 @@ pub enum ElementClass {
     Node,
     /// A lexical leaf.
     Token,
+    /// A union of grammar nodes and lexical leaves.
+    Element,
 }
 
 /// Selection at the end of an edge's scope.
@@ -46,6 +48,8 @@ pub enum NodeProperty {
     Text(WordText),
     /// One-based line number.
     StartLine(Integer),
+    /// Only indentation may precede this element on its line.
+    LineHead,
 }
 
 /// Named step through a wrapper.
@@ -78,6 +82,10 @@ pub enum PatternAxis {
     Before,
     /// Immediately preceding sibling.
     Prev,
+    /// Immediately preceding non-trivia sibling.
+    Prior,
+    /// Earlier trivia belonging to this significant sibling.
+    Leading,
     /// Immediately following sibling.
     Next,
 }
@@ -98,6 +106,8 @@ pub enum PatternPath {
     Direct,
     /// Repeat the selected wrapper.
     Through(WordText),
+    /// Bound descent at any of these productions.
+    Outside(Vec<WordText>),
 }
 
 /// Source of the kind alternatives.
@@ -105,6 +115,8 @@ pub enum PatternPath {
 pub enum PatternHead {
     /// Direct list of grammar alternatives.
     Kinds(Vec<WordText>),
+    /// All kinds of the selected class except these.
+    Except(Vec<WordText>),
     /// Shared declaration.
     Reference(WordText),
 }
@@ -223,8 +235,18 @@ pub enum WrittenExtent {
     Single,
     /// Inclusive hull through the other binding.
     Span(WordText),
+    /// Begin at the start of the first line, end at the second binding.
+    FromLine(WordText),
+    /// Include the line terminator after the second binding.
+    ThroughLine(WordText),
     /// Bytes separating this binding from the next.
     Gap(WordText),
+    /// Half-open projection using the LineUntil boundary.
+    LineUntil(WordText),
+    /// Half-open projection using the Since boundary.
+    Since(WordText),
+    /// Half-open projection using the Until boundary.
+    Until(WordText),
 }
 
 /// Scalar expression evaluated on one surviving set of bindings.

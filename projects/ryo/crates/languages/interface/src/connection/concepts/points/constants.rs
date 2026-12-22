@@ -189,3 +189,5 @@ ryo_relations::each_relation!(relation_bytes_fns);
 
 /// Wire name for `LanguagePoint::KeyClasses`.
 pub(crate) const POINT_KEY_CLASSES: &[u8] = b"language.keys.classify";
+/// Wire name for rejected syntax.
+pub(crate) const OUTCOME_REJECTED: &[u8] = b"rejected";

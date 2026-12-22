@@ -1,16 +1,17 @@
 pattern empty = d: token comment where d.matches = "^(?://[/!]|/\*[*!]\s*\*/)\s*$";
 pattern scope = "fn" | struct | module | impl | trait | enum | union | "extern-block" | "extern-crate" | "macro-rules" | "macro-def" | use | const | static | "type-alias" | "macro-call" | "record-field" | "tuple-field" | variant | "source-file" | "stmt-list" | "item-list" | "assoc-item-list" {
     not exists has c: token comment where c.matches = "^(?://[/!]|/\*[*!])" and c.excludes = "^(?://[/!]|/\*[*!]\s*\*/)\s*$",
-    not exists has h: attr where h.matches = "^#!?\[\s*doc\s*\(\s*hidden\s*[,)]",
-    not exists has v: attr where v.matches = "^#!?\[\s*doc\s*=" and v.excludes = "=\s*\x22(?:\s|\\[nrt])*\x22",
+    not exists has attr { has "token-tree-meta" { has path { not exists has path, has "path-segment" { has ref: "name-ref" where ref.text = doc } }, has "token-tree" { has key: token ident where key.text = hidden, not exists has token eq } } },
+    not exists has attr { has "key-value-meta" { has path { not exists has path, has "path-segment" { has docName: "name-ref" where docName.text = doc } }, contains value: token string where value.excludes = "^\x22(?:\s|\\[nrt])*\x22$" } },
     not exists has "item-list" | "assoc-item-list" { has i: token comment where i.matches = "^(?://!|/\*!)\s*\w" }
 };
-pattern blank = z: attr where z.capture = "^#!?\[\s*doc\s*=\s*(\x22(?:\s|\\[nrt])*\x22)";
-match @scope { first has n: @empty, last has z: token comment where z.matches = "^(?://[/!]|/\*[*!]\s*\*/)\s*$", not exists has x: attr where x.matches = "^#!?\[\s*doc\s*=" };
+pattern blankn = attr { has "key-value-meta" { has path { not exists has path, has "path-segment" { has namen: "name-ref" where namen.text = doc } }, contains n: token string where n.matches = "^\x22(?:\s|\\[nrt])*\x22$" } };
+pattern blankz = attr { has "key-value-meta" { has path { not exists has path, has "path-segment" { has namez: "name-ref" where namez.text = doc } }, contains z: token string where z.matches = "^\x22(?:\s|\\[nrt])*\x22$" } };
+match @scope { first has n: @empty, last has z: token comment where z.matches = "^(?://[/!]|/\*[*!]\s*\*/)\s*$", not exists has attr { has "key-value-meta" { has path { not exists has path, has "path-segment" { has x: "name-ref" where x.text = doc } } } } };
 emit span(n,z) suppress attributes("clippy::empty_docs,clippy::suspicious,clippy::all");
 
-match @scope { first has n: @empty, last has @blank };
+match @scope { first has n: @empty, last has @blankz };
 emit span(n,z) suppress attributes("clippy::empty_docs,clippy::suspicious,clippy::all");
 
-match @scope { not exists has @empty, first has n: attr where n.capture = "^#!?\[\s*doc\s*=\s*(\x22(?:\s|\\[nrt])*\x22)", last has @blank };
+match @scope { not exists has @empty, first has @blankn, last has @blankz };
 emit span(n,z) suppress attributes("clippy::empty_docs,clippy::suspicious,clippy::all");

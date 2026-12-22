@@ -1,5 +1,6 @@
 match n: "loop-expr" {
-    "loop-body": "block-expr" { "stmt-list": "stmt-list" { not exists has content: _ where content.excludes = "^#" } },
-    not exists nearest "fn" | const | static { has a: attr where a.matches = "panic_handler" }
-} where n.capture = "(?s)(?:^|\s)((?:'\w+\s*:\s*)?loop\b.*)$";
-emit n suppress attributes("clippy::empty_loop,clippy::suspicious,clippy::all");
+    first has head: element label | "loop-kw",
+    "loop-body": tail: "block-expr" { has "stmt-list" { not exists has except attr } },
+    not exists nearest "fn" | const | static { has attr { has "path-meta" { has path { not exists has path, has "path-segment" { has ref: "name-ref" where ref.text = panic_handler } } } } }
+};
+emit span(head,tail) suppress attributes("clippy::empty_loop,clippy::suspicious,clippy::all");

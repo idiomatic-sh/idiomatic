@@ -1,7 +1,7 @@
 match "array-expr" {
     not exists has token semicolon,
     has "bin-expr" {
-        lhs: a: _, op: op: token minus | star | amp2, lhs: w: _ where w.capture = "()$"
+        lhs: a: _, op: op: token minus | star | amp2
     }
 } where op.line > a.end_line and op.column <= a.column and between(a,op) matches "^\s";
-emit gap(a,w) suppress attributes("clippy::possible_missing_comma,clippy::correctness,clippy::all");
+emit since(a,a) suppress attributes("clippy::possible_missing_comma,clippy::correctness,clippy::all");

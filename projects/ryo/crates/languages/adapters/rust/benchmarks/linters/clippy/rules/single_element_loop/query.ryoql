@@ -1,65 +1,31 @@
-pattern singleton = "array-expr" { count(fields: _) = 1, not exists has token semicolon };
-pattern borrow = "ref-expr" { expr: @singleton };
+pattern one = "array-expr" { count(fields: _) = 1, not exists has token semicolon };
+pattern range = @one { has "range-expr" { start: _ } };
+pattern value = @one { not exists has "range-expr" { start: _ } };
 pattern method = "method-call-expr" {
-    receiver: @singleton,
     "name-ref": method_name: "name-ref" where method_name.matches = "^(iter|iter_mut|into_iter)$"
 };
-match n: "for-expr" {
-    iterable: it: @singleton,
-    "loop-body": "block-expr" {
-        has "stmt-list" { has _, not exists has "while-expr" | "for-expr", not exists has "expr-stmt" { has "while-expr" | "for-expr" } },
-        not exists contains "await-expr"
+pattern body = "block-expr" {
+    has "stmt-list" {
+        has _, not exists has "while-expr" | "for-expr",
+        not exists has "expr-stmt" { has "while-expr" | "for-expr" }
     },
-    not exists has body: "block-expr" where body.matches = "(?s)^\{[^|]*\b(?:break|continue)\b"
-} where it.text matches "\[\s*[^,\]]+\.\.";
+    not exists contains outside("closure-expr" | "fn" | "for-expr" | "while-expr") "break-expr" | "continue-expr" | "await-expr"
+};
+
+match n: "for-expr" { iterable: it: @range, "loop-body": @body };
 emit it suppress attributes("clippy::single_element_loop,clippy::complexity,clippy::all");
 
-match n: "for-expr" {
-    iterable: it: @singleton,
-    "loop-body": "block-expr" {
-        has "stmt-list" { has _, not exists has "while-expr" | "for-expr", not exists has "expr-stmt" { has "while-expr" | "for-expr" } },
-        not exists contains "await-expr"
-    },
-    not exists has body: "block-expr" where body.matches = "(?s)^\{[^|]*\b(?:break|continue)\b"
-} where it.text excludes "\[\s*[^,\]]+\.\.";
+match n: "for-expr" { iterable: it: "ref-expr" { expr: @range }, "loop-body": @body };
+emit it suppress attributes("clippy::single_element_loop,clippy::complexity,clippy::all");
+
+match n: "for-expr" { iterable: it: @method { receiver: @range }, "loop-body": @body };
+emit it suppress attributes("clippy::single_element_loop,clippy::complexity,clippy::all");
+
+match n: "for-expr" { iterable: it: @value, "loop-body": @body };
 emit n suppress attributes("clippy::single_element_loop,clippy::complexity,clippy::all");
 
-match n: "for-expr" {
-    iterable: it: @borrow,
-    "loop-body": "block-expr" {
-        has "stmt-list" { has _, not exists has "while-expr" | "for-expr", not exists has "expr-stmt" { has "while-expr" | "for-expr" } },
-        not exists contains "await-expr"
-    },
-    not exists has body: "block-expr" where body.matches = "(?s)^\{[^|]*\b(?:break|continue)\b"
-} where it.text matches "\[\s*[^,\]]+\.\.";
-emit it suppress attributes("clippy::single_element_loop,clippy::complexity,clippy::all");
-
-match n: "for-expr" {
-    iterable: it: @borrow,
-    "loop-body": "block-expr" {
-        has "stmt-list" { has _, not exists has "while-expr" | "for-expr", not exists has "expr-stmt" { has "while-expr" | "for-expr" } },
-        not exists contains "await-expr"
-    },
-    not exists has body: "block-expr" where body.matches = "(?s)^\{[^|]*\b(?:break|continue)\b"
-} where it.text excludes "\[\s*[^,\]]+\.\.";
+match n: "for-expr" { iterable: it: "ref-expr" { expr: @value }, "loop-body": @body };
 emit n suppress attributes("clippy::single_element_loop,clippy::complexity,clippy::all");
 
-match n: "for-expr" {
-    iterable: it: @method,
-    "loop-body": "block-expr" {
-        has "stmt-list" { has _, not exists has "while-expr" | "for-expr", not exists has "expr-stmt" { has "while-expr" | "for-expr" } },
-        not exists contains "await-expr"
-    },
-    not exists has body: "block-expr" where body.matches = "(?s)^\{[^|]*\b(?:break|continue)\b"
-} where it.text matches "\[\s*[^,\]]+\.\.";
-emit it suppress attributes("clippy::single_element_loop,clippy::complexity,clippy::all");
-
-match n: "for-expr" {
-    iterable: it: @method,
-    "loop-body": "block-expr" {
-        has "stmt-list" { has _, not exists has "while-expr" | "for-expr", not exists has "expr-stmt" { has "while-expr" | "for-expr" } },
-        not exists contains "await-expr"
-    },
-    not exists has body: "block-expr" where body.matches = "(?s)^\{[^|]*\b(?:break|continue)\b"
-} where it.text excludes "\[\s*[^,\]]+\.\.";
+match n: "for-expr" { iterable: it: @method { receiver: @value }, "loop-body": @body };
 emit n suppress attributes("clippy::single_element_loop,clippy::complexity,clippy::all");

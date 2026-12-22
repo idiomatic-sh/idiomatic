@@ -4,7 +4,9 @@ where n.op = eq;
 emit n suppress attributes("clippy::multi_assignments,clippy::suspicious,clippy::all");
 
 match n: "bin-expr" {
-    rhs: through(peel)* block: "block-expr" { contains inner: "bin-expr" where inner.op = eq }
-        where block.matches = "^(?:unsafe\s*|'[\w]+\s*:\s*)?\{" and block.excludes = ";"
+    rhs: through(peel)* block: "block-expr" {
+        not exists has token "async-kw" | "const-kw" | "try-kw",
+        not exists contains "expr-stmt" | "let-stmt", contains "stmt-list" { not exists statements: _, "tail-expr": through(peel)* inner: "bin-expr" where inner.op = eq }
+    }
 } where n.op = eq;
 emit n suppress attributes("clippy::multi_assignments,clippy::suspicious,clippy::all");

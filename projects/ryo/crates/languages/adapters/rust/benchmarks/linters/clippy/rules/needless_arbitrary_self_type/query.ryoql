@@ -1,9 +1,11 @@
-match n: "self-param" { ty: t: "path-type" where t.text = Self }
-where n.capture = "((?:mut\s+)?self\s*:\s*Self)$";
-emit n suppress attributes("clippy::needless_arbitrary_self_type,clippy::complexity,clippy::all");
+match "self-param" {
+    first has start: element name | "mut-kw",
+    ty: t: "path-type" where t.text = Self
+};
+emit span(start,t) suppress attributes("clippy::needless_arbitrary_self_type,clippy::complexity,clippy::all");
 
 match "self-param" {
     not exists has token "mut-kw",
-    name: n: name, ty: t: "ref-type" where t.matches = "^&\s*(?:'\w+\s+)?(?:mut\s+)?Self$"
+    name: n: name, ty: t: "ref-type" { has inner: "path-type" where inner.text = Self }
 };
 emit span(n,t) suppress attributes("clippy::needless_arbitrary_self_type,clippy::complexity,clippy::all");

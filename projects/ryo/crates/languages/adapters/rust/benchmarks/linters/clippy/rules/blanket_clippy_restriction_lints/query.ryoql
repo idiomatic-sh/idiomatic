@@ -1,7 +1,6 @@
 match n: attr {
     has "token-tree-meta" { has "token-tree" {
-        has a: token ident where a.text = clippy,
-        has b: token ident where b.text = restriction
+        has b: token ident { prior token colon { prev token colon { prior a: token ident where a.text = clippy } } } where b.text = restriction
     }}
-} where n.decoration_target matches "^(warn|deny|forbid|expect)$" and between(a,b) matches "^\s*::\s*$";
+} where n.decoration_target matches "^(warn|deny|forbid|expect)$";
 emit span(a,b) suppress attributes("clippy::blanket_clippy_restriction_lints,clippy::suspicious,clippy::all");

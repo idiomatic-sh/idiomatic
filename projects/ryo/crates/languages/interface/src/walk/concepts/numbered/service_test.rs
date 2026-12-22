@@ -15,6 +15,7 @@ use crate::connection::concepts::parsed_file_visit::interface::{
 };
 use crate::connection::concepts::parsed_file_visit::types::NumberedVisitState;
 use crate::connection::concepts::parsed_file_visit::types::ParsedFile;
+use crate::connection::concepts::points::types::LanguageOutcome;
 use crate::connection::concepts::source_words::types::SourceWords;
 use crate::connection::concepts::typed_reader::interface::{
     ConsumeServicePort, VisitServicePort as _,
@@ -238,6 +239,10 @@ fn a_parser_failure_propagates_library_error_through_numbered_walk() {
         visited,
         Err(WalkError::Library),
         "numbered visit propagates WalkError::Library intact instead of erasing it"
+    );
+    assert_ne!(
+        LanguageOutcome::from(WalkError::Rejected),
+        LanguageOutcome::from(WalkError::Library)
     );
     assert_eq!(
         WalkError::Library.to_string(),

@@ -7,11 +7,28 @@ match "let-stmt" {
             count(has "match-arm") = 1,
             has "match-arm" {
                 pat: "tuple-struct-pat" {
-                    has tag: path where tag.excludes = "^Self::",
+                    has path { not exists contains token "self-type-kw" },
                     contains "ident-pat" { name: a: name where a.excludes = "^[A-Z]" }
                 },
-                expr: b: "path-expr" | "block-expr" | "paren-expr"
-                    where b.capture = "^[({\s]*((?:r#)?\w+)[)}\s]*$"
+                expr: through(peel)* b: "path-expr" { has path { not exists has path } }
+            }
+        }
+    }
+} where a.text = b.text;
+emit span(n,end) suppress attributes("clippy::infallible_destructuring_match,clippy::style,clippy::all");
+
+match "let-stmt" {
+    has n: token "let-kw",
+    has end: token semicolon,
+    initializer: through(peel)* "match-expr" {
+        has "match-arm-list" {
+            count(has "match-arm") = 1,
+            has "match-arm" {
+                pat: "tuple-struct-pat" {
+                    has path { not exists contains token "self-type-kw" },
+                    contains "ident-pat" { name: a: name where a.excludes = "^[A-Z]" }
+                },
+                expr: "block-expr" { not exists has token "unsafe-kw", not exists contains "expr-stmt" | "let-stmt", contains "stmt-list" { not exists statements: _, "tail-expr": through(peel)* b: "path-expr" { has path { not exists has path } } } }
             }
         }
     }

@@ -116,11 +116,22 @@ All parity targets, wall-time ceilings (seconds), and Peak RSS ceilings (MB, `1 
 ## Exclusive profiles and parser floors
 
 Add `--profile-stages --profile-self-time profile.tsv` to a direct shootout.
-The JSON fields `parse_ms`, `projection_ms`, `screen_ms`, `semantic_ms`,
-`bind_ms`, `publish_ms` and `other_ms` partition the measured self time.
+The JSON fields `pack_compile_ms`, `parse_ms`, `anchor_match_ms`,
+`shared_flow_ms`, `projection_ms`, `screen_ms`, `semantic_ms`, `bind_ms`,
+`publish_ms` and `other_ms` partition the measured self time.
 Each span excludes the full time of its immediate children on the same
 thread. Parallel workers can overlap, so their summed wall time can exceed
 the elapsed time of a pass. Use an uninstrumented run for budget comparisons.
+
+Direct `--mode rust` runs lower the selected RyoQL v2 patterns once per
+pass and compile a single shared matcher. The Rust parser delivers grammar
+events directly to that matcher. Only files with structural candidates
+enter `shared_flow`, where guards can request syntax properties and file
+coordinates. The first coordinate read indexes line starts for that file.
+The `publish_ms` stage measures ordering and deduplication of accepted spans.
+The process profile includes provider registration. The runner's
+`registered_stream_to_structural_publication` test snapshots counters
+after compilation to distinguish registration from matching.
 
 The TSV separates passes by corpus path and pass name. Point and stage rows
 describe the same work. Rule rows group the binding and its rule-owned

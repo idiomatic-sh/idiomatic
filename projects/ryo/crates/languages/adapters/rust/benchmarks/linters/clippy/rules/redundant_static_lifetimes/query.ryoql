@@ -1,20 +1,23 @@
+pattern reference = "ref-type" {
+    has t: lifetime where t.text = "'static",
+    not exists has "ref-type" | "paren-type",
+    not exists contains "dyn-trait-type" | "fn-ptr-type"
+};
 match const | static {
-    ty: ty: "ref-type" | "tuple-type" | "array-type" | "slice-type" {
-        contains "ref-type" { has t: lifetime where t.text = "'static", not exists has "ref-type" }
-    } where ty.excludes = "(?:\bdyn\b|\bfn\b|&'static\s*\(\w+\))",
+    ty: "ref-type" | "tuple-type" | "array-type" | "slice-type" { contains @reference },
     not exists ancestor "assoc-item-list"
 };
 emit t suppress attributes("clippy::redundant_static_lifetimes,clippy::style,clippy::all");
 
-match const | static {
-    ty: ty: "ref-type" {
-        has t: lifetime where t.text = "'static", not exists has "ref-type"
-    } where ty.excludes = "(?:\bdyn\b|\bfn\b|&'static\s*\(\w+\))",
-    not exists ancestor "assoc-item-list"
-};
+match const | static { ty: @reference, not exists ancestor "assoc-item-list" };
 emit t suppress attributes("clippy::redundant_static_lifetimes,clippy::style,clippy::all");
 
-match call: "macro-call" {
-    contains t: token "lifetime-ident" where t.text = "'static"
-} where call.matches = "(?s)\{.*(?:const|static)\s+\w+\s*:\s*&'static";
+match "macro-call" {
+    contains "token-tree" {
+        has token "l-curly",
+        has t: token "lifetime-ident" {
+            prior token amp { prior token colon { prior token ident { prior token "const-kw" | "static-kw" } } }
+        } where t.text = "'static"
+    }
+};
 emit t suppress attributes("clippy::redundant_static_lifetimes,clippy::style,clippy::all");

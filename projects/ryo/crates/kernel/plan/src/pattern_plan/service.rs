@@ -101,6 +101,11 @@ fn bind_clause(
 ) -> Result<MatchClause, PatternFault> {
     let mut names = vec![clause.emit.clone()];
     let extent = match &clause.extent {
+        WrittenExtent::FromLine(other) => MatchExtent::FromLine(slot(&mut names, other)),
+        WrittenExtent::ThroughLine(other) => MatchExtent::ThroughLine(slot(&mut names, other)),
+        WrittenExtent::Until(other) => MatchExtent::Until(slot(&mut names, other)),
+        WrittenExtent::Since(other) => MatchExtent::Since(slot(&mut names, other)),
+        WrittenExtent::LineUntil(other) => MatchExtent::LineUntil(slot(&mut names, other)),
         WrittenExtent::Single => MatchExtent::Single,
         WrittenExtent::Span(other) => MatchExtent::Span(slot(&mut names, other)),
         WrittenExtent::Gap(other) => MatchExtent::Gap(slot(&mut names, other)),
@@ -209,6 +214,8 @@ fn resolve_edge(
         PatternAxis::Ancestor => Navigation::Ancestor,
         PatternAxis::Before => Navigation::Before,
         PatternAxis::Next => Navigation::Next,
+        PatternAxis::Leading => Navigation::Leading,
+        PatternAxis::Prior => Navigation::Prior,
         PatternAxis::Prev => Navigation::Prev,
     };
     let seal = match edge.seal {
@@ -220,6 +227,9 @@ fn resolve_edge(
         Quantifier::MoreThan(value) => Seal::MoreThan(count(value)?),
     };
     let through = match &edge.through {
+        PatternPath::Outside(stops) => {
+            EdgePath::Outside(resolve_kinds(scope, ElementClass::Node, stops)?)
+        }
         PatternPath::Direct => EdgePath::Direct,
         PatternPath::Through(name) => EdgePath::Through(resolve_wrapper(scope, name)?),
     };
@@ -266,6 +276,7 @@ fn resolve_kinds(
         if word.as_ref() == words::WILDCARD {
             let boundary = usize::from(scope.node_count);
             let range = match class {
+                ElementClass::Element => 0..scope.vocabulary.kinds.len(),
                 ElementClass::Node => 0..boundary,
                 ElementClass::Token => boundary..scope.vocabulary.kinds.len(),
             };
@@ -277,8 +288,9 @@ fn resolve_kinds(
             continue;
         }
         let kind = resolve_kind(scope, word)?;
-        if (usize::from(u16::from(kind)) < usize::from(scope.node_count))
-            != (class == ElementClass::Node)
+        if class != ElementClass::Element
+            && (usize::from(u16::from(kind)) < usize::from(scope.node_count))
+                != (class == ElementClass::Node)
         {
             return Err(PatternFault::Element);
         }
@@ -309,10 +321,20 @@ fn resolve_shape(
             let _removed = scope.active.remove(name);
             body
         }
-        PatternHead::Kinds(words) => {
-            let kinds = resolve_kinds(scope, tree.class, words)?;
+        PatternHead::Kinds(words) | PatternHead::Except(words) => {
+            let mut kinds = resolve_kinds(scope, tree.class, words)?;
+            if matches!(tree.head, PatternHead::Except(_)) {
+                let excluded = kinds;
+                kinds = resolve_kinds(
+                    scope,
+                    tree.class,
+                    &[WordText::from(words::WILDCARD.to_owned())],
+                )?;
+                kinds.retain(|kind| !excluded.contains(kind));
+            }
             StructuralMatch {
                 element: match tree.class {
+                    ElementClass::Element => MatchElement::Element,
                     ElementClass::Node => MatchElement::Node,
                     ElementClass::Token => MatchElement::Token,
                 },
@@ -352,7 +374,10 @@ fn resolve_shape(
             NodeProperty::Source(bytes) | NodeProperty::Text(bytes) => {
                 StructuralTest::Source(bytes.clone())
             }
-            NodeProperty::Op(word) if !token => StructuralTest::Tag(resolve_kind(scope, word)?),
+            NodeProperty::Op(word) if !token => {
+                StructuralTest::Tag(vec![resolve_kind(scope, word)?])
+            }
+            NodeProperty::LineHead => StructuralTest::LineHead,
             NodeProperty::StartLine(value) => StructuralTest::Line(count(*value)?),
             NodeProperty::Capture(_) | NodeProperty::Op(_) => {
                 return Err(PatternFault::Element);
@@ -368,7 +393,28 @@ fn resolve_shape(
         {
             return Err(PatternFault::Element);
         }
-        shape.edges.push(resolve_edge(scope, edge)?);
+        let resolved = resolve_edge(scope, edge)?;
+        // The operator tag is available before any operands arrive.
+        if matches!(&edge.axis,PatternAxis::Field(name) if name.as_ref()==words::OP)
+            && resolved.through == EdgePath::Direct
+            && matches!(resolved.seal, Seal::Exists | Seal::First | Seal::Last)
+            && resolved.target.element == MatchElement::Token
+            && !shape
+                .tests
+                .iter()
+                .any(|test| matches!(test, StructuralTest::Tag(_)))
+        {
+            shape
+                .tests
+                .push(StructuralTest::Tag(resolved.target.kinds.clone()));
+            if resolved.target.capture == CaptureMode::Local
+                && resolved.target.tests.is_empty()
+                && resolved.target.edges.is_empty()
+            {
+                continue;
+            }
+        }
+        shape.edges.push(resolved);
     }
     Ok(shape)
 }
@@ -401,6 +447,7 @@ fn domain(value: &MatchValue) -> Domain {
             | MatchProperty::File
             | MatchProperty::Fact(
                 SyntaxProperty::ExpressionKey
+                | SyntaxProperty::LeadingComments
                 | SyntaxProperty::NumericOrder
                 | SyntaxProperty::NumericDigits
                 | SyntaxProperty::NumericSuffix
@@ -436,6 +483,7 @@ fn scalar(value: &WrittenValue, names: &mut Vec<WordText>) -> Result<MatchValue,
                 words::START => MatchProperty::Start,
                 words::END => MatchProperty::End,
                 words::COLUMN => MatchProperty::Column,
+                words::LEADING_COMMENTS => MatchProperty::Fact(SyntaxProperty::LeadingComments),
                 words::EXPRESSION_KEY => MatchProperty::Fact(SyntaxProperty::ExpressionKey),
                 words::EXPRESSION_PURE => MatchProperty::Fact(SyntaxProperty::ExpressionPure),
                 words::NUMERIC_RADIX => MatchProperty::Fact(SyntaxProperty::NumericRadix),
@@ -572,6 +620,9 @@ fn series(value: &WrittenValue, names: &mut Vec<WordText>) -> Result<Series, Pat
     }
     if let WrittenValue::Property(..) = value {
         let column = scalar(value, names)?;
+        if let MatchValue::Read(slot, MatchProperty::Start) = column {
+            return Ok(Series::Start(slot));
+        }
         if domain(&column) == Domain::Number
             && let MatchValue::Read(slot, MatchProperty::Fact(field)) = column
         {

@@ -3,32 +3,29 @@ use super::constants::RUST_SOURCE_WORD_COLUMNS;
 use super::constants::{BOM, ERROR_LEVELS, SILENT_LEVELS, WARN_LEVEL};
 
 use super::passes::RustPassesReader;
-use super::types::{GrammarHeader, GrammarParent};
+use super::types::{GrammarHeader, GrammarParent, GrammarPosition, GrammarScratch};
 use crate::domain::fact_extraction::constants::RAW_PREFIX;
 use crate::domain::fields::interface::FieldsServicePort;
 use crate::domain::fields::types::SiblingContext;
 use crate::domain::labels::types::{Closing, Field, Following, Precedence};
 use crate::domain::nodes::types::Node;
+use crate::domain::numeric_literals::constants::F32_SUFFIX;
 use crate::domain::syntax::types as syntax_types;
-use crate::domain::syntax::types::Kind;
-use crate::domain::syntax::types::LexemeText;
-use crate::domain::syntax::types::LiteralDecoder;
 use crate::domain::syntax::types::{Directive, DirectiveName, Level};
+use crate::domain::syntax::types::{Kind, LexemeText, LiteralDecoder};
 use ra_ap_parser::TopEntryPoint;
 use ra_ap_parser::{LexedStr, Output, Step as ParserStep, StrStep};
 use ra_ap_syntax::SyntaxKind;
 use ra_ap_syntax::ast::Attr;
 use ra_ap_syntax::ast::{Expr, Meta, String as StringToken, TokenTree};
 use ra_ap_syntax::{AstToken as _, NodeOrToken, SyntaxElement, TextRange};
-use ryo_language::SyntaxAcceptance;
-use ryo_language::SyntaxProperty;
-use ryo_language::TokenDemand;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::walk::concepts::syntax_session::interface::SyntaxSessionServicePort;
-use ryo_language::walk::concepts::syntax_stream::schema::SyntaxItem;
-use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
+use ryo_language::walk::concepts::syntax_stream::schema::{SyntaxItem, SyntaxValue};
 use ryo_language::walk::concepts::syntax_visit::interface::SyntaxVisitServicePort;
 use ryo_language::walk::concepts::syntax_visit::schema::SyntaxNode;
+use ryo_language::{SyntaxAcceptance, SyntaxProperty, TokenDemand};
+use std::collections::BTreeSet;
 
 use super::passes::arguments::ArgumentExpansionServicePort;
 use super::passes::writer::SourceStreamServicePort;
@@ -64,10 +61,11 @@ pub(super) struct SyntaxRaApSyntaxAdapter<I, D> {
 
 impl<I: Instruments, D: Decoded> SyntaxRaApSyntaxAdapter<I, D> {
     /// The adapter, reading again the arguments of every macro call but those of the macros `opaque` names.
-    pub(super) const fn new(opaque: OpaqueMacros<'static>, instruments: I, decoded: D) -> Self {
+    pub(super) fn new(opaque: OpaqueMacros<'static>, instruments: I, decoded: D) -> Self {
         Self {
             instruments,
             opaque,
+
             decoded,
         }
     }
@@ -264,6 +262,7 @@ fn open_parent(element: Kind, header: GrammarHeader) -> GrammarParent {
     GrammarParent {
         kind: element,
         ordinal: 0_u32.into(),
+        significant: 0_u32.into(),
         next: 0_u32.into(),
         prior: Precedence::Alone,
         trees: Precedence::Alone,
@@ -274,13 +273,14 @@ fn open_parent(element: Kind, header: GrammarHeader) -> GrammarParent {
 impl<I, F: FieldsServicePort, S> GrammarSyntaxSessionService<'_, I, F, S> {
     /// Read only right-context facts from the parser's packed output. Neither trivia
     /// nor grammar events are copied. Float splits close the enclosing field accesses.
-    fn headers(&self, output: &Output) -> Result<Vec<GrammarHeader>, WalkError> {
-        let mut heads = Vec::new();
-        let mut trace: Vec<Option<(SyntaxKind, usize)>> = Vec::new();
+    fn headers(&self, output: &Output, scratch: &mut GrammarScratch) -> Result<(), WalkError> {
+        let GrammarScratch { heads, trace, .. } = scratch;
+        heads.clear();
+        trace.clear();
         for step in output.iter() {
             match step {
                 ParserStep::Enter { kind } => {
-                    if let Some(Some((_, index))) = trace.last() {
+                    if let Some(Some(GrammarPosition { index, .. })) = trace.last() {
                         let parent: &mut GrammarHeader =
                             heads.get_mut(*index).ok_or(WalkError::Library)?;
                         parent.children = (u32::from(parent.children) + 1).into();
@@ -288,11 +288,12 @@ impl<I, F: FieldsServicePort, S> GrammarSyntaxSessionService<'_, I, F, S> {
                     trace.push(schemas::contextual(kind).map(|production| {
                         let index = heads.len();
                         heads.push(empty_header());
-                        (production, index)
+                        GrammarPosition { production, index }
                     }));
                 }
                 ParserStep::Token { kind, .. } => {
-                    let Some(Some((production, index))) = trace.last().copied() else {
+                    let Some(Some(GrammarPosition { production, index })) = trace.last().copied()
+                    else {
                         continue;
                     };
                     let head = heads.get_mut(index).ok_or(WalkError::Library)?;
@@ -324,7 +325,7 @@ impl<I, F: FieldsServicePort, S> GrammarSyntaxSessionService<'_, I, F, S> {
                 ParserStep::Error { .. } => {}
             }
         }
-        Ok(heads)
+        Ok(())
     }
 
     /// Consume one grammar child and retain its contribution to subsequent roles.
@@ -360,7 +361,7 @@ impl<I, F: FieldsServicePort, S> GrammarSyntaxSessionService<'_, I, F, S> {
 /// Original input offset or preorder position.
 type Boundary = u32;
 impl<I: Instruments, D> SyntaxRaApSyntaxAdapter<I, D> {
-    /// Measure parser work independently of event delivery.
+    /// Acquire scratch only for transfer to or from this visit.
     fn parse_grammar(&self, lexed: &LexedStr<'_>) -> Output {
         self.instruments
             .measure(concat!(module_path!(), stringify!(.grammar)).into(), || {
@@ -389,6 +390,7 @@ impl<I, F: FieldsServicePort, S: SyntaxVisitServicePort> GrammarSyntaxSessionSer
                 tag: 0,
                 field: u32::from(u16::from(self.fields.field_bits(role))),
                 ordinal: u32::from(parent.ordinal),
+                significant: u32::from(parent.significant),
                 start,
             });
             self.sink.leave(cursor);
@@ -418,11 +420,12 @@ impl<I: Instruments, D, F: FieldsServicePort, S: SyntaxVisitServicePort> SyntaxS
             LexedStr::new(Edition::CURRENT, text)
         });
         let output = self.parser.parse_grammar(&lexed);
-        let heads = kit.measure(concat!(module_path!(), stringify!(.headers)).into(), || {
-            self.headers(&output)
+        let mut scratch = GrammarScratch::default();
+        kit.measure(concat!(module_path!(), stringify!(.headers)).into(), || {
+            self.headers(&output, &mut scratch)
         })?;
-        let mut ahead = heads.into_iter();
-        let mut stack = Vec::<GrammarParent>::new();
+        let mut ahead = scratch.heads.iter().copied();
+        let stack = &mut scratch.stack;
         let mut cursor = 0_u32;
         let mut next = 0_u32;
         let mut recovered = lexed.errors().next().is_some();
@@ -441,10 +444,13 @@ impl<I: Instruments, D, F: FieldsServicePort, S: SyntaxVisitServicePort> SyntaxS
                         tag: u16::from(header.tag),
                         field: 0,
                         ordinal: 0,
+                        significant: 0,
                         start: cursor,
                     };
                     if let Some(parent) = stack.last_mut() {
                         node.ordinal = u32::from(parent.ordinal);
+                        node.significant = u32::from(parent.significant);
+                        parent.significant = (node.significant + 1).into();
                         parent.ordinal = (node.ordinal + 1).into();
                         node.field = u32::from(u16::from(self.fields.role(
                             parent.kind,
@@ -477,6 +483,9 @@ impl<I: Instruments, D, F: FieldsServicePort, S: SyntaxVisitServicePort> SyntaxS
                         self.deliver_token(parent, kind, next, start, cursor);
                     }
                     parent.ordinal = (u32::from(parent.ordinal) + 1).into();
+                    if !kind.is_trivia() {
+                        parent.significant = (u32::from(parent.significant) + 1).into();
+                    }
                     next = next.checked_add(1).ok_or(WalkError::Library)?;
                 }
                 StrStep::Error { .. } => recovered = true,
@@ -493,6 +502,7 @@ impl<I: Instruments, D, F: FieldsServicePort, S: SyntaxVisitServicePort> SyntaxS
         if !whole || !stack.is_empty() || ahead.len() != 0 {
             return Err(WalkError::Library);
         }
+
         Ok(if recovered {
             SyntaxAcceptance::Rejected
         } else {
@@ -592,6 +602,28 @@ fn catalog(input: LexemeText<'_>, property: SyntaxProperty) -> Option<SyntaxValu
                 attr.as_simple_call()?.1.to_string()
             },
         ));
+    }
+    if property == SyntaxProperty::LeadingComments {
+        let parsed = Expr::parse(text, Edition::CURRENT);
+        if !parsed.errors().is_empty() {
+            return None;
+        }
+        let Expr::BlockExpr(block) = Expr::cast(parsed.syntax_node())? else {
+            return None;
+        };
+        let list = block.stmt_list()?;
+        let tail = list
+            .tail_expr()
+            .map(|node| node.syntax().text_range().start());
+        let comments = list
+            .syntax()
+            .children_with_tokens()
+            .take_while(|child| tail.is_none_or(|start| child.text_range().start() < start))
+            .filter_map(NodeOrToken::into_token)
+            .filter(|token| token.kind() == SyntaxKind::COMMENT)
+            .map(|token| token.text().to_owned())
+            .collect::<BTreeSet<_>>();
+        return Some(SyntaxValue::Text(format!("{comments:?}")));
     }
     schemas::expression_property(input, property)
 }
@@ -746,4 +778,19 @@ fn decoration_items(attr: &Attr) -> Option<Vec<SyntaxItem>> {
         Meta::CfgMeta(_) | Meta::CfgAttrMeta(_) | Meta::UnsafeMeta(_) => return None,
     }
     Some(items)
+}
+
+/// Numeric literal body or suffix.
+type Spelling = str;
+/// Round in the declared precision before widening to the common sort domain.
+pub(super) fn float_bits(text: &Spelling, suffix: Option<&Spelling>) -> Option<u64> {
+    let value = if suffix == Some(F32_SUFFIX) {
+        text.parse::<f32>().map(f64::from)
+    } else {
+        text.parse::<f64>()
+    };
+    let Ok(value) = value else {
+        return None;
+    };
+    Some(value.to_bits())
 }

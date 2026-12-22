@@ -123,14 +123,16 @@ impl<C: NumberedConsumer, F: FileFactsServicePort> ConsumeServicePort
 }
 
 /// Classify refusal outcomes independently of the reader lifetime.
-fn walk_verdict(error: WalkError) -> OutcomeName {
-    match error {
-        WalkError::WorkerMismatch => OutcomeName::from(LanguageOutcome::WorkerMismatch),
-        WalkError::Library => OutcomeName::from(LanguageOutcome::Library),
-        WalkError::Unsupported => OutcomeName::from(LanguageOutcome::Unsupported),
+impl From<WalkError> for LanguageOutcome {
+    fn from(error: WalkError) -> Self {
+        match error {
+            WalkError::WorkerMismatch => LanguageOutcome::WorkerMismatch,
+            WalkError::Rejected => LanguageOutcome::Rejected,
+            WalkError::Library => LanguageOutcome::Library,
+            WalkError::Unsupported => LanguageOutcome::Unsupported,
+        }
     }
 }
-
 /// Builds a single measurement count entry for `Instruments::leave`.
 const fn count_metric(name: CountName, value: CountAmount) -> [MeasurementCount; 1] {
     [MeasurementCount { name, value }]
@@ -691,7 +693,8 @@ where
                 Ok(())
             }
             Err(error) => {
-                self.instruments.outcome(point, walk_verdict(error));
+                self.instruments
+                    .outcome(point, OutcomeName::from(LanguageOutcome::from(error)));
                 self.instruments.leave(start, &[]);
                 Err(error)
             }

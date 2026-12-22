@@ -32,6 +32,7 @@ fn check(mut sink: impl AnchorSinkServicePort) {
         field,
         start,
         ordinal: 0,
+        significant: 0,
         tag,
     };
     sink.enter(node(0, 0, 0, 0, 0));
@@ -97,6 +98,7 @@ fn counts_all_prior_siblings_per_state() {
         field: 1,
         start: 0,
         ordinal: id,
+        significant: id,
         tag: 0,
     };
     sink.enter(node(0, 1));
@@ -131,6 +133,7 @@ fn byte_predicates_and_each_captured_span_use_original_offsets() {
         kind: 5,
         field: 0,
         ordinal: 0,
+        significant: 0,
         start: 2,
         tag: 0,
     });
@@ -170,6 +173,7 @@ fn wildcard_paths_stop_at_the_first_broken_wrapper() {
             field,
             start: 0,
             ordinal: 0,
+            significant: 0,
             tag: 0,
         });
     }

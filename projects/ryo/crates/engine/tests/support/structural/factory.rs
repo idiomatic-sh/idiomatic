@@ -51,6 +51,7 @@ pub(crate) fn root() -> SyntaxNode {
         tag: 0,
         field: 0,
         ordinal: 0,
+        significant: 0,
         start: 0,
     }
 }

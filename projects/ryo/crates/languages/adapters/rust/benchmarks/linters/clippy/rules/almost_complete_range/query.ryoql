@@ -1,3 +1,21 @@
-match n: "range-expr" | "range-pat" { has token dot2 }
-where n.matches = "^\(*\s*b?'(?:(?:a|\\x61|\\u\{[0_]*6_*1_*\})'\s*\)*\s*\.\.\s*\(*\s*b?'(?:z|\\x7[aA]|\\u\{[0_]*7_*[aA]_*\})|(?:A|\\x41|\\u\{[0_]*4_*1_*\})'\s*\)*\s*\.\.\s*\(*\s*b?'(?:Z|\\x5[aA]|\\u\{[0_]*5_*[aA]_*\})|(?:0|\\x30|\\u\{[0_]*3_*0_*\})'\s*\)*\s*\.\.\s*\(*\s*b?'(?:9|\\x39|\\u\{[0_]*3_*9_*\}))'\s*\)*$";
+import step peel from "rust/clippy/peel";
+match n: "range-expr" | "range-pat" {
+    has token dot2,
+    start: through(peel)* a: literal | "literal-pat" where a.matches = "^b?'(?:a|\\x61|\\u\{[0_]*6_*1_*\})'$",
+    end: through(peel)* b: literal | "literal-pat" where b.matches = "^b?'(?:z|\\x7[aA]|\\u\{[0_]*7_*[aA]_*\})'$"
+};
+emit n suppress attributes("clippy::almost_complete_range,clippy::suspicious,clippy::all");
+
+match n: "range-expr" | "range-pat" {
+    has token dot2,
+    start: through(peel)* a: literal | "literal-pat" where a.matches = "^b?'(?:A|\\x41|\\u\{[0_]*4_*1_*\})'$",
+    end: through(peel)* b: literal | "literal-pat" where b.matches = "^b?'(?:Z|\\x5[aA]|\\u\{[0_]*5_*[aA]_*\})'$"
+};
+emit n suppress attributes("clippy::almost_complete_range,clippy::suspicious,clippy::all");
+
+match n: "range-expr" | "range-pat" {
+    has token dot2,
+    start: through(peel)* a: literal | "literal-pat" where a.matches = "^b?'(?:0|\\x30|\\u\{[0_]*3_*0_*\})'$",
+    end: through(peel)* b: literal | "literal-pat" where b.matches = "^b?'(?:9|\\x39|\\u\{[0_]*3_*9_*\})'$"
+};
 emit n suppress attributes("clippy::almost_complete_range,clippy::suspicious,clippy::all");

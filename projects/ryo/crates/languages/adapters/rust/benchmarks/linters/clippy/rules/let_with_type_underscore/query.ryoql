@@ -1,2 +1,2 @@
-match stmt: "let-stmt" { ty: "infer-type", has start: token "let-kw" } where stmt.capture = "(?s)\b(let\s.*)$";
-emit stmt suppress attributes("clippy::let_with_type_underscore,clippy::complexity,clippy::all");
+match stmt: "let-stmt" { ty: "infer-type", has start: token "let-kw", has end: token semicolon };
+emit span(start,end) suppress attributes("clippy::let_with_type_underscore,clippy::complexity,clippy::all");

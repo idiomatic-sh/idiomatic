@@ -537,7 +537,9 @@ fn require_refusal(error: Option<WalkError>) -> Result<(), NamingContractError> 
         Some(WalkError::WorkerMismatch) => Err(NamingContractError::DetectedUnrecognizedFailed(
             WalkError::WorkerMismatch,
         )),
-        None | Some(WalkError::Library) => Err(NamingContractError::DetectedUnrecognizedNotRefused),
+        None | Some(WalkError::Library | WalkError::Rejected) => {
+            Err(NamingContractError::DetectedUnrecognizedNotRefused)
+        }
     }
 }
 

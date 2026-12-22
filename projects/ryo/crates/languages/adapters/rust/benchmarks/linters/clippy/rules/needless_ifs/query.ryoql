@@ -4,7 +4,7 @@ match "stmt-list" {
         expr: n: "if-expr" {
             not exists "else-branch": _,
             not exists contains "let-expr",
-            "then-branch": b: "block-expr" where b.matches = "^\{\s*\}$"
+            "then-branch": b: "block-expr" { has "stmt-list" { not exists has _, not exists has token comment | semicolon } }
         }
     }
 };

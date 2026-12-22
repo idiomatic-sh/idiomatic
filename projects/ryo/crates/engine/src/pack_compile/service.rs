@@ -3,15 +3,24 @@
 use super::interface::PackCompileServicePort;
 use super::schema::{
     AnchorProgram, CandidateFlow, CatalogRead, Continuation, ContinuationId, Edge, Guard,
-    RuleBitset, ScheduleError, TagSwitch,
+    Retention, RuleBitset, ScheduleError, TagSwitch,
 };
 use instrumentation::Instruments;
 use regex::bytes::Regex;
 use rustc_hash::FxHashMap;
+use ryo_language::SyntaxProperty;
 use ryo_plan::pattern_plan::types::{
     CaptureMode, Comparison, EdgePath, EmissionPolicy, MatchElement, MatchPlan, MatchProperty,
-    MatchValue, Navigation, StructuralMatch, StructuralTest,
+    MatchValue, Navigation, Seal, StructuralMatch, StructuralTest,
 };
+
+/// Index a compiled state in the dense switch.
+fn insert(bits: &mut RuleBitset, state: ContinuationId) -> Result<(), ScheduleError> {
+    let index = state.0 / 64;
+    bits.0.resize(bits.0.len().max(index + 1), 0);
+    *bits.0.get_mut(index).ok_or(ScheduleError::InvalidPath)? |= 1_u64 << (state.0 % 64);
+    Ok(())
+}
 
 /// Compiler measurements.
 pub(super) struct PackCompileService<I> {
@@ -27,32 +36,54 @@ fn dependencies<'a>(
 ) -> Result<Vec<Edge>, ScheduleError> {
     let mut edges = Vec::with_capacity(shape.edges.len());
     for edge in &shape.edges {
-        let through = match edge.through {
+        let mut stops = Vec::new();
+        let through = match &edge.through {
+            EdgePath::Outside(kinds) => {
+                if edge.navigation != Navigation::Descendant {
+                    return Err(ScheduleError::InvalidPath);
+                }
+                stops.extend(kinds.iter().map(|kind| u32::from(u16::from(*kind))));
+                None
+            }
             EdgePath::Direct => None,
-            EdgePath::Through(step) => Some(step),
+            EdgePath::Through(step) => Some(*step),
         };
         if through.is_some() && !matches!(edge.navigation, Navigation::Field(_) | Navigation::Child)
         {
             return Err(ScheduleError::InvalidPath);
         }
         let target = intern(&edge.target, program, seen)?;
-        if matches!(edge.navigation, Navigation::After | Navigation::Prev) {
-            program.siblings.push(target);
-        }
         let child = program
             .code
             .get_mut(target.0)
             .ok_or(ScheduleError::InvalidPath)?;
-        child.used = true;
-        child.independent |= !matches!(
+        child.retention = if matches!(
             edge.navigation,
-            Navigation::Child | Navigation::Field(_) | Navigation::Descendant
+            Navigation::After | Navigation::Prev | Navigation::Prior | Navigation::Leading
+        ) || child.retention == Retention::Siblings
+        {
+            Retention::Siblings
+        } else {
+            Retention::Scope
+        };
+        child.independent |= matches!(
+            edge.navigation,
+            Navigation::Ancestor | Navigation::Parent | Navigation::Nearest
         );
         let width = child.width;
         if child.delayed {
             return Err(ScheduleError::OpenAncestor);
         }
+        let mut kinds = child
+            .kinds
+            .iter()
+            .fold(0_u64, |mask, kind| mask | (1_u64 << (kind % 64)));
+        if let Some(step) = through {
+            kinds |= 1_u64 << (u16::from(step.kind) % 64);
+        }
         edges.push(Edge {
+            stops,
+            kinds,
             target,
             width,
             axis: edge.navigation,
@@ -77,6 +108,7 @@ fn intern<'a>(
     let mut tag = None;
     let mut bytes = None;
     let mut line = None;
+    let mut line_head = false;
     let mut required = Vec::new();
     let mut forbidden = Vec::new();
     let mut projection = None;
@@ -95,10 +127,11 @@ fn intern<'a>(
                 }
                 projection = Some(pattern);
             }
-            StructuralTest::Tag(kind) if tag.is_none() => tag = Some(u16::from(*kind)),
+            StructuralTest::Tag(kinds) if tag.is_none() => tag = Some(kinds),
             StructuralTest::Source(word) if bytes.is_none() => {
                 bytes = Some(word.as_ref().as_bytes());
             }
+            StructuralTest::LineHead => line_head = true,
             StructuralTest::Line(number) if line.is_none() => line = Some(*number),
             StructuralTest::Tag(_) | StructuralTest::Source(_) | StructuralTest::Line(_) => {
                 return Err(ScheduleError::ConflictingTests);
@@ -112,21 +145,22 @@ fn intern<'a>(
             arms.resize_with(index + 1, TagSwitch::default);
         }
         let choices = arms.get_mut(index).ok_or(ScheduleError::InvalidPath)?;
-        let branch = match tag {
-            Some(value) => choices.exact.entry(value).or_default(),
-            None => &mut choices.any,
-        };
-        match bytes {
-            Some(text) if edges.is_empty() => {
-                branch.exact.entry(text.to_vec()).or_default().push(state);
+        if let Some(kinds) = tag {
+            for operator in kinds {
+                insert(
+                    choices.exact.entry(u16::from(*operator)).or_default(),
+                    state,
+                )?;
             }
-            Some(_) | None => branch.any.push(state),
+        } else {
+            insert(&mut choices.any, state)?;
         }
     }
-    program.leaves |= shape.element == MatchElement::Token;
+    program.leaves |= shape.element != MatchElement::Node;
     program.lines |= line.is_some();
     let width = edges.iter().map(|edge| edge.width).sum::<usize>()
         + usize::from(shape.capture != CaptureMode::Local);
+    program.reduction_width = program.reduction_width.max(edges.len());
     program.code.push(Continuation {
         kinds: shape
             .kinds
@@ -146,13 +180,19 @@ fn intern<'a>(
         required,
         forbidden,
         projection,
-        source: bytes.filter(|_| !edges.is_empty()).map(<[u8]>::to_vec),
+        source: bytes.map(<[u8]>::to_vec),
         independent: false,
-        used: false,
+        retention: Retention::Terminal,
         width,
+        children: edges
+            .iter()
+            .filter(|edge| matches!(edge.axis, Navigation::Child | Navigation::Field(_)))
+            .fold(0, |mask, edge| mask | edge.kinds),
         edges,
         bind: shape.capture,
         line,
+        line_head,
+        peers: Vec::new(),
         emit: RuleBitset::default(),
     });
     let _previous = seen.insert(shape, state);
@@ -209,7 +249,26 @@ impl<I: Instruments> PackCompileServicePort for PackCompileService<I> {
                     pattern,
                 });
             }
+            let expands = |guard: &Guard| {
+                guard
+                    .reads
+                    .iter()
+                    .any(|read| read.property == SyntaxProperty::DecorationItem)
+            };
+            let collection = conditions.iter().any(expands);
+            let aggregate = conditions
+                .iter()
+                .any(|guard| matches!(guard.condition.left, MatchValue::Maximum(_)));
+            conditions.sort_by_key(|guard| !expands(guard));
+            let (early, conditions) = conditions.into_iter().partition(|guard| {
+                !collection
+                    && guard.reads.is_empty()
+                    && !matches!(guard.condition.left, MatchValue::Maximum(_))
+            });
             program.flows.push(CandidateFlow {
+                early,
+                collection,
+                aggregate,
                 rule,
                 extent: plan.extent,
                 conditions,
@@ -218,6 +277,38 @@ impl<I: Instruments> PackCompileServicePort for PackCompileService<I> {
                     EmissionPolicy::Suppress(request) => Some(request.clone()),
                 },
             });
+        }
+        program
+            .independent
+            .0
+            .resize(program.code.len().div_ceil(64), 0);
+        program.starts.resize(program.enter.0.len(), false);
+        program.scopes.resize_with(program.enter.0.len(), Vec::new);
+        schedule_siblings(&mut program)?;
+        for state in &program.code {
+            for stop in state.edges.iter().flat_map(|edge| &edge.stops) {
+                let index = usize::try_from(*stop).map_err(|_e| ScheduleError::InvalidPath)?;
+                if index >= program.starts.len() {
+                    program.starts.resize(index + 1, false);
+                }
+                *program
+                    .starts
+                    .get_mut(index)
+                    .ok_or(ScheduleError::InvalidPath)? = true;
+            }
+        }
+        for (index, state) in program.code.iter().enumerate() {
+            if state.independent {
+                insert(&mut program.independent, ContinuationId(index))?;
+                for kind in &state.kinds {
+                    let position =
+                        usize::try_from(*kind).map_err(|_err| ScheduleError::InvalidPath)?;
+                    *program
+                        .starts
+                        .get_mut(position)
+                        .ok_or(ScheduleError::InvalidPath)? = true;
+                }
+            }
         }
         Ok(program)
     }
@@ -230,6 +321,99 @@ where
     pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
+}
+
+/// Backward demand propagates along sibling chains. Place it on the
+/// consuming parent for direct edges, or in the enclosing descendant scope.
+fn schedule_siblings(program: &mut AnchorProgram) -> Result<(), ScheduleError> {
+    let mut previous: Vec<Vec<(u64, ContinuationId)>> = Vec::new();
+    for state in &mut program.code {
+        let mut needed = Vec::new();
+        for edge in &state.edges {
+            let chain = previous
+                .get(edge.target.0)
+                .ok_or(ScheduleError::InvalidPath)?;
+            if matches!(
+                edge.axis,
+                Navigation::After
+                    | Navigation::Prev
+                    | Navigation::Prior
+                    | Navigation::Leading
+                    | Navigation::Before
+                    | Navigation::Next
+            ) {
+                needed.push((edge.kinds, edge.target));
+                needed.extend_from_slice(chain);
+            }
+            if matches!(edge.axis, Navigation::Child | Navigation::Field(_))
+                && edge.through.is_none()
+            {
+                for &peer in chain {
+                    if !state.peers.contains(&peer) {
+                        state.peers.push(peer);
+                        state.children |= peer.0;
+                    }
+                }
+            }
+        }
+        previous.push(needed);
+    }
+    for (index, state) in program.code.iter().enumerate() {
+        let mut schedule = |id: ContinuationId,
+                            scope: Option<&Continuation>|
+         -> Result<(), ScheduleError> {
+            for &(_, target) in previous.get(id.0).ok_or(ScheduleError::InvalidPath)? {
+                insert(&mut program.independent, target)?;
+                for &kind in &program
+                    .code
+                    .get(target.0)
+                    .ok_or(ScheduleError::InvalidPath)?
+                    .kinds
+                {
+                    let child = usize::try_from(kind).map_err(|_err| ScheduleError::InvalidPath)?;
+                    if let Some(outer) = scope {
+                        for &parent in &outer.kinds {
+                            let owner = usize::try_from(parent)
+                                .map_err(|_err| ScheduleError::InvalidPath)?;
+                            let starts = program
+                                .scopes
+                                .get_mut(owner)
+                                .ok_or(ScheduleError::InvalidPath)?;
+                            if !starts.contains(&child) {
+                                starts.push(child);
+                            }
+                        }
+                    } else {
+                        *program
+                            .starts
+                            .get_mut(child)
+                            .ok_or(ScheduleError::InvalidPath)? = true;
+                    }
+                }
+            }
+            Ok(())
+        };
+        if state.independent {
+            let outer = state
+                .edges
+                .iter()
+                .find(|edge| {
+                    matches!(edge.axis, Navigation::Ancestor | Navigation::Parent)
+                        && matches!(
+                            edge.seal,
+                            Seal::Exists | Seal::First | Seal::Last | Seal::MoreThan(_)
+                        )
+                })
+                .and_then(|edge| program.code.get(edge.target.0));
+            schedule(ContinuationId(index), outer)?;
+        }
+        for edge in &state.edges {
+            if edge.axis == Navigation::Descendant || edge.through.is_some() {
+                schedule(edge.target, Some(state))?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Schedule provider reads at the first comparison that needs them.

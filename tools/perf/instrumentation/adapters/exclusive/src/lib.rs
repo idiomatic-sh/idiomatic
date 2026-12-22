@@ -13,7 +13,7 @@ use std::time::Instant;
 use thread_local::ThreadLocal;
 
 /// Disjoint stage names in report order.
-pub const STAGES: [&str; 7] = [
+pub const STAGES: [&str; 10] = [
     "parse_ms",
     "projection_ms",
     "screen_ms",
@@ -21,12 +21,21 @@ pub const STAGES: [&str; 7] = [
     "bind_ms",
     "publish_ms",
     "other_ms",
+    "pack_compile_ms",
+    "anchor_match_ms",
+    "shared_flow_ms",
 ];
 
 /// Assign each point to one stage, including canonical admission and legacy screening.
 #[must_use]
 pub fn classify_stage(point: &str) -> &'static str {
-    if point.contains("publish")
+    if point.contains("::pack_compile::") {
+        "pack_compile_ms"
+    } else if point.contains("::anchor_match::") {
+        "anchor_match_ms"
+    } else if point.contains("::shared_flow::") && !point.ends_with(".publish") {
+        "shared_flow_ms"
+    } else if point.contains("publish")
         || point.contains(".locate")
         || point.starts_with("report.")
         || point.contains("::answers::")
@@ -134,7 +143,7 @@ impl Totals {
 /// Stable ordered views of a completed profile.
 #[derive(Debug, Default)]
 pub struct Snapshot {
-    /// All seven stages, including empty ones.
+    /// All stages, including empty ones.
     pub stages: BTreeMap<&'static str, Totals>,
     /// Binding dispatch and direct rule work by canonical ordinal.
     pub rules: BTreeMap<u64, Totals>,
@@ -698,6 +707,9 @@ mod tests {
             "operators.kernel.base",
             "cross_file.evaluate.publish",
             "unknown",
+            "ryo_engine::pack_compile::service",
+            "ryo_engine::anchor_match::service",
+            "ryo_engine::shared_flow::service",
         ]
         .into_iter()
         .zip(STAGES)
@@ -706,6 +718,10 @@ mod tests {
         }
         assert_eq!(classify_stage("engine.admission"), "screen_ms");
         assert_eq!(classify_stage("bind.run"), "bind_ms");
+        assert_eq!(
+            classify_stage("ryo_engine::shared_flow::service.publish"),
+            "publish_ms"
+        );
     }
 
     #[test]

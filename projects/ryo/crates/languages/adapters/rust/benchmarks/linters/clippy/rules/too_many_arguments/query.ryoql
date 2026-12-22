@@ -3,6 +3,7 @@ match n: "fn" {
     not exists has abi { not exists has t: token string where t.matches = "Rust" },
     not exists ancestor "extern-item-list",
     not exists nearest impl | trait | "extern-block" { has token "for-kw" | "extern-kw" },
-    last has end: "param-list" | "ret-type" | "where-clause"
-} where n.capture = "(?ms)\A.*?^[ \t]*((?:pub(?:\([^)]*\))?\s+)?(?:(?:const|async|unsafe|extern\s+[^ ]+)\s+)*fn)\s";
-emit span(n,end) suppress attributes("clippy::too_many_arguments,clippy::complexity,clippy::all");
+    last has end: "param-list" | "ret-type" | "where-clause",
+    first has head: element visibility | "const-kw" | "async-kw" | "unsafe-kw" | abi | "fn-kw"
+};
+emit span(head,end) suppress attributes("clippy::too_many_arguments,clippy::complexity,clippy::all");

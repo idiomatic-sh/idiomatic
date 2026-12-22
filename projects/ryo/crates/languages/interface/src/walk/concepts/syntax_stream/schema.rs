@@ -10,6 +10,15 @@ pub enum SyntaxValue {
     Number(Integer),
     /// Textual or structural key.
     Text(String),
+    /// Floating order in the declared or default precision and the contextual binary32 order.
+    FloatOrder {
+        /// Ordinary sort key.
+        key: String,
+        /// Binary32 key inferred from a peer for unsuffixed literals.
+        inferred: Option<String>,
+        /// Explicit binary32 constraint on the peer.
+        single: bool,
+    },
     /// One value and relative source range for each member of a collection.
     Items(Vec<SyntaxItem>),
 }

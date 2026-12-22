@@ -235,6 +235,8 @@ pub(super) enum DescriptionPoint {
 pub enum SyntaxProperty {
     /// Shape independent of source positions.
     ExpressionKey,
+    /// Distinct direct comments preceding the final expression.
+    LeadingComments,
     /// Whether evaluation is free of side effects.
     ExpressionPure,
     /// Integer base.

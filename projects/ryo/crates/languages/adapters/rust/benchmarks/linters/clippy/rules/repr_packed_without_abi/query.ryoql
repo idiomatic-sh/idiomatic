@@ -1,5 +1,7 @@
-match n: struct | union {
-    has p: attr where p.matches = "^#\s*\[\s*repr\s*\([^)]*\bpacked\b",
-    not exists has abi: attr where abi.matches = "^#\s*\[\s*repr\s*\(.*\b(?:C|Rust)\b"
-} where n.capture = "(?s)((?:pub(?:\([^)]*\))?\s+)?(?:struct|union)\s+.*)$";
-emit n suppress attributes("clippy::repr_packed_without_abi,clippy::suspicious,clippy::all");
+match struct | union {
+    first has head: element visibility | "struct-kw" | "union-kw",
+    has attr { has "token-tree-meta" { has path { not exists has path, has "path-segment" { has ref: "name-ref" where ref.text = repr } }, has "token-tree" { has part: token ident where part.text = packed } } },
+    not exists has attr { has "token-tree-meta" { has path { not exists has path, has "path-segment" { has key: "name-ref" where key.text = repr } }, has "token-tree" { has abi: token ident where abi.matches = "^(C|Rust)$" } } },
+    last has tail: element "record-field-list" | semicolon
+};
+emit span(head,tail) suppress attributes("clippy::repr_packed_without_abi,clippy::suspicious,clippy::all");
