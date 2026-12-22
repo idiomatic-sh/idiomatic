@@ -3,6 +3,7 @@ use instrumentation::Off;
 use ryo_replay::{
     Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
 };
+use ryo_ryoql::pattern::types::PatternLibrary;
 use ryo_ryoql::{
     pattern::{self, interface::PatternServicePort as _, types::MatchRule},
     query_tokens::{self, types::ByteOffset},
@@ -29,8 +30,12 @@ impl ReplayCase<RecordingKit> for PatternReplay {
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        pattern::factory::new(query_tokens::factory::new(Off), state.1.clone())
-            .parse(state.0.as_str().into())
+        pattern::factory::new(
+            query_tokens::factory::new(Off),
+            PatternLibrary::default(),
+            state.1.clone(),
+        )
+        .parse(state.0.as_str().into())
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where

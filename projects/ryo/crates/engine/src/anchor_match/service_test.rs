@@ -106,3 +106,33 @@ fn counts_all_prior_siblings_per_state() {
         .collect();
     assert_eq!(hits, [(3, 0), (5, 1), (5, 2), (7, 2)]);
 }
+
+#[test]
+fn byte_predicates_and_each_captured_span_use_original_offsets() {
+    let plans = [
+        r#"match n: token word where n.matches = "^x" and n.capture = "([0-9]+)"; emit n;"#,
+        r#"match n: token word where n.excludes = "[0-9]"; emit n;"#,
+    ]
+    .map(service_test::lower);
+    let program = pack_compile::factory::new(Off)
+        .compile(&plans)
+        .expect("compile");
+    let matcher = super::factory::new(Off);
+    let mut sink = matcher.open(&program, b"  x12a34".as_slice().into());
+    sink.enter(SyntaxNode {
+        id: 0,
+        kind: 5,
+        field: 0,
+        ordinal: 0,
+        start: 2,
+        tag: 0,
+    });
+    sink.leave(8);
+    let hits: Vec<_> = sink
+        .finish()
+        .expect("balanced")
+        .iter()
+        .map(|hit| (hit.rule, hit.start, hit.end))
+        .collect();
+    assert_eq!(hits, [(0, 3, 5), (0, 6, 8)]);
+}

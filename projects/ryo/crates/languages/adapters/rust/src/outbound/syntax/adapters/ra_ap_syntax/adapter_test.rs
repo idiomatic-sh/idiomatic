@@ -23,6 +23,7 @@ use ryo_language::ElementForm;
 use ryo_language::Element;
 use ryo_language::FileSummary;
 use ryo_language::Instruments;
+use ryo_language::KindBits;
 use ryo_language::MeasurementCount;
 use ryo_language::OutcomeName;
 use ryo_language::PointName;
@@ -499,6 +500,9 @@ struct GrammarTrace {
 }
 
 impl SyntaxVisitServicePort for GrammarTrace {
+    fn token_demand(&self, _kind: KindBits) -> TokenDemand {
+        TokenDemand::WithTokens
+    }
     fn enter(&mut self, node: SyntaxNode) {
         assert_eq!(
             usize::try_from(node.id).expect("small source"),

@@ -3,8 +3,8 @@ use super::constants::{self as words, Terminal};
 use super::interface::PatternServicePort;
 use super::types::{
     CaptureName, ElementClass, MatchRule, NodeProperty, PatternAxis, PatternDefinition,
-    PatternEdge, PatternHead, PatternPath, Quantifier, StepDefinition, SuppressionCall,
-    WrapperStep, WrittenPattern, WrittenSuppression,
+    PatternEdge, PatternHead, PatternLibrary, PatternPath, Quantifier, StepDefinition,
+    SuppressionCall, WrapperStep, WrittenPattern, WrittenSuppression,
 };
 use crate::query_tokens::interface::QueryTokensServicePort;
 use crate::query_tokens::schema::QueryCursor;
@@ -16,6 +16,8 @@ use ryo_relations::cells::types::Integer;
 pub(super) struct PatternService<T, I> {
     /// Shared lexical grammar.
     tokens: T,
+    /// Imported declarations.
+    library: PatternLibrary,
     /// Parser measurements.
     instruments: I,
 }
@@ -24,9 +26,10 @@ where
     I: Instruments,
 {
     /// Bind the selected parser dependencies and instrumentation.
-    pub(super) const fn new(tokens: T, instruments: I) -> Self {
+    pub(super) const fn new(tokens: T, library: PatternLibrary, instruments: I) -> Self {
         Self {
             tokens,
+            library,
             instruments,
         }
     }
@@ -194,6 +197,15 @@ where
             return Ok(NodeProperty::StartLine(self.read_number(cursor)?));
         }
         let value = self.read_name(cursor)?;
+        if name.as_ref() == words::MATCHES.0 {
+            return Ok(NodeProperty::Matches(value));
+        }
+        if name.as_ref() == words::EXCLUDES.0 {
+            return Ok(NodeProperty::Excludes(value));
+        }
+        if name.as_ref() == words::CAPTURE.0 {
+            return Ok(NodeProperty::Capture(value));
+        }
         if name.as_ref() == words::SOURCE.0 {
             Ok(NodeProperty::Source(value))
         } else if name.as_ref() == words::TEXT.0 {
@@ -261,31 +273,61 @@ where
     }
 
     /// Read definitions and exactly one terminal projection.
-    fn read_rule(&self, cursor: &mut QueryCursor<'_>) -> Result<MatchRule, ByteOffset> {
+    fn read_rule<'a>(&'a self, cursor: &mut QueryCursor<'a>) -> Result<MatchRule, ByteOffset> {
         let mut patterns = Vec::new();
         let mut steps = Vec::new();
         loop {
-            if self.consume_keyword(cursor, words::PATTERN).is_some() {
-                let name = self.read_name(cursor)?;
-                require(cursor, Punctuation('='))?;
+            let import = self.consume_keyword(cursor, words::IMPORT);
+            let class = if self.consume_keyword(cursor, words::PATTERN).is_some() {
+                words::PATTERN
+            } else if self.consume_keyword(cursor, words::STEP).is_some() {
+                words::STEP
+            } else if import.is_some() {
+                return Err(cursor.position);
+            } else {
+                break;
+            };
+            let name = self.read_name(cursor)?;
+            let mut external;
+            let body = if import.is_some() {
+                self.read_keyword(cursor, words::FROM)?;
+                let module = self.read_name(cursor)?;
+                let source = self.library.0.get(&module).ok_or(cursor.position)?;
+                external = QueryCursor {
+                    original: source.as_ref().into(),
+                    position: 0_usize.into(),
+                };
+                self.read_keyword(&mut external, class)
+                    .map_err(|_fault| cursor.position)?;
+                if self.read_name(&mut external)? != name {
+                    return Err(cursor.position);
+                }
+                &mut external
+            } else {
+                &mut *cursor
+            };
+            require(body, Punctuation('='))?;
+            if class.0 == words::PATTERN.0 {
                 patterns.push(PatternDefinition {
                     name,
-                    body: self.read_tree(cursor)?,
+                    body: self.read_tree(body)?,
                 });
-            } else if self.consume_keyword(cursor, words::STEP).is_some() {
-                let name = self.read_name(cursor)?;
-                require(cursor, Punctuation('='))?;
-                let kind = self.read_name(cursor)?;
-                require(cursor, Punctuation('.'))?;
+            } else {
+                let kind = self.read_name(body)?;
+                require(body, Punctuation('.'))?;
                 steps.push(StepDefinition {
                     name,
                     body: WrapperStep {
                         kind,
-                        field: self.read_name(cursor)?,
+                        field: self.read_name(body)?,
                     },
                 });
-            } else {
-                break;
+            }
+            if import.is_some() {
+                require(body, Punctuation(';'))?;
+                if !<&str>::from(read_space(body)).is_empty() {
+                    return Err(cursor.position);
+                }
             }
             require(cursor, Punctuation(';'))?;
         }

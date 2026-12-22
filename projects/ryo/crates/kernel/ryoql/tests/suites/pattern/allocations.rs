@@ -1,6 +1,7 @@
 //! Check a captured byte-constrained projection.
 use dhat::{HeapStats, Profiler};
 use instrumentation::Off;
+use ryo_ryoql::pattern::types::PatternLibrary;
 use ryo_ryoql::{
     pattern::{self, interface::PatternServicePort as _},
     query_tokens,
@@ -10,7 +11,11 @@ fn allocation_budget() {
     if !crate::isolated(concat!(module_path!(), "::allocation_budget")) {
         return;
     }
-    let parser = pattern::factory::new(query_tokens::factory::new(Off), Off);
+    let parser = pattern::factory::new(
+        query_tokens::factory::new(Off),
+        PatternLibrary::default(),
+        Off,
+    );
     let _profiler = Profiler::builder().testing().build();
     let before = HeapStats::get();
     {

@@ -10,6 +10,7 @@ use ryo_engine::pack_compile::{
     interface::PackCompileServicePort as _,
     schema::{AnchorProgram, BoundCandidate},
 };
+use ryo_language::TokenDemand;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_visit::interface::SyntaxVisitServicePort as _;
 use ryo_replay::{
@@ -47,6 +48,9 @@ impl ReplayCase<RecordingKit> for AnchorMatchReplay {
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         let sessions = anchor_match::factory::new(state.2.clone());
         let mut sink = sessions.open(&state.0, state.1.as_slice().into());
+        if sink.token_demand(u16::MAX.into()) != TokenDemand::NodesOnly {
+            return Err(WalkError::Library);
+        }
         sink.enter(structural::root());
         sink.leave(u32::try_from(state.1.len()).map_err(|_err| WalkError::Library)?);
         sink.finish()

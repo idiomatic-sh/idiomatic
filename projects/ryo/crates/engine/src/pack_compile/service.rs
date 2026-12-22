@@ -5,6 +5,7 @@ use super::schema::{
     AnchorProgram, Continuation, ContinuationId, Edge, RuleBitset, ScheduleError, TagSwitch,
 };
 use instrumentation::Instruments;
+use regex::bytes::Regex;
 use rustc_hash::FxHashMap;
 use ryo_plan::pattern_plan::types::{
     CaptureMode, EdgePath, EmissionPolicy, MatchElement, MatchPlan, Navigation, StructuralMatch,
@@ -17,15 +18,12 @@ pub(super) struct PackCompileService<I> {
     instruments: I,
 }
 
-/// Intern a pattern after all child dependencies. State identity is structural.
-fn intern<'a>(
+/// Schedule the nested dependencies before assigning the parent state.
+fn dependencies<'a>(
     shape: &'a StructuralMatch,
     program: &mut AnchorProgram,
     seen: &mut FxHashMap<&'a StructuralMatch, ContinuationId>,
-) -> Result<ContinuationId, ScheduleError> {
-    if let Some(state) = seen.get(shape) {
-        return Ok(*state);
-    }
+) -> Result<Vec<Edge>, ScheduleError> {
     let mut edges = Vec::with_capacity(shape.edges.len());
     for edge in &shape.edges {
         if edge.navigation == Navigation::Nearest
@@ -69,12 +67,38 @@ fn intern<'a>(
             seal: edge.seal,
         });
     }
+    Ok(edges)
+}
+
+/// Intern a pattern after all child dependencies. State identity is structural.
+fn intern<'a>(
+    shape: &'a StructuralMatch,
+    program: &mut AnchorProgram,
+    seen: &mut FxHashMap<&'a StructuralMatch, ContinuationId>,
+) -> Result<ContinuationId, ScheduleError> {
+    if let Some(state) = seen.get(shape) {
+        return Ok(*state);
+    }
+    let edges = dependencies(shape, program, seen)?;
     let state = ContinuationId(program.code.len());
     let mut tag = None;
     let mut bytes = None;
     let mut line = None;
+    let mut required = Vec::new();
+    let mut forbidden = Vec::new();
+    let mut projection = None;
+    let expression = |word| Regex::new(word).map_err(|_error| ScheduleError::InvalidExpression);
     for test in &shape.tests {
         match test {
+            StructuralTest::Matches(word) => required.push(expression(word.as_ref())?),
+            StructuralTest::Excludes(word) => forbidden.push(expression(word.as_ref())?),
+            StructuralTest::Capture(word) => {
+                let pattern = expression(word.as_ref())?;
+                if pattern.static_captures_len() != Some(2) || projection.is_some() {
+                    return Err(ScheduleError::InvalidExpression);
+                }
+                projection = Some(pattern);
+            }
             StructuralTest::Tag(kind) if tag.is_none() => tag = Some(u16::from(*kind)),
             StructuralTest::Source(word) if bytes.is_none() => {
                 bytes = Some(word.as_ref().as_bytes());
@@ -111,6 +135,9 @@ fn intern<'a>(
         shape.capture
     };
     program.code.push(Continuation {
+        required,
+        forbidden,
+        projection,
         source: bytes.filter(|_| !edges.is_empty()).map(<[u8]>::to_vec),
         deep: false,
         used: false,

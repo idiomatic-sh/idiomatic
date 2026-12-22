@@ -1,6 +1,7 @@
 //! Structural patterns retain scope and cardinality instead of relation names.
-use crate::query_tokens::types::WordText;
+use crate::query_tokens::types::{QueryText, WordText};
 use ryo_relations::cells::types::Integer;
+use std::collections::BTreeMap;
 
 /// The source of an element's bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -31,6 +32,12 @@ pub enum Quantifier {
 /// A property of the current capture.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NodeProperty {
+    /// Regular expression on the original byte range.
+    Matches(WordText),
+    /// Reject a matching byte range.
+    Excludes(WordText),
+    /// Project the first group of each non-overlapping match.
+    Capture(WordText),
     /// Provider operator.
     Op(WordText),
     /// Exact source bytes.
@@ -170,3 +177,7 @@ pub struct StepDefinition {
     /// Wrapper shape.
     pub body: WrapperStep,
 }
+
+/// Closed catalog of standalone pattern and step declarations.
+#[derive(Clone, Debug, Default)]
+pub struct PatternLibrary(pub BTreeMap<WordText, QueryText>);

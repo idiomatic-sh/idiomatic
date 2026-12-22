@@ -1,5 +1,6 @@
 //! Structural grammar successes and refusals.
 use super::interface::PatternServicePort;
+use super::types::PatternLibrary;
 use super::types::{
     ElementClass, NodeProperty, PatternAxis, PatternHead, Quantifier, WrittenSuppression,
 };
@@ -8,7 +9,11 @@ use instrumentation::Off;
 
 #[test]
 fn retains_nested_scopes_and_policy_arguments() {
-    let parser = super::factory::new(query_tokens::factory::new(Off), Off);
+    let parser = super::factory::new(
+        query_tokens::factory::new(Off),
+        PatternLibrary::default(),
+        Off,
+    );
     check(&parser);
 }
 fn check(parser: &impl PatternServicePort) {
@@ -39,7 +44,11 @@ fn check(parser: &impl PatternServicePort) {
 
 #[test]
 fn property_binding_and_terminal_are_checked() {
-    let parser = super::factory::new(query_tokens::factory::new(Off), Off);
+    let parser = super::factory::new(
+        query_tokens::factory::new(Off),
+        PatternLibrary::default(),
+        Off,
+    );
     let rule = parser
         .parse(r#"match n: "a" | "b" where n.op = "+" and n.start_line = 2; emit n;"#.into())
         .expect("property");
@@ -55,5 +64,37 @@ fn property_binding_and_terminal_are_checked() {
     ] {
         let fault = parser.parse(source.into()).expect_err("invalid grammar");
         assert!(usize::from(fault) > 0, "{source}");
+    }
+}
+
+#[test]
+fn imported_declarations_are_typed_and_single() {
+    let mut library = PatternLibrary::default();
+    for (name, text) in [
+        ("items", "pattern leaf = item;"),
+        ("path", "step peel = wrap.inner;"),
+        ("extra", "pattern leaf = item; step x = a.b;"),
+    ] {
+        assert!(
+            library
+                .0
+                .insert(name.to_owned().into(), text.to_owned().into())
+                .is_none()
+        );
+    }
+    let parser = super::factory::new(query_tokens::factory::new(Off), library, Off);
+    let source = "import step peel from path; import pattern leaf from items; match n: root {has through(peel)* @leaf}; emit n;";
+    let rule = parser.parse(source.into()).expect("linked definitions");
+    assert_eq!((rule.steps.len(), rule.patterns.len()), (1, 1));
+    for bad in [
+        "import step leaf from items;",
+        "import pattern other from items;",
+        "import pattern leaf from extra;",
+        "import pattern leaf from absent;",
+    ] {
+        let fault = parser
+            .parse(format!("{bad} match n: root; emit n;").as_str().into())
+            .expect_err("invalid import");
+        assert!(usize::from(fault) > 0);
     }
 }

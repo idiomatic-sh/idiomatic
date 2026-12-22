@@ -424,3 +424,19 @@ fn unescaped<'a>(written: &'a str, buffer: &'a mut LiteralBuffer) -> Option<&'a 
 #[cfg(test)]
 #[path = "schemas_test.rs"]
 mod tests;
+/// Grammar productions requiring right context before the first child.
+pub(super) fn contextual(kind: SyntaxKind) -> Option<SyntaxKind> {
+    matches!(
+        kind,
+        SyntaxKind::BIN_EXPR
+            | SyntaxKind::PREFIX_EXPR
+            | SyntaxKind::RANGE_EXPR
+            | SyntaxKind::RANGE_PAT
+            | SyntaxKind::IMPL
+            | SyntaxKind::IF_EXPR
+            | SyntaxKind::FOR_EXPR
+            | SyntaxKind::WHILE_EXPR
+            | SyntaxKind::STMT_LIST
+    )
+    .then_some(kind)
+}

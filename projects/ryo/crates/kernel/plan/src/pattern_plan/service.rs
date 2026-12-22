@@ -245,11 +245,18 @@ fn resolve_shape(
         .all(|kind| usize::from(u16::from(*kind)) >= usize::from(scope.node_count));
     for test in &tree.properties {
         shape.tests.push(match test {
+            NodeProperty::Matches(word) => StructuralTest::Matches(word.clone()),
+            NodeProperty::Excludes(word) => StructuralTest::Excludes(word.clone()),
+            NodeProperty::Capture(word) if shape.capture == CaptureMode::Project => {
+                StructuralTest::Capture(word.clone())
+            }
             NodeProperty::Source(bytes) => StructuralTest::Source(bytes.clone()),
             NodeProperty::Text(bytes) if token => StructuralTest::Source(bytes.clone()),
             NodeProperty::Op(word) if !token => StructuralTest::Tag(resolve_kind(scope, word)?),
             NodeProperty::StartLine(value) => StructuralTest::Line(count(*value)?),
-            NodeProperty::Text(_) | NodeProperty::Op(_) => return Err(PatternFault::Element),
+            NodeProperty::Capture(_) | NodeProperty::Text(_) | NodeProperty::Op(_) => {
+                return Err(PatternFault::Element);
+            }
         });
     }
     for edge in &tree.edges {

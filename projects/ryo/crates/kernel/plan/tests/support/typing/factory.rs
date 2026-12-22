@@ -59,6 +59,7 @@ use ryo_ryoql::check::types::CheckCatalogs;
 use ryo_ryoql::check::types::InputChecks;
 use ryo_ryoql::check::types::ModuleChecks;
 use ryo_ryoql::expanding::interface::ExpandingServicePort;
+use ryo_ryoql::pattern::types::PatternLibrary;
 use ryo_ryoql::program_text::interface::ProgramTextServicePort;
 use ryo_ryoql::ryo_ql_syntax::interface::RyoQlSyntaxServicePort;
 
@@ -489,6 +490,6 @@ pub(crate) fn patterns(
     grammar_kit: impl Instruments,
 ) -> impl PatternPlanServicePort {
     let tokens = ryo_ryoql::query_tokens::factory::new(grammar_kit.clone());
-    let grammar = ryo_ryoql::pattern::factory::new(tokens, grammar_kit);
+    let grammar = ryo_ryoql::pattern::factory::new(tokens, PatternLibrary::default(), grammar_kit);
     ryo_plan::pattern_plan::factory::new(grammar, kit)
 }

@@ -6,7 +6,7 @@ use crate::connection::errors::WalkError;
 use crate::walk::concepts::syntax_session::interface::SyntaxSessionServicePort;
 use crate::walk::concepts::syntax_visit::interface::SyntaxVisitServicePort;
 use crate::walk::concepts::syntax_visit::schema::SyntaxNode;
-use crate::{SyntaxAcceptance, TokenDemand};
+use crate::{KindBits, SyntaxAcceptance, TokenDemand};
 
 struct DocumentGrammar(u32);
 struct DocumentSession<'a, Sink>(&'a DocumentGrammar, &'a mut Sink);
@@ -49,6 +49,9 @@ impl<Sink: SyntaxVisitServicePort> SyntaxSessionServicePort for DocumentSession<
 #[derive(Default)]
 struct Documents(Vec<u32>);
 impl SyntaxVisitServicePort for Documents {
+    fn token_demand(&self, _kind: KindBits) -> TokenDemand {
+        TokenDemand::NodesOnly
+    }
     fn enter(&mut self, node: SyntaxNode) {
         assert_eq!(
             (node.id, node.kind, node.field, node.ordinal, node.start),

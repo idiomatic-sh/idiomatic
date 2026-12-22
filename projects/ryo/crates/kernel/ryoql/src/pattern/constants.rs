@@ -52,3 +52,13 @@ pub(super) const SOURCE: Terminal = Terminal("source");
 pub(super) const LINE: Terminal = Terminal("start_line");
 /// The `span` terminal.
 pub(super) const SPAN: Terminal = Terminal("span");
+/// Positive byte pattern.
+pub(super) const MATCHES: Terminal = Terminal("matches");
+/// Negative byte pattern.
+pub(super) const EXCLUDES: Terminal = Terminal("excludes");
+/// Byte range projection.
+pub(super) const CAPTURE: Terminal = Terminal("capture");
+/// A reference to a shared definition.
+pub(super) const IMPORT: Terminal = Terminal("import");
+/// Origin of a typed definition.
+pub(super) const FROM: Terminal = Terminal("from");

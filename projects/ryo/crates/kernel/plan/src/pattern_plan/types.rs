@@ -100,6 +100,12 @@ pub struct StructuralEdge {
 /// Cost-ordered tests are selected only within a single binding.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum StructuralTest {
+    /// Match the original bytes.
+    Matches(WordText),
+    /// Exclude a byte pattern.
+    Excludes(WordText),
+    /// Emit the first group of every occurrence.
+    Capture(WordText),
     /// Operator or modifier known at entry.
     Tag(KindBits),
     /// Original source bytes.
