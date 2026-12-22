@@ -12,6 +12,7 @@ use crate::inbound::use_cases::walk::readers::fills::interface::ReaderVocabulary
 use crate::outbound::embedded::interface::EmbeddedOutboundPort;
 use crate::outbound::notes::interface::NotesOutboundPort;
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
+use crate::types::ParserRoles;
 use crate::types::WalkNotes;
 use ryo_language::Instruments;
 use ryo_language::author::concepts::decoded::interface::DecodedServicePort as Decoded;
@@ -20,8 +21,10 @@ use ryo_language::project::types::FlowRoles;
 use ryo_language::project::types::TextRoles;
 use ryo_language::walk::concepts::bound_walk::types::WalkParts;
 use ryo_language::walk::concepts::language::interface::LanguageServicePort;
+use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
 use ryo_language::walk::concepts::syntax::interface::SyntaxServicePort;
 use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort;
+use ryo_language::walk::concepts::syntax_stream::interface::SyntaxStreamServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
 
 /// Construct the worker with its caller's ports and bound readers.
@@ -78,6 +81,8 @@ pub(crate) fn new<
     parts: WalkParts<TextRoles<Words, Lookup, Cells, Source, Diagnostics, Policies>, Constructors>,
 ) -> impl WalkProviderServicePort<Instruments = I, Scratch = Q::Storage<S::Projection>>
 + EmbeddedReadersServicePort
++ SyntaxStreamServicePort
++ PolicyServicePort
 where
     Constructors: Into<(
         ParserFactory,
@@ -98,7 +103,7 @@ where
         ReadersFactory,
     )>,
     Decoder: Decoded + Clone + Send + Sync + 'static,
-    ParserFactory: FnOnce(I, Decoder, Numbered, Source, Lookup) -> S,
+    ParserFactory: FnOnce(I, Decoder, ParserRoles<Numbered, Holding>, Source, Lookup) -> S,
     LanguageFactory: FnOnce(I) -> L,
     VocabularyFactory: FnOnce(I, Cells, Lookup, Fields, fn(&Fields) -> FieldNames) -> K,
     FillsFactory: FnOnce(I, Items) -> R,
@@ -121,6 +126,7 @@ where
     Lookup: Clone,
     Cells: Clone,
     Placing: Clone,
+    Holding: Clone,
     Syntax: Clone,
     Fields: FieldsServicePort,
     Policies: Into<FlowRoles<Keys, Flow, Decoder, Vocabulary, Terms>>,
@@ -193,7 +199,7 @@ where
     );
     let placing = placing(kit());
     let holding = holding(kit(), placing.clone());
-    let numbered = numbered(kit(), placing, holding);
+    let numbered = numbered(kit(), placing, holding.clone());
     let facts = facts(syntax, kit());
     WalkProviderService::new(WalkPorts {
         buffers: buffers(kit()),
@@ -202,7 +208,13 @@ where
         fills: fills(kit(), items),
         language: language(kit()),
         views,
-        syntax: parser(kit(), decoded, numbered, source, lookup),
+        syntax: parser(
+            kit(),
+            decoded,
+            ParserRoles { numbered, holding },
+            source,
+            lookup,
+        ),
         vue: vue(kit()),
         svelte: svelte(kit()),
         notes: WalkNotes {

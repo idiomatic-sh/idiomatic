@@ -18,9 +18,17 @@ use crate::outbound::syntax::fixtures::contract as syntax_contract;
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use ryo_language::Count;
 use ryo_language::ExpressionShape;
+use ryo_language::KindBits;
+use ryo_language::SyntaxAcceptance;
 use ryo_language::author::types::{ByteSlice, ValidatedSource};
 use ryo_language::connection::errors::WalkError;
 use ryo_language::connection::types::{FieldRequest, FillDemand, WalkRequest};
+use ryo_language::walk::concepts::syntax_session::interface::SyntaxSessionServicePort as _;
+use ryo_language::walk::concepts::syntax_stream::schema::{CommentDemand, FactRequest, FileFacts};
+use ryo_language::walk::concepts::syntax_visit::{
+    interface::SyntaxVisitServicePort,
+    schema::{ChildKinds, SyntaxNode},
+};
 use ryo_language::{
     FieldCode, Position, PropertyText, TokenState, TokenText, TreeEventsServicePort as _,
     TreeReportsServicePort as _,
@@ -69,6 +77,12 @@ type Failure = ();
 
 /// Adapter-specific syntax cases, including pinned standard verification and negative control.
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("native_stream_preserves_the_grammar"),
+        word: Word::Succeeds,
+        input: || Input::Projection(native_stream_preserves_the_grammar),
+        expect: Expect::Value(String::new()),
+    },
     Case {
         name: CaseName("nodes_only_omits_leaf_collection_and_keeps_node_records"),
         word: Word::Succeeds,
@@ -185,7 +199,7 @@ fn subject(ask: Input) -> Value {
     let adapter = super::factory::new(
         QuietKit,
         ryo_language::author::concepts::decoded::factory::new(QuietKit),
-        contracts::numbered_fields(QuietKit),
+        contracts::parser_fields(QuietKit),
         crate::lib_test::wiring::source(QuietKit),
         ryo_provider_fixtures::trees(QuietKit).lookup().clone(),
     );
@@ -380,7 +394,7 @@ fn succeeds() {
     let adapter = super::factory::new(
         QuietKit,
         ryo_language::author::concepts::decoded::factory::new(QuietKit),
-        contracts::numbered_fields(QuietKit),
+        contracts::parser_fields(QuietKit),
         crate::lib_test::wiring::source(QuietKit),
         ryo_provider_fixtures::trees(QuietKit).lookup().clone(),
     );
@@ -392,7 +406,7 @@ fn succeeds() {
     let measured = super::factory::new(
         QuietKit,
         ryo_language::author::concepts::decoded::factory::new(point.worker().at_point(formatter)),
-        contracts::numbered_fields(QuietKit),
+        contracts::parser_fields(QuietKit),
         crate::lib_test::wiring::source(log.clone()),
         ryo_provider_fixtures::trees(QuietKit).lookup().clone(),
     );
@@ -416,7 +430,7 @@ fn recording_adapter(
     super::factory::new(
         log.clone(),
         ryo_language::author::concepts::decoded::factory::new(log.clone()),
-        contracts::numbered_fields(log.clone()),
+        contracts::parser_fields(log.clone()),
         reader,
         ryo_provider_fixtures::trees(QuietKit).lookup().clone(),
     )
@@ -891,4 +905,177 @@ fn incomplete_template_cannot_own_invalid_utf8_suffix() {
     assert_eq!(read.span_of(last), contracts::span(6, 7));
     assert_eq!(read.parent_of(last), 0.into());
     assert_eq!(read.span_of(0.into()), contracts::span(0, 7));
+}
+
+#[derive(Default)]
+struct Events {
+    nodes: Vec<(SyntaxNode, u32)>,
+    stack: Vec<usize>,
+    requests: usize,
+}
+
+impl SyntaxVisitServicePort for Events {
+    fn wants_fields(&self, _: KindBits) -> bool {
+        true
+    }
+    fn wants_children(&self, _: KindBits) -> bool {
+        true
+    }
+    fn wants_tag(&self, _: KindBits) -> bool {
+        true
+    }
+    fn token_demand(&self, _: KindBits) -> TokenDemand {
+        TokenDemand::WithTokens
+    }
+    fn begin_node(&mut self, _: KindBits, _: ChildKinds) -> bool {
+        true
+    }
+    fn enter(&mut self, node: SyntaxNode) {
+        assert_eq!(usize::try_from(node.id), Ok(self.nodes.len()));
+        self.stack.push(self.nodes.len());
+        self.nodes.push((node, 0));
+    }
+    fn leave(&mut self, end: u32) {
+        let at = self.stack.pop().expect("matching enter");
+        self.nodes[at].1 = end;
+    }
+    fn requests(&mut self, _: &mut Vec<FactRequest>) -> Result<CommentDemand, WalkError> {
+        assert_eq!(self.stack.len(), 0);
+        self.requests += 1;
+        Ok(CommentDemand::Requested)
+    }
+}
+
+fn native_stream_preserves_the_grammar() {
+    let log = OxcPassLog::default();
+    let adapter = recording_adapter(&log);
+    for (path, source) in [
+        ("file.js", "a + b;"),
+        ("file.jsx", "const C = <div title='value'/>;"),
+        ("file.ts", "const {x=1}=obj; function f<T>(x:T){return x;}"),
+        ("file.tsx", "const C = (p: Props) => <p>{p.name}</p>;"),
+        ("file.mts", "export { x }; for (; x; y++) {}"),
+        (
+            "file.cts",
+            "class C { static x = 1; m(@dec('x') p: string) {} }",
+        ),
+        ("file.mjs", "const t = `a${x}b`; import.meta;"),
+        ("file.cjs", "\u{feff}// raw line\r\n/* raw block */"),
+    ] {
+        check_stream(&adapter, path, source);
+    }
+    for (path, source) in [
+        ("x.ts", "let x: = 1;"),
+        ("x.js", "let x: number;"),
+        ("x.js", "`"),
+    ] {
+        let mut trace = Events::default();
+        assert_eq!(
+            native_visit(
+                &adapter,
+                &mut trace,
+                path,
+                source,
+                &mut FileFacts::default()
+            ),
+            Err(WalkError::Rejected)
+        );
+        assert_eq!(trace.requests, 0);
+    }
+}
+
+fn native_visit<Worker>(
+    worker: &Worker,
+    events: &mut Events,
+    path: &str,
+    source: &str,
+    facts: &mut FileFacts,
+) -> Result<SyntaxAcceptance, WalkError>
+where
+    Worker: SyntaxOutboundPort,
+{
+    Worker::Native::from((worker, events)).visit(
+        path.into(),
+        source.as_bytes().into(),
+        TokenDemand::WithTokens,
+        facts,
+    )
+}
+
+fn check_stream<Worker>(adapter: &Worker, path: &str, source: &str)
+where
+    Worker: SyntaxOutboundPort<Projection = OxcBuffers>
+        + SyntaxReadServicePort<OxcPassLog, Scratch = ParserScratch<OxcBuffers>>,
+{
+    let mut events = Events::default();
+    let mut facts = FileFacts::default();
+    assert_eq!(
+        native_visit(adapter, &mut events, path, source, &mut facts),
+        Ok(SyntaxAcceptance::Accepted),
+        "{path}"
+    );
+    assert_eq!(events.requests, 1);
+    if path == "file.cjs" {
+        assert_eq!(facts.comments[0].span.start, 3_u32.into());
+        let bodies: Vec<_> = facts
+            .comments
+            .iter()
+            .map(|comment| {
+                source
+                    .get(
+                        usize::try_from(u32::from(comment.body.start)).expect("start")
+                            ..usize::try_from(u32::from(comment.body.end)).expect("end"),
+                    )
+                    .expect("valid body")
+            })
+            .collect();
+        assert_eq!(bodies, [" raw line", " raw block "]);
+    }
+    let kinds = Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT);
+    let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
+    let writer = tree.projected_writer(kinds, TokenDemand::WithTokens, source.len().into());
+    syntax_contract::read(
+        adapter,
+        writer,
+        &mut adapter.scratch(),
+        &syntax_contract::request(source.as_bytes(), path),
+    )
+    .expect("valid syntax");
+    let read = writer.finished();
+    let mut order = vec![Position::from(0)];
+    assert_eq!(events.nodes.len(), usize::from(read.element_count()));
+    for (event, end) in events.nodes {
+        let at = order.pop().expect("preorder");
+        let kind = read.kind_of(at);
+        assert_eq!(event.kind, u32::from(u16::from(kind)), "{path} {event:?}");
+        assert_eq!(
+            read.span_of(at),
+            contracts::span(event.start, end),
+            "{path} {event:?}"
+        );
+        assert_eq!(
+            event.field,
+            u32::from(u16::from(read.field_of(at))),
+            "{path} {event:?}"
+        );
+        assert_eq!(
+            event.ordinal,
+            u32::from(read.ordinal_of(at)),
+            "{path} {event:?}"
+        );
+        if path == "file.cts" && syntax_types::kind_of(kind) == Kind::Node(Node::PropertyDefinition)
+        {
+            assert_eq!(
+                syntax_types::kind_of(event.tag.into()),
+                Kind::Node(Node::TSStaticKeyword)
+            );
+        }
+        if syntax_types::kind_of(kind) == Kind::Node(Node::BinaryExpression) {
+            assert_eq!(
+                syntax_types::kind_of(event.tag.into()),
+                Kind::Token(Token::Punctuator)
+            );
+        }
+        order.extend(read.children_of(at).iter().rev());
+    }
 }

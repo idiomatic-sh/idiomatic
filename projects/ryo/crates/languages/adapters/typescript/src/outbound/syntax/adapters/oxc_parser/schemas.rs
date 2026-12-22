@@ -4,13 +4,23 @@ use super::constants::{
     COMMONJS_EXTENSION, JSX_EXTENSION, MODULE_EXTENSION, PLAIN_EXTENSION,
     SCRIPT_COMMONJS_EXTENSION, SCRIPT_EXTENSION, SCRIPT_JSX_EXTENSION, SCRIPT_MODULE_EXTENSION,
 };
+use super::passes::{ExpressionKeyServicePort, ExpressionReader};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Dialect;
 use crate::domain::tokens::types::Token;
+use oxc_allocator::Allocator;
 use oxc_ast::AstKind;
+use oxc_ast::ast::Expression;
 use oxc_ast::ast::{ClassType, FunctionType};
+use oxc_ast_visit::Visit;
+use oxc_parser::Parser;
 use oxc_parser::{Kind as Lexeme, ParseOptions};
+use oxc_span::GetSpan as _;
 use oxc_span::SourceType;
+use oxc_syntax::number::{BigintBase, NumberBase};
+use ryo_language::{
+    SyntaxProperty, author::types::ByteSlice, walk::concepts::syntax_stream::schema::SyntaxValue,
+};
 
 /// Exhaustive `AstKind -> Option<Node>` conversion table keeping `From::from` compact.
 macro_rules! map_ast_kind {
@@ -389,5 +399,146 @@ pub(super) fn source_type_of(dialect: Dialect) -> SourceType {
         source
     } else {
         source.with_jsx(true)
+    }
+}
+
+/// A spelling is decoded only on a miss in the engine's candidate fact cache.
+pub(super) fn fact<'a, Reader>(
+    arena: &'a Allocator,
+    source: ByteSlice<'a>,
+    property: SyntaxProperty,
+) -> SyntaxValue
+where
+    Reader: Visit<'a> + From<&'a str> + ExpressionKeyServicePort,
+{
+    let Ok(source) = str::from_utf8(source.into()) else {
+        return SyntaxValue::Absent;
+    };
+    let Ok(expression) = Parser::new(arena, source, SourceType::tsx())
+        .with_options(parse_options())
+        .parse_expression()
+    else {
+        return SyntaxValue::Absent;
+    };
+    if expression.span().source_text(source) != source {
+        return SyntaxValue::Absent;
+    }
+    if property == SyntaxProperty::ExpressionKey {
+        let mut key = Reader::from(source);
+        key.visit_expression(&expression);
+        return SyntaxValue::Expression(key.finish());
+    }
+    let number = |value: i64| SyntaxValue::Number(value.into());
+    match (expression, property) {
+        (Expression::NumericLiteral(it), SyntaxProperty::NumericRadix) => number(match it.base {
+            NumberBase::Decimal | NumberBase::Float => 10,
+            NumberBase::Binary => 2,
+            NumberBase::Octal => 8,
+            NumberBase::Hex => 16,
+        }),
+        (Expression::NumericLiteral(it), SyntaxProperty::NumericValue) => it
+            .value
+            .to_string()
+            .parse::<i64>()
+            .map_or(SyntaxValue::Absent, number),
+        (Expression::NumericLiteral(_), SyntaxProperty::NumericWidth) => number(64),
+        (Expression::BigIntLiteral(it), SyntaxProperty::NumericRadix) => number(match it.base {
+            BigintBase::Decimal => 10,
+            BigintBase::Binary => 2,
+            BigintBase::Octal => 8,
+            BigintBase::Hex => 16,
+        }),
+        (Expression::BigIntLiteral(it), SyntaxProperty::NumericValue) => {
+            it.value.parse::<i64>().map_or(SyntaxValue::Absent, number)
+        }
+        (Expression::StringLiteral(it), SyntaxProperty::StringDecoded) => {
+            SyntaxValue::Text(it.value.to_string())
+        }
+        (Expression::TemplateLiteral(it), SyntaxProperty::StringDecoded)
+            if it.is_no_substitution_template() =>
+        {
+            it.quasis
+                .first()
+                .and_then(|it| it.value.cooked)
+                .map_or(SyntaxValue::Absent, |value| {
+                    SyntaxValue::Text(value.to_string())
+                })
+        }
+        (Expression::StringLiteral(_), SyntaxProperty::StringEscaped) => {
+            number(i64::from(source.contains('\\')))
+        }
+        (Expression::TemplateLiteral(it), SyntaxProperty::StringEscaped)
+            if it.is_no_substitution_template() =>
+        {
+            number(i64::from(source.contains('\\')))
+        }
+        (_, _) => SyntaxValue::Absent,
+    }
+}
+
+impl<'a> Visit<'a> for ExpressionReader<'a> {
+    fn enter_node(&mut self, kind: AstKind<'a>) {
+        let name = node_kind(kind).map_or("wrapper", <&'static str>::from);
+        self.shape.push('(');
+        self.shape.push_str(name);
+        let detail = match (kind, kind.identifier_name()) {
+            (AstKind::BinaryExpression(it), _) => it.operator.as_str(),
+            (AstKind::LogicalExpression(it), _) => it.operator.as_str(),
+            (AstKind::AssignmentExpression(it), _) => it.operator.as_str(),
+            (AstKind::UnaryExpression(it), _) => it.operator.as_str(),
+            (AstKind::UpdateExpression(it), _) => {
+                self.shape.push(if it.prefix { 'p' } else { 's' });
+                it.operator.as_str()
+            }
+            (AstKind::NumericLiteral(it), _) => {
+                self.shape.push_str(":number:");
+                self.shape.push_str(&it.value.to_bits().to_string());
+                return;
+            }
+            (AstKind::BigIntLiteral(it), _) => {
+                self.shape.push_str(":bigint");
+                it.value.as_str()
+            }
+            (AstKind::StringLiteral(it), _) => {
+                self.shape.push_str(":string");
+                it.value.as_str()
+            }
+            (AstKind::StaticMemberExpression(it), _) if it.optional => "?.",
+            (AstKind::ComputedMemberExpression(it), _) => {
+                if it.optional {
+                    "?.[]"
+                } else {
+                    "[]"
+                }
+            }
+            (AstKind::PrivateFieldExpression(it), _) if it.optional => "?.#",
+            (AstKind::ObjectProperty(it), _) if it.computed => "[]",
+            (AstKind::ArrowFunctionExpression(it), _) if it.r#async => "async",
+            (AstKind::Function(it), _) => match (it.r#async, it.generator) {
+                (true, true) => "async*",
+                (true, false) => "async",
+                (false, true) => "*",
+                (false, false) => "",
+            },
+            (AstKind::CallExpression(it), _) if it.optional => "?.",
+            (
+                AstKind::BooleanLiteral(_)
+                | AstKind::RegExpLiteral(_)
+                | AstKind::TemplateElement(_)
+                | AstKind::PrivateIdentifier(_)
+                | AstKind::JSXText(_)
+                | AstKind::JSXIdentifier(_),
+                _,
+            ) => kind.span().source_text(self.source),
+            (_, Some(id)) => id.as_str(),
+            (_, None) => "",
+        };
+        self.shape.push(':');
+        self.shape.push_str(&detail.len().to_string());
+        self.shape.push(':');
+        self.shape.push_str(detail);
+    }
+    fn leave_node(&mut self, _: AstKind<'a>) {
+        self.shape.push(')');
     }
 }

@@ -1,6 +1,7 @@
 //! The contracts of the language over its own ports, for this provider's own unit tests.
 use super::contract::{QuietKit, RelationProbe};
 use crate::domain::catalogs::interface::CatalogsServicePort;
+use crate::domain::field_holding::interface::FieldHoldingServicePort;
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::{ReferenceFact, SemanticFacts, TypeScriptFile};
 use crate::domain::links::types::Linked;
@@ -15,6 +16,7 @@ use crate::domain::syntax_reading::interface::SyntaxReadingServicePort;
 use crate::domain::syntax_reading::types::WordSink;
 use crate::domain::tokens::types::Token;
 use crate::inbound::use_cases::walk::readers::fills::interface::EmbeddedReadersServicePort;
+use crate::types::ParserRoles;
 use ryo_language::ByteSpan;
 
 use ryo_language::Count;
@@ -539,13 +541,25 @@ where
 }
 
 /// Bind child placement and holder classification once for the worker.
-pub(crate) fn numbered_fields<I>(instruments: I) -> impl NumberedFieldsServicePort<Instruments = I>
+pub(crate) fn parser_fields<I>(
+    instruments: I,
+) -> ParserRoles<
+    impl NumberedFieldsServicePort<Instruments = I>,
+    impl FieldHoldingServicePort<Instruments = I>,
+>
 where
     I: Instruments,
 {
     let placing = crate::domain::field_placing::factory::new(instruments.clone());
     let holding = crate::domain::field_holding::factory::new(instruments.clone(), placing.clone());
-    crate::domain::numbered_fields::factory::new(instruments, placing, holding)
+    ParserRoles {
+        numbered: crate::domain::numbered_fields::factory::new(
+            instruments,
+            placing,
+            holding.clone(),
+        ),
+        holding,
+    }
 }
 
 /// Construct the normal catalog resolver for manifest adapter checks.

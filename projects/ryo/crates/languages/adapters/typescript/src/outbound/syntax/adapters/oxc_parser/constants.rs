@@ -79,3 +79,54 @@ pub(super) const DEBUG_FIELD_ALLOCATOR_CAPACITY: &str = "allocator_capacity";
 /// Base synthetic local position for lazily parsed regex pattern nodes (high-bit disjoint from
 /// `FileColumns` element positions `0..element_count` and diagnostics `0x8000_0000..`).
 pub(super) const PATTERN_ELEMENT_BASE: u32 = 0xC000_0000_u32;
+
+/// Catalog spelling for `implicit-return`.
+pub(super) const IMPLICIT_RETURN: &str = "implicit-return";
+
+/// Catalog spelling for `return`.
+pub(super) const RETURN: &str = "return";
+
+/// Catalog spelling for `throw`.
+pub(super) const THROW: &str = "throw";
+
+/// Catalog spelling for `break`.
+pub(super) const BREAK: &str = "break";
+
+/// Catalog spelling for `continue`.
+pub(super) const CONTINUE: &str = "continue";
+
+/// Catalog spelling for `unreachable`.
+pub(super) const UNREACHABLE: &str = "unreachable";
+
+/// Catalog spelling for `fallthrough`.
+pub(super) const FALLTHROUGH: &str = "fallthrough";
+
+/// Catalog spelling for `read`.
+pub(super) const READ: &str = "read";
+
+/// Catalog spelling for `declaration`.
+pub(super) const DECLARATION: &str = "declaration";
+
+/// Catalog spelling for `parameter`.
+pub(super) const PARAMETER: &str = "parameter";
+
+/// Catalog spelling for `function`.
+pub(super) const FUNCTION: &str = "function";
+
+/// Catalog spelling for `import`.
+pub(super) const IMPORT: &str = "import";
+
+/// Catalog spelling for `class`.
+pub(super) const CLASS: &str = "class";
+
+/// Catalog spelling for `catch`.
+pub(super) const CATCH: &str = "catch";
+
+/// Catalog spelling for `enum`.
+pub(super) const ENUM: &str = "enum";
+
+/// Catalog spelling for `interface`.
+pub(super) const INTERFACE: &str = "interface";
+
+/// Catalog spelling for `variable`.
+pub(super) const VARIABLE: &str = "variable";

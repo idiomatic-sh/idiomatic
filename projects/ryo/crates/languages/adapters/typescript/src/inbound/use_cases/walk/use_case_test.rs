@@ -573,7 +573,7 @@ fn mixed_hosts() -> Result<Outcome, WalkError> {
         oxc_parser::factory::new(
             WalkQuietInstruments,
             ryo_language::author::concepts::decoded::factory::new(WalkQuietInstruments),
-            crate::fixtures::contracts::numbered_fields(WalkQuietInstruments),
+            crate::fixtures::contracts::parser_fields(WalkQuietInstruments),
             crate::lib_test::wiring::source(WalkQuietInstruments),
             ryo_provider_fixtures::trees(QuietKit).lookup().clone(),
         ),
@@ -931,7 +931,7 @@ fn probe_lazy_walk(source: &str, relations: &[Relation]) -> Result<Outcome, Walk
     let syntax = oxc_parser::factory::new(
         kit.clone(),
         ryo_language::author::concepts::decoded::factory::new(kit.clone()),
-        crate::fixtures::contracts::numbered_fields(kit.clone()),
+        crate::fixtures::contracts::parser_fields(kit.clone()),
         crate::lib_test::wiring::source(kit.clone()),
         ryo_provider_fixtures::trees(kit.clone()).lookup().clone(),
     );
