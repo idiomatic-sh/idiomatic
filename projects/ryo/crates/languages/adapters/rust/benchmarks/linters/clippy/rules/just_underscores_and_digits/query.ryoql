@@ -1,4 +1,4 @@
-pattern digits = n: name where n.matches = "^(?:r#)?_[0-9_]+$";
+pattern digits = name { has n: token ident where n.matches = "^(?:r#)?_[0-9_]+$" };
 match "let-stmt" | "match-arm" {
     pat: p: _ { not exists has token at, contains "ident-pat" { name: @digits } , not exists contains token pipe },
     nearest owner: "fn" | const | static { has "param-list", has body: "block-expr" }, not exists ancestor trait

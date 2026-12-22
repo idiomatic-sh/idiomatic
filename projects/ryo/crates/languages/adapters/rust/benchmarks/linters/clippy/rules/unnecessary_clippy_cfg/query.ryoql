@@ -1,5 +1,5 @@
 pattern lint = "token-tree-meta" {
-    has path { has "path-segment" { has id: "name-ref" where id.matches = "^(allow|warn|deny|expect|forbid)$" } }
+    has path { has "path-segment" { has "name-ref" { has id: token ident where id.matches = "^(allow|warn|deny|expect|forbid)$" } } }
 };
 pattern directive = attr {
     has "cfg-attr-meta" {

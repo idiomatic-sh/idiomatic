@@ -489,7 +489,16 @@ pub(crate) fn patterns(
     kit: impl Instruments,
     grammar_kit: impl Instruments,
 ) -> impl PatternPlanServicePort {
+    patterns_with_library(kit, grammar_kit, PatternLibrary::default())
+}
+
+/// Bind the structural grammar with the caller's imported declarations.
+pub(crate) fn patterns_with_library(
+    kit: impl Instruments,
+    grammar_kit: impl Instruments,
+    library: PatternLibrary,
+) -> impl PatternPlanServicePort {
     let tokens = ryo_ryoql::query_tokens::factory::new(grammar_kit.clone());
-    let grammar = ryo_ryoql::pattern::factory::new(tokens, PatternLibrary::default(), grammar_kit);
+    let grammar = ryo_ryoql::pattern::factory::new(tokens, library, grammar_kit);
     ryo_plan::pattern_plan::factory::new(grammar, kit)
 }

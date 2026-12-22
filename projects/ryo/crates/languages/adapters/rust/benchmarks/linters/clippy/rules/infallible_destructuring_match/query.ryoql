@@ -8,7 +8,7 @@ match "let-stmt" {
             has "match-arm" {
                 pat: "tuple-struct-pat" {
                     has path { not exists contains token "self-type-kw" },
-                    contains "ident-pat" { name: a: name where a.excludes = "^[A-Z]" }
+                    contains "ident-pat" { name: name { has a: token ident where a.excludes = "^[A-Z]" } }
                 },
                 expr: through(peel)* b: "path-expr" { has path { not exists has path } }
             }
@@ -26,7 +26,7 @@ match "let-stmt" {
             has "match-arm" {
                 pat: "tuple-struct-pat" {
                     has path { not exists contains token "self-type-kw" },
-                    contains "ident-pat" { name: a: name where a.excludes = "^[A-Z]" }
+                    contains "ident-pat" { name: name { has a: token ident where a.excludes = "^[A-Z]" } }
                 },
                 expr: "block-expr" { not exists has token "unsafe-kw", not exists contains "expr-stmt" | "let-stmt", contains "stmt-list" { not exists statements: _, "tail-expr": through(peel)* b: "path-expr" { has path { not exists has path } } } }
             }

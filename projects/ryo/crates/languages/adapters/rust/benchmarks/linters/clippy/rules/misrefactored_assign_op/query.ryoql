@@ -1,12 +1,12 @@
 import step peel from "rust/clippy/peel";
 match n: "bin-expr" {
-    lhs: a: _, op: outer: token pluseq | minuseq | stareq | slasheq | percenteq | ampeq | pipeeq | careteq | shleq | shreq where outer.capture = "^([-+*/%&|^]|<<|>>)=$",
+    lhs: a: _, op: outer: token pluseq | minuseq | stareq | slasheq | percenteq | ampeq | pipeeq | careteq | shleq | shreq,
     rhs: through(peel)* "bin-expr" { lhs: operand: _, op: inner: token plus | minus | star | slash | percent | amp | pipe | caret | shl | shr }
-} where outer.text = inner.text and a.expression_key = operand.expression_key and a.expression_pure = 1;
+} where strip_suffix(outer.text, "=") = inner.text and a.expression_key = operand.expression_key and a.expression_pure = 1;
 emit n suppress attributes("clippy::misrefactored_assign_op,clippy::suspicious,clippy::all");
 
 match n: "bin-expr" {
-    lhs: a: _, op: outer: token pluseq | minuseq | stareq | slasheq | percenteq | ampeq | pipeeq | careteq | shleq | shreq where outer.capture = "^([+*&|^])=$",
+    lhs: a: _, op: outer: token pluseq | stareq | ampeq | pipeeq | careteq,
     rhs: through(peel)* "bin-expr" { rhs: operand: _, op: inner: token plus | minus | star | slash | percent | amp | pipe | caret | shl | shr }
-} where outer.text = inner.text and a.expression_key = operand.expression_key and a.expression_pure = 1;
+} where strip_suffix(outer.text, "=") = inner.text and a.expression_key = operand.expression_key and a.expression_pure = 1;
 emit n suppress attributes("clippy::misrefactored_assign_op,clippy::suspicious,clippy::all");

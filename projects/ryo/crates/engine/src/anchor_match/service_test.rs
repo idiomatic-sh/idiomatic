@@ -21,7 +21,7 @@ fn closes_correlated_reductions_and_emits_captured_children() {
     let program = pack_compile::factory::new(Off)
         .compile(&plans)
         .expect("compile");
-    let matcher = super::factory::new(Off);
+    let matcher = super::factory::new(super::concepts::transitions::factory::new(Off), Off);
     let sink = matcher.open(&program, b"a\nb".as_slice().into());
     check(sink);
 }
@@ -74,7 +74,7 @@ fn check(mut sink: impl AnchorSinkServicePort) {
 #[test]
 fn refuses_unbalanced_stream() {
     let program = pack_compile::factory::new(Off).compile(&[]).expect("empty");
-    let matcher = super::factory::new(Off);
+    let matcher = super::factory::new(super::concepts::transitions::factory::new(Off), Off);
     let mut sink = matcher.open(&program, b"".as_slice().into());
     sink.leave(0);
     assert!(matches!(sink.finish(), Err(WalkError::Library)));
@@ -90,7 +90,7 @@ fn counts_all_prior_siblings_per_state() {
     let program = pack_compile::factory::new(Off)
         .compile(&plans)
         .expect("compile");
-    let matcher = super::factory::new(Off);
+    let matcher = super::factory::new(super::concepts::transitions::factory::new(Off), Off);
     let mut sink = matcher.open(&program, b"".as_slice().into());
     let node = |id, kind| SyntaxNode {
         id,
@@ -126,7 +126,7 @@ fn byte_predicates_and_each_captured_span_use_original_offsets() {
     let program = pack_compile::factory::new(Off)
         .compile(&plans)
         .expect("compile");
-    let matcher = super::factory::new(Off);
+    let matcher = super::factory::new(super::concepts::transitions::factory::new(Off), Off);
     let mut sink = matcher.open(&program, b"  x12a34".as_slice().into());
     sink.enter(SyntaxNode {
         id: 0,
@@ -157,7 +157,7 @@ fn wildcard_paths_stop_at_the_first_broken_wrapper() {
     let program = pack_compile::factory::new(Off)
         .compile(&plans)
         .expect("paths");
-    let matcher = super::factory::new(Off);
+    let matcher = super::factory::new(super::concepts::transitions::factory::new(Off), Off);
     let mut sink = matcher.open(&program, b"".as_slice().into());
     for (id, kind, field) in [
         (0, 0, 0),
@@ -188,4 +188,91 @@ fn wildcard_paths_stop_at_the_first_broken_wrapper() {
         .collect();
     hits.sort_unstable();
     assert_eq!(hits, [(0, 1), (0, 2), (0, 3), (1, 5)]);
+}
+
+#[test]
+fn skipped_scopes_preserve_sibling_boundaries_and_descendant_subscriptions() {
+    let plans = [
+        "match root {contains x: item}; emit x;",
+        "match root {has x: item}; emit x;",
+        "match x: item {after item}; emit x;",
+    ]
+    .map(service_test::lower);
+    let program = pack_compile::factory::new(Off)
+        .compile(&plans)
+        .expect("paths");
+    let matcher = super::factory::new(super::concepts::transitions::factory::new(Off), Off);
+    let mut sink = matcher.open(&program, b"".as_slice().into());
+    let node = |id, kind| SyntaxNode {
+        id,
+        kind,
+        field: 0,
+        ordinal: id,
+        significant: id,
+        start: 0,
+        tag: 0,
+    };
+    sink.enter(node(0, 0));
+    sink.enter(node(1, 2));
+    sink.leave(0);
+    sink.enter(node(2, 3));
+    sink.enter(node(3, 3));
+    for id in [4, 5] {
+        sink.enter(node(id, 2));
+        sink.leave(0);
+    }
+    sink.leave(0);
+    sink.leave(0);
+    sink.leave(0);
+    let mut hits: Vec<_> = sink
+        .finish()
+        .expect("balanced")
+        .into_iter()
+        .map(|hit| (hit.rule, hit.bindings[0].id))
+        .collect();
+    hits.sort_unstable();
+    assert_eq!(hits, [(0, 1), (0, 4), (0, 5), (1, 1), (2, 5)]);
+}
+
+#[test]
+fn following_sibling_demand_is_local_to_the_direct_parent() {
+    let plans = [
+        "match x: item {parent list, next gap}; emit x;",
+        "match x: item {parent list, before gap}; emit x;",
+    ]
+    .map(service_test::lower);
+    let program = pack_compile::factory::new(Off)
+        .compile(&plans)
+        .expect("paths");
+    let matcher = super::factory::new(super::concepts::transitions::factory::new(Off), Off);
+    let mut sink = matcher.open(&program, b"".as_slice().into());
+    let node = |id, kind| SyntaxNode {
+        id,
+        kind,
+        field: 0,
+        ordinal: id,
+        significant: id,
+        start: 0,
+        tag: 0,
+    };
+    sink.enter(node(0, 1));
+    sink.enter(node(1, 3));
+    for (id, kind) in [(2, 2), (3, 4)] {
+        sink.enter(node(id, kind));
+        sink.leave(0);
+    }
+    sink.leave(0);
+    for (id, kind) in [(4, 2), (5, 2), (6, 4), (7, 2)] {
+        sink.enter(node(id, kind));
+        sink.leave(0);
+    }
+    sink.leave(0);
+    let mut hits: Vec<_> = sink
+        .finish()
+        .expect("balanced")
+        .into_iter()
+        .map(|hit| (hit.rule, hit.bindings[0].id))
+        .collect();
+    hits.sort_unstable();
+    assert_eq!(hits, [(0, 5), (1, 4), (1, 5)]);
 }

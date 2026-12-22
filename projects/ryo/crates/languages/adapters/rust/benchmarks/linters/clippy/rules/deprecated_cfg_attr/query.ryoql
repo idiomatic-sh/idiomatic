@@ -3,7 +3,7 @@ match n: attr {
     has "cfg-attr-meta" {
         has atom: "cfg-atom" where atom.text = rustfmt,
         count(has "path-meta" | "token-tree-meta" | "key-value-meta" | "unsafe-meta" | "cfg-meta" | "cfg-attr-meta") = 1,
-        has "path-meta" { has path { has "path-segment" { has id: "name-ref" where id.matches = "^(rustfmt_skip|skip)$" } } }
+        has "path-meta" { has path { has "path-segment" { has "name-ref" { has id: token ident where id.matches = "^(rustfmt_skip|skip)$" } } } }
     }
 };
 emit n suppress attributes("clippy::deprecated_cfg_attr,clippy::complexity,clippy::all");

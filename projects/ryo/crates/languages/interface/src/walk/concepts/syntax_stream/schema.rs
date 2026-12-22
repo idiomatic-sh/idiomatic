@@ -14,13 +14,23 @@ pub enum SyntaxValue {
     FloatOrder {
         /// Ordinary sort key.
         key: String,
-        /// Binary32 key inferred from a peer for unsuffixed literals.
-        inferred: Option<String>,
-        /// Explicit binary32 constraint on the peer.
-        single: bool,
+        /// Rounding constraints to apply when comparing operands.
+        precision: FloatPrecision,
     },
     /// One value and relative source range for each member of a collection.
     Items(Vec<SyntaxItem>),
+}
+
+/// Precision of a floating literal, including the alternate order for a
+/// literal whose type is determined by its peer.
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub enum FloatPrecision {
+    /// A binary32 literal.
+    Single,
+    /// A binary64 literal.
+    Double,
+    /// The alternate ordering key when the peer requires binary32.
+    Inferred(String),
 }
 
 /// A policy observes a range without permission to replace it.

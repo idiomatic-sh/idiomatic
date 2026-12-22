@@ -2,7 +2,7 @@ import pattern item from "rust/clippy/item";
 match module {
     not exists after module { has attr { has "cfg-meta" { has previousKey: "cfg-atom" where previousKey.text = test } } },
     not exists has attr { has "token-tree-meta" {
-        has path { has "path-segment" { has id: "name-ref" where id.matches = "^(allow|expect)$" } },
+        has path { has "path-segment" { has "name-ref" { has id: token ident where id.matches = "^(allow|expect)$" } } },
         has "token-tree" { has level: token ident where level.matches = "^(warnings|all|style|items_after_test_module)$" }
     } },
     has attr { has "cfg-meta" { has testKey: "cfg-atom" where testKey.text = test } },
@@ -11,6 +11,6 @@ match module {
     has "item-list" {not exists has attr { has "token-tree-meta" { has path { not exists has path, has "path-segment" { has ref: "name-ref" where ref.text = allow } } } }},
     first before later: "fn" | struct | enum | use | trait | impl | const | static | "type-alias",
     not exists before module | "macro-call",
-    not exists before @item { has attr { has "path-meta" | "token-tree-meta" { has path { has "path-segment" { has laterKey: "name-ref" where laterKey.matches = "^(test|derive|allow)$" } } } } }
+    not exists before @item { has attr { has "path-meta" | "token-tree-meta" { has path { has "path-segment" { has "name-ref" { has laterKey: token ident where laterKey.matches = "^(test|derive|allow)$" } } } } } }
 };
 emit span(h,n) suppress attributes("clippy::items_after_test_module,clippy::style,clippy::all", later);

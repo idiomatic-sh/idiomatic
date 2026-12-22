@@ -45,7 +45,7 @@ impl ReplayCase<RecordingKit> for SharedFlowReplay {
         shared_flow::factory::new(
             &Document,
             &Whole,
-            anchor_match::factory::new(Off),
+            anchor_match::factory::new(anchor_match::concepts::transitions::factory::new(Off), Off),
             state.2.clone(),
         )
         .execute(&state.0, "src/lib.rs".into(), state.1.as_slice().into())

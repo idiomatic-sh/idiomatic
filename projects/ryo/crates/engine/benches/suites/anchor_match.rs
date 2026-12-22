@@ -3,7 +3,7 @@ use crate::structural;
 use instrumentation::Off;
 use ryo_engine::anchor_match::{
     self,
-    interface::{AnchorMatchServicePort as _, AnchorSinkServicePort as _},
+    interface::{AnchorMatchServicePort, AnchorSinkServicePort as _},
 };
 use ryo_engine::pack_compile::{
     self,
@@ -17,9 +17,13 @@ use ryo_replay::{
     Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
 };
 /// One independently selected service replay.
-pub(crate) struct AnchorMatchReplay;
-impl ReplayCase<RecordingKit> for AnchorMatchReplay {
-    const OPERATION: OperationId = OperationId::new("engine.anchor_match");
+pub(crate) struct AnchorMatchReplay<const TRANSITIONS: bool>;
+impl<const TRANSITIONS: bool> ReplayCase<RecordingKit> for AnchorMatchReplay<TRANSITIONS> {
+    const OPERATION: OperationId = OperationId::new(if TRANSITIONS {
+        "engine.transitions"
+    } else {
+        "engine.anchor_match"
+    });
     type Prepared = (AnchorProgram, Vec<u8>, RecordingKit);
     type Expected = usize;
     type Output<'a> = Result<Vec<AnchorHit>, WalkError>;
@@ -46,14 +50,23 @@ impl ReplayCase<RecordingKit> for AnchorMatchReplay {
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        let sessions = anchor_match::factory::new(state.2.clone());
-        let mut sink = sessions.open(&state.0, state.1.as_slice().into());
-        if sink.token_demand(u16::MAX.into()) != TokenDemand::NodesOnly {
-            return Err(WalkError::Library);
+        if TRANSITIONS {
+            visit(
+                state,
+                &anchor_match::factory::new(
+                    anchor_match::concepts::transitions::factory::new(state.2.clone()),
+                    Off,
+                ),
+            )
+        } else {
+            visit(
+                state,
+                &anchor_match::factory::new(
+                    anchor_match::concepts::transitions::factory::new(Off),
+                    state.2.clone(),
+                ),
+            )
         }
-        sink.enter(structural::root());
-        sink.leave(u32::try_from(state.1.len()).map_err(|_err| WalkError::Library)?);
-        sink.finish()
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
@@ -69,4 +82,18 @@ impl ReplayCase<RecordingKit> for AnchorMatchReplay {
             },
         );
     }
+}
+
+/// Record just the selected component during the same traversal.
+fn visit(
+    state: &(AnchorProgram, Vec<u8>, RecordingKit),
+    sessions: &impl AnchorMatchServicePort,
+) -> Result<Vec<AnchorHit>, WalkError> {
+    let mut sink = sessions.open(&state.0, state.1.as_slice().into());
+    if sink.token_demand(u16::MAX.into()) != TokenDemand::NodesOnly {
+        return Err(WalkError::Library);
+    }
+    sink.enter(structural::root());
+    sink.leave(u32::try_from(state.1.len()).map_err(|_err| WalkError::Library)?);
+    sink.finish()
 }

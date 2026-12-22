@@ -52,6 +52,8 @@ pub(crate) struct Continuation {
     pub(crate) kinds: Vec<u32>,
     /// Whether this terminal waits for an enclosing or following close.
     pub(crate) delayed: bool,
+    /// Minimum number of prior witnesses needed by any viable match.
+    pub(crate) minimum_history: usize,
     /// Required and forbidden patterns over the selected slice.
     pub(crate) required: Vec<Regex>,
     /// Patterns which exclude the node.
@@ -60,6 +62,8 @@ pub(crate) struct Continuation {
     pub(crate) projection: Option<Regex>,
     /// A direct transition can observe the next child.
     pub(crate) children: u64,
+    /// Edge slots that install descendant subscriptions.
+    pub(crate) descendant_slots: Vec<usize>,
     /// Child windows.
     pub(crate) edges: Vec<Edge>,
     /// Number of captures in a complete binding.
@@ -82,13 +86,22 @@ pub(crate) struct Continuation {
     pub(crate) emit: RuleBitset,
 }
 
+/// Nonempty intersection word in a kind or tag branch.
+#[derive(Clone, Debug)]
+pub(crate) struct DispatchWord {
+    /// Offset in the enabled-state bitset.
+    pub(crate) index: usize,
+    /// States accepting this kind and operator.
+    pub(crate) bits: u64,
+}
+
 /// Operator dispatch at entry.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct TagSwitch {
     /// Unconstrained arms.
-    pub(crate) any: RuleBitset,
+    pub(crate) any: Vec<DispatchWord>,
     /// Provider tags.
-    pub(crate) exact: BTreeMap<u16, RuleBitset>,
+    pub(crate) exact: BTreeMap<u16, Vec<DispatchWord>>,
 }
 
 /// Dense provider kind dispatch.
@@ -106,8 +119,8 @@ pub struct AnchorProgram {
     pub(crate) leaves: bool,
     /// Kinds reachable independently of the parent.
     pub(crate) starts: Vec<bool>,
-    /// Sibling target kinds required only below a positive ancestor.
-    pub(crate) scopes: Vec<Vec<usize>>,
+    /// Kind and state pairs enabled only inside a particular scope.
+    pub(crate) scopes: Vec<Vec<(usize, ContinuationId)>>,
     /// Entry decisions.
     pub(crate) enter: KindSwitch,
     /// Continuations indexed by their canonical state.

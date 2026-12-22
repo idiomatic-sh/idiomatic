@@ -1,5 +1,5 @@
 import step peel from "rust/clippy/peel";
-match "range-expr" { start: n: "paren-expr" { expr: through(peel)* v: literal where v.excludes = "^[0-9][0-9_]*(?:\.[0-9_]*|[eE][+-]?[0-9_]+)$" } };
+match "range-expr" { start: n: "paren-expr" { expr: through(peel)* literal { not exists has v: token "float-number" where v.matches = "^[0-9][0-9_]*(?:\.[0-9_]*|[eE][+-]?[0-9_]+)$" } } };
 emit n suppress attributes("clippy::needless_parens_on_range_literals,clippy::style,clippy::all");
 
 match "range-expr" { end: n: "paren-expr" { expr: through(peel)* literal } };

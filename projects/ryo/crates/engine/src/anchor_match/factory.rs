@@ -1,8 +1,12 @@
 //! Bind a recorder for all file-local matches.
+use super::concepts::transitions::interface::TransitionsServicePort;
 use super::interface::AnchorMatchServicePort;
 use super::service::AnchorMatchService;
 use instrumentation::Instruments;
 /// Select a visitor factory shared by all sources in a worker.
-pub fn new(instruments: impl Instruments) -> impl AnchorMatchServicePort {
-    AnchorMatchService::new(instruments)
+pub fn new(
+    transitions: impl TransitionsServicePort,
+    instruments: impl Instruments,
+) -> impl AnchorMatchServicePort {
+    AnchorMatchService::new(instruments, transitions)
 }

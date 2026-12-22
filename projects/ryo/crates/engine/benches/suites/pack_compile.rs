@@ -52,7 +52,10 @@ impl ReplayCase<RecordingKit> for PackCompileReplay {
         Self::Prepared: 'a,
     {
         let correct = {
-            let sessions = anchor_match::factory::new(Off);
+            let sessions = anchor_match::factory::new(
+                anchor_match::concepts::transitions::factory::new(Off),
+                Off,
+            );
             let actual = actual
                 .0
                 .map_err(|_err| WalkError::Library)

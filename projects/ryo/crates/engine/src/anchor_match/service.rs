@@ -1,10 +1,13 @@
 //! A nested-word transducer. The stack retains only active decisions,
 //! scoped reductions and projected captures.
+use super::concepts::transitions::interface::TransitionsServicePort;
 use super::interface::{AnchorMatchServicePort, AnchorSinkServicePort};
-use super::schema::{AnchorFrame, AnchorTraversal, Arena, LiveMatch, WaitingMatch, Witnesses};
-use super::schema::{MatchedSibling, Subscription, accepts, direct, witness};
+use super::schema::{
+    AnchorEntry, AnchorFrame, AnchorTraversal, Arena, LiveMatch, WaitingMatch, Witnesses,
+};
+use super::schema::{Subscription, Subscriptions, WitnessDelivery};
 use crate::pack_compile::schema::{AnchorHit, AnchorProgram, Capture, Continuation, RuleBitset};
-use crate::pack_compile::schema::{ContinuationId, Retention};
+
 use instrumentation::Instruments;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
@@ -16,7 +19,9 @@ use ryo_table::table::types::Count;
 use std::cell::RefCell;
 
 /// Matcher bound to a single file.
-pub(super) struct AnchorSinkWriter<'a, I> {
+pub(super) struct AnchorSinkWriter<'a, I, T> {
+    /// Indexed transition program.
+    transitions: &'a T,
     /// Worker storage returned after a balanced visit.
     pool: &'a RefCell<Arena>,
     /// Current file and nested continuations.
@@ -25,6 +30,8 @@ pub(super) struct AnchorSinkWriter<'a, I> {
     instruments: I,
 }
 
+/// Number of open scopes.
+type StackDepth = usize;
 /// A local continuation is viable.
 type Reachable = bool;
 
@@ -52,6 +59,7 @@ fn seal_scope(
     product: &mut Vec<Capture>,
     emitted: &mut Vec<AnchorHit>,
     frame: &mut AnchorFrame,
+    reductions: &mut [Vec<Vec<Witnesses>>],
 ) -> Result<(), WalkError> {
     for mut waiting in frame.pending.drain(..) {
         let code = program
@@ -90,6 +98,7 @@ fn seal_scope(
             combine(code, &waiting.active, &mut waiting.bindings, product);
             emit(&code.emit, code.width, &waiting.bindings, emitted)?;
         }
+        recycle(waiting.active, reductions);
     }
     Ok(())
 }
@@ -220,6 +229,7 @@ fn emit(
 }
 
 /// Return a complete set of reduction slots to its width class.
+#[inline]
 fn recycle(active: LiveMatch, pool: &mut [Vec<Vec<Witnesses>>]) {
     if !active.edges.is_empty()
         && let Some(free) = pool.get_mut(active.edges.len())
@@ -228,7 +238,17 @@ fn recycle(active: LiveMatch, pool: &mut [Vec<Vec<Witnesses>>]) {
     }
 }
 
+/// The prefix back to the last newline contains only indentation.
+fn line_head(prefix: &SourceBytes) -> Reachable {
+    prefix
+        .iter()
+        .rev()
+        .take_while(|&&byte| byte != b'\n')
+        .all(u8::is_ascii_whitespace)
+}
+
 /// Evaluate source tests after the local child reductions succeed.
+#[inline]
 fn accepts_local(
     code: &Continuation,
     active: &LiveMatch,
@@ -254,7 +274,9 @@ fn accepts_local(
         && !code.forbidden.iter().any(|test| test.is_match(bytes))
 }
 
-impl<I: Instruments> SyntaxVisitServicePort for AnchorSinkWriter<'_, I> {
+impl<I: Instruments, T: TransitionsServicePort> SyntaxVisitServicePort
+    for AnchorSinkWriter<'_, I, T>
+{
     fn token_demand(&self, kind: KindBits) -> TokenDemand {
         let sink = &self.traversal;
         let index = usize::from(u16::from(kind));
@@ -263,7 +285,7 @@ impl<I: Instruments> SyntaxVisitServicePort for AnchorSinkWriter<'_, I> {
             .enter
             .0
             .get(index)
-            .is_some_and(|branch| !branch.any.0.is_empty() || !branch.exact.is_empty())
+            .is_some_and(|branch| !branch.any.is_empty() || !branch.exact.is_empty())
             && sink.reachable(index)
         {
             TokenDemand::WithTokens
@@ -311,7 +333,17 @@ impl<I: Instruments> SyntaxVisitServicePort for AnchorSinkWriter<'_, I> {
                     )?;
                 }
                 sink.push(node, 0)?;
-                sink.enter(index)?;
+                self.transitions.enter(AnchorEntry {
+                    program: sink.program,
+                    path: sink
+                        .arena
+                        .stack
+                        .get_mut(..sink.depth)
+                        .ok_or(WalkError::Library)?,
+                    subscriptions: &mut sink.arena.subscriptions,
+                    reductions: &mut sink.arena.reductions,
+                    enabled: &mut sink.arena.enabled,
+                })?;
                 Ok(())
             })();
         }
@@ -321,6 +353,7 @@ impl<I: Instruments> SyntaxVisitServicePort for AnchorSinkWriter<'_, I> {
             self.traversal.ignored_depth -= 1;
             return;
         }
+        let _span = self.instruments.span(module_path!().into());
         if self.traversal.status.is_ok() {
             let sink = &mut self.traversal;
             sink.status = (|| {
@@ -350,14 +383,7 @@ impl<I: Instruments> SyntaxVisitServicePort for AnchorSinkWriter<'_, I> {
                         recycle(active, &mut sink.arena.reductions);
                         continue;
                     }
-                    if code.line_head
-                        && source
-                            .get(..start)
-                            .ok_or(WalkError::Library)?
-                            .iter()
-                            .rev()
-                            .take_while(|&&byte| byte != b'\n')
-                            .any(|byte| !byte.is_ascii_whitespace())
+                    if code.line_head && !line_head(source.get(..start).ok_or(WalkError::Library)?)
                     {
                         recycle(active, &mut sink.arena.reductions);
                         continue;
@@ -370,6 +396,11 @@ impl<I: Instruments> SyntaxVisitServicePort for AnchorSinkWriter<'_, I> {
                     if code.delayed
                         && let Some(parent) = ancestors.last_mut()
                     {
+                        for edge in &code.edges {
+                            if matches!(edge.axis, Navigation::Before | Navigation::Next) {
+                                parent.children |= edge.kinds;
+                            }
+                        }
                         parent.pending.push(WaitingMatch {
                             parent: sink.depth,
                             node,
@@ -390,22 +421,19 @@ impl<I: Instruments> SyntaxVisitServicePort for AnchorSinkWriter<'_, I> {
                         &sink.arena.bindings,
                         &mut sink.emitted,
                     )?;
-                    enclosing(
-                        sink.program,
-                        &mut frame.pending,
-                        state,
-                        node,
-                        &sink.arena.bindings,
-                    )?;
-                    propagate(
-                        sink.program,
+                    self.transitions.deliver(WitnessDelivery {
+                        program: sink.program,
                         ancestors,
                         descendants,
+                        pending: &mut frame.pending,
                         state,
                         node,
-                        &sink.arena.bindings,
-                    )?;
+                        bindings: &sink.arena.bindings,
+                    })?;
                     recycle(active, &mut sink.arena.reductions);
+                }
+                if frame.pending.is_empty() {
+                    return Ok(());
                 }
                 seal_scope(
                     sink.program,
@@ -413,6 +441,7 @@ impl<I: Instruments> SyntaxVisitServicePort for AnchorSinkWriter<'_, I> {
                     &mut sink.arena.product,
                     &mut sink.emitted,
                     frame,
+                    &mut sink.arena.reductions,
                 )?;
 
                 Ok(())
@@ -420,7 +449,9 @@ impl<I: Instruments> SyntaxVisitServicePort for AnchorSinkWriter<'_, I> {
         }
     }
 }
-impl<I: Instruments> AnchorSinkServicePort for AnchorSinkWriter<'_, I> {
+impl<I: Instruments, T: TransitionsServicePort> AnchorSinkServicePort
+    for AnchorSinkWriter<'_, I, T>
+{
     fn finish(self) -> Result<Vec<AnchorHit>, WalkError> {
         self.traversal.status?;
         if self.traversal.depth != 0 || self.traversal.ignored_depth != 0 {
@@ -432,41 +463,56 @@ impl<I: Instruments> AnchorSinkServicePort for AnchorSinkWriter<'_, I> {
 }
 
 /// Select the observer once for all files of a worker.
-pub(super) struct AnchorMatchService<I> {
+pub(super) struct AnchorMatchService<I, T> {
+    /// Indexed transition program.
+    transitions: T,
     /// Storage available to the next file.
     pool: RefCell<Arena>,
     /// Shared recorder.
     instruments: I,
 }
 
-impl<I: Instruments> AnchorMatchService<I> {
+impl<I: Instruments, T: TransitionsServicePort> AnchorMatchService<I, T> {
     /// Bind a worker recorder.
-    pub(super) fn new(instruments: I) -> Self {
+    pub(super) fn new(instruments: I, transitions: T) -> Self {
         Self {
             instruments,
             pool: RefCell::default(),
+            transitions,
         }
     }
 }
-impl<I: Instruments> AnchorMatchServicePort for AnchorMatchService<I> {
+impl<I: Instruments, T: TransitionsServicePort> AnchorMatchServicePort
+    for AnchorMatchService<I, T>
+{
     type Sink<'a>
-        = AnchorSinkWriter<'a, I>
+        = AnchorSinkWriter<'a, I, T>
     where
         Self: 'a;
     fn open<'a>(&'a self, program: &'a AnchorProgram, source: ByteSlice<'a>) -> Self::Sink<'a> {
-        Self::Sink::new(&self.pool, program, source, self.instruments.clone())
+        Self::Sink::new(
+            &self.transitions,
+            &self.pool,
+            program,
+            source,
+            self.instruments.clone(),
+        )
     }
 }
-impl<'a, I: Instruments> AnchorSinkWriter<'a, I> {
+impl<'a, I: Instruments, T: TransitionsServicePort> AnchorSinkWriter<'a, I, T> {
     /// Start the file in the worker storage, which is returned at finish.
     pub(super) fn new(
+        transitions: &'a T,
         pool: &'a RefCell<Arena>,
         program: &'a AnchorProgram,
         source: ByteSlice<'a>,
         instruments: I,
     ) -> Self {
         let mut arena = pool.replace(Arena::default());
-        arena.subscriptions.scoped.resize(program.enter.0.len(), 0);
+        arena
+            .subscriptions
+            .scoped
+            .resize_with(program.enter.0.len(), Vec::new);
         arena
             .subscriptions
             .descendants
@@ -474,6 +520,7 @@ impl<'a, I: Instruments> AnchorSinkWriter<'a, I> {
         let width = program.reduction_width;
         arena.reductions.resize_with(width + 1, Vec::new);
         Self {
+            transitions,
             pool,
             instruments,
             traversal: AnchorTraversal {
@@ -481,7 +528,6 @@ impl<'a, I: Instruments> AnchorSinkWriter<'a, I> {
                 program,
                 source,
                 arena,
-                enabled: RuleBitset::default(),
                 emitted: Vec::new(),
                 scanned: 0,
                 line: Count(1),
@@ -491,127 +537,84 @@ impl<'a, I: Instruments> AnchorSinkWriter<'a, I> {
         }
     }
 }
-/// Only demanded edge witnesses propagate to open scopes.
-fn propagate(
-    program: &AnchorProgram,
-    stack: &mut [AnchorFrame],
-    descendants: &[Subscription],
-    state: ContinuationId,
-    node: SyntaxNode,
-    bindings: &[Capture],
-) -> Result<(), WalkError> {
-    let matched = program.code.get(state.0).ok_or(WalkError::Library)?;
-    if matched.retention == Retention::Terminal {
-        return Ok(());
-    }
-    let depth = stack.len();
-    let Some((parent, ancestors)) = stack.split_last_mut() else {
-        return Ok(());
-    };
-    for request in parent.inherited.iter().chain(descendants) {
-        if request.state != state || !accepts(*request, node) {
-            continue;
-        }
-        if request.wrapper.is_none() && request.depth < ancestors.len() {
-            let owner = ancestors
-                .get(request.depth)
-                .and_then(|frame| frame.live.get(request.active))
+impl Subscriptions {
+    /// Retire only buckets opened by this scope.
+    #[inline]
+    fn close(
+        &mut self,
+        program: &AnchorProgram,
+        frame: &AnchorFrame,
+    ) -> Result<&[Subscription], WalkError> {
+        for kind in self.registered.drain(frame.mark..) {
+            let _closed = self
+                .descendants
+                .get_mut(kind)
+                .and_then(Vec::pop)
                 .ok_or(WalkError::Library)?;
-            let stops = &program
-                .code
-                .get(owner.state.0)
-                .and_then(|code| code.edges.get(request.edge))
-                .ok_or(WalkError::Library)?
-                .stops;
-            if !stops.is_empty()
-                && (stops.contains(&parent.node.kind)
-                    || ancestors
-                        .iter()
-                        .skip(request.depth + 1)
-                        .any(|frame| stops.contains(&frame.node.kind)))
-            {
-                continue;
+        }
+        let index = usize::try_from(frame.node.kind).map_err(|_err| WalkError::Library)?;
+        if let Some(starts) = program.scopes.get(index) {
+            for &(target, _) in starts.iter().rev() {
+                let _retired = self
+                    .scoped
+                    .get_mut(target)
+                    .and_then(Vec::pop)
+                    .ok_or(WalkError::Library)?;
             }
         }
-        let active = if request.depth == ancestors.len() {
-            parent.live.get_mut(request.active)
-        } else {
-            ancestors
-                .get_mut(request.depth)
-                .and_then(|owner| owner.live.get_mut(request.active))
-        }
-        .ok_or(WalkError::Library)?;
-        let edge = program
-            .code
-            .get(active.state.0)
-            .and_then(|code| code.edges.get(request.edge))
-            .ok_or(WalkError::Library)?;
-        let hold = active
-            .edges
-            .get_mut(request.edge)
-            .ok_or(WalkError::Library)?;
-        witness(edge, hold, node, bindings);
+        Ok(self.descendants.get(index).map_or(&[], Vec::as_slice))
     }
-    for active in &mut parent.live {
-        let code = program.code.get(active.state.0).ok_or(WalkError::Library)?;
-        for (edge, hold) in code.edges.iter().zip(&mut active.edges) {
-            if edge.target == state && direct(edge, node) {
-                witness(edge, hold, node, bindings);
-            }
-        }
-    }
-    if matched.retention == Retention::Siblings {
-        parent.previous.push(MatchedSibling {
-            state,
-            node,
-            bindings: bindings.to_vec(),
-        });
-    }
-    for pending in &mut parent.pending {
-        if pending.parent != depth || pending.node.id >= node.id {
-            continue;
-        }
-        let terminal = program
-            .code
-            .get(pending.active.state.0)
-            .ok_or(WalkError::Library)?;
-        for (edge, hold) in terminal.edges.iter().zip(&mut pending.active.edges) {
-            if edge.target == state
-                && (edge.axis == Navigation::Before
-                    || (edge.axis == Navigation::Next
-                        && pending.node.ordinal.checked_add(1) == Some(node.ordinal)))
-            {
-                witness(edge, hold, node, bindings);
-            }
-        }
-    }
-    Ok(())
 }
-
-/// Record completed ancestor predicates before sealing the enclosing scope.
-fn enclosing(
-    program: &AnchorProgram,
-    pending: &mut [WaitingMatch],
-    state: ContinuationId,
-    node: SyntaxNode,
-    bindings: &[Capture],
-) -> Result<(), WalkError> {
-    for waiting in pending {
-        let terminal = program
-            .code
-            .get(waiting.active.state.0)
-            .ok_or(WalkError::Library)?;
-        for (edge, hold) in terminal.edges.iter().zip(&mut waiting.active.edges) {
-            if !hold.closed
-                && edge.target == state
-                && matches!(
-                    edge.axis,
-                    Navigation::Ancestor | Navigation::Parent | Navigation::Nearest
-                )
-            {
-                witness(edge, hold, node, bindings);
-            }
-        }
+impl AnchorTraversal<'_> {
+    /// Any independent, direct or dynamically subscribed transition.
+    fn reachable(&self, index: StackDepth) -> Reachable {
+        self.program.starts.get(index) == Some(&true)
+            || self
+                .arena
+                .subscriptions
+                .scoped
+                .get(index)
+                .is_some_and(|bucket| !bucket.is_empty())
+            || self
+                .arena
+                .subscriptions
+                .descendants
+                .get(index)
+                .is_some_and(|bucket| !bucket.is_empty())
+            || (self.ignored_depth == 0
+                && self.depth > 0
+                && self
+                    .arena
+                    .stack
+                    .get(self.depth - 1)
+                    .is_some_and(|frame| frame.children & (1_u64 << (index % 64)) != 0))
     }
-    Ok(())
+    /// Reuse the next frame of the worker stack.
+    fn push(&mut self, node: SyntaxNode, gap: StackDepth) -> Result<(), WalkError> {
+        let stack = &mut self.arena.stack;
+        if stack.len() == self.depth {
+            stack.push(AnchorFrame {
+                node,
+                line: self.line,
+                inherited: Vec::new(),
+                children: 0,
+                gap,
+                mark: 0,
+                live: Vec::new(),
+                previous: Vec::new(),
+                pending: Vec::new(),
+            });
+        }
+        let frame = stack.get_mut(self.depth).ok_or(WalkError::Library)?;
+        self.depth += 1;
+        frame.node = node;
+        frame.line = self.line;
+        frame.mark = self.arena.subscriptions.registered.len();
+        frame.gap = gap;
+        frame.children = 0;
+        frame.previous.clear();
+        frame.inherited.clear();
+
+        Ok(())
+    }
 }

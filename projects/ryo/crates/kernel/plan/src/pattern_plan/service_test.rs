@@ -4,6 +4,7 @@ use super::types::{CaptureMode, Navigation, PatternFault, Seal};
 use crate::cases;
 use instrumentation::Off;
 use ryo_relations::description::types::{FieldWord, KindWord};
+use ryo_ryoql::pattern::types::PatternLibrary;
 
 #[test]
 fn resolves_fields_and_binds_scoped_counts() {
@@ -51,4 +52,67 @@ fn check(planner: &impl PatternPlanServicePort) {
             "{bad}"
         );
     }
+}
+
+#[test]
+fn regex_requires_a_lexical_binding_after_reference_expansion() {
+    let planner = crate::cases_test::graph::patterns(Off, Off);
+    let mut vocabulary = cases::sample_kinds().0.remove(0);
+    vocabulary.kinds = ["fn", "ident", "plus", "minus"]
+        .map(|word| KindWord::from(word.to_owned()))
+        .to_vec();
+    vocabulary.fields = ["", "op"]
+        .map(|word| FieldWord::from(word.to_owned()))
+        .to_vec();
+    let lower = |source| planner.lower(source, &vocabulary, 1_usize.into());
+    for source in [
+        r#"match n: fn where n.matches = "foo"; emit n;"#,
+        r#"match n: fn where n.capture = "(foo)"; emit n;"#,
+        r#"pattern f = fn; match n: @f where n.excludes = "foo"; emit n;"#,
+        r#"match n: fn where n.text matches "foo"; emit n;"#,
+    ] {
+        assert!(
+            matches!(lower(source.into()), Err(PatternFault::Element)),
+            "{source}"
+        );
+    }
+    for source in [
+        r#"match n: fn where n.text = "foo"; emit n;"#,
+        r#"match n: token ident where n.capture = "(foo)"; emit n;"#,
+        r#"match n: fn where n.string_decoded matches "foo"; emit n;"#,
+    ] {
+        let _plan = lower(source.into()).expect("allowed text predicate");
+    }
+}
+
+#[test]
+fn specializes_an_imported_operator_after_refinement() {
+    let mut library = PatternLibrary::default();
+    let previous = library.0.insert(
+        "arithmetic".to_owned().into(),
+        "pattern sum = fn { op: token plus | minus };"
+            .to_owned()
+            .into(),
+    );
+    assert!(previous.is_none());
+    let planner = crate::cases_test::graph::patterns_with_library(Off, Off, library);
+    let mut vocabulary = cases::sample_kinds().0.remove(0);
+    vocabulary.kinds = ["fn", "ident", "plus", "minus"]
+        .map(|word| KindWord::from(word.to_owned()))
+        .to_vec();
+    vocabulary.fields = ["", "op"]
+        .map(|word| FieldWord::from(word.to_owned()))
+        .to_vec();
+    let plan = planner
+        .lower(
+            "import pattern sum from arithmetic; match n: @sum where n.op = plus; emit n;".into(),
+            &vocabulary,
+            1_usize.into(),
+        )
+        .expect("refine");
+    assert_eq!(plan.first.root.edges.len(), 0);
+    assert_eq!(
+        plan.first.root.tests,
+        [super::types::StructuralTest::Tag(vec![2_u16.into()])]
+    );
 }

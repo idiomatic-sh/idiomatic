@@ -1,7 +1,7 @@
 match owner: "fn" | "closure-expr" {
     has "param-list" {
-        params: x: param { pat: p: "ident-pat" { name: a: name where a.excludes = "^_" and a.capture = "^(?:r#)?(.+)$", not exists has token at } },
-        params: y: param { pat: "ident-pat" { name: b: name where b.matches = "^_", not exists has token at } }
+        params: x: param { pat: p: "ident-pat" { name: name { has a: token ident where a.excludes = "^_" and a.capture = "^(?:r#)?(.+)$" }, not exists has token at } },
+        params: y: param { pat: "ident-pat" { name: name { has b: token ident where b.matches = "^_" }, not exists has token at } }
     }
 } where x.start < y.start and a.text = strip_prefix(b.text, "_");
 emit p suppress attributes("clippy::duplicate_underscore_argument,clippy::style,clippy::all", owner);

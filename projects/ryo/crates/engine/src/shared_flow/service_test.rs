@@ -95,7 +95,10 @@ fn computes_policy_facts_only_once_for_surviving_captures() {
     let worker = super::factory::new(
         &Grammar,
         &policy,
-        crate::anchor_match::factory::new(Off),
+        crate::anchor_match::factory::new(
+            crate::anchor_match::concepts::transitions::factory::new(Off),
+            Off,
+        ),
         Off,
     );
     check(&worker, &program, &calls);
@@ -201,7 +204,10 @@ fn compares_only_correlated_bindings_then_projects_original_intervals() {
     let worker = super::factory::new(
         &PairGrammar,
         &policy,
-        crate::anchor_match::factory::new(Off),
+        crate::anchor_match::factory::new(
+            crate::anchor_match::concepts::transitions::factory::new(Off),
+            Off,
+        ),
         Off,
     );
     let hits = worker
@@ -248,7 +254,10 @@ fn seals_following_and_enclosing_shapes_on_their_own_close() {
     let worker = super::factory::new(
         &PairGrammar,
         &policy,
-        crate::anchor_match::factory::new(Off),
+        crate::anchor_match::factory::new(
+            crate::anchor_match::concepts::transitions::factory::new(Off),
+            Off,
+        ),
         Off,
     );
     let hits = worker
@@ -294,7 +303,10 @@ fn filters_each_witness_before_grouping_interleaved_projections() {
     let worker = super::factory::new(
         &PairGrammar,
         &policy,
-        crate::anchor_match::factory::new(Off),
+        crate::anchor_match::factory::new(
+            crate::anchor_match::concepts::transitions::factory::new(Off),
+            Off,
+        ),
         Off,
     );
     for input in ["1  2 2  1", "2  1 1  2"] {
@@ -323,6 +335,7 @@ fn filters_each_witness_before_grouping_interleaved_projections() {
 fn collection_projection_preserves_owner_in_both_condition_orders() {
     let plans = [
         r#"match list {member: a: item} where a.decoration_item = "b" and a.decoration_target = "group"; emit a;"#,
+        r#"match list {member: a: item} where a.decoration_item = "b" and max(a.numeric_value) = a.numeric_value; emit a;"#,
         r#"match list {member: a: item} where a.decoration_target = "group" and a.decoration_item = "b"; emit a;"#,
     ].map(lower);
     let program = pack_compile::factory::new(Off)
@@ -333,7 +346,10 @@ fn collection_projection_preserves_owner_in_both_condition_orders() {
     let worker = super::factory::new(
         &PairGrammar,
         &policy,
-        crate::anchor_match::factory::new(Off),
+        crate::anchor_match::factory::new(
+            crate::anchor_match::concepts::transitions::factory::new(Off),
+            Off,
+        ),
         Off,
     );
     let hits = worker
@@ -343,6 +359,13 @@ fn collection_projection_preserves_owner_in_both_condition_orders() {
         hits.iter()
             .map(|hit| (hit.rule, hit.start, hit.end))
             .collect::<Vec<_>>(),
-        [(0, 1, 2), (0, 6, 7), (1, 1, 2), (1, 6, 7)]
+        [
+            (0, 1, 2),
+            (0, 6, 7),
+            (1, 1, 2),
+            (1, 6, 7),
+            (2, 1, 2),
+            (2, 6, 7)
+        ]
     );
 }

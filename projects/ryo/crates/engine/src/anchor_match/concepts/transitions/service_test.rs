@@ -1,0 +1,39 @@
+//! Exercise production transitions through the parser-facing sink.
+use super::interface::TransitionsServicePort;
+use crate::anchor_match;
+use crate::anchor_match::interface::{AnchorMatchServicePort as _, AnchorSinkServicePort as _};
+use crate::pack_compile::{self, interface::PackCompileServicePort as _, service_test};
+use instrumentation::Off;
+use ryo_language::walk::concepts::syntax_visit::{
+    interface::SyntaxVisitServicePort as _, schema::SyntaxNode,
+};
+
+fn check(service: impl TransitionsServicePort) {
+    let plan = service_test::lower("match root { contains x: item }; emit x;");
+    let program = pack_compile::factory::new(Off)
+        .compile(&[plan])
+        .expect("program");
+    let matcher = anchor_match::factory::new(service, Off);
+    let mut sink = matcher.open(&program, b"".as_slice().into());
+    for (id, kind) in [(0, 0), (1, 2)] {
+        sink.enter(SyntaxNode {
+            id,
+            kind,
+            field: 0,
+            ordinal: 0,
+            significant: 0,
+            start: 0,
+            tag: 0,
+        });
+    }
+    sink.leave(0);
+    sink.leave(0);
+    let hits = sink.finish().expect("balanced");
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].bindings[0].id, 1);
+}
+
+#[test]
+fn descendant_subscription_includes_the_direct_child() {
+    check(super::factory::new(Off));
+}

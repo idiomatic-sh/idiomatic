@@ -241,7 +241,7 @@ pub enum WrittenExtent {
     ThroughLine(WordText),
     /// Bytes separating this binding from the next.
     Gap(WordText),
-    /// Half-open projection using the LineUntil boundary.
+    /// Half-open projection using the `LineUntil` boundary.
     LineUntil(WordText),
     /// Half-open projection using the Since boundary.
     Since(WordText),
