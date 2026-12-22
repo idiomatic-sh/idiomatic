@@ -117,11 +117,12 @@ fn propagate(
                 }
             }
         }
-        if wrapper.is_none()
-            && program.siblings.contains(&state)
-            && !parent.previous.contains(&state)
-        {
-            parent.previous.push(state);
+        if wrapper.is_none() && program.siblings.contains(&state) {
+            if let Some((_, count)) = parent.previous.iter_mut().find(|(id, _)| *id == state) {
+                *count += 1;
+            } else {
+                parent.previous.push((state, 1));
+            }
         }
         if !child.deep {
             break;
@@ -143,26 +144,28 @@ fn open(
     let Some(code) = program.code.get(state.0) else {
         return Err(WalkError::Library);
     };
-    let edges = code
-        .edges
-        .iter()
-        .map(|edge| {
-            let present = match edge.axis {
-                Navigation::Nearest => stack
-                    .iter()
-                    .rev()
-                    .any(|parent| parent.live.iter().any(|active| active.state == edge.target)),
-                Navigation::After => stack
-                    .last()
-                    .is_some_and(|parent| parent.previous.contains(&edge.target)),
-                Navigation::Child | Navigation::Field(_) | Navigation::Descendant => false,
-            };
-            Witnesses {
-                count: usize::from(present),
-                ..Witnesses::default()
-            }
-        })
-        .collect();
+    let edges =
+        code.edges
+            .iter()
+            .map(|edge| {
+                let count = match edge.axis {
+                    Navigation::Nearest => usize::from(stack.iter().rev().any(|parent| {
+                        parent.live.iter().any(|active| active.state == edge.target)
+                    })),
+                    Navigation::After => stack
+                        .last()
+                        .and_then(|parent| {
+                            parent.previous.iter().find(|(id, _)| *id == edge.target)
+                        })
+                        .map_or(0, |(_, count)| *count),
+                    Navigation::Child | Navigation::Field(_) | Navigation::Descendant => 0,
+                };
+                Witnesses {
+                    count,
+                    ..Witnesses::default()
+                }
+            })
+            .collect();
     Ok(LiveMatch { state, edges })
 }
 

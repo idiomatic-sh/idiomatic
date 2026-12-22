@@ -1,6 +1,6 @@
 //! Trace one grammar through the structural compiler and projected output.
 use super::interface::{AnchorMatchServicePort as _, AnchorSinkServicePort};
-use crate::pack_compile::{self, interface::PackCompileServicePort as _, service_test::lower};
+use crate::pack_compile::{self, interface::PackCompileServicePort as _, service_test};
 use instrumentation::Off;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_visit::{
@@ -17,7 +17,7 @@ fn closes_correlated_reductions_and_emits_captured_children() {
         "match x: list {not exists contains item}; emit x;",
         "step peel = wrap.inner; match x: root {member: through(peel)* y: list}; emit y;",
         "match x: list {count(member: item) > 2}; emit x;",
-    ].map(lower);
+    ].map(service_test::lower);
     let program = pack_compile::factory::new(Off)
         .compile(&plans)
         .expect("compile");
@@ -70,4 +70,39 @@ fn refuses_unbalanced_stream() {
     let mut sink = matcher.open(&program, b"".as_slice().into());
     sink.leave(0);
     assert!(matches!(sink.finish(), Err(WalkError::Library)));
+}
+
+#[test]
+fn counts_all_prior_siblings_per_state() {
+    let plans = ["= 1", "= 2", "> 1"].map(|test| {
+        service_test::lower(&format!(
+            "match y: gap {{count(after item) {test}}}; emit y;"
+        ))
+    });
+    let program = pack_compile::factory::new(Off)
+        .compile(&plans)
+        .expect("compile");
+    let matcher = super::factory::new(Off);
+    let mut sink = matcher.open(&program, b"".as_slice().into());
+    let node = |id, kind| SyntaxNode {
+        id,
+        kind,
+        field: 1,
+        start: 0,
+        ordinal: id,
+        tag: 0,
+    };
+    sink.enter(node(0, 1));
+    for id in 1..=7 {
+        sink.enter(node(id, if id % 2 == 0 { 2 } else { 4 }));
+        sink.leave(0);
+    }
+    sink.leave(0);
+    let hits: Vec<_> = sink
+        .finish()
+        .expect("balanced")
+        .iter()
+        .map(|hit| (hit.id, hit.rule))
+        .collect();
+    assert_eq!(hits, [(3, 0), (5, 1), (5, 2), (7, 2)]);
 }

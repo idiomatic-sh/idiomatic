@@ -33,5 +33,5 @@ pub(super) struct AnchorFrame {
     /// Viable continuations.
     pub(super) live: Vec<LiveMatch>,
     /// Only preceding siblings requested by an after edge.
-    pub(super) previous: Vec<ContinuationId>,
+    pub(super) previous: Vec<(ContinuationId, usize)>,
 }
