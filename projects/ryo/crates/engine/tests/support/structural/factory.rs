@@ -1,14 +1,15 @@
 //! A one-production grammar for testing direct execution with borrowed file input.
 use instrumentation::Off;
-use ryo_engine::{
-    pack_compile::schema::BoundCandidate,
-    shared_flow::interface::{Disposition, PolicyServicePort},
+use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
+use ryo_language::walk::concepts::syntax_stream::schema::{
+    Disposition, SuppressionRequest, SyntaxValue,
 };
 use ryo_language::walk::concepts::{
     syntax_session::interface::SyntaxSessionServicePort,
     syntax_stream::interface::SyntaxStreamServicePort,
     syntax_visit::{interface::SyntaxVisitServicePort, schema::SyntaxNode},
 };
+use ryo_language::{SuppressionKind, SyntaxProperty};
 use ryo_language::{
     SyntaxAcceptance, TokenDemand,
     author::types::ByteSlice,
@@ -17,7 +18,7 @@ use ryo_language::{
 use ryo_plan::pattern_plan::{
     self,
     interface::PatternPlanServicePort as _,
-    types::{MatchPlan, PatternFault, PolicyRequest},
+    types::{MatchPlan, PatternFault},
 };
 use ryo_relations::description::types::{KindVocabulary, KindWord, LanguageName};
 use ryo_ryoql::pattern::types::PatternLibrary;
@@ -65,6 +66,9 @@ impl<'a, S> From<(&'a Document, &'a mut S)> for Visit<'a, S> {
 }
 impl SyntaxStreamServicePort for Document {
     type Session<'a, S: SyntaxVisitServicePort + 'a> = Visit<'a, S>;
+    fn fact(&self, _source: ByteSlice<'_>, _property: SyntaxProperty) -> SyntaxValue {
+        SyntaxValue::Absent
+    }
     fn grammar(&self) -> WalkVocabulary {
         WalkVocabulary::default()
     }
@@ -88,19 +92,14 @@ impl<S: SyntaxVisitServicePort> SyntaxSessionServicePort for Visit<'_, S> {
 pub(crate) struct Whole;
 impl PolicyServicePort for Whole {
     type Facts = usize;
-    fn prepare(&self, source: ByteSlice<'_>) -> usize {
-        <&[u8]>::from(source).len()
+    fn prepare(&self, source: ByteSlice<'_>, facts: &mut usize) {
+        *facts = <&[u8]>::from(source).len();
     }
-    fn decide(
-        &self,
-        facts: &usize,
-        request: &PolicyRequest,
-        candidate: BoundCandidate,
-    ) -> Disposition {
-        if request.name.as_ref() == "cover"
-            && request.argument.as_ref() == "whole"
-            && candidate.start == 0
-            && usize::try_from(candidate.end) == Ok(*facts)
+    fn decide(&self, facts: &usize, request: SuppressionRequest<'_>) -> Disposition {
+        if request.kind == SuppressionKind::Attributes
+            && <&str>::from(request.argument) == "whole"
+            && u32::from(request.span.start) == 0
+            && usize::try_from(u32::from(request.span.end)) == Ok(*facts)
         {
             Disposition::Publish
         } else {

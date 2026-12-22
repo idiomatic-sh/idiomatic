@@ -3,6 +3,7 @@
 pub mod bound_walk;
 pub mod numbered;
 pub mod parse_memory;
+pub mod policy;
 
 pub mod language;
 pub mod registrar;

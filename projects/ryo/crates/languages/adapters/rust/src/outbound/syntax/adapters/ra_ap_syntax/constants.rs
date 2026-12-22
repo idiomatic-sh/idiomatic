@@ -83,3 +83,8 @@ pub(super) const CRLF: &str = "\r\n";
 
 /// Preserve the UTF-8 marker as leading trivia on the outer root.
 pub(super) const BOM: &str = "\u{feff}";
+
+/// Suppressing level names.
+pub(super) const SILENT_LEVELS: [&str; 2] = ["allow", "expect"];
+/// Explicitly enabled levels.
+pub(super) const ENABLED_LEVELS: [&str; 3] = ["warn", "deny", "forbid"];

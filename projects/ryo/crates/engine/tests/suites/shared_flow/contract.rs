@@ -9,11 +9,11 @@ use ryo_engine::shared_flow::{self, interface::SharedFlowServicePort as _};
 #[test]
 fn bound_projection() {
     let plan =
-        structural::plan("match x: root where x.source = abc; emit x suppress cover(whole);")
+        structural::plan("match x: root where x.source = abc; emit x suppress attributes(whole);")
             .expect("fixture");
     let compiler = pack_compile::factory::new(Off);
     let program = compiler.compile(&[plan]).expect("valid");
-    let worker = shared_flow::factory::new(Document, Whole, anchor_match::factory::new(Off), Off);
+    let worker = shared_flow::factory::new(&Document, &Whole, anchor_match::factory::new(Off), Off);
     let hit = worker
         .execute(&program, b"abc".as_slice().into())
         .expect("published");

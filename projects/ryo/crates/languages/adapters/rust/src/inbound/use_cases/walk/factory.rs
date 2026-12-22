@@ -22,6 +22,7 @@ use ryo_language::project::types::ExpansionRoles;
 use ryo_language::project::types::TextRoles;
 use ryo_language::walk::concepts::bound_walk::types::WalkParts;
 use ryo_language::walk::concepts::language::interface::LanguageServicePort;
+use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
 use ryo_language::walk::concepts::syntax::interface::SyntaxServicePort;
 use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort as SyntaxOutboundPort;
 use ryo_language::walk::concepts::syntax_stream::interface::SyntaxStreamServicePort;
@@ -82,7 +83,7 @@ pub(crate) fn new<
 >(
     instruments: I,
     parts: WalkParts<TextRoles<Words, Lookup, Cells, (), (), Policies>, Constructors>,
-) -> impl WalkProviderServicePort<Instruments = I> + SyntaxStreamServicePort
+) -> impl WalkProviderServicePort<Instruments = I> + SyntaxStreamServicePort + PolicyServicePort
 where
     I: Instruments,
     Constructors: Into<(

@@ -1,5 +1,12 @@
 //! The provider recognizes Rust files. The walk use case builds the syntax tree
 //! and lends the parsed file to `ParsedVisitServicePort`.
+use crate::domain::syntax::constants::WARNINGS;
+use crate::domain::syntax::types::Directive;
+use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
+use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
+use ryo_language::walk::concepts::syntax_stream::schema::{Disposition, SuppressionRequest};
+use ryo_language::{SuppressionKind, SyntaxProperty};
+
 use super::readers::fills::interface::FillsServicePort;
 use crate::domain::extras::types::Extra;
 use crate::domain::fact_extraction::interface::FactExtractionServicePort;
@@ -549,6 +556,9 @@ where
         = SyntaxSessionService<'a, Self, Sink>
     where
         Self: 'a;
+    fn fact(&self, source: ByteSlice<'_>, property: SyntaxProperty) -> SyntaxValue {
+        self.ports.syntax.fact(source, property)
+    }
     fn grammar(&self) -> WalkVocabulary {
         self.ports.vocabulary.vocabulary()
     }
@@ -586,5 +596,42 @@ where
     ) -> Result<SyntaxAcceptance, WalkError> {
         let ports = &self.worker.ports;
         S::Native::from((&ports.syntax, &ports.fields, &mut *self.sink)).visit(source, demand)
+    }
+}
+
+impl<S: RustSyntaxOutboundPort, N, I, F, H, M, V, D, L, A, Y, Reset> PolicyServicePort
+    for WalkProviderService<WalkPorts<S, N, I, F, H, M, V, D, L, A, Y>, Reset>
+{
+    type Facts = Vec<Directive>;
+    fn prepare(&self, source: ByteSlice<'_>, facts: &mut Self::Facts) {
+        self.ports.syntax.directives(source, facts);
+    }
+    fn decide(&self, facts: &Self::Facts, request: SuppressionRequest<'_>) -> Disposition {
+        let SuppressionKind::Attributes = request.kind;
+        let names = <&str>::from(request.argument);
+        let nearest = |warnings| {
+            facts
+                .iter()
+                .rev()
+                .filter(|fact| {
+                    fact.span.start <= request.span.start
+                        && fact.span.end >= request.span.end
+                        && if warnings {
+                            fact.name.0 == WARNINGS
+                        } else {
+                            names.split(',').any(|name| name.trim() == fact.name.0)
+                        }
+                })
+                .min_by_key(|fact| u32::from(fact.span.end) - u32::from(fact.span.start))
+        };
+        if [nearest(false), nearest(true)]
+            .iter()
+            .flatten()
+            .any(|fact| fact.effect == Disposition::Suppress)
+        {
+            Disposition::Suppress
+        } else {
+            Disposition::Publish
+        }
     }
 }

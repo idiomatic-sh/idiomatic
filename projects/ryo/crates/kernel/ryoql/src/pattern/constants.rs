@@ -62,3 +62,26 @@ pub(super) const CAPTURE: Terminal = Terminal("capture");
 pub(super) const IMPORT: Terminal = Terminal("import");
 /// Origin of a typed definition.
 pub(super) const FROM: Terminal = Terminal("from");
+/// The open interval between captures.
+pub(super) const GAP: Terminal = Terminal("gap");
+/// Comparison operators with compound spellings before their prefixes.
+pub(super) const COMPARISONS: &[Terminal] = &[
+    Terminal("!="),
+    Terminal("<="),
+    Terminal(">="),
+    Terminal("="),
+    Terminal("<"),
+    Terminal(">"),
+    Terminal("matches"),
+    Terminal("excludes"),
+];
+/// The `ancestor` axis.
+pub(super) const ANCESTOR: Terminal = Terminal("ancestor");
+/// The `before` axis.
+pub(super) const BEFORE: Terminal = Terminal("before");
+/// The `prev` axis.
+pub(super) const PREV: Terminal = Terminal("prev");
+/// The `next` axis.
+pub(super) const NEXT: Terminal = Terminal("next");
+/// Two binding names delimit source text.
+pub(super) const BETWEEN: Terminal = Terminal("between");

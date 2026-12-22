@@ -2,14 +2,15 @@
 //! subproblems share a continuation with multi-output terminals.
 use super::interface::PackCompileServicePort;
 use super::schema::{
-    AnchorProgram, Continuation, ContinuationId, Edge, RuleBitset, ScheduleError, TagSwitch,
+    AnchorProgram, CandidateFlow, CatalogRead, Continuation, ContinuationId, Edge, Guard,
+    RuleBitset, ScheduleError, TagSwitch,
 };
 use instrumentation::Instruments;
 use regex::bytes::Regex;
 use rustc_hash::FxHashMap;
 use ryo_plan::pattern_plan::types::{
-    CaptureMode, EdgePath, EmissionPolicy, MatchElement, MatchPlan, Navigation, StructuralMatch,
-    StructuralTest,
+    CaptureMode, Comparison, EdgePath, EmissionPolicy, MatchElement, MatchPlan, MatchProperty,
+    MatchValue, Navigation, StructuralMatch, StructuralTest,
 };
 
 /// Compiler measurements.
@@ -26,17 +27,6 @@ fn dependencies<'a>(
 ) -> Result<Vec<Edge>, ScheduleError> {
     let mut edges = Vec::with_capacity(shape.edges.len());
     for edge in &shape.edges {
-        if edge.navigation == Navigation::Nearest
-            && (!edge.target.edges.is_empty()
-                || edge.target.capture == CaptureMode::Project
-                || edge
-                    .target
-                    .tests
-                    .iter()
-                    .any(|test| !matches!(test, StructuralTest::Tag(_))))
-        {
-            return Err(ScheduleError::OpenAncestor);
-        }
         let through = match edge.through {
             EdgePath::Direct => None,
             EdgePath::Through(step) => Some(step),
@@ -46,7 +36,7 @@ fn dependencies<'a>(
             return Err(ScheduleError::InvalidPath);
         }
         let target = intern(&edge.target, program, seen)?;
-        if edge.navigation == Navigation::After {
+        if matches!(edge.navigation, Navigation::After | Navigation::Prev) {
             program.siblings.push(target);
         }
         let child = program
@@ -54,14 +44,17 @@ fn dependencies<'a>(
             .get_mut(target.0)
             .ok_or(ScheduleError::InvalidPath)?;
         child.used = true;
-        child.deep |= edge.navigation == Navigation::Descendant || through.is_some();
-        let output = child.output;
-        if edge.navigation == Navigation::After && output == CaptureMode::Project {
-            return Err(ScheduleError::InvalidPath);
+        child.independent |= !matches!(
+            edge.navigation,
+            Navigation::Child | Navigation::Field(_) | Navigation::Descendant
+        );
+        let width = child.width;
+        if child.delayed {
+            return Err(ScheduleError::OpenAncestor);
         }
         edges.push(Edge {
             target,
-            output,
+            width,
             axis: edge.navigation,
             through,
             seal: edge.seal,
@@ -132,19 +125,27 @@ fn intern<'a>(
     }
     program.leaves |= shape.element == MatchElement::Token;
     program.lines |= line.is_some();
-    let output = if edges.iter().any(|edge| edge.output == CaptureMode::Project) {
-        CaptureMode::Project
-    } else {
-        shape.capture
-    };
+    let width = edges.iter().map(|edge| edge.width).sum::<usize>()
+        + usize::from(shape.capture != CaptureMode::Local);
     program.code.push(Continuation {
+        kinds: shape
+            .kinds
+            .iter()
+            .map(|kind| u32::from(u16::from(*kind)))
+            .collect(),
+        delayed: edges.iter().any(|edge| {
+            matches!(
+                edge.axis,
+                Navigation::Nearest | Navigation::Ancestor | Navigation::Before | Navigation::Next
+            )
+        }),
         required,
         forbidden,
         projection,
         source: bytes.filter(|_| !edges.is_empty()).map(<[u8]>::to_vec),
-        deep: false,
+        independent: false,
         used: false,
-        output,
+        width,
         edges,
         bind: shape.capture,
         line,
@@ -165,6 +166,7 @@ impl<I: Instruments> PackCompileServicePort for PackCompileService<I> {
                 .code
                 .get_mut(root.0)
                 .ok_or(ScheduleError::InvalidPath)?;
+            terminal.independent = true;
             let word = index / 64;
             terminal.emit.0.resize(word + 1, 0);
             let bits = terminal
@@ -173,9 +175,38 @@ impl<I: Instruments> PackCompileServicePort for PackCompileService<I> {
                 .get_mut(word)
                 .ok_or(ScheduleError::InvalidPath)?;
             *bits |= 1_u64 << (index % 64);
-            program.flows.push(match &plan.suppression {
-                EmissionPolicy::Unconditional => None,
-                EmissionPolicy::Suppress(request) => Some(request.clone()),
+            let mut conditions = Vec::new();
+            for condition in &plan.conditions {
+                let pattern = if matches!(
+                    condition.comparison,
+                    Comparison::Matches | Comparison::Excludes
+                ) {
+                    let MatchValue::Bytes(pattern_text) = &condition.right else {
+                        return Err(ScheduleError::InvalidExpression);
+                    };
+                    Some(
+                        Regex::new(pattern_text.as_ref())
+                            .map_err(|_error| ScheduleError::InvalidExpression)?,
+                    )
+                } else {
+                    None
+                };
+                let mut reads = Vec::new();
+                demands(&condition.left, &mut reads);
+                demands(&condition.right, &mut reads);
+                conditions.push(Guard {
+                    reads,
+                    condition: condition.clone(),
+                    pattern,
+                });
+            }
+            program.flows.push(CandidateFlow {
+                extent: plan.extent,
+                conditions,
+                suppression: match &plan.suppression {
+                    EmissionPolicy::Unconditional => None,
+                    EmissionPolicy::Suppress(request) => Some(request.clone()),
+                },
             });
         }
         Ok(program)
@@ -188,5 +219,29 @@ where
     /// Bind the compilation recorder.
     pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
+    }
+}
+
+/// Schedule provider reads at the first comparison that needs them.
+fn demands(value: &MatchValue, reads: &mut Vec<CatalogRead>) {
+    match value {
+        MatchValue::Read(slot, MatchProperty::Fact(property)) => {
+            let read = CatalogRead {
+                slot: *slot,
+                property: *property,
+            };
+            if !reads.contains(&read) {
+                reads.push(read);
+            }
+        }
+        MatchValue::Add(left, right) | MatchValue::Subtract(left, right) => {
+            demands(left, reads);
+            demands(right, reads);
+        }
+        MatchValue::StripPrefix(value, _) => demands(value, reads),
+        MatchValue::Between(..)
+        | MatchValue::Read(..)
+        | MatchValue::Bytes(_)
+        | MatchValue::Number(_) => {}
     }
 }

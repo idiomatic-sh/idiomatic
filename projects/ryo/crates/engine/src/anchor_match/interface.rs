@@ -1,5 +1,5 @@
 //! A matcher is the sink for the parser, and exposes only successful bindings.
-use crate::pack_compile::schema::BoundCandidate;
+use crate::pack_compile::schema::AnchorHit;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_visit::interface::SyntaxVisitServicePort;
 
@@ -23,5 +23,5 @@ pub trait AnchorSinkServicePort: SyntaxVisitServicePort {
     /// # Errors
     ///
     /// Rejects an unbalanced stream or invalid source ranges.
-    fn finish(self) -> Result<Vec<BoundCandidate>, WalkError>;
+    fn finish(self) -> Result<Vec<AnchorHit>, WalkError>;
 }

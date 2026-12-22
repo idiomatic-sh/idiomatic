@@ -9,6 +9,7 @@ use crate::domain::tokens::types::Token;
 use ryo_language::ElementForm;
 use ryo_language::author::concepts::symbol_table::types::SymbolText;
 use ryo_language::author::types::ValidatedSource;
+use ryo_language::walk::concepts::syntax_stream::schema::Disposition;
 use ryo_language::{ByteSpan, ChildOrdinal, Count, Position};
 use std::borrow::Cow;
 use std::collections::VecDeque;
@@ -194,4 +195,17 @@ impl<'a> From<(&ValidatedSource<'a>, ByteSpan)> for Repaired<'a> {
         text.extend((start + text.len()..end).map(|_| UNREADABLE));
         Self(Cow::Owned(text))
     }
+}
+
+/// Qualified directive path.
+pub(crate) struct DirectiveName(pub(crate) String);
+
+/// A parsed level directive on its owning syntax range.
+pub(crate) struct Directive {
+    /// Declaration or inner scope.
+    pub(crate) span: ByteSpan,
+    /// One qualified path.
+    pub(crate) name: DirectiveName,
+    /// Effect on an enclosed finding.
+    pub(crate) effect: Disposition,
 }

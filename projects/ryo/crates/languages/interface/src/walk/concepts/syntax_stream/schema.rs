@@ -1,0 +1,33 @@
+//! Candidate-scoped catalog values and policy inputs.
+use crate::{ByteSpan, Integer, NameText, SuppressionKind};
+
+/// An optional catalog property with a closed value domain.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum SyntaxValue {
+    /// No such property on this syntax.
+    Absent,
+    /// Integer or truth value.
+    Number(Integer),
+    /// Textual or structural key.
+    Text(String),
+}
+
+/// A policy observes a range without permission to replace it.
+#[derive(Clone, Copy, Debug)]
+pub struct SuppressionRequest<'a> {
+    /// Policy name.
+    pub kind: SuppressionKind,
+    /// Selected names.
+    pub argument: NameText<'a>,
+    /// Original result range.
+    pub span: ByteSpan,
+}
+
+/// Candidate decision.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Disposition {
+    /// Publish this candidate.
+    Publish,
+    /// Suppress this candidate.
+    Suppress,
+}

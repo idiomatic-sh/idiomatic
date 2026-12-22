@@ -7,7 +7,9 @@ use ryo_engine::anchor_match::{
     interface::{AnchorMatchServicePort as _, AnchorSinkServicePort as _},
 };
 use ryo_engine::pack_compile::{
-    self, interface::PackCompileServicePort as _, schema::BoundCandidate,
+    self,
+    interface::PackCompileServicePort as _,
+    schema::{AnchorHit, Capture},
 };
 use ryo_language::walk::concepts::syntax_visit::interface::SyntaxVisitServicePort as _;
 #[test]
@@ -16,7 +18,7 @@ fn allocation_budget() {
         return;
     }
     let plan =
-        structural::plan("match x: root where x.source = abc; emit x suppress cover(whole);")
+        structural::plan("match x: root where x.source = abc; emit x suppress attributes(whole);")
             .expect("fixture");
     let compiler = pack_compile::factory::new(Off);
     let program = compiler.compile(&[plan]).expect("valid");
@@ -30,11 +32,14 @@ fn allocation_budget() {
         let hit = sink.finish().expect("balanced");
         assert_eq!(
             hit,
-            [BoundCandidate {
+            [AnchorHit {
                 rule: 0,
-                id: 0,
-                start: 0,
-                end: 3
+                bindings: vec![Capture {
+                    slot: 0_usize.into(),
+                    id: 0,
+                    start: 0,
+                    end: 3
+                }]
             }]
         );
     }

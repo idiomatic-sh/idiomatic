@@ -1,5 +1,7 @@
 //! A worker borrows one output for multiple independent grammar visits.
 use super::interface::SyntaxStreamServicePort;
+use super::schema::SyntaxValue;
+use crate::SyntaxProperty;
 use crate::author::types::ByteSlice;
 use crate::connection::concepts::vocabulary::types::WalkVocabulary;
 use crate::connection::errors::WalkError;
@@ -13,6 +15,15 @@ struct DocumentSession<'a, Sink>(&'a DocumentGrammar, &'a mut Sink);
 
 impl SyntaxStreamServicePort for DocumentGrammar {
     type Session<'a, Sink: SyntaxVisitServicePort + 'a> = DocumentSession<'a, Sink>;
+    fn fact(&self, _source: ByteSlice<'_>, property: SyntaxProperty) -> SyntaxValue {
+        if property == SyntaxProperty::ExpressionKey {
+            return SyntaxValue::Text(String::from("document"));
+        }
+        if property == SyntaxProperty::NumericValue {
+            return SyntaxValue::Number(19_i64.into());
+        }
+        SyntaxValue::Absent
+    }
     fn grammar(&self) -> WalkVocabulary {
         WalkVocabulary {
             node_kinds: 20_usize.into(),
@@ -67,6 +78,12 @@ impl SyntaxVisitServicePort for Documents {
 fn bound_worker_preserves_the_borrow_and_restarts_offsets() {
     let mut captured = Documents::default();
     let grammar = DocumentGrammar(19);
+    let source = b"abc".as_slice().into();
+    assert_eq!(
+        grammar.fact(source, SyntaxProperty::ExpressionKey),
+        SyntaxValue::Text(String::from("document"))
+    );
+
     {
         assert_eq!(usize::from(grammar.grammar().node_kinds), 20);
         let mut session =
