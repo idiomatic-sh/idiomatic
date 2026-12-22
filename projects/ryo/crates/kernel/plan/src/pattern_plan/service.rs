@@ -1,6 +1,7 @@
 //! Bind structural patterns to a single provider's closed vocabulary.
 use super::constants as words;
 use super::interface::PatternPlanServicePort;
+use super::schema::ScalarDomain;
 use super::types::{
     CaptureMode, Comparison, EdgePath, EmissionPolicy, MatchClause, MatchCondition, MatchElement,
     MatchExtent, MatchPlan, MatchProperty, MatchValue, Navigation, PatternFault, PolicyRequest,
@@ -11,9 +12,9 @@ use ryo_relations::cells::types::Integer;
 use ryo_relations::description::types::{KindVocabulary, SuppressionKind, SyntaxProperty};
 use ryo_ryoql::pattern::interface::PatternServicePort;
 use ryo_ryoql::pattern::types::{
-    CaptureName, ElementClass, MatchRule, NodeProperty, PatternAxis, PatternEdge, PatternHead,
-    PatternPath, Quantifier, WrittenClause, WrittenComparison, WrittenExtent, WrittenPattern,
-    WrittenSuppression, WrittenValue,
+    CaptureName, ElementClass, MatchRule, NodeProperty, PathQuery, PatternAxis, PatternEdge,
+    PatternHead, PatternPath, Quantifier, WrittenClause, WrittenComparison, WrittenExtent,
+    WrittenPattern, WrittenSuppression, WrittenValue,
 };
 use ryo_ryoql::query_tokens::types::{QueryView, WordText};
 use ryo_table::table::types::Count;
@@ -106,9 +107,15 @@ fn bind_clause(
         WrittenExtent::Until(other) => MatchExtent::Until(slot(&mut names, other)),
         WrittenExtent::Since(other) => MatchExtent::Since(slot(&mut names, other)),
         WrittenExtent::LineUntil(other) => MatchExtent::LineUntil(slot(&mut names, other)),
+        WrittenExtent::First => MatchExtent::First,
+        WrittenExtent::Exclude(key) => MatchExtent::Exclude(match key {
+            CaptureName::Anonymous => 0_usize.into(),
+            CaptureName::Named(key) => slot(&mut names, key),
+        }),
         WrittenExtent::Single => MatchExtent::Single,
         WrittenExtent::Span(other) => MatchExtent::Span(slot(&mut names, other)),
         WrittenExtent::Gap(other) => MatchExtent::Gap(slot(&mut names, other)),
+        WrittenExtent::Keyed(other) => MatchExtent::Keyed(slot(&mut names, other)),
     };
     let conditions = clause
         .conditions
@@ -137,6 +144,9 @@ fn bind_clause(
         return Err(PatternFault::Binding(missing.clone()));
     }
     for guard in &conditions {
+        if let MatchValue::Path(query) = &guard.right {
+            validate_path(&scope, query)?;
+        }
         if matches!(guard.comparison, Comparison::Matches | Comparison::Excludes)
             && !matches!(
                 &guard.left,
@@ -146,6 +156,7 @@ fn bind_clause(
                         MatchProperty::File
                             | MatchProperty::Fact(
                                 SyntaxProperty::StringDecoded
+                                    | SyntaxProperty::BindingTarget
                                     | SyntaxProperty::PatternFlags
                                     | SyntaxProperty::PatternCharacter
                                     | SyntaxProperty::DecorationItem
@@ -287,6 +298,16 @@ fn resolve_edge(
         PatternPath::Through(name) => EdgePath::Through(resolve_wrapper(scope, name)?),
     };
     let target = resolve_shape(scope, &edge.target)?;
+    if navigation == Navigation::Ancestor
+        && target
+            .edges
+            .iter()
+            .filter(|branch| branch.navigation == Navigation::Descendant)
+            .nth(1)
+            .is_some()
+    {
+        return Err(PatternFault::Element);
+    }
     if matches!(seal, Seal::Absent | Seal::Count(_) | Seal::MoreThan(_))
         && let Some(index) = first_capture(&target)
     {
@@ -524,59 +545,6 @@ fn slot(names: &mut Vec<WordText>, name: &WordText) -> Count {
     (names.len() - 1).into()
 }
 
-/// Scalar domains are checked before visiting any file.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Domain {
-    /// Structural compatibility has no ordering or textual representation.
-    Expression,
-    /// Borrowed source bytes.
-    Text,
-    /// Integer coordinates and arithmetic.
-    Number,
-}
-
-/// Determine a scalar's domain without inspecting data.
-fn domain(value: &MatchValue) -> Domain {
-    match value {
-        MatchValue::Read(_, MatchProperty::Fact(SyntaxProperty::ExpressionKey)) => {
-            Domain::Expression
-        }
-        MatchValue::Bytes(_)
-        | MatchValue::Read(
-            _,
-            MatchProperty::Text
-            | MatchProperty::File
-            | MatchProperty::Fact(
-                SyntaxProperty::NumericOrder
-                | SyntaxProperty::NumericDigits
-                | SyntaxProperty::NumericSuffix
-                | SyntaxProperty::StringDecoded
-                | SyntaxProperty::DecorationTarget
-                | SyntaxProperty::DecorationItem
-                | SyntaxProperty::BindingKind
-                | SyntaxProperty::BindingState
-                | SyntaxProperty::BindingAccess
-                | SyntaxProperty::FlowExit
-                | SyntaxProperty::PatternStatus
-                | SyntaxProperty::PatternFlags
-                | SyntaxProperty::PatternCharacter
-                | SyntaxProperty::PatternClass
-                | SyntaxProperty::DecorationArguments,
-            ),
-        )
-        | MatchValue::Between(_, _)
-        | MatchValue::StripSuffix(_, _)
-        | MatchValue::StripPrefix(_, _) => Domain::Text,
-        MatchValue::BitLength(..)
-        | MatchValue::SameSet(..)
-        | MatchValue::Maximum(_)
-        | MatchValue::Number(_)
-        | MatchValue::Read(_, _)
-        | MatchValue::Add(_, _)
-        | MatchValue::Subtract(_, _) => Domain::Number,
-    }
-}
-
 /// Bind a closed grammar or catalog column.
 fn property(word: &WordText) -> Result<MatchProperty, PatternFault> {
     Ok(match word.as_ref() {
@@ -603,6 +571,8 @@ fn property(word: &WordText) -> Result<MatchProperty, PatternFault> {
         words::NUMERIC_ORDER => MatchProperty::Fact(SyntaxProperty::NumericOrder),
         words::RANGE_START => MatchProperty::Fact(SyntaxProperty::RangeStart),
         words::NUMERIC_WIDTH => MatchProperty::Fact(SyntaxProperty::NumericWidth),
+        words::STATIC_NAME => MatchProperty::Fact(SyntaxProperty::StaticName),
+        words::NUMERIC_EXACT => MatchProperty::Fact(SyntaxProperty::NumericExact),
         words::STRING_DECODED => MatchProperty::Fact(SyntaxProperty::StringDecoded),
         words::STRING_RAW => MatchProperty::Fact(SyntaxProperty::StringRaw),
         words::STRING_ESCAPED => MatchProperty::Fact(SyntaxProperty::StringEscaped),
@@ -621,6 +591,13 @@ fn property(word: &WordText) -> Result<MatchProperty, PatternFault> {
         words::PATTERN_FLAGS => MatchProperty::Fact(SyntaxProperty::PatternFlags),
         words::PATTERN_CHARACTER => MatchProperty::Fact(SyntaxProperty::PatternCharacter),
         words::PATTERN_CLASS => MatchProperty::Fact(SyntaxProperty::PatternClass),
+        words::BINDING_DEPTH => MatchProperty::Fact(SyntaxProperty::BindingDepth),
+        words::BINDING_VALUE_READS => MatchProperty::Fact(SyntaxProperty::BindingValueReads),
+        words::BINDING_DECLARATION => MatchProperty::Fact(SyntaxProperty::BindingDeclaration),
+        words::PATTERN_SEQUENCE => MatchProperty::Fact(SyntaxProperty::PatternSequence),
+        words::PATTERN_ISSUE => MatchProperty::Fact(SyntaxProperty::PatternIssue),
+        words::PATTERN_REFERENCE => MatchProperty::Fact(SyntaxProperty::PatternReference),
+        words::BINDING_TARGET => MatchProperty::Fact(SyntaxProperty::BindingTarget),
 
         words::DECORATION_ITEM => MatchProperty::Fact(SyntaxProperty::DecorationItem),
         words::DECORATION_TARGET => MatchProperty::Fact(SyntaxProperty::DecorationTarget),
@@ -632,13 +609,16 @@ fn property(word: &WordText) -> Result<MatchProperty, PatternFault> {
 /// Bind and type-check a scalar expression.
 fn scalar(value: &WrittenValue, names: &mut Vec<WordText>) -> Result<MatchValue, PatternFault> {
     Ok(match value {
+        WrittenValue::Path(_) => return Err(PatternFault::Element),
         WrittenValue::Bytes(text) => MatchValue::Bytes(text.clone()),
         WrittenValue::Number(number) => MatchValue::Number(*number),
         WrittenValue::Property(name, word) => MatchValue::Read(slot(names, name), property(word)?),
         WrittenValue::Add(lhs, rhs) | WrittenValue::Subtract(lhs, rhs) => {
             let left = Box::new(scalar(lhs, names)?);
             let right = Box::new(scalar(rhs, names)?);
-            if domain(&left) != Domain::Number || domain(&right) != Domain::Number {
+            if ScalarDomain::from(left.as_ref()) != ScalarDomain::Number
+                || ScalarDomain::from(right.as_ref()) != ScalarDomain::Number
+            {
                 return Err(PatternFault::Element);
             }
             if matches!(value, WrittenValue::Add(..)) {
@@ -661,14 +641,16 @@ fn scalar(value: &WrittenValue, names: &mut Vec<WordText>) -> Result<MatchValue,
             (words::BIT_LENGTH, [source, base]) => {
                 let input = scalar(source, names)?;
                 let radix = scalar(base, names)?;
-                if domain(&input) != Domain::Text || domain(&radix) != Domain::Number {
+                if ScalarDomain::from(&input) != ScalarDomain::Text
+                    || ScalarDomain::from(&radix) != ScalarDomain::Number
+                {
                     return Err(PatternFault::Element);
                 }
                 MatchValue::BitLength(Box::new(input), Box::new(radix))
             }
             (words::STRIP_PREFIX | words::STRIP_SUFFIX, [source, WrittenValue::Bytes(prefix)]) => {
                 let input = scalar(source, names)?;
-                if domain(&input) != Domain::Text {
+                if ScalarDomain::from(&input) != ScalarDomain::Text {
                     return Err(PatternFault::Element);
                 }
                 if function.as_ref() == words::STRIP_PREFIX {
@@ -687,6 +669,20 @@ fn condition(
     test: &WrittenComparison,
     names: &mut Vec<WordText>,
 ) -> Result<MatchCondition, PatternFault> {
+    if let (WrittenValue::Property(owner, key), WrittenValue::Path(query)) =
+        (&test.left, &test.right)
+        && key.as_ref() == words::FLOW_PATH
+        && test.operator.as_ref() == words::EQUAL
+    {
+        return Ok(MatchCondition {
+            left: MatchValue::Read(
+                slot(names, owner),
+                MatchProperty::Fact(SyntaxProperty::FlowPath),
+            ),
+            comparison: Comparison::Equal,
+            right: MatchValue::Path(query.clone()),
+        });
+    }
     let left = if let WrittenValue::Call(name, args) = &test.left
         && name.as_ref() == words::MAX
         && let [input] = args.as_slice()
@@ -706,7 +702,7 @@ fn condition(
         scalar(&test.left, names)?
     };
     let right = scalar(&test.right, names)?;
-    if domain(&left) != domain(&right) {
+    if ScalarDomain::from(&left) != ScalarDomain::from(&right) {
         return Err(PatternFault::Element);
     }
     let comparison = match test.operator.as_ref() {
@@ -720,7 +716,7 @@ fn condition(
         words::EXCLUDES if matches!(right, MatchValue::Bytes(_)) => Comparison::Excludes,
         _ => return Err(PatternFault::Element),
     };
-    if domain(&left) == Domain::Expression
+    if ScalarDomain::from(&left) == ScalarDomain::Expression
         && !matches!(comparison, Comparison::Equal | Comparison::Unequal)
     {
         return Err(PatternFault::Element);
@@ -754,11 +750,47 @@ fn series(value: &WrittenValue, names: &mut Vec<WordText>) -> Result<Series, Pat
         if let MatchValue::Read(slot, MatchProperty::Start) = column {
             return Ok(Series::Start(slot));
         }
-        if domain(&column) == Domain::Number
+        if ScalarDomain::from(&column) == ScalarDomain::Number
             && let MatchValue::Read(slot, MatchProperty::Fact(field)) = column
         {
             return Ok(Series::Column(slot, field));
         }
     }
     Err(PatternFault::Element)
+}
+/// Check all steps and operator restrictions against the provider vocabulary.
+fn validate_path(scope: &Resolution<'_>, query: &PathQuery) -> Result<(), PatternFault> {
+    let node = |name: &WordText| {
+        let kind = resolve_kind(scope, name)?;
+        if usize::from(u16::from(kind)) >= usize::from(scope.node_count) {
+            return Err(PatternFault::Element);
+        }
+        Ok(())
+    };
+    let operator = |name: &WordText| {
+        if scope
+            .vocabulary
+            .fixed
+            .iter()
+            .any(|word| word.as_ref() == name.as_ref())
+        {
+            Ok(())
+        } else {
+            Err(PatternFault::Element)
+        }
+    };
+    match query {
+        PathQuery::Void => {}
+        PathQuery::Before(targets, parent, child, excluded) => {
+            targets.iter().chain([parent, child]).try_for_each(node)?;
+            excluded.iter().try_for_each(operator)?;
+        }
+        PathQuery::Count(_, selectors) => {
+            for path in selectors {
+                path.kinds.iter().try_for_each(node)?;
+                path.operators.values().try_for_each(operator)?;
+            }
+        }
+    }
+    Ok(())
 }

@@ -1,6 +1,7 @@
 //! Structural patterns retain scope and cardinality instead of relation names.
 use crate::query_tokens::types::{ByteOffset, QueryText, WordText};
 use ryo_relations::cells::types::Integer;
+use ryo_table::table::types::Count;
 use std::collections::BTreeMap;
 
 /// The source of an element's bytes.
@@ -240,6 +241,10 @@ pub enum PatternError {
 /// Position of the other endpoint relative to the first projected capture.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WrittenExtent {
+    /// Remove projected ranges present in this arm from the rule output.
+    Exclude(CaptureName),
+    /// Earliest surviving range per source identity.
+    First,
     /// One original range.
     Single,
     /// Inclusive hull through the other binding.
@@ -250,6 +255,8 @@ pub enum WrittenExtent {
     ThroughLine(WordText),
     /// Bytes separating this binding from the next.
     Gap(WordText),
+    /// Emit one finding per distinct witness at this interval.
+    Keyed(WordText),
     /// Half-open projection using the `LineUntil` boundary.
     LineUntil(WordText),
     /// Half-open projection using the Since boundary.
@@ -261,6 +268,8 @@ pub enum WrittenExtent {
 /// Scalar expression evaluated on one surviving set of bindings.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WrittenValue {
+    /// Path predicate on a region.
+    Path(PathQuery),
     /// Source literal.
     Bytes(WordText),
     /// Signed integral constant.
@@ -284,4 +293,47 @@ pub struct WrittenComparison {
     pub operator: WordText,
     /// Second operand.
     pub right: WrittenValue,
+}
+/// Reachability predicates evaluated on a captured graph region.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum PathQuery {
+    /// A terminal block has no value-producing or exceptional exit.
+    Void,
+    /// Reach a selected node without an intervening witness.
+    Before(Vec<WordText>, WordText, WordText, Vec<WordText>),
+    /// Test the distribution of instruction witnesses over paths.
+    Count(OccurrenceTest, Vec<InstructionSelector>),
+}
+
+/// Select paths by the number of occurrences of an instruction shape.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum OccurrenceTest {
+    /// No path establishes the witness, or a normal path misses it.
+    Missing,
+    /// One path can observe the witness twice.
+    Repeated,
+    /// Project the witnesses in reachable instructions.
+    Present,
+    /// No matching instruction is reachable.
+    Absent,
+}
+
+/// Which matching leaves an instruction contributes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum WitnessSelection {
+    /// Every matching leaf in evaluation order.
+    All,
+    /// A single explicitly requested zero-based position.
+    At(Count),
+}
+
+/// A child chain, optionally constrained by an operator and a witness ordinal.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct InstructionSelector {
+    /// Node kinds in root-to-leaf order.
+    pub kinds: Vec<WordText>,
+    /// Operator constraints on individual steps.
+    pub operators: BTreeMap<Count, WordText>,
+    /// Projection of matching leaves.
+    pub selection: WitnessSelection,
 }

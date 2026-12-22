@@ -21,6 +21,7 @@ roles = ["input"]
 sha256 = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
 
 [components]
+"engine.flow_reachability" = "src/shared_flow/concepts/flow_reachability/service.rs"
 "engine.flow_compile" = "src/pack_compile/concepts/flow_compile/service.rs"
 "engine.pack_compile" = "src/pack_compile/service.rs"
 "engine.anchor_match" = "src/anchor_match/service.rs"
@@ -28,6 +29,7 @@ sha256 = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
 "engine.shared_flow" = "src/shared_flow/service.rs"
 
 [operations]
+"engine.flow_reachability" = 1
 "engine.flow_compile" = 1
 "engine.pack_compile" = 1
 "engine.anchor_match" = 1
@@ -35,6 +37,7 @@ sha256 = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
 "engine.shared_flow" = 1
 
 [expected_outputs]
+"engine.flow_reachability" = ["projection"]
 "engine.flow_compile" = ["projection"]
 "engine.pack_compile" = ["projection"]
 "engine.anchor_match" = ["projection"]
@@ -74,5 +77,11 @@ counts = {}
 [[points]]
 operation = "engine.flow_compile"
 point = "ryo_engine::pack_compile::concepts::flow_compile::service"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.flow_reachability"
+point = "ryo_engine::shared_flow::concepts::flow_reachability::service"
 calls = 1
 counts = {}

@@ -2,16 +2,18 @@
 use super::constants::{self as words, Terminal};
 use super::interface::PatternServicePort;
 use super::types::{
-    CaptureName, ElementClass, MatchRule, NodeProperty, PatternAxis, PatternDefinition,
-    PatternEdge, PatternError, PatternHead, PatternLibrary, PatternPath, Quantifier,
-    StepDefinition, SuppressionCall, WrapperStep, WrittenClause, WrittenComparison, WrittenExtent,
-    WrittenPattern, WrittenSuppression, WrittenValue,
+    CaptureName, ElementClass, InstructionSelector, MatchRule, NodeProperty, OccurrenceTest,
+    PathQuery, PatternAxis, PatternDefinition, PatternEdge, PatternError, PatternHead,
+    PatternLibrary, PatternPath, Quantifier, StepDefinition, SuppressionCall, WitnessSelection,
+    WrapperStep, WrittenClause, WrittenComparison, WrittenExtent, WrittenPattern,
+    WrittenSuppression, WrittenValue,
 };
 use crate::query_tokens::interface::QueryTokensServicePort;
 use crate::query_tokens::schema::QueryCursor;
 use crate::query_tokens::types::{ByteOffset, GrammarFault, QueryView, WordText};
 use instrumentation::Instruments;
 use ryo_relations::cells::types::Integer;
+use std::collections::BTreeMap;
 
 /// Configured structural grammar.
 pub(super) struct PatternService<T, I> {
@@ -330,6 +332,77 @@ where
         })
     }
 
+    /// Parse path selectors with the same quoted kind names as structural selectors.
+    fn read_path(&self, cursor: &mut QueryCursor<'_>) -> Result<PathQuery, ByteOffset> {
+        let mode = self.read_name(cursor)?;
+        require(cursor, Punctuation('('))?;
+        let predicate = if mode.as_ref() == words::VOID.0 {
+            PathQuery::Void
+        } else if mode.as_ref() == words::BEFORE.0 {
+            let mut targets = vec![self.read_name(cursor)?];
+            while read_mark(cursor, Punctuation('|')).is_some() {
+                targets.push(self.read_name(cursor)?);
+            }
+            require(cursor, Punctuation(','))?;
+            let parent = self.read_name(cursor)?;
+            require(cursor, Punctuation('/'))?;
+            let child = self.read_name(cursor)?;
+            let mut stops = Vec::new();
+            while read_mark(cursor, Punctuation(',')).is_some() {
+                stops.push(self.read_name(cursor)?);
+            }
+            PathQuery::Before(targets, parent, child, stops)
+        } else {
+            let test = if mode.as_ref() == words::MISSING.0 {
+                OccurrenceTest::Missing
+            } else if mode.as_ref() == words::REPEATED.0 {
+                OccurrenceTest::Repeated
+            } else if mode.as_ref() == words::PRESENT.0 {
+                OccurrenceTest::Present
+            } else if mode.as_ref() == words::ABSENT.0 {
+                OccurrenceTest::Absent
+            } else {
+                return Err(cursor.position);
+            };
+            let mut selectors = Vec::new();
+            loop {
+                let mut kinds = Vec::new();
+                let mut operators = BTreeMap::new();
+                loop {
+                    kinds.push(self.read_name(cursor)?);
+                    if read_mark(cursor, Punctuation('[')).is_some() {
+                        let _previous =
+                            operators.insert((kinds.len() - 1).into(), self.read_name(cursor)?);
+                        require(cursor, Punctuation(']'))?;
+                    }
+                    if read_mark(cursor, Punctuation('/')).is_none() {
+                        break;
+                    }
+                }
+                let selection = if read_mark(cursor, Punctuation('#')).is_some() {
+                    let position = usize::try_from(i64::from(self.read_number(cursor)?))
+                        .map_err(|_error| cursor.position)?
+                        .checked_sub(1)
+                        .ok_or(cursor.position)?;
+                    WitnessSelection::At(position.into())
+                } else {
+                    WitnessSelection::All
+                };
+                selectors.push(InstructionSelector {
+                    kinds,
+                    operators,
+                    selection,
+                });
+                if read_mark(cursor, Punctuation(',')).is_none() {
+                    break;
+                }
+            }
+            PathQuery::Count(test, selectors)
+        };
+        require(cursor, Punctuation(')'))?;
+        Ok(predicate)
+    }
+
     /// Parentheses, integer literals, source properties and scalar calls.
     fn read_atom(&self, cursor: &mut QueryCursor<'_>) -> Result<WrittenValue, ByteOffset> {
         if read_mark(cursor, Punctuation('(')).is_some() {
@@ -394,7 +467,12 @@ where
             .find(|op| rest.starts_with(op.0))
             .ok_or(cursor.position)?;
         cursor.position = (usize::from(cursor.position) + operator.0.len()).into();
-        let right = self.read_value(cursor)?;
+        let right = if matches!(&left,WrittenValue::Property(_,key) if key.as_ref()==words::FLOW_PATH.0)
+        {
+            WrittenValue::Path(self.read_path(cursor)?)
+        } else {
+            self.read_value(cursor)?
+        };
         Ok(WrittenComparison {
             left,
             operator: operator.0.to_owned().into(),
@@ -474,6 +552,10 @@ where
     ) -> Result<WrittenExtent, ByteOffset> {
         let extent = if read_mark(cursor, Punctuation('(')).is_some() {
             let mode = std::mem::replace(emit, self.read_name(cursor)?);
+            if mode.as_ref() == words::FIRST.0 {
+                require(cursor, Punctuation(')'))?;
+                return Ok(WrittenExtent::First);
+            }
             require(cursor, Punctuation(','))?;
             let end = self.read_name(cursor)?;
             require(cursor, Punctuation(')'))?;
@@ -491,6 +573,8 @@ where
                 WrittenExtent::LineUntil(end)
             } else if mode.as_ref() == words::GAP.0 {
                 WrittenExtent::Gap(end)
+            } else if mode.as_ref() == words::KEYED.0 {
+                WrittenExtent::Keyed(end)
             } else {
                 return Err(cursor.position);
             }
@@ -586,9 +670,18 @@ where
         let mut conditions = Vec::new();
         let root = self.read_shape(cursor, &mut conditions)?;
         require(cursor, Punctuation(';'))?;
-        self.read_keyword(cursor, words::EMIT)?;
+        let exclude = self.consume_keyword(cursor, words::EXCLUDE).is_some();
+        if !exclude {
+            self.read_keyword(cursor, words::EMIT)?;
+        }
         let mut emit = self.read_name(cursor)?;
-        let extent = self.read_projection(cursor, &mut emit)?;
+        let projection = self.read_projection(cursor, &mut emit)?;
+        let extent = match (exclude, projection) {
+            (true, WrittenExtent::Single) => WrittenExtent::Exclude(CaptureName::Anonymous),
+            (true, WrittenExtent::Keyed(key)) => WrittenExtent::Exclude(CaptureName::Named(key)),
+            (true, _) => return Err(cursor.position.into()),
+            (false, extent) => extent,
+        };
         let suppression = self.read_suppression(cursor)?;
         require(cursor, Punctuation(';'))?;
         Ok(WrittenClause {

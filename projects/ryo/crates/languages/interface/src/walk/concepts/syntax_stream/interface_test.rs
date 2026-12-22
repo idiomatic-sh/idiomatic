@@ -17,11 +17,12 @@ struct DocumentGrammar(u32);
 struct DocumentSession<'a, Sink>(&'a DocumentGrammar, &'a mut Sink);
 
 impl SyntaxStreamServicePort for DocumentGrammar {
+    type Storage = ();
     type Session<'a, Sink: SyntaxVisitServicePort + 'a> = DocumentSession<'a, Sink>;
     fn expression_prefix<'a>(&self, source: ByteSlice<'a>) -> impl Iterator<Item = u8> + 'a {
         <&[u8]>::from(source).iter().copied()
     }
-    fn fact(&self, _source: ByteSlice<'_>, property: SyntaxProperty) -> SyntaxValue {
+    fn fact(&self, (): &mut (), _source: ByteSlice<'_>, property: SyntaxProperty) -> SyntaxValue {
         if property == SyntaxProperty::ExpressionKey {
             return SyntaxValue::Text(String::from("document"));
         }
@@ -40,8 +41,8 @@ impl SyntaxStreamServicePort for DocumentGrammar {
         }
     }
 }
-impl<'a, Sink> From<(&'a DocumentGrammar, &'a mut Sink)> for DocumentSession<'a, Sink> {
-    fn from((grammar, sink): (&'a DocumentGrammar, &'a mut Sink)) -> Self {
+impl<'a, Sink> From<(&'a DocumentGrammar, &'a mut Sink, &'a mut ())> for DocumentSession<'a, Sink> {
+    fn from((grammar, sink, ()): (&'a DocumentGrammar, &'a mut Sink, &'a mut ())) -> Self {
         Self(grammar, sink)
     }
 }
@@ -116,14 +117,18 @@ fn bound_worker_preserves_the_borrow_and_restarts_offsets() {
     let grammar = DocumentGrammar(19);
     let source = b"abc".as_slice().into();
     assert_eq!(
-        grammar.fact(source, SyntaxProperty::ExpressionKey),
+        grammar.fact(&mut (), source, SyntaxProperty::ExpressionKey),
         SyntaxValue::Text(String::from("document"))
     );
 
     {
         assert_eq!(usize::from(grammar.grammar().node_kinds), 20);
-        let mut session =
-            <DocumentGrammar as SyntaxStreamServicePort>::Session::from((&grammar, &mut captured));
+        let mut storage = ();
+        let mut session = <DocumentGrammar as SyntaxStreamServicePort>::Session::from((
+            &grammar,
+            &mut captured,
+            &mut storage,
+        ));
         for text in ["", "λ", "abc"] {
             assert_eq!(
                 session.visit(

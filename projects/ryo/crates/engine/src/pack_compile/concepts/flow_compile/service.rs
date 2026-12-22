@@ -74,8 +74,14 @@ impl<I: Instruments> FlowCompileServicePort for FlowCompileService<I> {
             guard.reads.iter().any(|read| {
                 matches!(
                     read.property,
-                    SyntaxProperty::DecorationItem
+                    SyntaxProperty::FlowPath
+                        | SyntaxProperty::BindingTarget
+                        | SyntaxProperty::DecorationItem
                         | SyntaxProperty::PatternCharacter
+                        | SyntaxProperty::PatternReference
+                        | SyntaxProperty::PatternIssue
+                        | SyntaxProperty::PatternSequence
+                        | SyntaxProperty::BindingDeclaration
                         | SyntaxProperty::PatternClass
                 )
             })
@@ -93,7 +99,9 @@ impl<I: Instruments> FlowCompileServicePort for FlowCompileService<I> {
         });
         let mut contextual = Vec::new();
         for read in conditions.iter().flat_map(|guard| &guard.reads) {
-            if requires_context(read.property) && !contextual.contains(read) {
+            if (requires_context(read.property) || self.contextual.contains(&read.property))
+                && !contextual.contains(read)
+            {
                 if !self.contextual.contains(&read.property) {
                     return Err(ScheduleError::UnsupportedProperty(read.property));
                 }
@@ -136,6 +144,7 @@ fn early(value: &MatchValue, collection: Required) -> Required {
             true
         }
         MatchValue::Read(_, MatchProperty::Fact(_))
+        | MatchValue::Path(_)
         | MatchValue::Maximum(_)
         | MatchValue::SameSet(..) => false,
         MatchValue::Read(..) | MatchValue::Between(..) => !collection,
@@ -156,6 +165,8 @@ fn requires_context(property: SyntaxProperty) -> Required {
         | SyntaxProperty::BindingState
         | SyntaxProperty::BindingAccess
         | SyntaxProperty::BindingReads
+        | SyntaxProperty::BindingValueReads
+        | SyntaxProperty::BindingDepth
         | SyntaxProperty::BindingWrites
         | SyntaxProperty::ScopeId
         | SyntaxProperty::FlowReachable
@@ -164,6 +175,12 @@ fn requires_context(property: SyntaxProperty) -> Required {
         | SyntaxProperty::PatternStatus
         | SyntaxProperty::PatternFlags
         | SyntaxProperty::PatternCharacter
+        | SyntaxProperty::BindingTarget
+        | SyntaxProperty::PatternReference
+        | SyntaxProperty::PatternIssue
+        | SyntaxProperty::PatternSequence
+        | SyntaxProperty::FlowPath
+        | SyntaxProperty::BindingDeclaration
         | SyntaxProperty::PatternClass => true,
         SyntaxProperty::ExpressionKey
         | SyntaxProperty::ExpressionPure
@@ -180,6 +197,8 @@ fn requires_context(property: SyntaxProperty) -> Required {
         | SyntaxProperty::NumericIntegerLength
         | SyntaxProperty::NumericFractionGroup
         | SyntaxProperty::NumericIntegerGroup
+        | SyntaxProperty::NumericExact
+        | SyntaxProperty::StaticName
         | SyntaxProperty::StringDecoded
         | SyntaxProperty::StringRaw
         | SyntaxProperty::StringEscaped
@@ -266,6 +285,7 @@ fn demands(value: &MatchValue, reads: &mut Vec<CatalogRead>) {
         MatchValue::SameSet(..)
         | MatchValue::Between(..)
         | MatchValue::Read(..)
+        | MatchValue::Path(_)
         | MatchValue::Bytes(_)
         | MatchValue::Number(_) => {}
     }

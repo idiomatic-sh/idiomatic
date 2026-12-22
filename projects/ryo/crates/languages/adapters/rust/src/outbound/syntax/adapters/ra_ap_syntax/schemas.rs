@@ -605,6 +605,8 @@ fn number_parts(
         | SyntaxProperty::RangeStart
         | SyntaxProperty::RangeEnd
         | SyntaxProperty::NumericValue
+        | SyntaxProperty::NumericExact
+        | SyntaxProperty::StaticName
         | SyntaxProperty::StringDecoded
         | SyntaxProperty::StringRaw
         | SyntaxProperty::StringEscaped
@@ -615,6 +617,8 @@ fn number_parts(
         | SyntaxProperty::BindingState
         | SyntaxProperty::BindingAccess
         | SyntaxProperty::BindingReads
+        | SyntaxProperty::BindingValueReads
+        | SyntaxProperty::BindingDepth
         | SyntaxProperty::BindingWrites
         | SyntaxProperty::ScopeId
         | SyntaxProperty::FlowReachable
@@ -623,6 +627,12 @@ fn number_parts(
         | SyntaxProperty::PatternStatus
         | SyntaxProperty::PatternFlags
         | SyntaxProperty::PatternCharacter
+        | SyntaxProperty::BindingTarget
+        | SyntaxProperty::PatternReference
+        | SyntaxProperty::PatternIssue
+        | SyntaxProperty::PatternSequence
+        | SyntaxProperty::FlowPath
+        | SyntaxProperty::BindingDeclaration
         | SyntaxProperty::PatternClass
         | SyntaxProperty::DecorationArguments => return None,
     })

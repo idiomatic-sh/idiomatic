@@ -28,6 +28,8 @@ fn closed_structural_demands_are_compact_and_distinct() {
         SyntaxProperty::NumericIntegerLength,
         SyntaxProperty::NumericFractionGroup,
         SyntaxProperty::NumericIntegerGroup,
+        SyntaxProperty::StaticName,
+        SyntaxProperty::NumericExact,
         SyntaxProperty::StringDecoded,
         SyntaxProperty::StringRaw,
         SyntaxProperty::StringEscaped,
@@ -48,6 +50,14 @@ fn closed_structural_demands_are_compact_and_distinct() {
         SyntaxProperty::PatternFlags,
         SyntaxProperty::PatternCharacter,
         SyntaxProperty::PatternClass,
+        SyntaxProperty::BindingDepth,
+        SyntaxProperty::BindingValueReads,
+        SyntaxProperty::BindingDeclaration,
+        SyntaxProperty::FlowPath,
+        SyntaxProperty::PatternSequence,
+        SyntaxProperty::PatternIssue,
+        SyntaxProperty::PatternReference,
+        SyntaxProperty::BindingTarget,
     ];
     assert_eq!(size_of_val(&properties), properties.len());
     assert_eq!(size_of_val(&SuppressionKind::Attributes), 0);

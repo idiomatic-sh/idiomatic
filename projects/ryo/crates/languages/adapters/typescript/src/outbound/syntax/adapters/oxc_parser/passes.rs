@@ -7,8 +7,9 @@ use oxc_allocator::Allocator;
 use oxc_ast::AstKind;
 use oxc_ast::ast::Decorator;
 use oxc_parser::ParserReturn;
+use oxc_regular_expression::Options;
 use ryo_language::connection::types::{FieldRequest, FillDemand, WalkRequest};
-use ryo_language::walk::concepts::syntax_stream::schema::{ExpressionKey, SyntaxItem};
+use ryo_language::walk::concepts::syntax_stream::schema::ExpressionKey;
 use ryo_language::{Count, NameText, Offset, TokenDemand};
 use std::iter::Peekable;
 
@@ -201,6 +202,7 @@ macro_rules! estree_children {
 
 pub(super) mod context;
 pub(super) mod flow;
+pub(super) mod pattern_facts;
 pub(super) mod patterns;
 pub(super) mod projection;
 pub(super) mod semantics;
@@ -327,7 +329,9 @@ pub(super) trait Visitors {
     /// Open production stack and merged lexemes.
     type Grammar<'a, 'ast, Sink: 'a, Roles: 'a, L: Iterator>;
     /// Requested pattern leaf collector.
-    type Pattern<'a>;
+    type Pattern<'a, T: 'a>;
+    /// Visitor for syntax-only literal requests.
+    type Literals<'a, F: 'a>;
 }
 /// The source and live parse remain borrowed through candidate resolution.
 pub(super) struct NativeReader<'a, 'ast, I, V, H> {
@@ -432,14 +436,35 @@ struct Frame {
     significant: Index,
 }
 
-/// Collect requested leaves with offsets relative to the complete literal.
-pub(super) struct Leaves<'a> {
-    /// Original literal.
-    source: &'a SourceText,
-    /// Requested decoded characters.
-    characters: Option<Vec<SyntaxItem>>,
-    /// Requested bracket expressions.
-    classes: Option<Vec<SyntaxItem>>,
+/// Inputs to one invocation of the pattern parser.
+pub(super) struct PatternInput<'a> {
+    /// Body spelling in the original file.
+    pub(super) body: &'a SourceText,
+    /// Decoded flags.
+    pub(super) flags: &'a SourceText,
+    /// Quoted flag argument for the constructor parser.
+    pub(super) quoted: Option<&'a SourceText>,
+    /// Parser coordinates in the original file.
+    pub(super) options: Options,
+    /// Whether string escape decoding precedes pattern parsing.
+    pub(super) constructor: Criterion,
+    /// Whether the body was statically available.
+    pub(super) known: Criterion,
+}
+
+/// Collect pattern syntax nodes in preorder.
+pub(super) struct PatternReader<'a, T>(pub(super) &'a mut Vec<T>);
+impl<'a, T> From<&'a mut Vec<T>> for PatternReader<'a, T> {
+    fn from(nodes: &'a mut Vec<T>) -> Self {
+        Self(nodes)
+    }
+}
+/// Process literal nodes without retaining the program.
+pub(super) struct LiteralReader<'a, F>(&'a mut F);
+impl<'a, F> From<&'a mut F> for LiteralReader<'a, F> {
+    fn from(collect: &'a mut F) -> Self {
+        Self(collect)
+    }
 }
 /// Delimited preorder preserves grouping while discarding trivia and source offsets.
 pub(super) struct ExpressionReader<'a> {
@@ -447,12 +472,15 @@ pub(super) struct ExpressionReader<'a> {
     pub(super) source: &'a SourceText,
     /// Length-delimited node names and values.
     pub(super) shape: Shape,
+    /// No calls or mutations in this expression.
+    pub(super) pure: Criterion,
 }
 impl<'a> From<&'a SourceText> for ExpressionReader<'a> {
     fn from(source: &'a SourceText) -> Self {
         Self {
             source,
             shape: String::new(),
+            pure: true,
         }
     }
 }
@@ -461,9 +489,15 @@ type Shape = String;
 /// Finish a captured key without exposing its concrete visitor.
 pub(super) trait ExpressionKeyServicePort {
     /// Transfer the completed shape to the matcher.
+    /// No evaluated side effects.
+    fn pure(&self) -> Criterion;
+    /// Transfer structural identity.
     fn finish(self) -> ExpressionKey;
 }
 impl ExpressionKeyServicePort for ExpressionReader<'_> {
+    fn pure(&self) -> Criterion {
+        self.pure
+    }
     fn finish(self) -> ExpressionKey {
         ExpressionKey {
             shape: self.shape.into(),

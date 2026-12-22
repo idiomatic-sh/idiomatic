@@ -263,6 +263,10 @@ pub enum SyntaxProperty {
     NumericFractionGroup,
     /// Numeric integer group.
     NumericIntegerGroup,
+    /// Static spelling of a name or constant key.
+    StaticName,
+    /// Whether the value preserves the significant digits of the source literal.
+    NumericExact,
     /// Decoded string content.
     StringDecoded,
     /// Raw literal form.
@@ -303,6 +307,22 @@ pub enum SyntaxProperty {
     PatternCharacter,
     /// Character classes of a pattern with source ranges.
     PatternClass,
+    /// Number of stable initializer steps to a target.
+    BindingDepth,
+    /// Number of reads in value position.
+    BindingValueReads,
+    /// File locations of the declarations of a symbol.
+    BindingDeclaration,
+    /// Path query scoped to a control flow region.
+    FlowPath,
+    /// Adjacent character sequences in a bracket expression.
+    PatternSequence,
+    /// Parser diagnostic ranges for a pattern or its flags.
+    PatternIssue,
+    /// Backreferences and their relation to the capture.
+    PatternReference,
+    /// Stable target of an unreassigned declaration.
+    BindingTarget,
 }
 
 /// Suppression mechanisms shared by structural plans and providers.

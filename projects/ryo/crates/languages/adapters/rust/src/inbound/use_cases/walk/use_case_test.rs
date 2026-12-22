@@ -1253,7 +1253,13 @@ fn literal_rows_keep_preorder_and_repaired_values_before_sorting() {
 /// Compare typed operands on both sides of a structural guard.
 fn expression_compatibility_respects_cast_and_macro_boundaries() {
     let worker = contracts::walk();
-    let key = |text: &str| worker.fact(text.as_bytes().into(), SyntaxProperty::ExpressionKey);
+    let key = |text: &str| {
+        worker.fact(
+            &mut Default::default(),
+            text.as_bytes().into(),
+            SyntaxProperty::ExpressionKey,
+        )
+    };
     let same = |lhs: &str, rhs: &str| {
         let (SyntaxValue::Expression(left), SyntaxValue::Expression(right)) = (key(lhs), key(rhs))
         else {
@@ -1301,11 +1307,19 @@ fn expression_compatibility_respects_cast_and_macro_boundaries() {
 fn expression_structure_and_effects() -> Value {
     expression_compatibility_respects_cast_and_macro_boundaries();
     let worker = contracts::walk();
-    let key = |text: &str| worker.fact(text.as_bytes().into(), SyntaxProperty::ExpressionKey);
+    let key = |text: &str| {
+        worker.fact(
+            &mut Default::default(),
+            text.as_bytes().into(),
+            SyntaxProperty::ExpressionKey,
+        )
+    };
     let order = |text: &str| {
-        let SyntaxValue::FloatOrder { key: value, .. } =
-            worker.fact(text.as_bytes().into(), SyntaxProperty::NumericOrder)
-        else {
+        let SyntaxValue::FloatOrder { key: value, .. } = worker.fact(
+            &mut Default::default(),
+            text.as_bytes().into(),
+            SyntaxProperty::NumericOrder,
+        ) else {
             panic!("missing numeric order for {text}");
         };
         value
@@ -1320,7 +1334,11 @@ fn expression_structure_and_effects() -> Value {
     assert_ne!(key("1"), SyntaxValue::Absent);
     assert_eq!(key("1unknown"), SyntaxValue::Absent);
     assert_eq!(
-        worker.fact(b"0.1bad".as_slice().into(), SyntaxProperty::NumericOrder),
+        worker.fact(
+            &mut Default::default(),
+            b"0.1bad".as_slice().into(),
+            SyntaxProperty::NumericOrder
+        ),
         SyntaxValue::Absent
     );
     assert_ne!(key("1.5"), SyntaxValue::Absent);
@@ -1330,7 +1348,11 @@ fn expression_structure_and_effects() -> Value {
         "x = 5", "x += 1", "return 2", "break", "continue", "loop {}",
     ] {
         assert_eq!(
-            worker.fact(text.as_bytes().into(), SyntaxProperty::ExpressionPure),
+            worker.fact(
+                &mut Default::default(),
+                text.as_bytes().into(),
+                SyntaxProperty::ExpressionPure
+            ),
             SyntaxValue::Number(0_i64.into()),
             "{text}"
         );

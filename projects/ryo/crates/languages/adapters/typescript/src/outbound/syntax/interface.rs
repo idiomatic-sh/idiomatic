@@ -14,9 +14,14 @@ use ryo_language::{FileColumns, NameText, TreeReadServicePort as TreeRead};
 pub(crate) trait SyntaxOutboundPort: Sized + Send + Sync + 'static {
     /// Borrow the parser worker and the consumer for one native stream.
     type Native<'a, V: SyntaxVisitServicePort + 'a>: SyntaxSessionServicePort
-        + From<(&'a Self, &'a mut V)>;
+        + From<(&'a Self, &'a mut V, &'a mut Self::Projection)>;
     /// Decode a spelling after the structural and early guards succeed.
-    fn fact(&self, source: ByteSlice<'_>, property: SyntaxProperty) -> SyntaxValue;
+    fn fact(
+        &self,
+        storage: &mut Self::Projection,
+        source: ByteSlice<'_>,
+        property: SyntaxProperty,
+    ) -> SyntaxValue;
     /// Reader bound to the host-selected script grammar, writer and reusable parser storage.
     type Script<'a, Tree: TreeRead>: ReadServicePort
         + From<(

@@ -74,17 +74,18 @@ pub(crate) fn require_no_requests(sink: &mut impl SyntaxVisitServicePort) -> Res
 pub(crate) struct Document;
 /// Scoped visitor binding.
 pub(crate) struct Visit<'a, S>(&'a mut S);
-impl<'a, S> From<(&'a Document, &'a mut S)> for Visit<'a, S> {
-    fn from((_, sink): (&'a Document, &'a mut S)) -> Self {
+impl<'a, S> From<(&'a Document, &'a mut S, &'a mut ())> for Visit<'a, S> {
+    fn from((_, sink, ()): (&'a Document, &'a mut S, &'a mut ())) -> Self {
         Self(sink)
     }
 }
 impl SyntaxStreamServicePort for Document {
+    type Storage = ();
     type Session<'a, S: SyntaxVisitServicePort + 'a> = Visit<'a, S>;
     fn expression_prefix<'a>(&self, source: ByteSlice<'a>) -> impl Iterator<Item = u8> + 'a {
         <&[u8]>::from(source).iter().copied()
     }
-    fn fact(&self, source: ByteSlice<'_>, property: SyntaxProperty) -> SyntaxValue {
+    fn fact(&self, (): &mut (), source: ByteSlice<'_>, property: SyntaxProperty) -> SyntaxValue {
         assert_eq!(
             property,
             SyntaxProperty::StringDecoded,

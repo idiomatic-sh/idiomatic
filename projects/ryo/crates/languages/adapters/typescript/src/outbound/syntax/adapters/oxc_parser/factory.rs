@@ -3,7 +3,7 @@ use super::adapter::{NativeSession, NativeSyntaxSessionService};
 use super::adapter::{
     OxcPassSession, OxcWriterSession, SyntaxOxcParserAdapter, SyntaxOxcParserReader,
 };
-use super::passes::{ExpressionReader, Leaves, Stream};
+use super::passes::{ExpressionReader, LiteralReader, PatternReader, Stream};
 use super::passes::{NativeReader, Visitors};
 use super::passes::{SyntaxOxcPassReader, SyntaxOxcWriterReader};
 use super::types::OxcBuffers;
@@ -62,5 +62,6 @@ impl<W, Sink> NativeSession for NativeSyntaxSessionService<'_, W, Sink> {
 }
 impl<I, V, H> Visitors for NativeReader<'_, '_, I, V, H> {
     type Grammar<'a, 'ast, Sink: 'a, Roles: 'a, L: Iterator> = Stream<'a, 'ast, Sink, Roles, L>;
-    type Pattern<'a> = Leaves<'a>;
+    type Pattern<'a, T: 'a> = PatternReader<'a, T>;
+    type Literals<'a, F: 'a> = LiteralReader<'a, F>;
 }

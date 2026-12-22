@@ -554,6 +554,7 @@ where
     A: FieldsServicePort,
     Y: SyntaxServicePort,
 {
+    type Storage = ();
     type Session<'a, Sink: SyntaxVisitServicePort + 'a>
         = SyntaxSessionService<'a, Self, Sink>
     where
@@ -567,7 +568,7 @@ where
             .take_while(|byte| byte.is_ascii() && !byte.is_ascii_digit() && *byte != b'/')
             .filter(|byte| *byte > 0x20 && !matches!(byte, b'(' | b')'))
     }
-    fn fact(&self, source: ByteSlice<'_>, property: SyntaxProperty) -> SyntaxValue {
+    fn fact(&self, (): &mut (), source: ByteSlice<'_>, property: SyntaxProperty) -> SyntaxValue {
         self.ports.syntax.fact(source, property)
     }
     fn contextual(&self) -> &'static [SyntaxProperty] {
@@ -586,8 +587,8 @@ pub(super) struct SyntaxSessionService<'a, W, V> {
     sink: &'a mut V,
 }
 
-impl<'a, W, V> From<(&'a W, &'a mut V)> for SyntaxSessionService<'a, W, V> {
-    fn from((worker, sink): (&'a W, &'a mut V)) -> Self {
+impl<'a, W, V> From<(&'a W, &'a mut V, &'a mut ())> for SyntaxSessionService<'a, W, V> {
+    fn from((worker, sink, ()): (&'a W, &'a mut V, &'a mut ())) -> Self {
         Self { worker, sink }
     }
 }
