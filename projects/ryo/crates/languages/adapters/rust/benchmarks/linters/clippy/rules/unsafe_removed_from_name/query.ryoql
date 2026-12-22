@@ -1,7 +1,9 @@
-match n: use {
+match use {
+    first has head: element visibility | "use-kw",
     contains "use-tree" {
-        path: old: path where old.matches = "(^|::)[^:]*(Unsafe|unsafe)[^:]*$",
+        path: path { has "path-segment" { has id: "name-ref" where id.matches = "Unsafe|unsafe" } },
         has rename { has new: name where new.excludes = "Unsafe|unsafe" }
-    }
-} where n.capture = "(?s)((?:pub(?:\([^)]*\))?\s+)?use\b.*)$";
-emit n suppress attributes("clippy::unsafe_removed_from_name,clippy::style,clippy::all");
+    },
+    has tail: token semicolon
+};
+emit span(head,tail) suppress attributes("clippy::unsafe_removed_from_name,clippy::style,clippy::all");

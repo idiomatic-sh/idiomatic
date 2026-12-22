@@ -12,6 +12,6 @@ emit n suppress attributes("clippy::multiple_bound_locations,clippy::style,clipp
 
 match "fn" {
     has "generic-param-list" { has "type-param" { has n: name, has "type-bound-list" { has _ } } },
-    has "where-clause" { has wp: "where-pred" { has t: "path-type" } where wp.matches = "^for\s*<" }
+    has "where-clause" { has wp: "where-pred" { has t: "path-type", has "for-binder" } }
 } where n.text = t.text;
 emit n suppress attributes("clippy::multiple_bound_locations,clippy::style,clippy::all");

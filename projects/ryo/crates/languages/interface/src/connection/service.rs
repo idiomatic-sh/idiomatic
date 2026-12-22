@@ -233,6 +233,7 @@ impl From<LanguageOutcome> for OutcomeName {
             LanguageOutcome::WorkerMismatch => {
                 const { perf::outcome_literal(ids::OUTCOME_WORKER_MISMATCH) }
             }
+            LanguageOutcome::Rejected => const { perf::outcome_literal(ids::OUTCOME_REJECTED) },
             LanguageOutcome::Library => const { perf::outcome_literal(ids::OUTCOME_LIBRARY) },
         }
     }

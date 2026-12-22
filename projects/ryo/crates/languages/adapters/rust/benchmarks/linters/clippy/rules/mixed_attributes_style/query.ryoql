@@ -1,27 +1,31 @@
-match owner: "fn" {
+match "fn" {
+    first has head: element comment | attr,
     not exists parent "assoc-item-list" | "extern-item-list",
-    has a: attr where a.matches = "^#\[",
-    has "block-expr" { has "stmt-list" { has c: attr where c.matches = "^#!\[", last has b: attr where b.matches = "^#!\[" } }
-} where owner.capture = "(?s)^(.+?)\s*(?:pub\b|(?:unsafe\s+)?(?:fn|mod|impl|trait|extern)\b)" and a.decoration_target = c.decoration_target;
-emit span(owner,b) suppress attributes("clippy::mixed_attributes_style,clippy::style,clippy::all");
+    has a: attr { not exists has token bang },
+    has "block-expr" { has "stmt-list" { has c: attr { has token bang }, last has b: attr { has token bang } } }
+} where a.decoration_target = c.decoration_target;
+emit span(head,b) suppress attributes("clippy::mixed_attributes_style,clippy::style,clippy::all");
 
-match owner: "fn" {
+match "fn" {
+    first has head: element comment | attr,
     not exists parent "assoc-item-list" | "extern-item-list",
     has a: token comment where a.matches = "^(?:///|/\*\*)",
     has "block-expr" { has "stmt-list" { last has b: token comment where b.matches = "^(?://!|/\*!)" } }
-} where owner.capture = "(?s)^(.+?)\s*(?:pub\b|(?:unsafe\s+)?(?:fn|mod|impl|trait|extern)\b)";
-emit span(owner,b) suppress attributes("clippy::mixed_attributes_style,clippy::style,clippy::all");
+};
+emit span(head,b) suppress attributes("clippy::mixed_attributes_style,clippy::style,clippy::all");
 
-match owner: module | trait | "extern-block" | impl {
+match module | trait | "extern-block" | impl {
+    first has head: element comment | attr,
     not exists parent "assoc-item-list" | "extern-item-list",
-    has a: attr where a.matches = "^#\[",
-    has "item-list" | "assoc-item-list" | "extern-item-list" { has c: attr where c.matches = "^#!\[", last has b: attr where b.matches = "^#!\[" }
-} where owner.capture = "(?s)^(.+?)\s*(?:pub\b|(?:unsafe\s+)?(?:fn|mod|impl|trait|extern)\b)" and a.decoration_target = c.decoration_target;
-emit span(owner,b) suppress attributes("clippy::mixed_attributes_style,clippy::style,clippy::all");
+    has a: attr { not exists has token bang },
+    has "item-list" | "assoc-item-list" | "extern-item-list" { has c: attr { has token bang }, last has b: attr { has token bang } }
+} where a.decoration_target = c.decoration_target;
+emit span(head,b) suppress attributes("clippy::mixed_attributes_style,clippy::style,clippy::all");
 
-match owner: module | trait | "extern-block" | impl {
+match module | trait | "extern-block" | impl {
+    first has head: element comment | attr,
     not exists parent "assoc-item-list" | "extern-item-list",
     has a: token comment where a.matches = "^(?:///|/\*\*)",
     has "item-list" | "assoc-item-list" | "extern-item-list" { last has b: token comment where b.matches = "^(?://!|/\*!)" }
-} where owner.capture = "(?s)^(.+?)\s*(?:pub\b|(?:unsafe\s+)?(?:fn|mod|impl|trait|extern)\b)";
-emit span(owner,b) suppress attributes("clippy::mixed_attributes_style,clippy::style,clippy::all");
+};
+emit span(head,b) suppress attributes("clippy::mixed_attributes_style,clippy::style,clippy::all");

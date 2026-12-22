@@ -13,6 +13,8 @@ pub struct SyntaxNode {
     pub field: u32,
     /// Zero-based sibling position, zero at the root.
     pub ordinal: u32,
+    /// Number of non-trivia siblings before this element.
+    pub significant: u32,
     /// Original byte offset in the borrowed source.
     pub start: u32,
 }

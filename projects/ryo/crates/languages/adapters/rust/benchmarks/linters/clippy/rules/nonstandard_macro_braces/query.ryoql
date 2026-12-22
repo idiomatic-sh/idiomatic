@@ -1,29 +1,41 @@
-match n: "macro-call" { path: p: path, has tt: "token-tree" }
-where n.matches = "^(?:::)?(?:\w+::)*(?:assert_matches|debug_assert_matches|format|format_args|eprint|eprintln|print|println|write|writeln|matches)!\s*[\[{]";
-emit n suppress attributes("clippy::nonstandard_macro_braces,clippy::style,clippy::all");
-
-match n: "macro-call" { path: p: path, has tt: "token-tree" }
-where n.matches = "^(?:::)?(?:\w+::)*(?:vec)!\s*[({]";
-emit n suppress attributes("clippy::nonstandard_macro_braces,clippy::style,clippy::all");
-
-match n: "macro-call" { path: p: path, has tt: "token-tree" }
-where n.matches = "^(?:::)?(?:\w+::)*(?:cfg_select)!\s*[\[(]";
+match n: "macro-call" {
+    has bang: token bang, not exists has token comment,
+    path: path { has "path-segment" { has id: "name-ref" where id.matches = "^(assert_matches|debug_assert_matches|format|format_args|eprint|eprintln|print|println|write|writeln|matches)$" } },
+    has "token-tree" { has token "l-brack" | "l-curly" }
+} where id.end = bang.start;
 emit n suppress attributes("clippy::nonstandard_macro_braces,clippy::style,clippy::all");
 
 match tree: "token-tree" {
-    last after id: token ident where id.matches = "^(?:assert_matches|debug_assert_matches|format|format_args|eprint|eprintln|print|println|write|writeln|matches)$",
+    has token "l-brack" | "l-curly",
+    prior token bang { prior id: token ident where id.matches = "^(assert_matches|debug_assert_matches|format|format_args|eprint|eprintln|print|println|write|writeln|matches)$" },
     ancestor "macro-rules" | "macro-def"
-} where tree.matches = "^[\[{]" and between(id,tree) matches "(?s)^\s*!(?:\s|/\*.*?\*/)*$";
+};
 emit span(id,tree) suppress attributes("clippy::nonstandard_macro_braces,clippy::style,clippy::all");
 
-match tree: "token-tree" {
-    last after id: token ident where id.matches = "^(?:vec)$",
-    ancestor "macro-rules" | "macro-def"
-} where tree.matches = "^[({]" and between(id,tree) matches "(?s)^\s*!(?:\s|/\*.*?\*/)*$";
-emit span(id,tree) suppress attributes("clippy::nonstandard_macro_braces,clippy::style,clippy::all");
+match n: "macro-call" {
+    has bang: token bang, not exists has token comment,
+    path: path { has "path-segment" { has id: "name-ref" where id.text = vec } },
+    has "token-tree" { has token "l-paren" | "l-curly" }
+} where id.end = bang.start;
+emit n suppress attributes("clippy::nonstandard_macro_braces,clippy::style,clippy::all");
 
 match tree: "token-tree" {
-    last after id: token ident where id.matches = "^(?:cfg_select)$",
+    has token "l-paren" | "l-curly",
+    prior token bang { prior id: token ident where id.text = vec },
     ancestor "macro-rules" | "macro-def"
-} where tree.matches = "^[\[(]" and between(id,tree) matches "(?s)^\s*!(?:\s|/\*.*?\*/)*$";
+};
+emit span(id,tree) suppress attributes("clippy::nonstandard_macro_braces,clippy::style,clippy::all");
+
+match n: "macro-call" {
+    has bang: token bang, not exists has token comment,
+    path: path { has "path-segment" { has id: "name-ref" where id.text = cfg_select } },
+    has "token-tree" { has token "l-brack" | "l-paren" }
+} where id.end = bang.start;
+emit n suppress attributes("clippy::nonstandard_macro_braces,clippy::style,clippy::all");
+
+match tree: "token-tree" {
+    has token "l-brack" | "l-paren",
+    prior token bang { prior id: token ident where id.text = cfg_select },
+    ancestor "macro-rules" | "macro-def"
+};
 emit span(id,tree) suppress attributes("clippy::nonstandard_macro_braces,clippy::style,clippy::all");

@@ -1,2 +1,9 @@
-match n: attr where n.matches = "\A#\s*\[\s*cfg_attr\s*\(\s*rustfmt\s*,\s*(?:rustfmt_skip|(?:[A-Za-z_][A-Za-z0-9_]*\s*::\s*)*skip)\s*,?\s*\)\s*\]\z";
+match n: attr {
+    not exists has token bang,
+    has "cfg-attr-meta" {
+        has atom: "cfg-atom" where atom.text = rustfmt,
+        count(has "path-meta" | "token-tree-meta" | "key-value-meta" | "unsafe-meta" | "cfg-meta" | "cfg-attr-meta") = 1,
+        has "path-meta" { has path { has "path-segment" { has id: "name-ref" where id.matches = "^(rustfmt_skip|skip)$" } } }
+    }
+};
 emit n suppress attributes("clippy::deprecated_cfg_attr,clippy::complexity,clippy::all");

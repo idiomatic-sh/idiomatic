@@ -529,7 +529,7 @@ pub(super) fn expression_property(
         return Some(SyntaxValue::Number(value.into()));
     }
     if property == SyntaxProperty::NumericOrder {
-        return numeric_order(expr).map(SyntaxValue::Text);
+        return numeric_order(expr);
     }
     if property == SyntaxProperty::ExpressionKey {
         return Some(SyntaxValue::Text(expression_key(&expr)));
@@ -580,36 +580,19 @@ fn literal_property(
     let flag = |value| SyntaxValue::Number(if value { 1_i64.into() } else { 0_i64.into() });
     let (radix, digits, suffix, float) = match kind {
         LiteralKind::String(string) => {
-            return Some(match property {
-                SyntaxProperty::StringDecoded => {
-                    let Ok(decoded) = string.value() else {
-                        return None;
-                    };
-                    SyntaxValue::Text(decoded.into_owned())
-                }
-                SyntaxProperty::StringRaw => flag(text.starts_with('r')),
-                SyntaxProperty::StringEscaped => {
-                    flag(!text.starts_with('r') && text.contains('\\'))
-                }
-                SyntaxProperty::ExpressionKey
-                | SyntaxProperty::ExpressionPure
-                | SyntaxProperty::NumericRadix
-                | SyntaxProperty::NumericOrder
-                | SyntaxProperty::RangeStart
-                | SyntaxProperty::NumericValue
-                | SyntaxProperty::NumericDigits
-                | SyntaxProperty::NumericSuffix
-                | SyntaxProperty::NumericFloat
-                | SyntaxProperty::NumericIntegerGroup
-                | SyntaxProperty::NumericFractionGroup
-                | SyntaxProperty::NumericIntegerLength
-                | SyntaxProperty::NumericFractionLength
-                | SyntaxProperty::RangeEnd
-                | SyntaxProperty::NumericWidth
-                | SyntaxProperty::DecorationTarget
-                | SyntaxProperty::DecorationItem
-                | SyntaxProperty::DecorationArguments => return None,
-            });
+            if property == SyntaxProperty::StringRaw {
+                return Some(flag(text.starts_with('r')));
+            }
+            if property == SyntaxProperty::StringEscaped {
+                return Some(flag(!text.starts_with('r') && text.contains('\\')));
+            }
+            if property != SyntaxProperty::StringDecoded {
+                return None;
+            }
+            let Ok(decoded) = string.value() else {
+                return None;
+            };
+            return Some(SyntaxValue::Text(decoded.into_owned()));
         }
         LiteralKind::IntNumber(number) => {
             let (prefix, digits, suffix) = number.split_into_parts();
@@ -682,6 +665,7 @@ fn number_parts(
             SyntaxValue::Number(width.into())
         }
         SyntaxProperty::ExpressionKey
+        | SyntaxProperty::LeadingComments
         | SyntaxProperty::ExpressionPure
         | SyntaxProperty::NumericOrder
         | SyntaxProperty::RangeStart
@@ -717,7 +701,7 @@ fn group_size<'a>(mut groups: impl Iterator<Item = &'a Spelling>) -> Option<Synt
 
 /// Numeric ordering is lexical within each scalar domain. Flip negative
 /// magnitudes so that a larger magnitude sorts before a smaller one.
-fn numeric_order(mut expr: Expr) -> Option<ExpressionKey> {
+fn numeric_order(mut expr: Expr) -> Option<SyntaxValue> {
     let mut negative = false;
     loop {
         if let Expr::ParenExpr(group) = expr {
@@ -729,32 +713,51 @@ fn numeric_order(mut expr: Expr) -> Option<ExpressionKey> {
             negative = !negative;
             expr = prefix.expr()?;
         } else if let Expr::Literal(literal) = expr {
-            let (domain, magnitude) = match literal.kind() {
-                LiteralKind::IntNumber(number) => {
-                    let Ok(value) = number.value() else {
-                        return None;
-                    };
-                    ('i', value)
+            let key = |domain, magnitude: u128| {
+                let (sign, bits) = if negative && magnitude > 0 {
+                    ('0', !magnitude)
+                } else {
+                    ('1', magnitude)
+                };
+                format!("{domain}{sign}{bits:032x}")
+            };
+            let float = |text: &Spelling, suffix: Option<&Spelling>| {
+                let order = |suffix| {
+                    Some(key(
+                        'f',
+                        u128::from(super::adapter::float_bits(text, suffix)?),
+                    ))
+                };
+                Some(SyntaxValue::FloatOrder {
+                    key: order(suffix)?,
+                    inferred: if suffix.is_none() {
+                        Some(order(Some(F32_SUFFIX))?)
+                    } else {
+                        None
+                    },
+                    single: suffix == Some(F32_SUFFIX),
+                })
+            };
+            return match literal.kind() {
+                LiteralKind::IntNumber(n)
+                    if matches!(n.suffix(), Some(F32_SUFFIX | F64_SUFFIX)) =>
+                {
+                    float(&n.value_string(), n.suffix())
                 }
-                LiteralKind::FloatNumber(number) => ('f', {
-                    let Ok(value) = number.value_string().parse::<f64>() else {
+                LiteralKind::FloatNumber(n) => float(&n.value_string(), n.suffix()),
+                LiteralKind::IntNumber(n) => {
+                    let Ok(value) = n.value() else {
                         return None;
                     };
-                    u128::from(value.to_bits())
-                }),
+                    Some(SyntaxValue::Text(key('i', value)))
+                }
                 LiteralKind::Bool(_)
                 | LiteralKind::Byte(_)
                 | LiteralKind::Char(_)
                 | LiteralKind::ByteString(_)
                 | LiteralKind::CString(_)
-                | LiteralKind::String(_) => return None,
+                | LiteralKind::String(_) => None,
             };
-            let (sign, bits) = if negative && magnitude > 0 {
-                ('0', !magnitude)
-            } else {
-                ('1', magnitude)
-            };
-            return Some(format!("{domain}{sign}{bits:032x}"));
         } else {
             return None;
         }
@@ -777,10 +780,10 @@ fn integer(expr: Expr) -> Option<Signed> {
     let LiteralKind::IntNumber(number) = value.kind() else {
         return None;
     };
-    let Ok(unsigned) = number.value() else {
+    if matches!(number.suffix(), Some(F32_SUFFIX | F64_SUFFIX)) {
         return None;
-    };
-    let Ok(magnitude) = i128::try_from(unsigned) else {
+    }
+    let Ok(Ok(magnitude)) = number.value().map(i128::try_from) else {
         return None;
     };
     let Ok(integer) = i64::try_from(if negative { -magnitude } else { magnitude }) else {

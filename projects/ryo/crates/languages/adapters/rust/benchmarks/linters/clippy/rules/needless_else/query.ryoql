@@ -1,6 +1,6 @@
 match "if-expr" {
     "then-branch": t: "block-expr",
     has e: token "else-kw",
-    "else-branch": b: "block-expr" where b.matches = "^\{\s*\}$"
+    "else-branch": b: "block-expr" { has "stmt-list" { not exists has _, not exists has token comment | semicolon } }
 } where between(t,e) matches "^\s*$" and between(e,b) matches "^\s*$";
 emit span(e,b) suppress attributes("clippy::needless_else,clippy::style,clippy::all");

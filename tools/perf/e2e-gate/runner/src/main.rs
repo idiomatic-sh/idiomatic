@@ -301,7 +301,7 @@ struct CanonicalFinding {
     end: u32,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Default)]
 struct PassSummary {
     #[serde(flatten)]
     stages: BTreeMap<&'static str, f64>,
@@ -559,11 +559,11 @@ fn glob_of(pattern: &str) -> Result<Glob, String> {
         .map_err(|e| format!("invalid glob `{pattern}`: {e}"))
 }
 
-fn load_module_catalog(
+fn module_paths(
     pack: &Path,
     override_modules: Option<&BTreeMap<String, PathBuf>>,
     fallback_prefix: Option<&str>,
-) -> Result<QueryModuleCatalog, String> {
+) -> Result<BTreeMap<String, PathBuf>, String> {
     let mut map: BTreeMap<String, PathBuf> = BTreeMap::new();
     let manifest_path = pack.join("benchmark.toml");
     if manifest_path.is_file() {
@@ -596,6 +596,15 @@ fn load_module_catalog(
             }
         }
     }
+    Ok(map)
+}
+
+fn load_module_catalog(
+    pack: &Path,
+    override_modules: Option<&BTreeMap<String, PathBuf>>,
+    fallback_prefix: Option<&str>,
+) -> Result<QueryModuleCatalog, String> {
+    let map = module_paths(pack, override_modules, fallback_prefix)?;
     let mut sources = Vec::with_capacity(map.len());
     for (name, rel) in map {
         let full = pack.join(&rel);
@@ -1450,7 +1459,44 @@ impl FindingStream {
     }
 }
 
+fn finish_findings(
+    meta: &PassMeta<'_>,
+    publication: FindingStream,
+    mut canonical_lines: Vec<Vec<u8>>,
+    summary: &mut PassSummary,
+) -> Result<(), String> {
+    summary.sha256_unsorted = publication.finish()?;
+    canonical_lines.sort_unstable();
+    summary.canonical_findings = canonical_lines.len();
+    let mut all = FindingStream::new(meta.dump_jsonl)?;
+    for line in &canonical_lines {
+        all.push(line)?;
+    }
+    summary.sha256_all = all.finish()?;
+
+    canonical_lines.dedup();
+    summary.canonical_dedup_findings = canonical_lines.len();
+    let mut dedup = FindingStream::new(meta.dump_dedup_jsonl)?;
+    for line in &canonical_lines {
+        dedup.push(line)?;
+    }
+    summary.sha256_dedup = dedup.finish()?;
+
+    Ok(())
+}
+
+#[derive(Default)]
+struct NativeBatch {
+    findings: Vec<CanonicalFinding>,
+    workers: usize,
+    files: usize,
+    refused: usize,
+    wall_ms: f64,
+    cpu_ms: f64,
+}
+
 fn summarize_report(
+    native: NativeBatch,
     meta: &PassMeta<'_>,
     timing: PassTiming,
     answers: Vec<Result<QueryReport, ryo::query::QueryError>>,
@@ -1535,30 +1581,27 @@ fn summarize_report(
         }
     }
 
-    let sha256_unsorted = publication.finish()?;
-    canonical_lines.sort_unstable();
-    let canonical_findings = canonical_lines.len();
-    let mut all = FindingStream::new(meta.dump_jsonl)?;
-    for line in &canonical_lines {
-        all.push(line)?;
+    let productive = native
+        .findings
+        .iter()
+        .map(|hit| &hit.file)
+        .collect::<BTreeSet<_>>()
+        .len();
+    rows_emitted += native.findings.len();
+    for finding in native.findings {
+        let line = serde_json::to_vec(&finding).map_err(|e| e.to_string())?;
+        publication.push(&line)?;
+        canonical_lines.push(line);
     }
-    let sha256_all = all.finish()?;
-
-    canonical_lines.dedup();
-    let canonical_dedup_findings = canonical_lines.len();
-    let mut dedup = FindingStream::new(meta.dump_dedup_jsonl)?;
-    for line in &canonical_lines {
-        dedup.push(line)?;
-    }
-    let sha256_dedup = dedup.finish()?;
-
-    let mut tally_reads = 0usize;
-    let mut tally_files = 0usize;
-    let mut tally_evaluated = 0usize;
-    let mut tally_productive = 0usize;
+    let mut summary = PassSummary::default();
+    finish_findings(meta, publication, canonical_lines, &mut summary)?;
+    let mut tally_reads = native.files;
+    let mut tally_files = native.files;
+    let mut tally_evaluated = native.files - native.refused;
+    let mut tally_productive = productive;
     let mut tally_skipped = 0usize;
-    let mut tally_refused_files = 0usize;
-    let mut tally_refused = 0usize;
+    let mut tally_refused_files = native.refused;
+    let mut tally_refused = native.refused;
     let mut tally_step_runs = 0usize;
     let mut tally_nodes_made = 0usize;
     let mut tally_literal_positions = 0usize;
@@ -1586,17 +1629,17 @@ fn summarize_report(
     Ok(PassSummary {
         stages: BTreeMap::new(),
         pass_name: meta.pass_name.to_owned(),
-        effective_workers: timing.effective_workers,
+        effective_workers: timing.effective_workers.max(native.workers),
         rules_loaded: meta.rules_loaded,
         files_listed: meta.files_listed,
-        wall_ms: timing.wall_ms,
-        cpu_ms: timing.cpu_ms,
+        wall_ms: timing.wall_ms + native.wall_ms,
+        cpu_ms: timing.cpu_ms + native.cpu_ms,
         rows_emitted,
-        canonical_findings,
-        canonical_dedup_findings,
-        sha256_unsorted,
-        sha256_all,
-        sha256_dedup,
+        canonical_findings: summary.canonical_findings,
+        canonical_dedup_findings: summary.canonical_dedup_findings,
+        sha256_unsorted: summary.sha256_unsorted,
+        sha256_all: summary.sha256_all,
+        sha256_dedup: summary.sha256_dedup,
         unknowns,
         unread,
         skipped,
@@ -1644,6 +1687,7 @@ impl ResetProfile for PackHitInstruments {
 }
 
 fn run_once<K: Instruments + ResetProfile>(
+    native: NativeBatch,
     meta: &PassMeta<'_>,
     py_target: &str,
     workers: usize,
@@ -1651,11 +1695,26 @@ fn run_once<K: Instruments + ResetProfile>(
     requests: Vec<QueryRequest>,
     kit: K,
 ) -> Result<PassSummary, String> {
+    if requests.is_empty() {
+        return summarize_report(
+            native,
+            meta,
+            PassTiming {
+                effective_workers: 0,
+                wall_ms: 0.,
+                cpu_ms: 0.,
+            },
+            Vec::new(),
+            &[],
+        );
+    }
     let regs = build_registrations(py_target, kit.clone())?;
     let pool = build_worker_pool(workers, kit.clone())?;
     let effective_workers = usize::try_from(pool.workers().0).unwrap_or(1);
     let collector = TallyCollector::default();
-    kit.reset_profile()?;
+    if native.workers == 0 {
+        kit.reset_profile()?;
+    }
 
     let t0 = Instant::now();
     let c0 = ProcessTime::now();
@@ -1680,6 +1739,7 @@ fn run_once<K: Instruments + ResetProfile>(
         .map_err(|_| "lock poisoned")?
         .clone();
     summarize_report(
+        native,
         meta,
         PassTiming {
             effective_workers,
@@ -1760,7 +1820,7 @@ fn build_python_request(
         &rule_names,
     )?;
 
-    let files: Vec<FilePath> = if let Some(list_path) = &cli.files_list {
+    let mut files: Vec<FilePath> = if let Some(list_path) = &cli.files_list {
         load_files_list(&cli.repo_root, list_path)?
     } else if let Some(r) = &req_json
         && !r.files.is_empty()
@@ -1769,6 +1829,9 @@ fn build_python_request(
     } else {
         walk_matching_files(&cli.repo_root, cli.subdir.as_deref(), &["py", "pyi"])?
     };
+    if matches!(cli.mode.as_str(),"mixed-single"|"mixed-batch") {
+        files.retain(|file|matches!(Path::new(file.as_ref()).extension().and_then(|ext|ext.to_str()),Some("py" | "pyi")));
+    }
     let files_count = files.len();
 
     let search_scope = match req_json
@@ -1827,10 +1890,11 @@ fn build_rust_request(
         Some("rust/clippy"),
     )?;
 
-    let rule_names = match &req_json {
+    let mut rule_names = match &req_json {
         Some(r) if !r.selected_rules.is_empty() => r.selected_rules.clone(),
         _ => discover_rule_names(pack)?,
     };
+    rule_names.retain(|rule| !cli.exclude_rules.contains(rule));
 
     let applicability = req_json
         .as_ref()
@@ -1852,7 +1916,7 @@ fn build_rust_request(
         &mut rules,
     )?;
 
-    let files: Vec<FilePath> = if let Some(list_path) = &cli.files_list {
+    let mut files: Vec<FilePath> = if let Some(list_path) = &cli.files_list {
         load_files_list(&cli.repo_root, list_path)?
     } else if let Some(r) = &req_json
         && !r.files.is_empty()
@@ -1861,6 +1925,9 @@ fn build_rust_request(
     } else {
         walk_matching_files(&cli.repo_root, cli.subdir.as_deref(), &["rs"])?
     };
+    if matches!(cli.mode.as_str(),"mixed-single"|"mixed-batch") {
+        files.retain(|file|matches!(Path::new(file.as_ref()).extension().and_then(|ext|ext.to_str()),Some("rs")));
+    }
     let files_count = files.len();
 
     let source_language = match cli.source_language.as_str() {
@@ -1973,87 +2040,6 @@ fn build_typescript_request(
         beside: Vec::new(),
     };
     Ok((request, rules_loaded, files_count))
-}
-
-fn build_mixed_single_request(cli: &Cli) -> Result<(QueryRequest, usize, usize), String> {
-    let py_pack = cli.python_pack.as_deref().ok_or("missing --python-pack")?;
-    let rs_pack = cli.rust_pack.as_deref().ok_or("missing --rust-pack")?;
-
-    let py_catalog = load_module_catalog(py_pack, None, Some("python/ruff"))?;
-    let rs_catalog = load_module_catalog(rs_pack, None, Some("rust/clippy"))?;
-
-    let mut py_rules = discover_rule_names(py_pack)?;
-    if !cli.include_ruf100 {
-        py_rules.retain(|r| r != "RUF100");
-    }
-    if !cli.exclude_rules.is_empty() {
-        py_rules.retain(|r| !cli.exclude_rules.contains(r));
-    }
-    let mut rs_rules = discover_rule_names(rs_pack)?;
-    if !cli.exclude_rules.is_empty() {
-        rs_rules.retain(|r| !cli.exclude_rules.contains(r));
-    }
-
-    let py_observations = if cli.include_ruf100 {
-        load_pack_observations(py_pack)?
-    } else {
-        BTreeMap::new()
-    };
-
-    let py_globs = vec![glob_of("**/*.py")?, glob_of("**/*.pyi")?];
-    let rs_globs = vec![glob_of("**/*.rs")?];
-
-    let mut rules = BTreeMap::new();
-    let py_loaded = load_rules_into_map(
-        &RuleLoadSpec {
-            pack: py_pack,
-            catalog: &py_catalog,
-            rule_names: &py_rules,
-            applicability: &BTreeMap::new(),
-            observations: &py_observations,
-            default_applicability: QueryApplicability::AcceptedSyntax,
-            include_globs: &py_globs,
-            id_prefix: None,
-        },
-        &mut rules,
-    )?;
-    let rs_loaded = load_rules_into_map(
-        &RuleLoadSpec {
-            pack: rs_pack,
-            catalog: &rs_catalog,
-            rule_names: &rs_rules,
-            applicability: &BTreeMap::new(),
-            observations: &BTreeMap::new(),
-            default_applicability: QueryApplicability::Always,
-            include_globs: &rs_globs,
-            id_prefix: None,
-        },
-        &mut rules,
-    )?;
-
-    let hosted = build_hosted_tables(None, &py_rules)?;
-    let files = walk_matching_files(&cli.repo_root, cli.subdir.as_deref(), &["py", "pyi", "rs"])?;
-    let files_count = files.len();
-
-    let request = QueryRequest {
-        project_inputs: ProjectAuthorityInputs {
-            repository: RepositorySource::FromCorpus,
-            inventory: ClosedInventory::FromCorpus,
-        },
-        given_project_inventory: GivenProjectInventory::default(),
-        source_language: SourceLanguage::Recognized,
-        root: cli.repo_root.clone(),
-        project_search_scope: ProjectSearchScope::Declared(vec![
-            FilePath::from(String::new()),
-            FilePath::from(String::from("src")),
-        ]),
-        rules,
-        files: Vec::new(),
-        hosted,
-        corpus: Corpus::Disk(CorpusListing::Listed(PathList::from(files))),
-        beside: Vec::new(),
-    };
-    Ok((request, py_loaded + rs_loaded, files_count))
 }
 
 fn convert_param(p: &SerializedParam) -> ParameterValue {
@@ -2381,7 +2367,26 @@ fn run_cli_pass(
         profiler: profile.then(ExclusiveProfiler::default),
         ..PackHitInstruments::default()
     };
-    let mut summary = run_once(meta, py_target, cli.workers, cache, requests, kit.clone())?;
+    let mut requests = requests;
+    let native = if matches!(cli.mode.as_str(), "rust" | "mixed-single" | "mixed-batch") {
+        let request = requests.pop().ok_or("missing native request")?;
+        if let Some(observer) = &kit.profiler {
+            structural::run(cli, &request, observer.clone())?
+        } else {
+            structural::run(cli, &request, InstrumentsOff)?
+        }
+    } else {
+        NativeBatch::default()
+    };
+    let mut summary = run_once(
+        native,
+        meta,
+        py_target,
+        cli.workers,
+        cache,
+        requests,
+        kit.clone(),
+    )?;
     if cli.incremental_edit_one_file {
         let (hits, misses) = kit.counts();
         summary.ryopack_hits = Some(hits);
@@ -2431,11 +2436,7 @@ fn main() -> Result<(), String> {
             let (req, r, f) = build_typescript_request(&cli, &[])?;
             (vec![req], r, f, cli.py_target.clone())
         }
-        "mixed-single" => {
-            let (req, r, f) = build_mixed_single_request(&cli)?;
-            (vec![req], r, f, cli.py_target.clone())
-        }
-        "mixed-batch" => {
+        "mixed-single" | "mixed-batch" => {
             let (py_req, pr, pf, tgt) = build_python_request(&cli, &[])?;
             let (rs_req, rr, rf) = build_rust_request(&cli, &[])?;
             (vec![py_req, rs_req], pr + rr, pf + rf, tgt)
@@ -2661,6 +2662,7 @@ mod tests {
 
     fn summarize_rows(reports: Vec<Vec<EmittedRow>>, dir: &Path) -> PassSummary {
         summarize_report(
+            NativeBatch::default(),
             &PassMeta {
                 pass_name: "publication",
                 rules_loaded: 2,
@@ -2903,6 +2905,7 @@ emit matches subject "id" key("id");"#;
             beside: Vec::new(),
         };
         let summary = run_once(
+            NativeBatch::default(),
             &PassMeta {
                 pass_name: "match-file",
                 rules_loaded: 1,
@@ -3017,6 +3020,7 @@ emit matches subject "id" key("id");"#;
     ) -> PassSummary {
         let request = build_disk_query_request(root, files, rule, query);
         let summary = run_once(
+            NativeBatch::default(),
             &PassMeta {
                 pass_name: rule,
                 rules_loaded: 1,
@@ -3060,6 +3064,7 @@ emit matches subject "id" key("id");"#;
             dump_dedup_jsonl: None,
         };
         let summary = run_once(
+            NativeBatch::default(),
             &meta,
             "3.10",
             2,
@@ -3273,5 +3278,4 @@ emit s subject "file" key("span");"#;
     }
 }
 
-#[cfg(test)]
 mod structural;

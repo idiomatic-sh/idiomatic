@@ -1,11 +1,30 @@
-match n: "tuple-pat" | "tuple-struct-pat" { has "rest-pat" }
-where n.capture = "((?:\b_\s*,\s*)+)\.\.";
-emit n suppress attributes("clippy::unneeded_wildcard_pattern,clippy::complexity,clippy::all");
+pattern ignored = "record-pat-field" { has "wildcard-pat" };
+pattern tuple = "tuple-pat" | "tuple-struct-pat";
+match rest: "rest-pat" {
+    parent @tuple,
+    prior token comma { prior "wildcard-pat" },
+    last after start: "wildcard-pat" { not exists prior token comma { prior "wildcard-pat" } }
+};
+emit until(start,rest) suppress attributes("clippy::unneeded_wildcard_pattern,clippy::complexity,clippy::all");
 
-match n: "tuple-pat" | "tuple-struct-pat" { has "rest-pat" }
-where n.capture = "\.\.((?:\s*,\s*_\b)+)";
-emit n suppress attributes("clippy::unneeded_wildcard_pattern,clippy::complexity,clippy::all");
+match rest: "rest-pat" {
+    parent @tuple,
+    before "wildcard-pat" { prior token comma { prior "rest-pat" } },
+    before end: "wildcard-pat",
+    first before limit: except "wildcard-pat"
+} where end.start < limit.start and max(end.start) = end.start;
+emit since(rest,end) suppress attributes("clippy::unneeded_wildcard_pattern,clippy::complexity,clippy::all");
 
-match n: "record-pat-field-list" { has "rest-pat" }
-where n.capture = "((?:(?:r#)?\w+\s*:\s*_\s*,\s*)+)\.\.";
-emit n suppress attributes("clippy::unneeded_wildcard_pattern,clippy::complexity,clippy::all");
+match rest: "rest-pat" {
+    parent @tuple,
+    not exists before except "wildcard-pat",
+    last before end: "wildcard-pat"
+};
+emit since(rest,end) suppress attributes("clippy::unneeded_wildcard_pattern,clippy::complexity,clippy::all");
+
+match rest: "rest-pat" {
+    parent "record-pat-field-list",
+    prior token comma { prior @ignored },
+    last after start: @ignored { not exists prior token comma { prior @ignored } }
+};
+emit until(start,rest) suppress attributes("clippy::unneeded_wildcard_pattern,clippy::complexity,clippy::all");

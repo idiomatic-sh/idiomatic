@@ -62,6 +62,10 @@ pub(super) const CAPTURE: Terminal = Terminal("capture");
 pub(super) const IMPORT: Terminal = Terminal("import");
 /// Origin of a typed definition.
 pub(super) const FROM: Terminal = Terminal("from");
+/// Project from the first binding's line start.
+pub(super) const FROM_LINE: Terminal = Terminal("from_line");
+/// Project through the second binding's line ending.
+pub(super) const THROUGH_LINE: Terminal = Terminal("through_line");
 /// The open interval between captures.
 pub(super) const GAP: Terminal = Terminal("gap");
 /// Comparison operators with compound spellings before their prefixes.
@@ -87,3 +91,23 @@ pub(super) const NEXT: Terminal = Terminal("next");
 pub(super) const BETWEEN: Terminal = Terminal("between");
 /// Immediate parent.
 pub(super) const PARENT: Terminal = Terminal("parent");
+/// The element keyword.
+pub(super) const ELEMENT: Terminal = Terminal("element");
+/// The prior keyword.
+pub(super) const PRIOR: Terminal = Terminal("prior");
+/// The until keyword.
+pub(super) const UNTIL: Terminal = Terminal("until");
+/// The since keyword.
+pub(super) const SINCE: Terminal = Terminal("since");
+/// The line_until keyword.
+pub(super) const LINE_UNTIL: Terminal = Terminal("line_until");
+/// The except keyword.
+pub(super) const EXCEPT: Terminal = Terminal("except");
+/// The outside keyword.
+pub(super) const OUTSIDE: Terminal = Terminal("outside");
+/// Earlier trivia for the same significant ordinal.
+pub(super) const LEADING: Terminal = Terminal("leading");
+/// Starts after indentation only.
+pub(super) const LINE_HEAD: Terminal = Terminal("line_head");
+/// Affirmative predicate value.
+pub(super) const YES: Terminal = Terminal("true");

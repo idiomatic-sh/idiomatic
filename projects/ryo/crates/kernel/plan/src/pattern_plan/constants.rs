@@ -1,6 +1,8 @@
 //! Structural expression vocabulary.
 /// The `_` terminal.
 pub(super) const WILDCARD: &str = "_";
+/// Operator role carried by the parent's grammar header.
+pub(super) const OP: &str = "op";
 /// The `text` terminal.
 pub(super) const TEXT: &str = "text";
 /// The `source` terminal.
@@ -39,6 +41,8 @@ pub(super) const MATCHES: &str = "matches";
 pub(super) const EXCLUDES: &str = "excludes";
 /// The `attributes` terminal.
 pub(super) const ATTRIBUTES: &str = "attributes";
+/// The leading comment set of an expression.
+pub(super) const LEADING_COMMENTS: &str = "leading_comments";
 /// The `expression_key` terminal.
 pub(super) const EXPRESSION_KEY: &str = "expression_key";
 /// The `expression_pure` terminal.

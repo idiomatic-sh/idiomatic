@@ -1,8 +1,7 @@
 match a: attr {
     has "token-tree-meta" { has "token-tree" {
-        has key: token ident where key.text = since,
-        has val: token string
+        has val: token string { prior token eq { prior key: token ident where key.text = since } }
     }}
-} where a.decoration_target = "deprecated" and between(key,val) matches "^\s*=\s*$"
+} where a.decoration_target = "deprecated"
     and val.string_decoded excludes "^(?:TBD|CURRENT_RUSTC_VERSION|(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)$";
 emit span(key,val) suppress attributes("clippy::deprecated_semver,clippy::correctness,clippy::all");

@@ -1,4 +1,4 @@
 match "source-file" | "item-list" | "stmt-list" {
-    has _ { has v: visibility { contains p: path where p.text = self } where v.excludes = "::" }
+    has _ { has v: visibility { contains p: path where p.text = self, not exists contains token colon2 } }
 };
 emit v suppress attributes("clippy::needless_pub_self,clippy::style,clippy::all");

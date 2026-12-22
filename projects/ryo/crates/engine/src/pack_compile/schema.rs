@@ -18,6 +18,8 @@ pub(crate) struct RuleBitset(pub(crate) Vec<u64>);
 /// Field and scope transition from the current node to a nested witness.
 #[derive(Clone, Debug)]
 pub(crate) struct Edge {
+    /// Intervening productions that mask this descendant subscription.
+    pub(crate) stops: Vec<u32>,
     /// Target continuation.
     pub(crate) target: ContinuationId,
     /// Which events can witness this edge.
@@ -26,8 +28,21 @@ pub(crate) struct Edge {
     pub(crate) through: Option<Wrapper>,
     /// Number of captures carried by each witness.
     pub(crate) width: usize,
+    /// Kind mask of targets and permitted wrappers.
+    pub(crate) kinds: u64,
     /// Reduction at leave.
     pub(crate) seal: Seal,
+}
+
+/// How far to retain a successful witness.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Retention {
+    /// Terminal with no subscribers.
+    Terminal,
+    /// Deliver to the current enclosing scope.
+    Scope,
+    /// Retain for following siblings as well.
+    Siblings,
 }
 
 /// The residual checks for one sharing class.
@@ -43,6 +58,8 @@ pub(crate) struct Continuation {
     pub(crate) forbidden: Vec<Regex>,
     /// Optional byte projection.
     pub(crate) projection: Option<Regex>,
+    /// A direct transition can observe the next child.
+    pub(crate) children: u64,
     /// Child windows.
     pub(crate) edges: Vec<Edge>,
     /// Number of captures in a complete binding.
@@ -51,32 +68,27 @@ pub(crate) struct Continuation {
     pub(crate) bind: CaptureMode,
     /// Whether any consumer can start this state outside a child path.
     pub(crate) independent: bool,
-    /// Whether a parent has subscribed.
-    pub(crate) used: bool,
+    /// Lifetime of a completed witness.
+    pub(crate) retention: Retention,
     /// Optional start line.
     pub(crate) line: Option<Count>,
+    /// Match the first non-whitespace element on a line.
+    pub(crate) line_head: bool,
+    /// Backward sibling demand for direct child transitions.
+    pub(crate) peers: Vec<(u64, ContinuationId)>,
     /// Exact spelling for productions that also require child reductions.
     pub(crate) source: Option<Vec<u8>>,
     /// Terminal subscribers.
     pub(crate) emit: RuleBitset,
 }
 
-/// Exact byte arms compare against a borrowed slice at leave.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct ByteSwitch {
-    /// Unconstrained arms.
-    pub(crate) any: Vec<ContinuationId>,
-    /// Arms indexed by source spelling.
-    pub(crate) exact: BTreeMap<Vec<u8>, Vec<ContinuationId>>,
-}
-
 /// Operator dispatch at entry.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct TagSwitch {
     /// Unconstrained arms.
-    pub(crate) any: ByteSwitch,
+    pub(crate) any: RuleBitset,
     /// Provider tags.
-    pub(crate) exact: BTreeMap<u16, ByteSwitch>,
+    pub(crate) exact: BTreeMap<u16, RuleBitset>,
 }
 
 /// Dense provider kind dispatch.
@@ -86,16 +98,22 @@ pub(crate) struct KindSwitch(pub(crate) Vec<TagSwitch>);
 /// Shared pack, executable without a relational plan or syntax tree.
 #[derive(Clone, Debug, Default)]
 pub struct AnchorProgram {
+    /// Maximum reduction count of one state.
+    pub(crate) reduction_width: usize,
+    /// States that need no parent subscription.
+    pub(crate) independent: RuleBitset,
     /// Whether any arm consumes token leaves.
     pub(crate) leaves: bool,
+    /// Kinds reachable independently of the parent.
+    pub(crate) starts: Vec<bool>,
+    /// Sibling target kinds required only below a positive ancestor.
+    pub(crate) scopes: Vec<Vec<usize>>,
     /// Entry decisions.
     pub(crate) enter: KindSwitch,
     /// Continuations indexed by their canonical state.
     pub(crate) code: Vec<Continuation>,
     /// Suppression requests in rule order.
     pub(crate) flows: Vec<CandidateFlow>,
-    /// Whether any nested match needs preceding siblings.
-    pub(crate) siblings: Vec<ContinuationId>,
     /// Whether start-line tests require a line counter.
     pub(crate) lines: bool,
 }
@@ -133,6 +151,12 @@ pub(crate) struct CandidateFlow {
     pub(crate) rule: usize,
     /// Output interval.
     pub(crate) extent: MatchExtent,
+    /// Tests independent of catalog facts and expansion.
+    pub(crate) early: Vec<Guard>,
+    /// A collection can project subranges of an original capture.
+    pub(crate) collection: bool,
+    /// This flow needs grouped witnesses.
+    pub(crate) aggregate: bool,
     /// Typed tests over captured inputs.
     pub(crate) conditions: Vec<Guard>,
     /// Optional suppression demand.

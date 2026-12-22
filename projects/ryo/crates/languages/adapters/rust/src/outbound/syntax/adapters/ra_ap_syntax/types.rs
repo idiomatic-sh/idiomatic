@@ -51,7 +51,7 @@ pub(super) enum ParseStatus {
 }
 
 /// Lookahead for constructs whose role or operator depends on a later token.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(super) struct GrammarHeader {
     /// Operator kind, zero for a construct without one.
     pub(super) tag: KindBits,
@@ -62,11 +62,14 @@ pub(super) struct GrammarHeader {
 }
 
 /// Open parent. Only active ancestors retain sibling state.
+#[derive(Debug)]
 pub(super) struct GrammarParent {
     /// Provider kind of the parent.
     pub(super) kind: Kind,
     /// Ordinal of the next delivered element, including requested token leaves.
     pub(super) ordinal: ChildOrdinal,
+    /// Next non-trivia ordinal.
+    pub(super) significant: ChildOrdinal,
     /// Sibling index of the next node.
     pub(super) next: ChildOrdinal,
     /// Whether an earlier child was a non-attribute node.
@@ -75,4 +78,25 @@ pub(super) struct GrammarParent {
     pub(super) trees: Precedence,
     /// Sparse lookahead for positional fields.
     pub(super) header: GrammarHeader,
+}
+
+/// Index into the file lookahead.
+type HeaderIndex = usize;
+/// Header index for one open contextual production.
+#[derive(Clone, Copy)]
+pub(super) struct GrammarPosition {
+    /// Parser kind.
+    pub(super) production: SyntaxKind,
+    /// Position in the sparse lookahead.
+    pub(super) index: HeaderIndex,
+}
+/// File-local parser buffers.
+#[derive(Default)]
+pub(super) struct GrammarScratch {
+    /// Headers in source preorder.
+    pub(super) heads: Vec<GrammarHeader>,
+    /// Open contextual productions.
+    pub(super) trace: Vec<Option<GrammarPosition>>,
+    /// Open parents in delivery order.
+    pub(super) stack: Vec<GrammarParent>,
 }

@@ -1,5 +1,9 @@
-match m: "macro-rules" | "macro-def" {
-    has a: attr where a.matches = "macro_export",
-    contains token "crate-kw"
-} where m.capture = "(?s)^.*?[^\w$\s*/](?:\s|/\*.*?\*/)*(crate)(?:\s|/\*.*?\*/)*::";
-emit m suppress attributes("clippy::crate_in_macro_def,clippy::suspicious,clippy::all");
+match "macro-rules" | "macro-def" {
+    has a: attr,
+    first contains end: token colon {
+        prev start: token colon {
+            prior c: token "crate-kw" { not exists prior token dollar }
+        }
+    }
+} where start.end = end.start and a.decoration_target = "macro_export";
+emit c suppress attributes("clippy::crate_in_macro_def,clippy::suspicious,clippy::all");

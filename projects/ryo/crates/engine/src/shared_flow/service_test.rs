@@ -9,14 +9,14 @@ use crate::pack_compile::{
 use instrumentation::Off;
 use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
 use ryo_language::walk::concepts::syntax_stream::schema::{
-    Disposition, SuppressionRequest, SyntaxValue,
+    Disposition, SuppressionRequest, SyntaxItem, SyntaxValue,
 };
 use ryo_language::walk::concepts::{
     syntax_session::interface::SyntaxSessionServicePort,
     syntax_stream::interface::SyntaxStreamServicePort,
     syntax_visit::{interface::SyntaxVisitServicePort, schema::SyntaxNode},
 };
-use ryo_language::{SuppressionKind, SyntaxProperty};
+use ryo_language::{ByteSpan, SuppressionKind, SyntaxProperty};
 use ryo_language::{
     SyntaxAcceptance, TokenDemand,
     author::types::ByteSlice,
@@ -54,6 +54,7 @@ impl<S: SyntaxVisitServicePort> SyntaxSessionServicePort for Session<'_, S> {
             tag: 0,
             field: 0,
             ordinal: 0,
+            significant: 0,
             start: 0,
         });
         self.0.leave(1);
@@ -131,8 +132,22 @@ impl<'a, S> From<(&'a PairGrammar, &'a mut S)> for Pairs<'a, S> {
 }
 impl SyntaxStreamServicePort for PairGrammar {
     type Session<'a, S: SyntaxVisitServicePort + 'a> = Pairs<'a, S>;
-    fn fact(&self, _source: ByteSlice<'_>, _property: SyntaxProperty) -> SyntaxValue {
-        panic!("no catalog demand")
+    fn fact(&self, source: ByteSlice<'_>, property: SyntaxProperty) -> SyntaxValue {
+        let bytes = <&[u8]>::from(source);
+        match (property, bytes) {
+            (SyntaxProperty::NumericValue, [value, ..]) => {
+                SyntaxValue::Number(i64::from(value - b'0').into())
+            }
+            (SyntaxProperty::DecorationTarget, b"ab") => SyntaxValue::Text("group".into()),
+            (SyntaxProperty::DecorationItem, b"ab") => SyntaxValue::Items(vec![SyntaxItem {
+                key: "b".into(),
+                span: ByteSpan {
+                    start: 1_u32.into(),
+                    end: 2_u32.into(),
+                },
+            }]),
+            _ => SyntaxValue::Absent,
+        }
     }
     fn grammar(&self) -> WalkVocabulary {
         WalkVocabulary::default()
@@ -151,6 +166,7 @@ impl<S: SyntaxVisitServicePort> SyntaxSessionServicePort for Pairs<'_, S> {
             start,
             tag: 0,
             ordinal: id,
+            significant: id,
         };
         self.0.enter(node(0, 0, 0, 0));
         for (id, start) in [(1, 0), (5, 5)] {
@@ -174,6 +190,8 @@ fn compares_only_correlated_bindings_then_projects_original_intervals() {
         "match list {member: a: item, inner: b: item} where a.text != b.text and b.end >= 4; emit b;",
         "match list {member: a: item, inner: b: item} where a.text = b.text; emit a suppress attributes(omit);",
         r#"match list {member: a: item, inner: b: item} where strip_prefix(a.text,"_") = b.text; emit a;"#,
+        "match list {member: a: item, inner: b: item} where a.column = 3 and b.column = 6; emit from_line(a,b);",
+        "match list {member: a: item} where a.line = 1; emit through_line(a,a);",
     ].map(lower);
     let program = pack_compile::factory::new(Off)
         .compile(&plans)
@@ -199,7 +217,15 @@ fn compares_only_correlated_bindings_then_projects_original_intervals() {
         .collect();
     assert_eq!(
         ranges,
-        [(0, 2, 3), (1, 5, 9), (2, 3, 4), (2, 8, 9), (4, 0, 2)]
+        [
+            (0, 2, 3),
+            (1, 5, 9),
+            (2, 3, 4),
+            (2, 8, 9),
+            (4, 0, 2),
+            (5, 3, 9),
+            (6, 0, 3)
+        ]
     );
     assert_eq!(calls.get(), 0);
 }
@@ -250,5 +276,73 @@ fn seals_following_and_enclosing_shapes_on_their_own_close() {
             (4, 8, 9),
             (5, 0, 4)
         ]
+    );
+}
+
+#[test]
+fn filters_each_witness_before_grouping_interleaved_projections() {
+    let plans = [
+        "match list { has a: item, has b: item } where max(a.numeric_value) = 1 and a.numeric_value < 2; emit b;",
+        "match list { has a: item, has b: item } where max(a.numeric_value) = 1; emit b;",
+        "match list { has a: item, has b: item } where a.numeric_value > 1 and max(a.numeric_value) = 2; emit b;",
+    ].map(lower);
+    let program = pack_compile::factory::new(Off)
+        .compile(&plans)
+        .expect("compile");
+    let calls = Cell::new(0);
+    let policy = Policy(&calls);
+    let worker = super::factory::new(
+        &PairGrammar,
+        &policy,
+        crate::anchor_match::factory::new(Off),
+        Off,
+    );
+    for input in ["1  2 2  1", "2  1 1  2"] {
+        let hits = worker
+            .execute(&program, "unit".into(), input.as_bytes().into())
+            .expect("visit");
+        assert_eq!(
+            hits.iter()
+                .map(|hit| (hit.rule, hit.start))
+                .collect::<Vec<_>>(),
+            [
+                (0, 0),
+                (0, 3),
+                (0, 5),
+                (0, 8),
+                (2, 0),
+                (2, 3),
+                (2, 5),
+                (2, 8)
+            ]
+        );
+    }
+}
+
+#[test]
+fn collection_projection_preserves_owner_in_both_condition_orders() {
+    let plans = [
+        r#"match list {member: a: item} where a.decoration_item = "b" and a.decoration_target = "group"; emit a;"#,
+        r#"match list {member: a: item} where a.decoration_target = "group" and a.decoration_item = "b"; emit a;"#,
+    ].map(lower);
+    let program = pack_compile::factory::new(Off)
+        .compile(&plans)
+        .expect("compile");
+    let calls = Cell::new(0);
+    let policy = Policy(&calls);
+    let worker = super::factory::new(
+        &PairGrammar,
+        &policy,
+        crate::anchor_match::factory::new(Off),
+        Off,
+    );
+    let hits = worker
+        .execute(&program, "unit".into(), b"ab c ab c".as_slice().into())
+        .expect("visit");
+    assert_eq!(
+        hits.iter()
+            .map(|hit| (hit.rule, hit.start, hit.end))
+            .collect::<Vec<_>>(),
+        [(0, 1, 2), (0, 6, 7), (1, 1, 2), (1, 6, 7)]
     );
 }
