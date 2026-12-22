@@ -3,7 +3,7 @@
 use super::interface::PackCompileServicePort;
 use super::schema::{
     AnchorProgram, CandidateFlow, CatalogRead, Continuation, ContinuationId, DispatchWord, Edge,
-    Guard, Retention, RuleBitset, ScheduleError, TagSwitch,
+    Guard, ReductionStart, Retention, RuleBitset, ScheduleError, TagSwitch,
 };
 use instrumentation::Instruments;
 use regex::bytes::Regex;
@@ -192,6 +192,12 @@ fn intern<'a>(
             .iter()
             .map(|kind| u32::from(u16::from(*kind)))
             .collect(),
+        required_kinds: mandatory_kinds(&edges),
+        reduction: if requires_child(&edges) {
+            ReductionStart::Child
+        } else {
+            ReductionStart::Entry
+        },
         minimum_history: minimum_history(&edges),
         delayed: edges.iter().any(|edge| {
             matches!(
@@ -287,14 +293,20 @@ impl<I: Instruments> PackCompileServicePort for PackCompileService<I> {
                     .any(|read| read.property == SyntaxProperty::DecorationItem)
             };
             let collection = conditions.iter().any(expands);
-            let aggregate = conditions
-                .iter()
-                .any(|guard| matches!(guard.condition.left, MatchValue::Maximum(_)));
+            let aggregate = conditions.iter().any(|guard| {
+                matches!(
+                    guard.condition.left,
+                    MatchValue::Maximum(_) | MatchValue::SameSet(..)
+                )
+            });
             conditions.sort_by_key(|guard| !expands(guard));
             let (early, conditions) = conditions.into_iter().partition(|guard| {
                 !collection
                     && guard.reads.is_empty()
-                    && !matches!(guard.condition.left, MatchValue::Maximum(_))
+                    && !matches!(
+                        guard.condition.left,
+                        MatchValue::Maximum(_) | MatchValue::SameSet(..)
+                    )
             });
             program.flows.push(CandidateFlow {
                 early,
@@ -440,7 +452,7 @@ fn schedule_siblings(program: &mut AnchorProgram) -> Result<(), ScheduleError> {
                         *program
                             .starts
                             .get_mut(child)
-                            .ok_or(ScheduleError::InvalidPath)? = true;
+                            .ok_or(ScheduleError::InvalidPath)? = 1;
                     }
                 }
             }
@@ -493,7 +505,8 @@ fn demands(value: &MatchValue, reads: &mut Vec<CatalogRead>) {
             demands(value, reads);
         }
         MatchValue::Maximum(series) => column_demands(series, reads),
-        MatchValue::Between(..)
+        MatchValue::SameSet(..)
+        | MatchValue::Between(..)
         | MatchValue::Read(..)
         | MatchValue::Bytes(_)
         | MatchValue::Number(_) => {}
@@ -520,9 +533,39 @@ fn schedule(program: &mut AnchorProgram) -> Result<(), ScheduleError> {
         .independent
         .0
         .resize(program.code.len().div_ceil(64), 0);
-    program.starts.resize(program.enter.0.len(), false);
+    for wrapper in program
+        .code
+        .iter()
+        .flat_map(|state| &state.edges)
+        .filter_map(|edge| edge.through)
+    {
+        let index = usize::from(u16::from(wrapper.kind));
+        if index >= program.enter.0.len() {
+            program.enter.0.resize_with(index + 1, TagSwitch::default);
+        }
+    }
+    program.starts.resize(program.enter.0.len(), 0);
     program.scopes.resize_with(program.enter.0.len(), Vec::new);
     schedule_siblings(program)?;
+    schedule_children(program)?;
+    for branch in &mut program.enter.0 {
+        branch.any.retain(|word| word.bits != 0);
+        for word in &branch.any {
+            let bits = word.bits
+                & program
+                    .independent
+                    .0
+                    .get(word.index)
+                    .ok_or(ScheduleError::InvalidPath)?;
+            if bits != 0 {
+                branch.roots.push(DispatchWord {
+                    index: word.index,
+                    bits,
+                });
+            }
+        }
+    }
+
     for targets in &mut program.scopes {
         targets.sort_unstable_by_key(|(kind, state)| (*kind, state.0));
         targets.dedup();
@@ -531,15 +574,192 @@ fn schedule(program: &mut AnchorProgram) -> Result<(), ScheduleError> {
         for stop in state.edges.iter().flat_map(|edge| &edge.stops) {
             let index = usize::try_from(*stop).map_err(|_e| ScheduleError::InvalidPath)?;
             if index >= program.starts.len() {
-                program.starts.resize(index + 1, false);
+                program.starts.resize(index + 1, 0);
             }
             *program
                 .starts
                 .get_mut(index)
-                .ok_or(ScheduleError::InvalidPath)? = true;
+                .ok_or(ScheduleError::InvalidPath)? = 1;
         }
     }
     Ok(())
+}
+
+/// Index direct child requirements and the fields needed by their parents.
+fn schedule_children(program: &mut AnchorProgram) -> Result<(), ScheduleError> {
+    let size = program.enter.0.len();
+    program.fields.resize(size, false);
+    program.lookahead.resize(size, false);
+    program.children.resize_with(size, || vec![false; size]);
+    for branch in &mut program.enter.0 {
+        branch.minimum_history = usize::MAX;
+    }
+    for (id, state) in program.code.iter().enumerate() {
+        let triggered = deferrable(program, state, id);
+        for &parent in &state.kinds {
+            let index = usize::try_from(parent).map_err(|_e| ScheduleError::InvalidPath)?;
+            let branch = program
+                .enter
+                .0
+                .get_mut(index)
+                .ok_or(ScheduleError::InvalidPath)?;
+            branch.minimum_history = branch.minimum_history.min(state.minimum_history);
+            let lazy = triggered && defer(branch, ContinuationId(id), state);
+            if state.required_kinds != 0 {
+                *program
+                    .lookahead
+                    .get_mut(index)
+                    .ok_or(ScheduleError::InvalidPath)? = true;
+            }
+            if lazy && branch.triggered.is_empty() {
+                branch.triggered.resize_with(size, Vec::new);
+            }
+            let mut observe = |child: ProgramIndex, axis, target| -> Result<(), ScheduleError> {
+                if lazy {
+                    let group = branch
+                        .triggered
+                        .get_mut(child)
+                        .ok_or(ScheduleError::InvalidPath)?;
+                    if !group.contains(&(axis, target)) {
+                        group.push((axis, target));
+                    }
+                }
+                Ok(())
+            };
+            let row = program
+                .children
+                .get_mut(index)
+                .ok_or(ScheduleError::InvalidPath)?;
+            for (slot, edge) in state.edges.iter().enumerate() {
+                if matches!(edge.axis, Navigation::Field(_)) {
+                    *program
+                        .fields
+                        .get_mut(index)
+                        .ok_or(ScheduleError::InvalidPath)? = true;
+                }
+                if matches!(edge.axis, Navigation::Child | Navigation::Field(_)) {
+                    if lazy {
+                        branch
+                            .receivers
+                            .entry(edge.target.0)
+                            .or_default()
+                            .push((ContinuationId(id), slot));
+                    }
+                    let target = program
+                        .code
+                        .get(edge.target.0)
+                        .ok_or(ScheduleError::InvalidPath)?;
+                    for &kind in &target.kinds {
+                        let child =
+                            usize::try_from(kind).map_err(|_e| ScheduleError::InvalidPath)?;
+                        *row.get_mut(child).ok_or(ScheduleError::InvalidPath)? = true;
+                        observe(child, edge.axis, edge.target)?;
+                    }
+                }
+                if let Some(wrapper) = edge.through {
+                    *program
+                        .fields
+                        .get_mut(usize::from(u16::from(wrapper.kind)))
+                        .ok_or(ScheduleError::InvalidPath)? = true;
+                    *row.get_mut(usize::from(u16::from(wrapper.kind)))
+                        .ok_or(ScheduleError::InvalidPath)? = true;
+                }
+            }
+            for &(_, peer) in &state.peers {
+                for &kind in &program
+                    .code
+                    .get(peer.0)
+                    .ok_or(ScheduleError::InvalidPath)?
+                    .kinds
+                {
+                    let child = usize::try_from(kind).map_err(|_e| ScheduleError::InvalidPath)?;
+                    *row.get_mut(child).ok_or(ScheduleError::InvalidPath)? = true;
+                    observe(child, Navigation::Child, peer)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Direct-child interest.
+type ChildMask = u64;
+/// The arm moved out of the root switch.
+type Deferred = bool;
+
+/// Index of a kind or state in the compiled program.
+type ProgramIndex = usize;
+
+/// Delay only reductions guaranteed to need a direct witness.
+fn deferrable(program: &AnchorProgram, state: &Continuation, id: ProgramIndex) -> Deferred {
+    // A required direct edge cannot succeed on an empty child stream.
+    // Sibling and descendant listeners must already exist at entry.
+    program
+        .independent
+        .0
+        .get(id / 64)
+        .is_some_and(|word| word & (1 << (id % 64)) != 0)
+        && state.retention == Retention::Terminal
+        && state.reduction == ReductionStart::Child
+}
+
+/// A multi-kind edge can imply a single bit only when all choices share it.
+fn mandatory_kinds(edges: &[Edge]) -> ChildMask {
+    edges
+        .iter()
+        .filter(|edge| {
+            edge.kinds.is_power_of_two()
+                && matches!(edge.axis, Navigation::Child | Navigation::Field(_))
+                && matches!(
+                    edge.seal,
+                    Seal::Exists | Seal::First | Seal::Last | Seal::MoreThan(_)
+                )
+        })
+        .fold(0, |bits, edge| bits | edge.kinds)
+}
+
+/// All relevant evidence can be acquired starting at the first matching child.
+fn requires_child(edges: &[Edge]) -> Deferred {
+    edges.iter().all(|edge| {
+        edge.through.is_none()
+            && matches!(
+                edge.axis,
+                Navigation::Child
+                    | Navigation::Field(_)
+                    | Navigation::Parent
+                    | Navigation::Ancestor
+                    | Navigation::Nearest
+            )
+    }) && edges.iter().any(|edge| {
+        matches!(edge.axis, Navigation::Child | Navigation::Field(_))
+            && matches!(
+                edge.seal,
+                Seal::Exists | Seal::First | Seal::Last | Seal::MoreThan(_)
+            )
+    })
+}
+/// Only untagged arms may enter at their first direct child.
+fn defer(branch: &mut TagSwitch, id: ContinuationId, state: &Continuation) -> Deferred {
+    let bit = 1_u64 << (id.0 % 64);
+    let Some(word) = branch
+        .any
+        .iter_mut()
+        .find(|word| word.index == id.0 / 64 && word.bits & bit != 0)
+    else {
+        return false;
+    };
+    word.bits &= !bit;
+    if let Some((_, mask)) = branch
+        .demands
+        .iter_mut()
+        .find(|(required, _)| *required == state.required_kinds)
+    {
+        *mask |= state.children;
+    } else {
+        branch.demands.push((state.required_kinds, state.children));
+    }
+    branch.triggers |= state.children;
+    true
 }
 
 /// Install one state in each selected kind and operator bucket.

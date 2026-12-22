@@ -14,7 +14,6 @@ fn an_owned_host_name_keeps_its_original_buffer() {
 fn closed_structural_demands_are_compact_and_distinct() {
     let properties = [
         SyntaxProperty::ExpressionKey,
-        SyntaxProperty::LeadingComments,
         SyntaxProperty::ExpressionPure,
         SyntaxProperty::NumericRadix,
         SyntaxProperty::NumericValue,

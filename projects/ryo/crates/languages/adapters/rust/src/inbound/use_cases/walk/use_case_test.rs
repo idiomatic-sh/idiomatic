@@ -84,13 +84,14 @@ use ryo_language::connection::types::WalkRequest;
 use ryo_language::connection::types::WordRequest;
 use ryo_language::connection::types::{FactAnswer, Fill};
 use ryo_language::connection::types::{FieldRequest, FillDemand};
+use ryo_language::walk::concepts::syntax_stream::schema::ScopedAnnotation;
 use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort as _;
 use ryo_language::walk::concepts::{
     policy::interface::PolicyServicePort as _,
     syntax_stream::{
         interface::SyntaxStreamServicePort as _,
-        schema::{Disposition, SuppressionRequest, SyntaxValue},
+        schema::{Compatibility, Disposition, SuppressionRequest, SyntaxValue},
     },
 };
 use ryo_language::{ByteSpan, SuppressionKind, SyntaxProperty};
@@ -1249,8 +1250,36 @@ fn literal_rows_keep_preorder_and_repaired_values_before_sorting() {
     assert_eq!(exact, [1, 0]);
 }
 
+/// Compare typed operands on both sides of a structural guard.
+fn expression_compatibility_respects_cast_and_macro_boundaries() {
+    let worker = contracts::walk();
+    let key = |text: &str| worker.fact(text.as_bytes().into(), SyntaxProperty::ExpressionKey);
+    let same = |lhs: &str, rhs: &str| {
+        let (SyntaxValue::Expression(left), SyntaxValue::Expression(right)) = (key(lhs), key(rhs))
+        else {
+            panic!("missing expression")
+        };
+        Compatibility::from((&left, &right)) == Compatibility::Compatible
+            && Compatibility::from((&right, &left)) == Compatibility::Compatible
+    };
+    assert!(same("1", "1_u32"));
+    assert!(same("0x1", "1"));
+    assert!(!same("1u8", "1u16"));
+    assert!(!same("stringify!(1u8)", "stringify!(1u16)"));
+    assert!(!same("stringify!(1)", "stringify!(0x1)"));
+    assert!(same("{ 0.1f32 }", "{ 0.1 }"));
+    assert!(!same("0.1f32 as f64", "0.1 as f64"));
+    assert!(!same("(0.1f32) as f64", "(0.1) as f64"));
+    assert!(same("(1 as f64, 0.1f32)", "(1 as f64, 0.1)"));
+    assert!(same("m!((1)) + 0.1f32", "m!((1)) + 0.1"));
+    assert!(same("obj\x0B.field", "obj.field"));
+    assert!(same("x + 0.1f32", "x + 0.1"));
+    assert!(!same("0.1f32", "0.1f64"));
+}
+
 /// Check expression structure and effects.
 fn expression_structure_and_effects() -> Value {
+    expression_compatibility_respects_cast_and_macro_boundaries();
     let worker = contracts::walk();
     let key = |text: &str| worker.fact(text.as_bytes().into(), SyntaxProperty::ExpressionKey);
     let order = |text: &str| {
@@ -1269,7 +1298,11 @@ fn expression_structure_and_effects() -> Value {
     assert_ne!(order("1.00000001f64"), order("1.0f64"));
     assert_ne!(key("(a + b) * c"), key("a + (b * c)"));
     assert_ne!(key("1"), SyntaxValue::Absent);
-    assert_eq!(key("1"), key("1_u32"));
+    assert_eq!(key("1unknown"), SyntaxValue::Absent);
+    assert_eq!(
+        worker.fact(b"0.1bad".as_slice().into(), SyntaxProperty::NumericOrder),
+        SyntaxValue::Absent
+    );
     assert_ne!(key("1.5"), SyntaxValue::Absent);
     assert_eq!(key("1.5"), key("1.50"));
     assert_eq!(key("{ /* note */ a }"), key("{ a }"));
@@ -1295,8 +1328,24 @@ fn warnings_only_controls_warning_levels() -> Value {
     ] {
         let source = format!("#![allow(warnings)]\n#[{level}(clippy::x)] fn f() {{}}");
         let mut facts = Default::default();
-        worker.prepare(source.as_bytes().into(), &mut facts);
         let end = u32::try_from(source.len()).expect("small file");
+        let inner = u32::try_from(source.find('\n').expect("two levels")).expect("small file");
+        let outer = u32::try_from(source.find(" fn").expect("owner")).expect("small file");
+        let annotation = |start: u32, stop: u32| ScopedAnnotation {
+            span: ByteSpan {
+                start: start.into(),
+                end: stop.into(),
+            },
+            owner: ByteSpan {
+                start: start.into(),
+                end: end.into(),
+            },
+        };
+        worker.prepare(
+            source.as_bytes().into(),
+            &[annotation(0, inner), annotation(inner + 1, outer)],
+            &mut facts,
+        );
         assert_eq!(
             worker.decide(
                 &facts,

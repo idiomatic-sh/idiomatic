@@ -21,6 +21,7 @@ fn check(service: impl TransitionsServicePort) {
             kind,
             field: 0,
             ordinal: 0,
+            trivia: false,
             significant: 0,
             start: 0,
             tag: 0,

@@ -143,7 +143,6 @@ fn bind_clause(
                         _,
                         MatchProperty::Fact(
                             SyntaxProperty::StringDecoded
-                                | SyntaxProperty::DecorationArguments
                                 | SyntaxProperty::DecorationItem
                                 | SyntaxProperty::DecorationTarget
                                 | SyntaxProperty::NumericDigits
@@ -385,6 +384,13 @@ fn resolve_shape(
                 || !edge.target.edges.is_empty()
         });
     }
+    if shape
+        .tests
+        .iter()
+        .any(|test| matches!(test, StructuralTest::Tag(tags) if tags.is_empty()))
+    {
+        return Err(PatternFault::Element);
+    }
     Ok(shape)
 }
 
@@ -507,6 +513,8 @@ fn slot(names: &mut Vec<WordText>, name: &WordText) -> Count {
 /// Scalar domains are checked before visiting any file.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Domain {
+    /// Structural compatibility has no ordering or textual representation.
+    Expression,
     /// Borrowed source bytes.
     Text,
     /// Integer coordinates and arithmetic.
@@ -516,15 +524,16 @@ enum Domain {
 /// Determine a scalar's domain without inspecting data.
 fn domain(value: &MatchValue) -> Domain {
     match value {
+        MatchValue::Read(_, MatchProperty::Fact(SyntaxProperty::ExpressionKey)) => {
+            Domain::Expression
+        }
         MatchValue::Bytes(_)
         | MatchValue::Read(
             _,
             MatchProperty::Text
             | MatchProperty::File
             | MatchProperty::Fact(
-                SyntaxProperty::ExpressionKey
-                | SyntaxProperty::LeadingComments
-                | SyntaxProperty::NumericOrder
+                SyntaxProperty::NumericOrder
                 | SyntaxProperty::NumericDigits
                 | SyntaxProperty::NumericSuffix
                 | SyntaxProperty::StringDecoded
@@ -537,6 +546,7 @@ fn domain(value: &MatchValue) -> Domain {
         | MatchValue::StripSuffix(_, _)
         | MatchValue::StripPrefix(_, _) => Domain::Text,
         MatchValue::BitLength(..)
+        | MatchValue::SameSet(..)
         | MatchValue::Maximum(_)
         | MatchValue::Number(_)
         | MatchValue::Read(_, _)
@@ -559,7 +569,6 @@ fn scalar(value: &WrittenValue, names: &mut Vec<WordText>) -> Result<MatchValue,
                 words::START => MatchProperty::Start,
                 words::END => MatchProperty::End,
                 words::COLUMN => MatchProperty::Column,
-                words::LEADING_COMMENTS => MatchProperty::Fact(SyntaxProperty::LeadingComments),
                 words::EXPRESSION_KEY => MatchProperty::Fact(SyntaxProperty::ExpressionKey),
                 words::EXPRESSION_PURE => MatchProperty::Fact(SyntaxProperty::ExpressionPure),
                 words::NUMERIC_RADIX => MatchProperty::Fact(SyntaxProperty::NumericRadix),
@@ -652,6 +661,16 @@ fn condition(
         && let [input] = args.as_slice()
     {
         MatchValue::Maximum(series(input, names)?)
+    } else if let WrittenValue::Call(name, args) = &test.left
+        && name.as_ref() == words::SAME_SET
+        && let [
+            WrittenValue::Property(lhs, first),
+            WrittenValue::Property(rhs, last),
+        ] = args.as_slice()
+        && first.as_ref() == words::TEXT
+        && last.as_ref() == words::TEXT
+    {
+        MatchValue::SameSet(slot(names, lhs), slot(names, rhs))
     } else {
         scalar(&test.left, names)?
     };
@@ -670,6 +689,11 @@ fn condition(
         words::EXCLUDES if matches!(right, MatchValue::Bytes(_)) => Comparison::Excludes,
         _ => return Err(PatternFault::Element),
     };
+    if domain(&left) == Domain::Expression
+        && !matches!(comparison, Comparison::Equal | Comparison::Unequal)
+    {
+        return Err(PatternFault::Element);
+    }
     Ok(MatchCondition {
         left,
         comparison,

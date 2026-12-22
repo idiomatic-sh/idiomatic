@@ -47,7 +47,7 @@ counts = {}
 [[points]]
 operation = "engine.anchor_match"
 point = "ryo_engine::anchor_match::service"
-calls = 2
+calls = 1
 counts = {}
 
 [[points]]

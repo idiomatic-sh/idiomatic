@@ -90,3 +90,16 @@ pub(super) const SILENT_LEVELS: [&str; 2] = ["allow", "expect"];
 pub(super) const WARN_LEVEL: &str = "warn";
 /// Explicit error levels.
 pub(super) const ERROR_LEVELS: [&str; 2] = ["deny", "forbid"];
+
+/// Productions whose roles or tags need right context.
+pub(super) const CONTEXTUAL: &[SyntaxKind] = &[
+    SyntaxKind::BIN_EXPR,
+    SyntaxKind::PREFIX_EXPR,
+    SyntaxKind::RANGE_EXPR,
+    SyntaxKind::RANGE_PAT,
+    SyntaxKind::IMPL,
+    SyntaxKind::IF_EXPR,
+    SyntaxKind::FOR_EXPR,
+    SyntaxKind::WHILE_EXPR,
+    SyntaxKind::STMT_LIST,
+];

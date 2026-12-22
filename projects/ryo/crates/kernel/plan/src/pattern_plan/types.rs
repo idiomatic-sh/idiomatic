@@ -290,6 +290,8 @@ pub enum MatchValue {
     BitLength(Box<Self>, Box<Self>),
     /// Largest value across witnesses for a projected binding.
     Maximum(Series),
+    /// Whether two columns contain the same distinct source spellings.
+    SameSet(Count, Count),
     /// Checked sum.
     Add(Box<Self>, Box<Self>),
     /// Checked difference.

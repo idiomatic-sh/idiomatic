@@ -2,6 +2,7 @@
 use crate::SyntaxAcceptance;
 use crate::author::types::ByteSlice;
 use crate::connection::errors::WalkError;
+use crate::walk::concepts::syntax_stream::schema::ScopedAnnotation;
 
 use crate::TokenDemand;
 
@@ -16,5 +17,6 @@ pub trait SyntaxSessionServicePort {
         &mut self,
         source: ByteSlice<'_>,
         demand: TokenDemand,
+        annotations: &mut Vec<ScopedAnnotation>,
     ) -> Result<SyntaxAcceptance, WalkError>;
 }

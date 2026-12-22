@@ -2,6 +2,7 @@
 //! and helper visitor for exercising `WalkUseCase::walk`.
 use crate::domain::syntax::types::Directive;
 use ryo_language::SyntaxProperty;
+use ryo_language::walk::concepts::syntax_stream::schema::ScopedAnnotation;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 
 use crate::domain::fields::interface::FieldsServicePort;
@@ -164,7 +165,12 @@ impl RustSyntaxOutboundPort for FailingSyntax {
     fn fact(&self, _source: ByteSlice<'_>, _property: SyntaxProperty) -> SyntaxValue {
         SyntaxValue::Absent
     }
-    fn directives(&self, _source: ByteSlice<'_>, facts: &mut Vec<Directive>) {
+    fn directives(
+        &self,
+        _source: ByteSlice<'_>,
+        _annotations: &[ScopedAnnotation],
+        facts: &mut Vec<Directive>,
+    ) {
         facts.clear();
     }
     fn string_decoder(&self) -> LiteralDecoder {

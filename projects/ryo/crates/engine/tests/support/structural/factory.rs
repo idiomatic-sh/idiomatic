@@ -1,6 +1,7 @@
 //! A one-production grammar for testing direct execution with borrowed file input.
 use instrumentation::Off;
 use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
+use ryo_language::walk::concepts::syntax_stream::schema::ScopedAnnotation;
 use ryo_language::walk::concepts::syntax_stream::schema::{
     Disposition, SuppressionRequest, SyntaxValue,
 };
@@ -51,6 +52,7 @@ pub(crate) fn root() -> SyntaxNode {
         tag: 0,
         field: 0,
         ordinal: 0,
+        trivia: false,
         significant: 0,
         start: 0,
     }
@@ -67,8 +69,17 @@ impl<'a, S> From<(&'a Document, &'a mut S)> for Visit<'a, S> {
 }
 impl SyntaxStreamServicePort for Document {
     type Session<'a, S: SyntaxVisitServicePort + 'a> = Visit<'a, S>;
-    fn fact(&self, _source: ByteSlice<'_>, _property: SyntaxProperty) -> SyntaxValue {
-        SyntaxValue::Absent
+    fn expression_prefix<'a>(&self, source: ByteSlice<'a>) -> impl Iterator<Item = u8> + 'a {
+        <&[u8]>::from(source).iter().copied()
+    }
+    fn fact(&self, source: ByteSlice<'_>, property: SyntaxProperty) -> SyntaxValue {
+        assert_eq!(
+            property,
+            SyntaxProperty::StringDecoded,
+            "unexpected fixture property"
+        );
+        String::from_utf8(<&[u8]>::from(source).to_vec())
+            .map_or(SyntaxValue::Absent, SyntaxValue::Text)
     }
     fn grammar(&self) -> WalkVocabulary {
         WalkVocabulary::default()
@@ -79,6 +90,7 @@ impl<S: SyntaxVisitServicePort> SyntaxSessionServicePort for Visit<'_, S> {
         &mut self,
         source: ByteSlice<'_>,
         demand: TokenDemand,
+        _annotations: &mut Vec<ScopedAnnotation>,
     ) -> Result<SyntaxAcceptance, WalkError> {
         if demand != TokenDemand::NodesOnly {
             return Err(WalkError::WorkerMismatch);
@@ -93,7 +105,7 @@ impl<S: SyntaxVisitServicePort> SyntaxSessionServicePort for Visit<'_, S> {
 pub(crate) struct Whole;
 impl PolicyServicePort for Whole {
     type Facts = usize;
-    fn prepare(&self, source: ByteSlice<'_>, facts: &mut usize) {
+    fn prepare(&self, source: ByteSlice<'_>, _annotations: &[ScopedAnnotation], facts: &mut usize) {
         *facts = <&[u8]>::from(source).len();
     }
     fn decide(&self, facts: &usize, request: SuppressionRequest<'_>) -> Disposition {

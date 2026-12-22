@@ -3,6 +3,7 @@
 use crate::domain::syntax::constants::WARNINGS;
 use crate::domain::syntax::types::{Directive, Level};
 use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
+use ryo_language::walk::concepts::syntax_stream::schema::ScopedAnnotation;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::walk::concepts::syntax_stream::schema::{Disposition, SuppressionRequest};
 use ryo_language::{SuppressionKind, SyntaxProperty};
@@ -556,6 +557,15 @@ where
         = SyntaxSessionService<'a, Self, Sink>
     where
         Self: 'a;
+    fn expression_prefix<'a>(&self, source: ByteSlice<'a>) -> impl Iterator<Item = u8> + 'a {
+        // Parentheses may be transparent. Stop before comments or numeric
+        // tokens whose spelling depends on the other side's type.
+        <&[u8]>::from(source)
+            .iter()
+            .copied()
+            .take_while(|byte| byte.is_ascii() && !byte.is_ascii_digit() && *byte != b'/')
+            .filter(|byte| *byte > 0x20 && !matches!(byte, b'(' | b')'))
+    }
     fn fact(&self, source: ByteSlice<'_>, property: SyntaxProperty) -> SyntaxValue {
         self.ports.syntax.fact(source, property)
     }
@@ -593,9 +603,14 @@ where
         &mut self,
         source: ByteSlice<'_>,
         demand: TokenDemand,
+        annotations: &mut Vec<ScopedAnnotation>,
     ) -> Result<SyntaxAcceptance, WalkError> {
         let ports = &self.worker.ports;
-        S::Native::from((&ports.syntax, &ports.fields, &mut *self.sink)).visit(source, demand)
+        S::Native::from((&ports.syntax, &ports.fields, &mut *self.sink)).visit(
+            source,
+            demand,
+            annotations,
+        )
     }
 }
 
@@ -603,8 +618,13 @@ impl<S: RustSyntaxOutboundPort, N, I, F, H, M, V, D, L, A, Y, Reset> PolicyServi
     for WalkProviderService<WalkPorts<S, N, I, F, H, M, V, D, L, A, Y>, Reset>
 {
     type Facts = Vec<Directive>;
-    fn prepare(&self, source: ByteSlice<'_>, facts: &mut Self::Facts) {
-        self.ports.syntax.directives(source, facts);
+    fn prepare(
+        &self,
+        source: ByteSlice<'_>,
+        annotations: &[ScopedAnnotation],
+        facts: &mut Self::Facts,
+    ) {
+        self.ports.syntax.directives(source, annotations, facts);
     }
     fn decide(&self, facts: &Self::Facts, request: SuppressionRequest<'_>) -> Disposition {
         let SuppressionKind::Attributes = request.kind;

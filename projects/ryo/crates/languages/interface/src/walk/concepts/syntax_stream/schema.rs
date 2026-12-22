@@ -1,6 +1,15 @@
 //! Candidate-scoped catalog values and policy inputs.
 use crate::{ByteSpan, Integer, NameText, SuppressionKind};
 
+/// Byte ranges of a grammar annotation and the production it governs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScopedAnnotation {
+    /// Original annotation, including its delimiters.
+    pub span: ByteSpan,
+    /// Complete extent of the annotated production.
+    pub owner: ByteSpan,
+}
+
 /// An optional catalog property with a closed value domain.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum SyntaxValue {
@@ -10,6 +19,8 @@ pub enum SyntaxValue {
     Number(Integer),
     /// Textual or structural key.
     Text(String),
+    /// Token structure and numeric constraints, aligned in preorder.
+    Expression(ExpressionKey),
     /// Floating order in the declared or default precision and the contextual binary32 order.
     FloatOrder {
         /// Ordinary sort key.
@@ -18,7 +29,7 @@ pub enum SyntaxValue {
         precision: FloatPrecision,
     },
     /// One value and relative source range for each member of a collection.
-    Items(Vec<SyntaxItem>),
+    Items(Box<[SyntaxItem]>),
 }
 
 /// Precision of a floating literal, including the alternate order for a
@@ -59,5 +70,66 @@ pub struct SyntaxItem {
     /// Relative to the original capture.
     pub span: ByteSpan,
     /// Canonical element key.
-    pub key: String,
+    pub key: Box<str>,
+}
+
+/// Structural spelling with one entry for each contextual numeric literal.
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub struct ExpressionKey {
+    /// Token boundaries and integer magnitudes.
+    pub shape: Box<str>,
+    /// Numeric constraints in source order.
+    pub literals: Box<[LiteralKey]>,
+}
+
+/// Literal types that may be inferred from a comparison peer.
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub enum LiteralKey {
+    /// An empty suffix can unify with any explicit integer suffix.
+    Integer(Box<str>),
+    /// Explicit single precision, widened after rounding.
+    Single(u64),
+    /// Explicit double precision.
+    Double(u64),
+    /// Double and single precision, rounded independently.
+    Inferred(u64, u64),
+}
+
+/// Context-sensitive equivalence of two expressions.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Compatibility {
+    /// Both expressions agree at the shared precision.
+    Compatible,
+    /// Shape or type constraints conflict.
+    Distinct,
+}
+
+impl From<(&ExpressionKey, &ExpressionKey)> for Compatibility {
+    /// Compare with contextual type inference. Compatibility is not transitive.
+    fn from((this, other): (&ExpressionKey, &ExpressionKey)) -> Self {
+        let agrees = this.shape == other.shape
+            && this.literals.len() == other.literals.len()
+            && this
+                .literals
+                .iter()
+                .zip(&other.literals)
+                .all(|(left, right)| match (left, right) {
+                    (LiteralKey::Integer(lhs), LiteralKey::Integer(rhs)) => {
+                        lhs.is_empty() || rhs.is_empty() || lhs == rhs
+                    }
+                    (LiteralKey::Inferred(_, lhs), LiteralKey::Single(rhs))
+                    | (LiteralKey::Single(rhs), LiteralKey::Inferred(_, lhs))
+                    | (
+                        LiteralKey::Inferred(lhs, _),
+                        LiteralKey::Double(rhs) | LiteralKey::Inferred(rhs, _),
+                    )
+                    | (LiteralKey::Double(rhs), LiteralKey::Inferred(lhs, _)) => lhs == rhs,
+                    _ => left == right,
+                });
+        if agrees {
+            Self::Compatible
+        } else {
+            Self::Distinct
+        }
+    }
 }

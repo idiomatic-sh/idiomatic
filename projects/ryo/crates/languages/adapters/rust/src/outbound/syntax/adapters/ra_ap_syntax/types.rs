@@ -3,6 +3,7 @@ use crate::domain::labels::types::Precedence;
 use crate::domain::syntax::types::Kind;
 use ra_ap_syntax::SyntaxKind;
 use ryo_language::Offset;
+use ryo_language::walk::concepts::syntax_visit::schema::ChildKinds;
 use ryo_language::{ChildOrdinal, KindBits};
 
 /// A parser event and its segment-relative byte position.
@@ -53,6 +54,8 @@ pub(super) enum ParseStatus {
 /// Lookahead for constructs whose role or operator depends on a later token.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct GrammarHeader {
+    /// Direct child kind bits for structural edge selection.
+    pub(super) kinds: ChildKinds,
     /// Operator kind, zero for a construct without one.
     pub(super) tag: KindBits,
     /// Total direct grammar children for last-child roles.
@@ -61,9 +64,22 @@ pub(super) struct GrammarHeader {
     pub(super) boundary: Option<ChildOrdinal>,
 }
 
+/// Resolve incoming roles on direct children.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum FieldDemand {
+    /// No field tests.
+    Ignore,
+    /// Classify incoming edges.
+    Resolve,
+}
+
 /// Open parent. Only active ancestors retain sibling state.
 #[derive(Debug)]
 pub(super) struct GrammarParent {
+    /// Opening byte offset for annotation ownership.
+    pub(super) start: Offset,
+    /// Resolve child roles only when the consumer observes them.
+    pub(super) fields: FieldDemand,
     /// Provider kind of the parent.
     pub(super) kind: Kind,
     /// Ordinal of the next delivered element, including requested token leaves.
@@ -86,6 +102,8 @@ pub(super) struct HeaderIndex(pub(super) usize);
 /// Header index for one open contextual production.
 #[derive(Clone, Copy)]
 pub(super) struct GrammarPosition {
+    /// Depth of this contextual production on the grammar stack.
+    pub(super) depth: ChildOrdinal,
     /// Parser kind.
     pub(super) production: SyntaxKind,
     /// Position in the sparse lookahead.
@@ -97,7 +115,7 @@ pub(super) struct GrammarScratch {
     /// Headers in source preorder.
     pub(super) heads: Vec<GrammarHeader>,
     /// Open contextual productions.
-    pub(super) trace: Vec<Option<GrammarPosition>>,
+    pub(super) trace: Vec<GrammarPosition>,
     /// Open parents in delivery order.
     pub(super) stack: Vec<GrammarParent>,
 }
