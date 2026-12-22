@@ -173,3 +173,8 @@ pub(crate) enum PlanOutcome {
     /// `refused`.
     Refused,
 }
+
+/// Prefix for an unknown edge field.
+pub(crate) const ERR_FIELD_PREFIX: &str = "field `";
+/// Middle phrase for an unknown edge field.
+pub(crate) const ERR_FIELD_MID: &str = "` names no field of ";

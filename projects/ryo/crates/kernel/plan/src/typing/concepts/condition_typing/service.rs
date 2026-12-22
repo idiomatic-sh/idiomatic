@@ -62,6 +62,19 @@ impl<ChecksOps: ChecksServicePort, I: Instruments> ConditionTypingService<I, Che
                 Condition::Test(filter) => {
                     self.check_filter(state, filter, fields, sides, known_aliases)?;
                 }
+                Condition::Not(inner)
+                    if matches!(
+                        inner.as_slice(),
+                        [Condition::Test(Filter {
+                            test: WrittenTest::Matches
+                                | WrittenTest::StartsWith
+                                | WrittenTest::EndsWith,
+                            ..
+                        })]
+                    ) =>
+                {
+                    self.check_branch(state, inner, fields, sides, known_aliases)?;
+                }
                 Condition::Not(_) => {
                     return Err(TypingError::NegatedCondition { span: state.span });
                 }

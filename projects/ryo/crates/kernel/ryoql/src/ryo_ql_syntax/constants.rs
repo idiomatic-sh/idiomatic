@@ -69,6 +69,8 @@ pub(crate) fn expectation() -> &'static str {
 
 /// Written column selected by kind-location diagnostics.
 pub(crate) const KIND_COLUMN: &str = "kind";
+/// Written edge role selected by vocabulary diagnostics.
+pub(crate) const FIELD_COLUMN: &str = "field";
 
 /// Attribution assigned to source supplied without an external filename.
 pub(super) const STANDALONE_SOURCE: &str = "<query>";

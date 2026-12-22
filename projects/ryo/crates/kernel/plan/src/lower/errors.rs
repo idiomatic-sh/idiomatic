@@ -19,6 +19,7 @@ use crate::lower::constants::LANG_SEP;
 use crate::lower::constants::PACK_ALIAS_SPACE;
 use crate::lower::constants::PACK_LINE_SEP;
 use crate::lower::constants::PACK_UNPLANNED_PREFIX;
+use crate::lower::constants::{ERR_FIELD_MID, ERR_FIELD_PREFIX};
 use ryo_operators::operator_catalog::errors::OperatorFault;
 use ryo_operators::steps::types::StepNumber;
 use ryo_ryoql::check::errors::CheckError;
@@ -29,8 +30,8 @@ use std::fmt::Display;
 use std::fmt::Formatter;
 use std::fmt::Result as FmtResult;
 
-use ryo_relations::description::types::KindWord;
 use ryo_relations::description::types::LanguageName;
+use ryo_relations::description::types::{FieldWord, KindWord};
 
 /// Why a rule identifier is refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, thiserror::Error)]
@@ -59,6 +60,8 @@ pub enum PlanError {
     MissingEmit,
     /// A kind word no linked language names.
     UnknownKind(UnknownKind),
+    /// A child field no linked language names.
+    UnknownField(UnknownField),
     /// The lowering refused the rule.
     Unplanned(PlanLoweringError),
     /// A typed check refused it (`judge` only).
@@ -104,6 +107,17 @@ fn write_lowering_error(error: &PlanLoweringError, formatter: &mut Formatter<'_>
     }
 }
 
+/// Write the checked language names in provider order.
+fn write_languages(languages: &[LanguageName], formatter: &mut Formatter<'_>) -> FmtResult {
+    for (index, language) in languages.iter().enumerate() {
+        if index > 0 {
+            formatter.write_str(LANG_SEP)?;
+        }
+        formatter.write_str(language.as_ref())?;
+    }
+    Ok(())
+}
+
 impl Display for PlanError {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         match self {
@@ -118,13 +132,13 @@ impl Display for PlanError {
                 f.write_str(ERR_KIND_PREFIX)?;
                 f.write_str(unknown.word.as_ref())?;
                 f.write_str(ERR_KIND_MID)?;
-                for (index, language) in unknown.languages.iter().enumerate() {
-                    if index > 0 {
-                        f.write_str(LANG_SEP)?;
-                    }
-                    f.write_str(language.as_ref())?;
-                }
-                Ok(())
+                write_languages(&unknown.languages, f)
+            }
+            Self::UnknownField(unknown) => {
+                f.write_str(ERR_FIELD_PREFIX)?;
+                f.write_str(unknown.word.as_ref())?;
+                f.write_str(ERR_FIELD_MID)?;
+                write_languages(&unknown.languages, f)
             }
             Self::Unplanned(reason) => {
                 f.write_str(ERR_UNPLANNED_PREFIX)?;
@@ -193,6 +207,15 @@ pub struct UnknownKind {
     /// The unrecognized kind word.
     pub word: KindWord,
     /// The languages whose vocabularies were checked.
+    pub languages: Vec<LanguageName>,
+}
+
+/// An edge field absent from every linked provider.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnknownField {
+    /// The unrecognized field.
+    pub word: FieldWord,
+    /// Languages checked for that spelling.
     pub languages: Vec<LanguageName>,
 }
 

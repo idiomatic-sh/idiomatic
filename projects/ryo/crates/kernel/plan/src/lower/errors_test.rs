@@ -2,6 +2,7 @@
 use crate::lower::errors::PackAlias;
 use crate::lower::errors::PlanError;
 use crate::lower::errors::PlanLoweringError;
+use crate::lower::errors::UnknownField;
 use crate::lower::errors::UnknownKind;
 use crate::lower::errors::UnplannedLine;
 use crate::lower::errors::UnplannedPack;
@@ -9,6 +10,7 @@ use crate::lower::errors::WrittenText;
 use ryo_operators::operator_catalog::errors::NoColumnNamedFault;
 use ryo_operators::operator_catalog::errors::OperatorFault;
 use ryo_operators::steps::types::StepNumber;
+use ryo_relations::description::types::FieldWord;
 use ryo_relations::description::types::KindWord;
 use ryo_relations::description::types::LanguageName;
 use ryo_ryoql::check::errors::CheckError;
@@ -35,6 +37,10 @@ fn plan_error_formats_and_matches_every_variant() {
             })),
         },
         PlanError::MissingEmit,
+        PlanError::UnknownField(UnknownField {
+            word: FieldWord::from(String::from("typo")),
+            languages: vec![LanguageName::from(String::from("alpha"))],
+        }),
         PlanError::UnknownKind(UnknownKind {
             word: KindWord::from(String::from("gamma")),
             languages: vec![
@@ -76,6 +82,9 @@ fn plan_error_formats_and_matches_every_variant() {
                 assert!(variant.to_string().contains("step 2:"));
             }
             PlanError::MissingEmit => assert_eq!(variant.to_string(), "missing query emit"),
+            PlanError::UnknownField(_) => {
+                assert_eq!(variant.to_string(), "field `typo` names no field of alpha");
+            }
             PlanError::UnknownKind(_) => {
                 assert_eq!(
                     variant.to_string(),

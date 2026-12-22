@@ -10,7 +10,7 @@ use crate::lower::errors::PlanError;
 use crate::lower::interface::LowerServicePort;
 use crate::lower::types::LowerRequest;
 use instrumentation::Off;
-use ryo_relations::description::types::KindVocabularies;
+use ryo_relations::description::types::{FieldWord, KindVocabularies};
 
 #[test]
 fn kind_check_accepts_and_refuses_exact_and_pattern_queries() {
@@ -203,4 +203,53 @@ fn check(service: &impl KindCheckServicePort) {
         panic!("an empty vocabulary must reject the asked kind")
     };
     assert_eq!(missing.word.as_ref(), "alpha-root");
+}
+
+#[test]
+fn child_fields_use_the_edge_vocabulary_in_judgment_and_pack_lowering() {
+    let service = lower_fixture::lower_service();
+    let mut vocab = cases::sample_kinds();
+    vocab.0[1]
+        .fields
+        .push(FieldWord::from(String::from("body")));
+    for source in ["syntax-child", "semantic-child"] {
+        for condition in [
+            r#"field = "body""#,
+            r#""body" = field"#,
+            r#"not ends_with(file, ".ext")"#,
+        ] {
+            let query = format!(
+                r#"let e = select child, file from "{source}" where {condition}; emit e subject file key(child);"#
+            );
+            drop(
+                service
+                    .judge(&cases::check_query(&query), &vocab)
+                    .expect("field from second vocabulary"),
+            );
+        }
+        for condition in [
+            r#"e.field = "bogus""#,
+            r#""bogus" != e.field"#,
+            r#"e.field in ["body", "bogus"]"#,
+            r#"not starts_with(e.field, "bogus")"#,
+            r#"e.field = "alpha-root""#,
+        ] {
+            let query = format!(
+                r#"let e = select e.child as child, e.file as file from "{source}" as e where {condition}; emit e subject file key(child);"#
+            );
+            let error = service
+                .judge(&cases::check_query(&query), &vocab)
+                .expect_err("unknown field");
+            assert!(matches!(error, PlanError::UnknownField(_)), "{error}");
+            let pack = lower_fixture::single_pack("bad-field", &query);
+            let plan = service.lower(LowerRequest {
+                packs: &[pack],
+                hosted: &[],
+                declared: &[],
+                kinds: &vocab,
+            });
+            assert_eq!(plan.unplanned.len(), 1);
+            assert_eq!(plan.unplanned[0].reason, error);
+        }
+    }
 }

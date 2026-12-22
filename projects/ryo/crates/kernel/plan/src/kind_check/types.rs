@@ -1,6 +1,6 @@
 //! Crate-private types for syntax kind checking.
 
-use crate::lower::errors::UnknownKind;
+use crate::lower::errors::{UnknownField, UnknownKind};
 use ryo_operators::compare::types::Function;
 use ryo_relations::description::types::KindWord;
 
@@ -13,9 +13,20 @@ pub enum KindTest {
     Pattern(Function),
 }
 
-/// One asked kind word paired with its comparison mode.
+/// Which provider vocabulary supplies the tested column.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VocabularyColumn {
+    /// Node kinds.
+    Kind,
+    /// Child edge roles.
+    Field,
+}
+
+/// One vocabulary comparison in evaluation order.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AskedKind {
+    /// The source column determines the vocabulary.
+    pub column: VocabularyColumn,
     /// How the word is matched against vocabulary entries.
     pub test: KindTest,
     /// The written word or pattern.
@@ -29,4 +40,6 @@ pub enum KindVerdict {
     Known,
     /// First asked word that matched no kind in any linked language.
     Unknown(UnknownKind),
+    /// First field absent from the linked vocabularies.
+    UnknownField(UnknownField),
 }

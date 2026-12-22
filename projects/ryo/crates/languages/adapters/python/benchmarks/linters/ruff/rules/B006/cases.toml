@@ -142,3 +142,18 @@ expected = []
 name = "noqa-codes-trailing-reason-suppress-mutable_list_default"
 files = { "case.py" = "def f(value=[]):  # noqa: B006 # why\n    pass\n" }
 expected = []
+
+[[cases]]
+name = "single-argument-union"
+files = { "case.py" = "import typing\ndef f(value: typing.Union[int] = []):\n    pass\n" }
+expected = [{ rule = "B006", file = "case.py", start = 47, end = 49 }]
+
+[[cases]]
+name = "single-argument-annotated"
+files = { "case.py" = "import typing\ndef f(value: typing.Annotated[int] = []):\n    pass\n" }
+expected = [{ rule = "B006", file = "case.py", start = 51, end = 53 }]
+
+[[cases]]
+name = "stub-file"
+files = { "case.pyi" = "def f(value=[]): ...\n" }
+expected = []
