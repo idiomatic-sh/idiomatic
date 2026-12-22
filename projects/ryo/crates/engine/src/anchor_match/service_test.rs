@@ -1,8 +1,11 @@
 //! Trace one grammar through the structural compiler and projected output.
 use super::interface::{AnchorMatchServicePort as _, AnchorSinkServicePort};
+use crate::anchor_match::schema::FileCoordinates;
 use crate::pack_compile::{self, interface::PackCompileServicePort as _, service_test};
 use instrumentation::Off;
+use ryo_language::NameText;
 use ryo_language::connection::errors::WalkError;
+use ryo_language::walk::concepts::syntax_stream::schema::CommentDemand;
 use ryo_language::walk::concepts::syntax_visit::{
     interface::SyntaxVisitServicePort as _,
     schema::{ChildKinds, SyntaxNode},
@@ -19,11 +22,19 @@ fn closes_correlated_reductions_and_emits_captured_children() {
         "step peel = wrap.inner; match x: root {member: through(peel)* y: list}; emit y;",
         "match x: list {count(member: item) > 2}; emit x;",
     ].map(service_test::lower);
-    let program = pack_compile::factory::new(Off)
-        .compile(&plans)
-        .expect("compile");
-    let matcher = super::factory::new(super::concepts::transitions::factory::new(Off), Off);
-    let sink = matcher.open(&program, b"a\nb".as_slice().into());
+    let program = pack_compile::factory::new(
+        pack_compile::concepts::flow_compile::factory::new(&[], Off),
+        Off,
+    )
+    .compile(&plans)
+    .expect("compile");
+    let matcher = super::factory::new(
+        super::concepts::guards::factory::new(Off),
+        super::concepts::transitions::factory::new(Off),
+        Off,
+    );
+    let coordinates = FileCoordinates::from(NameText::from("sample"));
+    let sink = matcher.open(&program, b"a\nb".as_slice().into(), &coordinates);
     check(sink);
 }
 fn check(mut sink: impl AnchorSinkServicePort) {
@@ -47,6 +58,7 @@ fn check(mut sink: impl AnchorSinkServicePort) {
     sink.leave(3);
     sink.leave(3);
     sink.leave(3);
+    assert_eq!(sink.requests(&mut Vec::new()), Ok(CommentDemand::Dormant));
     let mut actual: Vec<_> = sink
         .finish()
         .expect("balanced")
@@ -75,10 +87,54 @@ fn check(mut sink: impl AnchorSinkServicePort) {
 
 #[test]
 fn refuses_unbalanced_stream() {
-    let program = pack_compile::factory::new(Off).compile(&[]).expect("empty");
-    let matcher = super::factory::new(super::concepts::transitions::factory::new(Off), Off);
-    let mut sink = matcher.open(&program, b"".as_slice().into());
+    let program = pack_compile::factory::new(
+        pack_compile::concepts::flow_compile::factory::new(&[], Off),
+        Off,
+    )
+    .compile(&[])
+    .expect("empty");
+    let matcher = super::factory::new(
+        super::concepts::guards::factory::new(Off),
+        super::concepts::transitions::factory::new(Off),
+        Off,
+    );
+    let coordinates = FileCoordinates::from(NameText::from("sample"));
+    let mut sink = matcher.open(&program, b"".as_slice().into(), &coordinates);
     sink.leave(0);
+    assert!(matches!(
+        sink.requests(&mut Vec::new()),
+        Err(WalkError::Library)
+    ));
+    assert!(matches!(sink.finish(), Err(WalkError::Library)));
+}
+
+#[test]
+fn refuses_to_publish_unfiltered_hits_without_requests() {
+    let plan = service_test::lower(r#"match n: item where n.file = "other"; emit n;"#);
+    let program = pack_compile::factory::new(
+        pack_compile::concepts::flow_compile::factory::new(&[], Off),
+        Off,
+    )
+    .compile(&[plan])
+    .expect("compile");
+    let matcher = super::factory::new(
+        super::concepts::guards::factory::new(Off),
+        super::concepts::transitions::factory::new(Off),
+        Off,
+    );
+    let coordinates = FileCoordinates::from(NameText::from("sample"));
+    let mut sink = matcher.open(&program, b"x".as_slice().into(), &coordinates);
+    sink.enter(SyntaxNode {
+        id: 0,
+        kind: 2,
+        field: 0,
+        start: 0,
+        ordinal: 0,
+        trivia: false,
+        significant: 0,
+        tag: 0,
+    });
+    sink.leave(1);
     assert!(matches!(sink.finish(), Err(WalkError::Library)));
 }
 
@@ -89,11 +145,19 @@ fn counts_all_prior_siblings_per_state() {
             "match y: gap {{count(after item) {test}}}; emit y;"
         ))
     });
-    let program = pack_compile::factory::new(Off)
-        .compile(&plans)
-        .expect("compile");
-    let matcher = super::factory::new(super::concepts::transitions::factory::new(Off), Off);
-    let mut sink = matcher.open(&program, b"".as_slice().into());
+    let program = pack_compile::factory::new(
+        pack_compile::concepts::flow_compile::factory::new(&[], Off),
+        Off,
+    )
+    .compile(&plans)
+    .expect("compile");
+    let matcher = super::factory::new(
+        super::concepts::guards::factory::new(Off),
+        super::concepts::transitions::factory::new(Off),
+        Off,
+    );
+    let coordinates = FileCoordinates::from(NameText::from("sample"));
+    let mut sink = matcher.open(&program, b"".as_slice().into(), &coordinates);
     let node = |id, kind| SyntaxNode {
         id,
         kind,
@@ -110,6 +174,7 @@ fn counts_all_prior_siblings_per_state() {
         sink.leave(0);
     }
     sink.leave(0);
+    assert_eq!(sink.requests(&mut Vec::new()), Ok(CommentDemand::Dormant));
     let hits: Vec<_> = sink
         .finish()
         .expect("balanced")
@@ -126,11 +191,19 @@ fn byte_predicates_and_each_captured_span_use_original_offsets() {
         r#"match n: token word where n.excludes = "[0-9]"; emit n;"#,
     ]
     .map(service_test::lower);
-    let program = pack_compile::factory::new(Off)
-        .compile(&plans)
-        .expect("compile");
-    let matcher = super::factory::new(super::concepts::transitions::factory::new(Off), Off);
-    let mut sink = matcher.open(&program, b"  x12a34".as_slice().into());
+    let program = pack_compile::factory::new(
+        pack_compile::concepts::flow_compile::factory::new(&[], Off),
+        Off,
+    )
+    .compile(&plans)
+    .expect("compile");
+    let matcher = super::factory::new(
+        super::concepts::guards::factory::new(Off),
+        super::concepts::transitions::factory::new(Off),
+        Off,
+    );
+    let coordinates = FileCoordinates::from(NameText::from("sample"));
+    let mut sink = matcher.open(&program, b"  x12a34".as_slice().into(), &coordinates);
     sink.enter(SyntaxNode {
         id: 0,
         kind: 5,
@@ -142,6 +215,7 @@ fn byte_predicates_and_each_captured_span_use_original_offsets() {
         tag: 0,
     });
     sink.leave(8);
+    assert_eq!(sink.requests(&mut Vec::new()), Ok(CommentDemand::Dormant));
     let hits: Vec<_> = sink
         .finish()
         .expect("balanced")
@@ -158,11 +232,19 @@ fn wildcard_paths_stop_at_the_first_broken_wrapper() {
         "match root {contains x: item}; emit x;",
     ]
     .map(service_test::lower);
-    let program = pack_compile::factory::new(Off)
-        .compile(&plans)
-        .expect("paths");
-    let matcher = super::factory::new(super::concepts::transitions::factory::new(Off), Off);
-    let mut sink = matcher.open(&program, b"".as_slice().into());
+    let program = pack_compile::factory::new(
+        pack_compile::concepts::flow_compile::factory::new(&[], Off),
+        Off,
+    )
+    .compile(&plans)
+    .expect("paths");
+    let matcher = super::factory::new(
+        super::concepts::guards::factory::new(Off),
+        super::concepts::transitions::factory::new(Off),
+        Off,
+    );
+    let coordinates = FileCoordinates::from(NameText::from("sample"));
+    let mut sink = matcher.open(&program, b"".as_slice().into(), &coordinates);
     for (id, kind, field) in [
         (0, 0, 0),
         (1, 3, 1),
@@ -185,6 +267,7 @@ fn wildcard_paths_stop_at_the_first_broken_wrapper() {
     for _ in 0_u32..6 {
         sink.leave(0);
     }
+    assert_eq!(sink.requests(&mut Vec::new()), Ok(CommentDemand::Dormant));
     let mut hits: Vec<_> = sink
         .finish()
         .expect("balanced")
@@ -203,11 +286,19 @@ fn skipped_scopes_preserve_sibling_boundaries_and_descendant_subscriptions() {
         "match x: item {after item}; emit x;",
     ]
     .map(service_test::lower);
-    let program = pack_compile::factory::new(Off)
-        .compile(&plans)
-        .expect("paths");
-    let matcher = super::factory::new(super::concepts::transitions::factory::new(Off), Off);
-    let mut sink = matcher.open(&program, b"".as_slice().into());
+    let program = pack_compile::factory::new(
+        pack_compile::concepts::flow_compile::factory::new(&[], Off),
+        Off,
+    )
+    .compile(&plans)
+    .expect("paths");
+    let matcher = super::factory::new(
+        super::concepts::guards::factory::new(Off),
+        super::concepts::transitions::factory::new(Off),
+        Off,
+    );
+    let coordinates = FileCoordinates::from(NameText::from("sample"));
+    let mut sink = matcher.open(&program, b"".as_slice().into(), &coordinates);
     let node = |id, kind| SyntaxNode {
         id,
         kind,
@@ -231,6 +322,7 @@ fn skipped_scopes_preserve_sibling_boundaries_and_descendant_subscriptions() {
     sink.leave(0);
     sink.leave(0);
     sink.leave(0);
+    assert_eq!(sink.requests(&mut Vec::new()), Ok(CommentDemand::Dormant));
     let mut hits: Vec<_> = sink
         .finish()
         .expect("balanced")
@@ -248,11 +340,19 @@ fn following_sibling_demand_is_local_to_the_direct_parent() {
         "match x: item {parent list, before gap}; emit x;",
     ]
     .map(service_test::lower);
-    let program = pack_compile::factory::new(Off)
-        .compile(&plans)
-        .expect("paths");
-    let matcher = super::factory::new(super::concepts::transitions::factory::new(Off), Off);
-    let mut sink = matcher.open(&program, b"".as_slice().into());
+    let program = pack_compile::factory::new(
+        pack_compile::concepts::flow_compile::factory::new(&[], Off),
+        Off,
+    )
+    .compile(&plans)
+    .expect("paths");
+    let matcher = super::factory::new(
+        super::concepts::guards::factory::new(Off),
+        super::concepts::transitions::factory::new(Off),
+        Off,
+    );
+    let coordinates = FileCoordinates::from(NameText::from("sample"));
+    let mut sink = matcher.open(&program, b"".as_slice().into(), &coordinates);
     let node = |id, kind| SyntaxNode {
         id,
         kind,
@@ -275,6 +375,7 @@ fn following_sibling_demand_is_local_to_the_direct_parent() {
         sink.leave(0);
     }
     sink.leave(0);
+    assert_eq!(sink.requests(&mut Vec::new()), Ok(CommentDemand::Dormant));
     let mut hits: Vec<_> = sink
         .finish()
         .expect("balanced")
@@ -292,11 +393,19 @@ fn prior_ignores_trivia_sharing_a_significant_ordinal() {
         "match x: item { prior list }; emit x;",
     ]
     .map(service_test::lower);
-    let program = pack_compile::factory::new(Off)
-        .compile(&plans)
-        .expect("compile");
-    let matcher = super::factory::new(super::concepts::transitions::factory::new(Off), Off);
-    let mut sink = matcher.open(&program, b"".as_slice().into());
+    let program = pack_compile::factory::new(
+        pack_compile::concepts::flow_compile::factory::new(&[], Off),
+        Off,
+    )
+    .compile(&plans)
+    .expect("compile");
+    let matcher = super::factory::new(
+        super::concepts::guards::factory::new(Off),
+        super::concepts::transitions::factory::new(Off),
+        Off,
+    );
+    let coordinates = FileCoordinates::from(NameText::from("sample"));
+    let mut sink = matcher.open(&program, b"".as_slice().into(), &coordinates);
     for (id, kind, trivia, significant) in [
         (0, 0, false, 0),
         (1, 5, true, 0),
@@ -318,7 +427,47 @@ fn prior_ignores_trivia_sharing_a_significant_ordinal() {
         }
     }
     sink.leave(0);
+    assert_eq!(sink.requests(&mut Vec::new()), Ok(CommentDemand::Dormant));
     let hits = sink.finish().expect("balanced");
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].rule, 1);
+}
+
+#[test]
+fn unwitnessed_frames_validate_source_bounds_with_or_without_lookahead() {
+    let plan = service_test::lower("match n: list { member: item }; emit n;");
+    let program = pack_compile::factory::new(
+        pack_compile::concepts::flow_compile::factory::new(&[], Off),
+        Off,
+    )
+    .compile(&[plan])
+    .expect("compile");
+    let matcher = super::factory::new(
+        super::concepts::guards::factory::new(Off),
+        super::concepts::transitions::factory::new(Off),
+        Off,
+    );
+    for available in [ChildKinds(0), ChildKinds(u64::MAX)] {
+        for (start, end) in [(1, 0), (0, 2)] {
+            let coordinates = FileCoordinates::from(NameText::from("sample"));
+            let mut sink = matcher.open(&program, b"x".as_slice().into(), &coordinates);
+            assert!(sink.begin_node(1_u16.into(), available));
+            sink.enter(SyntaxNode {
+                id: 0,
+                kind: 1,
+                field: 0,
+                start,
+                ordinal: 0,
+                trivia: false,
+                significant: 0,
+                tag: 0,
+            });
+            sink.leave(end);
+            assert!(matches!(
+                sink.requests(&mut Vec::new()),
+                Err(WalkError::Library)
+            ));
+            assert!(matches!(sink.finish(), Err(WalkError::Library)));
+        }
+    }
 }

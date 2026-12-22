@@ -1,17 +1,18 @@
 //! Specialize the pattern matrix by kind, tag and spelling. Equal residual
 //! subproblems share a continuation with multi-output terminals.
+use super::concepts::flow_compile::interface::FlowCompileServicePort;
 use super::interface::PackCompileServicePort;
 use super::schema::{
-    AnchorProgram, CandidateFlow, CatalogRead, Continuation, ContinuationId, DispatchWord, Edge,
-    Guard, ReductionStart, Retention, RuleBitset, ScheduleError, TagSwitch,
+    AnchorProgram, Continuation, ContinuationId, DispatchWord, Edge, ReductionStart, Retention,
+    RuleBitset, ScheduleError, TagSwitch,
 };
 use instrumentation::Instruments;
 use regex::bytes::Regex;
 use rustc_hash::FxHashMap;
-use ryo_language::{KindBits, SyntaxProperty};
+use ryo_language::KindBits;
 use ryo_plan::pattern_plan::types::{
-    CaptureMode, Comparison, EdgePath, EmissionPolicy, MatchElement, MatchPlan, MatchProperty,
-    MatchValue, Navigation, Seal, Series, StructuralMatch, StructuralTest,
+    CaptureMode, EdgePath, MatchElement, MatchPlan, Navigation, Seal, StructuralMatch,
+    StructuralTest,
 };
 
 /// Index a compiled state in the dense switch.
@@ -36,7 +37,9 @@ fn dispatch(branch: &mut Vec<DispatchWord>, state: ContinuationId) {
 }
 
 /// Compiler measurements.
-pub(super) struct PackCompileService<I> {
+pub(super) struct PackCompileService<F, I> {
+    /// Candidate operations for the selected grammar.
+    flows: F,
     /// Caller-selected profiler.
     instruments: I,
 }
@@ -236,7 +239,9 @@ fn intern<'a>(
     Ok(state)
 }
 
-impl<I: Instruments> PackCompileServicePort for PackCompileService<I> {
+impl<F: FlowCompileServicePort, I: Instruments> PackCompileServicePort
+    for PackCompileService<F, I>
+{
     fn compile(&self, plans: &[MatchPlan]) -> Result<AnchorProgram, ScheduleError> {
         let _span = self.instruments.span(module_path!().into());
         let mut seen = FxHashMap::default();
@@ -261,77 +266,19 @@ impl<I: Instruments> PackCompileServicePort for PackCompileService<I> {
                 .get_mut(word)
                 .ok_or(ScheduleError::InvalidPath)?;
             *bits |= 1_u64 << (index % 64);
-            let mut conditions = Vec::new();
-            for condition in &plan.conditions {
-                let pattern = if matches!(
-                    condition.comparison,
-                    Comparison::Matches | Comparison::Excludes
-                ) {
-                    let MatchValue::Bytes(pattern_text) = &condition.right else {
-                        return Err(ScheduleError::InvalidExpression);
-                    };
-                    Some(
-                        Regex::new(pattern_text.as_ref())
-                            .map_err(|_error| ScheduleError::InvalidExpression)?,
-                    )
-                } else {
-                    None
-                };
-                let mut reads = Vec::new();
-                demands(&condition.left, &mut reads);
-                demands(&condition.right, &mut reads);
-                conditions.push(Guard {
-                    reads,
-                    condition: condition.clone(),
-                    pattern,
-                });
-            }
-            let expands = |guard: &Guard| {
-                guard
-                    .reads
-                    .iter()
-                    .any(|read| read.property == SyntaxProperty::DecorationItem)
-            };
-            let collection = conditions.iter().any(expands);
-            let aggregate = conditions.iter().any(|guard| {
-                matches!(
-                    guard.condition.left,
-                    MatchValue::Maximum(_) | MatchValue::SameSet(..)
-                )
-            });
-            conditions.sort_by_key(|guard| !expands(guard));
-            let (early, conditions) = conditions.into_iter().partition(|guard| {
-                !collection
-                    && guard.reads.is_empty()
-                    && !matches!(
-                        guard.condition.left,
-                        MatchValue::Maximum(_) | MatchValue::SameSet(..)
-                    )
-            });
-            program.flows.push(CandidateFlow {
-                early,
-                collection,
-                aggregate,
-                rule,
-                extent: plan.extent,
-                conditions,
-                suppression: match &plan.suppression {
-                    EmissionPolicy::Unconditional => None,
-                    EmissionPolicy::Suppress(request) => Some(request.clone()),
-                },
-            });
+            self.flows.compile_flow(&mut program, rule, plan)?;
         }
         schedule(&mut program)?;
         Ok(program)
     }
 }
-impl<I> PackCompileService<I>
+impl<F: FlowCompileServicePort, I> PackCompileService<F, I>
 where
     I: Instruments,
 {
     /// Bind the compilation recorder.
-    pub(super) const fn new(instruments: I) -> Self {
-        Self { instruments }
+    pub(super) const fn new(flows: F, instruments: I) -> Self {
+        Self { flows, instruments }
     }
 }
 
@@ -481,50 +428,6 @@ fn schedule_siblings(program: &mut AnchorProgram) -> Result<(), ScheduleError> {
         }
     }
     Ok(())
-}
-
-/// Schedule provider reads at the first comparison that needs them.
-fn demands(value: &MatchValue, reads: &mut Vec<CatalogRead>) {
-    match value {
-        MatchValue::Read(slot, MatchProperty::Fact(property)) => {
-            let read = CatalogRead {
-                slot: *slot,
-                property: *property,
-            };
-            if !reads.contains(&read) {
-                reads.push(read);
-            }
-        }
-        MatchValue::BitLength(left, right)
-        | MatchValue::Add(left, right)
-        | MatchValue::Subtract(left, right) => {
-            demands(left, reads);
-            demands(right, reads);
-        }
-        MatchValue::StripSuffix(value, _) | MatchValue::StripPrefix(value, _) => {
-            demands(value, reads);
-        }
-        MatchValue::Maximum(series) => column_demands(series, reads),
-        MatchValue::SameSet(..)
-        | MatchValue::Between(..)
-        | MatchValue::Read(..)
-        | MatchValue::Bytes(_)
-        | MatchValue::Number(_) => {}
-    }
-}
-
-/// Aggregate and scalar reads share the immutable owner of an expanded item.
-fn column_demands(input: &Series, reads: &mut Vec<CatalogRead>) {
-    match input {
-        Series::Column(slot, field) => {
-            demands(&MatchValue::Read(*slot, MatchProperty::Fact(*field)), reads);
-        }
-        Series::Difference(left, right) | Series::PriorMax(left, right) => {
-            column_demands(left, reads);
-            column_demands(right, reads);
-        }
-        Series::Start(_) => {}
-    }
 }
 
 /// Schedule independent roots and sibling demand after all interning.

@@ -25,6 +25,7 @@ idiomatic-sh-ryo-symbols = { path = "../kernel/symbols", version = "0.4.0" }
 idiomatic-sh-ryo-table = { path = "../kernel/table/interface", version = "0.4.0" }
 idiomatic-sh-ryo-tree = { path = "../kernel/tree", version = "0.4.0" }
 regex.workspace = true
+regex-syntax.workspace = true
 rustc-hash.workspace = true
 thiserror.workspace = true
 

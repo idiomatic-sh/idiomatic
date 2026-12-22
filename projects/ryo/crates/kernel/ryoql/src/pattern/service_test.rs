@@ -114,3 +114,22 @@ fn imported_declarations_are_typed_and_single() {
         Err(PatternError::Rule(missing.len().into()))
     );
 }
+
+#[test]
+fn imported_comment_policy_is_a_closed_declaration() {
+    let mut library = PatternLibrary::default();
+    let _old = library.0.insert(
+        "marks".to_owned().into(),
+        r#"comments("(?P<same>mute)","(?P<name>.+)");"#.to_owned().into(),
+    );
+    let parser = super::factory::new(query_tokens::factory::new(Off), library, Off);
+    let rule = parser
+        .parse("match x: name; emit x suppress comments(example) from marks;".into())
+        .expect("declared policy");
+    assert!(
+        matches!(rule.first.suppression,WrittenSuppression::Comments {rule,directive,entry} if rule.as_ref()=="example" && directive.as_ref()=="(?P<same>mute)" && entry.as_ref()=="(?P<name>.+)")
+    );
+    let _error = parser
+        .parse("match x: name; emit x suppress comments(example) from missing;".into())
+        .expect_err("unknown module");
+}

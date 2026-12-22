@@ -19,6 +19,7 @@ use ryo_language::connection::types::WalkRequest;
 use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort as BoundSyntaxServicePort;
 use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort;
 use ryo_language::walk::concepts::syntax_session::interface::SyntaxSessionServicePort;
+use ryo_language::walk::concepts::syntax_stream::schema::FileFacts;
 use ryo_language::walk::concepts::syntax_stream::schema::ScopedAnnotation;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::walk::concepts::syntax_visit::interface::SyntaxVisitServicePort;
@@ -123,9 +124,10 @@ impl<P, F, V> From<(&P, &F, &mut V)> for FailedSession {
 impl SyntaxSessionServicePort for FailedSession {
     fn visit(
         &mut self,
+        _file: NameText<'_>,
         _source: ByteSlice<'_>,
         _demand: TokenDemand,
-        _annotations: &mut Vec<ScopedAnnotation>,
+        _facts: &mut FileFacts,
     ) -> Result<SyntaxAcceptance, WalkError> {
         Err(WalkError::Library)
     }

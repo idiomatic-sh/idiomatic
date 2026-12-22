@@ -3,6 +3,7 @@
 use crate::domain::syntax::constants::WARNINGS;
 use crate::domain::syntax::types::{Directive, Level};
 use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
+use ryo_language::walk::concepts::syntax_stream::schema::FileFacts;
 use ryo_language::walk::concepts::syntax_stream::schema::ScopedAnnotation;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::walk::concepts::syntax_stream::schema::{Disposition, SuppressionRequest};
@@ -569,6 +570,9 @@ where
     fn fact(&self, source: ByteSlice<'_>, property: SyntaxProperty) -> SyntaxValue {
         self.ports.syntax.fact(source, property)
     }
+    fn contextual(&self) -> &'static [SyntaxProperty] {
+        &[]
+    }
     fn grammar(&self) -> WalkVocabulary {
         self.ports.vocabulary.vocabulary()
     }
@@ -601,16 +605,14 @@ where
 {
     fn visit(
         &mut self,
+        file: NameText<'_>,
         source: ByteSlice<'_>,
         demand: TokenDemand,
-        annotations: &mut Vec<ScopedAnnotation>,
+        facts: &mut FileFacts,
     ) -> Result<SyntaxAcceptance, WalkError> {
         let ports = &self.worker.ports;
-        S::Native::from((&ports.syntax, &ports.fields, &mut *self.sink)).visit(
-            source,
-            demand,
-            annotations,
-        )
+        S::Native::from((&ports.syntax, &ports.fields, &mut *self.sink))
+            .visit(file, source, demand, facts)
     }
 }
 

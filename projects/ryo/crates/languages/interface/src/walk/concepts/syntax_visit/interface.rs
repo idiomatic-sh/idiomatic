@@ -1,5 +1,7 @@
 //! Balanced events delivered under a source borrow.
 use super::schema::{ChildKinds, SyntaxNode};
+use crate::connection::errors::WalkError;
+use crate::walk::concepts::syntax_stream::schema::{CommentDemand, FactRequest};
 use crate::{KindBits, TokenDemand};
 
 /// A grammar decision is required by a registered program.
@@ -10,6 +12,12 @@ type SyntaxEnd = u32;
 
 /// Sink for one balanced preorder traversal. The source outlives all callbacks.
 pub trait SyntaxVisitServicePort {
+    /// Gather file-relative reads once, after the last closing event.
+    ///
+    /// # Errors
+    ///
+    /// Refuses an incomplete stream or an invalid capture.
+    fn requests(&mut self, output: &mut Vec<FactRequest>) -> Result<CommentDemand, WalkError>;
     /// Whether outgoing field roles are observable.
     fn wants_fields(&self, parent: KindBits) -> Requested;
     /// Whether the opening event needs an operator tag.

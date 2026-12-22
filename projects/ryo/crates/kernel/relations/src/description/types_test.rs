@@ -34,6 +34,20 @@ fn closed_structural_demands_are_compact_and_distinct() {
         SyntaxProperty::DecorationTarget,
         SyntaxProperty::DecorationArguments,
         SyntaxProperty::DecorationItem,
+        SyntaxProperty::BindingId,
+        SyntaxProperty::BindingKind,
+        SyntaxProperty::BindingState,
+        SyntaxProperty::BindingAccess,
+        SyntaxProperty::BindingReads,
+        SyntaxProperty::BindingWrites,
+        SyntaxProperty::ScopeId,
+        SyntaxProperty::FlowReachable,
+        SyntaxProperty::FlowImplicitReturn,
+        SyntaxProperty::FlowExit,
+        SyntaxProperty::PatternStatus,
+        SyntaxProperty::PatternFlags,
+        SyntaxProperty::PatternCharacter,
+        SyntaxProperty::PatternClass,
     ];
     assert_eq!(size_of_val(&properties), properties.len());
     assert_eq!(size_of_val(&SuppressionKind::Attributes), 0);

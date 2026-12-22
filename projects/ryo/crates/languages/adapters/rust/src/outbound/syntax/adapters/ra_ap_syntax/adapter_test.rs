@@ -13,8 +13,10 @@ use crate::domain::tokens::types::Token;
 use crate::domain::{fields, labels};
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::decode::RewrittenNumber;
+use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_session::interface::SyntaxSessionServicePort as _;
 use ryo_language::walk::concepts::syntax_stream::interface::SyntaxStreamServicePort;
+use ryo_language::walk::concepts::syntax_stream::schema::{CommentDemand, FactRequest, FileFacts};
 use ryo_language::walk::concepts::syntax_visit::interface::SyntaxVisitServicePort;
 use ryo_language::walk::concepts::syntax_visit::schema::{ChildKinds, SyntaxNode};
 
@@ -446,6 +448,9 @@ fn check_invalid_numbers() {
 
 #[test]
 fn succeeds() {
+    parsed_comment_bodies_exclude_delimiters_and_keep_bom_offsets(
+        &crate::fixtures::contracts::walk(),
+    );
     native_stream_matches_grammar_fields_and_delivers_operators_at_enter(
         &crate::fixtures::contracts::walk(),
     );
@@ -496,11 +501,19 @@ fn reused_worker_projects_only_requested_segments() {
 
 #[derive(Default)]
 struct GrammarTrace {
+    comments: bool,
     nodes: Vec<(SyntaxNode, u32)>,
     stack: Vec<usize>,
 }
 
 impl SyntaxVisitServicePort for GrammarTrace {
+    fn requests(&mut self, _output: &mut Vec<FactRequest>) -> Result<CommentDemand, WalkError> {
+        Ok(if self.comments {
+            CommentDemand::Requested
+        } else {
+            CommentDemand::Dormant
+        })
+    }
     fn wants_children(&self, _kind: KindBits) -> bool {
         false
     }
@@ -539,9 +552,10 @@ where
     let grammar = fields::factory::new(QuietKit, labels::factory::new(QuietKit));
     let input = "#![warn(x)]\n#[deny(y)] fn one() {}\nfn two() {}";
     let mut annotated = GrammarTrace::default();
-    let mut annotations = Vec::new();
+    let mut annotations = FileFacts::default();
     let result = Worker::Session::from((worker, &mut annotated))
         .visit(
+            "sample".into(),
             input.as_bytes().into(),
             TokenDemand::NodesOnly,
             &mut annotations,
@@ -553,6 +567,7 @@ where
         let end = usize::try_from(u32::from(span.end)).expect("offset");
         input.get(start..end).expect("annotation range")
     };
+    let annotations = annotations.annotations;
     assert_eq!(annotations.len(), 2);
     assert_eq!(spelling(annotations[0].span), "#![warn(x)]");
     assert_eq!(spelling(annotations[0].owner), input);
@@ -566,9 +581,10 @@ where
         let mut trace = GrammarTrace::default();
         let acceptance = Worker::Session::from((worker, &mut trace))
             .visit(
+                "sample".into(),
                 source.as_bytes().into(),
                 TokenDemand::NodesOnly,
-                &mut Vec::new(),
+                &mut FileFacts::default(),
             )
             .expect("valid file");
         assert_eq!(acceptance, ryo_language::SyntaxAcceptance::Accepted);
@@ -576,9 +592,10 @@ where
         let mut full = GrammarTrace::default();
         let status = Worker::Session::from((worker, &mut full))
             .visit(
+                "sample".into(),
                 source.as_bytes().into(),
                 TokenDemand::WithTokens,
-                &mut Vec::new(),
+                &mut FileFacts::default(),
             )
             .expect("valid file");
         assert_eq!(status, acceptance);
@@ -619,4 +636,37 @@ where
             assert_eq!(tags, [Kind::Token(Token::Plus), Kind::Token(Token::Star)]);
         }
     }
+}
+
+fn parsed_comment_bodies_exclude_delimiters_and_keep_bom_offsets<W>(worker: &W)
+where
+    W: SyntaxStreamServicePort,
+{
+    let input = "\u{feff}// line\n// line\r\n/* block */";
+    let mut trace = GrammarTrace {
+        comments: true,
+        ..GrammarTrace::default()
+    };
+    let mut facts = FileFacts::default();
+    let result = W::Session::from((worker, &mut trace))
+        .visit(
+            "sample".into(),
+            input.as_bytes().into(),
+            TokenDemand::NodesOnly,
+            &mut facts,
+        )
+        .expect("comments");
+    assert_eq!(result, ryo_language::SyntaxAcceptance::Accepted);
+    let spelling = |span: ByteSpan| {
+        let start = usize::try_from(u32::from(span.start)).expect("offset");
+        let end = usize::try_from(u32::from(span.end)).expect("offset");
+        input.get(start..end).expect("original comment range")
+    };
+    assert_eq!(facts.comments.len(), 3);
+    assert_eq!(u32::from(facts.comments[0].span.start), 3);
+    assert_eq!(spelling(facts.comments[0].span), "// line");
+    assert_eq!(spelling(facts.comments[0].body), " line");
+    assert_eq!(spelling(facts.comments[1].body), " line");
+    assert_eq!(spelling(facts.comments[2].span), "/* block */");
+    assert_eq!(spelling(facts.comments[2].body), " block ");
 }

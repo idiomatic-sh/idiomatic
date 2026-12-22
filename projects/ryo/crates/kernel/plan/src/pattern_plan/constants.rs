@@ -96,3 +96,31 @@ pub(super) const SAME_SET: &str = "same_set";
 pub(super) const MAX: &str = "max";
 /// Ordered window over preceding rows.
 pub(super) const PRIOR_MAX: &str = "prior_max";
+/// Declaration start of the resolved symbol.
+pub(super) const BINDING_ID: &str = "binding_id";
+/// Declaration category.
+pub(super) const BINDING_KIND: &str = "binding_kind";
+/// Resolution state of a reference.
+pub(super) const BINDING_STATE: &str = "binding_state";
+/// Read or write access at this occurrence.
+pub(super) const BINDING_ACCESS: &str = "binding_access";
+/// Number of reads of this symbol.
+pub(super) const BINDING_READS: &str = "binding_reads";
+/// Number of writes to this symbol.
+pub(super) const BINDING_WRITES: &str = "binding_writes";
+/// Lexical scope identity.
+pub(super) const SCOPE_ID: &str = "scope_id";
+/// Whether control can reach the block.
+pub(super) const FLOW_REACHABLE: &str = "flow_reachable";
+/// Whether the block exits implicitly.
+pub(super) const FLOW_IMPLICIT_RETURN: &str = "flow_implicit_return";
+/// Exit category of the block.
+pub(super) const FLOW_EXIT: &str = "flow_exit";
+/// Parse outcome of a pattern literal.
+pub(super) const PATTERN_STATUS: &str = "pattern_status";
+/// Flags of a pattern literal.
+pub(super) const PATTERN_FLAGS: &str = "pattern_flags";
+/// Character leaves of a pattern with source ranges.
+pub(super) const PATTERN_CHARACTER: &str = "pattern_character";
+/// Character classes of a pattern with source ranges.
+pub(super) const PATTERN_CLASS: &str = "pattern_class";
