@@ -8,7 +8,8 @@ from ci.core.changed_scope.application.suites.service import Service
 from ci.core.changed_scope.domain.suites.errors import Refused
 from ci.core.changed_scope.domain.suites.service import SUITE_ROWS
 from ci.core.changed_scope.domain.suites.types import Request
-from ci.core.changed_scope.outbound.suites.fixtures.fake import FakeManifest
+from ci.core.changed_scope.outbound.manifest.fixtures.fake import FakeManifest
+from ci.core.changed_scope.outbound.suites.fixtures.fake import FakeManifest as FakeGroups
 
 # ryo and Tastemaker declare `memory`; asymptote does not.
 DECLARED = {
@@ -19,7 +20,7 @@ DECLARED = {
 
 
 def kept(product: str, *asked: str, declared: dict[str, set[str]] = DECLARED) -> tuple[str, ...]:
-    return Service(FakeManifest(declared)).execute(Request(product, asked))
+    return Service(FakeManifest(), FakeGroups(declared)).execute(Request(product, asked))
 
 
 def test_a_product_is_asked_only_the_groups_it_declares_in_the_order_asked() -> None:
@@ -52,15 +53,14 @@ ALL_GROUPS = {group for _, group, _ in SUITE_ROWS}
 
 def test_suite_rows_include_only_scheduled_exclusive_checks() -> None:
     every = ALL_GROUPS
-    manifest = FakeManifest(
+    groups = FakeGroups(
         {
             "ryo": every,
             "tastemaker": every - {"benchmarks", "cpu-instructions", "32bit"},
             "asymptote": every - {"benchmarks", "cpu-instructions", "32bit"},
         },
-        api_packages={"ryo": "idiomatic-sh-ryo-engine"},
     )
-    scheduled = Service(manifest).suite_rows()
+    scheduled = Service(FakeManifest(), groups).suite_rows()
     assert scheduled[0] == {
         "label": "root",
         "feature": "security",
@@ -91,20 +91,22 @@ def test_suite_rows_include_only_scheduled_exclusive_checks() -> None:
         "fuzz",
     }
 
-    single = Service(FakeManifest({"ryo": every, "tastemaker": every, "asymptote": every})).suite_rows("ryo")
+    single = Service(FakeManifest(), FakeGroups({"ryo": every, "tastemaker": every, "asymptote": every})).suite_rows(
+        "ryo"
+    )
     assert single[0] == scheduled[0]
     assert all(row["product"] == "ryo" for row in single[1:])
 
 
 def test_a_scheduled_row_whose_group_no_product_declares_is_refused() -> None:
     with pytest.raises(Refused, match="^no product declares "):
-        Service(FakeManifest(DECLARED)).suite_rows("ryo")
+        Service(FakeManifest(), FakeGroups(DECLARED)).suite_rows("ryo")
 
 
 def test_verification_is_independent_per_product_and_optional_everywhere() -> None:
     required = ALL_GROUPS - {"model-check", "fuzz"}
     declared = {"ryo": required, "tastemaker": {"mutations"}, "asymptote": {"mutations"}}
-    planner = Service(FakeManifest(declared))
+    planner = Service(FakeManifest(), FakeGroups(declared))
     assert {row["group"] for row in planner.suite_rows()} == required | {"tool-audit"}
     declared.update(ryo=required | {"model-check"}, tastemaker={"fuzz"}, asymptote={"model-check", "fuzz"})
     rows = planner.suite_rows()
@@ -121,3 +123,20 @@ def test_verification_is_independent_per_product_and_optional_everywhere() -> No
             assert row["profile"] == group
             assert row["architecture"] == "x86_64"
     assert [row["group"] for row in planner.suite_rows("tastemaker")] == ["tool-audit", "fuzz"]
+
+
+@pytest.mark.parametrize("api", [None, "idiomatic-sh-ryo-engine", "idiomatic-sh-ryo-table"])
+def test_cross_os_rows_select_api_and_write_each_cache_once(api):
+    manifest = FakeManifest()
+    groups = FakeGroups(DECLARED, api_packages={"ryo": api} if api else {})
+    planner = Service(manifest, groups)
+    rows = planner.cross_os_rows("ryo")
+    assert [(row["crate"], row["package"]) for row in rows] == list(manifest.crates("ryo"))
+    assert [row["first"] for row in rows] == [True, False, False]
+    assert [row["groups"] for row in rows] == ["cross-os,api" if row["package"] == api else "cross-os" for row in rows]
+    assert [row["writer"] for row in rows] == [True, api is not None, False]
+    assert (
+        planner.cross_os_rows("")
+        == planner.cross_os_rows("all")
+        == [row for product in DECLARED for row in planner.cross_os_rows(product)]
+    )

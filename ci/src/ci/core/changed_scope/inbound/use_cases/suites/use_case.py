@@ -13,3 +13,6 @@ class UseCase:
 
     def suite_rows(self, product: str = "") -> tuple[dict[str, str], ...]:
         return self.service.suite_rows(product)
+
+    def cross_os_rows(self, product: str = "") -> list[dict[str, str | bool]]:
+        return self.service.cross_os_rows(product)

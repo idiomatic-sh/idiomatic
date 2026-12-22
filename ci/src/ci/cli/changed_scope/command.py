@@ -91,13 +91,17 @@ def parse_suites(arguments: argparse.Namespace) -> str:
 def run_suites(argv: argparse.Namespace, job: SuitesUseCase) -> int:
     """Write the scheduled matrix, or refuse before writing any output."""
     try:
-        kept = json.dumps(composition.matrix().suites(job.suite_rows(parse_suites(argv))), separators=(",", ":"))
+        product = parse_suites(argv)
+        matrices = {
+            "rows": composition.matrix().suites(job.suite_rows(product)),
+            "cross_os": job.cross_os_rows(product),
+        }
     except SuitesRefused as refused:
         print(f"groups: {refused}", file=sys.stderr)
         return 2
-    print(kept)
+    print(json.dumps(matrices, separators=(",", ":")))
     output = composition.context().output
     if output:
         with Path(output).open("a", encoding="utf-8") as file:
-            file.write(f"rows={kept}\n")
+            file.writelines(f"{name}={json.dumps(rows, separators=(',', ':'))}\n" for name, rows in matrices.items())
     return 0

@@ -17,7 +17,7 @@ from ci.core.changed_scope.inbound.use_cases.suites.interface import (
 from ci.core.changed_scope.outbound.builds.adapters.file import factory as FileBuilds
 from ci.core.changed_scope.outbound.diff.adapters.git import factory as GitDiff
 from ci.core.changed_scope.outbound.manifest.adapters.file import (
-    factory as ChangesFileManifest,
+    factory as FileManifest,
 )
 from ci.core.changed_scope.outbound.matrix.adapters.github import (
     factory as matrix_factory,
@@ -34,13 +34,10 @@ if typing.TYPE_CHECKING:
     )
     from ci.core.changed_scope.outbound.diff.interface import DiffOutboundPort as Diff
     from ci.core.changed_scope.outbound.manifest.interface import (
-        ManifestOutboundPort as ChangesManifest,
+        ManifestOutboundPort as Manifest,
     )
     from ci.core.changed_scope.outbound.suites.interface import (
         SuitesOutboundPort as Groups,
-    )
-    from ci.core.changed_scope.outbound.suites.interface import (
-        SuitesOutboundPort as SuitesManifest,
     )
 
 ROOT = Path(__file__).resolve().parents[5]
@@ -52,7 +49,7 @@ class ChangesParts:
 
     diff: Diff
     builds: Builds
-    manifest: ChangesManifest
+    manifest: Manifest
     groups: Groups
 
 
@@ -62,7 +59,7 @@ def build_changes() -> ChangesUseCase:
         ChangesParts(
             diff=GitDiff.new(factory.new(ROOT)),
             builds=FileBuilds.new(ROOT),
-            manifest=ChangesFileManifest.new(ROOT),
+            manifest=FileManifest.new(ROOT),
             groups=FileGroups.new(ROOT),
         )
     )
@@ -75,19 +72,20 @@ def compose_changes(parts: ChangesParts) -> ChangesUseCase:
 
 @dataclasses.dataclass(frozen=True)
 class SuitesParts:
-    """The ports the job is composed from: the products' suite manifests."""
+    """The ports the job is composed from: the products' suite and crate manifests."""
 
-    manifest: SuitesManifest
+    manifest: Manifest
+    groups: Groups
 
 
 def build_suites() -> SuitesUseCase:
     """The job with its real adapters."""
-    return compose_suites(SuitesParts(manifest=FileGroups.new(ROOT)))
+    return compose_suites(SuitesParts(manifest=FileManifest.new(ROOT), groups=FileGroups.new(ROOT)))
 
 
 def compose_suites(parts: SuitesParts) -> SuitesUseCase:
     """The job wired from supplied parts: the seam its intent test fakes every port through."""
-    return suites_case.new(suites_service.new(parts.manifest))
+    return suites_case.new(suites_service.new(parts.manifest, parts.groups))
 
 
 def context() -> ContextResult:

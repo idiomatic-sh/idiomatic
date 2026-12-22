@@ -5,9 +5,9 @@ from ..types import Rows
 
 class FakeMatrix(MatrixOutboundPort):
     def jobs(self, operations: tuple[str, ...]) -> tuple[str, ...]:
-        jobs = {"lint": ("lint",), "crate": ("crate",), "cross-os": ("check-cross-os", "check-cross-os-macos")}
+        jobs = {"lint": "lint", "crate": "crate", "cross-os": "check-cross-os"}
         try:
-            return tuple(job for operation in operations for job in jobs[operation])
+            return tuple(jobs[operation] for operation in operations)
         except KeyError as error:
             raise MatrixError("Unsupported operation") from error
 
