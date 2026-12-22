@@ -1,11 +1,11 @@
 //! Syntax kind vocabulary checking over lowered steps.
 use crate::expansion::types::PlanRelation;
 use crate::expansion::types::RelationSource;
-use crate::kind_check::constants::KIND_COLUMN;
+use crate::kind_check::constants::{FIELD_COLUMN, KIND_COLUMN};
 use crate::kind_check::interface::KindCheckServicePort;
-use crate::kind_check::types::{AskedKind, KindTest, KindVerdict};
+use crate::kind_check::types::{AskedKind, KindTest, KindVerdict, VocabularyColumn};
 use crate::lower::constants::PlanPoint;
-use crate::lower::errors::UnknownKind;
+use crate::lower::errors::{UnknownField, UnknownKind};
 use instrumentation::Instruments;
 use ryo_operators::compare::interface::CompareServicePort;
 use ryo_operators::compare::types::Comparator;
@@ -20,24 +20,15 @@ use ryo_operators::operator_catalog::types::SelectArguments;
 use ryo_relations::catalog::interface::CatalogServicePort;
 use ryo_relations::catalog::types::TreeReading;
 use ryo_relations::description::types::KindVocabularies;
-use ryo_relations::description::types::KindWord;
+use ryo_relations::description::types::{FieldWord, KindWord};
+use ryo_ryoql::query_tokens::types::QueryView;
 
-/// Whether an expression reads the `kind` column of a node relation.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum KindColumnRef {
-    /// Reads the `kind` column of a catalog node source.
-    Kind,
-    /// Any other expression.
-    Other,
-}
-
-/// Whether an asked kind word matches at least one linked language vocabulary entry.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum VocabularyMatch {
-    /// At least one vocabulary entry matched.
-    Matched,
-    /// No vocabulary entry matched.
-    Unmatched,
+/// A catalog source that exposes a provider vocabulary.
+struct VocabularySource<'a> {
+    /// Written alias in this select.
+    alias: &'a SourceAlias,
+    /// Vocabulary exposed by the source.
+    column: VocabularyColumn,
 }
 
 /// Default [`KindCheckServicePort`] implementation backed by injected collaborators and `Instruments`.
@@ -75,16 +66,22 @@ where
         vocabularies: &KindVocabularies,
     ) -> KindVerdict {
         for ask in self.asked_kinds(steps, relations) {
-            if self.matches_any_kind(&ask, vocabularies) == VocabularyMatch::Unmatched {
+            if self.matches_word(&ask, vocabularies) == PredicateOutcome::Fails {
                 let languages = vocabularies
                     .0
                     .iter()
                     .map(|vocabulary| vocabulary.language.clone())
                     .collect();
-                return KindVerdict::Unknown(UnknownKind {
-                    word: ask.word,
-                    languages,
-                });
+                return match ask.column {
+                    VocabularyColumn::Kind => KindVerdict::Unknown(UnknownKind {
+                        word: ask.word,
+                        languages,
+                    }),
+                    VocabularyColumn::Field => KindVerdict::UnknownField(UnknownField {
+                        word: FieldWord::from(String::from(ask.word)),
+                        languages,
+                    }),
+                };
             }
         }
         KindVerdict::Known
@@ -97,13 +94,13 @@ where
             let OperatorCall::Select(select) = step else {
                 continue;
             };
-            let kinded: Vec<&SourceAlias> = select
+            let sources: Vec<VocabularySource<'_>> = select
                 .sources
                 .iter()
-                .filter(|source| {
+                .filter_map(|source| {
                     let Some(OperatorCall::Base(input)) = steps.get(usize::from(source.step))
                     else {
-                        return false;
+                        return None;
                     };
                     let index = usize::try_from(u32::from(*input)).unwrap_or(usize::MAX);
                     let Some(PlanRelation {
@@ -111,54 +108,66 @@ where
                         ..
                     }) = relations.get(index)
                     else {
-                        return false;
+                        return None;
                     };
-                    self.catalog.tree_reading(*relation) == TreeReading::Nodes
+                    let column = match self.catalog.tree_reading(*relation) {
+                        TreeReading::Nodes => VocabularyColumn::Kind,
+                        TreeReading::Edges => VocabularyColumn::Field,
+                        TreeReading::Places | TreeReading::TokenLinks | TreeReading::Filled => {
+                            return None;
+                        }
+                    };
+                    Some(VocabularySource {
+                        alias: &source.alias,
+                        column,
+                    })
                 })
-                .map(|source| &source.alias)
                 .collect();
-            if kinded.is_empty() {
+            if sources.is_empty() {
                 continue;
             }
             if let RowCondition::Tested(condition) = &select.condition {
-                walk_expression(condition.as_ref(), select, &kinded, &mut found);
+                walk_expression(condition.as_ref(), select, &sources, &mut found);
             }
         }
         found
     }
 
-    /// Test whether `ask` matches at least one kind word in `vocabularies`.
-    fn matches_any_kind(
-        &self,
-        ask: &AskedKind,
-        vocabularies: &KindVocabularies,
-    ) -> VocabularyMatch {
-        let matched = match ask.test {
-            KindTest::Exact => vocabularies.0.iter().any(|vocabulary| {
-                vocabulary
-                    .kinds
-                    .iter()
-                    .any(|kind| kind.as_ref() == ask.word.as_ref())
-            }),
+    /// Test the literal or bound pattern against its own provider vocabulary.
+    fn matches_word(&self, ask: &AskedKind, vocabularies: &KindVocabularies) -> PredicateOutcome {
+        let pattern = match ask.test {
+            KindTest::Exact => None,
             KindTest::Pattern(function) => {
                 let Ok(bound) = self
                     .compare
                     .bind(function, ask.word.as_ref().as_bytes().into())
                 else {
-                    return VocabularyMatch::Unmatched;
+                    return PredicateOutcome::Fails;
                 };
-                vocabularies.0.iter().any(|vocabulary| {
-                    vocabulary.kinds.iter().any(|kind| {
-                        self.compare.holds(&bound, kind.as_ref().as_bytes().into())
-                            == PredicateOutcome::Holds
-                    })
-                })
+                Some(bound)
             }
         };
-        if matched {
-            VocabularyMatch::Matched
+        let matches = |word: QueryView<'_>| match &pattern {
+            None => <&str>::from(word) == ask.word.as_ref(),
+            Some(bound) => {
+                self.compare
+                    .holds(bound, <&str>::from(word).as_bytes().into())
+                    == PredicateOutcome::Holds
+            }
+        };
+        if vocabularies.0.iter().any(|vocabulary| match ask.column {
+            VocabularyColumn::Kind => vocabulary
+                .kinds
+                .iter()
+                .any(|kind| matches(kind.as_ref().into())),
+            VocabularyColumn::Field => vocabulary
+                .fields
+                .iter()
+                .any(|field| matches(field.as_ref().into())),
+        }) {
+            PredicateOutcome::Holds
         } else {
-            VocabularyMatch::Unmatched
+            PredicateOutcome::Fails
         }
     }
 }
@@ -182,27 +191,24 @@ where
     }
 }
 
-/// Classify whether `expr` reads the `kind` column of one of the catalog node sources.
-fn classify_kind_ref(
+/// Resolve a column only on a catalog node or edge source.
+fn vocabulary_column(
     expr: &PlanExpression,
     select: &SelectArguments,
-    kinded: &[&SourceAlias],
-) -> KindColumnRef {
+    sources: &[VocabularySource<'_>],
+) -> Option<VocabularyColumn> {
     let PlanExpression::Column(read) = expr else {
-        return KindColumnRef::Other;
+        return None;
     };
-    if read.column.as_ref() != KIND_COLUMN {
-        return KindColumnRef::Other;
-    }
-    let matched = match &read.alias {
-        alias @ SourceAlias::Written(_) => kinded.contains(&alias),
+    let source = sources.iter().find(|source| match &read.alias {
+        SourceAlias::Written(_) => source.alias == &read.alias,
         SourceAlias::Unwritten => select.sources.len() == 1,
+    })?;
+    let name = match source.column {
+        VocabularyColumn::Kind => KIND_COLUMN,
+        VocabularyColumn::Field => FIELD_COLUMN,
     };
-    if matched {
-        KindColumnRef::Kind
-    } else {
-        KindColumnRef::Other
-    }
+    (read.column.as_ref() == name).then_some(source.column)
 }
 
 /// Extract literal kind words from a constant expression or list.
@@ -240,17 +246,26 @@ fn collect_constant_texts(constant: &PlanConstant, out: &mut Vec<KindWord>) {
 }
 
 /// Append all text literals in `value` under `test`.
-fn push_asks(test: KindTest, value: &PlanExpression, found: &mut Vec<AskedKind>) {
+fn push_asks(
+    column: VocabularyColumn,
+    test: KindTest,
+    value: &PlanExpression,
+    found: &mut Vec<AskedKind>,
+) {
     let mut words = Vec::new();
     collect_texts(value, &mut words);
-    found.extend(words.into_iter().map(|word| AskedKind { test, word }));
+    found.extend(
+        words
+            .into_iter()
+            .map(|word| AskedKind { column, test, word }),
+    );
 }
 
 /// Walk a select condition collecting asked kind comparisons in evaluation order.
 fn walk_expression(
     expr: &PlanExpression,
     select: &SelectArguments,
-    kinded: &[&SourceAlias],
+    sources: &[VocabularySource<'_>],
     found: &mut Vec<AskedKind>,
 ) {
     match expr {
@@ -262,19 +277,19 @@ fn walk_expression(
                 return;
             }
             match (
-                classify_kind_ref(&comparison.left, select, kinded),
-                classify_kind_ref(&comparison.right, select, kinded),
+                vocabulary_column(&comparison.left, select, sources),
+                vocabulary_column(&comparison.right, select, sources),
             ) {
-                (KindColumnRef::Kind, _) => push_asks(KindTest::Exact, &comparison.right, found),
-                (KindColumnRef::Other, KindColumnRef::Kind) => {
-                    push_asks(KindTest::Exact, &comparison.left, found);
+                (Some(column), _) => push_asks(column, KindTest::Exact, &comparison.right, found),
+                (None, Some(column)) => {
+                    push_asks(column, KindTest::Exact, &comparison.left, found);
                 }
-                (KindColumnRef::Other, KindColumnRef::Other) => {}
+                (None, None) => {}
             }
         }
         PlanExpression::In(pair) | PlanExpression::NotIn(pair) => {
-            if classify_kind_ref(&pair.left, select, kinded) == KindColumnRef::Kind {
-                push_asks(KindTest::Exact, &pair.right, found);
+            if let Some(column) = vocabulary_column(&pair.left, select, sources) {
+                push_asks(column, KindTest::Exact, &pair.right, found);
             }
         }
         PlanExpression::Call(call) => {
@@ -285,16 +300,16 @@ fn walk_expression(
                 return;
             }
             if let [value, pattern] = call.arguments.as_slice()
-                && classify_kind_ref(value, select, kinded) == KindColumnRef::Kind
+                && let Some(column) = vocabulary_column(value, select, sources)
             {
-                push_asks(KindTest::Pattern(call.function), pattern, found);
+                push_asks(column, KindTest::Pattern(call.function), pattern, found);
             }
         }
         PlanExpression::And(pair) | PlanExpression::Or(pair) => {
-            walk_expression(&pair.left, select, kinded, found);
-            walk_expression(&pair.right, select, kinded, found);
+            walk_expression(&pair.left, select, sources, found);
+            walk_expression(&pair.right, select, sources, found);
         }
-        PlanExpression::Not(inner) => walk_expression(inner, select, kinded, found),
+        PlanExpression::Not(inner) => walk_expression(inner, select, sources, found),
         PlanExpression::Column(_)
         | PlanExpression::Literal(_)
         | PlanExpression::Number(_)

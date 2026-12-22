@@ -168,16 +168,16 @@ where
                     .reachability
                     .split_rule_steps(&expanded.steps, rule.ordinal, &rule.emit)
             };
-            if let KindVerdict::Unknown(unknown) =
-                parts
-                    .kind_check
-                    .check(&rule_steps[..], &plan.relations, kinds)
-            {
+            if let Some(reason) = vocabulary_error(parts.kind_check.check(
+                &rule_steps[..],
+                &plan.relations,
+                kinds,
+            )) {
                 self.instruments
                     .outcome(PlanPoint::Lower.into(), PlanOutcome::Refused.into());
                 plan.unplanned.push(UnplannedRule {
                     rule: rule.ordinal,
-                    reason: PlanError::UnknownKind(unknown),
+                    reason,
                 });
                 continue;
             }
@@ -257,12 +257,13 @@ where
             return Err(PlanError::MissingEmit);
         };
         if !kinds.0.is_empty()
-            && let KindVerdict::Unknown(unknown) =
-                self.parts
-                    .kind_check
-                    .check(&expanded.steps[..], &expanded.relations, kinds)
+            && let Some(reason) = vocabulary_error(self.parts.kind_check.check(
+                &expanded.steps[..],
+                &expanded.relations,
+                kinds,
+            ))
         {
-            return Err(PlanError::UnknownKind(unknown));
+            return Err(reason);
         }
         let steps = self
             .stages
@@ -587,5 +588,14 @@ fn observation_use(pack: &PackPrograms, ordinal: RuleOrdinal) -> Presence {
         Presence::Present
     } else {
         Presence::Absent
+    }
+}
+
+/// Preserve which vocabulary rejected the spelling at both planning entry points.
+fn vocabulary_error(verdict: KindVerdict) -> Option<PlanError> {
+    match verdict {
+        KindVerdict::Known => None,
+        KindVerdict::Unknown(kind) => Some(PlanError::UnknownKind(kind)),
+        KindVerdict::UnknownField(field) => Some(PlanError::UnknownField(field)),
     }
 }

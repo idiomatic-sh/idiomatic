@@ -12,8 +12,8 @@ use core::fmt::{Debug, Formatter, Result as FmtResult};
 use instrumentation::{Instruments, OutcomeName, PointName};
 use ryo_plan::lower::errors::PlanError;
 use ryo_ryoql::check::errors::CheckError;
-use ryo_ryoql::check::types::{QueryRequest, RefusedQuery};
-use ryo_ryoql::query_tokens::types::{ByteOffset, QuerySpan, QueryView};
+use ryo_ryoql::check::types::{CheckedQuery, QueryRequest, RefusedQuery};
+use ryo_ryoql::query_tokens::types::{Attribution, ByteOffset, QuerySpan, QueryView};
 
 /// Implements the one public query verdict using the injected ports.
 pub(super) struct ValidateUseCaseImpl<
@@ -48,6 +48,14 @@ impl<
             language,
             instruments,
         }
+    }
+
+    /// Locate a vocabulary comparison in the linked source.
+    fn locate(&self, checked: &CheckedQuery, word: QueryView<'_>) -> Attribution {
+        self.instruments
+            .measure(PointName::from(ValidatePoint::Locate), || {
+                self.check.locate(checked, word)
+            })
     }
 
     /// Runs kinds collection, front check, judge, and report/error mapping for one query.
@@ -106,14 +114,20 @@ impl<
             Err(PlanError::Refused(error)) => Err(ValidateError::Refused {
                 error: RefusedQuery::from(error),
             }),
+            Err(PlanError::UnknownField(unknown)) => {
+                let origin = self.locate(&checked, QueryView::from(unknown.word.as_ref()));
+                let span = AttributedOrigin::from(&origin)
+                    .0
+                    .map_or(whole, |place| place.span);
+                let mut error = RefusedQuery::from(CheckError::Invalid {
+                    span,
+                    message: PlanError::UnknownField(unknown).to_string().into(),
+                });
+                error.origin = origin;
+                Err(ValidateError::Uncompilable { error })
+            }
             Err(PlanError::UnknownKind(unknown)) => {
-                let locate_start = self
-                    .instruments
-                    .enter(PointName::from(ValidatePoint::Locate));
-                let origin = self
-                    .check
-                    .locate(&checked, QueryView::from(unknown.word.as_ref()));
-                self.instruments.leave(locate_start, &[]);
+                let origin = self.locate(&checked, QueryView::from(unknown.word.as_ref()));
                 let reason = PlanError::UnknownKind(unknown).to_string().into();
                 let span = AttributedOrigin::from(&origin)
                     .0

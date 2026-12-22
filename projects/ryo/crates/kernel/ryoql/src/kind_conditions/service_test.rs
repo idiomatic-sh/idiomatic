@@ -13,6 +13,7 @@ fn root_locations_require_exactly_one_matching_comparison() {
     let owner = crate::kind_conditions::factory::new(Off);
     for (where_clause, found) in [
         ("kind=\"node\"", true),
+        ("field=\"node\"", true),
         ("kind=\"other\"", false),
         ("kind=\"node\" and kind=\"node\"", false),
     ] {
@@ -32,7 +33,7 @@ fn root_locations_require_exactly_one_matching_comparison() {
                     root.get(usize::from(origin.span.start)..usize::from(origin.span.end))
                         .expect("parser returned valid UTF-8 source boundaries")
                         .trim_end(),
-                    "kind=\"node\""
+                    where_clause
                 );
             }
             Attribution::Unlocated => assert!(!found),
@@ -42,7 +43,7 @@ fn root_locations_require_exactly_one_matching_comparison() {
         .snapshot()
         .expect("balanced for absent, unique and ambiguous words");
     let points = &snapshot.threads[&std::thread::current().id()].points;
-    assert_eq!(points["ryoql.check.locate"].calls, 3);
+    assert_eq!(points["ryoql.check.locate"].calls, 4);
 }
 
 #[test]

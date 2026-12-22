@@ -2570,6 +2570,7 @@ where
                 other @ (PlanError::Admission { .. }
                 | PlanError::MissingEmit
                 | PlanError::UnknownKind(_)
+                | PlanError::UnknownField(_)
                 | PlanError::Unplanned(_)
                 | PlanError::UnplannedPack(_)) => QueryDiagnostic::from(other.to_string()),
             })?;

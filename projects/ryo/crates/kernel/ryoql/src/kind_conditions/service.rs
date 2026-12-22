@@ -31,10 +31,10 @@ fn visit<'a>(
     for condition in conditions {
         match condition {
             Condition::Test(filter) => {
-                let kind = |operand: &WrittenOperand| matches!(operand, WrittenOperand::Column(read) if read.column.as_ref() == crate::ryo_ql_syntax::constants::KIND_COLUMN);
+                let vocabulary = |operand: &WrittenOperand| matches!(operand, WrittenOperand::Column(read) if matches!(read.column.as_ref(), crate::ryo_ql_syntax::constants::KIND_COLUMN | crate::ryo_ql_syntax::constants::FIELD_COLUMN));
                 let text = |operand: &WrittenOperand| matches!(operand, WrittenOperand::Text(literal) if literal.as_ref() == <&str>::from(word));
-                if ((kind(&filter.left) && text(&filter.right))
-                    || (kind(&filter.right) && text(&filter.left)))
+                if ((vocabulary(&filter.left) && text(&filter.right))
+                    || (vocabulary(&filter.right) && text(&filter.left)))
                     && selected
                         .replace(Match {
                             step,
