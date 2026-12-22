@@ -86,6 +86,14 @@ use ryo_language::connection::types::{FactAnswer, Fill};
 use ryo_language::connection::types::{FieldRequest, FillDemand};
 use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort as _;
+use ryo_language::walk::concepts::{
+    policy::interface::PolicyServicePort as _,
+    syntax_stream::{
+        interface::SyntaxStreamServicePort as _,
+        schema::{Disposition, SuppressionRequest, SyntaxValue},
+    },
+};
+use ryo_language::{ByteSpan, SuppressionKind, SyntaxProperty};
 use ryo_language::{FunctionRow, ScopeRow};
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -94,6 +102,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 /// Scenarios exercised against `WalkUseCase` and `Fillers`.
 #[derive(Clone, Copy)]
 enum Given {
+    /// Verify warnings only controls warning levels.
+    Levels,
+    /// Verify expression structure and effects.
+    Expressions,
     /// Verifies `KIND_COUNT` equals Rust's fixed 326 grammar kinds (169 nodes + 156 tokens + 1 extra).
     KindCount,
     /// Verifies `Ident` carries text while `Error` omits it.
@@ -135,6 +147,18 @@ type Failure = WalkError;
 
 /// Table of `walk` behavioral cases.
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("warnings_only_controls_warning_levels"),
+        word: Word::Succeeds,
+        input: || Given::Levels,
+        expect: Expect::Value("verified"),
+    },
+    Case {
+        name: CaseName("expression_structure_and_effects"),
+        word: Word::Succeeds,
+        input: || Given::Expressions,
+        expect: Expect::Value("verified"),
+    },
     Case {
         name: CaseName("the_kind_count_is_the_count_of_the_language_s_kinds"),
         word: Word::Succeeds,
@@ -716,6 +740,8 @@ fn probe_library_error() -> Result<&'static str, WalkError> {
 fn subject(given: Given) -> Result<&'static str, WalkError> {
     let instance = contracts::walk();
     match given {
+        Given::Expressions => Ok(expression_structure_and_effects()),
+        Given::Levels => Ok(warnings_only_controls_warning_levels()),
         Given::KindCount => {
             if kind_count_of(&instance) == 326 && syntax_types::kinds().count() == 326 {
                 Ok("326")
@@ -1221,4 +1247,57 @@ fn literal_rows_keep_preorder_and_repaired_values_before_sorting() {
         .map(|row| row[3])
         .collect::<Vec<_>>();
     assert_eq!(exact, [1, 0]);
+}
+
+/// Check expression structure and effects.
+fn expression_structure_and_effects() -> Value {
+    let worker = contracts::walk();
+    let key = |text: &str| worker.fact(text.as_bytes().into(), SyntaxProperty::ExpressionKey);
+    assert_ne!(key("(a + b) * c"), key("a + (b * c)"));
+    assert_ne!(key("1"), SyntaxValue::Absent);
+    assert_eq!(key("1"), key("1_u32"));
+    assert_ne!(key("1.5"), SyntaxValue::Absent);
+    assert_eq!(key("1.5"), key("1.50"));
+    assert_eq!(key("{ /* note */ a }"), key("{ a }"));
+    for text in [
+        "x = 5", "x += 1", "return 2", "break", "continue", "loop {}",
+    ] {
+        assert_eq!(
+            worker.fact(text.as_bytes().into(), SyntaxProperty::ExpressionPure),
+            SyntaxValue::Number(0_i64.into()),
+            "{text}"
+        );
+    }
+    "verified"
+}
+
+/// Check warnings only controls warning levels.
+fn warnings_only_controls_warning_levels() -> Value {
+    let worker = contracts::walk();
+    for (level, expected) in [
+        ("warn", Disposition::Suppress),
+        ("deny", Disposition::Publish),
+        ("forbid", Disposition::Publish),
+    ] {
+        let source = format!("#![allow(warnings)]\n#[{level}(clippy::x)] fn f() {{}}");
+        let mut facts = Default::default();
+        worker.prepare(source.as_bytes().into(), &mut facts);
+        let end = u32::try_from(source.len()).expect("small file");
+        assert_eq!(
+            worker.decide(
+                &facts,
+                SuppressionRequest {
+                    kind: SuppressionKind::Attributes,
+                    argument: "clippy::x".into(),
+                    span: ByteSpan {
+                        start: (end - 2).into(),
+                        end: end.into()
+                    },
+                }
+            ),
+            expected,
+            "{level}"
+        );
+    }
+    "verified"
 }

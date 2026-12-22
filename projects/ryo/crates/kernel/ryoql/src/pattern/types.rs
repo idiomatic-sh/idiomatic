@@ -68,6 +68,8 @@ pub enum PatternAxis {
     Contains,
     /// Nearest matching ancestor.
     Nearest,
+    /// Immediate enclosing node.
+    Parent,
     /// Any enclosing production.
     Ancestor,
     /// The current element follows a witness.
@@ -151,6 +153,8 @@ pub struct SuppressionCall {
     pub name: WordText,
     /// Parameter supplied to the policy.
     pub argument: WordText,
+    /// Optional binding whose scope owns the diagnostic.
+    pub owner: CaptureName,
 }
 
 /// First-class structural rule.
@@ -160,6 +164,15 @@ pub struct MatchRule {
     pub patterns: Vec<PatternDefinition>,
     /// Lexically scoped wrapper steps.
     pub steps: Vec<StepDefinition>,
+    /// First required match and projection.
+    pub first: WrittenClause,
+    /// Further disjuncts with independent binding scopes.
+    pub alternatives: Vec<WrittenClause>,
+}
+
+/// A single structural match and projection.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WrittenClause {
     /// Structural root.
     pub root: WrittenPattern,
     /// Output binding.

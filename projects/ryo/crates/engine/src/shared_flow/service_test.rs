@@ -102,13 +102,13 @@ fn computes_policy_facts_only_once_for_surviving_captures() {
 fn check(worker: &impl SharedFlowServicePort, program: &AnchorProgram, calls: &Cell<usize>) {
     assert_eq!(
         worker
-            .execute(program, b"b".as_slice().into())
+            .execute(program, "src/lib.rs".into(), b"b".as_slice().into())
             .expect("visit"),
         []
     );
     assert_eq!(calls.get(), 0);
     let hits = worker
-        .execute(program, b"a".as_slice().into())
+        .execute(program, "src/lib.rs".into(), b"a".as_slice().into())
         .expect("visit");
     assert_eq!(
         hits,
@@ -187,7 +187,11 @@ fn compares_only_correlated_bindings_then_projects_original_intervals() {
         Off,
     );
     let hits = worker
-        .execute(&program, b"_x\nx _x y".as_slice().into())
+        .execute(
+            &program,
+            "src/lib.rs".into(),
+            b"_x\nx _x y".as_slice().into(),
+        )
         .expect("visit");
     let ranges: Vec<_> = hits
         .iter()
@@ -222,7 +226,11 @@ fn seals_following_and_enclosing_shapes_on_their_own_close() {
         Off,
     );
     let hits = worker
-        .execute(&program, b"_x\nx _x y".as_slice().into())
+        .execute(
+            &program,
+            "src/lib.rs".into(),
+            b"_x\nx _x y".as_slice().into(),
+        )
         .expect("visit");
     let ranges: Vec<_> = hits
         .iter()

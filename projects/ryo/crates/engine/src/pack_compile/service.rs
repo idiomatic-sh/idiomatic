@@ -136,7 +136,11 @@ fn intern<'a>(
         delayed: edges.iter().any(|edge| {
             matches!(
                 edge.axis,
-                Navigation::Nearest | Navigation::Ancestor | Navigation::Before | Navigation::Next
+                Navigation::Parent
+                    | Navigation::Nearest
+                    | Navigation::Ancestor
+                    | Navigation::Before
+                    | Navigation::Next
             )
         }),
         required,
@@ -160,7 +164,12 @@ impl<I: Instruments> PackCompileServicePort for PackCompileService<I> {
         let _span = self.instruments.span(module_path!().into());
         let mut seen = FxHashMap::default();
         let mut program = AnchorProgram::default();
-        for (index, plan) in plans.iter().enumerate() {
+        for (rule, plan) in plans.iter().enumerate().flat_map(|(rule, plan)| {
+            std::iter::once(&plan.first)
+                .chain(&plan.alternatives)
+                .map(move |branch| (rule, branch))
+        }) {
+            let index = program.flows.len();
             let root = intern(&plan.root, &mut program, &mut seen)?;
             let terminal = program
                 .code
@@ -201,6 +210,7 @@ impl<I: Instruments> PackCompileServicePort for PackCompileService<I> {
                 });
             }
             program.flows.push(CandidateFlow {
+                rule,
                 extent: plan.extent,
                 conditions,
                 suppression: match &plan.suppression {
@@ -234,12 +244,17 @@ fn demands(value: &MatchValue, reads: &mut Vec<CatalogRead>) {
                 reads.push(read);
             }
         }
-        MatchValue::Add(left, right) | MatchValue::Subtract(left, right) => {
+        MatchValue::BitLength(left, right)
+        | MatchValue::Add(left, right)
+        | MatchValue::Subtract(left, right) => {
             demands(left, reads);
             demands(right, reads);
         }
-        MatchValue::StripPrefix(value, _) => demands(value, reads),
-        MatchValue::Between(..)
+        MatchValue::StripSuffix(value, _) | MatchValue::StripPrefix(value, _) => {
+            demands(value, reads);
+        }
+        MatchValue::Maximum(_)
+        | MatchValue::Between(..)
         | MatchValue::Read(..)
         | MatchValue::Bytes(_)
         | MatchValue::Number(_) => {}

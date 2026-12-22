@@ -65,3 +65,30 @@ pub(super) const STRING_ESCAPED: &str = "string_escaped";
 pub(super) const DECORATION_TARGET: &str = "decoration_target";
 /// The `decoration_arguments` terminal.
 pub(super) const DECORATION_ARGUMENTS: &str = "decoration_arguments";
+/// Canonical key of each decoration element.
+pub(super) const DECORATION_ITEM: &str = "decoration_item";
+/// File path terminal.
+pub(super) const FILE: &str = "file";
+/// Numeric integer group.
+pub(super) const NUMERIC_INTEGER_GROUP: &str = "numeric_integer_group";
+/// Numeric fraction group.
+pub(super) const NUMERIC_FRACTION_GROUP: &str = "numeric_fraction_group";
+/// Numeric integer length.
+pub(super) const NUMERIC_INTEGER_LENGTH: &str = "numeric_integer_length";
+/// Numeric fraction length.
+pub(super) const NUMERIC_FRACTION_LENGTH: &str = "numeric_fraction_length";
+/// Inclusive upper bound of an integer or range.
+pub(super) const RANGE_END: &str = "range_end";
+/// Sortable key for a signed numeric constant.
+pub(super) const NUMERIC_ORDER: &str = "numeric_order";
+/// Inclusive lower bound of an integer or range.
+pub(super) const RANGE_START: &str = "range_start";
+
+/// Remove a literal suffix.
+pub(super) const STRIP_SUFFIX: &str = "strip_suffix";
+/// Significant bits in a given radix.
+pub(super) const BIT_LENGTH: &str = "bit_length";
+/// Maximum of a numeric series.
+pub(super) const MAX: &str = "max";
+/// Ordered window over preceding rows.
+pub(super) const PRIOR_MAX: &str = "prior_max";

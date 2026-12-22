@@ -85,3 +85,5 @@ pub(super) const PREV: Terminal = Terminal("prev");
 pub(super) const NEXT: Terminal = Terminal("next");
 /// Two binding names delimit source text.
 pub(super) const BETWEEN: Terminal = Terminal("between");
+/// Immediate parent.
+pub(super) const PARENT: Terminal = Terminal("parent");

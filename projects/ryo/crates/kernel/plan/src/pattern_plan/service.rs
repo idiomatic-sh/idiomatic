@@ -2,9 +2,9 @@
 use super::constants as words;
 use super::interface::PatternPlanServicePort;
 use super::types::{
-    CaptureMode, Comparison, EdgePath, EmissionPolicy, MatchCondition, MatchElement, MatchExtent,
-    MatchPlan, MatchProperty, MatchValue, Navigation, PatternFault, PolicyRequest, Seal,
-    StructuralEdge, StructuralMatch, StructuralTest, Wrapper,
+    CaptureMode, Comparison, EdgePath, EmissionPolicy, MatchClause, MatchCondition, MatchElement,
+    MatchExtent, MatchPlan, MatchProperty, MatchValue, Navigation, PatternFault, PolicyRequest,
+    PolicyScope, Seal, Series, StructuralEdge, StructuralMatch, StructuralTest, Wrapper,
 };
 use instrumentation::Instruments;
 use ryo_relations::cells::types::Integer;
@@ -12,8 +12,8 @@ use ryo_relations::description::types::{KindVocabulary, SuppressionKind, SyntaxP
 use ryo_ryoql::pattern::interface::PatternServicePort;
 use ryo_ryoql::pattern::types::{
     CaptureName, ElementClass, MatchRule, NodeProperty, PatternAxis, PatternEdge, PatternHead,
-    PatternPath, Quantifier, WrittenComparison, WrittenExtent, WrittenPattern, WrittenSuppression,
-    WrittenValue,
+    PatternPath, Quantifier, WrittenClause, WrittenComparison, WrittenExtent, WrittenPattern,
+    WrittenSuppression, WrittenValue,
 };
 use ryo_ryoql::query_tokens::types::{QueryView, WordText};
 use ryo_table::table::types::Count;
@@ -80,45 +80,71 @@ where
                 return Err(PatternFault::Duplicate(name.clone()));
             }
         }
-        let mut names = vec![rule.emit.clone()];
-        let extent = match &rule.extent {
-            WrittenExtent::Single => MatchExtent::Single,
-            WrittenExtent::Span(other) => MatchExtent::Span(slot(&mut names, other)),
-            WrittenExtent::Gap(other) => MatchExtent::Gap(slot(&mut names, other)),
-        };
-        let conditions = rule
-            .conditions
-            .iter()
-            .map(|test| condition(test, &mut names))
-            .collect::<Result<Vec<_>, _>>()?;
-        let mut scope = Resolution {
-            names,
-            rule: &rule,
-            vocabulary,
-            node_count,
-            bound: HashSet::new(),
-            active: HashSet::new(),
-        };
-        let root = resolve_shape(&mut scope, &rule.root)?;
-        if let Some(missing) = scope.names.iter().find(|name| !scope.bound.contains(*name)) {
-            return Err(PatternFault::Binding(missing.clone()));
-        }
+        let bind = |clause: &WrittenClause| bind_clause(&rule, clause, vocabulary, node_count);
         Ok(MatchPlan {
-            root,
-            extent,
-            conditions,
-            suppression: match rule.suppression {
-                WrittenSuppression::Unconditional => EmissionPolicy::Unconditional,
-                WrittenSuppression::Call(call) => EmissionPolicy::Suppress(PolicyRequest {
-                    kind: match call.name.as_ref() {
-                        words::ATTRIBUTES => SuppressionKind::Attributes,
-                        _ => return Err(PatternFault::Suppression(call.name)),
-                    },
-                    argument: call.argument,
-                }),
-            },
+            first: bind(&rule.first)?,
+            alternatives: rule
+                .alternatives
+                .iter()
+                .map(bind)
+                .collect::<Result<_, _>>()?,
         })
     }
+}
+
+/// Bind each alternative independently to the same lexical definitions.
+fn bind_clause(
+    rule: &MatchRule,
+    clause: &WrittenClause,
+    vocabulary: &KindVocabulary,
+    node_count: Count,
+) -> Result<MatchClause, PatternFault> {
+    let mut names = vec![clause.emit.clone()];
+    let extent = match &clause.extent {
+        WrittenExtent::Single => MatchExtent::Single,
+        WrittenExtent::Span(other) => MatchExtent::Span(slot(&mut names, other)),
+        WrittenExtent::Gap(other) => MatchExtent::Gap(slot(&mut names, other)),
+    };
+    let conditions = clause
+        .conditions
+        .iter()
+        .map(|test| condition(test, &mut names))
+        .collect::<Result<Vec<_>, _>>()?;
+    let owner = match &clause.suppression {
+        WrittenSuppression::Call(call) => match &call.owner {
+            CaptureName::Anonymous => PolicyScope::Finding,
+            CaptureName::Named(name) => PolicyScope::Binding(slot(&mut names, name)),
+        },
+        WrittenSuppression::Unconditional => PolicyScope::Finding,
+    };
+    let mut scope = Resolution {
+        names,
+        rule,
+        vocabulary,
+        node_count,
+        bound: HashSet::new(),
+        active: HashSet::new(),
+    };
+    let root = resolve_shape(&mut scope, &clause.root)?;
+    if let Some(missing) = scope.names.iter().find(|name| !scope.bound.contains(*name)) {
+        return Err(PatternFault::Binding(missing.clone()));
+    }
+    Ok(MatchClause {
+        root,
+        extent,
+        conditions,
+        suppression: match &clause.suppression {
+            WrittenSuppression::Unconditional => EmissionPolicy::Unconditional,
+            WrittenSuppression::Call(call) => EmissionPolicy::Suppress(PolicyRequest {
+                kind: match call.name.as_ref() {
+                    words::ATTRIBUTES => SuppressionKind::Attributes,
+                    _ => return Err(PatternFault::Suppression(call.name.clone())),
+                },
+                argument: call.argument.clone(),
+                owner,
+            }),
+        },
+    })
 }
 
 /// Reject negative values and architecture-dependent overflow.
@@ -177,6 +203,7 @@ fn resolve_edge(
         PatternAxis::Field(name) => Navigation::Field(resolve_field(scope, name)?),
         PatternAxis::Has => Navigation::Child,
         PatternAxis::Contains => Navigation::Descendant,
+        PatternAxis::Parent => Navigation::Parent,
         PatternAxis::Nearest => Navigation::Nearest,
         PatternAxis::After => Navigation::After,
         PatternAxis::Ancestor => Navigation::Ancestor,
@@ -371,18 +398,24 @@ fn domain(value: &MatchValue) -> Domain {
         | MatchValue::Read(
             _,
             MatchProperty::Text
+            | MatchProperty::File
             | MatchProperty::Fact(
                 SyntaxProperty::ExpressionKey
+                | SyntaxProperty::NumericOrder
                 | SyntaxProperty::NumericDigits
                 | SyntaxProperty::NumericSuffix
                 | SyntaxProperty::StringDecoded
                 | SyntaxProperty::DecorationTarget
+                | SyntaxProperty::DecorationItem
                 | SyntaxProperty::DecorationArguments,
             ),
         )
         | MatchValue::Between(_, _)
+        | MatchValue::StripSuffix(_, _)
         | MatchValue::StripPrefix(_, _) => Domain::Text,
-        MatchValue::Number(_)
+        MatchValue::BitLength(..)
+        | MatchValue::Maximum(_)
+        | MatchValue::Number(_)
         | MatchValue::Read(_, _)
         | MatchValue::Add(_, _)
         | MatchValue::Subtract(_, _) => Domain::Number,
@@ -410,10 +443,27 @@ fn scalar(value: &WrittenValue, names: &mut Vec<WordText>) -> Result<MatchValue,
                 words::NUMERIC_DIGITS => MatchProperty::Fact(SyntaxProperty::NumericDigits),
                 words::NUMERIC_SUFFIX => MatchProperty::Fact(SyntaxProperty::NumericSuffix),
                 words::NUMERIC_FLOAT => MatchProperty::Fact(SyntaxProperty::NumericFloat),
+                words::NUMERIC_INTEGER_GROUP => {
+                    MatchProperty::Fact(SyntaxProperty::NumericIntegerGroup)
+                }
+                words::NUMERIC_FRACTION_GROUP => {
+                    MatchProperty::Fact(SyntaxProperty::NumericFractionGroup)
+                }
+                words::NUMERIC_INTEGER_LENGTH => {
+                    MatchProperty::Fact(SyntaxProperty::NumericIntegerLength)
+                }
+                words::NUMERIC_FRACTION_LENGTH => {
+                    MatchProperty::Fact(SyntaxProperty::NumericFractionLength)
+                }
+                words::RANGE_END => MatchProperty::Fact(SyntaxProperty::RangeEnd),
+                words::NUMERIC_ORDER => MatchProperty::Fact(SyntaxProperty::NumericOrder),
+                words::RANGE_START => MatchProperty::Fact(SyntaxProperty::RangeStart),
                 words::NUMERIC_WIDTH => MatchProperty::Fact(SyntaxProperty::NumericWidth),
                 words::STRING_DECODED => MatchProperty::Fact(SyntaxProperty::StringDecoded),
                 words::STRING_RAW => MatchProperty::Fact(SyntaxProperty::StringRaw),
                 words::STRING_ESCAPED => MatchProperty::Fact(SyntaxProperty::StringEscaped),
+                words::FILE => MatchProperty::File,
+                words::DECORATION_ITEM => MatchProperty::Fact(SyntaxProperty::DecorationItem),
                 words::DECORATION_TARGET => MatchProperty::Fact(SyntaxProperty::DecorationTarget),
                 words::DECORATION_ARGUMENTS => {
                     MatchProperty::Fact(SyntaxProperty::DecorationArguments)
@@ -443,12 +493,25 @@ fn scalar(value: &WrittenValue, names: &mut Vec<WordText>) -> Result<MatchValue,
             ) if first.as_ref() == words::TEXT && last.as_ref() == words::TEXT => {
                 MatchValue::Between(slot(names, lhs), slot(names, rhs))
             }
-            (words::STRIP_PREFIX, [source, WrittenValue::Bytes(prefix)]) => {
+
+            (words::BIT_LENGTH, [source, base]) => {
+                let input = scalar(source, names)?;
+                let radix = scalar(base, names)?;
+                if domain(&input) != Domain::Text || domain(&radix) != Domain::Number {
+                    return Err(PatternFault::Element);
+                }
+                MatchValue::BitLength(Box::new(input), Box::new(radix))
+            }
+            (words::STRIP_PREFIX | words::STRIP_SUFFIX, [source, WrittenValue::Bytes(prefix)]) => {
                 let input = scalar(source, names)?;
                 if domain(&input) != Domain::Text {
                     return Err(PatternFault::Element);
                 }
-                MatchValue::StripPrefix(Box::new(input), prefix.clone())
+                if function.as_ref() == words::STRIP_PREFIX {
+                    MatchValue::StripPrefix(Box::new(input), prefix.clone())
+                } else {
+                    MatchValue::StripSuffix(Box::new(input), prefix.clone())
+                }
             }
             _ => return Err(PatternFault::Element),
         },
@@ -460,7 +523,14 @@ fn condition(
     test: &WrittenComparison,
     names: &mut Vec<WordText>,
 ) -> Result<MatchCondition, PatternFault> {
-    let left = scalar(&test.left, names)?;
+    let left = if let WrittenValue::Call(name, args) = &test.left
+        && name.as_ref() == words::MAX
+        && let [input] = args.as_slice()
+    {
+        MatchValue::Maximum(series(input, names)?)
+    } else {
+        scalar(&test.left, names)?
+    };
     let right = scalar(&test.right, names)?;
     if domain(&left) != domain(&right) {
         return Err(PatternFault::Element);
@@ -481,4 +551,32 @@ fn condition(
         comparison,
         right,
     })
+}
+
+/// Only numeric provider columns can enter window arithmetic.
+fn series(value: &WrittenValue, names: &mut Vec<WordText>) -> Result<Series, PatternFault> {
+    if let WrittenValue::Subtract(lhs, rhs) = value {
+        return Ok(Series::Difference(
+            Box::new(series(lhs, names)?),
+            Box::new(series(rhs, names)?),
+        ));
+    }
+    if let WrittenValue::Call(name, args) = value
+        && name.as_ref() == words::PRIOR_MAX
+        && let [values, keys] = args.as_slice()
+    {
+        return Ok(Series::PriorMax(
+            Box::new(series(values, names)?),
+            Box::new(series(keys, names)?),
+        ));
+    }
+    if let WrittenValue::Property(..) = value {
+        let column = scalar(value, names)?;
+        if domain(&column) == Domain::Number
+            && let MatchValue::Read(slot, MatchProperty::Fact(field)) = column
+        {
+            return Ok(Series::Column(slot, field));
+        }
+    }
+    Err(PatternFault::Element)
 }

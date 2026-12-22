@@ -52,7 +52,7 @@ impl ReplayCase<RecordingKit> for PatternPlanReplay {
     where
         Self::Prepared: 'a,
     {
-        let correct=actual.is_ok_and(|plan|plan.root.capture==CaptureMode::Project && matches!(plan.root.kinds.as_slice(),[kind] if usize::from(u16::from(*kind))==*expected));
+        let correct=actual.is_ok_and(|plan|plan.first.root.capture==CaptureMode::Project && matches!(plan.first.root.kinds.as_slice(),[kind] if usize::from(u16::from(*kind))==*expected));
         checks.check(
             "projection",
             if correct {

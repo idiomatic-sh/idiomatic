@@ -15,7 +15,7 @@ fn bound_projection() {
     let program = compiler.compile(&[plan]).expect("valid");
     let worker = shared_flow::factory::new(&Document, &Whole, anchor_match::factory::new(Off), Off);
     let hit = worker
-        .execute(&program, b"abc".as_slice().into())
+        .execute(&program, "src/lib.rs".into(), b"abc".as_slice().into())
         .expect("published");
     assert_eq!(
         hit,

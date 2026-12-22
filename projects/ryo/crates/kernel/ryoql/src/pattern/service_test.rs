@@ -31,15 +31,18 @@ fn check(parser: &impl PatternServicePort) {
     let rule = parser.parse(source.into()).expect("structural grammar");
     assert_eq!(rule.patterns[0].body.class, ElementClass::Token);
     assert!(matches!(&rule.patterns[0].body.head,PatternHead::Kinds(kinds) if kinds.len()==2));
-    assert_eq!(rule.root.edges.len(), 6);
-    assert_eq!(rule.root.edges[0].seal, Quantifier::First);
-    assert_eq!(rule.root.edges[1].seal, Quantifier::Absent);
-    assert_eq!(rule.root.edges[2].seal, Quantifier::MoreThan(7_i64.into()));
-    assert_eq!(rule.root.edges[3].seal, Quantifier::Last);
-    assert_eq!(rule.root.edges[4].axis, PatternAxis::After);
-    assert_eq!(rule.root.edges[5].axis, PatternAxis::Nearest);
+    assert_eq!(rule.first.root.edges.len(), 6);
+    assert_eq!(rule.first.root.edges[0].seal, Quantifier::First);
+    assert_eq!(rule.first.root.edges[1].seal, Quantifier::Absent);
+    assert_eq!(
+        rule.first.root.edges[2].seal,
+        Quantifier::MoreThan(7_i64.into())
+    );
+    assert_eq!(rule.first.root.edges[3].seal, Quantifier::Last);
+    assert_eq!(rule.first.root.edges[4].axis, PatternAxis::After);
+    assert_eq!(rule.first.root.edges[5].axis, PatternAxis::Nearest);
     assert!(
-        matches!(rule.suppression,WrittenSuppression::Call(call) if call.argument.as_ref()=="group")
+        matches!(rule.first.suppression,WrittenSuppression::Call(call) if call.argument.as_ref()=="group")
     );
 }
 
@@ -54,7 +57,7 @@ fn property_binding_and_terminal_are_checked() {
         .parse(r#"match n: "a" | "b" where n.op = "+" and n.start_line = 2; emit n;"#.into())
         .expect("property");
     assert!(matches!(
-        rule.root.properties.as_slice(),
+        rule.first.root.properties.as_slice(),
         [NodeProperty::Op(_), NodeProperty::StartLine(_)]
     ));
     for source in [
