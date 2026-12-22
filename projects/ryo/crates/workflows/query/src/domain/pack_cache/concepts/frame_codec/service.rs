@@ -106,27 +106,31 @@ const fn map_decode_fault(fault: PackDecodeFault) -> PackFrameFault {
 
 /// The versioned frame envelope around the selected binary payload format.
 #[derive(Debug)]
-pub(super) struct FrameCodecService<P, R, I> {
+pub(super) struct FrameCodecService<I, FrameFramePayload> {
+    /// Recorder shared with the payload codec and load adapter.
+    instruments: I,
+    /// Frame payload.
+    format: FrameFramePayload,
+}
+/// Frame payload.
+pub(super) struct FrameFramePayload<P, R> {
     /// Payload format for both cache hits and misses.
     payload: P,
     /// Validates and restores a decoded snapshot.
     restore: R,
-    /// Recorder shared with the payload codec and load adapter.
-    instruments: I,
 }
 
 impl<
     P: ProgramCodecServicePort<Instruments = I>,
     R: Fn(ProgramsSnapshot) -> Result<Programs, ProgramsRestoreFault> + Send + Sync,
     I: Instruments,
-> FrameCodecService<P, R, I>
+> FrameCodecService<I, FrameFramePayload<P, R>>
 {
     /// Bind the payload format once for the cache lifetime.
     pub(super) const fn new(payload: P, restore: R, instruments: I) -> Self {
         Self {
-            payload,
-            restore,
             instruments,
+            format: FrameFramePayload { payload, restore },
         }
     }
 }
@@ -135,7 +139,7 @@ impl<
     P: ProgramCodecServicePort<Instruments = I>,
     R: Fn(ProgramsSnapshot) -> Result<Programs, ProgramsRestoreFault> + Send + Sync,
     I: Instruments,
-> FrameCodecServicePort for FrameCodecService<P, R, I>
+> FrameCodecServicePort for FrameCodecService<I, FrameFramePayload<P, R>>
 {
     type Instruments = I;
     const VERSION: PackVersion = PackVersion {
@@ -152,7 +156,7 @@ impl<
         self.instruments.measure_result(
             concat!(module_path!(), stringify!(::encode_pack)).into(),
             || {
-                let encoded_payload = self.payload.encode_programs_payload(programs)?;
+                let encoded_payload = self.format.payload.encode_programs_payload(programs)?;
                 Ok(frame_payload(
                     build,
                     group_key,
@@ -174,11 +178,12 @@ impl<
                 let payload =
                     checked_payload(WireBytes(frame.0.as_slice()), expected_build, expected_key)?;
                 let snapshot = self
+                    .format
                     .payload
                     .decode_programs_payload(payload)
                     .map_err(map_decode_fault)?;
                 drop(frame);
-                (self.restore)(snapshot).map_err(|_err| PackFrameFault::InvalidDomain)
+                (self.format.restore)(snapshot).map_err(|_err| PackFrameFault::InvalidDomain)
             },
         )
     }

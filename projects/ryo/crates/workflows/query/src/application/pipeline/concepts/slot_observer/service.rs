@@ -4,7 +4,9 @@
 use super::interface::{SlotObserverServicePort, SlotObserverSessionServicePort};
 use super::types::ScannedDigests;
 use super::types::WorkerReadFailures;
-use super::types::{FinishedObservations, ReadMeasurement, SlotProjectInit, SlotProjectPhase};
+use super::types::{
+    FinishedObservations, ReadMeasurement, SlotDisk, SlotProjectInit, SlotProjectPhase,
+};
 use crate::application::pipeline::constants::{
     CHANGED_WHILE_READING_MESSAGE, DISK_OBSERVATION_LOG,
 };
@@ -36,26 +38,35 @@ use std::sync::{Arc, Mutex, PoisonError};
 /// Narrow host owning shared handles to only the corpus and answer-codec ports so per-slot
 /// [`SlotProjectObserverReader`] handles stay compact when passed into `ryo_engine`.
 #[derive(Debug)]
-pub(super) struct SlotObserverService<DC, MC, AC, I> {
-    /// Shared selected corpus adapter bundle for live physical probes and lazy reads.
-    corpus: Arc<SelectedCorpus<DC, MC>>,
-    /// Shared answer-codec service for verifying scanned content digests on deferred reads.
-    answer_codec: Arc<AC>,
+pub(super) struct SlotObserverService<ObservationSources, I> {
+    /// Observation sources.
+    sources: ObservationSources,
     /// Measurement kit injected at composition.
     instruments: I,
 }
+/// Observation sources.
+pub(super) struct ObservationSources<Source, AC> {
+    /// Shared selected corpus adapter bundle for live physical probes and lazy reads.
+    corpus: Arc<Source>,
+    /// Shared answer-codec service for verifying scanned content digests on deferred reads.
+    answer_codec: Arc<AC>,
+}
 
-impl<DC, MC, AC, I: Clone> Clone for SlotObserverService<DC, MC, AC, I> {
+impl<DC, MC, AC, I: Clone> Clone
+    for SlotObserverService<ObservationSources<SelectedCorpus<DC, MC>, AC>, I>
+{
     fn clone(&self) -> Self {
         Self {
-            corpus: Arc::clone(&self.corpus),
-            answer_codec: Arc::clone(&self.answer_codec),
+            sources: ObservationSources {
+                corpus: Arc::clone(&self.sources.corpus),
+                answer_codec: Arc::clone(&self.sources.answer_codec),
+            },
             instruments: self.instruments.clone(),
         }
     }
 }
 
-impl<DC, MC, AC, I> SlotObserverService<DC, MC, AC, I>
+impl<DC, MC, AC, I> SlotObserverService<ObservationSources<SelectedCorpus<DC, MC>, AC>, I>
 where
     DC: CorpusOutboundPort,
     MC: CorpusOutboundPort,
@@ -69,27 +80,39 @@ where
         instruments: I,
     ) -> Self {
         Self {
-            corpus,
-            answer_codec,
+            sources: ObservationSources {
+                corpus,
+                answer_codec,
+            },
             instruments,
         }
     }
 }
 
-impl<DC, MC, AC, I> SlotObserverServicePort for SlotObserverService<DC, MC, AC, I>
+impl<DC, MC, AC, I> SlotObserverServicePort
+    for SlotObserverService<ObservationSources<SelectedCorpus<DC, MC>, AC>, I>
 where
     DC: CorpusOutboundPort,
     MC: CorpusOutboundPort,
     AC: AnswerCodecServicePort,
     I: Instruments,
 {
+    type Disk = DC;
+    fn disk_for_root(&self, root: &RootPath) -> SlotDisk<DC> {
+        match self.sources.corpus.as_ref() {
+            SelectedCorpus::DynamicDisk(port) => {
+                SlotDisk::Dynamic(port.for_root(RequestRoot::from(root.clone())))
+            }
+            SelectedCorpus::Disk(_, _) | SelectedCorpus::Memory(_) => SlotDisk::Shared,
+        }
+    }
     type Observer<'a>
-        = SlotProjectObserverReader<'a, DC, MC, AC, I>
+        = SlotProjectObserverReader<'a, Self>
     where
         Self: 'a;
 
     fn observe_entry(&self, root: &RootPath, path: &Path) -> ObservedEntryState {
-        match self.corpus.as_ref() {
+        match self.sources.corpus.as_ref() {
             SelectedCorpus::Disk(port, _) => port.observe_entry(path),
             SelectedCorpus::DynamicDisk(port) => port
                 .for_root(RequestRoot::from(root.clone()))
@@ -107,7 +130,7 @@ where
         match measure {
             ReadMeasurement::Measured => {
                 let start = self.instruments.enter(PointName::from(QueryPoint::Read));
-                let result = match self.corpus.as_ref() {
+                let result = match self.sources.corpus.as_ref() {
                     SelectedCorpus::Disk(port, _) => port.read(entry),
                     SelectedCorpus::DynamicDisk(port) => {
                         port.for_root(RequestRoot::from(root.clone())).read(entry)
@@ -117,7 +140,7 @@ where
                 self.instruments.leave(start, &[]);
                 result
             }
-            ReadMeasurement::Unmeasured => match self.corpus.as_ref() {
+            ReadMeasurement::Unmeasured => match self.sources.corpus.as_ref() {
                 SelectedCorpus::Disk(port, _) => port.read(entry),
                 SelectedCorpus::DynamicDisk(port) => {
                     port.for_root(RequestRoot::from(root.clone())).read(entry)
@@ -128,19 +151,19 @@ where
     }
 
     fn digest_bytes(&self, bytes: EncodedSlice<'_>) -> ContentDigest {
-        self.answer_codec.digest_bytes(bytes)
+        self.sources.answer_codec.digest_bytes(bytes)
     }
 }
 
 /// Narrow per-slot project and source observer carrying only a shared reference to the compact
 /// [`SlotObserverService`] owner.
-pub(super) struct SlotProjectObserverReader<'a, DC, MC, AC, I> {
+pub(super) struct SlotProjectObserverReader<'a, H: SlotObserverServicePort> {
     /// Owning narrow observer service supplying corpus and answer-codec operations.
-    host: &'a SlotObserverService<DC, MC, AC, I>,
+    host: &'a H,
     /// Effective root path for this slot.
     root: &'a RootPath,
     /// Per-slot rooted disk corpus initialized once when `DynamicDisk` is active.
-    slot_corpus: Option<DC>,
+    slot_corpus: SlotDisk<H::Disk>,
     /// Paths supplied via `given_sources` or `beside` overlays.
     overlay_paths: &'a BTreeSet<FilePath>,
     /// Supplied entry inventory in input order.
@@ -159,18 +182,11 @@ pub(super) struct SlotProjectObserverReader<'a, DC, MC, AC, I> {
     observations: DiskObservationLog,
 }
 
-impl<'a, DC, MC, AC, I> From<(&'a SlotObserverService<DC, MC, AC, I>, SlotProjectInit<'a>)>
-    for SlotProjectObserverReader<'a, DC, MC, AC, I>
-where
-    DC: CorpusOutboundPort,
+impl<'a, H: SlotObserverServicePort> From<(&'a H, SlotProjectInit<'a>)>
+    for SlotProjectObserverReader<'a, H>
 {
-    fn from((host, init): (&'a SlotObserverService<DC, MC, AC, I>, SlotProjectInit<'a>)) -> Self {
-        let slot_corpus = match host.corpus.as_ref() {
-            SelectedCorpus::DynamicDisk(port) => {
-                Some(port.for_root(RequestRoot::from(init.root.clone())))
-            }
-            SelectedCorpus::Disk(_, _) | SelectedCorpus::Memory(_) => None,
-        };
+    fn from((host, init): (&'a H, SlotProjectInit<'a>)) -> Self {
+        let slot_corpus = host.disk_for_root(init.root);
         Self {
             host,
             root: init.root,
@@ -189,13 +205,7 @@ where
     }
 }
 
-impl<DC, MC, AC, I> SlotProjectObserverReader<'_, DC, MC, AC, I>
-where
-    DC: CorpusOutboundPort,
-    MC: CorpusOutboundPort,
-    AC: AnswerCodecServicePort,
-    I: Instruments,
-{
+impl<H: SlotObserverServicePort> SlotProjectObserverReader<'_, H> {
     /// Resolves one path strictly from the in-memory `given_inventory` without probing disk.
     fn observe_given_only(&self, path: &Path) -> ObservedEntryState {
         if let Some(raw) = path.to_str() {
@@ -232,8 +242,8 @@ where
             }
         }
         let state = match &self.slot_corpus {
-            Some(port) => port.observe_entry(path),
-            None => self.host.observe_entry(self.root, path),
+            SlotDisk::Dynamic(port) => port.observe_entry(path),
+            SlotDisk::Shared => self.host.observe_entry(self.root, path),
         };
         self.record_observation(path, state);
         state
@@ -280,7 +290,11 @@ where
     }
 }
 
-impl<DC, MC, AC, I> SlotObserverSessionServicePort for SlotProjectObserverReader<'_, DC, MC, AC, I>
+impl<DC, MC, AC, I> SlotObserverSessionServicePort
+    for SlotProjectObserverReader<
+        '_,
+        SlotObserverService<ObservationSources<SelectedCorpus<DC, MC>, AC>, I>,
+    >
 where
     DC: CorpusOutboundPort,
     MC: CorpusOutboundPort,
@@ -322,13 +336,7 @@ where
     }
 }
 
-impl<DC, MC, AC, I> FileProject for SlotProjectObserverReader<'_, DC, MC, AC, I>
-where
-    DC: CorpusOutboundPort,
-    MC: CorpusOutboundPort,
-    AC: AnswerCodecServicePort,
-    I: Instruments,
-{
+impl<H: SlotObserverServicePort> FileProject for SlotProjectObserverReader<'_, H> {
     fn entry(&self, path: &Path) -> ObservedEntryState {
         if self.phase == SlotProjectPhase::Overlay {
             if let Some(raw) = path.to_str() {
@@ -374,13 +382,7 @@ where
     }
 }
 
-impl<DC, MC, AC, I> CrossFileSource for SlotProjectObserverReader<'_, DC, MC, AC, I>
-where
-    DC: CorpusOutboundPort,
-    MC: CorpusOutboundPort,
-    AC: AnswerCodecServicePort,
-    I: Instruments,
-{
+impl<H: SlotObserverServicePort> CrossFileSource for SlotProjectObserverReader<'_, H> {
     fn read_bytes(&self, path: SourcePath<'_>) -> ProjectSource {
         if self.disk_access == DiskAccess::GivenOnly {
             return ProjectSource::Unavailable;
@@ -399,10 +401,11 @@ where
             HeldSource::Unavailable => return ProjectSource::Unavailable,
         };
         let read_res = match &self.slot_corpus {
-            Some(port) => port.read(entry_ref),
-            None => self
-                .host
-                .read_entry(self.root, entry_ref, ReadMeasurement::Unmeasured),
+            SlotDisk::Dynamic(port) => port.read(entry_ref),
+            SlotDisk::Shared => {
+                self.host
+                    .read_entry(self.root, entry_ref, ReadMeasurement::Unmeasured)
+            }
         };
         match read_res {
             Ok(version) => {

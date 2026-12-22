@@ -9,7 +9,7 @@ use ryo::query::report::{
 use ryo::query::{
     EntryObservation, FilePath, FixedNamesError, Glob, GlobSchema, LanguageBuild,
     LanguageConnection, LanguageName, LanguageRegistrations, ObservedEntryState, ProviderWiring,
-    RootPath,
+    RootPath, WorkerFactories, WorkerNames,
 };
 use ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort;
 use ryo_language::author::concepts::symbol_table::types::Symbols;
@@ -840,13 +840,12 @@ pub(crate) fn root_path(path: &Path) -> RootPath {
 pub(crate) fn demo_registrations<K>(
     walk: DemoWalk<K>,
 ) -> Result<
-    LanguageRegistrations<
+    FixtureLanguages<
         K,
-        impl InternServicePort<Instruments = K>,
         impl TreesServicePort,
+        impl InternServicePort<Instruments = K>,
         impl SymbolTableServicePort + Clone + Send + Sync + 'static,
-        impl WalkEngineServicePort + 'static,
-        impl LinkedServicePort + 'static,
+        LanguageConnection<impl WalkEngineServicePort + 'static, impl LinkedServicePort + 'static>,
     >,
     String,
 >
@@ -861,13 +860,12 @@ pub(crate) fn demo_registrations_inner<K, H>(
     walk: DemoWalk<K>,
     on_walk: Option<Arc<H>>,
 ) -> Result<
-    LanguageRegistrations<
+    FixtureLanguages<
         K,
-        impl InternServicePort<Instruments = K>,
         impl TreesServicePort,
+        impl InternServicePort<Instruments = K>,
         impl SymbolTableServicePort + Clone + Send + Sync + 'static,
-        impl WalkEngineServicePort + 'static,
-        impl LinkedServicePort + 'static,
+        LanguageConnection<impl WalkEngineServicePort + 'static, impl LinkedServicePort + 'static>,
     >,
     String,
 >
@@ -1010,13 +1008,12 @@ impl LinkedServicePort for ModuleIdProjectEngine {
 pub(crate) fn observing_demo_registrations<K>(
     kit: K,
 ) -> Result<
-    LanguageRegistrations<
+    FixtureLanguages<
         K,
-        impl InternServicePort<Instruments = K>,
         impl TreesServicePort,
+        impl InternServicePort<Instruments = K>,
         impl SymbolTableServicePort + Clone + Send + Sync + 'static,
-        impl WalkEngineServicePort + 'static,
-        impl LinkedServicePort + 'static,
+        LanguageConnection<impl WalkEngineServicePort + 'static, impl LinkedServicePort + 'static>,
     >,
     String,
 >
@@ -1063,13 +1060,12 @@ where
 pub(crate) fn module_id_demo_registrations<K>(
     kit: K,
 ) -> Result<
-    LanguageRegistrations<
+    FixtureLanguages<
         K,
-        impl InternServicePort<Instruments = K>,
         impl TreesServicePort,
+        impl InternServicePort<Instruments = K>,
         impl SymbolTableServicePort + Clone + Send + Sync + 'static,
-        impl WalkEngineServicePort + 'static,
-        impl LinkedServicePort + 'static,
+        LanguageConnection<impl WalkEngineServicePort + 'static, impl LinkedServicePort + 'static>,
     >,
     String,
 >
@@ -1115,13 +1111,12 @@ where
 /// Registers both `demo` (ordinal 0) and `beta` (ordinal 1) into one [`LanguageRegistrations`]
 /// bundle.
 pub(crate) fn multi_language_registrations() -> Result<
-    LanguageRegistrations<
+    FixtureLanguages<
         Off,
-        impl InternServicePort<Instruments = Off>,
         impl TreesServicePort,
+        impl InternServicePort<Instruments = Off>,
         impl SymbolTableServicePort + Clone + Send + Sync + 'static,
-        impl WalkEngineServicePort + 'static,
-        impl LinkedServicePort + 'static,
+        LanguageConnection<impl WalkEngineServicePort + 'static, impl LinkedServicePort + 'static>,
     >,
     String,
 > {
@@ -1402,7 +1397,7 @@ impl ProviderServicePort for NoopProjectProvider {
 /// Builds a real `DemoWorker` [`LanguageConnection`] through `ryo_language::link!` and the public
 /// [`ProviderWiring`] API (matching how external callers wire official `ryo_<lang>::factory::new`).
 pub(crate) fn build_demo_connection<K, Words, Trees, Syms>(
-    wiring: &ProviderWiring<K, Words, Trees, Syms>,
+    wiring: &ProviderWiring<K, WorkerFactories<Trees, WorkerNames<Words, Syms>>>,
     name: &str,
 ) -> Result<
     LanguageConnection<
@@ -1440,3 +1435,7 @@ where
         register: &registrar,
     )
 }
+
+/// A registration bundle with shared trees, names, and typed language connections.
+type FixtureLanguages<K, T, W, S, C> =
+    LanguageRegistrations<ProviderWiring<K, WorkerFactories<T, WorkerNames<W, S>>>, C>;

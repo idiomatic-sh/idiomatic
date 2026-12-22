@@ -1,3 +1,7 @@
+## 0.4.3
+
+Bump ryo workspace version to 0.4.0.
+
 ## 0.4.2
 
 Reject the retired scalar evaluator, projection callback variant, and retired P2 projection paths across Ryo crates. The operator rule also rejects scalar callbacks declared with `FnOnce` or a function pointer.

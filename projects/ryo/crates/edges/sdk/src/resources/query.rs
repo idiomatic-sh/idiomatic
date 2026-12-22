@@ -9,6 +9,7 @@ pub use crate::domain::catalog::types::{
     OperatorDescription, OperatorField, OperatorLookup, OperatorSummaries, OperatorSummary,
     RelationDescription, RelationLookup, RelationReading, RelationSummaries, RelationSummary,
 };
+pub use crate::domain::language::types::{WorkerFactories, WorkerNames};
 pub use crate::domain::query::types::{
     Cell, CellNode, CellNumber, CellText, FlagState, NodeFile, RyoQlQuery, Slot,
 };

@@ -8,19 +8,21 @@ use super::constants::{
 };
 use super::interface::QueryUseCase;
 use super::types::{
-    BatchQueryRequest, ExecutableMode, InlineSource, QueryCorpus, QueryDiagnostic, QueryLanguage,
-    QueryProjectScope, QueryRule, QuerySourceBody, RefusalAttribution, RuleApplicability,
-    RulePathFilter, SelectedHeadings,
+    BatchQueryRequest, ExecutableMode, InlineSource, QueryCorpus, QueryDiagnostic, QueryExecution,
+    QueryLanguage, QueryProjectScope, QueryRule, QuerySourceBody, RefusalAttribution,
+    RowProjection, RuleApplicability, RulePathFilter, SelectedHeadings,
 };
 use crate::application::budget::factory as budget_factory;
 use crate::application::budget::interface::BudgetServicePort;
 use crate::application::budget::types::BudgetLimit;
 use crate::application::pipeline::concepts::slot_observer::factory as slot_observer_factory;
 use crate::application::pipeline::factory as pipeline_factory;
-use crate::application::pipeline::interface::PipelineServicePort;
+use crate::application::pipeline::interface::BatchServicePort;
 use crate::application::pipeline::types::{
-    CorePipelineParts, PipelineDomain, SelectedCache, SelectedCorpus, SelectedRefusal,
-    SelectedRuntime, SelectedSessionReport, SelectedStorage, UnclaimedPolicy,
+    CorePipelineParts, Engines, Inventory, Loading, PipelineAdmission as ScopeAdmission,
+    PipelineAnswers, PipelineDomain, PipelineRouting, Planning, Reporting, RuleSelection,
+    ScopeKeys, SelectedCache, SelectedCorpus, SelectedRefusal, SelectedRuntime,
+    SelectedSessionReport, SelectedStorage, UnclaimedPolicy,
 };
 use crate::cases_test::catalog as catalog_factory;
 use crate::cases_test::engine as engine_factory;
@@ -608,13 +610,16 @@ pub(crate) fn test_domain<Rt, I>(
     route: Rt,
     kit: I,
 ) -> PipelineDomain<
-    impl AdmitServicePort,
-    Arc<impl AnswerCodecServicePort>,
-    impl KeyInputsServicePort,
-    impl BatchDecodeServicePort<Kit = I>,
-    Rt,
-    impl EnginePlanServicePort,
-    impl CatalogServicePort + Send + Sync,
+    ScopeAdmission<
+        impl AdmitServicePort,
+        ScopeKeys<Arc<impl AnswerCodecServicePort>, impl KeyInputsServicePort>,
+    >,
+    FixturePlanning<
+        Rt,
+        impl EnginePlanServicePort,
+        impl CatalogServicePort + Send + Sync,
+        impl BatchDecodeServicePort<Kit = I>,
+    >,
 >
 where
     Rt: RouteServicePort,
@@ -641,14 +646,21 @@ where
     )
     .capture();
     PipelineDomain {
-        admit,
-        answer_codec,
-        key_inputs,
-        batch_decode,
-        route,
-        engine_plan,
-        catalog_snapshot,
-        catalog: cat,
+        admission: ScopeAdmission {
+            admit,
+            keys: ScopeKeys {
+                answer_codec,
+                key_inputs,
+            },
+        },
+        planning: Planning {
+            routing: PipelineRouting { route, engine_plan },
+            answers: PipelineAnswers {
+                catalog: cat,
+                batch_decode,
+                catalog_snapshot,
+            },
+        },
     }
 }
 
@@ -691,15 +703,11 @@ impl Default for HarnessOptions {
 pub(crate) type DefaultHeadingsHook = fn(&RyoQlQuery) -> Result<Vec<ColumnName>, QueryDiagnostic>;
 
 /// Bundle of collaborators ready to pass directly into `super::factory::new`.
-pub(crate) struct UseCaseParts<P, H, F, D, B> {
-    /// Bound pipeline service.
-    pub(crate) pipeline: P,
-    /// Selected query headings resolver.
-    pub(crate) headings: SelectedHeadings<H, F>,
-    /// Row decoder service.
-    pub(crate) decode: D,
-    /// Unified resident-memory budget guard.
-    pub(crate) budget: B,
+pub(super) struct UseCaseParts<E, R> {
+    /// Pipeline and its publication guard.
+    pub(super) execution: E,
+    /// Column selection and row decoding.
+    pub(super) rows: R,
     /// Measurement recorder.
     pub(crate) instruments: Recorder,
     /// Shared scan counter.
@@ -709,15 +717,12 @@ pub(crate) struct UseCaseParts<P, H, F, D, B> {
 }
 
 /// Builds collaborators for `options` and `headings_fn` ready for `super::factory::new`.
-pub(crate) fn build_use_case_parts<H>(
+fn build_use_case_parts<H>(
     options: HarnessOptions,
     headings_fn: Option<H>,
 ) -> UseCaseParts<
-    impl PipelineServicePort,
-    impl QueryHeadingsOutboundPort,
-    H,
-    impl DecodeServicePort,
-    impl BudgetServicePort,
+    QueryExecution<impl BatchServicePort, impl BudgetServicePort>,
+    RowProjection<SelectedHeadings<impl QueryHeadingsOutboundPort, H>, impl DecodeServicePort>,
 >
 where
     H: Fn(&RyoQlQuery) -> Result<Vec<ColumnName>, QueryDiagnostic> + Send + Sync,
@@ -731,23 +736,28 @@ where
     let loads = Arc::clone(&load.calls);
     let domain = test_domain(route, rec.clone());
     let core = CorePipelineParts {
-        scan,
-        cross_file,
-        language: EmptyLanguage::default(),
-        load,
-        path_globs: globset_globs::new(rec.clone()),
+        engines: Engines { scan, cross_file },
+        rules: RuleSelection {
+            language: EmptyLanguage::default(),
+            loading: Loading {
+                load,
+                path_globs: globset_globs::new(rec.clone()),
+            },
+        },
     };
     let corpus = Arc::new(SelectedCorpus::<CorpusFake, CorpusFake>::Memory(
         CorpusFake::from_files(options.corpus_files),
     ));
     let observer_host = slot_observer_factory::new(
         Arc::clone(&corpus),
-        Arc::clone(&domain.answer_codec),
+        Arc::clone(&domain.admission.keys.answer_codec),
         rec.clone(),
     );
     let storage = SelectedStorage {
-        corpus,
-        observer_host,
+        inventory: Inventory {
+            corpus,
+            observer_host,
+        },
         cache: SelectedCache::<CacheFake, CacheFake, CacheFake>::Memory(options.cache),
     };
     let scheduler = if options.fail_scheduler {
@@ -760,15 +770,17 @@ where
         ))
     };
     let runtime = SelectedRuntime {
-        session_report: SelectedSessionReport::<
-            SessionReportFake,
-            SessionReportFake,
-            SessionReportFake,
-        >::Off(SessionReportFake::default()),
-        refusal:
-            SelectedRefusal::<RefusalFake, fn(&RyoQlQuery, &[HostedRelation]) -> Refusal>::Port(
-                RefusalFake::answering(Refusal::from(options.refusal)),
-            ),
+        reporting: Reporting {
+            session_report: SelectedSessionReport::<
+                SessionReportFake,
+                SessionReportFake,
+                SessionReportFake,
+            >::Off(SessionReportFake::default()),
+            refusal:
+                SelectedRefusal::<RefusalFake, fn(&RyoQlQuery, &[HostedRelation]) -> Refusal>::Port(
+                    RefusalFake::answering(Refusal::from(options.refusal)),
+                ),
+        },
         scheduler,
     };
     let pipeline = pipeline_factory::new(
@@ -791,10 +803,8 @@ where
         None => SelectedHeadings::Port(empty_headings::new(rec.clone())),
     };
     UseCaseParts {
-        pipeline,
-        headings,
-        decode,
-        budget,
+        execution: QueryExecution { pipeline, budget },
+        rows: RowProjection { headings, decode },
         instruments: rec,
         scans,
         loads,
@@ -802,12 +812,12 @@ where
 }
 
 /// Builds default collaborators for direct `super::factory::new` invocation in contract tests.
-pub(crate) fn default_use_case_parts() -> UseCaseParts<
-    impl PipelineServicePort,
-    impl QueryHeadingsOutboundPort,
-    DefaultHeadingsHook,
-    impl DecodeServicePort,
-    impl BudgetServicePort,
+pub(super) fn default_use_case_parts() -> UseCaseParts<
+    QueryExecution<impl BatchServicePort, impl BudgetServicePort>,
+    RowProjection<
+        SelectedHeadings<impl QueryHeadingsOutboundPort, DefaultHeadingsHook>,
+        impl DecodeServicePort,
+    >,
 > {
     build_use_case_parts(HarnessOptions::default(), None::<DefaultHeadingsHook>)
 }
@@ -839,10 +849,10 @@ where
 {
     let parts = build_use_case_parts(options, headings_fn);
     let use_case = super::factory::new(
-        parts.pipeline,
-        parts.headings,
-        parts.decode,
-        parts.budget,
+        parts.execution.pipeline,
+        parts.rows.headings,
+        parts.rows.decode,
+        parts.execution.budget,
         parts.instruments,
     );
     QueryHarness {
@@ -851,3 +861,6 @@ where
         loads: parts.loads,
     }
 }
+
+/// Routing, catalog, and answer services shared across a session.
+type FixturePlanning<R, E, C, D> = Planning<PipelineRouting<R, E>, PipelineAnswers<C, D>>;

@@ -12,9 +12,11 @@ use super::types::{
     ExecutableMode, FailedPort, InlineSource, MaxRows, MemorySelection, PackCacheSelection,
     ProjectInventory, ProjectRepository, QueryBuildIdentity, QueryBuildTag, QueryCacheKeepOutcome,
     QueryCachePersistence, QueryCell, QueryConfig, QueryCorpus, QueryCrossFileWiring,
-    QueryDiagnostic, QueryEvaluateWiring, QueryHeadingsSelection, QueryKeptScope, QueryLanguage,
-    QueryMemoryBytes, QueryNumber, QueryProjectAuthority, QueryProjectScope, QueryReport,
-    QueryScopeKey, QuerySlot, QuerySourceBody, QueryValueText, QueryWiring, QueryWorkers,
+    QueryDiagnostic, QueryEvaluateWiring, QueryEvaluation, QueryFiles, QueryHeadingsSelection,
+    QueryKeptScope, QueryLanguage, QueryLanguages, QueryLocations, QueryMemoryBytes, QueryNumber,
+    QueryPacks, QueryPrograms, QueryProjectAuthority, QueryProjectScope, QueryProjects,
+    QueryReaders, QueryReport, QueryScopeKey, QuerySlot, QuerySourceBody, QuerySources,
+    QueryTransfer, QueryValueText, QueryWiring, QueryWorkers, QueryWorkersSetup,
     RefusalAttribution, RefusalSelection, RuleObservation, RuleProducers, RunRequest,
     SchedulerSelection, SelectedHeadings, SessionReportOutput, SessionReportSelection,
     UnclaimedFiles, UnspannedRefusal,
@@ -25,8 +27,9 @@ use crate::application::pipeline::concepts::slot_observer::factory as slot_obser
 use crate::application::pipeline::errors::PipelineError;
 use crate::application::pipeline::factory as pipeline_factory;
 use crate::application::pipeline::types::{
-    CorePipelineParts, Port as InternalPort, SelectedCache, SelectedCorpus, SelectedRefusal,
-    SelectedRuntime, SelectedSessionReport, SelectedStorage, UnclaimedPolicy,
+    CorePipelineParts, Engines, Inventory, Loading, Port as InternalPort, Reporting, RuleSelection,
+    SelectedCache, SelectedCorpus, SelectedRefusal, SelectedRuntime, SelectedSessionReport,
+    SelectedStorage, UnclaimedPolicy,
 };
 use crate::application::spread::factory as spread_factory;
 use crate::application::spread::types::ShardCap;
@@ -228,11 +231,17 @@ fn build_full_disk_use_case(repo: &Path) -> impl QueryUseCase {
     let route = route_factory::new(Off);
     let domain = fixtures::test_domain(route, Off);
     let core = CorePipelineParts {
-        scan: full_stack::build_scan_service(),
-        cross_file: full_stack::build_cross_file_service(),
-        language: full_stack::ext_language_port(),
-        load: uncached_full_load(),
-        path_globs: globset_globs::new(Off),
+        engines: Engines {
+            scan: full_stack::build_scan_service(),
+            cross_file: full_stack::build_cross_file_service(),
+        },
+        rules: RuleSelection {
+            language: full_stack::ext_language_port(),
+            loading: Loading {
+                load: uncached_full_load(),
+                path_globs: globset_globs::new(Off),
+            },
+        },
     };
     let corpus = Arc::new(SelectedCorpus::<_, CorpusFake>::Disk(
         ignore_corpus::new(
@@ -243,23 +252,30 @@ fn build_full_disk_use_case(repo: &Path) -> impl QueryUseCase {
         ),
         RootPath::from(repo.to_string_lossy().into_owned()),
     ));
-    let observer_host =
-        slot_observer_factory::new(Arc::clone(&corpus), Arc::clone(&domain.answer_codec), Off);
+    let observer_host = slot_observer_factory::new(
+        Arc::clone(&corpus),
+        Arc::clone(&domain.admission.keys.answer_codec),
+        Off,
+    );
     let storage = SelectedStorage {
-        corpus,
-        observer_host,
+        inventory: Inventory {
+            corpus,
+            observer_host,
+        },
         cache: SelectedCache::<CacheFake, CacheFake, CacheFake>::Memory(CacheFake::new()),
     };
     let runtime = SelectedRuntime {
-        session_report: SelectedSessionReport::<
-            SessionReportFake,
-            SessionReportFake,
-            SessionReportFake,
-        >::Off(SessionReportFake::default()),
-        refusal:
-            SelectedRefusal::<RefusalFake, fn(&RyoQlQuery, &[HostedRelation]) -> Refusal>::Port(
-                RefusalFake::unspanned(),
-            ),
+        reporting: Reporting {
+            session_report: SelectedSessionReport::<
+                SessionReportFake,
+                SessionReportFake,
+                SessionReportFake,
+            >::Off(SessionReportFake::default()),
+            refusal:
+                SelectedRefusal::<RefusalFake, fn(&RyoQlQuery, &[HostedRelation]) -> Refusal>::Port(
+                    RefusalFake::unspanned(),
+                ),
+        },
         scheduler: SelectedScheduler::<Arc<SchedulerFake>, _>::Rayon(Arc::new(
             rayon_scheduler::new(WorkersAsked::from(2_u32), Off),
         )),
@@ -483,35 +499,42 @@ fn run_rayon_workers(files: &[(String, String)], workers: u32) -> Result<QueryRe
     let scans = Arc::clone(&scan.scans);
     let domain = fixtures::test_domain(route, rec.clone());
     let core = CorePipelineParts {
-        scan,
-        cross_file,
-        language: EmptyLanguage::default(),
-        load: CountingKernelLoad::new(),
-        path_globs: globset_globs::new(rec.clone()),
+        engines: Engines { scan, cross_file },
+        rules: RuleSelection {
+            language: EmptyLanguage::default(),
+            loading: Loading {
+                load: CountingKernelLoad::new(),
+                path_globs: globset_globs::new(rec.clone()),
+            },
+        },
     };
     let corpus = Arc::new(SelectedCorpus::<CorpusFake, CorpusFake>::Memory(
         CorpusFake::from_files(Vec::new()),
     ));
     let observer_host = slot_observer_factory::new(
         Arc::clone(&corpus),
-        Arc::clone(&domain.answer_codec),
+        Arc::clone(&domain.admission.keys.answer_codec),
         rec.clone(),
     );
     let storage = SelectedStorage {
-        corpus,
-        observer_host,
+        inventory: Inventory {
+            corpus,
+            observer_host,
+        },
         cache: SelectedCache::<CacheFake, CacheFake, CacheFake>::Memory(CacheFake::new()),
     };
     let runtime = SelectedRuntime {
-        session_report: SelectedSessionReport::<
-            SessionReportFake,
-            SessionReportFake,
-            SessionReportFake,
-        >::Off(SessionReportFake::default()),
-        refusal:
-            SelectedRefusal::<RefusalFake, fn(&RyoQlQuery, &[HostedRelation]) -> Refusal>::Port(
-                RefusalFake::unspanned(),
-            ),
+        reporting: Reporting {
+            session_report: SelectedSessionReport::<
+                SessionReportFake,
+                SessionReportFake,
+                SessionReportFake,
+            >::Off(SessionReportFake::default()),
+            refusal:
+                SelectedRefusal::<RefusalFake, fn(&RyoQlQuery, &[HostedRelation]) -> Refusal>::Port(
+                    RefusalFake::unspanned(),
+                ),
+        },
         scheduler: SelectedScheduler::<Arc<SchedulerFake>, _>::Rayon(Arc::new(
             rayon_scheduler::new(WorkersAsked::from(workers), rec.clone()),
         )),
@@ -691,9 +714,8 @@ fn assert_disk_refusal_point_counts(kit: &Recorder) {
 }
 
 fn run_refused_disk_requests_scenario() -> Result<OutcomeSummary, QueryError> {
-    let directory = TempDir::new().expect("repository");
+    let directory = disk_repository();
     let root = directory.path();
-    std::fs::write(root.join("source.txt"), "unused").expect("write source");
     let kit = Recorder::default();
     let route = route_factory::new(kit.clone());
     let cross_file = fixtures::fake_cross_file(kit.clone());
@@ -701,11 +723,14 @@ fn run_refused_disk_requests_scenario() -> Result<OutcomeSummary, QueryError> {
     let scans = Arc::clone(&scan.scans);
     let domain = fixtures::test_domain(route, kit.clone());
     let core = CorePipelineParts {
-        scan,
-        cross_file,
-        language: EmptyLanguage::default(),
-        load: CountingKernelLoad::new(),
-        path_globs: globset_globs::new(kit.clone()),
+        engines: Engines { scan, cross_file },
+        rules: RuleSelection {
+            language: EmptyLanguage::default(),
+            loading: Loading {
+                load: CountingKernelLoad::new(),
+                path_globs: globset_globs::new(kit.clone()),
+            },
+        },
     };
     let corpus = Arc::new(SelectedCorpus::<_, CorpusFake>::Disk(
         ignore_corpus::new(
@@ -718,24 +743,28 @@ fn run_refused_disk_requests_scenario() -> Result<OutcomeSummary, QueryError> {
     ));
     let observer_host = slot_observer_factory::new(
         Arc::clone(&corpus),
-        Arc::clone(&domain.answer_codec),
+        Arc::clone(&domain.admission.keys.answer_codec),
         kit.clone(),
     );
     let storage = SelectedStorage {
-        corpus,
-        observer_host,
+        inventory: Inventory {
+            corpus,
+            observer_host,
+        },
         cache: SelectedCache::<CacheFake, CacheFake, CacheFake>::Memory(CacheFake::new()),
     };
     let runtime = SelectedRuntime {
-        session_report: SelectedSessionReport::<
-            SessionReportFake,
-            SessionReportFake,
-            SessionReportFake,
-        >::Off(SessionReportFake::default()),
-        refusal:
-            SelectedRefusal::<RefusalFake, fn(&RyoQlQuery, &[HostedRelation]) -> Refusal>::Port(
-                RefusalFake::unspanned(),
-            ),
+        reporting: Reporting {
+            session_report: SelectedSessionReport::<
+                SessionReportFake,
+                SessionReportFake,
+                SessionReportFake,
+            >::Off(SessionReportFake::default()),
+            refusal:
+                SelectedRefusal::<RefusalFake, fn(&RyoQlQuery, &[HostedRelation]) -> Refusal>::Port(
+                    RefusalFake::unspanned(),
+                ),
+        },
         scheduler: SelectedScheduler::<_, Arc<SchedulerFake>>::Sequential(Arc::new(
             sequential_scheduler::new(kit.clone()),
         )),
@@ -765,9 +794,7 @@ fn run_refused_disk_requests_scenario() -> Result<OutcomeSummary, QueryError> {
         budget,
         kit.clone(),
     );
-    let broken = full_disk_query_request(root, "broken", fixtures::broken_query());
-    let mut unknown = full_disk_query_request(root, "unknown", fixtures::line_count_query());
-    unknown.language = QueryLanguage::Named(LanguageName::from("unknown".to_owned()));
+    let (broken, unknown) = refused_disk_requests(root);
     let answers = uc.query_batch(BatchQueryRequests(vec![broken, unknown]));
     assert!(
         matches!(
@@ -1014,35 +1041,42 @@ where
     );
     let domain = fixtures::test_domain(route, rec.clone());
     let core = CorePipelineParts {
-        scan,
-        cross_file,
-        language: EmptyLanguage::default(),
-        load: CountingKernelLoad::new(),
-        path_globs: globset_globs::new(rec.clone()),
+        engines: Engines { scan, cross_file },
+        rules: RuleSelection {
+            language: EmptyLanguage::default(),
+            loading: Loading {
+                load: CountingKernelLoad::new(),
+                path_globs: globset_globs::new(rec.clone()),
+            },
+        },
     };
     let corpus = Arc::new(SelectedCorpus::<CorpusFake, CorpusFake>::Memory(
         CorpusFake::from_files(vec![corpus_file("a.txt", b"hello")]),
     ));
     let observer_host = slot_observer_factory::new(
         Arc::clone(&corpus),
-        Arc::clone(&domain.answer_codec),
+        Arc::clone(&domain.admission.keys.answer_codec),
         rec.clone(),
     );
     let storage = SelectedStorage {
-        corpus,
-        observer_host,
+        inventory: Inventory {
+            corpus,
+            observer_host,
+        },
         cache: SelectedCache::<CacheFake, CacheFake, CacheFake>::Memory(CacheFake::new()),
     };
     let runtime = SelectedRuntime {
-        session_report: SelectedSessionReport::<
-            SessionReportFake,
-            SessionReportFake,
-            SessionReportFake,
-        >::Off(SessionReportFake::default()),
-        refusal:
-            SelectedRefusal::<RefusalFake, fn(&RyoQlQuery, &[HostedRelation]) -> Refusal>::Port(
-                RefusalFake::unspanned(),
-            ),
+        reporting: Reporting {
+            session_report: SelectedSessionReport::<
+                SessionReportFake,
+                SessionReportFake,
+                SessionReportFake,
+            >::Off(SessionReportFake::default()),
+            refusal:
+                SelectedRefusal::<RefusalFake, fn(&RyoQlQuery, &[HostedRelation]) -> Refusal>::Port(
+                    RefusalFake::unspanned(),
+                ),
+        },
         scheduler: SelectedScheduler::<Arc<SchedulerFake>, Arc<SchedulerFake>>::Sequential(
             Arc::new(SchedulerFake::with_workers(WorkerCount::from(1_u32))),
         ),
@@ -1619,10 +1653,10 @@ fn error_mapping_cases() -> Vec<Case<Scenario, OutcomeSummary, QueryError>> {
 fn subject(request: BatchQueryRequest) -> Result<QueryReport, QueryError> {
     let parts = fixtures::default_use_case_parts();
     let operation = super::factory::new(
-        parts.pipeline,
-        parts.headings,
-        parts.decode,
-        parts.budget,
+        parts.execution.pipeline,
+        parts.rows.headings,
+        parts.rows.decode,
+        parts.execution.budget,
         parts.instruments,
     );
     contract::check(&operation, request)
@@ -1655,32 +1689,53 @@ fn build_factory_use_case(
     );
     let (visit, lend) = visit_factory::visit_and_lend(FakeStore, binder, Off);
     let wiring = QueryWiring {
-        visit,
-        lend,
-        openers: full_stack::full_openers(),
-        population: cf.population,
-        dictionaries: words,
-        language: full_stack::ext_language_port(),
-        load: loader_factory::load(Off),
-        snapshots: snapshots_factory::program_snapshots(Off),
+        files: QueryFiles {
+            workers: QueryWorkersSetup { visit, lend },
+            sources: QuerySources {
+                openers: full_stack::full_openers(),
+                population: cf.population,
+            },
+        },
+        programs: QueryPrograms {
+            languages: QueryLanguages {
+                dictionaries: words,
+                language: full_stack::ext_language_port(),
+            },
+            packs: QueryPacks {
+                load: loader_factory::load(Off),
+                snapshots: snapshots_factory::program_snapshots(Off),
+            },
+        },
     };
     let cross_file = QueryCrossFileWiring {
-        stores: cf.stores,
-        carry: cf.carry,
-        project_collect: cf.project_collect,
-        framing: cf.framing,
-        last_reader: cf.last_reader,
+        transfer: QueryTransfer {
+            stores: cf.stores,
+            carry: cf.carry,
+        },
+        projects: QueryProjects {
+            project_collect: cf.project_collect,
+            readers: QueryReaders {
+                framing: cf.framing,
+                last_reader: cf.last_reader,
+            },
+        },
     };
     let prefix = cf.prefix;
     let evaluate = QueryEvaluateWiring {
-        services: cf.evaluate_services,
-        completeness: CompletenessParts {
-            runner: move |store| cross_file_parts::runner_with_prefix(store, prefix.clone(), Off),
-            operators: cf.operators,
-            classifier: cf.classifier,
+        engine: QueryEvaluation {
+            services: cf.evaluate_services,
+            completeness: CompletenessParts {
+                runner: move |store| {
+                    cross_file_parts::runner_with_prefix(store, prefix.clone(), Off)
+                },
+                operators: cf.operators,
+                classifier: cf.classifier,
+            },
         },
-        locate: cf.locate,
-        trees: cf.trees,
+        source: QueryLocations {
+            locate: cf.locate,
+            trees: cf.trees,
+        },
     };
     crate::factory::new(
         wiring,
@@ -2283,6 +2338,7 @@ fn run_persistent_cache_round_trip_scenario() -> Result<OutcomeSummary, QueryErr
         QueryCacheKeepOutcome::Kept
     );
 
+    verify_direct_store(&cache_dir, &build, &scope)?;
     let reader = make_file_uc();
     let snapshot = reader.cache_read()?;
     assert_eq!(snapshot.persistence, QueryCachePersistence::Active);
@@ -2392,6 +2448,7 @@ fn run_scheduler_verify_and_closed_workers_scenario() -> Result<OutcomeSummary, 
         QueryHeadingsSelection::Empty,
     );
     seq_uc.verify_scheduler()?;
+    SchedulerSelection::Sequential.verify_scheduler(Off)?;
 
     let unavailable_uc = build_factory_use_case(
         QueryConfig {
@@ -2592,31 +2649,41 @@ fn build_counting_budget_use_case(
             corpus_file("b.ext", b"fn_beta\n"),
         ]),
     ));
-    let observer_host =
-        slot_observer_factory::new(Arc::clone(&corpus), Arc::clone(&domain.answer_codec), Off);
+    let observer_host = slot_observer_factory::new(
+        Arc::clone(&corpus),
+        Arc::clone(&domain.admission.keys.answer_codec),
+        Off,
+    );
     let pipeline = pipeline_factory::new(
         CorePipelineParts {
-            scan,
-            cross_file,
-            language: full_stack::ext_language_port(),
-            load: uncached_full_load(),
-            path_globs: globset_globs::new(Off),
+            engines: Engines { scan, cross_file },
+            rules: RuleSelection {
+                language: full_stack::ext_language_port(),
+                loading: Loading {
+                    load: uncached_full_load(),
+                    path_globs: globset_globs::new(Off),
+                },
+            },
         },
         SelectedStorage {
-            corpus,
-            observer_host,
+            inventory: Inventory {
+                corpus,
+                observer_host,
+            },
             cache: SelectedCache::<CacheFake, CacheFake, CacheFake>::Discard(CacheFake::new()),
         },
         SelectedRuntime {
-            session_report: SelectedSessionReport::<
-                SessionReportFake,
-                SessionReportFake,
-                SessionReportFake,
-            >::Off(SessionReportFake::default()),
-            refusal:
-                SelectedRefusal::<RefusalFake, fn(&RyoQlQuery, &[HostedRelation]) -> Refusal>::Port(
-                    RefusalFake::unspanned(),
-                ),
+            reporting: Reporting {
+                session_report: SelectedSessionReport::<
+                    SessionReportFake,
+                    SessionReportFake,
+                    SessionReportFake,
+                >::Off(SessionReportFake::default()),
+                refusal: SelectedRefusal::<
+                    RefusalFake,
+                    fn(&RyoQlQuery, &[HostedRelation]) -> Refusal,
+                >::Port(RefusalFake::unspanned()),
+            },
             scheduler,
         },
         domain,
@@ -2700,4 +2767,39 @@ fn refuses() {
 #[test]
 fn fails() {
     cases::run(&cases(), Word::Fails, run_scenario);
+}
+
+fn verify_direct_store(
+    cache_dir: &TempDir,
+    build: &QueryBuildTag,
+    scope: &QueryKeptScope,
+) -> Result<(), QueryError> {
+    let direct = CacheSelection::FileExplicit {
+        directory: cache_dir.path().to_path_buf(),
+        build: build.clone(),
+    }
+    .open(Off);
+    assert_eq!(
+        (direct.lookup.identity)()?,
+        QueryBuildIdentity::Tagged(build.clone())
+    );
+    assert_eq!((direct.lookup.read)()?.scopes, vec![scope.clone()]);
+    assert_eq!(
+        (direct.keep)(super::types::QueryKeptScopes(vec![scope.clone()]))?,
+        QueryCacheKeepOutcome::Kept
+    );
+    Ok(())
+}
+
+fn refused_disk_requests(root: &Path) -> (BatchQueryRequest, BatchQueryRequest) {
+    let broken = full_disk_query_request(root, "broken", fixtures::broken_query());
+    let mut unknown = full_disk_query_request(root, "unknown", fixtures::line_count_query());
+    unknown.language = QueryLanguage::Named(LanguageName::from("unknown".to_owned()));
+    (broken, unknown)
+}
+
+fn disk_repository() -> TempDir {
+    let directory = TempDir::new().expect("repository");
+    std::fs::write(directory.path().join("source.txt"), "unused").expect("write source");
+    directory
 }

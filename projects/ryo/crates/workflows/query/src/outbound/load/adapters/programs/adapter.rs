@@ -2,7 +2,10 @@
 //! optional fail-closed on-disk `.ryopack` caching.
 
 use super::schemas;
-use super::types::{DiskCacheProbe, PackFrameBytes, ResolvedGroup, ResolvedPackCache};
+use super::types::{
+    Compiler, DiskCacheProbe, Frames, PackFrameBytes, ProgramStorage, ResolvedGroup,
+    ResolvedPackCache,
+};
 use super::writer;
 use crate::outbound::load::interface::LoadOutboundPort;
 use crate::outbound::load::types::{
@@ -19,22 +22,15 @@ use ryo_programs::load::types::{
 /// Adapter forwarding each compatible group in order, optionally caching refusal-free compiled
 /// [`Programs`] on disk as `.ryopack` files.
 #[derive(Debug)]
-pub(super) struct LoadProgramsAdapter<L, K, E, D, I> {
-    /// Underlying rule-pack compilation closure.
-    loader: L,
+pub(super) struct LoadProgramsAdapter<ProgramStorage, I> {
+    /// Program storage.
+    programs: ProgramStorage,
     /// Optional resolved on-disk cache location and build identity.
     cache: Option<ResolvedPackCache>,
-    /// Derives the canonical cache key for one `(LoadBuildIdentity, LoadGroup)`.
-    key_of: K,
-    /// Encodes and frames refusal-free compiled programs for persistence.
-    encode: E,
-    /// Validates and decodes persisted `.ryopack` frames back into programs.
-    decode: D,
     /// Injected measurement kit.
     instruments: I,
 }
-
-impl<L, K, E, D, I> LoadProgramsAdapter<L, K, E, D, I>
+impl<L, K, E, D, I> LoadProgramsAdapter<ProgramStorage<Compiler<L, K>, Frames<E, D>>, I>
 where
     L: Fn(LoadRequest<'_>) -> LoadedRules + Send + Sync,
     K: Fn(&LoadBuildIdentity, &LoadGroup<'_>) -> PackKeyBytes + Send + Sync,
@@ -56,11 +52,11 @@ where
         instruments: I,
     ) -> Self {
         Self {
-            loader,
+            programs: ProgramStorage {
+                compiler: Compiler { loader, key_of },
+                frames: Frames { encode, decode },
+            },
             cache,
-            key_of,
-            encode,
-            decode,
             instruments,
         }
     }
@@ -99,7 +95,7 @@ where
             hosted: group.hosted,
             languages: group.languages,
         };
-        (self.loader)(request)
+        (self.programs.compiler.loader)(request)
     }
 
     /// Resolve one group, consulting and updating the on-disk `.ryopack` cache when active.
@@ -110,11 +106,11 @@ where
                 outcome: None,
             };
         };
-        let canonical_key = (self.key_of)(&cache.build, group);
+        let canonical_key = (self.programs.compiler.key_of)(&cache.build, group);
         let key = schemas::hash_canonical_key(canonical_key.0.as_slice());
         let probe = match writer::read_pack_bytes(&cache.directory, key) {
             Ok(raw) => match schemas::open_pack(raw)
-                .and_then(|body| (self.decode)(body, &cache.build, key))
+                .and_then(|body| (self.programs.frames.decode)(body, &cache.build, key))
             {
                 Ok(programs) => DiskCacheProbe::Hit(programs),
                 Err(_err) => DiskCacheProbe::Corrupt,
@@ -132,7 +128,7 @@ where
         }
         let compiled = self.load_uncached(group);
         if compiled.refused.is_empty()
-            && let Ok(body) = (self.encode)(&cache.build, key, &compiled.programs)
+            && let Ok(body) = (self.programs.frames.encode)(&cache.build, key, &compiled.programs)
             && let Ok(sealed) = schemas::seal_pack(&body)
         {
             writer::write_pack_atomic(&cache.directory, key, PackFrameBytes(sealed.0.as_slice()));
@@ -148,7 +144,8 @@ where
     }
 }
 
-impl<L, K, E, D, I> LoadOutboundPort for LoadProgramsAdapter<L, K, E, D, I>
+impl<L, K, E, D, I> LoadOutboundPort
+    for LoadProgramsAdapter<ProgramStorage<Compiler<L, K>, Frames<E, D>>, I>
 where
     L: Fn(LoadRequest<'_>) -> LoadedRules + Send + Sync,
     K: Fn(&LoadBuildIdentity, &LoadGroup<'_>) -> PackKeyBytes + Send + Sync,

@@ -3,13 +3,13 @@
 
 use super::connections;
 use super::constants::{MISSING_ANSWER_MESSAGE, RUN_DISPATCH};
-use crate::domain::language::types::WorkerFactories;
+
 use crate::domain::query::types::{RyoQlQuery, Slot};
 use core::fmt::{Debug, Display, Formatter, Result as FmtResult};
 use core::num::NonZeroUsize;
 use instrumentation::PointName;
 use ryo_engine::rule_budget::types::BudgetCheck;
-use ryo_language::connection::types::LanguageConnection;
+
 use ryo_query::inbound::use_cases::query::errors::QueryError as CoreQueryError;
 use ryo_query::inbound::use_cases::query::errors::QueryError;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
@@ -82,28 +82,14 @@ impl<K> WorkerPool<K> {
 }
 
 /// Ordered bundle of registered language providers passed into SDK lint, run, and validate calls.
-pub struct LanguageRegistrations<K = (), Words = (), Trees = (), Syms = (), W = (), P = ()> {
-    /// The caller's instruments shared by language providers and query execution.
-    pub(crate) kit: K,
-    /// Hoisted factories retaining this bundle's instruments and shared spare pools.
-    pub(crate) workers: WorkerFactories<Trees, Words, Syms>,
+#[derive(Clone)]
+pub struct LanguageRegistrations<Provider = (), Connection = ()> {
+    /// Kit and shared worker resources.
+    pub(crate) provider: Provider,
     /// Registered language connections in registration order.
-    pub(crate) connections: Vec<LanguageConnection<W, P>>,
+    pub(crate) connections: Vec<Connection>,
 }
-
-impl<K: Clone, Words: Clone, Trees: Clone, Syms: Clone, W, P> Clone
-    for LanguageRegistrations<K, Words, Trees, Syms, W, P>
-{
-    fn clone(&self) -> Self {
-        Self {
-            kit: self.kit.clone(),
-            workers: self.workers.clone(),
-            connections: self.connections.clone(),
-        }
-    }
-}
-
-impl<K, Words, Trees, Syms, W, P> Debug for LanguageRegistrations<K, Words, Trees, Syms, W, P> {
+impl<A, B> Debug for LanguageRegistrations<A, B> {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(LanguageRegistrations))
             .field(stringify!(connections), &self.connections.len())
@@ -116,18 +102,13 @@ impl<K, Words, Trees, Syms, W, P> Debug for LanguageRegistrations<K, Words, Tree
 /// hoisted instruments, dictionaries, syntax trees, symbol tables, relation services, and
 /// registrar without trait-object erasure.
 #[derive(Clone)]
-pub struct ProviderWiring<K, Words, Trees, Syms> {
-    /// The caller's instruments shared by language providers and query execution.
+pub struct ProviderWiring<K, Workers> {
+    /// Instruments used by all providers in this registration.
     pub(crate) kit: K,
-    /// Shared dictionary interning service hoisted for this registration bundle.
-    pub(crate) dictionaries: Words,
-    /// Shared syntax tree factory with hoisted lookup spares.
-    pub(crate) trees: Trees,
-    /// Shared symbol table service hoisted for this registration bundle.
-    pub(crate) symbols: Syms,
+    /// Shared worker resources.
+    pub(crate) workers: Workers,
 }
-
-impl<K, Words, Trees, Syms> Debug for ProviderWiring<K, Words, Trees, Syms> {
+impl<K, W> Debug for ProviderWiring<K, W> {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(ProviderWiring))
             .finish_non_exhaustive()

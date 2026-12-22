@@ -2588,7 +2588,7 @@ fn nightly_determinism(workers: usize) -> String {
 }
 
 /// Entrypoint for `e2e-shootout gate [...]`.
-pub fn run_gate(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
+pub fn run_gate(args: Vec<String>) -> Result<(), String> {
     let cli = parse_gate_cli(&args)?;
     let repo_root = locate_repo_root()?;
     let gate_dir = repo_root.join("tools/perf/e2e-gate");
@@ -2603,7 +2603,7 @@ pub fn run_gate(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
 
     let binary = match cli.binary {
         Some(ref path) => path.clone(),
-        None => env::current_exe()?,
+        None => env::current_exe().map_err(|error| error.to_string())?,
     };
     let py_pack =
         repo_root.join("projects/ryo/crates/languages/adapters/python/benchmarks/linters/ruff");
@@ -2617,8 +2617,7 @@ pub fn run_gate(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
             py_pack.display(),
             rs_pack.display(),
             ts_pack.display()
-        )
-        .into());
+        ));
     }
     if cli.torture && cli.incremental {
         return Err("--torture cannot be combined with --incremental".into());
@@ -2628,7 +2627,8 @@ pub fn run_gate(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
         let t_start = Instant::now();
         let work = tempfile::Builder::new()
             .prefix("ryo-e2e-torture-")
-            .tempdir()?;
+            .tempdir()
+            .map_err(|error| error.to_string())?;
         let (rows, failures, gen_ms) =
             torture::run_torture_gate(&binary, &py_pack, &rs_pack, &ts_pack, work.path(), 1.0)?;
         let total_wall_s = t_start.elapsed().as_secs_f64();
@@ -2666,10 +2666,14 @@ pub fn run_gate(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
             for msg in &failures {
                 eprintln!("  - {msg}");
             }
-            return Err(format!("torture gate failed ({} failures)", failures.len()).into());
+            return Err(format!("torture gate failed ({} failures)", failures.len()));
         }
         if cli.bmf {
-            println!("{}", serde_json::to_string_pretty(&format_bmf(&rows))?);
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&format_bmf(&rows))
+                    .map_err(|error| error.to_string())?
+            );
         } else {
             println!(
                 "TORTURE GATE PASSED: 0 panics/OOMs/errors/unread/unknowns, 100% SHA-256 deterministic, all wall/RSS ceilings met."
@@ -2683,7 +2687,10 @@ pub fn run_gate(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
 
     let evidence_root = discover_evidence_root(cli.evidence_root.as_deref(), &repo_root);
     let t_start = Instant::now();
-    let work = tempfile::Builder::new().prefix("ryo-e2e-gate-").tempdir()?;
+    let work = tempfile::Builder::new()
+        .prefix("ryo-e2e-gate-")
+        .tempdir()
+        .map_err(|error| error.to_string())?;
     let mut all_rows = Vec::new();
     let mut all_failures = Vec::new();
     let mut run = GateRun {
@@ -2805,12 +2812,17 @@ pub fn run_gate(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
             for msg in &all_failures {
                 eprintln!("  - {msg}");
             }
-            return Err(
-                format!("nightly e2e gate failed ({} failures)", all_failures.len()).into(),
-            );
+            return Err(format!(
+                "nightly e2e gate failed ({} failures)",
+                all_failures.len()
+            ));
         }
         if cli.bmf {
-            println!("{}", serde_json::to_string_pretty(&format_bmf(&all_rows))?);
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&format_bmf(&all_rows))
+                    .map_err(|error| error.to_string())?
+            );
         } else {
             println!(
                 "NIGHTLY E2E GATE PASSED ({corpus_source}): 100% parity, 0 errors/unread, 100% {} SHA-256 determinism, all wall/RSS budgets met.",
@@ -2900,10 +2912,14 @@ pub fn run_gate(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
         for msg in &all_failures {
             eprintln!("  - {msg}");
         }
-        return Err(format!("e2e gate failed ({} failures)", all_failures.len()).into());
+        return Err(format!("e2e gate failed ({} failures)", all_failures.len()));
     }
     if cli.bmf {
-        println!("{}", serde_json::to_string_pretty(&format_bmf(&all_rows))?);
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&format_bmf(&all_rows))
+                .map_err(|error| error.to_string())?
+        );
     } else if cli.incremental {
         println!(
             "GATE PASSED: 100% parity, bounded unknowns, 0 errors/unread, 100% warm-cache determinism, 100% 1-file incremental parity & .ryopack reuse, all wall/RSS budgets met."

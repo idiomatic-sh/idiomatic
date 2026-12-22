@@ -11,6 +11,14 @@ use ryo_language::author::types::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
+/// Dynamic rooted disk corpus bound for one slot, or shared host dispatch.
+pub(crate) enum SlotDisk<D> {
+    /// Request-scoped disk corpus bound to the active slot root.
+    Dynamic(D),
+    /// Non-dynamic corpus handled through the shared host.
+    Shared,
+}
+
 /// Per-file scanned content digests passed to
 /// [`super::interface::SlotObserverSessionServicePort::set_scanned_digests`].
 #[repr(transparent)]

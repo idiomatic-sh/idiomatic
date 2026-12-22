@@ -6,10 +6,11 @@ use dhat::{Alloc, HeapStats, Profiler};
 use instrumentation::Off as InstrumentsOff;
 use ryo::query::{
     CacheAdapter, CaseSource, ClosedInventory, Corpus, ExecutablePermission, FilePath,
-    GivenProjectInventory, LanguageName, LanguageRegistrations, LintEntryServicePort, Linter,
-    NamedQuery, ProjectAuthorityInputs, ProjectSearchScope, QueryApplicability, QueryRequest,
-    QueryTextSchema, RepositorySource, RuleId, RuleIdSchema, RyoQlQuery, SourceLanguage,
-    SourceText, ValidateRequest, Validator, WorkerPool,
+    GivenProjectInventory, LanguageConnection, LanguageName, LanguageRegistrations,
+    LintEntryServicePort, Linter, NamedQuery, ProjectAuthorityInputs, ProjectSearchScope,
+    ProviderWiring, QueryApplicability, QueryRequest, QueryTextSchema, RepositorySource, RuleId,
+    RuleIdSchema, RyoQlQuery, SourceLanguage, SourceText, ValidateRequest, Validator,
+    WorkerFactories, WorkerNames, WorkerPool,
 };
 use ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort;
 use ryo_language::author::concepts::symbol_table::types::Symbols;
@@ -386,12 +387,17 @@ impl LinkedServicePort for AllocProject {
 
 /// Builds a `LanguageRegistrations` bundle with `AllocDemoWalk`.
 fn alloc_languages() -> LanguageRegistrations<
-    InstrumentsOff,
-    impl InternServicePort<Instruments = InstrumentsOff>,
-    impl TreesServicePort,
-    impl SymbolTableServicePort + Clone + Send + Sync + 'static,
-    impl WalkEngineServicePort + 'static,
-    impl LinkedServicePort + 'static,
+    ProviderWiring<
+        InstrumentsOff,
+        WorkerFactories<
+            impl TreesServicePort,
+            WorkerNames<
+                impl InternServicePort<Instruments = InstrumentsOff>,
+                impl SymbolTableServicePort + Clone + Send + Sync + 'static,
+            >,
+        >,
+    >,
+    LanguageConnection<impl WalkEngineServicePort + 'static, impl LinkedServicePort + 'static>,
 > {
     let (bundle, _ord) = LanguageRegistrations::instrumented(InstrumentsOff)
         .with_walk(

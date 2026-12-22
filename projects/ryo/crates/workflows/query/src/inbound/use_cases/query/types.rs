@@ -9,22 +9,31 @@ use super::constants::{
     POINT_ROWS_MEMORY, POINT_ROWS_REPORT, POINT_ROWS_REQUEST, RULE_ID_SEPARATOR,
     UNSPANNED_REFUSAL_DISPLAY,
 };
+use crate::application::budget::interface::BudgetServicePort;
+use crate::application::budget::types::BudgetLimit;
 use crate::application::pipeline::constants::{PORT_CACHE, PORT_CORPUS, PORT_MEMORY};
+use crate::application::pipeline::interface::BatchServicePort;
 use crate::application::pipeline::types::{
     CaseSource, Corpus, CorpusQueryRequest, NamedQuery, PipelineReport, Port, UnclaimedPolicy,
     Unread,
 };
+use crate::application::spread::types::ShardCap;
 use crate::domain::admit::types::{
     FlagState, HostCell, HostNumber, HostRelation, HostRow, HostText, ObservationBinding,
     ParameterCell, ParameterNumber, ParameterNumbers, ParameterTable, ParameterText,
     ParameterValue, ProducerSelection, QueryApplicability, SourceLanguage,
 };
+use crate::domain::decode::interface::DecodeServicePort;
 use crate::domain::decode::types::QueryColumnHeadings;
 use crate::domain::decode::types::{
     CellNode, DecodedCell, EmittedColumn, EmittedRow, NodeFile, RowLimit, SkipReason, Skipped,
     Slot, TabularRow, Unknown,
 };
+use crate::domain::pack_cache::types::PackFrameFault;
 use crate::domain::route::types::SourceText;
+use crate::outbound::cache::types::{
+    BuildIdentity, CacheBuild, CacheDirectory, CacheFailure, CacheLocation,
+};
 use crate::outbound::cache::types::{
     CachePersistence, Kept, KeptEntry, KeptKey, KeptRecord, KeptScope,
 };
@@ -32,8 +41,12 @@ use crate::outbound::corpus::types::{
     ClosedInventory, CorpusFile, CorpusListing, FileExecutable, OwnedFileBytes, PathList,
     ProjectAuthorityInputs, RepositorySource,
 };
+use crate::outbound::load::types::LoadPackFault;
 use crate::outbound::load::types::{
     LoadBuildIdentity, PackBuild, PackCacheDirectory, PackCacheLocation, PackCachePolicy,
+};
+use crate::outbound::memory::types::{
+    BudgetBasisPoints, MemoryBudget, MemoryBytes, MemoryFailure, SelectedMemory,
 };
 use crate::outbound::path_globs::types::Glob;
 use crate::outbound::refusal::types::Refusal;
@@ -43,8 +56,8 @@ use core::ops::{Deref, DerefMut};
 use core::slice::Iter as SliceIter;
 use instrumentation::{CountName, OutcomeName, PointName};
 use ryo_engine::answers::types::RowKeeping;
-use ryo_engine::completeness::types::CompletenessParts;
-use ryo_engine::cross_file::concepts::evaluate::types::EvaluationServices;
+
+use ryo_engine::cross_file::types::ShardCount;
 use ryo_language::author::types::{
     Bytes, FilePath, GivenProjectInventory, ProjectSearchScope, RootPath,
 };
@@ -64,96 +77,200 @@ use std::path::PathBuf;
 use std::vec::IntoIter as VecIntoIter;
 
 /// Caller-supplied engine, language, and loader collaborators passed to [`crate::factory::new`].
-pub struct QueryWiring<Visit, Lend, Openers, Population, Dictionaries, Language, Load, Snapshots> {
+pub struct QueryWiring<QueryFiles, QueryPrograms> {
+    /// Query Files.
+    pub files: QueryFiles,
+    /// Query Programs.
+    pub programs: QueryPrograms,
+}
+
+/// Query Files.
+pub struct QueryFiles<QueryWorkersSetup, QuerySources> {
+    /// Query Workers Setup.
+    pub workers: QueryWorkersSetup,
+    /// Query Sources.
+    pub sources: QuerySources,
+}
+
+/// Query Workers Setup.
+pub struct QueryWorkersSetup<Visit, Lend> {
     /// Per-file visit preparation and worker core service.
     pub visit: Visit,
     /// Per-file reader lending service.
     pub lend: Lend,
+}
+
+/// Query Sources.
+pub struct QuerySources<Openers, Population> {
     /// Whole-file opener selection service.
     pub openers: Openers,
     /// Cross-file project population service.
     pub population: Population,
+}
+
+/// Query Programs.
+pub struct QueryPrograms<QueryLanguages, QueryPacks> {
+    /// Query Languages.
+    pub languages: QueryLanguages,
+    /// Query Packs.
+    pub packs: QueryPacks,
+}
+
+/// Query Languages.
+pub struct QueryLanguages<Dictionaries, Language> {
     /// Shared dictionary interning service.
     pub dictionaries: Dictionaries,
     /// Linked languages port.
     pub language: Language,
+}
+
+/// Query Packs.
+pub struct QueryPacks<Load, Snapshots> {
     /// Lowering and program loading service.
     pub load: Load,
     /// Program snapshot codec used by `.ryopack` caching.
     pub snapshots: Snapshots,
 }
 
-impl<Visit, Lend, Openers, Population, Dictionaries, Language, Load, Snapshots> Debug
-    for QueryWiring<Visit, Lend, Openers, Population, Dictionaries, Language, Load, Snapshots>
-{
+impl<A, B> Debug for QueryWiring<A, B> {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(QueryWiring))
             .finish_non_exhaustive()
     }
 }
+impl<A, B> Debug for QueryFiles<A, B> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.debug_struct(stringify!(QueryFiles))
+            .finish_non_exhaustive()
+    }
+}
+impl<A, B> Debug for QueryWorkersSetup<A, B> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.debug_struct(stringify!(QueryWorkersSetup))
+            .finish_non_exhaustive()
+    }
+}
+impl<A, B> Debug for QuerySources<A, B> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.debug_struct(stringify!(QuerySources))
+            .finish_non_exhaustive()
+    }
+}
+impl<A, B> Debug for QueryPrograms<A, B> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.debug_struct(stringify!(QueryPrograms))
+            .finish_non_exhaustive()
+    }
+}
+impl<A, B> Debug for QueryLanguages<A, B> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.debug_struct(stringify!(QueryLanguages))
+            .finish_non_exhaustive()
+    }
+}
+impl<A, B> Debug for QueryPacks<A, B> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.debug_struct(stringify!(QueryPacks))
+            .finish_non_exhaustive()
+    }
+}
 
 /// Caller-supplied cross-file shard evaluator inputs wired to the workflow's single memory budget.
-pub struct QueryEvaluateWiring<
-    Stores,
-    Frame,
-    Validation,
-    Reuse,
-    Answers,
-    R,
-    Policy,
-    OpRef,
-    Locate,
-    Trees,
-> {
+pub struct QueryEvaluateWiring<QueryEvaluation, QueryLocations> {
+    /// Query Evaluation.
+    pub engine: QueryEvaluation,
+    /// Query Locations.
+    pub source: QueryLocations,
+}
+
+/// Query Evaluation.
+pub struct QueryEvaluation<Services, Completeness> {
     /// Worker stores, answers, framing, readiness, and repeat policies.
-    pub services: EvaluationServices<Stores, Frame, Validation, Reuse, Answers>,
+    pub services: Services,
     /// Operator runner, catalog, and completeness classifier bundle.
-    pub completeness: CompletenessParts<R, Policy, OpRef>,
+    pub completeness: Completeness,
+}
+
+/// Query Locations.
+pub struct QueryLocations<Locate, Trees> {
     /// Line/column locator cloned per shard worker.
     pub locate: Locate,
     /// Syntax tree catalog for shard evaluation.
     pub trees: Trees,
 }
 
-impl<Stores, Frame, Validation, Reuse, Answers, R, Policy, OpRef, Locate, Trees> Debug
-    for QueryEvaluateWiring<
-        Stores,
-        Frame,
-        Validation,
-        Reuse,
-        Answers,
-        R,
-        Policy,
-        OpRef,
-        Locate,
-        Trees,
-    >
-{
+impl<A, B> Debug for QueryEvaluateWiring<A, B> {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(QueryEvaluateWiring))
             .finish_non_exhaustive()
     }
 }
+impl<A, B> Debug for QueryEvaluation<A, B> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.debug_struct(stringify!(QueryEvaluation))
+            .finish_non_exhaustive()
+    }
+}
+impl<A, B> Debug for QueryLocations<A, B> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.debug_struct(stringify!(QueryLocations))
+            .finish_non_exhaustive()
+    }
+}
 
 /// Caller-supplied cross-file worker collaborators bound inside [`crate::factory::new`].
-pub struct QueryCrossFileWiring<Stores, Transfer, Collect, Frame, Readers> {
+pub struct QueryCrossFileWiring<QueryTransfer, QueryProjects> {
+    /// Query Transfer.
+    pub transfer: QueryTransfer,
+    /// Query Projects.
+    pub projects: QueryProjects,
+}
+
+/// Query Transfer.
+pub struct QueryTransfer<Stores, Carry> {
     /// Shared table store factory.
     pub stores: Stores,
     /// Handover join and transfer service.
-    pub carry: Transfer,
-    /// Closed project input collector.
-    pub project_collect: Collect,
-    /// Cross-file request framing service.
-    pub framing: Frame,
-    /// Last-reader release service.
-    pub last_reader: Readers,
+    pub carry: Carry,
 }
 
-impl<Stores, Transfer, Collect, Frame, Readers> Debug
-    for QueryCrossFileWiring<Stores, Transfer, Collect, Frame, Readers>
-{
+/// Query Projects.
+pub struct QueryProjects<ProjectCollect, QueryReaders> {
+    /// Closed project input collector.
+    pub project_collect: ProjectCollect,
+    /// Query Readers.
+    pub readers: QueryReaders,
+}
+
+/// Query Readers.
+pub struct QueryReaders<Framing, LastReader> {
+    /// Cross-file request framing service.
+    pub framing: Framing,
+    /// Last-reader release service.
+    pub last_reader: LastReader,
+}
+
+impl<A, B> Debug for QueryCrossFileWiring<A, B> {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(QueryCrossFileWiring))
+            .finish_non_exhaustive()
+    }
+}
+impl<A, B> Debug for QueryTransfer<A, B> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.debug_struct(stringify!(QueryTransfer))
+            .finish_non_exhaustive()
+    }
+}
+impl<A, B> Debug for QueryProjects<A, B> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.debug_struct(stringify!(QueryProjects))
+            .finish_non_exhaustive()
+    }
+}
+impl<A, B> Debug for QueryReaders<A, B> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.debug_struct(stringify!(QueryReaders))
             .finish_non_exhaustive()
     }
 }
@@ -1536,7 +1653,7 @@ impl From<RowsCount> for CountName {
 
 /// Crate-internal projection wrapper keeping internal `From` impls off public boundary types.
 #[derive(Debug)]
-pub(super) struct Boundary<T>(pub(super) T);
+pub(crate) struct Boundary<T>(pub(crate) T);
 
 impl From<Port> for Boundary<FailedPort> {
     fn from(value: Port) -> Self {
@@ -2096,6 +2213,169 @@ impl From<RefusalAttribution> for Refusal {
         match value {
             RefusalAttribution::Spanned(refused) => Self::Spanned(refused),
             RefusalAttribution::Unspanned => Self::Unspanned,
+        }
+    }
+}
+
+/// Direct cache operations bound to one lazy store.
+pub struct QueryStore<R, W> {
+    /// Access to the current snapshot and its owner.
+    pub lookup: R,
+    /// Merge new scopes.
+    pub keep: W,
+}
+
+/// Reads never create a new cache entry.
+pub struct QueryLookup<R, B> {
+    /// Read the contents.
+    pub read: R,
+    /// Identify the running build.
+    pub identity: B,
+}
+
+impl<R, W> Debug for QueryStore<R, W> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.debug_struct(stringify!(QueryStore))
+            .finish_non_exhaustive()
+    }
+}
+impl<R, B> Debug for QueryLookup<R, B> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.debug_struct(stringify!(QueryLookup))
+            .finish_non_exhaustive()
+    }
+}
+
+/// Shared batch execution and its publication budget.
+pub(super) struct QueryExecution<P, B> {
+    /// Session pipeline.
+    pub(super) pipeline: P,
+    /// Publication guard.
+    pub(super) budget: B,
+}
+
+/// Tabular projection over the selected headings.
+pub(super) struct RowProjection<H, D> {
+    /// Selected source of column names.
+    pub(super) headings: H,
+    /// Row decoder.
+    pub(super) decode: D,
+}
+
+/// Services retained for the lifetime of a query session.
+pub(super) struct QueryOperationsReader<E, R> {
+    /// Budgeted execution.
+    pub(super) execution: E,
+    /// Result projection.
+    pub(super) rows: R,
+}
+
+/// Statically selected collaborators for a budgeted query.
+pub(super) trait QueryOperationsServicePort: Send + Sync {
+    /// Executes requests in input order.
+    type Batch: BatchServicePort;
+    /// Guards publication of completed rows.
+    type Budget: BudgetServicePort;
+    /// Decodes tabular answers.
+    type Decoder: DecodeServicePort;
+}
+
+/// Memory probe configuration and the effective cap for the session.
+pub(crate) struct MemoryPolicy {
+    /// Probe policy or a fixed reading.
+    pub(crate) memory: SelectedMemory<MemoryBudget>,
+    /// Source of the memory cap.
+    pub(crate) limit: BudgetLimit,
+}
+impl From<MemorySelection> for MemoryPolicy {
+    fn from(value: MemorySelection) -> Self {
+        match value {
+            MemorySelection::SysinfoUnbounded => Self {
+                memory: SelectedMemory::Port(MemoryBudget::Unbounded),
+                limit: BudgetLimit::Fixed(MemoryBytes::from(u64::MAX)),
+            },
+            MemorySelection::SysinfoMachine => Self {
+                memory: SelectedMemory::Port(MemoryBudget::Machine),
+                limit: BudgetLimit::Probed,
+            },
+            MemorySelection::SysinfoBytes(bytes) => Self {
+                memory: SelectedMemory::Port(MemoryBudget::Bytes(MemoryBytes::from(bytes.0))),
+                limit: BudgetLimit::Fixed(MemoryBytes::from(bytes.0)),
+            },
+            MemorySelection::SysinfoFractionBps(bps) => Self {
+                memory: SelectedMemory::Port(MemoryBudget::FractionOfTotal(
+                    BudgetBasisPoints::from(bps.0),
+                )),
+                limit: BudgetLimit::Probed,
+            },
+            MemorySelection::Fixed { budget, resident } => Self {
+                memory: SelectedMemory::Fixed {
+                    budget: budget
+                        .map(|n| MemoryBytes::from(n.0))
+                        .map_err(|err| MemoryFailure::from(err.0)),
+                    resident: resident
+                        .map(|n| MemoryBytes::from(n.0))
+                        .map_err(|err| MemoryFailure::from(err.0)),
+                },
+                limit: BudgetLimit::Probed,
+            },
+        }
+    }
+}
+
+impl From<ClosedWorkersLimit> for ShardCap {
+    fn from(value: ClosedWorkersLimit) -> Self {
+        match value {
+            ClosedWorkersLimit::Capped(workers) => {
+                ShardCap::Max(ShardCount::from(workers.0.max(1_u32)))
+            }
+            ClosedWorkersLimit::SchedulerWidth => ShardCap::Unlimited,
+        }
+    }
+}
+
+/// Retention policy resolved from the public cache configuration.
+pub(crate) enum CachePolicy {
+    /// No persistent entries.
+    Discard,
+    /// In-process findings.
+    Memory,
+    /// File-backed store and build identity.
+    File(CacheLocation),
+}
+impl From<CacheSelection> for CachePolicy {
+    fn from(value: CacheSelection) -> Self {
+        match value {
+            CacheSelection::Discard => Self::Discard,
+            CacheSelection::Memory => Self::Memory,
+            CacheSelection::FileRunning { directory } => Self::File(CacheLocation {
+                directory: CacheDirectory(directory),
+                build: CacheBuild::Running,
+            }),
+            CacheSelection::FileExplicit { directory, build } => Self::File(CacheLocation {
+                directory: CacheDirectory(directory),
+                build: CacheBuild::Explicit(BuildIdentity::from(build.0)),
+            }),
+            CacheSelection::FileUnavailable { directory, failure } => Self::File(CacheLocation {
+                directory: CacheDirectory(directory),
+                build: CacheBuild::Unavailable(CacheFailure::from(failure.0)),
+            }),
+        }
+    }
+}
+/// Maps a domain `.ryopack` framing fault into its outbound load equivalent.
+impl From<PackFrameFault> for LoadPackFault {
+    fn from(fault: PackFrameFault) -> Self {
+        match fault {
+            PackFrameFault::InvalidOrdinal => LoadPackFault::InvalidOrdinal,
+            PackFrameFault::SnapshotRefused => LoadPackFault::SnapshotRefused,
+            PackFrameFault::InvalidHeader => LoadPackFault::InvalidHeader,
+            PackFrameFault::Truncated => LoadPackFault::Truncated,
+            PackFrameFault::InvalidUtf8 => LoadPackFault::InvalidUtf8,
+            PackFrameFault::BuildMismatch => LoadPackFault::BuildMismatch,
+            PackFrameFault::KeyMismatch => LoadPackFault::KeyMismatch,
+            PackFrameFault::InvalidPayload => LoadPackFault::InvalidPayload,
+            PackFrameFault::InvalidDomain => LoadPackFault::InvalidDomain,
         }
     }
 }

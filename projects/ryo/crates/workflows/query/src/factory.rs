@@ -5,9 +5,12 @@ use crate::application::budget::factory as budget_factory;
 use crate::application::budget::types::BudgetLimit;
 use crate::application::pipeline::concepts::slot_observer::factory as slot_observer_factory;
 use crate::application::pipeline::factory as pipeline_factory;
+use crate::application::pipeline::types::SchedulerVerification;
 use crate::application::pipeline::types::{
-    CorePipelineParts, PipelineDomain, SelectedCache, SelectedCorpus, SelectedRefusal,
-    SelectedRuntime, SelectedSessionReport, SelectedStorage, UnclaimedPolicy,
+    CorePipelineParts, Engines, Inventory, Loading, PipelineAdmission, PipelineAnswers,
+    PipelineDomain, PipelineRouting, Planning, Reporting, RuleSelection, ScopeKeys, SelectedCache,
+    SelectedCorpus, SelectedRefusal, SelectedRuntime, SelectedSessionReport, SelectedStorage,
+    UnclaimedPolicy,
 };
 use crate::application::spread::factory as spread_factory;
 use crate::application::spread::types::ShardCap;
@@ -27,28 +30,33 @@ use crate::domain::pack_cache::concepts::{
     prefix_pattern_codec, prepared_codec, program_codec, step_codec,
 };
 use crate::domain::pack_cache::types::{
-    CachedPackRule, EncodedPack, PackBuildIdentity, PackBundle, PackFrameFault, PackGroup,
-    PackGroupKey, PackVersion,
+    CachedPackRule, EncodedPack, PackBuildIdentity, PackBundle, PackGroup, PackGroupKey,
+    PackVersion,
 };
 use crate::domain::route::concepts::engine_plan::factory as engine_plan_factory;
 use crate::domain::route::concepts::engine_plan::interface::EnginePlanServicePort;
 use crate::domain::route::factory as route_factory;
 use crate::domain::route::interface::RouteServicePort;
+use crate::inbound::use_cases::query::errors::QueryError;
 use crate::inbound::use_cases::query::factory as query_use_case_factory;
 use crate::inbound::use_cases::query::interface::QueryUseCase;
 use crate::inbound::use_cases::query::types::{
-    CacheSelection, ClosedWorkersLimit, CorpusSelection, MemorySelection, QueryConfig,
-    QueryCrossFileWiring, QueryDiagnostic, QueryEvaluateWiring, QueryHeadingsSelection,
-    QueryMemoryBytes, QueryWiring, RefusalAttribution, RefusalSelection, SchedulerSelection,
-    SelectedHeadings, SessionReportSelection,
+    Boundary, QueryBuildIdentity, QueryCacheKeepOutcome, QueryCacheSnapshot, QueryKeptScopes,
+    QueryLookup, QueryStore,
+};
+use crate::inbound::use_cases::query::types::{
+    CachePolicy, CacheSelection, CorpusSelection, MemoryPolicy, MemorySelection, QueryConfig,
+    QueryCrossFileWiring, QueryDiagnostic, QueryEvaluateWiring, QueryEvaluation, QueryFiles,
+    QueryHeadingsSelection, QueryLanguages, QueryLocations, QueryPacks, QueryPrograms,
+    QueryProjects, QueryReaders, QuerySources, QueryTransfer, QueryWiring, QueryWorkersSetup,
+    RefusalAttribution, RefusalSelection, SchedulerSelection, SelectedHeadings,
+    SessionReportSelection,
 };
 use crate::outbound::cache::adapters::{
     discard::factory as discard_cache, file::factory as file_cache, memory::factory as memory_cache,
 };
 use crate::outbound::cache::interface::CacheOutboundPort;
-use crate::outbound::cache::types::{
-    BuildIdentity, CacheBuild, CacheDirectory, CacheFailure, CacheLocation,
-};
+use crate::outbound::cache::types::Kept;
 use crate::outbound::corpus::adapters::{
     ignore::factory as ignore_corpus, memory::factory as memory_corpus,
 };
@@ -62,12 +70,11 @@ use crate::outbound::load::types::{
 };
 use crate::outbound::memory::adapters::sysinfo::factory as sysinfo_memory;
 use crate::outbound::memory::interface::MemoryOutboundPort;
-use crate::outbound::memory::types::{
-    BudgetBasisPoints, MemoryBudget, MemoryBytes, MemoryFailure, SelectedMemory,
-};
+use crate::outbound::memory::types::SelectedMemory;
 use crate::outbound::path_globs::adapters::globset::factory as globset_globs;
 use crate::outbound::query_headings::adapters::empty::factory as empty_headings;
 use crate::outbound::refusal::adapters::unspanned::factory as unspanned_refusal;
+use crate::outbound::refusal::interface::RefusalOutboundPort;
 use crate::outbound::refusal::types::Refusal;
 use crate::outbound::scheduler::adapters::{
     rayon_over::factory as rayon_scheduler, sequential::factory as sequential_scheduler,
@@ -83,15 +90,18 @@ use core::ops::Deref;
 use instrumentation::Instruments;
 use ryo_engine::answers::interface::AnswersServicePort;
 use ryo_engine::completeness::interface::CompletenessServicePort;
+use ryo_engine::completeness::types::CompletenessParts;
 use ryo_engine::cross_file::concepts::carry::interface::CarryServicePort;
 use ryo_engine::cross_file::concepts::evaluate::factory as evaluate_factory;
+use ryo_engine::cross_file::concepts::evaluate::types::EvaluationServices;
 use ryo_engine::cross_file::concepts::framing::interface::FramingServicePort;
 use ryo_engine::cross_file::concepts::last_reader::interface::LastReaderServicePort;
 use ryo_engine::cross_file::concepts::population::interface::PopulationServicePort;
 use ryo_engine::cross_file::concepts::project_collect::interface::ProjectCollectServicePort;
 use ryo_engine::cross_file::concepts::readiness::interface::ReadinessServicePort;
 use ryo_engine::cross_file::concepts::repeats::interface::RepeatsServicePort;
-use ryo_engine::cross_file::types::{CrossFileWorkers, ShardCount};
+use ryo_engine::cross_file::types::CrossFileWorkers;
+
 use ryo_engine::file_lend::interface::FileLendServicePort;
 use ryo_engine::file_visit::interface::FileVisitServicePort;
 use ryo_engine::scan::concepts::catalog_snapshot::interface::CatalogSnapshotServicePort as _;
@@ -113,6 +123,7 @@ use ryo_table::tables::interface::TablesServicePort;
 use ryo_tree::locate::interface::LocateServicePort;
 use ryo_tree::trees::interface::TreesServicePort;
 use std::sync::Arc;
+use std::sync::OnceLock;
 
 /// Build the unified query workflow bound to caller-selected engine, language, and loader
 /// services, pure-data adapter selections, optional refusal/heading callbacks, and instruments.
@@ -153,9 +164,9 @@ pub fn new<
     Hd,
     I,
 >(
-    wiring: QueryWiring<Visit, Lend, Openers, Population, Dictionaries, Language, Load, Snapshots>,
-    cross_file: QueryCrossFileWiring<A, Transfer, Collect, Frame, Readers>,
-    evaluate: QueryEvaluateWiring<
+    wiring: Inputs<Visit, Lend, Openers, Population, Dictionaries, Language, Load, Snapshots>,
+    cross_wiring: TransferInputs<A, Transfer, Collect, Frame, Readers>,
+    evaluate: EvaluatorInputs<
         Stores,
         EvalFrame,
         Validation,
@@ -206,61 +217,54 @@ where
 {
     let memory_probe = build_memory_probe(config.memory, kit.clone());
     let budget = budget_factory::new(memory_probe.memory, memory_probe.limit, kit.clone());
-    let evaluate_svc = evaluate_factory::new(
-        evaluate.services,
-        evaluate.completeness,
-        evaluate.locate,
+    let evaluate = evaluate_factory::new(
+        evaluate.engine.services,
+        evaluate.engine.completeness,
+        evaluate.source.locate,
         budget.clone(),
         kit.clone(),
-        wiring.dictionaries.clone(),
-        evaluate.trees,
+        wiring.programs.languages.dictionaries.clone(),
+        evaluate.source.trees,
     );
     let cross_file_workers = CrossFileWorkers {
-        stores: cross_file.stores,
-        carry: cross_file.carry,
-        project_collect: cross_file.project_collect,
-        framing: cross_file.framing,
-        evaluate: evaluate_svc,
-        last_reader: cross_file.last_reader,
+        stores: cross_wiring.transfer.stores,
+        carry: cross_wiring.transfer.carry,
+        project_collect: cross_wiring.projects.project_collect,
+        framing: cross_wiring.projects.readers.framing,
+        evaluate,
+        last_reader: cross_wiring.projects.readers.last_reader,
     };
     let scheduler = build_scheduler(config.scheduler, kit.clone());
-    let spread_cap = match config.closed_workers {
-        ClosedWorkersLimit::Capped(workers) => {
-            ShardCap::Max(ShardCount::from(workers.0.max(1_u32)))
-        }
-        ClosedWorkersLimit::SchedulerWidth => ShardCap::Unlimited,
-    };
-    let spread = spread_factory::new(scheduler.clone(), spread_cap, kit.clone());
-    let cross_file_svc = ryo_engine::cross_file::factory::new(
-        wiring.population,
+    let spread = spread_factory::new(
+        scheduler.clone(),
+        ShardCap::from(config.closed_workers),
+        kit.clone(),
+    );
+    let cross_file = ryo_engine::cross_file::factory::new(
+        wiring.files.sources.population,
         cross_file_workers,
-        wiring.dictionaries,
+        wiring.programs.languages.dictionaries,
         spread,
         kit.clone(),
     );
     let route = route_factory::new::<Stores, Population::Population, Visit::Locate, Openers, I>(
-        wiring.openers,
+        wiring.files.sources.openers,
         kit.clone(),
     );
     let scan = ryo_engine::factory::new(
         ryo_engine::demand::factory::new(kit.clone()),
-        wiring.visit,
-        wiring.lend,
+        wiring.files.workers.visit,
+        wiring.files.workers.lend,
         route.scan_family(),
         kit.clone(),
     );
     let load = build_load_adapter(
-        wiring.load,
-        wiring.snapshots,
+        wiring.programs.packs.load,
+        wiring.programs.packs.snapshots,
         PackCachePolicy::from(config.pack_cache),
         kit.clone(),
     );
-    let refusal = match refusal {
-        RefusalSelection::Unspanned => SelectedRefusal::Port(unspanned_refusal::new(kit.clone())),
-        RefusalSelection::Custom(explain_refusal) => {
-            SelectedRefusal::Custom(wrap_custom_refusal(explain_refusal))
-        }
-    };
+    let refusal = select_refusal(refusal, kit.clone());
     let headings = match headings {
         QueryHeadingsSelection::Empty => SelectedHeadings::Port(empty_headings::new(kit.clone())),
         QueryHeadingsSelection::Custom(resolve_headings) => {
@@ -269,26 +273,33 @@ where
     };
     let domain = build_pipeline_domain(route, kit.clone());
     let core = CorePipelineParts {
-        scan,
-        cross_file: cross_file_svc,
-        language: wiring.language,
-        load,
-        path_globs: globset_globs::new(kit.clone()),
+        engines: Engines { scan, cross_file },
+        rules: RuleSelection {
+            language: wiring.programs.languages.language,
+            loading: Loading {
+                load,
+                path_globs: globset_globs::new(kit.clone()),
+            },
+        },
     };
     let corpus = Arc::new(build_corpus(config.corpus, kit.clone()));
     let observer_host = slot_observer_factory::new(
         Arc::clone(&corpus),
-        Arc::clone(&domain.answer_codec),
+        Arc::clone(&domain.admission.keys.answer_codec),
         kit.clone(),
     );
     let storage = SelectedStorage {
-        corpus,
-        observer_host,
+        inventory: Inventory {
+            corpus,
+            observer_host,
+        },
         cache: build_cache(config.cache, kit.clone()),
     };
     let runtime = SelectedRuntime {
-        session_report: build_session_report(config.session_report, kit.clone()),
-        refusal,
+        reporting: Reporting {
+            session_report: build_session_report(config.session_report, kit.clone()),
+            refusal,
+        },
         scheduler,
     };
     let pipeline = pipeline_factory::new(
@@ -313,13 +324,10 @@ struct ConfiguredMemory<M> {
 }
 
 /// Builds the selected scheduler adapter bundle.
-fn build_scheduler<I>(
+fn build_scheduler(
     selection: SchedulerSelection,
-    kit: I,
-) -> SelectedScheduler<Arc<impl SchedulerOutboundPort>, Arc<impl SchedulerOutboundPort>>
-where
-    I: Instruments,
-{
+    kit: impl Instruments,
+) -> SelectedScheduler<Arc<impl SchedulerOutboundPort>, Arc<impl SchedulerOutboundPort>> {
     match selection {
         SchedulerSelection::Sequential => {
             SelectedScheduler::Sequential(Arc::new(sequential_scheduler::new(kit)))
@@ -334,13 +342,10 @@ where
 }
 
 /// Builds the selected corpus adapter bundle.
-fn build_corpus<I>(
+fn build_corpus(
     selection: CorpusSelection,
-    kit: I,
-) -> SelectedCorpus<impl CorpusOutboundPort, impl CorpusOutboundPort>
-where
-    I: Instruments,
-{
+    kit: impl Instruments,
+) -> SelectedCorpus<impl CorpusOutboundPort, impl CorpusOutboundPort> {
     match selection {
         CorpusSelection::Disk {
             root,
@@ -373,54 +378,26 @@ where
 }
 
 /// Builds the selected cache adapter bundle.
-fn build_cache<I>(
+fn build_cache(
     selection: CacheSelection,
-    kit: I,
-) -> SelectedCache<impl CacheOutboundPort, impl CacheOutboundPort, impl CacheOutboundPort>
-where
-    I: Instruments,
-{
-    match selection {
-        CacheSelection::Discard => SelectedCache::Discard(discard_cache::new(kit)),
-        CacheSelection::Memory => SelectedCache::Memory(memory_cache::new(kit)),
-        CacheSelection::FileRunning { directory } => SelectedCache::File(file_cache::new(
-            CacheLocation {
-                directory: CacheDirectory(directory),
-                build: CacheBuild::Running,
-            },
-            kit,
-        )),
-        CacheSelection::FileExplicit { directory, build } => SelectedCache::File(file_cache::new(
-            CacheLocation {
-                directory: CacheDirectory(directory),
-                build: CacheBuild::Explicit(BuildIdentity::from(build.0)),
-            },
-            kit,
-        )),
-        CacheSelection::FileUnavailable { directory, failure } => {
-            SelectedCache::File(file_cache::new(
-                CacheLocation {
-                    directory: CacheDirectory(directory),
-                    build: CacheBuild::Unavailable(CacheFailure::from(failure.0)),
-                },
-                kit,
-            ))
-        }
+    kit: impl Instruments,
+) -> SelectedCache<impl CacheOutboundPort, impl CacheOutboundPort, impl CacheOutboundPort> {
+    match CachePolicy::from(selection) {
+        CachePolicy::Discard => SelectedCache::Discard(discard_cache::new(kit)),
+        CachePolicy::Memory => SelectedCache::Memory(memory_cache::new(kit)),
+        CachePolicy::File(location) => SelectedCache::File(file_cache::new(location, kit)),
     }
 }
 
 /// Builds the selected session-report adapter bundle.
-fn build_session_report<I>(
+fn build_session_report(
     selection: SessionReportSelection,
-    kit: I,
+    kit: impl Instruments,
 ) -> SelectedSessionReport<
     impl SessionReportOutboundPort,
     impl SessionReportOutboundPort,
     impl SessionReportOutboundPort,
->
-where
-    I: Instruments,
-{
+> {
     match selection {
         SessionReportSelection::Off => SelectedSessionReport::Off(off_session_report::new(kit)),
         SessionReportSelection::CheckSessionLine => {
@@ -433,43 +410,18 @@ where
 }
 
 /// Builds the single memory probe and effective limit shared across all query operations.
-fn build_memory_probe<I>(
+fn build_memory_probe(
     selection: MemorySelection,
-    kit: I,
-) -> ConfiguredMemory<impl MemoryOutboundPort>
-where
-    I: Instruments,
-{
-    match selection {
-        MemorySelection::SysinfoUnbounded => ConfiguredMemory {
-            memory: SelectedMemory::Port(sysinfo_memory::new(MemoryBudget::Unbounded, kit)),
-            limit: BudgetLimit::Fixed(MemoryBytes::from(u64::MAX)),
-        },
-        MemorySelection::SysinfoMachine => ConfiguredMemory {
-            memory: SelectedMemory::Port(sysinfo_memory::new(MemoryBudget::Machine, kit)),
-            limit: BudgetLimit::Probed,
-        },
-        MemorySelection::SysinfoBytes(bytes) => ConfiguredMemory {
-            memory: SelectedMemory::Port(sysinfo_memory::new(
-                MemoryBudget::Bytes(MemoryBytes::from(bytes.0)),
-                kit,
-            )),
-            limit: BudgetLimit::Fixed(MemoryBytes::from(bytes.0)),
-        },
-        MemorySelection::SysinfoFractionBps(bps) => ConfiguredMemory {
-            memory: SelectedMemory::Port(sysinfo_memory::new(
-                MemoryBudget::FractionOfTotal(BudgetBasisPoints::from(bps.0)),
-                kit,
-            )),
-            limit: BudgetLimit::Probed,
-        },
-        MemorySelection::Fixed { budget, resident } => ConfiguredMemory {
-            memory: SelectedMemory::Fixed {
-                budget: map_memory_reading(budget),
-                resident: map_memory_reading(resident),
-            },
-            limit: BudgetLimit::Probed,
-        },
+    kit: impl Instruments,
+) -> ConfiguredMemory<impl MemoryOutboundPort> {
+    let policy = MemoryPolicy::from(selection);
+    let memory = match policy.memory {
+        SelectedMemory::Port(budget) => SelectedMemory::Port(sysinfo_memory::new(budget, kit)),
+        SelectedMemory::Fixed { budget, resident } => SelectedMemory::Fixed { budget, resident },
+    };
+    ConfiguredMemory {
+        memory,
+        limit: policy.limit,
     }
 }
 
@@ -478,13 +430,16 @@ fn build_pipeline_domain<Rt, I>(
     route: Rt,
     kit: I,
 ) -> PipelineDomain<
-    impl AdmitServicePort,
-    Arc<impl AnswerCodecServicePort>,
-    impl KeyInputsServicePort,
-    impl BatchDecodeServicePort<Kit = I>,
-    Rt,
-    impl EnginePlanServicePort,
-    impl CatalogServicePort + Send + Sync,
+    PipelineAdmission<
+        impl AdmitServicePort,
+        ScopeKeys<Arc<impl AnswerCodecServicePort>, impl KeyInputsServicePort>,
+    >,
+    QueryPlanning<
+        Rt,
+        impl EnginePlanServicePort,
+        impl CatalogServicePort + Send + Sync,
+        impl BatchDecodeServicePort<Kit = I>,
+    >,
 >
 where
     Rt: RouteServicePort + Clone,
@@ -509,22 +464,26 @@ where
         ryo_engine::scan::concepts::catalog_snapshot::factory::new(build_catalog(kit.clone()), kit)
             .capture();
     PipelineDomain {
-        admit,
-        answer_codec,
-        key_inputs,
-        batch_decode,
-        route,
-        engine_plan,
-        catalog_snapshot,
-        catalog: cat,
+        admission: PipelineAdmission {
+            admit,
+            keys: ScopeKeys {
+                answer_codec,
+                key_inputs,
+            },
+        },
+        planning: Planning {
+            routing: PipelineRouting { route, engine_plan },
+            answers: PipelineAnswers {
+                catalog: cat,
+                batch_decode,
+                catalog_snapshot,
+            },
+        },
     }
 }
 
 /// Builds the static relation catalog bound to `kit`.
-fn build_catalog<I>(kit: I) -> impl CatalogServicePort + Send + Sync
-where
-    I: Instruments,
-{
+fn build_catalog(kit: impl Instruments) -> impl CatalogServicePort + Send + Sync {
     let desc = ryo_relations::description::factory::new(kit.clone());
     let vocab = ryo_relations::terms::factory::new(
         kit.clone(),
@@ -569,13 +528,10 @@ where
 }
 
 /// Builds the `.ryopack` key closure locally so its mangled type carries only `<I>`.
-fn build_pack_key_fn<I>(
+fn build_pack_key_fn(
     pack_version: PackVersion,
-    kit: I,
-) -> impl Fn(&LoadBuildIdentity, &LoadGroup<'_>) -> PackKeyBytes + Send + Sync
-where
-    I: Instruments,
-{
+    kit: impl Instruments,
+) -> impl Fn(&LoadBuildIdentity, &LoadGroup<'_>) -> PackKeyBytes + Send + Sync {
     let pack_keys =
         pack_key::factory::new(build_catalog(kit.clone()), build_catalog(kit.clone()), kit);
     move |build, group| compute_outbound_group_key(&pack_keys, pack_version, build, group)
@@ -599,7 +555,7 @@ where
         programs,
     ) {
         Ok(pack) => Ok(LoadPackBytes(pack.0)),
-        Err(fault) => Err(map_pack_frame_fault(fault)),
+        Err(fault) => Err(LoadPackFault::from(fault)),
     }
 }
 
@@ -621,7 +577,7 @@ where
         PackGroupKey(key.0),
     ) {
         Ok(loaded) => Ok(loaded),
-        Err(fault) => Err(map_pack_frame_fault(fault)),
+        Err(fault) => Err(LoadPackFault::from(fault)),
     }
 }
 
@@ -635,28 +591,26 @@ where
     frame_codec_version(&codec)
 }
 
-/// Wraps a caller-supplied refusal callback without capturing outer factory type parameters.
-fn wrap_custom_refusal<Rf>(
-    explain_refusal: Rf,
-) -> impl Fn(&RyoQlQuery, &[HostedRelation]) -> Refusal + Send + Sync
+/// Bind the refusal policy before constructing the batch.
+fn select_refusal<Rf>(
+    refusal: RefusalSelection<Rf>,
+    kit: impl Instruments,
+) -> SelectedRefusal<
+    impl RefusalOutboundPort,
+    impl Fn(&RyoQlQuery, &[HostedRelation]) -> Refusal + Send + Sync,
+>
 where
     Rf: Fn(&RyoQlQuery, &[HostedRelation]) -> RefusalAttribution + Send + Sync,
 {
-    move |query: &RyoQlQuery, hosted: &[HostedRelation]| {
-        Refusal::from(explain_refusal(query, hosted))
+    match refusal {
+        RefusalSelection::Unspanned => SelectedRefusal::Port(unspanned_refusal::new(kit)),
+        RefusalSelection::Custom(explain) => {
+            SelectedRefusal::Custom(move |query: &RyoQlQuery, hosted: &[HostedRelation]| {
+                Refusal::from(explain(query, hosted))
+            })
+        }
     }
 }
-
-/// Converts one fixed memory reading from public boundary DTOs into outbound memory types.
-fn map_memory_reading(
-    reading: Result<QueryMemoryBytes, QueryDiagnostic>,
-) -> Result<MemoryBytes, MemoryFailure> {
-    match reading {
-        Ok(bytes) => Ok(MemoryBytes::from(bytes.0)),
-        Err(reason) => Err(MemoryFailure::from(reason.0)),
-    }
-}
-
 /// Wraps a `LoadServicePort` into a 1-generic closure so `LoadProgramsAdapter` stays compact.
 fn wrap_programs_loader<Load>(loader: Load) -> impl Fn(LoadRequest<'_>) -> LoadedRules + Send + Sync
 where
@@ -674,21 +628,6 @@ where
     I: Instruments,
 {
     move |snapshot| snapshots.restore_programs(snapshot)
-}
-
-/// Maps a domain `.ryopack` framing fault into its outbound load equivalent.
-const fn map_pack_frame_fault(fault: PackFrameFault) -> LoadPackFault {
-    match fault {
-        PackFrameFault::InvalidOrdinal => LoadPackFault::InvalidOrdinal,
-        PackFrameFault::SnapshotRefused => LoadPackFault::SnapshotRefused,
-        PackFrameFault::InvalidHeader => LoadPackFault::InvalidHeader,
-        PackFrameFault::Truncated => LoadPackFault::Truncated,
-        PackFrameFault::InvalidUtf8 => LoadPackFault::InvalidUtf8,
-        PackFrameFault::BuildMismatch => LoadPackFault::BuildMismatch,
-        PackFrameFault::KeyMismatch => LoadPackFault::KeyMismatch,
-        PackFrameFault::InvalidPayload => LoadPackFault::InvalidPayload,
-        PackFrameFault::InvalidDomain => LoadPackFault::InvalidDomain,
-    }
 }
 
 /// Assembles the full domain `.ryopack` frame codec wired to program snapshots.
@@ -785,3 +724,75 @@ where
 {
     F::VERSION
 }
+
+impl SchedulerSelection {
+    /// Probe the configured owner and workers.
+    ///
+    /// # Errors
+    /// Returns the selected scheduler's initialization or dispatch error.
+    pub fn verify_scheduler(self, kit: impl Instruments) -> Result<(), QueryError> {
+        SchedulerVerification::from(&build_scheduler(self, kit))
+            .0
+            .map_err(|error| Boundary::from(error).0)
+    }
+}
+
+impl CacheSelection {
+    /// Open the findings store on first use, independently of query execution.
+    #[must_use = "retain the store across requests"]
+    pub fn open(
+        self,
+        kit: impl Instruments,
+    ) -> QueryCacheStore<
+        impl Fn() -> QueryStoreResult<QueryCacheSnapshot> + Send + Sync,
+        impl Fn() -> QueryStoreResult<QueryBuildIdentity> + Send + Sync,
+        impl Fn(QueryKeptScopes) -> QueryStoreResult<QueryCacheKeepOutcome> + Send + Sync,
+    > {
+        let store = Arc::new(OnceLock::new());
+        let get = move || {
+            Arc::clone(store.get_or_init(|| Arc::new(build_cache(self.clone(), kit.clone()))))
+        };
+        let read = get.clone();
+        let identify = get.clone();
+        QueryStore {
+            lookup: QueryLookup {
+                read: move || {
+                    let cache = read();
+                    Boundary::from((cache.persistence(), cache.read())).0
+                },
+                identity: move || Boundary::from(identify().build_identity()).0,
+            },
+            keep: move |scopes: QueryKeptScopes| {
+                let cache = get();
+                Boundary::from((cache.persistence(), cache.keep(&Kept::from(scopes.0)))).0
+            },
+        }
+    }
+}
+
+/// Routing, catalog, and answer services shared across a session.
+type QueryPlanning<R, E, C, D> = Planning<PipelineRouting<R, E>, PipelineAnswers<C, D>>;
+
+/// Fallible response from the selected store.
+type QueryStoreResult<T> = Result<T, QueryError>;
+
+/// Typed operations over a single lazily opened findings store.
+type QueryCacheStore<R, B, W> = QueryStore<QueryLookup<R, B>, W>;
+
+/// Caller-selected services used by the query factory.
+type Inputs<V, L, O, P, D, G, C, S> = QueryWiring<
+    QueryFiles<QueryWorkersSetup<V, L>, QuerySources<O, P>>,
+    QueryPrograms<QueryLanguages<D, G>, QueryPacks<C, S>>,
+>;
+
+/// Caller-selected services used by the query factory.
+type TransferInputs<A, Transfer, Collect, Frame, Readers> = QueryCrossFileWiring<
+    QueryTransfer<A, Transfer>,
+    QueryProjects<Collect, QueryReaders<Frame, Readers>>,
+>;
+
+/// Caller-selected services used by the query factory.
+type EvaluatorInputs<S, F, V, U, A, R, P, O, L, T> = QueryEvaluateWiring<
+    QueryEvaluation<EvaluationServices<S, F, V, U, A>, CompletenessParts<R, P, O>>,
+    QueryLocations<L, T>,
+>;

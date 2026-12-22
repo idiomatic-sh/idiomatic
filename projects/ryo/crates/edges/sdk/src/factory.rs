@@ -10,7 +10,7 @@ use crate::domain::catalog::types::{
     RelationDescription, RelationLookup as CatalogRelationLookup, RelationReading,
     RelationSummaries, RelationSummary,
 };
-use crate::domain::language::types::WorkerFactories;
+use crate::domain::language::types::{WorkerFactories, WorkerNames};
 use crate::query::{
     CacheAdapter, CacheEntryServicePort, LanguageRegistrations, ReportAdapter,
     ReportEntryServicePort, Validator,
@@ -47,20 +47,13 @@ use core::convert::Infallible;
 use core::fmt::{Debug, Formatter, Result as FmtResult};
 use core::marker::PhantomData;
 use instrumentation::{Instruments, Off};
-use ryo_engine::answers::interface::AnswersServicePort;
 use ryo_engine::answers::types::RowKeeping;
-use ryo_engine::completeness::interface::CompletenessServicePort;
 use ryo_engine::completeness::types::CompletenessParts;
-use ryo_engine::cross_file::concepts::carry::interface::CarryServicePort;
 use ryo_engine::cross_file::concepts::evaluate::types::EvaluationServices;
-use ryo_engine::cross_file::concepts::framing::interface::FramingServicePort;
-use ryo_engine::cross_file::concepts::last_reader::interface::LastReaderServicePort;
 use ryo_engine::cross_file::concepts::population::interface::PopulationServicePort;
 use ryo_engine::cross_file::concepts::population::types::{PopulationParts, ProjectSourceParts};
 use ryo_engine::cross_file::concepts::project_collect::interface::ProjectCollectServicePort;
 use ryo_engine::cross_file::concepts::project_writing::interface::ProjectWritingServicePort;
-use ryo_engine::cross_file::concepts::readiness::interface::ReadinessServicePort;
-use ryo_engine::cross_file::concepts::repeats::interface::RepeatsServicePort;
 use ryo_engine::cross_file::concepts::{
     carry, framing, joined, last_reader, packing, population, project_collect, project_writing,
     readiness, repeats,
@@ -202,8 +195,10 @@ use ryo_query::inbound::use_cases::query::types::{
     BatchQueryRequest, CacheSelection, ClosedWorkersLimit, CorpusSelection, EmptyHeadings,
     MemorySelection, PackCacheSelection, QueryBatchReport, QueryBuildIdentity,
     QueryCacheKeepOutcome, QueryCacheSnapshot, QueryConfig, QueryCrossFileWiring, QueryDiagnostic,
-    QueryEvaluateWiring, QueryHeadingsSelection, QueryReport as CoreQueryReport, QueryWiring,
-    QueryWorkers, RefusalAttribution, RefusalSelection, RunReport as CoreRunReport,
+    QueryEvaluateWiring, QueryEvaluation, QueryFiles, QueryHeadingsSelection, QueryLanguages,
+    QueryLocations, QueryPacks, QueryPrograms, QueryProjects, QueryReaders,
+    QueryReport as CoreQueryReport, QuerySources, QueryTransfer, QueryWiring, QueryWorkers,
+    QueryWorkersSetup, RefusalAttribution, RefusalSelection, RunReport as CoreRunReport,
     RunRequest as CoreRunRequest, SchedulerSelection, SessionReportOutput, SessionReportSelection,
     UnclaimedFiles,
 };
@@ -256,7 +251,6 @@ use ryo_table::table::types::{CellKind, ColumnName, Count, NameText};
 use ryo_table::tables::interface::TablesServicePort;
 use ryo_table::tables::types::WorkerShare;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
-use ryo_tree::locate::interface::LocateServicePort;
 use ryo_tree::tree_lookup::interface::TreeLookupServicePort;
 use ryo_tree::tree_read::types::KindBits;
 use ryo_tree::trees::interface::TreesServicePort;
@@ -288,13 +282,12 @@ impl Validator<()> {
     /// with both names imported from `ryo::query`.
     #[must_use = "invoke validate() on the constructed Validator"]
     pub fn new<W, P>(
-        languages: LanguageRegistrations<
+        languages: RegisteredLanguages<
             Off,
-            impl InternServicePort<Instruments = Off>,
             impl TreesServicePort,
+            impl InternServicePort<Instruments = Off>,
             impl SymbolTableServicePort + Clone + Send + Sync + 'static,
-            W,
-            P,
+            LanguageConnection<W, P>,
         >,
     ) -> Validator<impl ValidateEntryServicePort>
     where
@@ -308,13 +301,12 @@ impl Validator<()> {
     /// on the registration bundle's kit.
     #[must_use = "invoke validate() on the constructed Validator"]
     pub fn instrumented<I, W, P>(
-        languages: LanguageRegistrations<
+        languages: RegisteredLanguages<
             I,
-            impl InternServicePort<Instruments = I>,
             impl TreesServicePort,
+            impl InternServicePort<Instruments = I>,
             impl SymbolTableServicePort + Clone + Send + Sync + 'static,
-            W,
-            P,
+            LanguageConnection<W, P>,
         >,
     ) -> Validator<impl ValidateEntryServicePort>
     where
@@ -322,7 +314,7 @@ impl Validator<()> {
         W: WalkEngineServicePort + 'static,
         P: LinkedServicePort + 'static,
     {
-        let kit = languages.kit;
+        let kit = languages.provider.kit;
         let check = checker(syntax(kit.clone()), kit.clone());
         let lower = lowering(kit.clone());
         let linked = Languages(languages.connections);
@@ -343,13 +335,12 @@ impl Validator<()> {
 impl LanguageRegistrations<()> {
     /// Start an empty language registration bundle with silent instrumentation.
     #[must_use = "register providers and pass this bundle to an SDK entry"]
-    pub fn new() -> LanguageRegistrations<
+    pub fn new() -> RegisteredLanguages<
         Off,
-        impl InternServicePort<Instruments = Off>,
         impl TreesServicePort,
+        impl InternServicePort<Instruments = Off>,
         impl SymbolTableServicePort + Clone + Send + Sync + 'static,
-        impl WalkEngineServicePort + 'static,
-        impl LinkedServicePort + 'static,
+        LanguageConnection<impl WalkEngineServicePort + 'static, impl LinkedServicePort + 'static>,
     > {
         Self::instrumented(Off)
     }
@@ -362,12 +353,17 @@ impl LanguageRegistrations<()> {
     pub fn instrumented<K>(
         kit: K,
     ) -> LanguageRegistrations<
-        K,
-        impl InternServicePort<Instruments = K>,
-        impl TreesServicePort,
-        impl SymbolTableServicePort + Clone + Send + Sync + 'static,
-        impl WalkEngineServicePort + 'static,
-        impl LinkedServicePort + 'static,
+        ProviderWiring<
+            K,
+            WorkerFactories<
+                impl TreesServicePort,
+                WorkerNames<
+                    impl InternServicePort<Instruments = K>,
+                    impl SymbolTableServicePort + Clone + Send + Sync + 'static,
+                >,
+            >,
+        >,
+        LanguageConnection<impl WalkEngineServicePort + 'static, impl LinkedServicePort + 'static>,
     >
     where
         K: Instruments,
@@ -376,12 +372,16 @@ impl LanguageRegistrations<()> {
         let trees = build_trees(kit.clone());
         let symbols = build_symbol_table(kit.clone());
         LanguageRegistrations {
-            workers: WorkerFactories {
-                dictionaries,
-                trees,
-                symbols,
+            provider: ProviderWiring {
+                workers: WorkerFactories {
+                    names: WorkerNames {
+                        dictionaries,
+                        symbols,
+                    },
+                    trees,
+                },
+                kit,
             },
-            kit,
             connections: empty_connections(),
         }
     }
@@ -390,7 +390,7 @@ impl LanguageRegistrations<()> {
 /// Outcome of appending one statically typed language registration to [`LanguageRegistrations`].
 type Registered<K, Words, Trees, Syms, W, P> = Result<
     (
-        LanguageRegistrations<K, Words, Trees, Syms, W, P>,
+        RegisteredLanguages<K, Trees, Words, Syms, LanguageConnection<W, P>>,
         LanguageNumber,
     ),
     RegistrationError,
@@ -400,13 +400,13 @@ type Registered<K, Words, Trees, Syms, W, P> = Result<
 /// [`LanguageRegistrations`].
 type RegisteredMany<K, Words, Trees, Syms, W, P> = Result<
     (
-        LanguageRegistrations<K, Words, Trees, Syms, W, P>,
+        RegisteredLanguages<K, Trees, Words, Syms, LanguageConnection<W, P>>,
         Vec<LanguageNumber>,
     ),
     RegistrationError,
 >;
 
-impl<K, Words, Trees, Syms> ProviderWiring<K, Words, Trees, Syms>
+impl<K, Words, Trees, Syms> ProviderWiring<K, WorkerFactories<Trees, WorkerNames<Words, Syms>>>
 where
     K: Instruments,
     Words: InternServicePort<Instruments = K>,
@@ -422,19 +422,19 @@ where
     /// Returns the registration bundle's hoisted dictionary interning service.
     #[must_use = "pass or clone the shared dictionary service for provider wiring"]
     pub const fn dictionaries(&self) -> &Words {
-        &self.dictionaries
+        &self.workers.names.dictionaries
     }
 
     /// Returns the registration bundle's hoisted syntax tree service.
     #[must_use = "read the shared tree lookup or pass trees into provider wiring"]
     pub const fn trees(&self) -> &Trees {
-        &self.trees
+        &self.workers.trees
     }
 
     /// Returns the registration bundle's hoisted symbol table service.
     #[must_use = "use or clone the shared symbol table service for provider wiring"]
     pub const fn symbols(&self) -> &Syms {
-        &self.symbols
+        &self.workers.names.symbols
     }
 
     /// Builds a relation cells encoder bound to this bundle's instrumentation kit.
@@ -477,12 +477,12 @@ where
         &self,
     ) -> impl RegistrarServicePort<Trees = Trees> + 'static + use<K, Words, Trees, Syms> {
         let tokens = ryo_language::author::concepts::token_words::factory::new(
-            self.symbols.clone(),
+            self.workers.names.symbols.clone(),
             self.kit.clone(),
         );
         ryo_language::walk::concepts::registrar::factory::new(
             tokens,
-            self.trees.clone(),
+            self.workers.trees.clone(),
             self.kit.clone(),
         )
     }
@@ -534,11 +534,14 @@ where
     > {
         let terms = build_terms(self.kit.clone());
         TextRoles {
-            dictionaries: self.dictionaries.clone(),
-            lookup: self.trees.lookup().clone(),
+            dictionaries: self.workers.names.dictionaries.clone(),
+            lookup: self.workers.trees.lookup().clone(),
             cells: ryo_relations::cells::factory::new(self.kit.clone()),
             source: build_source_trees(self.kit.clone()),
-            diagnostics: build_diagnostics(self.kit.clone(), self.dictionaries.clone()),
+            diagnostics: build_diagnostics(
+                self.kit.clone(),
+                self.workers.names.dictionaries.clone(),
+            ),
             relations: TargetRoles {
                 targets: targets::factory::new(self.kit.clone()),
                 unknown_symbol: move |reason| terms.unknown_symbol(reason),
@@ -559,11 +562,14 @@ where
         impl TermsServicePort + Clone + Send + Sync + 'static + use<K, Words, Trees, Syms>,
     > {
         TextRoles {
-            dictionaries: self.dictionaries.clone(),
-            lookup: self.trees.lookup().clone(),
+            dictionaries: self.workers.names.dictionaries.clone(),
+            lookup: self.workers.trees.lookup().clone(),
             cells: ryo_relations::cells::factory::new(self.kit.clone()),
             source: build_source_trees(self.kit.clone()),
-            diagnostics: build_diagnostics(self.kit.clone(), self.dictionaries.clone()),
+            diagnostics: build_diagnostics(
+                self.kit.clone(),
+                self.workers.names.dictionaries.clone(),
+            ),
             relations: build_terms(self.kit.clone()),
         }
     }
@@ -584,11 +590,14 @@ where
         >,
     > {
         TextRoles {
-            dictionaries: self.dictionaries.clone(),
-            lookup: self.trees.lookup().clone(),
+            dictionaries: self.workers.names.dictionaries.clone(),
+            lookup: self.workers.trees.lookup().clone(),
             cells: ryo_relations::cells::factory::new(self.kit.clone()),
             source: build_source_trees(self.kit.clone()),
-            diagnostics: build_diagnostics(self.kit.clone(), self.dictionaries.clone()),
+            diagnostics: build_diagnostics(
+                self.kit.clone(),
+                self.workers.names.dictionaries.clone(),
+            ),
             relations: BaseRoles {
                 links: targets::factory::new(self.kit.clone()),
                 base: targets::factory::new(self.kit.clone()),
@@ -609,11 +618,14 @@ where
         impl DecodedServicePort + Clone + Send + Sync + 'static + use<K, Words, Trees, Syms>,
     > {
         TextRoles {
-            dictionaries: self.dictionaries.clone(),
-            lookup: self.trees.lookup().clone(),
+            dictionaries: self.workers.names.dictionaries.clone(),
+            lookup: self.workers.trees.lookup().clone(),
             cells: ryo_relations::cells::factory::new(self.kit.clone()),
             source: build_source_trees(self.kit.clone()),
-            diagnostics: build_diagnostics(self.kit.clone(), self.dictionaries.clone()),
+            diagnostics: build_diagnostics(
+                self.kit.clone(),
+                self.workers.names.dictionaries.clone(),
+            ),
             relations: decoded::factory::new(self.kit.clone()),
         }
     }
@@ -631,11 +643,14 @@ where
         impl TargetsServicePort + Clone + Send + Sync + 'static + use<K, Words, Trees, Syms>,
     > {
         TextRoles {
-            dictionaries: self.dictionaries.clone(),
-            lookup: self.trees.lookup().clone(),
+            dictionaries: self.workers.names.dictionaries.clone(),
+            lookup: self.workers.trees.lookup().clone(),
             cells: ryo_relations::cells::factory::new(self.kit.clone()),
             source: build_source_trees(self.kit.clone()),
-            diagnostics: build_diagnostics(self.kit.clone(), self.dictionaries.clone()),
+            diagnostics: build_diagnostics(
+                self.kit.clone(),
+                self.workers.names.dictionaries.clone(),
+            ),
             relations: targets::factory::new(self.kit.clone()),
         }
     }
@@ -660,14 +675,17 @@ where
         S: Clone + Send + Sync + 'static,
     {
         TextRoles {
-            dictionaries: self.dictionaries.clone(),
-            lookup: self.trees.lookup().clone(),
+            dictionaries: self.workers.names.dictionaries.clone(),
+            lookup: self.workers.trees.lookup().clone(),
             cells: ryo_relations::cells::factory::new(self.kit.clone()),
             source: ReaderRoles {
                 terms: build_terms(self.kit.clone()),
                 selector: ryo_language::walk::factory::new(self.kit.clone()),
             },
-            diagnostics: build_diagnostics(self.kit.clone(), self.dictionaries.clone()),
+            diagnostics: build_diagnostics(
+                self.kit.clone(),
+                self.workers.names.dictionaries.clone(),
+            ),
             relations: settings,
         }
     }
@@ -697,8 +715,8 @@ where
         let syms = symbol_table::factory::new(build_terms(self.kit.clone()), self.kit.clone());
         let shared_keys = keys::factory::new(self.kit.clone());
         TextRoles {
-            dictionaries: self.dictionaries.clone(),
-            lookup: self.trees.lookup().clone(),
+            dictionaries: self.workers.names.dictionaries.clone(),
+            lookup: self.workers.trees.lookup().clone(),
             cells: ryo_relations::cells::factory::new(self.kit.clone()),
             source: (),
             diagnostics: (),
@@ -728,11 +746,14 @@ where
         (),
     > {
         TextRoles {
-            dictionaries: self.dictionaries.clone(),
-            lookup: self.trees.lookup().clone(),
+            dictionaries: self.workers.names.dictionaries.clone(),
+            lookup: self.workers.trees.lookup().clone(),
             cells: ryo_relations::cells::factory::new(self.kit.clone()),
             source: build_source_trees(self.kit.clone()),
-            diagnostics: build_diagnostics(self.kit.clone(), self.dictionaries.clone()),
+            diagnostics: build_diagnostics(
+                self.kit.clone(),
+                self.workers.names.dictionaries.clone(),
+            ),
             relations: (),
         }
     }
@@ -756,11 +777,14 @@ where
         >,
     > {
         TextRoles {
-            dictionaries: self.dictionaries.clone(),
-            lookup: self.trees.lookup().clone(),
+            dictionaries: self.workers.names.dictionaries.clone(),
+            lookup: self.workers.trees.lookup().clone(),
             cells: ryo_relations::cells::factory::new(self.kit.clone()),
             source: build_source_trees(self.kit.clone()),
-            diagnostics: build_diagnostics(self.kit.clone(), self.dictionaries.clone()),
+            diagnostics: build_diagnostics(
+                self.kit.clone(),
+                self.workers.names.dictionaries.clone(),
+            ),
             relations: FlowRoles {
                 terms: build_terms(self.kit.clone()),
                 flow_words: flow::factory::new(self.kit.clone()),
@@ -772,7 +796,7 @@ where
     }
 }
 
-impl<K, Words, Trees, Syms> ProviderWiring<K, Words, Trees, Syms>
+impl<K, Words, Trees, Syms> ProviderWiring<K, WorkerFactories<Trees, WorkerNames<Words, Syms>>>
 where
     Words: Clone,
     Trees: Clone,
@@ -783,9 +807,7 @@ where
     pub fn with_kit(&self, kit: K) -> Self {
         Self {
             kit,
-            dictionaries: self.dictionaries.clone(),
-            trees: self.trees.clone(),
-            symbols: self.symbols.clone(),
+            workers: self.workers.clone(),
         }
     }
 }
@@ -820,7 +842,7 @@ where
 /// Validates and appends `incoming` connections onto `registrations`, lifting existing and new
 /// walk/project engines into static [`EitherWalkService`] / [`EitherProjectService`] dispatch.
 fn append_connections<K, Words, Trees, Syms, W, P, W2, P2>(
-    registrations: LanguageRegistrations<K, Words, Trees, Syms, W, P>,
+    registrations: RegisteredLanguages<K, Trees, Words, Syms, LanguageConnection<W, P>>,
     incoming: Vec<LanguageConnection<W2, P2>>,
 ) -> RegisteredMany<K, Words, Trees, Syms, EitherWalkService<W, W2>, EitherProjectService<P, P2>>
 where
@@ -858,7 +880,7 @@ where
         let lifted = ryo_language::connection::factory::new(
             EitherWalkService::First(Arc::clone(&reg.walk)),
             EitherProjectService::First(Arc::clone(&reg.project)),
-            registrations.kit.clone(),
+            registrations.provider.kit.clone(),
         )
         .connect(reg.identity.name.clone(), reg.identity.build.clone());
         connections.push(lifted);
@@ -868,22 +890,22 @@ where
         let lifted = ryo_language::connection::factory::new(
             EitherWalkService::Second(Arc::clone(&reg.walk)),
             EitherProjectService::Second(Arc::clone(&reg.project)),
-            registrations.kit.clone(),
+            registrations.provider.kit.clone(),
         )
         .connect(reg.identity.name.clone(), reg.identity.build.clone());
         connections.push(lifted);
     }
     Ok((
         LanguageRegistrations {
-            kit: registrations.kit,
-            workers: registrations.workers,
+            provider: registrations.provider,
             connections,
         },
         numbers,
     ))
 }
 
-impl<K, Words, Trees, Syms, W, P> LanguageRegistrations<K, Words, Trees, Syms, W, P>
+impl<K, Words, Trees, Syms, W, P>
+    RegisteredLanguages<K, Trees, Words, Syms, LanguageConnection<W, P>>
 where
     K: Instruments,
     Words: InternServicePort<Instruments = K>,
@@ -921,39 +943,47 @@ where
         MW: FnOnce(&K, &Words) -> F,
         MP: FnOnce(&K) -> Pr,
     {
-        let worker_factory = make_worker(&self.kit, &self.workers.dictionaries);
-        let author =
-            ryo_language::author::factory::new(self.workers.dictionaries.clone(), self.kit.clone());
-        let checked = CheckedVocabulary::try_from((worker_factory, author, &self.kit))?;
-        let tokens = ryo_language::author::concepts::token_words::factory::new(
-            self.workers.symbols.clone(),
-            self.kit.clone(),
+        let worker_factory = make_worker(
+            &self.provider.kit,
+            &self.provider.workers.names.dictionaries,
         );
-        let cells = ryo_relations::cells::factory::new(self.kit.clone());
+        let author = ryo_language::author::factory::new(
+            self.provider.workers.names.dictionaries.clone(),
+            self.provider.kit.clone(),
+        );
+        let checked = CheckedVocabulary::try_from((worker_factory, author, &self.provider.kit))?;
+        let tokens = ryo_language::author::concepts::token_words::factory::new(
+            self.provider.workers.names.symbols.clone(),
+            self.provider.kit.clone(),
+        );
+        let cells = ryo_relations::cells::factory::new(self.provider.kit.clone());
         let writers = ryo_language::connection::concepts::filler_writer::factory::new(
             cells,
-            self.kit.clone(),
+            self.provider.kit.clone(),
         );
-        let facts =
-            ryo_language::connection::concepts::facts::factory::new(writers, self.kit.clone());
+        let facts = ryo_language::connection::concepts::facts::factory::new(
+            writers,
+            self.provider.kit.clone(),
+        );
         let visits = ryo_language::connection::concepts::parsed_file_visit::factory::new(
             facts,
-            self.kit.clone(),
+            self.provider.kit.clone(),
         );
         let walk = ryo_language::walk::concepts::numbered::factory::new(
             checked,
             ReaderParts {
                 tokens,
-                trees: self.workers.trees.clone(),
+                trees: self.provider.workers.trees.clone(),
                 visits,
             },
-            self.kit.clone(),
-            build_catalog(self.kit.clone()),
-            build_description(self.kit.clone()),
+            self.provider.kit.clone(),
+            build_catalog(self.provider.kit.clone()),
+            build_description(self.provider.kit.clone()),
         );
-        let project = make_project(&self.kit);
-        let connection = ryo_language::connection::factory::new(walk, project, self.kit.clone())
-            .connect(name, build);
+        let project = make_project(&self.provider.kit);
+        let connection =
+            ryo_language::connection::factory::new(walk, project, self.provider.kit.clone())
+                .connect(name, build);
         let (registrations, numbers) = append_connections(self, vec![connection])?;
         let number = numbers
             .into_iter()
@@ -986,15 +1016,10 @@ where
         W2: WalkEngineServicePort + 'static,
         P2: LinkedServicePort + 'static,
         B: FnOnce(
-            ProviderWiring<K, Words, Trees, Syms>,
+            ProviderWiring<K, WorkerFactories<Trees, WorkerNames<Words, Syms>>>,
         ) -> Result<Vec<LanguageConnection<W2, P2>>, FixedNamesError>,
     {
-        let wiring = ProviderWiring {
-            kit: self.kit.clone(),
-            dictionaries: self.workers.dictionaries.clone(),
-            trees: self.workers.trees.clone(),
-            symbols: self.workers.symbols.clone(),
-        };
+        let wiring = self.provider.clone();
         let incoming = build(wiring)?;
         append_connections(self, incoming)
     }
@@ -1022,7 +1047,7 @@ where
         W2: WalkEngineServicePort + 'static,
         P2: LinkedServicePort + 'static,
         B: FnOnce(
-            ProviderWiring<K, Words, Trees, Syms>,
+            ProviderWiring<K, WorkerFactories<Trees, WorkerNames<Words, Syms>>>,
         ) -> Result<LanguageConnection<W2, P2>, FixedNamesError>,
     {
         let (registrations, numbers) =
@@ -1118,11 +1143,27 @@ impl CacheAdapter<()> {
     where
         I: Instruments,
     {
-        let workflow =
-            build_minimal_workflow(CacheSelection::Discard, SchedulerSelection::Sequential, kit);
-        CacheAdapter {
-            entry: cache_composition::build(CacheStoreSpec::Discard, workflow, Off),
-        }
+        Self::for_run(LinterCache::Off, kit)
+    }
+
+    /// Bind a caller-selected retention policy without changing the linter type.
+    #[must_use = "pass the store into the linter"]
+    pub fn for_run(
+        cache: LinterCache,
+        kit: impl Instruments,
+    ) -> CacheAdapter<impl CacheEntryServicePort> {
+        let spec = match cache {
+            LinterCache::Off => CacheStoreSpec::Discard,
+            LinterCache::Memory => CacheStoreSpec::Memory,
+            LinterCache::At(directory) => CacheStoreSpec::File {
+                connections: cache_connections::connect(),
+                location: CacheLocation::from(CacheSettingsSchema {
+                    directory: directory.0,
+                    build: CacheBuild::Running,
+                }),
+            },
+        };
+        open_store(spec, kit)
     }
 
     /// Returns an in-process store that reuses findings across repeated rounds on one `Linter`.
@@ -1137,14 +1178,7 @@ impl CacheAdapter<()> {
     where
         I: Instruments,
     {
-        let workflow = build_minimal_workflow(
-            CacheSelection::Memory,
-            SchedulerSelection::Sequential,
-            kit.clone(),
-        );
-        CacheAdapter {
-            entry: cache_composition::build(CacheStoreSpec::Memory, workflow, kit),
-        }
+        Self::for_run(LinterCache::Memory, kit)
     }
 
     /// Returns a persistent store at `directory` scoped to the running binary's build identity.
@@ -1159,10 +1193,11 @@ impl CacheAdapter<()> {
     where
         I: Instruments,
     {
-        Self::at_with_build(directory, CacheBuild::Running, kit)
+        Self::for_run(LinterCache::At(directory.into()), kit)
     }
 
     /// Resolve the build and directory once for both findings and pack storage.
+    #[cfg(test)]
     pub(crate) fn at_with_build(
         directory: PathBuf,
         build: CacheBuild,
@@ -1174,17 +1209,7 @@ impl CacheAdapter<()> {
             connections,
             location,
         };
-        let selection = spec.cache_selection();
-        let workflow = LazyQueryUseCaseImpl::new(move || {
-            build_minimal_workflow(
-                selection.clone(),
-                SchedulerSelection::Sequential,
-                kit.clone(),
-            )
-        });
-        CacheAdapter {
-            entry: cache_composition::build(spec, workflow, Off),
-        }
+        open_store(spec, kit)
     }
 }
 
@@ -1263,13 +1288,12 @@ impl Linter<()> {
     /// with both names imported from `ryo::query`.
     #[must_use = "invoke lint() on the constructed Linter"]
     pub fn new<C, PK, W, P>(
-        languages: LanguageRegistrations<
+        languages: RegisteredLanguages<
             Off,
-            impl InternServicePort<Instruments = Off>,
             impl TreesServicePort,
+            impl InternServicePort<Instruments = Off>,
             impl SymbolTableServicePort + Clone + Send + Sync + 'static,
-            W,
-            P,
+            LanguageConnection<W, P>,
         >,
         pool: WorkerPool<PK>,
         cache: CacheAdapter<C>,
@@ -1292,13 +1316,12 @@ impl Linter<()> {
     /// resident-memory [`MemoryBudget`], and a silent session report sink.
     #[must_use = "invoke lint() on the constructed Linter"]
     pub fn with_memory<C, PK, W, P>(
-        languages: LanguageRegistrations<
+        languages: RegisteredLanguages<
             Off,
-            impl InternServicePort<Instruments = Off>,
             impl TreesServicePort,
+            impl InternServicePort<Instruments = Off>,
             impl SymbolTableServicePort + Clone + Send + Sync + 'static,
-            W,
-            P,
+            LanguageConnection<W, P>,
         >,
         pool: WorkerPool<PK>,
         memory: MemoryBudget,
@@ -1322,13 +1345,12 @@ impl Linter<()> {
     /// session `report` sink.
     #[must_use = "invoke lint() on the constructed Linter"]
     pub fn instrumented<C, K, PK, R, RW, W, P>(
-        languages: LanguageRegistrations<
+        languages: RegisteredLanguages<
             K,
-            impl InternServicePort<Instruments = K>,
             impl TreesServicePort,
+            impl InternServicePort<Instruments = K>,
             impl SymbolTableServicePort + Clone + Send + Sync + 'static,
-            W,
-            P,
+            LanguageConnection<W, P>,
         >,
         pool: WorkerPool<PK>,
         cache: CacheAdapter<C>,
@@ -1359,13 +1381,12 @@ impl Runner<()> {
     /// with both names imported from `ryo::query`.
     #[must_use = "invoke run() on the constructed Runner"]
     pub fn new<PK, W, P>(
-        languages: LanguageRegistrations<
+        languages: RegisteredLanguages<
             Off,
-            impl InternServicePort<Instruments = Off>,
             impl TreesServicePort,
+            impl InternServicePort<Instruments = Off>,
             impl SymbolTableServicePort + Clone + Send + Sync + 'static,
-            W,
-            P,
+            LanguageConnection<W, P>,
         >,
         pool: WorkerPool<PK>,
         memory: MemoryBudget,
@@ -1381,13 +1402,12 @@ impl Runner<()> {
     /// recording instrumentation points on the registration bundle's kit.
     #[must_use = "invoke run() on the constructed Runner"]
     pub fn instrumented<K, PK, W, P>(
-        languages: LanguageRegistrations<
+        languages: RegisteredLanguages<
             K,
-            impl InternServicePort<Instruments = K>,
             impl TreesServicePort,
+            impl InternServicePort<Instruments = K>,
             impl SymbolTableServicePort + Clone + Send + Sync + 'static,
-            W,
-            P,
+            LanguageConnection<W, P>,
         >,
         pool: WorkerPool<PK>,
         memory: MemoryBudget,
@@ -2408,150 +2428,6 @@ where
     )
 }
 
-/// Paired file-visit and file-lend services sharing hoisted worker tables and pools.
-struct VisitAndLend<V, L> {
-    /// Whole-file visit service.
-    visit: V,
-    /// Borrowed-file evaluation lend service.
-    lend: L,
-}
-
-/// Builds matching production `FileVisitServicePort` and `FileLendServicePort` collaborators
-/// sharing hoisted `stores`, `binder`, `workers`, `tbl`, and `prefix`.
-fn build_visit_and_lend<F, B, W, Tbl, Tr, Sy, Pf, I>(
-    stores: F,
-    binder: B,
-    workers: &WorkerFactories<Tr, W, Sy>,
-    tbl: Tbl,
-    prefix: Pf,
-    kit: I,
-) -> VisitAndLend<
-    impl FileVisitServicePort<F, Locate: Clone + Send + Sync> + use<F, B, W, Tbl, Tr, Sy, Pf, I>,
-    impl FileLendServicePort<F::Store, I> + use<F, B, W, Tbl, Tr, Sy, Pf, I>,
->
-where
-    F: TablesServicePort + Send + Sync + 'static,
-    B: BindServicePort + 'static,
-    W: InternServicePort<Instruments = I>,
-    Tbl: TableServicePort + 'static,
-    Tr: TreesServicePort,
-    Sy: SymbolTableServicePort + Clone + Send + Sync + 'static,
-    Pf: PrefixServicePort + 'static,
-    I: Instruments,
-{
-    let words = &workers.dictionaries;
-    let tree_svc = &workers.trees;
-    let syms = &workers.symbols;
-    let relations = file_relations::factory::new(words.clone(), tbl.clone(), kit.clone());
-    let inputs = file_inputs::factory::new(
-        relations.clone(),
-        tree_svc.lookup().clone(),
-        ryo_engine::demand::factory::new(kit.clone()),
-        kit.clone(),
-    );
-    let upfront = || upfront_fill::factory::new(inputs.clone(), kit.clone());
-    let projection = || word_projection::factory::new(words.clone(), kit.clone());
-    let groups = GroupPreparation {
-        catalog: catalog_snapshot::factory::new(build_catalog(kit.clone()), kit.clone()),
-        upfront: upfront(),
-        registrar: crossing_origins::factory::new(kit.clone()),
-    };
-    let visit_words = words.clone();
-    let visit_kit = kit.clone();
-    let visit = ryo_engine::file_visit::factory::new(
-        FilePreparation {
-            stores,
-            bind: binder,
-            prepare_screens: build_screen(words.clone(), kit.clone()),
-        },
-        tree_svc.locate(),
-        groups,
-        VocabularyResources {
-            terms: build_terms(kit.clone()),
-            dictionaries: words.clone(),
-            table: tbl,
-        },
-        relations,
-        move |store| {
-            runner_with_prefix(
-                store,
-                visit_words.clone(),
-                prefix.clone(),
-                visit_kit.clone(),
-            )
-        },
-        kit.clone(),
-    );
-    let pass = screening_pass::factory::new(
-        build_screen(words.clone(), kit.clone()),
-        syms.clone(),
-        projection(),
-        upfront(),
-        kit.clone(),
-    );
-    let eval_upfront = upfront();
-    let nodes = rule_eval::factory::new(
-        ryo_engine::answers::factory::new(kit.clone()),
-        ryo_engine::completeness::factory::new(kit.clone()),
-        operator_catalog(kit.clone()),
-        inputs,
-        kit.clone(),
-    );
-    let frontiers = outcomes::factory::new(kit.clone());
-    let dispatch = rule_dispatch::factory::new(
-        nodes,
-        frontiers,
-        crossing_origins::factory::new(kit.clone()),
-        kit.clone(),
-    );
-    let eval = evaluation::factory::new(pass, dispatch, eval_upfront, kit.clone());
-    let lend = ryo_engine::file_lend::factory::new(
-        eval,
-        fact_access::factory::new(kit.clone()),
-        syms.clone(),
-        kit,
-    );
-    VisitAndLend { visit, lend }
-}
-
-/// Unbound cross-file collaborators passed into `ryo_query::factory::new`.
-struct UnboundCrossFile<
-    Pop,
-    Stores,
-    Transfer,
-    Collect,
-    Frame,
-    Services,
-    Classifier,
-    Op,
-    Locate,
-    Trees,
-    Readers,
-> {
-    /// Cross-file project population service.
-    population: Pop,
-    /// Shared table store factory.
-    stores: Arc<Stores>,
-    /// Handover join and transfer service.
-    carry: Transfer,
-    /// Closed project input collector.
-    project_collect: Collect,
-    /// Cross-file request framing service.
-    framing: Frame,
-    /// Shard evaluation service policies.
-    evaluate_services: Services,
-    /// Completeness classifier for shard evaluation.
-    classifier: Classifier,
-    /// Shared operator catalog for shard evaluation.
-    operators: Arc<Op>,
-    /// Line/column locator cloned per shard worker.
-    locate: Locate,
-    /// Syntax tree catalog for shard evaluation.
-    trees: Trees,
-    /// Last-reader release service.
-    last_reader: Readers,
-}
-
 /// Builds a `project_writing` service from [`ProjectSourceParts`] without capturing outer generics.
 fn make_project_writing<L, F, Cat, Sym, D, I>(
     parts: &ProjectSourceParts<L, F, Cat, Sym, D>,
@@ -2570,119 +2446,6 @@ where
         parts.dictionaries.clone(),
         kit_inner,
     )
-}
-
-/// Assembles `Population` and unbound cross-file collaborators sharing hoisted `stores`,
-/// `language`, `workers`, and `tbl`.
-fn build_cross_file_wiring<Stores, Lang, Words, Tbl, Tr, Sy, I>(
-    stores: Arc<Stores>,
-    language: Arc<Lang>,
-    workers: &WorkerFactories<Tr, Words, Sy>,
-    tbl: &Tbl,
-    missing_mode: MissingProbeMode,
-    kit: I,
-) -> UnboundCrossFile<
-    impl PopulationServicePort<Instruments = I> + Send + Sync + use<Stores, Lang, Words, Tbl, Tr, Sy, I>,
-    Stores,
-    impl CarryServicePort<Words> + use<Stores, Lang, Words, Tbl, Tr, Sy, I>,
-    impl ProjectCollectServicePort + use<Stores, Lang, Words, Tbl, Tr, Sy, I>,
-    impl FramingServicePort<I> + use<Stores, Lang, Words, Tbl, Tr, Sy, I>,
-    EvaluationServices<
-        Stores,
-        impl FramingServicePort<I> + use<Stores, Lang, Words, Tbl, Tr, Sy, I>,
-        impl ReadinessServicePort + use<Stores, Lang, Words, Tbl, Tr, Sy, I>,
-        impl RepeatsServicePort + use<Stores, Lang, Words, Tbl, Tr, Sy, I>,
-        impl AnswersServicePort + use<Stores, Lang, Words, Tbl, Tr, Sy, I>,
-    >,
-    impl CompletenessServicePort + Send + Sync + use<Stores, Lang, Words, Tbl, Tr, Sy, I>,
-    impl OperatorCatalogServicePort + use<Stores, Lang, Words, Tbl, Tr, Sy, I>,
-    impl LocateServicePort + use<Stores, Lang, Words, Tbl, Tr, Sy, I>,
-    Tr,
-    impl LastReaderServicePort + use<Stores, Lang, Words, Tbl, Tr, Sy, I>,
->
-where
-    Stores: TablesServicePort + Send + Sync + 'static,
-    Lang: LanguagePortServicePort<Instruments = I> + 'static,
-    Words: InternServicePort<Instruments = I> + 'static,
-    Tbl: TableServicePort + 'static,
-    Tr: TreesServicePort,
-    Sy: SymbolTableServicePort + Clone + Send + Sync + 'static,
-    I: Instruments,
-{
-    let words = &workers.dictionaries;
-    let tree_svc = workers.trees.clone();
-    let syms = Arc::new(workers.symbols.clone());
-    let cat = Arc::new(build_catalog(kit.clone()));
-    let writers = project_writing::factory::new(
-        Arc::clone(&cat),
-        Arc::clone(&syms),
-        words.clone(),
-        kit.clone(),
-    );
-    let missing = match missing_mode {
-        MissingProbeMode::Disk => MissingContributionService::disk(),
-        MissingProbeMode::GivenOnly => MissingContributionService::given_only(),
-    };
-    let project_collect = project_collect::factory::new(
-        Arc::clone(&language),
-        missing,
-        kit.clone(),
-        words.clone(),
-        writers,
-        cat.form(),
-    );
-    let population_svc = population::factory::new(
-        PopulationParts {
-            description: build_description(kit.clone()),
-            projector: cat.form(),
-            sources: ProjectSourceParts {
-                language,
-                stores: Arc::clone(&stores),
-                catalog: Arc::clone(&cat),
-                symbols: syms,
-                dictionaries: words.clone(),
-            },
-        },
-        make_project_writing,
-        kit.clone(),
-    );
-    let ops = Arc::new(operator_catalog(kit.clone()));
-    let framing_build = || {
-        framing::factory::new(
-            Arc::clone(&cat),
-            joined::factory::new(Arc::clone(&cat), words.clone(), kit.clone()),
-            readiness::factory::new(Arc::clone(&cat), Arc::clone(&ops), kit.clone()),
-            last_reader::factory::new(kit.clone()),
-            file_relations::factory::new(words.clone(), tbl.clone(), kit.clone()),
-            kit.clone(),
-        )
-    };
-    let locate = tree_svc.locate();
-    let evaluate_services = EvaluationServices {
-        stores: Arc::clone(&stores),
-        answers: ryo_engine::answers::factory::new(kit.clone()),
-        framing: framing_build(),
-        readiness: readiness::factory::new(Arc::clone(&cat), Arc::clone(&ops), kit.clone()),
-        repeats: repeats::factory::new(Arc::clone(&cat), kit.clone()),
-    };
-    let classifier = ryo_engine::completeness::factory::new(kit.clone());
-    UnboundCrossFile {
-        population: population_svc,
-        stores,
-        carry: carry::factory::new(
-            kit.clone(),
-            words.clone(),
-            packing::factory::new(kit.clone()),
-        ),
-        project_collect,
-        framing: framing_build(),
-        evaluate_services,
-        classifier,
-        operators: ops,
-        locate,
-        trees: tree_svc,
-        last_reader: last_reader::factory::new(kit),
-    }
 }
 
 /// Whether a query attribution points to the root query or an imported/traced module.
@@ -2814,23 +2577,38 @@ where
     }
 }
 
-/// Hoisted per-session resources reused across every per-root `QueryUseCase` built for one
-/// [`Linter`] or [`Runner`].
-struct HoistedServices<Stores, Snap, Words, Tbl, Tr, Sy, Pf, W, P, K> {
-    /// Hoisted worker table stores.
-    stores: Arc<Stores>,
-    /// Linked language connections.
-    linked: Languages<W, P>,
-    /// Hoisted syntax tree, dictionary, and symbol-table factories.
-    workers: WorkerFactories<Tr, Words, Sy>,
-    /// Hoisted row table service with shared `row_key` and `row_lookup`.
-    table: Tbl,
-    /// Shared program snapshot codec for `.ryopack` caching.
-    snapshots: Snap,
-    /// Hoisted prefix evaluator.
-    prefix: Pf,
-    /// Measurement kit.
-    kit: K,
+/// A session constructor retaining one copy of the worker pools and lookup spares.
+/// Only the completed workflow crosses this boundary. Intermediate engine types
+/// stay local to the constructor.
+struct HoistedServicesFactory<F>(F);
+
+/// Build one root-specific query against the shared session.
+trait WorkflowFactoryServicePort<H>: Send + Sync {
+    /// Workflow shared by lazy disk, given and skip-specific handles.
+    type Workflow: QueryUseCase + 'static;
+    /// Bind a root policy and heading resolver.
+    fn bind(
+        &self,
+        config: QueryConfig,
+        mode: MissingProbeMode,
+        headings: QueryHeadingsSelection<H>,
+    ) -> Self::Workflow;
+}
+
+impl<F, H, U> WorkflowFactoryServicePort<H> for HoistedServicesFactory<F>
+where
+    F: Fn(QueryConfig, MissingProbeMode, QueryHeadingsSelection<H>) -> U + Send + Sync,
+    U: QueryUseCase + 'static,
+{
+    type Workflow = U;
+    fn bind(
+        &self,
+        config: QueryConfig,
+        mode: MissingProbeMode,
+        headings: QueryHeadingsSelection<H>,
+    ) -> U {
+        (self.0)(config, mode, headings)
+    }
 }
 
 /// Monomorphic heap-allocated [`QueryUseCase`] wrapper (static dispatch) keeping
@@ -2969,152 +2747,469 @@ where
     }
 }
 
-/// Constructs one [`QueryUseCase`] for `config`, `missing_mode`, and `headings` over hoisted services.
-fn build_query_use_case<Stores, Snap, Words, Tbl, Tr, Sy, Pf, W, P, K, Hd>(
-    hoisted: &HoistedServices<Stores, Snap, Words, Tbl, Tr, Sy, Pf, W, P, K>,
-    config: QueryConfig,
-    missing_mode: MissingProbeMode,
-    headings: QueryHeadingsSelection<Hd>,
-) -> impl QueryUseCase + use<Stores, Snap, Words, Tbl, Tr, Sy, Pf, W, P, K, Hd>
+/// The table family used by one registration bundle. All workers share its spare pools.
+struct SharedTables<T, W> {
+    /// Tables and prefix matcher used by the worker.
+    worker: W,
+    /// Row keys and lookup spare pools.
+    table: T,
+}
+
+/// Worker storage and prefix matching.
+struct WorkerStorage<S, P> {
+    /// Worker-local stores backed by the session column pool.
+    stores: Arc<S>,
+    /// Prefix matcher backed by the same tree lookup as the providers.
+    prefix: P,
+}
+
+/// A language-independent set of worker resources.
+struct WorkerResourcesService<Factories, Tables> {
+    /// Registration-time dictionary, tree and symbol factories.
+    factories: Factories,
+    /// Session-local storage.
+    tables: Tables,
+}
+
+/// Borrow the registered worker factories and compatible table family together.
+trait WorkerResourcesServicePort<I>: Send + Sync + 'static {
+    /// Dictionary service shared by parser and evaluator.
+    type Words: InternServicePort<Instruments = I> + 'static;
+    /// Tree lookup and location services.
+    type Trees: TreesServicePort;
+    /// Shared symbol interning.
+    type Symbols: SymbolTableServicePort + Clone + Send + Sync + 'static;
+    /// Column and row operations.
+    type Table: TableServicePort + 'static;
+    /// Worker-local stores.
+    type Stores: TablesServicePort + Clone + Send + Sync + 'static;
+    /// Shared matcher.
+    type Prefix: PrefixServicePort + 'static;
+    /// Provider factories chosen at registration.
+    fn factories(&self) -> &WorkerFactories<Self::Trees, WorkerNames<Self::Words, Self::Symbols>>;
+    /// Session pools created once for all roots.
+    fn tables(&self) -> &SharedTables<Self::Table, WorkerStorage<Self::Stores, Self::Prefix>>;
+}
+impl<I, Tr, W, Sy, T, S, P> WorkerResourcesServicePort<I>
+    for WorkerResourcesService<
+        WorkerFactories<Tr, WorkerNames<W, Sy>>,
+        SharedTables<T, WorkerStorage<S, P>>,
+    >
 where
-    Stores: TablesServicePort + Clone + Send + Sync + 'static,
-    Snap: ProgramSnapshotServicePort<Instruments = K> + Clone + Send + Sync + 'static,
+    I: Instruments,
+    Tr: TreesServicePort,
+    W: InternServicePort<Instruments = I> + 'static,
+    Sy: SymbolTableServicePort + Clone + Send + Sync + 'static,
+    T: TableServicePort + 'static,
+    S: TablesServicePort + Clone + Send + Sync + 'static,
+    P: PrefixServicePort + 'static,
+{
+    type Words = W;
+    type Trees = Tr;
+    type Symbols = Sy;
+    type Table = T;
+    type Stores = S;
+    type Prefix = P;
+    fn factories(&self) -> &WorkerFactories<Tr, WorkerNames<W, Sy>> {
+        &self.factories
+    }
+    fn tables(&self) -> &SharedTables<T, WorkerStorage<S, P>> {
+        &self.tables
+    }
+}
+
+/// File-local composition depends only on session storage and instrumentation.
+struct SdkScan<I, R> {
+    /// Measurement kit.
+    kit: I,
+    /// Shared pools and provider-independent resources.
+    resources: R,
+}
+
+impl<I, R> SdkScan<I, R>
+where
+    I: Instruments,
+    R: WorkerResourcesServicePort<I>,
+{
+    /// Bind query loading to the exact store family used for execution.
+    fn loader(&self) -> impl LoadServicePort + use<I, R> {
+        let kit = self.kit.clone();
+        build_load::<_, _, _, _, <R::Stores as TablesServicePort>::Store>(
+            syntax(kit.clone()),
+            lowering(kit.clone()),
+            self.resources.factories().names.dictionaries.clone(),
+            kit,
+        )
+    }
+
+    /// Build the visit and lend sides around one set of inputs and vocabulary.
+    fn file_services(
+        &self,
+    ) -> FileServices<
+        impl FileVisitServicePort<R::Stores, Locate: Clone + Send + Sync> + use<I, R>,
+        impl FileLendServicePort<<R::Stores as TablesServicePort>::Store, I> + use<I, R>,
+    > {
+        let workers = self.resources.factories();
+        let tables = self.resources.tables();
+        let kit = self.kit.clone();
+        let tbl = tables.table.clone();
+        let stores = (*tables.worker.stores).clone();
+        let prefix = tables.worker.prefix.clone();
+        let binder = build_binder::<_, _, _, <R::Stores as TablesServicePort>::Store>(
+            lowering(kit.clone()),
+            workers.names.dictionaries.clone(),
+            kit.clone(),
+        );
+        let words = &workers.names.dictionaries;
+        let tree_svc = &workers.trees;
+        let syms = &workers.names.symbols;
+        let relations = file_relations::factory::new(words.clone(), tbl.clone(), kit.clone());
+        let inputs = file_inputs::factory::new(
+            relations.clone(),
+            tree_svc.lookup().clone(),
+            ryo_engine::demand::factory::new(kit.clone()),
+            kit.clone(),
+        );
+        let upfront = || upfront_fill::factory::new(inputs.clone(), kit.clone());
+        let projection = || word_projection::factory::new(words.clone(), kit.clone());
+        let groups = GroupPreparation {
+            catalog: catalog_snapshot::factory::new(build_catalog(kit.clone()), kit.clone()),
+            upfront: upfront(),
+            registrar: crossing_origins::factory::new(kit.clone()),
+        };
+        let visit_words = words.clone();
+        let visit_kit = kit.clone();
+        let visit = ryo_engine::file_visit::factory::new(
+            FilePreparation {
+                stores,
+                bind: binder,
+                prepare_screens: build_screen(words.clone(), kit.clone()),
+            },
+            tree_svc.locate(),
+            groups,
+            VocabularyResources {
+                terms: build_terms(kit.clone()),
+                dictionaries: words.clone(),
+                table: tbl,
+            },
+            relations,
+            move |store| {
+                runner_with_prefix(
+                    store,
+                    visit_words.clone(),
+                    prefix.clone(),
+                    visit_kit.clone(),
+                )
+            },
+            kit.clone(),
+        );
+        let pass = screening_pass::factory::new(
+            build_screen(words.clone(), kit.clone()),
+            syms.clone(),
+            projection(),
+            upfront(),
+            kit.clone(),
+        );
+        let eval_upfront = upfront();
+        let nodes = rule_eval::factory::new(
+            ryo_engine::answers::factory::new(kit.clone()),
+            ryo_engine::completeness::factory::new(kit.clone()),
+            operator_catalog(kit.clone()),
+            inputs,
+            kit.clone(),
+        );
+        let frontiers = outcomes::factory::new(kit.clone());
+        let dispatch = rule_dispatch::factory::new(
+            nodes,
+            frontiers,
+            crossing_origins::factory::new(kit.clone()),
+            kit.clone(),
+        );
+        let eval = evaluation::factory::new(pass, dispatch, eval_upfront, kit.clone());
+        let lend = ryo_engine::file_lend::factory::new(
+            eval,
+            fact_access::factory::new(kit.clone()),
+            syms.clone(),
+            kit,
+        );
+
+        FileServices { visit, lend }
+    }
+}
+
+/// The paired scan collaborators use the same store family.
+struct FileServices<V, L> {
+    /// Visits each file once per worker.
+    visit: V,
+    /// Lends the parallel file-evaluation inputs.
+    lend: L,
+}
+/// Related project operations share their catalog.
+struct ProjectServices<A, T> {
+    /// Collection and population for one project.
+    inputs: A,
+    /// Catalog shared with the evaluator.
+    cat: Arc<T>,
+}
+
+/// Bound project reader and population writer.
+struct ProjectCollection<P, C> {
+    /// Populates the project before evaluation.
+    population_svc: P,
+    /// Collects cross-file inputs.
+    project_collect: C,
+}
+/// Language boundary paired with the session worker resources.
+struct ProjectInputs<'a, L, R> {
+    /// Shared language registry.
+    language: Arc<L>,
+    /// Session dictionaries, tables, and symbols.
+    resources: &'a R,
+}
+/// Build the project services at the language boundary.
+struct SdkCrossFile<I, L> {
+    /// Shared language and store family.
+    inputs: L,
+    /// Measurement kit.
+    kit: I,
+}
+impl<I, L, R> SdkCrossFile<I, ProjectInputs<'_, L, R>>
+where
+    I: Instruments,
+    L: LanguagePortServicePort<Instruments = I> + 'static,
+    R: WorkerResourcesServicePort<I>,
+{
+    /// Share writers, symbols and vocabulary across population and project collection.
+    fn projects(
+        &self,
+        missing_mode: MissingProbeMode,
+    ) -> ProjectServices<
+        ProjectCollection<
+            impl PopulationServicePort<Instruments = I> + Send + Sync + use<I, L, R>,
+            impl ProjectCollectServicePort + use<I, L, R>,
+        >,
+        impl CatalogServicePort + Send + Sync + use<I, L, R>,
+    > {
+        let cat = Arc::new(build_catalog(self.kit.clone()));
+        let resources = self.inputs.resources;
+        let workers = resources.factories();
+        let stores = &resources.tables().worker.stores;
+        let kit = self.kit.clone();
+        let language = Arc::clone(&self.inputs.language);
+        let words = &workers.names.dictionaries;
+        let syms = Arc::new(workers.names.symbols.clone());
+        let writers = project_writing::factory::new(
+            Arc::clone(&cat),
+            Arc::clone(&syms),
+            words.clone(),
+            kit.clone(),
+        );
+        let missing = match missing_mode {
+            MissingProbeMode::Disk => MissingContributionService::disk(),
+            MissingProbeMode::GivenOnly => MissingContributionService::given_only(),
+        };
+        let project_collect = project_collect::factory::new(
+            Arc::clone(&language),
+            missing,
+            kit.clone(),
+            words.clone(),
+            writers,
+            cat.form(),
+        );
+        let population_svc = population::factory::new(
+            PopulationParts {
+                description: build_description(kit.clone()),
+                projector: cat.form(),
+                sources: ProjectSourceParts {
+                    language,
+                    stores: Arc::clone(stores),
+                    catalog: Arc::clone(&cat),
+                    symbols: syms,
+                    dictionaries: words.clone(),
+                },
+            },
+            make_project_writing,
+            kit.clone(),
+        );
+
+        ProjectServices {
+            inputs: ProjectCollection {
+                population_svc,
+                project_collect,
+            },
+            cat,
+        }
+    }
+}
+/// Select pools once and leave their concrete types local to the SDK.
+fn hoist<Words, Tr, Sy, W, P, K, Hd>(
+    workers: WorkerFactories<Tr, WorkerNames<Words, Sy>>,
+    linked: Languages<W, P>,
+    kit: K,
+) -> impl WorkflowFactoryServicePort<Hd> + 'static
+where
     Words: InternServicePort<Instruments = K> + 'static,
-    Tbl: TableServicePort + 'static,
     Tr: TreesServicePort,
     Sy: SymbolTableServicePort + Clone + Send + Sync + 'static,
-    Pf: PrefixServicePort + 'static,
     W: WalkEngineServicePort + 'static,
     P: LinkedServicePort + 'static,
     K: Instruments,
-    Hd: Fn(&CoreRyoQlQuery) -> Result<Vec<ColumnName>, QueryDiagnostic> + Send + Sync,
+    Hd: Fn(&CoreRyoQlQuery) -> Result<Vec<ColumnName>, QueryDiagnostic> + Send + Sync + 'static,
 {
-    let kit = hoisted.kit.clone();
-    let language = build_language_port(hoisted.linked.clone(), kit.clone());
-    let lang_arc = Arc::new(build_language_port(hoisted.linked.clone(), kit.clone()));
-    let openers = WholeFileOpenersService::from_shared(Arc::clone(&lang_arc));
-    let load = build_load::<_, _, _, _, Stores::Store>(
-        syntax(kit.clone()),
-        lowering(kit.clone()),
-        hoisted.workers.dictionaries.clone(),
-        kit.clone(),
-    );
-    let binder = build_binder::<_, _, _, Stores::Store>(
-        lowering(kit.clone()),
-        hoisted.workers.dictionaries.clone(),
-        kit.clone(),
-    );
-    let VisitAndLend { visit, lend } = build_visit_and_lend(
-        (*hoisted.stores).clone(),
-        binder,
-        &hoisted.workers,
-        hoisted.table.clone(),
-        hoisted.prefix.clone(),
-        kit.clone(),
-    );
-    let cf = build_cross_file_wiring(
-        Arc::clone(&hoisted.stores),
-        lang_arc,
-        &hoisted.workers,
-        &hoisted.table,
-        missing_mode,
-        kit.clone(),
-    );
+    let table = build_table(kit.clone());
+    let stores = Arc::new(build_stores(kit.clone(), table.clone()));
+    let prefix = build_prefix(kit.clone(), workers.trees.lookup().clone());
+    let scan = SdkScan {
+        kit,
+        resources: WorkerResourcesService {
+            factories: workers,
+            tables: SharedTables {
+                table,
+                worker: WorkerStorage { stores, prefix },
+            },
+        },
+    };
+    workflow_factory(scan, linked)
+}
+
+/// Use the same language connections for refusal attribution and evaluation.
+fn language_refusal<W, P, K>(
+    linked: Languages<W, P>,
+    kit: K,
+) -> impl Fn(&CoreRyoQlQuery, &[HostedRelation]) -> RefusalAttribution + Send + Sync + 'static
+where
+    W: WalkEngineServicePort + 'static,
+    P: LinkedServicePort + 'static,
+    K: Instruments,
+{
     let validator = ryo_validate::factory::new(
         checker(syntax(kit.clone()), kit.clone()),
         lowering(kit.clone()),
-        build_language_port(hoisted.linked.clone(), kit.clone()),
-        kit.clone(),
-    );
-    let refusal = make_refusal_fn(validator);
-    let cf_words = hoisted.workers.dictionaries.clone();
-    let cf_prefix = hoisted.prefix.clone();
-    let cf_kit = kit.clone();
-    BoxedQueryUseCaseImpl(Box::new(ryo_query::factory::new(
-        QueryWiring {
-            visit,
-            lend,
-            openers,
-            population: cf.population,
-            dictionaries: hoisted.workers.dictionaries.clone(),
-            language,
-            load,
-            snapshots: hoisted.snapshots.clone(),
-        },
-        QueryCrossFileWiring {
-            stores: cf.stores,
-            carry: cf.carry,
-            project_collect: cf.project_collect,
-            framing: cf.framing,
-            last_reader: cf.last_reader,
-        },
-        QueryEvaluateWiring {
-            services: cf.evaluate_services,
-            completeness: CompletenessParts {
-                runner: move |store| {
-                    runner_with_prefix(store, cf_words.clone(), cf_prefix.clone(), cf_kit.clone())
-                },
-                classifier: cf.classifier,
-                operators: cf.operators,
-            },
-            locate: cf.locate,
-            trees: cf.trees,
-        },
-        config,
-        RefusalSelection::Custom(refusal),
-        headings,
+        build_language_port(linked, kit.clone()),
         kit,
-    )))
+    );
+    make_refusal_fn(validator)
+}
+/// Build root-specific workflows without exposing the engine graph to the caller.
+fn workflow_factory<K, R, W, P, Hd>(
+    scan: SdkScan<K, R>,
+    linked: Languages<W, P>,
+) -> impl WorkflowFactoryServicePort<Hd> + 'static
+where
+    R: WorkerResourcesServicePort<K>,
+    W: WalkEngineServicePort + 'static,
+    P: LinkedServicePort + 'static,
+    K: Instruments,
+    Hd: Fn(&CoreRyoQlQuery) -> Result<Vec<ColumnName>, QueryDiagnostic> + Send + Sync + 'static,
+{
+    let snapshots = build_program_snapshots(
+        scan.resources.factories().names.dictionaries.clone(),
+        scan.kit.clone(),
+    );
+    HoistedServicesFactory(move |config, missing_mode, headings| {
+        let workers = scan.resources.factories();
+        let tables = scan.resources.tables();
+        let stores = &tables.worker.stores;
+        let tbl = &tables.table;
+        let kit = scan.kit.clone();
+        let language_port = build_language_port(linked.clone(), kit.clone());
+        let project = SdkCrossFile {
+            inputs: ProjectInputs {
+                language: Arc::new(build_language_port(linked.clone(), kit.clone())),
+                resources: &scan.resources,
+            },
+            kit: kit.clone(),
+        };
+        let openers = WholeFileOpenersService::from_shared(Arc::clone(&project.inputs.language));
+        let load = scan.loader();
+        let files = scan.file_services();
+        let words = &workers.names.dictionaries;
+        let tree_svc = workers.trees.clone();
+        let services = project.projects(missing_mode);
+        let cat = services.cat;
+        let ops = Arc::new(operator_catalog(kit.clone()));
+        let framing_build = || {
+            framing::factory::new(
+                Arc::clone(&cat),
+                joined::factory::new(Arc::clone(&cat), words.clone(), kit.clone()),
+                readiness::factory::new(Arc::clone(&cat), Arc::clone(&ops), kit.clone()),
+                last_reader::factory::new(kit.clone()),
+                file_relations::factory::new(words.clone(), tbl.clone(), kit.clone()),
+                kit.clone(),
+            )
+        };
+        let locate = tree_svc.locate();
+        let evaluate_services = EvaluationServices {
+            stores: Arc::clone(stores),
+            answers: ryo_engine::answers::factory::new(kit.clone()),
+            framing: framing_build(),
+            readiness: readiness::factory::new(Arc::clone(&cat), Arc::clone(&ops), kit.clone()),
+            repeats: repeats::factory::new(Arc::clone(&cat), kit.clone()),
+        };
+        let classifier = ryo_engine::completeness::factory::new(kit.clone());
+        let refusal = language_refusal(linked.clone(), kit.clone());
+        let cf_words = workers.names.dictionaries.clone();
+        let cf_prefix = tables.worker.prefix.clone();
+        let cf_kit = kit.clone();
+        BoxedQueryUseCaseImpl(Box::new(ryo_query::factory::new(
+            file_inputs(
+                files,
+                openers,
+                services.inputs.population_svc,
+                workers.names.dictionaries.clone(),
+                language_port,
+                load,
+                snapshots.clone(),
+            ),
+            project_inputs(
+                Arc::clone(stores),
+                carry::factory::new(
+                    kit.clone(),
+                    words.clone(),
+                    packing::factory::new(kit.clone()),
+                ),
+                services.inputs.project_collect,
+                framing_build(),
+                last_reader::factory::new(kit.clone()),
+            ),
+            QueryEvaluateWiring {
+                engine: QueryEvaluation {
+                    services: evaluate_services,
+                    completeness: CompletenessParts {
+                        runner: move |store| {
+                            runner_with_prefix(
+                                store,
+                                cf_words.clone(),
+                                cf_prefix.clone(),
+                                cf_kit.clone(),
+                            )
+                        },
+                        classifier,
+                        operators: ops,
+                    },
+                },
+                source: QueryLocations {
+                    locate,
+                    trees: tree_svc,
+                },
+            },
+            config,
+            RefusalSelection::Custom(refusal),
+            headings,
+            kit,
+        )))
+    })
 }
 
-/// Builds a lightweight empty-language [`QueryUseCase`] for direct cache operations (`CacheAdapter`)
-/// and eager scheduler verification (`WorkerPool::verify`).
-fn build_minimal_workflow<I>(
-    cache: CacheSelection,
-    scheduler: SchedulerSelection,
-    kit: I,
-) -> impl QueryUseCase
-where
-    I: Instruments,
-{
-    let dictionaries = build_dictionaries(kit.clone());
-    let trees = build_trees(kit.clone());
-    let symbols = build_symbol_table(kit.clone());
-    let table = build_table(kit.clone());
-    let stores = Arc::new(build_stores(kit.clone(), table.clone()));
-    let hoisted = HoistedServices {
-        stores,
-        linked: Languages(empty_connections()),
-        snapshots: build_program_snapshots(dictionaries.clone(), kit.clone()),
-        prefix: build_prefix(kit.clone(), trees.lookup().clone()),
-        workers: WorkerFactories {
-            dictionaries,
-            trees,
-            symbols,
-        },
-        table,
-        kit,
-    };
-    let config = QueryConfig {
-        cache,
-        corpus: CorpusSelection::Memory {
-            files: Vec::new(),
-            inventory: GivenProjectInventory::default(),
-        },
-        pack_cache: PackCacheSelection::Disabled,
-        memory: MemorySelection::SysinfoUnbounded,
-        scheduler,
-        closed_workers: ClosedWorkersLimit::SchedulerWidth,
-        session_report: SessionReportSelection::Off,
-        row_keeping: RowKeeping::OnePerKey,
-        unclaimed: UnclaimedFiles::Ignore,
-    };
-    build_query_use_case(
-        &hoisted,
-        config,
-        MissingProbeMode::GivenOnly,
-        QueryHeadingsSelection::from(EmptyHeadings),
-    )
+/// Bind only the selected store. The first access resolves the build identity.
+fn open_store(
+    spec: CacheStoreSpec,
+    kit: impl Instruments,
+) -> CacheAdapter<impl CacheEntryServicePort> {
+    let store = spec.cache_selection();
+    CacheAdapter {
+        entry: cache_composition::build(spec, store, kit),
+    }
 }
 
 /// Verifies `selection` by dispatching a real probe through `ryo_query`'s `verify_scheduler()`.
@@ -3122,8 +3217,7 @@ fn verify_scheduler_with<I>(selection: &SchedulerSelection, kit: I) -> Result<()
 where
     I: Instruments,
 {
-    let workflow = build_minimal_workflow(CacheSelection::Discard, selection.clone(), kit);
-    workflow.verify_scheduler().map_err(|err| {
+    selection.clone().verify_scheduler(kit).map_err(|err| {
         if let SchedulerSelection::Unavailable(expected) = selection {
             return SchedulerError {
                 reason: expected.clone(),
@@ -3150,15 +3244,10 @@ where
     })
 }
 
-/// Shared reference to hoisted per-session services.
-type SharedHoisted<Stores, Snap, Words, Tbl, Tr, Sy, Pf, W, P, K> =
-    Arc<HoistedServices<Stores, Snap, Words, Tbl, Tr, Sy, Pf, W, P, K>>;
-
-/// Shared immutable template for constructing skip-scoped or lazy-given [`QueryUseCase`]s
-/// without capturing outer linter builder locals.
-struct LinterWorkflowTemplate<Stores, Snap, Words, Tbl, Tr, Sy, Pf, W, P, K> {
-    /// Hoisted per-session services.
-    hoisted: SharedHoisted<Stores, Snap, Words, Tbl, Tr, Sy, Pf, W, P, K>,
+/// Settings common to each root bound during a lint session.
+struct LinterWorkflowTemplate<B> {
+    /// Reusable workflow constructor.
+    hoisted: B,
     /// Static language skip directories.
     language_skips: Arc<[FilePath]>,
     /// Selected findings cache policy.
@@ -3175,25 +3264,12 @@ struct LinterWorkflowTemplate<Stores, Snap, Words, Tbl, Tr, Sy, Pf, W, P, K> {
     session_report: SessionReportSelection,
 }
 
-impl<Stores, Snap, Words, Tbl, Tr, Sy, Pf, W, P, K>
-    LinterWorkflowTemplate<Stores, Snap, Words, Tbl, Tr, Sy, Pf, W, P, K>
+impl<B> LinterWorkflowTemplate<B>
 where
-    Stores: TablesServicePort + Clone + Send + Sync + 'static,
-    Snap: ProgramSnapshotServicePort<Instruments = K> + Clone + Send + Sync + 'static,
-    Words: InternServicePort<Instruments = K> + 'static,
-    Tbl: TableServicePort + 'static,
-    Tr: TreesServicePort,
-    Sy: SymbolTableServicePort + Clone + Send + Sync + 'static,
-    Pf: PrefixServicePort + 'static,
-    W: WalkEngineServicePort + 'static,
-    P: LinkedServicePort + 'static,
-    K: Instruments,
+    B: WorkflowFactoryServicePort<fn(&CoreRyoQlQuery) -> Result<Vec<ColumnName>, QueryDiagnostic>>,
 {
     /// Builds a `DynamicDisk` workflow with optional extra root-relative cache skip directory.
-    fn build_disk(
-        &self,
-        extra_skip: Option<FilePath>,
-    ) -> impl QueryUseCase + use<Stores, Snap, Words, Tbl, Tr, Sy, Pf, W, P, K> {
+    fn build_disk(&self, extra_skip: Option<FilePath>) -> B::Workflow {
         let mut skipped_directories: Vec<FilePath> = self.language_skips.as_ref().to_vec();
         if let Some(extra) = extra_skip
             && !skipped_directories.contains(&extra)
@@ -3214,8 +3290,7 @@ where
             row_keeping: RowKeeping::OnePerKey,
             unclaimed: UnclaimedFiles::Ignore,
         };
-        build_query_use_case(
-            &self.hoisted,
+        self.hoisted.bind(
             config,
             MissingProbeMode::Disk,
             QueryHeadingsSelection::from(EmptyHeadings),
@@ -3225,9 +3300,7 @@ where
     /// Builds a zero-disk-I/O `Corpus::Given` workflow. Never inherits file-backed findings or
     /// `.ryopack` caches so `Corpus::Given` performs zero physical disk I/O even when the caller
     /// configured `CacheAdapter::at(dir)`.
-    fn build_given(
-        &self,
-    ) -> impl QueryUseCase + use<Stores, Snap, Words, Tbl, Tr, Sy, Pf, W, P, K> {
+    fn build_given(&self) -> B::Workflow {
         let given_cache = match &self.cache {
             CacheSelection::Memory => CacheSelection::Memory,
             CacheSelection::Discard
@@ -3249,8 +3322,7 @@ where
             row_keeping: RowKeeping::OnePerKey,
             unclaimed: UnclaimedFiles::Ignore,
         };
-        build_query_use_case(
-            &self.hoisted,
+        self.hoisted.bind(
             config,
             MissingProbeMode::GivenOnly,
             QueryHeadingsSelection::from(EmptyHeadings),
@@ -3260,7 +3332,7 @@ where
 
 /// Builds a full production [`Linter`] once, emitting `sdk.linter.new` around composition.
 fn linter_with_memory<K, PK, C, R, Words, Trees, Syms, W, P>(
-    languages: LanguageRegistrations<K, Words, Trees, Syms, W, P>,
+    languages: RegisteredLanguages<K, Trees, Words, Syms, LanguageConnection<W, P>>,
     pool: WorkerPool<PK>,
     memory: MemorySelection,
     cache: C,
@@ -3276,7 +3348,7 @@ where
     W: WalkEngineServicePort + 'static,
     P: LinkedServicePort + 'static,
 {
-    let kit = languages.kit;
+    let kit = languages.provider.kit;
     let start = kit.enter(LintPoint::Registration.into());
     let linked = Languages(languages.connections);
     let language_skips = language_skips_of(&linked, kit.clone());
@@ -3290,17 +3362,7 @@ where
     };
     let scheduler = pool.selection;
     let session_report = report.session_report_selection();
-    let table = build_table(kit.clone());
-    let stores = Arc::new(build_stores(kit.clone(), table.clone()));
-    let hoisted = Arc::new(HoistedServices {
-        stores,
-        linked,
-        table,
-        snapshots: build_program_snapshots(languages.workers.dictionaries.clone(), kit.clone()),
-        prefix: build_prefix(kit.clone(), languages.workers.trees.lookup().clone()),
-        workers: languages.workers,
-        kit: kit.clone(),
-    });
+    let hoisted = hoist(languages.provider.workers, linked, kit.clone());
     let template = Arc::new(LinterWorkflowTemplate {
         hoisted,
         language_skips,
@@ -3332,7 +3394,7 @@ where
 /// Builds a composed [`Runner`] over an injected [`MemorySelection`] with ONE reusable
 /// `DynamicDisk` workflow sharing one Rayon pool and one single-probe memory budget across all runs.
 pub(crate) fn runner_with_memory<K, PK, Words, Trees, Syms, W, P>(
-    languages: LanguageRegistrations<K, Words, Trees, Syms, W, P>,
+    languages: RegisteredLanguages<K, Trees, Words, Syms, LanguageConnection<W, P>>,
     pool: WorkerPool<PK>,
     memory: MemorySelection,
 ) -> Runner<impl RunEntryServicePort>
@@ -3344,7 +3406,7 @@ where
     W: WalkEngineServicePort + 'static,
     P: LinkedServicePort + 'static,
 {
-    let kit = languages.kit;
+    let kit = languages.provider.kit;
     let linked = Languages(languages.connections);
     let language_skips = language_skips_of(&linked, kit.clone());
     let declared: Vec<DeclaredLanguage<'_>> = linked
@@ -3359,21 +3421,11 @@ where
         })
         .collect();
     let named = query_types::collect_declared_relations(&declared);
-    let table = build_table(kit.clone());
-    let stores = Arc::new(build_stores(kit.clone(), table.clone()));
-    let hoisted = HoistedServices {
-        stores,
-        linked,
-        table,
-        snapshots: build_program_snapshots(languages.workers.dictionaries.clone(), kit.clone()),
-        prefix: build_prefix(kit.clone(), languages.workers.trees.lookup().clone()),
-        workers: languages.workers,
-        kit: kit.clone(),
-    };
+    let hoisted = hoist(languages.provider.workers, linked, kit.clone());
     let inner = named.map(|decls| {
         let headings_fn = make_headings_fn(
-            checker(syntax(hoisted.kit.clone()), hoisted.kit.clone()),
-            lowering(hoisted.kit.clone()),
+            checker(syntax(kit.clone()), kit.clone()),
+            lowering(kit.clone()),
             decls,
         );
         let config = QueryConfig {
@@ -3390,8 +3442,7 @@ where
             row_keeping: RowKeeping::EveryRow,
             unclaimed: UnclaimedFiles::Report,
         };
-        build_query_use_case(
-            &hoisted,
+        hoisted.bind(
             config,
             MissingProbeMode::Disk,
             QueryHeadingsSelection::Custom(headings_fn),
@@ -3679,30 +3730,13 @@ where
 }
 
 /// Active visit session opened from [`EitherReader`].
-enum EitherVisitService<'b, 'a, A, B, C>
-where
-    'a: 'b,
-    A: WalkEngineServicePort + 'a,
-    B: WalkEngineServicePort + 'a,
-    A::Reader<'a>: 'b,
-    B::Reader<'a>: 'b,
-    C: NumberedConsumerServicePort + 'b,
-{
-    /// Session opened from the left branch.
-    First(<A::Reader<'a> as NumberedReaderServicePort>::Session<'b, C>),
-    /// Session opened from the right branch.
-    Second(<B::Reader<'a> as NumberedReaderServicePort>::Session<'b, C>),
+enum EitherVisitService<A, B> {
+    /// Session opened by the first reader.
+    First(A),
+    /// Session opened by the second reader.
+    Second(B),
 }
-
-impl<'b, 'a, A, B, C> Debug for EitherVisitService<'b, 'a, A, B, C>
-where
-    'a: 'b,
-    A: WalkEngineServicePort + 'a,
-    B: WalkEngineServicePort + 'a,
-    A::Reader<'a>: 'b,
-    B::Reader<'a>: 'b,
-    C: NumberedConsumerServicePort + 'b,
-{
+impl<A, B> Debug for EitherVisitService<A, B> {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         match self {
             Self::First(_) => f.write_str(stringify!(EitherVisitService::First)),
@@ -3712,7 +3746,10 @@ where
 }
 
 impl<'b, 'a, A, B, C> From<(&'b mut EitherReader<'a, A, B>, &'b mut C)>
-    for EitherVisitService<'b, 'a, A, B, C>
+    for EitherVisitService<
+        <A::Reader<'a> as NumberedReaderServicePort>::Session<'b, C>,
+        <B::Reader<'a> as NumberedReaderServicePort>::Session<'b, C>,
+    >
 where
     'a: 'b,
     A: WalkEngineServicePort + 'a,
@@ -3737,15 +3774,7 @@ where
     }
 }
 
-impl<'b, 'a, A, B, C> VisitServicePort for EitherVisitService<'b, 'a, A, B, C>
-where
-    'a: 'b,
-    A: WalkEngineServicePort + 'a,
-    B: WalkEngineServicePort + 'a,
-    A::Reader<'a>: 'b,
-    B::Reader<'a>: 'b,
-    C: NumberedConsumerServicePort + 'b,
-{
+impl<A: VisitServicePort, B: VisitServicePort> VisitServicePort for EitherVisitService<A, B> {
     fn visit(&mut self, visit: VisitRequest<'_>, symbols: &mut Symbols) -> Result<(), WalkError> {
         match self {
             Self::First(session) => session.visit(visit, symbols),
@@ -3767,7 +3796,10 @@ where
     }
 
     type Session<'b, C>
-        = EitherVisitService<'b, 'a, A, B, C>
+        = EitherVisitService<
+        <A::Reader<'a> as NumberedReaderServicePort>::Session<'b, C>,
+        <B::Reader<'a> as NumberedReaderServicePort>::Session<'b, C>,
+    >
     where
         Self: 'b,
         C: NumberedConsumerServicePort + 'b;
@@ -4131,43 +4163,22 @@ impl<L: LanguagePortServicePort> WholeFileOpenersServicePort for WholeFileOpener
     }
 }
 
-/// Converts a pure-data [`LinterCache`] policy into a single concrete [`CacheAdapter`].
-fn cache_from_policy(cache: LinterCache) -> CacheAdapter<impl CacheEntryServicePort> {
-    let spec = match cache {
-        LinterCache::Off => CacheStoreSpec::Discard,
-        LinterCache::Memory => CacheStoreSpec::Memory,
-        LinterCache::At(directory) => CacheStoreSpec::File {
-            connections: cache_connections::connect(),
-            location: CacheLocation::from(CacheSettingsSchema {
-                directory: directory.0,
-                build: CacheBuild::Running,
-            }),
-        },
-    };
-    let selection = spec.cache_selection();
-    let workflow = LazyQueryUseCaseImpl::new(move || {
-        build_minimal_workflow(selection.clone(), SchedulerSelection::Sequential, Off)
-    });
-    CacheAdapter {
-        entry: cache_composition::build(spec, workflow, Off),
-    }
-}
-
 /// Private SDK bundle service implementing [`LanguageBundleServicePort`] over a registered
 /// language provider set.
-struct LanguageBundleService<Words, Trees, Syms, W, P>(
-    LanguageRegistrations<Off, Words, Trees, Syms, W, P>,
-);
+struct LanguageBundleService<L>(L);
 
 impl<Words: Clone, Trees: Clone, Syms: Clone, W, P> Clone
-    for LanguageBundleService<Words, Trees, Syms, W, P>
+    for LanguageBundleService<
+        RegisteredLanguages<Off, Trees, Words, Syms, LanguageConnection<W, P>>,
+    >
 {
     fn clone(&self) -> Self {
         Self(self.0.clone())
     }
 }
 
-impl<Words, Trees, Syms, W, P> LanguageRegistrations<Off, Words, Trees, Syms, W, P>
+impl<Words, Trees, Syms, W, P>
+    RegisteredLanguages<Off, Trees, Words, Syms, LanguageConnection<W, P>>
 where
     Words: InternServicePort<Instruments = Off> + 'static,
     Trees: TreesServicePort,
@@ -4183,7 +4194,9 @@ where
 }
 
 impl<Words, Trees, Syms, W, P> LanguageBundleServicePort
-    for LanguageBundleService<Words, Trees, Syms, W, P>
+    for LanguageBundleService<
+        RegisteredLanguages<Off, Trees, Words, Syms, LanguageConnection<W, P>>,
+    >
 where
     Words: InternServicePort<Instruments = Off> + 'static,
     Trees: TreesServicePort,
@@ -4203,7 +4216,7 @@ where
             LinterPool::Host => WorkerPool::default_with(Off),
             LinterPool::Unavailable(reason) => WorkerPool::unavailable(reason.0),
         };
-        let cache = cache_from_policy(cache);
+        let cache = CacheAdapter::for_run(cache, Off);
         linter_with_memory(
             self.0.clone(),
             pool,
@@ -4434,4 +4447,67 @@ fn describe_operator_entry(operator: OperatorName) -> Option<OperatorDescription
             .collect(),
         example: CatalogText::from(spec.example.0),
     })
+}
+
+/// A registration bundle with shared trees, names, and typed language connections.
+type RegisteredLanguages<K, T, W, S, C> =
+    LanguageRegistrations<ProviderWiring<K, WorkerFactories<T, WorkerNames<W, S>>>, C>;
+
+/// Bind file scanning and language resources.
+type QueryWiringInputs<A, B, C, D, E, F, G, H> = QueryWiring<
+    QueryFiles<QueryWorkersSetup<A, B>, QuerySources<C, D>>,
+    QueryPrograms<QueryLanguages<E, F>, QueryPacks<G, H>>,
+>;
+/// Assemble the file and program services.
+fn file_inputs<A, B, C, D, E, F, G, H>(
+    files: FileServices<A, B>,
+    openers: C,
+    population: D,
+    dictionaries: E,
+    language: F,
+    load: G,
+    snapshots: H,
+) -> QueryWiringInputs<A, B, C, D, E, F, G, H> {
+    QueryWiring {
+        files: QueryFiles {
+            workers: QueryWorkersSetup {
+                visit: files.visit,
+                lend: files.lend,
+            },
+            sources: QuerySources {
+                openers,
+                population,
+            },
+        },
+        programs: QueryPrograms {
+            languages: QueryLanguages {
+                dictionaries,
+                language,
+            },
+            packs: QueryPacks { load, snapshots },
+        },
+    }
+}
+
+/// Bind cross-file transfer and project readers.
+type QueryCrossFileWiringInputs<A, B, C, D, E> =
+    QueryCrossFileWiring<QueryTransfer<A, B>, QueryProjects<C, QueryReaders<D, E>>>;
+/// Assemble the cross-file services.
+fn project_inputs<A, B, C, D, E>(
+    stores: A,
+    carry: B,
+    project_collect: C,
+    framing: D,
+    last_reader: E,
+) -> QueryCrossFileWiringInputs<A, B, C, D, E> {
+    QueryCrossFileWiring {
+        transfer: QueryTransfer { stores, carry },
+        projects: QueryProjects {
+            project_collect,
+            readers: QueryReaders {
+                framing,
+                last_reader,
+            },
+        },
+    }
 }

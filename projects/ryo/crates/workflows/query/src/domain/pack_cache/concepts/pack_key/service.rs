@@ -239,19 +239,24 @@ impl KeyBuffer {
 
 /// Computes canonical persisted cache key bytes with the recorder chosen by the composition root.
 #[derive(Debug)]
-pub(super) struct PackKeyService<C, V, I> {
+pub(super) struct PackKeyService<I, PackKeyKeyFormat> {
+    /// Shared load instrumentation.
+    instruments: I,
+    /// Only non-v1 catalogs require an additional address discriminator.
+    numbering: Option<KeyBuffer>,
+    /// Key format.
+    format: PackKeyKeyFormat,
+}
+/// Key format.
+pub(super) struct PackKeyKeyFormat<C, V> {
     /// Relation numbering used by the loader.
     catalog: C,
     /// Closed catalog defining the original persistent identities.
     canonical: V,
-    /// Only non-v1 catalogs require an additional address discriminator.
-    numbering: Option<KeyBuffer>,
-    /// Shared load instrumentation.
-    instruments: I,
 }
 
 impl<C: PackRelationsServicePort, V: CatalogServicePort + Send + Sync, I: Instruments>
-    PackKeyService<C, V, I>
+    PackKeyService<I, PackKeyKeyFormat<C, V>>
 {
     /// Bind the selected relation catalog and recorder when the cache is configured.
     /// The v1 order enumerates every variant of the closed `Relation` enum, even for
@@ -269,16 +274,15 @@ impl<C: PackRelationsServicePort, V: CatalogServicePort + Send + Sync, I: Instru
         }
         let numbering = if original { None } else { Some(numbering_buf) };
         Self {
-            catalog,
-            canonical,
-            numbering,
             instruments,
+            numbering,
+            format: PackKeyKeyFormat { catalog, canonical },
         }
     }
 }
 
 impl<C: PackRelationsServicePort, V: CatalogServicePort + Send + Sync, I: Instruments>
-    PackKeyServicePort for PackKeyService<C, V, I>
+    PackKeyServicePort for PackKeyService<I, PackKeyKeyFormat<C, V>>
 {
     type Instruments = I;
 
@@ -323,15 +327,16 @@ impl<C: PackRelationsServicePort, V: CatalogServicePort + Send + Sync, I: Instru
                     buf.hash_language_vocabulary(lang);
                     buf.hash_len(Count::from(lang.supplies.len()));
                     for supply in &lang.supplies {
-                        let rel_num =
-                            u64::try_from(usize::from(self.catalog.ordinal(supply.relation)))
-                                .unwrap_or(u64::MAX);
+                        let rel_num = u64::try_from(usize::from(
+                            self.format.catalog.ordinal(supply.relation),
+                        ))
+                        .unwrap_or(u64::MAX);
                         buf.write(KeyBytesChunk(&rel_num.to_le_bytes()));
                         // Custom catalogs can alias ordinals even when a plan never serializes
                         // the affected relation. Keep the declared identity in the address too.
                         // Canonical numbering is injective and retains the original v1 bytes.
                         if self.numbering.is_some() {
-                            buf.hash_len(self.canonical.ordinal(supply.relation));
+                            buf.hash_len(self.format.canonical.ordinal(supply.relation));
                         }
                         let supply_tag = match supply.supply {
                             Supply::Embedded => 0_u8,

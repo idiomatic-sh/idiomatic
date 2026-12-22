@@ -196,34 +196,57 @@ fn merge_tally(lhs: &mut QueryRoundTally, rhs: &QueryRoundTally) {
 /// Single-workflow dynamic-disk dispatcher for `Linter`, preserving zero-disk-I/O `Corpus::Given`
 /// isolation, strict root canonicalization, `CacheAdapter::at()` directory skips, lazy REQ-SDK-9
 /// build-identity enforcement on disk runs only, and typed per-round session reporting.
-pub(crate) struct SdkQueryUseCaseImpl<D, G, C, B, S, R> {
+pub(crate) struct SdkQueryUseCaseImpl<Workflows, Entries> {
+    /// Workflows.
+    workflows: Workflows,
+    /// Lazily verified build-identity state; never probed on `Corpus::Given`-only sessions.
+    build_identity: Mutex<Option<BuildIdentityState>>,
+    /// Entries.
+    entries: Entries,
+}
+/// Base workflows.
+pub(crate) struct BaseWorkflows<D, G> {
     /// Lazily initialized `CorpusSelection::DynamicDisk` workflow serving arbitrary disk roots with
     /// one pool, one cache, one budget, and one session reporter.
     default_disk: D,
     /// Dedicated `CorpusSelection::Memory` workflow (`MissingProbeMode::GivenOnly`) for zero-disk
     /// `Corpus::Given` requests.
     given: G,
-    /// Cache entry used for root-relative skip computation and lazy disk build-ID verification.
-    cache: C,
+}
+/// Scoped workflows.
+pub(crate) struct ScopedWorkflows<B, S> {
     /// Builder creating a skip-scoped `DynamicDisk` workflow only when a file cache lies beneath a
     /// scanned root.
     build_skipped: B,
     /// Cached skip-scoped workflows keyed by root-relative skip path (typically empty or 1 entry).
     skipped: Mutex<BTreeMap<FilePath, Arc<S>>>,
-    /// Lazily verified build-identity state; never probed on `Corpus::Given`-only sessions.
-    build_identity: Mutex<Option<BuildIdentityState>>,
+}
+/// Workflows.
+pub(crate) struct Workflows<BaseWorkflows, ScopedWorkflows> {
+    /// Base workflows.
+    base: BaseWorkflows,
+    /// Scoped workflows.
+    scoped: ScopedWorkflows,
+}
+/// Entries.
+pub(crate) struct Entries<C, R> {
+    /// Cache entry used for root-relative skip computation and lazy disk build-ID verification.
+    cache: C,
     /// Caller's session report entry.
     report: R,
 }
 
-impl<D, G, C, B, S, R> Debug for SdkQueryUseCaseImpl<D, G, C, B, S, R> {
+impl<D, G, C, B, S, R> Debug
+    for SdkQueryUseCaseImpl<Workflows<BaseWorkflows<D, G>, ScopedWorkflows<B, S>>, Entries<C, R>>
+{
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(SdkQueryUseCaseImpl))
             .finish_non_exhaustive()
     }
 }
 
-impl<D, G, C, B, S, R> SdkQueryUseCaseImpl<D, G, C, B, S, R>
+impl<D, G, C, B, S, R>
+    SdkQueryUseCaseImpl<Workflows<BaseWorkflows<D, G>, ScopedWorkflows<B, S>>, Entries<C, R>>
 where
     D: QueryUseCase,
     G: QueryUseCase,
@@ -237,17 +260,22 @@ where
     #[must_use = "wrap SdkQueryUseCaseImpl in LintEntryService before placing inside Linter"]
     pub(crate) fn new(default_disk: D, given: G, cache: C, build_skipped: B, report: R) -> Self {
         Self {
-            default_disk,
-            given,
-            cache,
-            build_skipped,
-            skipped: Mutex::new(BTreeMap::new()),
+            workflows: Workflows {
+                base: BaseWorkflows {
+                    default_disk,
+                    given,
+                },
+                scoped: ScopedWorkflows {
+                    build_skipped,
+                    skipped: Mutex::new(BTreeMap::new()),
+                },
+            },
             build_identity: Mutex::new(None),
-            report,
+            entries: Entries { cache, report },
         }
     }
 
-    /// Lazily probes `self.cache.check_build_identity()` strictly once on the first disk batch
+    /// Lazily probes `self.entries.cache.check_build_identity()` strictly once on the first disk batch
     /// (serialized under the mutex, releasing the lock before returning), returning the refusal
     /// diagnostic when the store's build identity is unavailable.
     fn disk_build_identity_failure(&self) -> Option<QueryDiagnostic> {
@@ -255,7 +283,7 @@ where
             .build_identity
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        let state = guard.get_or_insert_with(|| match self.cache.check_build_identity() {
+        let state = guard.get_or_insert_with(|| match self.entries.cache.check_build_identity() {
             Ok(()) => BuildIdentityState::Verified,
             Err(CacheError::Unidentified { reason } | CacheError::Io { reason }) => {
                 BuildIdentityState::Unidentified(reason)
@@ -271,13 +299,23 @@ where
     /// query execution.
     fn workflow_for_skip(&self, skip_path: &FilePath) -> Arc<S> {
         {
-            let guard = self.skipped.lock().unwrap_or_else(PoisonError::into_inner);
+            let guard = self
+                .workflows
+                .scoped
+                .skipped
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
             if let Some(existing) = guard.get(skip_path) {
                 return Arc::clone(existing);
             }
         }
-        let created = Arc::new((self.build_skipped)(skip_path.clone()));
-        let mut guard = self.skipped.lock().unwrap_or_else(PoisonError::into_inner);
+        let created = Arc::new((self.workflows.scoped.build_skipped)(skip_path.clone()));
+        let mut guard = self
+            .workflows
+            .scoped
+            .skipped
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         if let Some(existing) = guard.get(skip_path) {
             return Arc::clone(existing);
         }
@@ -295,10 +333,10 @@ where
             Ok(root) => root,
             Err(reason) => return DispatchLane::RefusedDisk(reason),
         };
-        if self.cache.backing() == CacheBacking::FileBacked
+        if self.entries.cache.backing() == CacheBacking::FileBacked
             && let Some(root_path) = canonical_root
         {
-            let skipped = self.cache.skipped(&root_path);
+            let skipped = self.entries.cache.skipped(&root_path);
             if let Some(first) = skipped.0.into_iter().next() {
                 return DispatchLane::SkippedDisk(first);
             }
@@ -313,7 +351,11 @@ where
         batch: Vec<BatchQueryRequest>,
     ) -> QueryBatchReport<QueryError> {
         match lane {
-            DispatchLane::Given => self.given.query_batch_with_tally(BatchQueryRequests(batch)),
+            DispatchLane::Given => self
+                .workflows
+                .base
+                .given
+                .query_batch_with_tally(BatchQueryRequests(batch)),
             DispatchLane::RefusedDisk(reason) => {
                 let count = batch.len();
                 let input_rules = batch
@@ -336,6 +378,8 @@ where
                 }
             }
             DispatchLane::DefaultDisk => self
+                .workflows
+                .base
                 .default_disk
                 .query_batch_with_tally(BatchQueryRequests(batch)),
             DispatchLane::SkippedDisk(skip_path) => {
@@ -392,7 +436,8 @@ where
     }
 }
 
-impl<D, G, C, B, S, R> QueryUseCase for SdkQueryUseCaseImpl<D, G, C, B, S, R>
+impl<D, G, C, B, S, R> QueryUseCase
+    for SdkQueryUseCaseImpl<Workflows<BaseWorkflows<D, G>, ScopedWorkflows<B, S>>, Entries<C, R>>
 where
     D: QueryUseCase,
     G: QueryUseCase,
@@ -449,49 +494,14 @@ where
         let (raw_answers, mut round_tally) = (batch_report.results, batch_report.round_tally);
 
         let results = if has_disk_slot && let Some(reason) = self.disk_build_identity_failure() {
-            let mut total_failed = 0_i64;
-            let mut rebuilt_reasons: BTreeMap<QueryDiagnostic, QueryNumber> = BTreeMap::new();
-            let overridden: Vec<Result<QueryReport, QueryError>> = lanes
-                .into_iter()
-                .zip(raw_answers)
-                .map(|(lane, answer)| {
-                    let final_answer = if lane == DispatchLane::Given {
-                        answer
-                    } else {
-                        match answer {
-                            Err(
-                                err @ (QueryError::PathNotText { .. }
-                                | QueryError::Io {
-                                    what: FailedPort::Corpus,
-                                    ..
-                                }),
-                            ) => Err(err),
-                            Ok(_) | Err(_) => Err(QueryError::Execution {
-                                reason: reason.0.clone(),
-                            }),
-                        }
-                    };
-                    if let Err(err) = &final_answer {
-                        total_failed = total_failed.saturating_add(1_i64);
-                        let key = QueryDiagnostic::from(err.to_string());
-                        let prev = rebuilt_reasons.get(&key).copied().unwrap_or_default();
-                        let _old =
-                            rebuilt_reasons.insert(key, QueryNumber(prev.0.saturating_add(1_i64)));
-                    }
-                    final_answer
-                })
-                .collect();
-            round_tally.failed_calls = QueryNumber(total_failed);
-            round_tally.refused = QueryNumber(total_failed);
-            round_tally.reasons = rebuilt_reasons;
-            overridden
+            apply_identity_failure(lanes, raw_answers, &reason, &mut round_tally)
         } else {
             raw_answers
         };
 
-        if self.report.tally_delivery() == TallyDelivery::Deliver {
+        if self.entries.report.tally_delivery() == TallyDelivery::Deliver {
             let tally = RoundTally::from(&round_tally);
-            let _delivery = self.report.report(&tally);
+            let _delivery = self.entries.report.report(&tally);
         }
 
         QueryBatchReport {
@@ -503,30 +513,75 @@ where
     fn rows(&self, mut request: RunRequest) -> Result<RunReport, QueryError> {
         let _key =
             connections::prepare_root(&mut request.root).map_err(connections::corpus_error)?;
-        self.default_disk.rows(request)
+        self.workflows.base.default_disk.rows(request)
     }
 
     fn check_budget(&self) -> Result<BudgetCheck, QueryError> {
-        self.default_disk.check_budget()
+        self.workflows.base.default_disk.check_budget()
     }
 
     fn session_report(&self) -> SessionReportOutput {
-        self.default_disk.session_report()
+        self.workflows.base.default_disk.session_report()
     }
 
     fn cache_read(&self) -> Result<QueryCacheSnapshot, QueryError> {
-        self.default_disk.cache_read()
+        self.workflows.base.default_disk.cache_read()
     }
 
     fn cache_keep(&self, scopes: QueryKeptScopes) -> Result<QueryCacheKeepOutcome, QueryError> {
-        self.default_disk.cache_keep(scopes)
+        self.workflows.base.default_disk.cache_keep(scopes)
     }
 
     fn cache_build_identity(&self) -> Result<QueryBuildIdentity, QueryError> {
-        self.default_disk.cache_build_identity()
+        self.workflows.base.default_disk.cache_build_identity()
     }
 
     fn verify_scheduler(&self) -> Result<(), QueryError> {
-        self.default_disk.verify_scheduler()
+        self.workflows.base.default_disk.verify_scheduler()
     }
+}
+
+/// Rebuild failed disk results without involving any of the selected workflow types.
+/// Given sources and corpus failures keep their original answers.
+fn apply_identity_failure(
+    lanes: Vec<DispatchLane>,
+    raw_answers: Vec<Result<QueryReport, QueryError>>,
+    reason: &QueryDiagnostic,
+    round_tally: &mut QueryRoundTally,
+) -> Vec<Result<QueryReport, QueryError>> {
+    let mut total_failed = 0_i64;
+    let mut rebuilt_reasons: BTreeMap<QueryDiagnostic, QueryNumber> = BTreeMap::new();
+    let overridden: Vec<Result<QueryReport, QueryError>> = lanes
+        .into_iter()
+        .zip(raw_answers)
+        .map(|(lane, answer)| {
+            let final_answer = if lane == DispatchLane::Given {
+                answer
+            } else {
+                match answer {
+                    Err(
+                        err @ (QueryError::PathNotText { .. }
+                        | QueryError::Io {
+                            what: FailedPort::Corpus,
+                            ..
+                        }),
+                    ) => Err(err),
+                    Ok(_) | Err(_) => Err(QueryError::Execution {
+                        reason: reason.0.clone(),
+                    }),
+                }
+            };
+            if let Err(err) = &final_answer {
+                total_failed = total_failed.saturating_add(1_i64);
+                let key = QueryDiagnostic::from(err.to_string());
+                let prev = rebuilt_reasons.get(&key).copied().unwrap_or_default();
+                let _old = rebuilt_reasons.insert(key, QueryNumber(prev.0.saturating_add(1_i64)));
+            }
+            final_answer
+        })
+        .collect();
+    round_tally.failed_calls = QueryNumber(total_failed);
+    round_tally.refused = QueryNumber(total_failed);
+    round_tally.reasons = rebuilt_reasons;
+    overridden
 }

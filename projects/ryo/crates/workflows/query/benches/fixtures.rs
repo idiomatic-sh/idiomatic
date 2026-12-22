@@ -71,8 +71,10 @@ use ryo_programs::load::types::{LoadRequest, LoadedRules, PackSource, RefusedRul
 use ryo_programs::program_snapshot::interface::ProgramSnapshotServicePort;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
 use ryo_query::inbound::use_cases::query::types::{
-    EmptyHeadings, QueryConfig, QueryCrossFileWiring, QueryEvaluateWiring, QueryHeadingsSelection,
-    QueryWiring, RefusalSelection, UnspannedRefusal,
+    EmptyHeadings, QueryConfig, QueryCrossFileWiring, QueryEvaluateWiring, QueryEvaluation,
+    QueryFiles, QueryHeadingsSelection, QueryLanguages, QueryLocations, QueryPacks, QueryPrograms,
+    QueryProjects, QueryReaders, QuerySources, QueryTransfer, QueryWiring, QueryWorkersSetup,
+    RefusalSelection, UnspannedRefusal,
 };
 use ryo_relations::catalog::types::{Expansions, Relation};
 use ryo_relations::cells::types::FileId;
@@ -905,35 +907,57 @@ where
         instruments: kit.clone(),
     };
     let wiring = QueryWiring {
-        visit: visit_svc,
-        lend,
-        openers: openers(kit.clone()),
-        population: cf.population,
-        dictionaries: words,
-        language: wiring_language,
-        load,
-        snapshots: snapshots_svc,
+        files: QueryFiles {
+            workers: QueryWorkersSetup {
+                visit: visit_svc,
+                lend,
+            },
+            sources: QuerySources {
+                openers: openers(kit.clone()),
+                population: cf.population,
+            },
+        },
+        programs: QueryPrograms {
+            languages: QueryLanguages {
+                dictionaries: words,
+                language: wiring_language,
+            },
+            packs: QueryPacks {
+                load,
+                snapshots: snapshots_svc,
+            },
+        },
     };
     let cross_file = QueryCrossFileWiring {
-        stores: cf.stores,
-        carry: cf.carry,
-        project_collect: cf.project_collect,
-        framing: cf.framing,
-        last_reader: cf.last_reader,
+        transfer: QueryTransfer {
+            stores: cf.stores,
+            carry: cf.carry,
+        },
+        projects: QueryProjects {
+            project_collect: cf.project_collect,
+            readers: QueryReaders {
+                framing: cf.framing,
+                last_reader: cf.last_reader,
+            },
+        },
     };
     let prefix = cf.prefix;
     let worker_kit = kit.clone();
     let evaluate = QueryEvaluateWiring {
-        services: cf.evaluate_services,
-        completeness: CompletenessParts {
-            runner: move |store| {
-                cross_file_parts::runner_with_prefix(store, prefix.clone(), worker_kit.clone())
+        engine: QueryEvaluation {
+            services: cf.evaluate_services,
+            completeness: CompletenessParts {
+                runner: move |store| {
+                    cross_file_parts::runner_with_prefix(store, prefix.clone(), worker_kit.clone())
+                },
+                operators: cf.operators,
+                classifier: cf.classifier,
             },
-            operators: cf.operators,
-            classifier: cf.classifier,
         },
-        locate: cf.locate,
-        trees: cf.trees,
+        source: QueryLocations {
+            locate: cf.locate,
+            trees: cf.trees,
+        },
     };
     let use_case = ryo_query::factory::new(
         wiring,

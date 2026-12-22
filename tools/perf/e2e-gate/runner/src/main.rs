@@ -20,12 +20,14 @@ use ryo::query::{
     CacheAdapter, CaseSource, Cell, ClosedInventory, ColumnName, Corpus, CorpusListing,
     ExecutablePermission, FilePath, FlagState, GivenProjectInventory, Glob, GlobSchema, HostCell,
     HostColumnName, HostKind, HostRelation, HostRelationName, HostRow, HostText, HostedColumn,
-    LanguageName, LanguageRegistrations, Linter, NamedQuery, ObservationBinding, ObservationName,
-    ParameterCell, ParameterName, ParameterNumber, ParameterNumbers, ParameterTable, ParameterText,
-    ParameterValue, PathList, ProducerSelection, ProjectAuthorityInputs, ProjectSearchScope,
-    QueryApplicability, QueryBundleSchema, QueryCatalogSchema, QueryModuleCatalog,
-    QueryModuleSchema, QueryModuleSource, QueryReport, QueryRequest, QueryView, ReportAdapter,
-    RepositorySource, RuleId, RyoQlQuery, Slot, SourceLanguage, SourceText, WorkerPool, Workers,
+    LanguageName, LanguageRegistrations, Linter, LinterCache, NamedQuery, ObservationBinding,
+    ObservationName, ParameterCell, ParameterName, ParameterNumber, ParameterNumbers,
+    ParameterTable, ParameterText, ParameterValue, PathList, ProducerSelection,
+    ProjectAuthorityInputs, ProjectSearchScope, ProviderWiring, QueryApplicability,
+    QueryBundleSchema, QueryCatalogSchema, QueryModuleCatalog, QueryModuleSchema,
+    QueryModuleSource, QueryReport, QueryRequest, QueryView, ReportAdapter, RepositorySource,
+    RuleId, RyoQlQuery, Slot, SourceLanguage, SourceText, WorkerFactories, WorkerNames, WorkerPool,
+    Workers,
 };
 use ryo_language::author::concepts::source_trees::interface::SourceTreesServicePort;
 use ryo_language::author::concepts::symbol_table::types::Symbols;
@@ -1199,16 +1201,21 @@ fn build_registrations<K: Instruments>(
     kit: K,
 ) -> Result<
     LanguageRegistrations<
-        K,
-        impl InternServicePort<Instruments = K>,
-        impl TreesServicePort,
-        impl ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort
-        + Clone
-        + Send
-        + Sync
-        + 'static,
-        impl WalkEngineServicePort + 'static,
-        impl LinkedServicePort + 'static,
+        ProviderWiring<
+            K,
+            WorkerFactories<
+                impl TreesServicePort,
+                WorkerNames<
+                    impl InternServicePort<Instruments = K>,
+                    impl ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort
+                    + Clone
+                    + Send
+                    + Sync
+                    + 'static,
+                >,
+            >,
+        >,
+        LanguageConnection<impl WalkEngineServicePort + 'static, impl LinkedServicePort + 'static>,
     >,
     String,
 > {
@@ -1627,8 +1634,6 @@ trait ResetProfile {
     }
 }
 
-impl ResetProfile for InstrumentsOff {}
-
 impl ResetProfile for PackHitInstruments {
     fn reset_profile(&self) -> Result<(), String> {
         if let Some(profiler) = &self.profiler {
@@ -1636,91 +1641,6 @@ impl ResetProfile for PackHitInstruments {
         }
         Ok(())
     }
-}
-
-fn run_once_cached<K: Instruments + ResetProfile>(
-    meta: &PassMeta<'_>,
-    py_target: &str,
-    workers: usize,
-    dir: &Path,
-    requests: Vec<QueryRequest>,
-    kit: K,
-) -> Result<PassSummary, String> {
-    let regs = build_registrations(py_target, kit.clone())?;
-    let pool = build_worker_pool(workers, kit.clone())?;
-    let effective_workers = usize::try_from(pool.workers().0).unwrap_or(1);
-    let collector = TallyCollector::default();
-    kit.reset_profile()?;
-
-    let t0 = Instant::now();
-    let c0 = ProcessTime::now();
-    let linter = Linter::instrumented(
-        regs,
-        pool,
-        CacheAdapter::at_with(dir.to_path_buf(), kit),
-        ReportAdapter::custom(collector.clone()),
-    );
-    let answers = linter.lint(requests);
-    let cpu_ms = c0.elapsed().as_secs_f64() * 1000.0;
-    let wall_ms = t0.elapsed().as_secs_f64() * 1000.0;
-
-    let rounds = collector
-        .rounds
-        .lock()
-        .map_err(|_| "lock poisoned")?
-        .clone();
-    summarize_report(
-        meta,
-        PassTiming {
-            effective_workers,
-            wall_ms,
-            cpu_ms,
-        },
-        answers,
-        &rounds,
-    )
-}
-
-fn run_once_uncached<K: Instruments + ResetProfile>(
-    meta: &PassMeta<'_>,
-    py_target: &str,
-    workers: usize,
-    requests: Vec<QueryRequest>,
-    kit: K,
-) -> Result<PassSummary, String> {
-    let regs = build_registrations(py_target, kit.clone())?;
-    let pool = build_worker_pool(workers, kit.clone())?;
-    let effective_workers = usize::try_from(pool.workers().0).unwrap_or(1);
-    let collector = TallyCollector::default();
-    kit.reset_profile()?;
-
-    let t0 = Instant::now();
-    let c0 = ProcessTime::now();
-    let linter = Linter::instrumented(
-        regs,
-        pool,
-        CacheAdapter::off_with(kit),
-        ReportAdapter::custom(collector.clone()),
-    );
-    let answers = linter.lint(requests);
-    let cpu_ms = c0.elapsed().as_secs_f64() * 1000.0;
-    let wall_ms = t0.elapsed().as_secs_f64() * 1000.0;
-
-    let rounds = collector
-        .rounds
-        .lock()
-        .map_err(|_| "lock poisoned")?
-        .clone();
-    summarize_report(
-        meta,
-        PassTiming {
-            effective_workers,
-            wall_ms,
-            cpu_ms,
-        },
-        answers,
-        &rounds,
-    )
 }
 
 fn run_once<K: Instruments + ResetProfile>(
@@ -1731,10 +1651,44 @@ fn run_once<K: Instruments + ResetProfile>(
     requests: Vec<QueryRequest>,
     kit: K,
 ) -> Result<PassSummary, String> {
-    match cache_dir {
-        Some(dir) => run_once_cached(meta, py_target, workers, dir, requests, kit),
-        None => run_once_uncached(meta, py_target, workers, requests, kit),
-    }
+    let regs = build_registrations(py_target, kit.clone())?;
+    let pool = build_worker_pool(workers, kit.clone())?;
+    let effective_workers = usize::try_from(pool.workers().0).unwrap_or(1);
+    let collector = TallyCollector::default();
+    kit.reset_profile()?;
+
+    let t0 = Instant::now();
+    let c0 = ProcessTime::now();
+    let linter = Linter::instrumented(
+        regs,
+        pool,
+        CacheAdapter::for_run(
+            cache_dir.map_or(LinterCache::Off, |dir| {
+                LinterCache::At(dir.to_path_buf().into())
+            }),
+            kit,
+        ),
+        ReportAdapter::custom(collector.clone()),
+    );
+    let answers = linter.lint(requests);
+    let cpu_ms = c0.elapsed().as_secs_f64() * 1000.0;
+    let wall_ms = t0.elapsed().as_secs_f64() * 1000.0;
+
+    let rounds = collector
+        .rounds
+        .lock()
+        .map_err(|_| "lock poisoned")?
+        .clone();
+    summarize_report(
+        meta,
+        PassTiming {
+            effective_workers,
+            wall_ms,
+            cpu_ms,
+        },
+        answers,
+        &rounds,
+    )
 }
 
 fn build_python_request(
@@ -2423,16 +2377,6 @@ fn run_cli_pass(
 ) -> Result<PassSummary, String> {
     let profile = cli.profile_stages || tsv.is_some();
     let cache = cli.cache_dir.as_deref();
-    if !profile && !cli.incremental_edit_one_file {
-        return run_once(
-            meta,
-            py_target,
-            cli.workers,
-            cache,
-            requests,
-            InstrumentsOff,
-        );
-    }
     let kit = PackHitInstruments {
         profiler: profile.then(ExclusiveProfiler::default),
         ..PackHitInstruments::default()
@@ -2462,7 +2406,7 @@ fn run_cli_pass(
     Ok(summary)
 }
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+fn main() -> Result<(), String> {
     let proc_start = Instant::now();
     let proc_cpu_start = ProcessTime::now();
     if std::env::args().nth(1).as_deref() == Some("gate") {
@@ -2470,7 +2414,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return gate::run_gate(gate_args);
     }
     if std::env::args().nth(1).as_deref() == Some("floor") {
-        return floor::run(std::env::args().skip(2)).map_err(Into::into);
+        return floor::run(std::env::args().skip(2));
     }
     let cli = parse_cli(&std::env::args().skip(1).collect::<Vec<_>>())
         .map_err(|e| format!("CLI error: {e}"))?;
@@ -2500,7 +2444,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let (req, r, f) = build_tastemaker_request(&cli)?;
             (vec![req], r, f, cli.py_target.clone())
         }
-        other => return Err(format!("unknown mode {other}").into()),
+        other => return Err(format!("unknown mode {other}")),
     };
 
     if cli.print_workload {
@@ -2511,7 +2455,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .iter()
             .map(Workload::from_request)
             .collect::<Result<Vec<_>, _>>()?;
-        serde_json::to_writer(std::io::stdout().lock(), &workloads)?;
+        serde_json::to_writer(std::io::stdout().lock(), &workloads)
+            .map_err(|error| error.to_string())?;
         println!();
         return Ok(());
     }
@@ -2558,7 +2503,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     pass1.proc_wall_s = proc_start.elapsed().as_secs_f64();
     pass1.proc_cpu_s = proc_cpu_start.elapsed().as_secs_f64();
     pass1.peak_rss_mb = gate::current_peak_rss_mb();
-    println!("{}", serde_json::to_string(&pass1)?);
+    println!(
+        "{}",
+        serde_json::to_string(&pass1).map_err(|error| error.to_string())?
+    );
 
     if cli.warm_second_pass {
         let pass2_meta = PassMeta {
@@ -2584,10 +2532,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         pass2.proc_wall_s = proc_start.elapsed().as_secs_f64();
         pass2.proc_cpu_s = proc_cpu_start.elapsed().as_secs_f64();
         pass2.peak_rss_mb = gate::current_peak_rss_mb();
-        println!("{}", serde_json::to_string(&pass2)?);
+        println!(
+            "{}",
+            serde_json::to_string(&pass2).map_err(|error| error.to_string())?
+        );
     }
     if let (Some(path), Some(bytes)) = (cli.profile_self_time.as_ref(), tsv_buf) {
-        fs::write(path, bytes)?;
+        fs::write(path, bytes).map_err(|error| error.to_string())?;
     }
     Ok(())
 }
@@ -2951,7 +2902,7 @@ emit matches subject "id" key("id");"#;
             ]))),
             beside: Vec::new(),
         };
-        let summary = run_once_uncached(
+        let summary = run_once(
             &PassMeta {
                 pass_name: "match-file",
                 rules_loaded: 1,
@@ -2962,6 +2913,7 @@ emit matches subject "id" key("id");"#;
             },
             "3.10",
             1,
+            None,
             vec![request],
             TestKit::Off,
         )
@@ -3064,7 +3016,7 @@ emit matches subject "id" key("id");"#;
         kit: TestKit,
     ) -> PassSummary {
         let request = build_disk_query_request(root, files, rule, query);
-        let summary = run_once_cached(
+        let summary = run_once(
             &PassMeta {
                 pass_name: rule,
                 rules_loaded: 1,
@@ -3075,7 +3027,7 @@ emit matches subject "id" key("id");"#;
             },
             "3.10",
             2,
-            cache_dir,
+            Some(cache_dir),
             vec![request],
             kit,
         )
