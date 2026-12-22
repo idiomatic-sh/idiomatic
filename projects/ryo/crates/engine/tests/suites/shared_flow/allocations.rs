@@ -12,37 +12,49 @@ fn allocation_budget() {
     if !crate::isolated(concat!(module_path!(), "::allocation_budget")) {
         return;
     }
-    let plan =
-        structural::plan("match x: root where x.source = abc; emit x suppress attributes(whole);")
-            .expect("fixture");
+    let plan = structural::plan(
+        r#"match x: root where x.string_decoded = "abc"; emit x suppress attributes(whole);"#,
+    )
+    .expect("fixture");
     let compiler = pack_compile::factory::new(Off);
     let program = compiler.compile(&[plan]).expect("valid");
     let _profiler = Profiler::builder().testing().build();
-    let before = HeapStats::get();
-    {
-        let worker = shared_flow::factory::new(
-            &Document,
-            &Whole,
-            anchor_match::factory::new(anchor_match::concepts::transitions::factory::new(Off), Off),
-            Off,
+
+    let worker = shared_flow::factory::new(
+        &Document,
+        &Whole,
+        anchor_match::factory::new(anchor_match::concepts::transitions::factory::new(Off), Off),
+        Off,
+    );
+    let run = |file: &str| {
+        let hit = worker
+            .execute(&program, file.into(), b"abc".as_slice().into())
+            .expect("published");
+        assert_eq!(
+            hit,
+            [BoundCandidate {
+                rule: 0,
+                id: 0,
+                start: 0,
+                end: 3
+            }]
         );
-        for _ in 0_u8..2 {
-            let hit = worker
-                .execute(&program, "src/lib.rs".into(), b"abc".as_slice().into())
-                .expect("published");
-            assert_eq!(
-                hit,
-                [BoundCandidate {
-                    rule: 0,
-                    id: 0,
-                    start: 0,
-                    end: 3
-                }]
-            );
-        }
-    }
+    };
+    run("src/first.rs");
+    let before = HeapStats::get();
+    run("src/second.rs");
     let after = HeapStats::get();
     assert_eq!(after.curr_bytes, before.curr_bytes);
+    let miss = worker
+        .execute(&program, "src/third.rs".into(), b"def".as_slice().into())
+        .expect("different file");
+    assert_eq!(miss, []);
+    drop(miss);
+    let distinct = HeapStats::get();
+    // A new catalog entry retains just the three-byte key and decoded text.
+    assert_eq!(distinct.curr_bytes, after.curr_bytes + 6);
+    run("src/fourth.rs");
+    assert_eq!(HeapStats::get().curr_bytes, distinct.curr_bytes);
     assert!(
         after.total_blocks - before.total_blocks <= 32,
         "allocation budget exceeded"

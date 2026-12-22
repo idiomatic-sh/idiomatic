@@ -1,4 +1,4 @@
-match n: "or-pat" { has a: _, count(has _) > 2 }
+match n: "or-pat" { has a: _, has "literal-pat" | "range-pat" | "paren-pat", count(has _) > 2 }
 where max(a.range_start - a.range_end) <= 0 and max(a.range_start - prior_max(a.range_end, a.range_start)) <= 1;
 emit n suppress attributes("clippy::manual_range_patterns,clippy::complexity,clippy::all");
 

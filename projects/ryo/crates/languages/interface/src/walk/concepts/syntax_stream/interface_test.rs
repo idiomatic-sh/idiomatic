@@ -6,8 +6,9 @@ use crate::author::types::ByteSlice;
 use crate::connection::concepts::vocabulary::types::WalkVocabulary;
 use crate::connection::errors::WalkError;
 use crate::walk::concepts::syntax_session::interface::SyntaxSessionServicePort;
+use crate::walk::concepts::syntax_stream::schema::ScopedAnnotation;
 use crate::walk::concepts::syntax_visit::interface::SyntaxVisitServicePort;
-use crate::walk::concepts::syntax_visit::schema::SyntaxNode;
+use crate::walk::concepts::syntax_visit::schema::{ChildKinds, SyntaxNode};
 use crate::{KindBits, SyntaxAcceptance, TokenDemand};
 
 struct DocumentGrammar(u32);
@@ -15,6 +16,9 @@ struct DocumentSession<'a, Sink>(&'a DocumentGrammar, &'a mut Sink);
 
 impl SyntaxStreamServicePort for DocumentGrammar {
     type Session<'a, Sink: SyntaxVisitServicePort + 'a> = DocumentSession<'a, Sink>;
+    fn expression_prefix<'a>(&self, source: ByteSlice<'a>) -> impl Iterator<Item = u8> + 'a {
+        <&[u8]>::from(source).iter().copied()
+    }
     fn fact(&self, _source: ByteSlice<'_>, property: SyntaxProperty) -> SyntaxValue {
         if property == SyntaxProperty::ExpressionKey {
             return SyntaxValue::Text(String::from("document"));
@@ -41,14 +45,19 @@ impl<Sink: SyntaxVisitServicePort> SyntaxSessionServicePort for DocumentSession<
         &mut self,
         source: ByteSlice<'_>,
         _demand: TokenDemand,
+        _annotations: &mut Vec<ScopedAnnotation>,
     ) -> Result<SyntaxAcceptance, WalkError> {
         let end =
             u32::try_from(<&[u8]>::from(source).len()).map_err(|_error| WalkError::Library)?;
+        let kind = u16::try_from(self.0.0).expect("fixture kind").into();
+        assert!(!self.1.wants_children(kind));
+        assert!(self.1.begin_node(kind, ChildKinds(0)));
         self.1.enter(SyntaxNode {
             id: 0,
             kind: self.0.0,
             tag: 0,
             ordinal: 0,
+            trivia: false,
             significant: 0,
             field: 0,
             start: 0,
@@ -61,6 +70,18 @@ impl<Sink: SyntaxVisitServicePort> SyntaxSessionServicePort for DocumentSession<
 #[derive(Default)]
 struct Documents(Vec<u32>);
 impl SyntaxVisitServicePort for Documents {
+    fn wants_children(&self, _kind: KindBits) -> bool {
+        false
+    }
+    fn begin_node(&mut self, _kind: KindBits, _children: ChildKinds) -> bool {
+        true
+    }
+    fn wants_fields(&self, _parent: KindBits) -> bool {
+        true
+    }
+    fn wants_tag(&self, _kind: KindBits) -> bool {
+        true
+    }
     fn token_demand(&self, _kind: KindBits) -> TokenDemand {
         TokenDemand::NodesOnly
     }
@@ -91,7 +112,11 @@ fn bound_worker_preserves_the_borrow_and_restarts_offsets() {
             <DocumentGrammar as SyntaxStreamServicePort>::Session::from((&grammar, &mut captured));
         for text in ["", "λ", "abc"] {
             assert_eq!(
-                session.visit(text.as_bytes().into(), TokenDemand::NodesOnly),
+                session.visit(
+                    text.as_bytes().into(),
+                    TokenDemand::NodesOnly,
+                    &mut Vec::new()
+                ),
                 Ok(SyntaxAcceptance::Accepted)
             );
         }

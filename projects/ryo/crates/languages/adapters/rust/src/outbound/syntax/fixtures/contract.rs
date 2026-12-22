@@ -539,6 +539,8 @@ mod tests {
         walk::concepts::syntax_stream::schema::SyntaxValue,
     };
 
+    use ryo_language::walk::concepts::syntax_stream::schema::ScopedAnnotation;
+
     /// An adapter that makes nothing of any source.
     struct Nothing;
 
@@ -547,7 +549,12 @@ mod tests {
         fn fact(&self, _source: ByteSlice<'_>, _property: SyntaxProperty) -> SyntaxValue {
             SyntaxValue::Absent
         }
-        fn directives(&self, _source: ByteSlice<'_>, facts: &mut Vec<Directive>) {
+        fn directives(
+            &self,
+            _source: ByteSlice<'_>,
+            _annotations: &[ScopedAnnotation],
+            facts: &mut Vec<Directive>,
+        ) {
             facts.clear();
         }
         fn string_decoder(&self) -> LiteralDecoder {

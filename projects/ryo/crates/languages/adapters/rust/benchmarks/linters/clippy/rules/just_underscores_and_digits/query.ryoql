@@ -1,12 +1,12 @@
 pattern digits = name { has n: token ident where n.matches = "^(?:r#)?_[0-9_]+$" };
 match "let-stmt" | "match-arm" {
-    pat: p: _ { not exists has token at, contains "ident-pat" { name: @digits } , not exists contains token pipe },
+    pat: p: except "ident-pat" { not exists has token at, contains "ident-pat" { name: @digits } , not exists contains token pipe },
     nearest owner: "fn" | const | static { has "param-list", has body: "block-expr" }, not exists ancestor trait
 };
 emit n suppress attributes("clippy::just_underscores_and_digits,clippy::style,clippy::all", body);
 
 match param {
-    pat: p: _ { not exists has token at, contains "ident-pat" { name: @digits } , not exists contains token pipe },
+    pat: p: except "ident-pat" { not exists has token at, contains "ident-pat" { name: @digits } , not exists contains token pipe },
     nearest owner: "fn" | "closure-expr" { has "block-expr", has token "fn-kw" }, not exists ancestor trait
 };
 emit n suppress attributes("clippy::just_underscores_and_digits,clippy::style,clippy::all", owner);

@@ -1,11 +1,13 @@
 //! Project one live syntax segment and its optional token suffix.
-use super::super::constants::BOM;
+use super::super::constants::{BOM, ERROR_LEVELS, SILENT_LEVELS, WARN_LEVEL};
 use super::super::schemas;
-use super::super::types::{Event, Step};
+use super::super::types::{Event, GrammarParent, Step};
 use super::RustPassesReader;
 use super::arguments;
 use super::arguments::ParseServicePort as _;
 use super::arguments::SegmentServicePort;
+use crate::domain::fields::types::SiblingContext;
+use crate::domain::labels::types::{Closing, Following, Precedence};
 use crate::domain::nodes::types::Node;
 use crate::domain::numeric_literals::constants::BASES;
 use crate::domain::numeric_literals::constants::DECIMAL;
@@ -23,8 +25,13 @@ use crate::domain::numeric_literals::types::Radix;
 use crate::domain::syntax::constants::{NUMERIC_KIND, NUMERIC_SUFFIX, NUMERIC_VALUE};
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::LexemeText;
+use crate::domain::syntax::types::{Directive, DirectiveName, Level};
 use crate::domain::syntax::types::{FieldBoundary, Frame, Kind};
+use ra_ap_syntax::{AstNode as _, SourceFile, ast::Attr};
+use ryo_language::author::types::ByteSlice;
+use ryo_language::connection::errors::WalkError;
 use ryo_language::connection::types::FieldRequest;
+use ryo_language::walk::concepts::syntax_stream::schema::ScopedAnnotation;
 
 use ryo_language::Count;
 use ryo_language::author::concepts::decoded::interface::DecodedServicePort as Decoded;
@@ -37,7 +44,7 @@ use ryo_language::{
 use ra_ap_parser::{LexedStr, StrStep, TopEntryPoint};
 use ra_ap_syntax::Edition;
 use ra_ap_syntax::SyntaxKind;
-use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
+use ryo_language::walk::concepts::syntax_stream::schema::{ExpressionKey, LiteralKey, SyntaxValue};
 
 use ryo_language::Instruments;
 use ryo_language::NameText;
@@ -391,18 +398,29 @@ pub(in super::super) fn expression_key(input: LexemeText<'_>) -> Option<SyntaxVa
     }
     let output = TopEntryPoint::Expr.parse(&lexed.to_input(Edition::CURRENT));
     let mut key = String::with_capacity(input.0.len());
+    let mut literals = Vec::new();
+    let mut macro_depth = 0_u32;
+    let mut cast_depth = 0_u32;
     let mut stack = Vec::new();
     let mut valid = true;
     let complete = lexed.intersperse_trivia(&output, &mut |step| match step {
         StrStep::Error { .. } => valid = false,
         StrStep::Enter { kind } => {
+            macro_depth += u32::from(kind == SyntaxKind::TOKEN_TREE);
+            cast_depth += u32::from(kind == SyntaxKind::CAST_EXPR);
             stack.push(kind);
             if kind != SyntaxKind::PAREN_EXPR {
                 key.push('(');
             }
         }
         StrStep::Exit => {
-            if stack.pop() != Some(SyntaxKind::PAREN_EXPR) {
+            let Some(kind) = stack.pop() else {
+                valid = false;
+                return;
+            };
+            macro_depth -= u32::from(kind == SyntaxKind::TOKEN_TREE);
+            cast_depth -= u32::from(kind == SyntaxKind::CAST_EXPR);
+            if kind != SyntaxKind::PAREN_EXPR {
                 key.push(')');
             }
         }
@@ -413,21 +431,185 @@ pub(in super::super) fn expression_key(input: LexemeText<'_>) -> Option<SyntaxVa
             {
                 return;
             }
-            if matches!(kind, SyntaxKind::INT_NUMBER | SyntaxKind::FLOAT_NUMBER)
-                && let Some(number) = decoded(LexemeText(text))
+            if matches!(kind, SyntaxKind::INT_NUMBER | SyntaxKind::FLOAT_NUMBER) && macro_depth == 0
             {
-                match number.value {
-                    NumberValue::Integer(value) => key.push_str(&value.0.to_string()),
-                    NumberValue::Float(bits) => {
-                        key.push('f');
-                        key.push_str(&u64::from(bits).to_string());
+                let Some(number) = decoded(LexemeText(text)) else {
+                    valid = false;
+                    return;
+                };
+                let suffix = number.suffix.map(<&str>::from);
+                literals.push(match number.value {
+                    NumberValue::Integer(value) => {
+                        key.push_str(&value.0.to_string());
+                        LiteralKey::Integer(suffix.map_or_else(Box::default, Box::from))
                     }
-                }
+                    NumberValue::Float(bits) => {
+                        key.push('#');
+                        match suffix {
+                            Some(F32_SUFFIX) => LiteralKey::Single(bits.into()),
+                            Some(F64_SUFFIX) => LiteralKey::Double(bits.into()),
+                            // A cast constrains its result, not its operand.
+                            None if cast_depth != 0 => LiteralKey::Double(bits.into()),
+                            None => {
+                                let Some(single) = float(LexemeText(text), LexemeText(F32_SUFFIX))
+                                else {
+                                    valid = false;
+                                    return;
+                                };
+                                LiteralKey::Inferred(bits.into(), single.into())
+                            }
+                            Some(_) => {
+                                valid = false;
+                                return;
+                            }
+                        }
+                    }
+                });
             } else {
                 key.push_str(text);
             }
             key.push('\0');
         }
     });
-    (complete && valid && stack.is_empty()).then_some(SyntaxValue::Text(key))
+    (complete && valid && stack.is_empty()).then_some(SyntaxValue::Expression(ExpressionKey {
+        shape: key.into_boxed_str(),
+        literals: literals.into_boxed_slice(),
+    }))
+}
+
+/// Consume one grammar child and retain its contribution to subsequent roles.
+#[inline]
+pub(in super::super) fn child_context(parent: &mut GrammarParent, element: Kind) -> SiblingContext {
+    let ordinal = u32::from(parent.next);
+    let context = SiblingContext {
+        prior: parent.prior,
+        trees: parent.trees,
+        closing: if ordinal + 1 == u32::from(parent.header.children) {
+            Closing::Last
+        } else {
+            Closing::NotLast
+        },
+        separator: parent.header.boundary.map(|position| {
+            if ordinal < u32::from(position) {
+                Following::Before
+            } else {
+                Following::After
+            }
+        }),
+    };
+    parent.next = (ordinal + 1).into();
+    if element != Kind::Node(Node::Attr) {
+        parent.prior = Precedence::Preceded;
+    }
+    if element == Kind::Node(Node::TokenTree) {
+        parent.trees = Precedence::Preceded;
+    }
+    context
+}
+
+/// Stack depth and index of an annotation whose owner has yet to close.
+type OpenScope = (usize, usize);
+
+/// Retain only the annotation and its original owner range.
+#[inline]
+pub(in super::super) fn close_scope(
+    stack: &mut Vec<GrammarParent>,
+    scopes: &mut Vec<OpenScope>,
+    annotations: &mut Vec<ScopedAnnotation>,
+    cursor: Offset,
+) -> Result<(), WalkError> {
+    let closed = stack.pop().ok_or(WalkError::Library)?;
+    while let Some(&(depth, index)) = scopes.last() {
+        if depth != stack.len() + 1 {
+            break;
+        }
+        let row: &mut ScopedAnnotation = annotations.get_mut(index).ok_or(WalkError::Library)?;
+        row.owner.end = cursor;
+        let _done = scopes.pop();
+    }
+    if closed.kind == Kind::Node(Node::Attr)
+        && let Some(owner) = stack.last()
+    {
+        scopes.push((stack.len(), annotations.len()));
+        annotations.push(ScopedAnnotation {
+            span: ByteSpan {
+                start: closed.start,
+                end: cursor,
+            },
+            owner: ByteSpan {
+                start: owner.start,
+                end: cursor,
+            },
+        });
+    }
+    Ok(())
+}
+
+/// Decode only attributes in files with surviving candidates. Grammar scope
+/// comes directly from the original visit.
+pub(in super::super) fn directives(
+    source: ByteSlice<'_>,
+    annotations: &[ScopedAnnotation],
+    result: &mut Vec<Directive>,
+) {
+    result.clear();
+    let Ok(input) = std::str::from_utf8(source.into()) else {
+        return;
+    };
+    for annotation in annotations {
+        if let (Ok(start), Ok(end)) = (
+            usize::try_from(u32::from(annotation.span.start)),
+            usize::try_from(u32::from(annotation.span.end)),
+        ) && let Some(text) = input.get(start..end)
+            && (text.contains(WARN_LEVEL)
+                || SILENT_LEVELS
+                    .iter()
+                    .chain(&ERROR_LEVELS)
+                    .any(|name| text.contains(name)))
+        {
+            extract(LexemeText(text), annotation.owner, result);
+        }
+    }
+}
+
+/// Interpret a single attribute, never the surrounding file.
+fn extract(text: LexemeText<'_>, span: ByteSpan, result: &mut Vec<Directive>) {
+    let root = SourceFile::parse(text.0, Edition::CURRENT).tree();
+    let Some(attr) = root.syntax().descendants().find_map(Attr::cast) else {
+        return;
+    };
+    let Some((name, args)) = attr.as_simple_call() else {
+        return;
+    };
+    let effect = if SILENT_LEVELS.contains(&name.as_str()) {
+        Level::Silent
+    } else if name == WARN_LEVEL {
+        Level::Warn
+    } else if ERROR_LEVELS.contains(&name.as_str()) {
+        Level::Error
+    } else {
+        return;
+    };
+    let mut path = String::new();
+    for item in args.syntax().children_with_tokens() {
+        if item.kind().is_trivia() || item.kind() == SyntaxKind::L_PAREN {
+            continue;
+        }
+        if matches!(item.kind(), SyntaxKind::COMMA | SyntaxKind::R_PAREN) {
+            if !path.is_empty() {
+                result.push(Directive {
+                    span,
+                    name: DirectiveName(std::mem::take(&mut path)),
+                    effect,
+                });
+            }
+        } else if matches!(
+            item.kind(),
+            SyntaxKind::IDENT | SyntaxKind::COLON | SyntaxKind::COLON2
+        ) {
+            path.push_str(&item.to_string());
+        } else {
+            break;
+        }
+    }
 }

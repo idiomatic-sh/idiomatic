@@ -7,6 +7,32 @@ use ryo_relations::description::types::{FieldWord, KindWord};
 use ryo_ryoql::pattern::types::PatternLibrary;
 
 #[test]
+fn expression_keys_only_compare_for_compatibility_with_other_keys() {
+    let planner = crate::cases_test::graph::patterns(Off, Off);
+    let mut vocabulary = cases::sample_kinds().0.remove(0);
+    vocabulary.kinds = vec![KindWord::from("root".to_owned())];
+    let lower = |predicate: &str| {
+        let text =
+            format!("match x: root {{has y: root}} where x.expression_key {predicate}; emit x;");
+        planner.lower(text.as_str().into(), &vocabulary, 1_usize.into())
+    };
+    for valid in ["= y.expression_key", "!= y.expression_key"] {
+        let _plan = lower(valid).expect("compatible domains");
+    }
+    for invalid in [
+        r#"= "abc""#,
+        "!= y.text",
+        "< y.expression_key",
+        ">= y.expression_key",
+    ] {
+        assert!(
+            matches!(lower(invalid), Err(PatternFault::Element)),
+            "{invalid}"
+        );
+    }
+}
+
+#[test]
 fn resolves_fields_and_binds_scoped_counts() {
     let planner = crate::cases_test::graph::patterns(Off, Off);
     check(&planner);
@@ -69,6 +95,8 @@ fn regex_requires_a_lexical_binding_after_reference_expansion() {
         r#"match n: fn where n.matches = "foo"; emit n;"#,
         r#"match n: fn where n.capture = "(foo)"; emit n;"#,
         r#"pattern f = fn; match n: @f where n.excludes = "foo"; emit n;"#,
+        r#"match n: fn where n.decoration_arguments matches "foo"; emit n;"#,
+        "match n: fn { op: token plus } where n.op = minus; emit n;",
         r#"match n: fn where n.text matches "foo"; emit n;"#,
     ] {
         assert!(

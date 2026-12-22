@@ -1,11 +1,12 @@
 //! Indexed transitions between open scopes.
 use super::interface::TransitionsServicePort;
 use crate::anchor_match::schema::{
-    AnchorEntry, AnchorFrame, LiveMatch, MatchedSibling, Subscription, WaitingMatch,
+    AnchorEntry, AnchorFrame, Enabled, LiveMatch, MatchedSibling, Subscription, WaitingMatch,
     WitnessDelivery, Witnesses,
 };
 use crate::pack_compile::schema::{
-    AnchorProgram, Capture, Continuation, ContinuationId, DispatchWord, Edge, Retention, RuleBitset,
+    AnchorProgram, Capture, Continuation, ContinuationId, DispatchWord, Edge, ReductionStart,
+    Retention,
 };
 use instrumentation::Instruments;
 use ryo_language::connection::errors::WalkError;
@@ -27,12 +28,14 @@ impl<I: Instruments> TransitionsService<I> {
     }
 }
 impl<I: Instruments> TransitionsServicePort for TransitionsService<I> {
+    #[inline]
     fn deliver(&self, result: WitnessDelivery<'_>) -> Result<(), WalkError> {
         let WitnessDelivery {
             program,
             ancestors,
             descendants,
             pending,
+            reductions,
             state,
             node,
             bindings,
@@ -40,10 +43,41 @@ impl<I: Instruments> TransitionsServicePort for TransitionsService<I> {
         if !pending.is_empty() {
             enclosing(program, pending, state, node, bindings)?;
         }
+        if let Some(parent) = ancestors.last_mut() {
+            let kind = 1_u64 << (node.kind % 64);
+            if let Ok(owner) = usize::try_from(parent.node.kind)
+                && let Some(branch) = program.enter.0.get(owner)
+                && branch.triggers & kind != 0
+                && let Some(destinations) = branch.receivers.get(&state.0)
+            {
+                for &(target, slot) in destinations {
+                    let code = program.code.get(target.0).ok_or(WalkError::Library)?;
+                    let edge = code.edges.get(slot).ok_or(WalkError::Library)?;
+                    if parent.available & code.required_kinds == code.required_kinds
+                        && direct(edge, node)
+                    {
+                        reduce(parent, reductions, code, target, slot, node, bindings)?;
+                    }
+                }
+            }
+            for index in 0..parent.latent.len() {
+                let target = *parent.latent.get(index).ok_or(WalkError::Library)?;
+                let code = program.code.get(target.0).ok_or(WalkError::Library)?;
+                if code.children & kind == 0 {
+                    continue;
+                }
+                for (slot, edge) in code.edges.iter().enumerate() {
+                    if edge.target == state && direct(edge, node) {
+                        reduce(parent, reductions, code, target, slot, node, bindings)?;
+                    }
+                }
+            }
+        }
         propagate(program, ancestors, descendants, state, node, bindings)
     }
+    #[inline]
     fn enter(&self, entry: AnchorEntry<'_>) -> Result<(), WalkError> {
-        let _span = self.instruments.span(module_path!().into());
+        let _span = (entry.path.len() == 1).then(|| self.instruments.span(module_path!().into()));
         let (frame, ancestors) = entry.path.split_last_mut().ok_or(WalkError::Library)?;
         let node = frame.node;
         let depth = ancestors.len();
@@ -58,7 +92,7 @@ impl<I: Instruments> TransitionsServicePort for TransitionsService<I> {
             .scoped
             .get(index)
             .map_or(&[][..], Vec::as_slice);
-        entry.enabled.0.clear();
+        entry.enabled.generation += 1;
         if !descendants.is_empty()
             || !scoped.is_empty()
             || ancestors
@@ -77,7 +111,17 @@ impl<I: Instruments> TransitionsServicePort for TransitionsService<I> {
         frame.children = frame.inherited.iter().fold(0, |mask, sub| mask | sub.kinds);
         let mut registers = false;
         if let Some(branch) = entry.program.enter.0.get(index) {
-            for selected in std::iter::once(&branch.any).chain(branch.exact.get(&node.tag)) {
+            for &(required, mask) in &branch.demands {
+                if frame.available & required == required {
+                    frame.children |= mask;
+                }
+            }
+            let plain = if entry.enabled.active == entry.enabled.generation {
+                &branch.any
+            } else {
+                &branch.roots
+            };
+            for selected in std::iter::once(plain).chain(branch.exact.get(&node.tag)) {
                 registers |= activate(
                     entry.program,
                     ancestors,
@@ -90,6 +134,11 @@ impl<I: Instruments> TransitionsServicePort for TransitionsService<I> {
         }
         if let Some(starts) = entry.program.scopes.get(index) {
             for &(target, state) in starts {
+                *entry
+                    .subscriptions
+                    .demand
+                    .get_mut(target)
+                    .ok_or(WalkError::Library)? += 1;
                 entry
                     .subscriptions
                     .scoped
@@ -103,6 +152,7 @@ impl<I: Instruments> TransitionsServicePort for TransitionsService<I> {
                 entry.program,
                 frame,
                 depth,
+                &mut entry.subscriptions.demand,
                 &mut entry.subscriptions.descendants,
                 &mut entry.subscriptions.registered,
             )?;
@@ -110,38 +160,69 @@ impl<I: Instruments> TransitionsServicePort for TransitionsService<I> {
         Ok(())
     }
 }
-/// Install only transitions reachable from a live parent or an unbroken path.
-fn inherit(
-    program: &AnchorProgram,
-    stack: &[AnchorFrame],
-    frame: &mut AnchorFrame,
-    descendants: &[Subscription],
-    scoped: &[ContinuationId],
-    enabled: &mut RuleBitset,
+/// Materialize one set of counters on the first successful direct witness.
+#[inline]
+fn reduce(
+    parent: &mut AnchorFrame,
+    reductions: &mut [Vec<Vec<Witnesses>>],
+    code: &Continuation,
+    target: ContinuationId,
+    slot: StackDepth,
+    node: SyntaxNode,
+    bindings: &[Capture],
 ) -> Result<(), WalkError> {
-    let mut enable = |state: ContinuationId| -> Result<(), WalkError> {
-        if enabled.0.is_empty() {
-            enabled.0.extend_from_slice(&program.independent.0);
-        }
-        *enabled.0.get_mut(state.0 / 64).ok_or(WalkError::Library)? |= 1_u64 << (state.0 % 64);
-        Ok(())
-    };
-    for &state in scoped {
-        enable(state)?;
+    let position = parent
+        .witnessed
+        .iter()
+        .position(|active| active.state == target);
+    let active = if let Some(index) = position {
+        parent.witnessed.get_mut(index)
+    } else {
+        parent
+            .witnessed
+            .push(open(code, &[], target, parent.node, reductions)?);
+        parent.witnessed.last_mut()
     }
-    for request in descendants {
-        enable(request.state)?;
+    .ok_or(WalkError::Library)?;
+    let hold = active.edges.get_mut(slot).ok_or(WalkError::Library)?;
+    witness(
+        code.edges.get(slot).ok_or(WalkError::Library)?,
+        hold,
+        node,
+        bindings,
+    );
+    Ok(())
+}
+
+/// Start each touched word from its independent roots exactly once.
+#[inline]
+fn enable(
+    program: &AnchorProgram,
+    enabled: &mut Enabled,
+    state: ContinuationId,
+) -> Result<(), WalkError> {
+    let index = state.0 / 64;
+    let (generation, word) = enabled.words.get_mut(index).ok_or(WalkError::Library)?;
+    if *generation != enabled.generation {
+        *generation = enabled.generation;
+        *word = *program.independent.0.get(index).ok_or(WalkError::Library)?;
+        enabled.active = enabled.generation;
     }
-    let Some(parent) = stack.last() else {
-        return Ok(());
-    };
-    let node = frame.node;
+    *word |= 1_u64 << (state.0 % 64);
+    Ok(())
+}
+
+/// Activate following siblings only within their original parent.
+fn following(
+    program: &AnchorProgram,
+    parent: &AnchorFrame,
+    depth: StackDepth,
+    node: SyntaxNode,
+    enabled: &mut Enabled,
+) -> Result<(), WalkError> {
     let kind = 1_u64 << (node.kind % 64);
-    if parent.children & kind == 0 {
-        return Ok(());
-    }
     for waiting in &parent.pending {
-        if waiting.parent != stack.len() {
+        if waiting.parent != depth {
             continue;
         }
         let terminal = program
@@ -154,9 +235,54 @@ fn inherit(
                     || (edge.axis == Navigation::Next
                         && waiting.node.ordinal.checked_add(1) == Some(node.ordinal)))
             {
-                enable(edge.target)?;
+                enable(program, enabled, edge.target)?;
             }
         }
+    }
+    Ok(())
+}
+
+/// Install only transitions reachable from a live parent or an unbroken path.
+#[inline]
+fn inherit(
+    program: &AnchorProgram,
+    stack: &[AnchorFrame],
+    frame: &mut AnchorFrame,
+    descendants: &[Subscription],
+    scoped: &[ContinuationId],
+    enabled: &mut Enabled,
+) -> Result<(), WalkError> {
+    for &state in scoped {
+        enable(program, enabled, state)?;
+    }
+    for request in descendants {
+        enable(program, enabled, request.state)?;
+    }
+    let Some(parent) = stack.last() else {
+        return Ok(());
+    };
+    let node = frame.node;
+    let kind = 1_u64 << (node.kind % 64);
+    if parent.children & kind == 0 {
+        return Ok(());
+    }
+    if let Ok(owner) = usize::try_from(parent.node.kind)
+        && let Some(branch) = program.enter.0.get(owner)
+        && branch.triggers & kind != 0
+        && let Some(paths) = branch
+            .triggered
+            .get(usize::try_from(node.kind).map_err(|_err| WalkError::Library)?)
+    {
+        for &(axis, state) in paths {
+            if axis == Navigation::Child
+                || matches!(axis, Navigation::Field(field) if u32::from(u16::from(field)) == node.field)
+            {
+                enable(program, enabled, state)?;
+            }
+        }
+    }
+    if !parent.pending.is_empty() {
+        following(program, parent, stack.len(), node, enabled)?;
     }
     let forwards = |request: Subscription| {
         request
@@ -165,27 +291,33 @@ fn inherit(
     };
     for &path in &parent.inherited {
         if path.kinds & kind != 0 && accepts(path, node) {
-            enable(path.state)?;
+            enable(program, enabled, path.state)?;
             if forwards(path) {
                 frame.inherited.push(path);
             }
         }
     }
-    for (active, live) in parent.live.iter().enumerate() {
-        let code = program.code.get(live.state.0).ok_or(WalkError::Library)?;
+    // Live owners occupy the prefix so wrapper subscriptions retain their indices.
+    let owners = parent
+        .live
+        .iter()
+        .map(|live| live.state)
+        .chain(parent.latent.iter().copied());
+    for (active, owner) in owners.enumerate() {
+        let code = program.code.get(owner.0).ok_or(WalkError::Library)?;
         if code.children & kind == 0 {
             continue;
         }
         for &(mask, peer) in &code.peers {
             if mask & kind != 0 {
-                enable(peer)?;
+                enable(program, enabled, peer)?;
             }
         }
         for (edge, path) in code.edges.iter().enumerate() {
             if path.kinds & kind == 0 || !direct(path, node) {
                 continue;
             }
-            enable(path.target)?;
+            enable(program, enabled, path.target)?;
             if path.through.is_none() {
                 continue;
             }
@@ -206,6 +338,7 @@ fn inherit(
 }
 
 /// Preceding siblings are complete when the new node opens.
+#[inline]
 fn open(
     code: &Continuation,
     stack: &[AnchorFrame],
@@ -253,9 +386,18 @@ fn open(
                         || (edge.axis == Navigation::Prev
                             && previous.node.ordinal.checked_add(1) == Some(node.ordinal))
                         || (edge.axis == Navigation::Prior
+                            && !previous.node.trivia
                             && previous.node.significant.checked_add(1) == Some(node.significant)))
                 {
-                    witness(edge, hold, previous.node, &previous.bindings);
+                    witness(
+                        edge,
+                        hold,
+                        previous.node,
+                        parent
+                            .history
+                            .get(previous.bindings.clone())
+                            .ok_or(WalkError::Library)?,
+                    );
                 }
             }
         }
@@ -270,17 +412,22 @@ fn activate(
     stack: &[AnchorFrame],
     frame: &mut AnchorFrame,
     branch: &[DispatchWord],
-    enabled: &RuleBitset,
+    enabled: &Enabled,
     reductions: &mut [Vec<Vec<Witnesses>>],
 ) -> Result<Reachable, WalkError> {
     let mut registers = false;
-    let wanted_states = if enabled.0.is_empty() {
-        &program.independent
-    } else {
-        enabled
-    };
     for word in branch {
-        let mut pending = word.bits & wanted_states.0.get(word.index).ok_or(WalkError::Library)?;
+        let &(generation, bits) = enabled.words.get(word.index).ok_or(WalkError::Library)?;
+        let mut pending = word.bits
+            & if generation == enabled.generation {
+                bits
+            } else {
+                *program
+                    .independent
+                    .0
+                    .get(word.index)
+                    .ok_or(WalkError::Library)?
+            };
         while pending != 0 {
             let Ok(bit) = usize::try_from(pending.trailing_zeros()) else {
                 return Err(WalkError::Library);
@@ -288,7 +435,14 @@ fn activate(
             let state = ContinuationId(word.index * 64 + bit);
             let code = program.code.get(state.0).ok_or(WalkError::Library)?;
             pending &= pending - 1;
-            if code.minimum_history > stack.last().map_or(0, |parent| parent.previous.len()) {
+            if frame.available & code.required_kinds != code.required_kinds
+                || code.minimum_history > stack.last().map_or(0, |parent| parent.previous.len())
+            {
+                continue;
+            }
+            if code.reduction == ReductionStart::Child {
+                frame.latent.push(state);
+                frame.children |= code.children;
                 continue;
             }
             let active = open(code, stack, state, frame.node, reductions)?;
@@ -305,6 +459,7 @@ fn subscribe(
     program: &AnchorProgram,
     frame: &AnchorFrame,
     depth: StackDepth,
+    demand: &mut [StackDepth],
     buckets: &mut [Vec<Subscription>],
     registered: &mut Vec<StackDepth>,
 ) -> Result<(), WalkError> {
@@ -315,6 +470,7 @@ fn subscribe(
             let target = program.code.get(path.target.0).ok_or(WalkError::Library)?;
             for &kind in &target.kinds {
                 let index = usize::try_from(kind).map_err(|_err| WalkError::Library)?;
+                *demand.get_mut(index).ok_or(WalkError::Library)? += 1;
                 registered.push(index);
                 buckets
                     .get_mut(index)
@@ -333,6 +489,7 @@ fn subscribe(
     Ok(())
 }
 /// Deliver a matched child's capture without storing the child.
+#[inline]
 fn witness(edge: &Edge, hold: &mut Witnesses, node: SyntaxNode, bindings: &[Capture]) {
     hold.count += 1;
     if edge.width == 0 {
@@ -350,6 +507,7 @@ fn witness(edge: &Edge, hold: &mut Witnesses, node: SyntaxNode, bindings: &[Capt
 }
 
 /// A forwarded subscription requires the wrapper's exact outgoing role.
+#[inline]
 fn accepts(request: Subscription, node: SyntaxNode) -> Reachable {
     request
         .wrapper
@@ -357,6 +515,7 @@ fn accepts(request: Subscription, node: SyntaxNode) -> Reachable {
 }
 
 /// One step from the requesting state.
+#[inline]
 fn direct(edge: &Edge, node: SyntaxNode) -> Reachable {
     edge.axis == Navigation::Child
         || matches!(edge.axis, Navigation::Field(role) if node.field == u32::from(u16::from(role)))
@@ -435,10 +594,12 @@ fn propagate(
         }
     }
     if matched.retention == Retention::Siblings {
+        let start = parent.history.len();
+        parent.history.extend_from_slice(bindings);
         parent.previous.push(MatchedSibling {
             state,
             node,
-            bindings: bindings.to_vec(),
+            bindings: start..parent.history.len(),
         });
     }
     for pending in &mut parent.pending {

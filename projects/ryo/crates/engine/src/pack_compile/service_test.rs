@@ -1,7 +1,14 @@
 //! Compile written patterns against a small closed grammar.
 use super::interface::PackCompileServicePort;
 use super::schema::ScheduleError;
+use crate::anchor_match::{
+    self,
+    interface::{AnchorMatchServicePort as _, AnchorSinkServicePort as _},
+};
 use instrumentation::Off;
+use ryo_language::walk::concepts::syntax_visit::{
+    interface::SyntaxVisitServicePort as _, schema::SyntaxNode,
+};
 use ryo_plan::pattern_plan::{self, interface::PatternPlanServicePort as _, types::MatchPlan};
 use ryo_relations::description::types::{FieldWord, KindVocabulary, KindWord, LanguageName};
 use ryo_ryoql::pattern::types::PatternLibrary;
@@ -28,6 +35,36 @@ pub(crate) fn lower(source: &str) -> MatchPlan {
     )
     .lower(source.into(), &vocabulary, 5_usize.into())
     .expect("valid shape")
+}
+
+#[test]
+fn wrapper_above_every_matched_kind_can_forward_a_witness() {
+    let plan =
+        lower("step peel = wrap.inner; match x: root {member: through(peel)* y: list}; emit y;");
+    let program = super::factory::new(Off)
+        .compile(&[plan])
+        .expect("wrapper kind 3 above root and list");
+    let matcher =
+        anchor_match::factory::new(anchor_match::concepts::transitions::factory::new(Off), Off);
+    let mut sink = matcher.open(&program, b"x".as_slice().into());
+    for (id, kind, field) in [(0, 0, 0), (1, 3, 1), (2, 1, 2)] {
+        sink.enter(SyntaxNode {
+            id,
+            kind,
+            field,
+            start: 0,
+            ordinal: 0,
+            trivia: false,
+            significant: 0,
+            tag: 0,
+        });
+    }
+    for _ in 0_usize..3 {
+        sink.leave(1);
+    }
+    let hits = sink.finish().expect("balanced");
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].bindings[0].id, 2);
 }
 
 #[test]

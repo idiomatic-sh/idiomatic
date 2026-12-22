@@ -429,23 +429,6 @@ fn unescaped<'a>(written: &'a str, buffer: &'a mut LiteralBuffer) -> Option<&'a 
 #[cfg(test)]
 #[path = "schemas_test.rs"]
 mod tests;
-/// Grammar productions requiring right context before the first child.
-pub(super) fn contextual(kind: SyntaxKind) -> Option<SyntaxKind> {
-    matches!(
-        kind,
-        SyntaxKind::BIN_EXPR
-            | SyntaxKind::PREFIX_EXPR
-            | SyntaxKind::RANGE_EXPR
-            | SyntaxKind::RANGE_PAT
-            | SyntaxKind::IMPL
-            | SyntaxKind::IF_EXPR
-            | SyntaxKind::FOR_EXPR
-            | SyntaxKind::WHILE_EXPR
-            | SyntaxKind::STMT_LIST
-    )
-    .then_some(kind)
-}
-
 /// UTF-8 spelling of a captured production.
 type Spelling = str;
 
@@ -465,7 +448,11 @@ pub(super) fn expression_property(
         property,
         SyntaxProperty::RangeStart | SyntaxProperty::RangeEnd | SyntaxProperty::NumericValue
     ) {
-        let value = if let Expr::RangeExpr(range) = expr {
+        let mut operand = expr;
+        while let Expr::ParenExpr(group) = operand {
+            operand = group.expr()?;
+        }
+        let value = if let Expr::RangeExpr(range) = operand {
             if property == SyntaxProperty::RangeStart {
                 integer(range.start()?)?
             } else if property == SyntaxProperty::RangeEnd {
@@ -475,7 +462,7 @@ pub(super) fn expression_property(
                 return None;
             }
         } else {
-            integer(expr)?
+            integer(operand)?
         };
         return Some(SyntaxValue::Number(value.into()));
     }
@@ -613,7 +600,6 @@ fn number_parts(
             SyntaxValue::Number(width.into())
         }
         SyntaxProperty::ExpressionKey
-        | SyntaxProperty::LeadingComments
         | SyntaxProperty::ExpressionPure
         | SyntaxProperty::NumericOrder
         | SyntaxProperty::RangeStart
@@ -671,10 +657,10 @@ fn numeric_order(mut expr: Expr) -> Option<SyntaxValue> {
             };
             let float = |text: &Spelling, suffix: Option<&Spelling>| {
                 let order = |precision| {
-                    let value = if precision == Some(F32_SUFFIX) {
-                        text.parse::<f32>().map(f64::from)
-                    } else {
-                        text.parse::<f64>()
+                    let value = match precision {
+                        Some(F32_SUFFIX) => text.parse::<f32>().map(f64::from),
+                        None | Some(F64_SUFFIX) => text.parse::<f64>(),
+                        Some(_) => return None,
                     };
                     let Ok(value) = value else {
                         return None;
@@ -686,7 +672,8 @@ fn numeric_order(mut expr: Expr) -> Option<SyntaxValue> {
                     precision: match suffix {
                         None => FloatPrecision::Inferred(order(Some(F32_SUFFIX))?),
                         Some(F32_SUFFIX) => FloatPrecision::Single,
-                        Some(_) => FloatPrecision::Double,
+                        Some(F64_SUFFIX) => FloatPrecision::Double,
+                        Some(_) => return None,
                     },
                 })
             };

@@ -16,10 +16,11 @@ use crate::fixtures::decode::RewrittenNumber;
 use ryo_language::walk::concepts::syntax_session::interface::SyntaxSessionServicePort as _;
 use ryo_language::walk::concepts::syntax_stream::interface::SyntaxStreamServicePort;
 use ryo_language::walk::concepts::syntax_visit::interface::SyntaxVisitServicePort;
-use ryo_language::walk::concepts::syntax_visit::schema::SyntaxNode;
+use ryo_language::walk::concepts::syntax_visit::schema::{ChildKinds, SyntaxNode};
 
 use ryo_language::ElementForm;
 
+use ryo_language::ByteSpan;
 use ryo_language::Element;
 use ryo_language::FileSummary;
 use ryo_language::Instruments;
@@ -500,6 +501,18 @@ struct GrammarTrace {
 }
 
 impl SyntaxVisitServicePort for GrammarTrace {
+    fn wants_children(&self, _kind: KindBits) -> bool {
+        false
+    }
+    fn begin_node(&mut self, _kind: KindBits, _children: ChildKinds) -> bool {
+        true
+    }
+    fn wants_fields(&self, _parent: KindBits) -> bool {
+        true
+    }
+    fn wants_tag(&self, _kind: KindBits) -> bool {
+        true
+    }
     fn token_demand(&self, _kind: KindBits) -> TokenDemand {
         TokenDemand::WithTokens
     }
@@ -524,6 +537,27 @@ where
     Worker: SyntaxStreamServicePort,
 {
     let grammar = fields::factory::new(QuietKit, labels::factory::new(QuietKit));
+    let input = "#![warn(x)]\n#[deny(y)] fn one() {}\nfn two() {}";
+    let mut annotated = GrammarTrace::default();
+    let mut annotations = Vec::new();
+    let result = Worker::Session::from((worker, &mut annotated))
+        .visit(
+            input.as_bytes().into(),
+            TokenDemand::NodesOnly,
+            &mut annotations,
+        )
+        .expect("annotation scopes");
+    assert_eq!(result, ryo_language::SyntaxAcceptance::Accepted);
+    let spelling = |span: ByteSpan| {
+        let start = usize::try_from(u32::from(span.start)).expect("offset");
+        let end = usize::try_from(u32::from(span.end)).expect("offset");
+        input.get(start..end).expect("annotation range")
+    };
+    assert_eq!(annotations.len(), 2);
+    assert_eq!(spelling(annotations[0].span), "#![warn(x)]");
+    assert_eq!(spelling(annotations[0].owner), input);
+    assert_eq!(spelling(annotations[1].span), "#[deny(y)]");
+    assert_eq!(spelling(annotations[1].owner), "#[deny(y)] fn one() {}");
     for source in [
         "fn sum(a:i32,b:i32)->i32{a+b*2}",
         "impl X for Y { fn f(){ if a { b() } else { c() } } }",
@@ -531,13 +565,21 @@ where
     ] {
         let mut trace = GrammarTrace::default();
         let acceptance = Worker::Session::from((worker, &mut trace))
-            .visit(source.as_bytes().into(), TokenDemand::NodesOnly)
+            .visit(
+                source.as_bytes().into(),
+                TokenDemand::NodesOnly,
+                &mut Vec::new(),
+            )
             .expect("valid file");
         assert_eq!(acceptance, ryo_language::SyntaxAcceptance::Accepted);
         assert_eq!(trace.stack.len(), 0);
         let mut full = GrammarTrace::default();
         let status = Worker::Session::from((worker, &mut full))
-            .visit(source.as_bytes().into(), TokenDemand::WithTokens)
+            .visit(
+                source.as_bytes().into(),
+                TokenDemand::WithTokens,
+                &mut Vec::new(),
+            )
             .expect("valid file");
         assert_eq!(status, acceptance);
         assert_eq!(full.stack.len(), 0);

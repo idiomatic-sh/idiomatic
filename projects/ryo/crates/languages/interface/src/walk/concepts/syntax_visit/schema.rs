@@ -1,5 +1,10 @@
 //! Wire representation for source-ordered parser callbacks.
 
+/// Possible direct child kinds. Bit k mod 64 must be set for every child
+/// of kind k, including tokens, trivia and transparent wrapper steps.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ChildKinds(pub u64);
+
 /// A grammar element at its opening byte. The matching leave supplies its exclusive end.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SyntaxNode {
@@ -13,6 +18,8 @@ pub struct SyntaxNode {
     pub field: u32,
     /// Zero-based sibling position, zero at the root.
     pub ordinal: u32,
+    /// Trivia can lead a sibling but cannot be a significant predecessor.
+    pub trivia: bool,
     /// Number of non-trivia siblings before this element.
     pub significant: u32,
     /// Original byte offset in the borrowed source.

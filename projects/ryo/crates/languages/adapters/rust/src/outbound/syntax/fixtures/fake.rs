@@ -19,6 +19,7 @@ use ryo_language::connection::types::WalkRequest;
 use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort as BoundSyntaxServicePort;
 use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort;
 use ryo_language::walk::concepts::syntax_session::interface::SyntaxSessionServicePort;
+use ryo_language::walk::concepts::syntax_stream::schema::ScopedAnnotation;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::walk::concepts::syntax_visit::interface::SyntaxVisitServicePort;
 
@@ -31,7 +32,12 @@ impl SyntaxOutboundPort for SyntaxFake {
     fn fact(&self, _source: ByteSlice<'_>, _property: SyntaxProperty) -> SyntaxValue {
         SyntaxValue::Absent
     }
-    fn directives(&self, _source: ByteSlice<'_>, facts: &mut Vec<Directive>) {
+    fn directives(
+        &self,
+        _source: ByteSlice<'_>,
+        _annotations: &[ScopedAnnotation],
+        facts: &mut Vec<Directive>,
+    ) {
         facts.clear();
     }
     fn string_decoder(&self) -> LiteralDecoder {
@@ -119,6 +125,7 @@ impl SyntaxSessionServicePort for FailedSession {
         &mut self,
         _source: ByteSlice<'_>,
         _demand: TokenDemand,
+        _annotations: &mut Vec<ScopedAnnotation>,
     ) -> Result<SyntaxAcceptance, WalkError> {
         Err(WalkError::Library)
     }

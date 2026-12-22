@@ -5,6 +5,6 @@ match n: "paren-expr" {
 emit n suppress attributes("clippy::double_parens,clippy::complexity,clippy::all");
 
 match "arg-list" {
-    args: n: "paren-expr", count(args: _) = 1, not exists has token comment | comma
+    args: n: "paren-expr", not exists has token comment | comma
 };
 emit n suppress attributes("clippy::double_parens,clippy::complexity,clippy::all");

@@ -1,17 +1,18 @@
 //! Stream rust-analyzer events directly into the file writer bound for this visit.
 use super::constants::RUST_SOURCE_WORD_COLUMNS;
-use super::constants::{BOM, ERROR_LEVELS, SILENT_LEVELS, WARN_LEVEL};
+use super::constants::{BOM, CONTEXTUAL};
+use ryo_language::walk::concepts::syntax_stream::schema::ScopedAnnotation;
 
 use super::passes::RustPassesReader;
-use super::types::{GrammarHeader, GrammarParent, GrammarPosition, GrammarScratch, HeaderIndex};
+use super::types::{
+    FieldDemand, GrammarHeader, GrammarParent, GrammarPosition, GrammarScratch, HeaderIndex,
+};
 use crate::domain::fact_extraction::constants::RAW_PREFIX;
 use crate::domain::fields::interface::FieldsServicePort;
-use crate::domain::fields::types::SiblingContext;
-use crate::domain::labels::types::{Closing, Field, Following, Precedence};
-use crate::domain::nodes::types::Node;
+use crate::domain::labels::types::{Field, Precedence};
 
 use crate::domain::syntax::types as syntax_types;
-use crate::domain::syntax::types::{Directive, DirectiveName, Level};
+use crate::domain::syntax::types::Directive;
 use crate::domain::syntax::types::{Kind, LexemeText, LiteralDecoder};
 use ra_ap_parser::TopEntryPoint;
 use ra_ap_parser::{LexedStr, Output, Step as ParserStep, StrStep};
@@ -23,9 +24,8 @@ use ryo_language::author::types::ByteSlice;
 use ryo_language::walk::concepts::syntax_session::interface::SyntaxSessionServicePort;
 use ryo_language::walk::concepts::syntax_stream::schema::{SyntaxItem, SyntaxValue};
 use ryo_language::walk::concepts::syntax_visit::interface::SyntaxVisitServicePort;
-use ryo_language::walk::concepts::syntax_visit::schema::SyntaxNode;
+use ryo_language::walk::concepts::syntax_visit::schema::{ChildKinds, SyntaxNode};
 use ryo_language::{SyntaxAcceptance, SyntaxProperty, TokenDemand};
-use std::collections::BTreeSet;
 
 use super::passes::arguments::ArgumentExpansionServicePort;
 use super::passes::writer::{self, SourceStreamServicePort};
@@ -93,8 +93,13 @@ where
         };
         catalog(LexemeText(text), property).unwrap_or(SyntaxValue::Absent)
     }
-    fn directives(&self, source: ByteSlice<'_>, facts: &mut Vec<Directive>) {
-        directives(source, facts);
+    fn directives(
+        &self,
+        source: ByteSlice<'_>,
+        annotations: &[ScopedAnnotation],
+        facts: &mut Vec<Directive>,
+    ) {
+        writer::directives(source, annotations, facts);
     }
     fn string_decoder(&self) -> LiteralDecoder {
         schemas::string_value
@@ -251,15 +256,30 @@ pub(super) struct GrammarSyntaxSessionService<'a, I, F, S> {
 /// Header for productions whose fields are independent of right context.
 fn empty_header() -> GrammarHeader {
     GrammarHeader {
+        kinds: ChildKinds(u64::MAX),
         tag: 0_u16.into(),
         children: 0_u32.into(),
         boundary: None,
     }
 }
 
+/// Whether direct children need field resolution.
+type RoleDemand = bool;
+
 /// Start a child list with independent grammar and delivery ordinals.
-fn open_parent(element: Kind, header: GrammarHeader) -> GrammarParent {
+fn open_parent(
+    start: Boundary,
+    element: Kind,
+    header: GrammarHeader,
+    fields: RoleDemand,
+) -> GrammarParent {
     GrammarParent {
+        start: start.into(),
+        fields: if fields {
+            FieldDemand::Resolve
+        } else {
+            FieldDemand::Ignore
+        },
         kind: element,
         ordinal: 0_u32.into(),
         significant: 0_u32.into(),
@@ -267,97 +287,6 @@ fn open_parent(element: Kind, header: GrammarHeader) -> GrammarParent {
         prior: Precedence::Alone,
         trees: Precedence::Alone,
         header,
-    }
-}
-
-impl<I, F: FieldsServicePort, S> GrammarSyntaxSessionService<'_, I, F, S> {
-    /// Read only right-context facts from the parser's packed output. Neither trivia
-    /// nor grammar events are copied. Float splits close the enclosing field accesses.
-    fn headers(&self, output: &Output, scratch: &mut GrammarScratch) -> Result<(), WalkError> {
-        let GrammarScratch { heads, trace, .. } = scratch;
-        heads.clear();
-        trace.clear();
-        for step in output.iter() {
-            match step {
-                ParserStep::Enter { kind } => {
-                    if let Some(Some(GrammarPosition { index, .. })) = trace.last() {
-                        let parent: &mut GrammarHeader =
-                            heads.get_mut(index.0).ok_or(WalkError::Library)?;
-                        parent.children = (u32::from(parent.children) + 1).into();
-                    }
-                    trace.push(schemas::contextual(kind).map(|production| {
-                        let index = heads.len();
-                        heads.push(empty_header());
-                        GrammarPosition {
-                            production,
-                            index: HeaderIndex(index),
-                        }
-                    }));
-                }
-                ParserStep::Token { kind, .. } => {
-                    let Some(Some(GrammarPosition { production, index })) = trace.last().copied()
-                    else {
-                        continue;
-                    };
-                    let head = heads.get_mut(index.0).ok_or(WalkError::Library)?;
-                    if matches!(
-                        (production, kind),
-                        (SyntaxKind::IF_EXPR, SyntaxKind::ELSE_KW)
-                            | (SyntaxKind::IMPL, SyntaxKind::FOR_KW)
-                            | (
-                                SyntaxKind::RANGE_EXPR | SyntaxKind::RANGE_PAT,
-                                SyntaxKind::DOT2 | SyntaxKind::DOT2EQ
-                            )
-                    ) {
-                        head.boundary = Some(head.children);
-                    }
-                    let token = schemas::kind_of(kind);
-                    if self.fields.token_role(schemas::kind_of(production), token) == Field::Op {
-                        head.tag = syntax_types::kind_bits(token);
-                    }
-                }
-                ParserStep::Exit => {
-                    let _closed = trace.pop();
-                }
-                ParserStep::FloatSplit { ends_in_dot } => {
-                    let _first = trace.pop();
-                    if !ends_in_dot {
-                        let _second = trace.pop();
-                    }
-                }
-                ParserStep::Error { .. } => {}
-            }
-        }
-        Ok(())
-    }
-
-    /// Consume one grammar child and retain its contribution to subsequent roles.
-    fn child_context(parent: &mut GrammarParent, element: Kind) -> SiblingContext {
-        let ordinal = u32::from(parent.next);
-        let context = SiblingContext {
-            prior: parent.prior,
-            trees: parent.trees,
-            closing: if ordinal + 1 == u32::from(parent.header.children) {
-                Closing::Last
-            } else {
-                Closing::NotLast
-            },
-            separator: parent.header.boundary.map(|position| {
-                if ordinal < u32::from(position) {
-                    Following::Before
-                } else {
-                    Following::After
-                }
-            }),
-        };
-        parent.next = (ordinal + 1).into();
-        if element != Kind::Node(Node::Attr) {
-            parent.prior = Precedence::Preceded;
-        }
-        if element == Kind::Node(Node::TokenTree) {
-            parent.trees = Precedence::Preceded;
-        }
-        context
     }
 }
 
@@ -374,7 +303,166 @@ impl<I: Instruments, D> SyntaxRaApSyntaxAdapter<I, D> {
 }
 
 impl<I, F: FieldsServicePort, S: SyntaxVisitServicePort> GrammarSyntaxSessionService<'_, I, F, S> {
+    /// Select only productions requiring right context in this program.
+    #[inline]
+    fn contextual(&self, kind: SyntaxKind) -> Option<SyntaxKind> {
+        let bits = syntax_types::kind_bits(schemas::kind_of(kind));
+        // FloatSplit synthesizes name references outside the raw enter stream.
+        (self.sink.wants_children(bits)
+            && !matches!(kind, SyntaxKind::NAME_REF | SyntaxKind::ERROR)
+            || CONTEXTUAL.contains(&kind)
+                && (self.sink.wants_fields(bits) || self.sink.wants_tag(bits)))
+        .then_some(kind)
+    }
+    /// Read only right-context facts from the parser's packed output. Neither trivia
+    /// nor grammar events are copied. Float splits close the enclosing field accesses.
+    fn headers(&self, output: &Output, scratch: &mut GrammarScratch) -> Result<(), WalkError> {
+        let GrammarScratch { heads, trace, .. } = scratch;
+        heads.clear();
+        trace.clear();
+        let bit = |kind| 1_u64 << (u16::from(syntax_types::kind_bits(schemas::kind_of(kind))) % 64);
+        // Trivia is interspersed later and may attach to either adjacent production.
+        let trivia = bit(SyntaxKind::WHITESPACE) | bit(SyntaxKind::COMMENT);
+        let mut depth = 0_u32;
+        for step in output.iter() {
+            match step {
+                ParserStep::Enter { kind } => {
+                    if let Some(GrammarPosition {
+                        depth: owner,
+                        index,
+                        ..
+                    }) = trace.last()
+                        && u32::from(*owner) == depth
+                    {
+                        let parent: &mut GrammarHeader =
+                            heads.get_mut(index.0).ok_or(WalkError::Library)?;
+                        parent.children = (u32::from(parent.children) + 1).into();
+                        parent.kinds.0 |= bit(kind);
+                    }
+                    depth += 1;
+                    if let Some(production) = self.contextual(kind) {
+                        let index = heads.len();
+                        heads.push(GrammarHeader {
+                            kinds: ChildKinds(trivia),
+                            ..empty_header()
+                        });
+                        trace.push(GrammarPosition {
+                            depth: depth.into(),
+                            production,
+                            index: HeaderIndex(index),
+                        });
+                    }
+                }
+                ParserStep::Token { kind, .. } => {
+                    let Some(GrammarPosition {
+                        production,
+                        index,
+                        depth: owner,
+                    }) = trace.last().copied()
+                    else {
+                        continue;
+                    };
+                    if u32::from(owner) != depth {
+                        continue;
+                    }
+                    let head = heads.get_mut(index.0).ok_or(WalkError::Library)?;
+                    head.kinds.0 |= bit(kind);
+                    if !CONTEXTUAL.contains(&production) {
+                        continue;
+                    }
+                    if matches!(
+                        (production, kind),
+                        (SyntaxKind::IF_EXPR, SyntaxKind::ELSE_KW)
+                            | (SyntaxKind::IMPL, SyntaxKind::FOR_KW)
+                            | (
+                                SyntaxKind::RANGE_EXPR | SyntaxKind::RANGE_PAT,
+                                SyntaxKind::DOT2 | SyntaxKind::DOT2EQ
+                            )
+                    ) {
+                        head.boundary = Some(head.children);
+                    }
+                    let role = schemas::kind_of(production);
+                    if self.sink.wants_tag(syntax_types::kind_bits(role)) {
+                        let token = schemas::kind_of(kind);
+                        if self.fields.token_role(role, token) == Field::Op {
+                            head.tag = syntax_types::kind_bits(token);
+                        }
+                    }
+                }
+                ParserStep::Exit | ParserStep::FloatSplit { .. } => {
+                    let closes = if matches!(step, ParserStep::FloatSplit { ends_in_dot: false }) {
+                        2
+                    } else {
+                        1
+                    };
+                    if matches!(step, ParserStep::FloatSplit { .. }) {
+                        for position in trace.iter().rev().take(3) {
+                            heads
+                                .get_mut(position.index.0)
+                                .ok_or(WalkError::Library)?
+                                .kinds
+                                .0 |= bit(SyntaxKind::NAME_REF) | bit(SyntaxKind::DOT);
+                        }
+                    }
+                    depth = depth.checked_sub(closes).ok_or(WalkError::Library)?;
+                    while trace
+                        .last()
+                        .is_some_and(|owner| u32::from(owner.depth) > depth)
+                    {
+                        let _closed = trace.pop();
+                    }
+                }
+                ParserStep::Error { .. } => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Advance the parent and deliver one production.
+    #[inline]
+    fn open(
+        &mut self,
+        stack: &mut Vec<GrammarParent>,
+        element: Kind,
+        header: GrammarHeader,
+        id: Boundary,
+        start: Boundary,
+    ) {
+        let bits = syntax_types::kind_bits(element);
+        let requested = self.sink.begin_node(bits, header.kinds);
+        let mut ordinal = 0;
+        let mut significant = 0;
+        let mut field = 0;
+        if let Some(parent) = stack.last_mut() {
+            ordinal = u32::from(parent.ordinal);
+            significant = u32::from(parent.significant);
+            parent.significant = (significant + 1).into();
+            parent.ordinal = (ordinal + 1).into();
+            if parent.fields == FieldDemand::Resolve {
+                // Skipped siblings still determine the next field's position.
+                let context = writer::child_context(parent, element);
+                if requested {
+                    field = u32::from(u16::from(self.fields.role(parent.kind, element, context)));
+                }
+            }
+        }
+        if requested {
+            self.sink.enter(SyntaxNode {
+                id,
+                kind: u32::from(u16::from(bits)),
+                tag: u16::from(header.tag),
+                field,
+                ordinal,
+                trivia: false,
+                significant,
+                start,
+            });
+        }
+        let fields = requested && self.sink.wants_fields(bits);
+        stack.push(open_parent(start, element, header, fields));
+    }
     /// Keep ordinals independent of token subscriptions.
+    #[inline]
     fn deliver_token(
         &mut self,
         parent: &mut GrammarParent,
@@ -386,13 +474,21 @@ impl<I, F: FieldsServicePort, S: SyntaxVisitServicePort> GrammarSyntaxSessionSer
         let token = schemas::kind_of(kind);
         let bits = syntax_types::kind_bits(token);
         if self.sink.token_demand(bits) == TokenDemand::WithTokens {
-            let role = self.fields.token_role(parent.kind, token);
+            let field = if parent.fields == FieldDemand::Resolve {
+                u32::from(u16::from(
+                    self.fields
+                        .field_bits(self.fields.token_role(parent.kind, token)),
+                ))
+            } else {
+                0
+            };
             self.sink.enter(SyntaxNode {
                 id,
                 kind: u32::from(u16::from(bits)),
                 tag: 0,
-                field: u32::from(u16::from(self.fields.field_bits(role))),
+                field,
                 ordinal: u32::from(parent.ordinal),
+                trivia: kind.is_trivia(),
                 significant: u32::from(parent.significant),
                 start,
             });
@@ -407,9 +503,10 @@ impl<I: Instruments, D, F: FieldsServicePort, S: SyntaxVisitServicePort> SyntaxS
         &mut self,
         source: ByteSlice<'_>,
         demand: TokenDemand,
+        annotations: &mut Vec<ScopedAnnotation>,
     ) -> Result<SyntaxAcceptance, WalkError> {
         let kit = &self.parser.instruments;
-        let _span = kit.span(concat!(module_path!(), stringify!(.parse)).into());
+        let span = kit.span(concat!(module_path!(), stringify!(.parse)).into());
         let bytes = <&[u8]>::from(source);
         let valid = ValidatedSource::from(source);
         let repaired = schemas::repaired(&valid, bytes.len());
@@ -424,8 +521,10 @@ impl<I: Instruments, D, F: FieldsServicePort, S: SyntaxVisitServicePort> SyntaxS
         kit.measure(concat!(module_path!(), stringify!(.headers)).into(), || {
             self.headers(&output, &mut scratch)
         })?;
+        drop(span);
         let mut ahead = scratch.heads.iter().copied();
         let stack = &mut scratch.stack;
+        let mut scopes = Vec::new();
         let mut cursor = 0_u32;
         let mut next = 0_u32;
         let mut recovered = lexed.errors().next().is_some();
@@ -433,39 +532,19 @@ impl<I: Instruments, D, F: FieldsServicePort, S: SyntaxVisitServicePort> SyntaxS
             match step {
                 StrStep::Enter { kind } => {
                     let element = schemas::kind_of(kind);
-                    let header = if schemas::contextual(kind).is_some() {
+                    let header = if self.contextual(kind).is_some() {
                         ahead.next().ok_or(WalkError::Library)?
                     } else {
                         empty_header()
                     };
-                    let mut node = SyntaxNode {
-                        id: next,
-                        kind: u32::from(u16::from(syntax_types::kind_bits(element))),
-                        tag: u16::from(header.tag),
-                        field: 0,
-                        ordinal: 0,
-                        significant: 0,
-                        start: cursor,
-                    };
-                    if let Some(parent) = stack.last_mut() {
-                        node.ordinal = u32::from(parent.ordinal);
-                        node.significant = u32::from(parent.significant);
-                        parent.significant = (node.significant + 1).into();
-                        parent.ordinal = (node.ordinal + 1).into();
-                        node.field = u32::from(u16::from(self.fields.role(
-                            parent.kind,
-                            element,
-                            Self::child_context(parent, element),
-                        )));
-                    } else {
+                    self.open(stack, element, header, next, cursor);
+                    if next == 0 {
                         cursor = bom;
                     }
-                    self.sink.enter(node);
-                    stack.push(open_parent(element, header));
                     next = next.checked_add(1).ok_or(WalkError::Library)?;
                 }
                 StrStep::Exit => {
-                    let _parent = stack.pop().ok_or(WalkError::Library)?;
+                    writer::close_scope(stack, &mut scopes, annotations, cursor.into())?;
                     self.sink.leave(cursor);
                 }
                 StrStep::Token {
@@ -521,62 +600,6 @@ impl<'a, P, F, S> From<(&'a P, &'a F, &'a mut S)> for GrammarSyntaxSessionServic
     }
 }
 
-/// Extract only paths in a parsed level attribute. Nested arguments and reasons
-/// are separate token trees or literals, never directive text.
-fn directives(source: ByteSlice<'_>, result: &mut Vec<Directive>) {
-    result.clear();
-    let Ok(input) = std::str::from_utf8(source.into()) else {
-        return;
-    };
-    let text = input.strip_prefix(BOM).unwrap_or(input);
-    let base = u32::from(input.len() != text.len()) * 3;
-    let root = SourceFile::parse(text, Edition::CURRENT).tree();
-    for attr in root.syntax().descendants().filter_map(Attr::cast) {
-        let Some((name, args)) = attr.as_simple_call() else {
-            continue;
-        };
-        let effect = if SILENT_LEVELS.contains(&name.as_str()) {
-            Level::Silent
-        } else if name == WARN_LEVEL {
-            Level::Warn
-        } else if ERROR_LEVELS.contains(&name.as_str()) {
-            Level::Error
-        } else {
-            continue;
-        };
-        let Some(parent) = attr.syntax().parent() else {
-            continue;
-        };
-        let range = parent.text_range();
-        let span = ByteSpan {
-            start: (base + u32::from(range.start())).into(),
-            end: (base + u32::from(range.end())).into(),
-        };
-        let mut path = String::new();
-        for item in args.syntax().children_with_tokens() {
-            if item.kind().is_trivia() || item.kind() == SyntaxKind::L_PAREN {
-                continue;
-            }
-            if matches!(item.kind(), SyntaxKind::COMMA | SyntaxKind::R_PAREN) {
-                if !path.is_empty() {
-                    result.push(Directive {
-                        span,
-                        name: DirectiveName(std::mem::take(&mut path)),
-                        effect,
-                    });
-                }
-            } else if matches!(
-                item.kind(),
-                SyntaxKind::IDENT | SyntaxKind::COLON | SyntaxKind::COLON2
-            ) {
-                path.push_str(&item.to_string());
-            } else {
-                break;
-            }
-        }
-    }
-}
-
 /// Normalized path key for an attribute member.
 type DecorationKey = String;
 /// UTF-8 spelling of a captured path.
@@ -593,7 +616,8 @@ fn catalog(input: LexemeText<'_>, property: SyntaxProperty) -> Option<SyntaxValu
         let root = SourceFile::parse(text, Edition::CURRENT).tree();
         let attr = root.syntax().descendants().find_map(Attr::cast)?;
         if property == SyntaxProperty::DecorationItem {
-            return decoration_items(&attr).map(SyntaxValue::Items);
+            return decoration_items(&attr)
+                .map(|items| SyntaxValue::Items(items.into_boxed_slice()));
         }
         return Some(SyntaxValue::Text(
             if property == SyntaxProperty::DecorationTarget {
@@ -605,28 +629,6 @@ fn catalog(input: LexemeText<'_>, property: SyntaxProperty) -> Option<SyntaxValu
     }
     if property == SyntaxProperty::ExpressionKey {
         return writer::expression_key(input);
-    }
-    if property == SyntaxProperty::LeadingComments {
-        let parsed = Expr::parse(text, Edition::CURRENT);
-        if !parsed.errors().is_empty() {
-            return None;
-        }
-        let Expr::BlockExpr(block) = Expr::cast(parsed.syntax_node())? else {
-            return None;
-        };
-        let list = block.stmt_list()?;
-        let tail = list
-            .tail_expr()
-            .map(|node| node.syntax().text_range().start());
-        let comments = list
-            .syntax()
-            .children_with_tokens()
-            .take_while(|child| tail.is_none_or(|start| child.text_range().start() < start))
-            .filter_map(NodeOrToken::into_token)
-            .filter(|token| token.kind() == SyntaxKind::COMMENT)
-            .map(|token| token.text().to_owned())
-            .collect::<BTreeSet<_>>();
-        return Some(SyntaxValue::Text(format!("{comments:?}")));
     }
     schemas::expression_property(input, property)
 }
@@ -684,7 +686,7 @@ fn leaf(
         }
     }
     Some(SyntaxItem {
-        key,
+        key: key.into_boxed_str(),
         span: ByteSpan {
             start: u32::from(range.start()).into(),
             end: u32::from(range.end()).into(),

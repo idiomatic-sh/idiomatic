@@ -1,6 +1,6 @@
 match n: "cfg-atom" {
     has key: token ident where key.matches = "^(?:r#)?feature$",
-    contains val: token string,
+    contains val: token string where val.matches = "cargo-clippy|\\",
     not exists ancestor "cfg-attr-meta" {
         count(has "path-meta" | "token-tree-meta" | "key-value-meta" | "unsafe-meta" | "cfg-meta" | "cfg-attr-meta") > 1
     }

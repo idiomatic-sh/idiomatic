@@ -4,7 +4,8 @@ use crate::pack_compile::{self, interface::PackCompileServicePort as _, service_
 use instrumentation::Off;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_visit::{
-    interface::SyntaxVisitServicePort as _, schema::SyntaxNode,
+    interface::SyntaxVisitServicePort as _,
+    schema::{ChildKinds, SyntaxNode},
 };
 
 #[test]
@@ -32,6 +33,7 @@ fn check(mut sink: impl AnchorSinkServicePort) {
         field,
         start,
         ordinal: 0,
+        trivia: false,
         significant: 0,
         tag,
     };
@@ -98,6 +100,7 @@ fn counts_all_prior_siblings_per_state() {
         field: 1,
         start: 0,
         ordinal: id,
+        trivia: false,
         significant: id,
         tag: 0,
     };
@@ -133,6 +136,7 @@ fn byte_predicates_and_each_captured_span_use_original_offsets() {
         kind: 5,
         field: 0,
         ordinal: 0,
+        trivia: false,
         significant: 0,
         start: 2,
         tag: 0,
@@ -173,6 +177,7 @@ fn wildcard_paths_stop_at_the_first_broken_wrapper() {
             field,
             start: 0,
             ordinal: 0,
+            trivia: false,
             significant: 0,
             tag: 0,
         });
@@ -208,6 +213,7 @@ fn skipped_scopes_preserve_sibling_boundaries_and_descendant_subscriptions() {
         kind,
         field: 0,
         ordinal: id,
+        trivia: false,
         significant: id,
         start: 0,
         tag: 0,
@@ -215,9 +221,10 @@ fn skipped_scopes_preserve_sibling_boundaries_and_descendant_subscriptions() {
     sink.enter(node(0, 0));
     sink.enter(node(1, 2));
     sink.leave(0);
-    sink.enter(node(2, 3));
-    sink.enter(node(3, 3));
+    assert!(!sink.begin_node(3_u16.into(), ChildKinds(1 << 3)));
+    assert!(!sink.begin_node(3_u16.into(), ChildKinds(1 << 2)));
     for id in [4, 5] {
+        assert!(sink.begin_node(2_u16.into(), ChildKinds(0)));
         sink.enter(node(id, 2));
         sink.leave(0);
     }
@@ -251,6 +258,7 @@ fn following_sibling_demand_is_local_to_the_direct_parent() {
         kind,
         field: 0,
         ordinal: id,
+        trivia: false,
         significant: id,
         start: 0,
         tag: 0,
@@ -275,4 +283,42 @@ fn following_sibling_demand_is_local_to_the_direct_parent() {
         .collect();
     hits.sort_unstable();
     assert_eq!(hits, [(0, 5), (1, 4), (1, 5)]);
+}
+
+#[test]
+fn prior_ignores_trivia_sharing_a_significant_ordinal() {
+    let plans = [
+        "match x: item { prior token word }; emit x;",
+        "match x: item { prior list }; emit x;",
+    ]
+    .map(service_test::lower);
+    let program = pack_compile::factory::new(Off)
+        .compile(&plans)
+        .expect("compile");
+    let matcher = super::factory::new(super::concepts::transitions::factory::new(Off), Off);
+    let mut sink = matcher.open(&program, b"".as_slice().into());
+    for (id, kind, trivia, significant) in [
+        (0, 0, false, 0),
+        (1, 5, true, 0),
+        (2, 1, false, 0),
+        (3, 2, false, 1),
+    ] {
+        sink.enter(SyntaxNode {
+            id,
+            kind,
+            trivia,
+            significant,
+            field: 0,
+            tag: 0,
+            ordinal: id,
+            start: 0,
+        });
+        if id != 0 {
+            sink.leave(0);
+        }
+    }
+    sink.leave(0);
+    let hits = sink.finish().expect("balanced");
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].rule, 1);
 }

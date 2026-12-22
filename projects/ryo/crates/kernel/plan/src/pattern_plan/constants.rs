@@ -41,8 +41,6 @@ pub(super) const MATCHES: &str = "matches";
 pub(super) const EXCLUDES: &str = "excludes";
 /// The `attributes` terminal.
 pub(super) const ATTRIBUTES: &str = "attributes";
-/// The leading comment set of an expression.
-pub(super) const LEADING_COMMENTS: &str = "leading_comments";
 /// The `expression_key` terminal.
 pub(super) const EXPRESSION_KEY: &str = "expression_key";
 /// The `expression_pure` terminal.
@@ -92,6 +90,8 @@ pub(super) const RANGE_START: &str = "range_start";
 pub(super) const STRIP_SUFFIX: &str = "strip_suffix";
 /// Significant bits in a given radix.
 pub(super) const BIT_LENGTH: &str = "bit_length";
+/// Equality of distinct spellings across grouped captures.
+pub(super) const SAME_SET: &str = "same_set";
 /// Maximum of a numeric series.
 pub(super) const MAX: &str = "max";
 /// Ordered window over preceding rows.

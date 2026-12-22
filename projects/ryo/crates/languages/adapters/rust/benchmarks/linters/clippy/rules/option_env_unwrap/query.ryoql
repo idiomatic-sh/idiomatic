@@ -1,5 +1,7 @@
 match n: "method-call-expr" {
-    "name-ref": "name-ref" { has method: token ident where method.matches = "^(unwrap|expect)$" },
-    receiver: "macro-expr" { has "macro-call" { path: p: path where p.text = option_env } }
+    "name-ref": "name-ref" {
+        after "macro-expr" { has "macro-call" { path: p: path where p.text = option_env } },
+        has method: token ident where method.matches = "^(unwrap|expect)$"
+    }
 };
 emit n suppress attributes("clippy::option_env_unwrap,clippy::correctness,clippy::all");

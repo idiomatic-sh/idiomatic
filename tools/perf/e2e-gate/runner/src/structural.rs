@@ -247,13 +247,19 @@ pub(super) fn run<K: Instruments>(
 mod tests {
     use super::*;
     use ryo_language::author::types::ByteSlice;
+    use ryo_language::walk::concepts::syntax_stream::schema::ScopedAnnotation;
     use ryo_language::walk::concepts::syntax_stream::schema::{Disposition, SuppressionRequest};
     use std::cell::Cell;
 
     struct Filter<'a>(&'a Cell<usize>);
     impl PolicyServicePort for Filter<'_> {
         type Facts = usize;
-        fn prepare(&self, source: ByteSlice<'_>, facts: &mut usize) {
+        fn prepare(
+            &self,
+            source: ByteSlice<'_>,
+            _annotations: &[ScopedAnnotation],
+            facts: &mut usize,
+        ) {
             self.0.set(self.0.get() + 1);
             *facts = <&[u8]>::from(source).len();
         }
@@ -529,6 +535,46 @@ mod tests {
         eprintln!("{passed}/{total} cases passed");
         assert_eq!((passed, total), (1015, 1015));
         for (rule, text, expected) in [
+            (
+                "manual_range_patterns",
+                "fn f(x:i32){match x { (1) | (2) | (3) => (), _ => () }}",
+                vec!["(1) | (2) | (3)"],
+            ),
+            (
+                "if_same_then_else",
+                "fn f(){if a { 0.1f32 as f64 } else { 0.1 as f64 }}",
+                vec![],
+            ),
+            (
+                "self_assignment",
+                "fn f(){obj\x0B.field = obj.field;}",
+                vec!["obj\x0B.field = obj.field"],
+            ),
+            (
+                "impossible_comparisons",
+                "fn f(x:f32){let _=x + 0.1f32 < 1.0 && x + 0.1 > 2.0;}",
+                vec!["x + 0.1f32 < 1.0 && x + 0.1 > 2.0"],
+            ),
+            (
+                "if_same_then_else",
+                "fn f(){if a { 0.1f32 } else { 0.1 }}",
+                vec!["{ 0.1f32 }"],
+            ),
+            (
+                "if_same_then_else",
+                "fn f(){if a { 1u8 } else { 1u16 }}",
+                vec![],
+            ),
+            (
+                "if_same_then_else",
+                "fn f(){if a { stringify!(1u8) } else { stringify!(1u16) }}",
+                vec![],
+            ),
+            (
+                "if_same_then_else",
+                "fn f(){if a { stringify!(1) } else { stringify!(0x1) }}",
+                vec![],
+            ),
             (
                 "impossible_comparisons",
                 "fn f(x:f32){let _=x <= 0.1 && x >= 0.1f32;}",

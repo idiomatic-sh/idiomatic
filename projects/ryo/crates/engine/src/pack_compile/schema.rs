@@ -45,6 +45,15 @@ pub(crate) enum Retention {
     Siblings,
 }
 
+/// First event at which a state can accumulate evidence.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ReductionStart {
+    /// Entry activates sibling history, wrapper paths or subscriptions.
+    Entry,
+    /// A direct witness is necessary for the reduction to succeed.
+    Child,
+}
+
 /// The residual checks for one sharing class.
 #[derive(Clone, Debug)]
 pub(crate) struct Continuation {
@@ -52,6 +61,10 @@ pub(crate) struct Continuation {
     pub(crate) kinds: Vec<u32>,
     /// Whether this terminal waits for an enclosing or following close.
     pub(crate) delayed: bool,
+    /// Necessary direct children whose entire kind domain maps to one bit.
+    pub(crate) required_kinds: u64,
+    /// No reductions are needed until a direct child succeeds.
+    pub(crate) reduction: ReductionStart,
     /// Minimum number of prior witnesses needed by any viable match.
     pub(crate) minimum_history: usize,
     /// Required and forbidden patterns over the selected slice.
@@ -98,6 +111,18 @@ pub(crate) struct DispatchWord {
 /// Operator dispatch at entry.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct TagSwitch {
+    /// Smallest sibling history necessary to observe this leaf kind.
+    pub(crate) minimum_history: usize,
+    /// Exact incoming child transitions independent of local reductions.
+    pub(crate) triggered: Vec<Vec<(Navigation, ContinuationId)>>,
+    /// Direct reductions receiving their first and subsequent successful witnesses.
+    pub(crate) receivers: BTreeMap<usize, Vec<(ContinuationId, usize)>>,
+    /// Child transitions grouped by mandatory child kinds.
+    pub(crate) demands: Vec<(u64, u64)>,
+    /// Union of child transitions of these roots.
+    pub(crate) triggers: u64,
+    /// Unconstrained independent arms, intersected once at compile time.
+    pub(crate) roots: Vec<DispatchWord>,
     /// Unconstrained arms.
     pub(crate) any: Vec<DispatchWord>,
     /// Provider tags.
@@ -118,9 +143,15 @@ pub struct AnchorProgram {
     /// Whether any arm consumes token leaves.
     pub(crate) leaves: bool,
     /// Kinds reachable independently of the parent.
-    pub(crate) starts: Vec<bool>,
+    pub(crate) starts: Vec<usize>,
     /// Kind and state pairs enabled only inside a particular scope.
     pub(crate) scopes: Vec<Vec<(usize, ContinuationId)>>,
+    /// Direct child demand by parent and child grammar index.
+    pub(crate) children: Vec<Vec<bool>>,
+    /// Productions requiring direct-child lookahead.
+    pub(crate) lookahead: Vec<bool>,
+    /// Kinds whose children carry field constraints.
+    pub(crate) fields: Vec<bool>,
     /// Entry decisions.
     pub(crate) enter: KindSwitch,
     /// Continuations indexed by their canonical state.

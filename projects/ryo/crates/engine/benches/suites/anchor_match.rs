@@ -13,6 +13,7 @@ use ryo_engine::pack_compile::{
 use ryo_language::TokenDemand;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_visit::interface::SyntaxVisitServicePort as _;
+use ryo_language::walk::concepts::syntax_visit::schema::ChildKinds;
 use ryo_replay::{
     Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
 };
@@ -90,7 +91,12 @@ fn visit(
     sessions: &impl AnchorMatchServicePort,
 ) -> Result<Vec<AnchorHit>, WalkError> {
     let mut sink = sessions.open(&state.0, state.1.as_slice().into());
-    if sink.token_demand(u16::MAX.into()) != TokenDemand::NodesOnly {
+    if sink.wants_children(0_u16.into())
+        || !sink.begin_node(0_u16.into(), ChildKinds(0))
+        || sink.wants_fields(0_u16.into())
+        || sink.wants_tag(0_u16.into())
+        || sink.token_demand(u16::MAX.into()) != TokenDemand::NodesOnly
+    {
         return Err(WalkError::Library);
     }
     sink.enter(structural::root());
