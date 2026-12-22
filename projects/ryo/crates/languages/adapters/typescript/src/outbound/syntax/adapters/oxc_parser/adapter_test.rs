@@ -1,4 +1,5 @@
 //! The `oxc_parser` adapter of the syntax port: runs the port contract and pinned standard checks.
+use super::constants::ALLOCATOR_RETAIN_BYTES;
 use super::types::OxcBuffers;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
@@ -16,14 +17,17 @@ use crate::fixtures::contracts;
 use crate::fixtures::reading::Cell;
 use crate::outbound::syntax::fixtures::contract as syntax_contract;
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
+use oxc_allocator::Allocator;
 use ryo_language::Count;
 use ryo_language::ExpressionShape;
 use ryo_language::KindBits;
 use ryo_language::SyntaxAcceptance;
+use ryo_language::SyntaxProperty;
 use ryo_language::author::types::{ByteSlice, ValidatedSource};
 use ryo_language::connection::errors::WalkError;
 use ryo_language::connection::types::{FieldRequest, FillDemand, WalkRequest};
 use ryo_language::walk::concepts::syntax_session::interface::SyntaxSessionServicePort as _;
+use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::walk::concepts::syntax_stream::schema::{CommentDemand, FactRequest, FileFacts};
 use ryo_language::walk::concepts::syntax_visit::{
     interface::SyntaxVisitServicePort,
@@ -77,6 +81,18 @@ type Failure = ();
 
 /// Adapter-specific syntax cases, including pinned standard verification and negative control.
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("arena_retains_normal_chunks_and_drops_oversized_chunks"),
+        word: Word::Succeeds,
+        input: || Input::Projection(arena_retains_normal_chunks_and_drops_oversized_chunks),
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName("numeric_exact_distinguishes_rounding_from_spelling"),
+        word: Word::Succeeds,
+        input: || Input::Projection(numeric_exact_distinguishes_rounding_from_spelling),
+        expect: Expect::Value(String::new()),
+    },
     Case {
         name: CaseName("native_stream_preserves_the_grammar"),
         word: Word::Succeeds,
@@ -994,7 +1010,7 @@ fn native_visit<Worker>(
 where
     Worker: SyntaxOutboundPort,
 {
-    Worker::Native::from((worker, events)).visit(
+    Worker::Native::from((worker, events, &mut Default::default())).visit(
         path.into(),
         source.as_bytes().into(),
         TokenDemand::WithTokens,
@@ -1077,5 +1093,42 @@ where
             );
         }
         order.extend(read.children_of(at).iter().rev());
+    }
+}
+
+fn arena_retains_normal_chunks_and_drops_oversized_chunks() {
+    let release = recording_adapter(&OxcPassLog::default()).release();
+    let mut buffers = OxcBuffers {
+        allocator: Allocator::with_capacity(4096),
+        ..OxcBuffers::default()
+    };
+    let capacity = buffers.allocator.capacity();
+    assert!(capacity > 0);
+    release(&mut buffers);
+    assert_eq!(buffers.allocator.capacity(), capacity);
+    buffers.allocator = Allocator::with_capacity(2 * ALLOCATOR_RETAIN_BYTES);
+    assert!(buffers.allocator.capacity() > ALLOCATOR_RETAIN_BYTES);
+    release(&mut buffers);
+    assert!(buffers.allocator.capacity() <= ALLOCATOR_RETAIN_BYTES);
+}
+
+fn numeric_exact_distinguishes_rounding_from_spelling() {
+    let mut storage = OxcBuffers::default();
+    let worker = recording_adapter(&OxcPassLog::default());
+    for (source, expected) in [
+        ("9_007_199_254_740_992", 1_i64),
+        ("9007199254740993", 0),
+        ("0x20000000000001", 0),
+        ("0x10", 1),
+    ] {
+        assert_eq!(
+            worker.fact(
+                &mut storage,
+                source.as_bytes().into(),
+                SyntaxProperty::NumericExact
+            ),
+            SyntaxValue::Number(expected.into()),
+            "{source}"
+        );
     }
 }

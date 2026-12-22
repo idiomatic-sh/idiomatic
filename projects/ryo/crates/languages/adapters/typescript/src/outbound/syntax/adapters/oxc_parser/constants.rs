@@ -130,3 +130,63 @@ pub(super) const INTERFACE: &str = "interface";
 
 /// Catalog spelling for `variable`.
 pub(super) const VARIABLE: &str = "variable";
+/// Direct quoted initializer.
+pub(super) const STRING_TARGET: &str = "string";
+/// Direct template initializer.
+pub(super) const TEMPLATE_TARGET: &str = "template";
+/// First declaration.
+pub(super) const PRIMARY: &str = "primary";
+/// Redeclaration.
+pub(super) const ADDITIONAL: &str = "additional";
+/// Namespace import.
+pub(super) const NAMESPACE: &str = "namespace";
+
+/// Computed member access.
+pub(super) const INDEX: &str = "[]";
+/// Private member access.
+pub(super) const PRIVATE: &str = ".#";
+
+/// Import assignment declaration.
+pub(super) const IMPORT_EQUALS: &str = "import-equals";
+/// Numeric character escape.
+pub(super) const NUMERIC_ESCAPE: &str = "numeric";
+/// Other character spelling.
+pub(super) const CHARACTER: &str = "character";
+/// Parser spelling for global this.
+pub(super) const GLOBAL_THIS: &str = "globalThis";
+/// Parser spelling for global.
+pub(super) const GLOBAL: &str = "global";
+/// Parser spelling for window.
+pub(super) const WINDOW: &str = "window";
+/// Parser spelling for hex escape.
+pub(super) const HEX_ESCAPE: &str = "\\x";
+/// Parser spelling for unicode escape.
+pub(super) const UNICODE_ESCAPE: &str = "\\u";
+/// Parser spelling for nested kind.
+pub(super) const NESTED_KIND: &str = "nested";
+/// Parser spelling for disjunctive kind.
+pub(super) const DISJUNCTIVE_KIND: &str = "disjunctive";
+/// Parser spelling for negated kind.
+pub(super) const NEGATED_KIND: &str = "negated";
+/// Parser spelling for backward kind.
+pub(super) const BACKWARD_KIND: &str = "backward";
+/// Parser spelling for forward kind.
+pub(super) const FORWARD_KIND: &str = "forward";
+/// Parser spelling for valid kind.
+pub(super) const VALID_KIND: &str = "valid";
+/// Parser spelling for surrogate kind.
+pub(super) const SURROGATE_KIND: &str = "surrogate";
+/// Parser spelling for regional kind.
+pub(super) const REGIONAL_KIND: &str = "regional";
+/// Parser spelling for modifier kind.
+pub(super) const MODIFIER_KIND: &str = "modifier";
+/// Parser spelling for combining kind.
+pub(super) const COMBINING_KIND: &str = "combining";
+/// Parser spelling for joined kind.
+pub(super) const JOINED_KIND: &str = "joined";
+/// Parser spelling for empty kind.
+pub(super) const EMPTY_KIND: &str = "empty";
+/// Parser spelling for populated kind.
+pub(super) const POPULATED_KIND: &str = "populated";
+/// The capture precedes its reference in matching order.
+pub(super) const PRECEDING_KIND: &str = "preceding";

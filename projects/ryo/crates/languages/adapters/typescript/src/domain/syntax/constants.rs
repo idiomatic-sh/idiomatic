@@ -1,6 +1,6 @@
 //! The scope of specialized readers beside the structural syntax relation.
 
-use ryo_language::PropertyId;
+use ryo_language::{PropertyId, SyntaxProperty};
 
 /// What opens a documentation comment, as `JSDoc` and TypeScript read it.
 pub(crate) const DOC_OPEN: &str = "/**";
@@ -46,3 +46,62 @@ pub(crate) const DIAGNOSTIC_CODE_UNSPECIFIED: &[u8] = b"unspecified";
 /// Grammar kinds without a specialized semantic row remain visible through `syntax_tree`.
 #[cfg(test)]
 pub(crate) const UNREAD_GRAMMAR: &str = "This grammar child has no standalone semantic reader dispatch; readers reach it through its owner, and syntax_tree preserves its structure";
+
+/// Operators exposed on CFG expression sites.
+pub(crate) const FLOW_OPERATORS: &[&str] = &[
+    "||",
+    "&&",
+    "??",
+    "==",
+    "!=",
+    "===",
+    "!==",
+    "<",
+    "<=",
+    ">",
+    ">=",
+    "<<",
+    ">>",
+    ">>>",
+    "+",
+    "-",
+    "*",
+    "/",
+    "%",
+    "**",
+    "|",
+    "^",
+    "&",
+    "in",
+    "instanceof",
+    "[]",
+    ".#",
+];
+
+/// Properties read from the live program.
+pub(crate) const CONTEXTUAL: &[SyntaxProperty] = &[
+    SyntaxProperty::BindingId,
+    SyntaxProperty::BindingKind,
+    SyntaxProperty::BindingState,
+    SyntaxProperty::BindingAccess,
+    SyntaxProperty::BindingReads,
+    SyntaxProperty::BindingWrites,
+    SyntaxProperty::ScopeId,
+    SyntaxProperty::FlowReachable,
+    SyntaxProperty::FlowImplicitReturn,
+    SyntaxProperty::FlowExit,
+    SyntaxProperty::PatternStatus,
+    SyntaxProperty::PatternFlags,
+    SyntaxProperty::PatternCharacter,
+    SyntaxProperty::PatternClass,
+    SyntaxProperty::BindingDepth,
+    SyntaxProperty::BindingValueReads,
+    SyntaxProperty::BindingDeclaration,
+    SyntaxProperty::StringDecoded,
+    SyntaxProperty::StringEscaped,
+    SyntaxProperty::FlowPath,
+    SyntaxProperty::PatternSequence,
+    SyntaxProperty::PatternIssue,
+    SyntaxProperty::PatternReference,
+    SyntaxProperty::BindingTarget,
+];

@@ -173,7 +173,7 @@ impl IdentifierTest for FakeIdentifierTest {
 
 impl SyntaxOutboundPort for SyntaxFake {
     type Native<'a, V: SyntaxVisitServicePort + 'a> = FakeSession<'a, V>;
-    fn fact(&self, _: ByteSlice<'_>, _: SyntaxProperty) -> SyntaxValue {
+    fn fact(&self, (): &mut (), _: ByteSlice<'_>, _: SyntaxProperty) -> SyntaxValue {
         SyntaxValue::Absent
     }
     type Projection = ();
@@ -203,8 +203,8 @@ impl SyntaxOutboundPort for SyntaxFake {
 
 /// The fixture accepts only the empty streaming grammar.
 pub(crate) struct FakeSession<'a, V>(&'a mut V);
-impl<'a, V> From<(&'a SyntaxFake, &'a mut V)> for FakeSession<'a, V> {
-    fn from((_, sink): (&'a SyntaxFake, &'a mut V)) -> Self {
+impl<'a, V> From<(&'a SyntaxFake, &'a mut V, &'a mut ())> for FakeSession<'a, V> {
+    fn from((_, sink, ()): (&'a SyntaxFake, &'a mut V, &'a mut ())) -> Self {
         Self(sink)
     }
 }

@@ -1,5 +1,7 @@
 //! Token demand and lazy policy execution.
+use super::concepts::flow_reachability::interface::FlowReachabilityServicePort as _;
 use super::interface::SharedFlowServicePort;
+use crate::pack_compile::schema::Capture;
 use crate::pack_compile::{
     self,
     interface::PackCompileServicePort as _,
@@ -7,6 +9,7 @@ use crate::pack_compile::{
     service_test,
 };
 use instrumentation::Off;
+use ryo_language::Flag;
 use ryo_language::NameText;
 use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
 use ryo_language::walk::concepts::syntax_stream::schema::ScopedAnnotation;
@@ -16,6 +19,7 @@ use ryo_language::walk::concepts::syntax_stream::schema::{
 use ryo_language::walk::concepts::syntax_stream::schema::{
     Disposition, SuppressionRequest, SyntaxItem, SyntaxValue,
 };
+use ryo_language::walk::concepts::syntax_stream::schema::{FileFlow, FlowBlock, FlowEnd};
 use ryo_language::walk::concepts::{
     syntax_session::interface::SyntaxSessionServicePort,
     syntax_stream::interface::SyntaxStreamServicePort,
@@ -28,6 +32,7 @@ use ryo_language::{
     connection::{concepts::vocabulary::types::WalkVocabulary, errors::WalkError},
 };
 use ryo_plan::pattern_plan::types::MatchValue;
+use ryo_ryoql::pattern::types::PathQuery;
 
 use std::cell::Cell;
 
@@ -39,17 +44,18 @@ struct Grammar {
     comments: Cell<usize>,
 }
 struct Session<'a, S>(&'a mut S, &'a Grammar);
-impl<'a, S> From<(&'a Grammar, &'a mut S)> for Session<'a, S> {
-    fn from((grammar, sink): (&'a Grammar, &'a mut S)) -> Self {
+impl<'a, S> From<(&'a Grammar, &'a mut S, &'a mut ())> for Session<'a, S> {
+    fn from((grammar, sink, ()): (&'a Grammar, &'a mut S, &'a mut ())) -> Self {
         Self(sink, grammar)
     }
 }
 impl SyntaxStreamServicePort for Grammar {
+    type Storage = ();
     type Session<'a, S: SyntaxVisitServicePort + 'a> = Session<'a, S>;
     fn expression_prefix<'a>(&self, source: ByteSlice<'a>) -> impl Iterator<Item = u8> + 'a {
         <&[u8]>::from(source).iter().copied()
     }
-    fn fact(&self, _source: ByteSlice<'_>, property: SyntaxProperty) -> SyntaxValue {
+    fn fact(&self, (): &mut (), _source: ByteSlice<'_>, property: SyntaxProperty) -> SyntaxValue {
         self.spelling.set(self.spelling.get() + 1);
         if property == SyntaxProperty::StringDecoded {
             SyntaxValue::Text(String::with_capacity(1024 * 1024))
@@ -173,6 +179,7 @@ fn computes_policy_facts_only_once_for_surviving_captures() {
     let grammar = Grammar::default();
     let worker = super::factory::new(
         super::concepts::directives::factory::new(Off),
+        super::concepts::flow_reachability::factory::new(Off),
         &grammar,
         &policy,
         crate::anchor_match::factory::new(
@@ -210,17 +217,18 @@ fn check(worker: &impl SharedFlowServicePort, program: &AnchorProgram, calls: &C
 
 struct PairGrammar;
 struct Pairs<'a, S>(&'a mut S);
-impl<'a, S> From<(&'a PairGrammar, &'a mut S)> for Pairs<'a, S> {
-    fn from((_, sink): (&'a PairGrammar, &'a mut S)) -> Self {
+impl<'a, S> From<(&'a PairGrammar, &'a mut S, &'a mut ())> for Pairs<'a, S> {
+    fn from((_, sink, ()): (&'a PairGrammar, &'a mut S, &'a mut ())) -> Self {
         Self(sink)
     }
 }
 impl SyntaxStreamServicePort for PairGrammar {
+    type Storage = ();
     type Session<'a, S: SyntaxVisitServicePort + 'a> = Pairs<'a, S>;
     fn expression_prefix<'a>(&self, source: ByteSlice<'a>) -> impl Iterator<Item = u8> + 'a {
         <&[u8]>::from(source).iter().copied()
     }
-    fn fact(&self, source: ByteSlice<'_>, property: SyntaxProperty) -> SyntaxValue {
+    fn fact(&self, (): &mut (), source: ByteSlice<'_>, property: SyntaxProperty) -> SyntaxValue {
         let bytes = <&[u8]>::from(source);
         match (property, bytes) {
             (SyntaxProperty::NumericValue, [value, ..]) => {
@@ -304,6 +312,7 @@ fn compares_only_correlated_bindings_then_projects_original_intervals() {
     let policy = Policy(&calls);
     let worker = super::factory::new(
         super::concepts::directives::factory::new(Off),
+        super::concepts::flow_reachability::factory::new(Off),
         &PairGrammar,
         &policy,
         crate::anchor_match::factory::new(
@@ -359,6 +368,7 @@ fn seals_following_and_enclosing_shapes_on_their_own_close() {
     let policy = Policy(&calls);
     let worker = super::factory::new(
         super::concepts::directives::factory::new(Off),
+        super::concepts::flow_reachability::factory::new(Off),
         &PairGrammar,
         &policy,
         crate::anchor_match::factory::new(
@@ -413,6 +423,7 @@ fn filters_each_witness_before_grouping_interleaved_projections() {
     let policy = Policy(&calls);
     let worker = super::factory::new(
         super::concepts::directives::factory::new(Off),
+        super::concepts::flow_reachability::factory::new(Off),
         &PairGrammar,
         &policy,
         crate::anchor_match::factory::new(
@@ -461,6 +472,7 @@ fn collection_projection_preserves_owner_in_both_condition_orders() {
     let policy = Policy(&calls);
     let worker = super::factory::new(
         super::concepts::directives::factory::new(Off),
+        super::concepts::flow_reachability::factory::new(Off),
         &PairGrammar,
         &policy,
         crate::anchor_match::factory::new(
@@ -505,6 +517,7 @@ fn oversized_strings_and_items_are_read_again_on_the_next_file() {
         let policy = Policy(&calls);
         let worker = super::factory::new(
             super::concepts::directives::factory::new(Off),
+            super::concepts::flow_reachability::factory::new(Off),
             &grammar,
             &policy,
             crate::anchor_match::factory::new(
@@ -545,6 +558,7 @@ fn missing_set_operand_rejects_the_projection() {
     let policy = Policy(&calls);
     let worker = super::factory::new(
         super::concepts::directives::factory::new(Off),
+        super::concepts::flow_reachability::factory::new(Off),
         &PairGrammar,
         &policy,
         crate::anchor_match::factory::new(
@@ -579,6 +593,7 @@ fn compares_sets_only_within_a_single_projection() {
     let policy = Policy(&calls);
     let worker = super::factory::new(
         super::concepts::directives::factory::new(Off),
+        super::concepts::flow_reachability::factory::new(Off),
         &PairGrammar,
         &policy,
         crate::anchor_match::factory::new(
@@ -615,6 +630,7 @@ fn comment_scopes_are_independent_and_only_consume_parsed_comments() {
     let grammar = Grammar::default();
     let worker = super::factory::new(
         super::concepts::directives::factory::new(Off),
+        super::concepts::flow_reachability::factory::new(Off),
         &grammar,
         &policy,
         crate::anchor_match::factory::new(
@@ -670,6 +686,7 @@ fn contextual_answers_never_cross_files_with_identical_spelling() {
     let policy = Policy(&calls);
     let worker = super::factory::new(
         super::concepts::directives::factory::new(Off),
+        super::concepts::flow_reachability::factory::new(Off),
         &grammar,
         &policy,
         crate::anchor_match::factory::new(
@@ -719,6 +736,7 @@ fn check_file_guard(query: &str) {
     let policy = Policy(&Cell::new(0));
     let worker = super::factory::new(
         super::concepts::directives::factory::new(Off),
+        super::concepts::flow_reachability::factory::new(Off),
         &grammar,
         &policy,
         crate::anchor_match::factory::new(
@@ -748,4 +766,40 @@ fn check_file_guard(query: &str) {
     );
     assert_eq!(grammar.contextual.get(), 1);
     assert_eq!(grammar.comments.get(), 1);
+}
+
+#[test]
+fn void_path_distinguishes_empty_and_value_exits() {
+    let evaluator = super::concepts::flow_reachability::factory::new(Off);
+    let owner = Capture {
+        slot: 0_usize.into(),
+        id: 1,
+        start: 2,
+        end: 11,
+    };
+    let span = ByteSpan {
+        start: 2_u32.into(),
+        end: 11_u32.into(),
+    };
+    for (end, expected) in [
+        (FlowEnd::Value, vec![]),
+        (FlowEnd::Throw, vec![]),
+        (FlowEnd::Empty, vec![span]),
+        (FlowEnd::Implicit, vec![span]),
+    ] {
+        let graph = FileFlow {
+            sites: vec![],
+            blocks: vec![FlowBlock {
+                reachable: Flag::Raised,
+                members: vec![],
+                instructions: vec![],
+                edges: vec![],
+                end,
+            }],
+        };
+        assert_eq!(
+            evaluator.paths(&graph, 0_usize.into(), &PathQuery::Void, owner),
+            Ok(expected)
+        );
+    }
 }

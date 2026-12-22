@@ -33,6 +33,22 @@ fn expression_keys_only_compare_for_compatibility_with_other_keys() {
 }
 
 #[test]
+fn ancestor_rejects_sibling_descendant_searches_after_expansion() {
+    let planner = crate::cases_test::graph::patterns(Off, Off);
+    let mut vocabulary = cases::sample_kinds().0.remove(0);
+    vocabulary.kinds = vec![KindWord::from("node".to_owned())];
+    let single = r#"pattern scope = "node" { contains "node" }; match x: "node" { ancestor @scope }; emit x;"#;
+    let _plan = planner
+        .lower(single.into(), &vocabulary, 1_usize.into())
+        .expect("one descendant search is valid");
+    let query = r#"pattern scope = "node" { contains "node" }; match x: "node" { ancestor @scope { contains "node" } }; emit x;"#;
+    assert!(matches!(
+        planner.lower(query.into(), &vocabulary, 1_usize.into()),
+        Err(PatternFault::Element)
+    ));
+}
+
+#[test]
 fn resolves_fields_and_binds_scoped_counts() {
     let planner = crate::cases_test::graph::patterns(Off, Off);
     check(&planner);
@@ -152,4 +168,69 @@ fn specializes_an_imported_operator_after_refinement() {
         plan.first.root.tests,
         [super::types::StructuralTest::Tag(vec![2_u16.into()])]
     );
+}
+
+#[test]
+fn path_predicates_require_declared_node_kinds() {
+    let planner = crate::cases_test::graph::patterns(Off, Off);
+    let mut vocabulary = cases::sample_kinds().0.remove(0);
+    vocabulary.kinds = ["root", "child", "leaf"]
+        .map(|word| KindWord::from(word.to_owned()))
+        .to_vec();
+    let lower = |query: &str| {
+        let source = format!("match x: root where x.flow_path = {query}; emit x;");
+        planner.lower(source.as_str().into(), &vocabulary, 2_usize.into())
+    };
+    for invalid in [
+        r#"missing(root["["]/child)"#,
+        r#"before(child,root/child,"[")"#,
+    ] {
+        assert!(matches!(lower(invalid), Err(PatternFault::Element)));
+    }
+    for query in [
+        "missing(root/unknown)",
+        "present(unknown/child)",
+        "before(root|unknown,root/child)",
+        "before(child,root/unknown)",
+        "before(child,unknown/root)",
+    ] {
+        assert!(
+            matches!(lower(query), Err(PatternFault::Kind(_))),
+            "{query}"
+        );
+    }
+    assert!(matches!(
+        lower("repeated(root/leaf)"),
+        Err(PatternFault::Element)
+    ));
+    assert_eq!(
+        lower("missing(root/child)")
+            .expect("declared chain")
+            .first
+            .conditions
+            .len(),
+        1
+    );
+    assert!(matches!(
+        lower(r#""missing root/child""#),
+        Err(PatternFault::Syntax(_))
+    ));
+}
+
+#[test]
+fn ancestor_products_are_checked_after_substitution() {
+    let planner = crate::cases_test::graph::patterns(Off, Off);
+    let mut vocabulary = cases::sample_kinds().0.remove(0);
+    vocabulary.kinds = ["root", "item"]
+        .map(|word| KindWord::from(word.to_owned()))
+        .to_vec();
+    for query in [
+        "pattern indirect = root { contains item, contains item }; match n: item { ancestor @indirect }; emit n;",
+        "pattern indirect = root { contains item }; match n: item { ancestor @indirect { contains item } }; emit n;",
+    ] {
+        assert!(matches!(
+            planner.lower(query.into(), &vocabulary, 2_usize.into()),
+            Err(PatternFault::Element)
+        ));
+    }
 }

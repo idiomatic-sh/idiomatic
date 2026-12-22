@@ -1,8 +1,10 @@
 //! Surviving projections drive policy work. Rejected inputs publish nothing.
 use super::concepts::directives::interface::DirectivesServicePort;
+use super::concepts::flow_reachability::interface::FlowReachabilityServicePort;
 use super::interface::SharedFlowServicePort;
 use super::schema::{
-    DirectiveBatch, FactStorage, FileLocations, GuardEvaluation, SpellingCatalog, WindowMaximum,
+    DirectiveBatch, FactStorage, FileLocations, GuardEvaluation, Projections, SpellingCatalog,
+    WindowMaximum,
 };
 use crate::anchor_match::interface::AnchorMatchServicePort;
 use crate::anchor_match::interface::AnchorSinkServicePort as _;
@@ -67,9 +69,11 @@ fn line_starts<'a>(file: &'a FileLocations<'_>, source: &SourceBytes) -> &'a [So
         .0
 }
 /// File-local execution services.
-pub(super) struct SharedFlowService<'a, W, P, A, D, I> {
+pub(super) struct SharedFlowService<'a, W: SyntaxStreamServicePort, P, A, D, G, I> {
     /// Comment policy.
     directives: D,
+    /// Region-local path evaluator.
+    reachability: G,
     /// Registered grammar.
     worker: &'a W,
     /// Pack policy.
@@ -77,20 +81,21 @@ pub(super) struct SharedFlowService<'a, W, P, A, D, I> {
     /// File-local matcher factory.
     sessions: A,
     /// Relative facts of this grammar worker.
-    catalog: RefCell<SpellingCatalog>,
+    catalog: RefCell<SpellingCatalog<W::Storage>>,
     /// Caller measurements.
     instruments: I,
 }
-impl<'a, W, P, A, D, I> SharedFlowService<'a, W, P, A, D, I>
+impl<'a, W: SyntaxStreamServicePort, P, A, D, G, I> SharedFlowService<'a, W, P, A, D, G, I>
 where
     I: Instruments,
     D: DirectivesServicePort,
+    G: FlowReachabilityServicePort,
     A: AnchorMatchServicePort,
 {
     /// Rotate before insertion. Oversized facts live only for their requesting row.
     fn read(
         &self,
-        cache: &mut SpellingCatalog,
+        cache: &mut SpellingCatalog<W::Storage>,
         bytes: &SourceBytes,
         property: SyntaxProperty,
     ) -> SyntaxValue
@@ -105,7 +110,7 @@ where
         {
             return value.clone();
         }
-        let value = self.worker.fact(bytes.into(), property);
+        let value = self.worker.fact(&mut cache.storage, bytes.into(), property);
         let size = bytes.len()
             + size_of::<Box<SourceBytes>>()
             + size_of::<SyntaxValue>()
@@ -221,7 +226,7 @@ where
         guard: &Guard,
         hit: &AnchorHit,
         bindings: &[Capture],
-        state: &mut GuardEvaluation<'_, '_>,
+        state: &mut GuardEvaluation<'_, '_, W::Storage>,
     ) -> Result<Retained, WalkError>
     where
         W: SyntaxStreamServicePort,
@@ -258,23 +263,48 @@ where
             } else {
                 self.read(catalog, bytes, property)
             };
+            if let MatchValue::Path(query) = &guard.condition.right {
+                let SyntaxValue::Number(index) = fact else {
+                    return Ok(false);
+                };
+                let entry =
+                    usize::try_from(i64::from(index)).map_err(|_error| WalkError::Library)?;
+                for span in
+                    self.reachability
+                        .paths(&locations.graph, entry.into(), query, *capture)?
+                {
+                    let mut next = hit.clone();
+                    let target = next
+                        .bindings
+                        .get_mut(usize::from(slot))
+                        .ok_or(WalkError::Library)?;
+                    target.start = span.start.into();
+                    target.end = span.end.into();
+                    let mut projected = values.clone();
+                    projected.push((slot, property, SyntaxValue::Number(index)));
+                    pending.push((next, projected));
+                }
+                return Ok(false);
+            }
             if let SyntaxValue::Items(elements) = &fact {
                 expand(pending, hit, *capture, property, elements, values)?;
                 return Ok(false);
             }
             values.push((slot, property, fact));
         }
-        Ok(matches!(
-            guard.condition.left,
-            MatchValue::Maximum(_) | MatchValue::SameSet(..)
-        ) || self.sessions.matches_guard(GuardTest {
-            guard,
-            bindings: &hit.bindings,
-            source: source.into(),
-            file: &locations.file,
-            values,
-            maximum: None,
-        }))
+        Ok(matches!(guard.condition.right, MatchValue::Path(_))
+            || matches!(
+                guard.condition.left,
+                MatchValue::Maximum(_) | MatchValue::SameSet(..)
+            )
+            || self.sessions.matches_guard(GuardTest {
+                guard,
+                bindings: &hit.bindings,
+                source: source.into(),
+                file: &locations.file,
+                values,
+                maximum: None,
+            }))
     }
     /// Expand and filter each correlated row before evaluating grouped predicates.
     fn select(
@@ -288,32 +318,7 @@ where
         W: SyntaxStreamServicePort,
         P: PolicyServicePort,
     {
-        let mut published = Vec::new();
-        let mut governed = Vec::new();
-        let policy_facts = OnceCell::new();
-        let mut publish = |hit: &AnchorHit, flow: &CandidateFlow| -> Result<(), WalkError> {
-            if let Some(candidate) = evaluate(flow, hit, locations, source.into()) {
-                if let Some(request) = &flow.suppression
-                    && self.disposition(
-                        request,
-                        &locations.annotations,
-                        &policy_facts,
-                        source,
-                        hit,
-                        candidate,
-                    )? == Disposition::Suppress
-                {
-                    return Ok(());
-                }
-                if flow.comment.is_some() && !locations.comments.is_empty() {
-                    governed.push((candidate, hit.rule));
-                } else {
-                    published.push(candidate);
-                }
-            }
-            Ok(())
-        };
-
+        let mut output = Projections::default();
         let mut catalog = self.catalog.borrow_mut();
         let mut values = Vec::new();
         let mut pending = Vec::new();
@@ -350,7 +355,7 @@ where
                         .or_insert_with(Vec::new)
                         .push((hit, std::mem::take(&mut values)));
                 } else {
-                    publish(&hit, flow)?;
+                    self.project(&hit, flow, locations, source, &mut output)?;
                 }
             }
         }
@@ -368,10 +373,17 @@ where
                         maximum: *value,
                     })
                 }) {
-                    publish(&hit, flow)?;
+                    self.project(&hit, flow, locations, source, &mut output)?;
                 }
             }
         }
+        let Projections {
+            mut published,
+            mut governed,
+            earliest,
+            excluded,
+            ..
+        } = output;
         if !governed.is_empty() {
             self.directives.apply(DirectiveBatch {
                 program,
@@ -382,7 +394,61 @@ where
                 published: &mut published,
             })?;
         }
+        published.retain(|item| {
+            !excluded.contains(&((item.rule, item.id), (item.start, item.end)))
+                && earliest
+                    .get(&(item.rule, item.id))
+                    .is_none_or(|span| *span == (item.start, item.end))
+        });
         Ok(published)
+    }
+    /// Collect one row under its projection and policy.
+    fn project(
+        &self,
+        hit: &AnchorHit,
+        flow: &CandidateFlow,
+        locations: &FileLocations<'_>,
+        source: ByteSlice<'_>,
+        output: &mut Projections<P::Facts>,
+    ) -> Result<(), WalkError>
+    where
+        P: PolicyServicePort,
+    {
+        if let Some(candidate) = evaluate(flow, hit, locations, source.into()) {
+            if matches!(flow.extent, MatchExtent::Exclude(_)) {
+                let _present = output.excluded.insert((
+                    (candidate.rule, candidate.id),
+                    (candidate.start, candidate.end),
+                ));
+                return Ok(());
+            }
+            if flow.extent == MatchExtent::First {
+                let span = (candidate.start, candidate.end);
+                let first = output
+                    .earliest
+                    .entry((candidate.rule, candidate.id))
+                    .or_insert(span);
+                *first = span.min(*first);
+            }
+            if let Some(request) = &flow.suppression
+                && self.disposition(
+                    request,
+                    &locations.annotations,
+                    &output.policy,
+                    source,
+                    hit,
+                    candidate,
+                )? == Disposition::Suppress
+            {
+                return Ok(());
+            }
+            if flow.comment.is_some() && !locations.comments.is_empty() {
+                output.governed.push((candidate, hit.rule));
+            } else {
+                output.published.push(candidate);
+            }
+        }
+        Ok(())
     }
     /// Compute each window on the correlated rows of a single projection.
     fn windows<'g>(
@@ -425,6 +491,7 @@ where
     /// Construct one worker.
     pub(super) fn new(
         directives: D,
+        reachability: G,
         worker: &'a W,
         policy: &'a P,
         sessions: A,
@@ -432,6 +499,7 @@ where
     ) -> Self {
         Self {
             directives,
+            reachability,
             worker,
             policy,
             sessions,
@@ -440,13 +508,14 @@ where
         }
     }
 }
-impl<W, P, A, D, I> SharedFlowServicePort for SharedFlowService<'_, W, P, A, D, I>
+impl<W, P, A, D, G, I> SharedFlowServicePort for SharedFlowService<'_, W, P, A, D, G, I>
 where
     A: AnchorMatchServicePort,
     W: SyntaxStreamServicePort,
     P: PolicyServicePort,
     I: Instruments,
     D: DirectivesServicePort,
+    G: FlowReachabilityServicePort,
 {
     type Policy = P;
     fn execute(
@@ -455,6 +524,36 @@ where
         file: NameText<'_>,
         source: ByteSlice<'_>,
     ) -> Result<Vec<BoundCandidate>, WalkError> {
+        self.run_file(program, file, source, None)
+    }
+    fn execute_diagnosed(
+        &self,
+        program: &AnchorProgram,
+        file: NameText<'_>,
+        source: ByteSlice<'_>,
+        diagnostics: &mut Vec<ByteSpan>,
+    ) -> Result<Vec<BoundCandidate>, WalkError> {
+        self.run_file(program, file, source, Some(diagnostics))
+    }
+}
+
+impl<
+    W: SyntaxStreamServicePort,
+    P: PolicyServicePort,
+    A: AnchorMatchServicePort,
+    D: DirectivesServicePort,
+    G: FlowReachabilityServicePort,
+    I: Instruments,
+> SharedFlowService<'_, W, P, A, D, G, I>
+{
+    /// Request provider diagnostics only when the caller supplied a destination.
+    fn run_file(
+        &self,
+        program: &AnchorProgram,
+        file: NameText<'_>,
+        source: ByteSlice<'_>,
+        diagnostics: Option<&mut Vec<ByteSpan>>,
+    ) -> Result<Vec<BoundCandidate>, WalkError> {
         let coordinates = FileCoordinates::from(file);
         let mut sink = self.sessions.open(program, source, &coordinates);
         let demand = if program.leaves {
@@ -462,10 +561,20 @@ where
         } else {
             TokenDemand::NodesOnly
         };
-        let mut facts = FileFacts::default();
-        let status =
-            W::Session::from((self.worker, &mut sink)).visit(file, source, demand, &mut facts)?;
-        match status {
+        let mut facts = FileFacts {
+            diagnose: diagnostics.is_some(),
+            ..FileFacts::default()
+        };
+        let status = W::Session::from((
+            self.worker,
+            &mut sink,
+            &mut self.catalog.borrow_mut().storage,
+        ))
+        .visit(file, source, demand, &mut facts);
+        if let Some(out) = diagnostics {
+            out.append(&mut facts.diagnostics);
+        }
+        match status? {
             SyntaxAcceptance::Rejected => return Err(WalkError::Rejected),
             SyntaxAcceptance::Undetermined => return Err(WalkError::Library),
             SyntaxAcceptance::Accepted => {}
@@ -519,7 +628,10 @@ fn evaluate(
 ) -> Option<BoundCandidate> {
     let first = hit.bindings.first()?;
     let (start, end) = match flow.extent {
-        MatchExtent::Single => (first.start, first.end),
+        MatchExtent::Exclude(_)
+        | MatchExtent::First
+        | MatchExtent::Single
+        | MatchExtent::Keyed(_) => (first.start, first.end),
         MatchExtent::Span(index) => {
             let last = hit.bindings.get(usize::from(index))?;
             (first.start.min(last.start), first.end.max(last.end))
@@ -561,7 +673,11 @@ fn evaluate(
     };
     (start <= end).then_some(BoundCandidate {
         rule: flow.rule,
-        id: first.id,
+        id: if let MatchExtent::Keyed(index) | MatchExtent::Exclude(index) = flow.extent {
+            hit.bindings.get(usize::from(index))?.id
+        } else {
+            first.id
+        },
         start,
         end,
     })
@@ -584,16 +700,27 @@ fn expand(
             .bindings
             .get_mut(usize::from(slot))
             .ok_or(WalkError::Library)?;
-        target.start = capture
-            .start
-            .checked_add(u32::from(item.span.start))
-            .ok_or(WalkError::Library)?;
-        target.end = capture
-            .start
-            .checked_add(u32::from(item.span.end))
-            .ok_or(WalkError::Library)?;
-        if target.start > target.end || target.end > capture.end {
-            return Err(WalkError::Library);
+        if matches!(
+            property,
+            SyntaxProperty::BindingDeclaration | SyntaxProperty::BindingTarget
+        ) {
+            target.start = item.span.start.into();
+            target.end = item.span.end.into();
+            if property == SyntaxProperty::BindingDeclaration {
+                target.id = target.start;
+            }
+        } else {
+            target.start = capture
+                .start
+                .checked_add(u32::from(item.span.start))
+                .ok_or(WalkError::Library)?;
+            target.end = capture
+                .start
+                .checked_add(u32::from(item.span.end))
+                .ok_or(WalkError::Library)?;
+            if target.start > target.end || target.end > capture.end {
+                return Err(WalkError::Library);
+            }
         }
         let mut projected = values.to_vec();
         projected.push((slot, property, SyntaxValue::Text(item.key.to_string())));

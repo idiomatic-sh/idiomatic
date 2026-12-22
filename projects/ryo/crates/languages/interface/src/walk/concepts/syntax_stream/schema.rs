@@ -1,5 +1,7 @@
 //! Candidate-scoped catalog values and policy inputs.
+use crate::author::concepts::flow::types::FlowEdgeKind;
 use crate::{ByteSpan, Integer, NameText, SuppressionKind, SyntaxProperty};
+use crate::{Count, Flag};
 
 /// Byte ranges of a grammar annotation and the production it governs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -175,10 +177,72 @@ pub struct FactRequest {
 /// File-local answers returned before the parser releases its storage.
 #[derive(Debug, Default)]
 pub struct FileFacts {
+    /// Whether to collect contextual syntax diagnostics.
+    pub diagnose: bool,
+    /// Graph storage stays empty until a path predicate survives.
+    pub flow: FileFlow,
+    /// Source intervals diagnosed by the parser or requested contextual pass.
+    pub diagnostics: Vec<ByteSpan>,
     /// Scopes attached to syntax.
     pub annotations: Vec<ScopedAnnotation>,
     /// Original comments when requested.
     pub comments: Vec<RawComment>,
     /// Context-sensitive reads.
     pub requests: Vec<FactRequest>,
+}
+
+/// Indexed by native basic block and syntax preorder respectively.
+#[derive(Debug, Default)]
+pub struct FileFlow {
+    /// Basic blocks in dense index order.
+    pub blocks: Vec<FlowBlock>,
+    /// Members in evaluation traversal order.
+    pub sites: Vec<FlowSite>,
+}
+
+/// Terminal effect of a block.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FlowEnd {
+    /// No terminal effect.
+    Open,
+    /// Fall off the end of a function.
+    Implicit,
+    /// Explicit return without a value.
+    Empty,
+    /// Explicit value.
+    Value,
+    /// Exceptional exit.
+    Throw,
+}
+
+/// Edges retain their native order.
+#[derive(Debug)]
+pub struct FlowBlock {
+    /// Reachability as recorded by the front end.
+    pub reachable: Flag,
+    /// Normal and exceptional successors.
+    pub edges: Vec<(FlowEdgeKind, Count)>,
+    /// Ordered syntax positions of instructions.
+    pub instructions: Vec<Count>,
+    /// Terminating effect.
+    pub end: FlowEnd,
+    /// Positions of member nodes, in traversal order.
+    pub members: Vec<Count>,
+}
+
+/// A node's position and structural context within a graph.
+#[derive(Debug, Clone, Copy)]
+pub struct FlowSite {
+    /// Operator spelling on this production.
+    pub operator: &'static str,
+    /// File-relative source coordinates.
+    pub span: ByteSpan,
+    /// Grammar kind of the node.
+    pub kind: &'static str,
+    /// Enclosing syntax position.
+    pub parent: Count,
+    /// Containing block.
+    pub block: Count,
+    /// Index among the block's members.
+    pub ordinal: Count,
 }

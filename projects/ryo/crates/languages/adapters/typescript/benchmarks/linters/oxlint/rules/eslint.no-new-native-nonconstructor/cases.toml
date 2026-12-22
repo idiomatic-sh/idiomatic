@@ -38,10 +38,11 @@ name = "shadowed-only"
 files = { "case.ts" = "function f(Symbol) {\n  return new Symbol();\n}\n" }
 expected = []
 
+# Oxlint 1.76.0 mistakes a shadowed parameter for the builtin when a global reference follows.
 [[cases]]
 name = "shadowed-beside-global"
 files = { "case.ts" = "function f(Symbol) {\n  return new Symbol();\n}\nSymbol.iterator;\n" }
-expected = [{ file = "case.ts", start = 30, end = 33 }]
+expected = []
 
 [[cases]]
 name = "alias"

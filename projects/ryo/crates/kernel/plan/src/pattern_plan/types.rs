@@ -2,6 +2,7 @@
 use ryo_relations::cells::types::Integer;
 use ryo_relations::description::types::{SuppressionKind, SyntaxProperty};
 
+use ryo_ryoql::pattern::types::PathQuery;
 use ryo_ryoql::pattern::types::PatternError;
 use ryo_ryoql::query_tokens::types::WordText;
 use ryo_table::table::types::Count;
@@ -228,6 +229,10 @@ pub struct MatchClause {
 /// Output range relative to the primary binding.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum MatchExtent {
+    /// Remove projected ranges present in this arm from the rule output.
+    Exclude(Count),
+    /// Earliest surviving range per source identity.
+    First,
     /// Preserve the first binding unchanged.
     Single,
     /// Include both endpoints.
@@ -238,6 +243,8 @@ pub enum MatchExtent {
     ThroughLine(Count),
     /// Exclude both endpoints.
     Gap(Count),
+    /// Use the witness identity while retaining the projected span.
+    Keyed(Count),
     /// Half-open projection using the `LineUntil` boundary.
     LineUntil(Count),
     /// Half-open projection using the Since boundary.
@@ -283,6 +290,8 @@ pub enum Series {
 /// Typed scalar expression over a candidate.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum MatchValue {
+    /// A predicate whose kinds belong to this grammar.
+    Path(PathQuery),
     /// Constant bytes.
     Bytes(WordText),
     /// Constant signed integer.

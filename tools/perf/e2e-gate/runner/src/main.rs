@@ -3296,14 +3296,16 @@ emit s subject "file" key("span");"#;
 mod structural {
     use super::*;
     use ryo_engine::pack_compile::{self, interface::PackCompileServicePort as _};
-    use ryo_engine::shared_flow::{self, interface::SharedFlowServicePort as _};
+    use ryo_engine::shared_flow::{self, interface::SharedFlowServicePort};
 
     use ryo_language::walk::concepts::numbered::interface::NumberedServicePort;
     use ryo_language::walk::concepts::{
         policy::interface::PolicyServicePort, syntax_stream::interface::SyntaxStreamServicePort,
     };
     use ryo_plan::pattern_plan::{self, interface::PatternPlanServicePort as _};
-    use ryo_relations::description::types::{FieldWord, KindVocabulary, KindWord, LanguageName};
+    use ryo_relations::description::types::{
+        FieldWord, FixedName, KindVocabulary, KindWord, LanguageName,
+    };
     use ryo_ryoql::{pattern, query_tokens};
 
     fn register<K: Instruments>(
@@ -3394,7 +3396,12 @@ mod structural {
                 .iter()
                 .map(|field| FieldWord::from(<&str>::from(*field).to_owned()))
                 .collect(),
-            fixed: Vec::new(),
+            fixed: grammar
+                .fixed
+                .0
+                .iter()
+                .map(|word| FixedName::from(<&str>::from(*word).to_owned()))
+                .collect(),
         }
     }
 
@@ -3476,6 +3483,7 @@ mod structural {
             let worker = walk.try_worker().map_err(|e| format!("{e:?}"))?;
             let executor = shared_flow::factory::new(
                 shared_flow::concepts::directives::factory::new(kit.clone()),
+                shared_flow::concepts::flow_reachability::factory::new(kit.clone()),
                 &worker,
                 &worker,
                 ryo_engine::anchor_match::factory::new(
@@ -3553,8 +3561,10 @@ mod structural {
     #[cfg(test)]
     mod tests {
         use super::*;
+        use ryo_language::SyntaxProperty;
         use ryo_language::author::types::ByteSlice;
         use ryo_language::walk::concepts::syntax_stream::schema::ScopedAnnotation;
+        use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
         use ryo_language::walk::concepts::syntax_stream::schema::{
             Disposition, SuppressionRequest,
         };
@@ -3622,6 +3632,46 @@ mod structural {
         }
 
         #[test]
+        fn typescript_expression_keys() {
+            let (walk, _) = register_typescript(ExclusiveProfiler::default()).unwrap();
+            let worker = walk.try_worker().unwrap();
+            let key = |source: &str| {
+                let value = worker.fact(
+                    &mut Default::default(),
+                    source.as_bytes().into(),
+                    SyntaxProperty::ExpressionKey,
+                );
+                assert!(matches!(value, SyntaxValue::Expression(_)), "{source}");
+                value
+            };
+            assert_eq!(key("<T>x"), key("<T> x"));
+            for (left, right) in [
+                ("{get x(){}}", "{x(){}}"),
+                ("{set x(v){}}", "{x(v){}}"),
+                ("{get x(){}}", "{set x(v){}}"),
+                ("{x(){}}", "{x:function(){}}"),
+                ("{[x](){}}", "{x(){}}"),
+                ("x=>x", "x=>{x}"),
+                ("function*(){yield x}", "function*(){yield* x}"),
+                (
+                    "function(){return import.meta}",
+                    "function(){return new.target}",
+                ),
+                ("class {get x(){}}", "class {x(){}}"),
+                ("class {set x(v){}}", "class {x(v){}}"),
+                ("class {get x(){}}", "class {set x(v){}}"),
+                ("class {static x(){}}", "class {x(){}}"),
+                ("class {[x](){}}", "class {x(){}}"),
+                ("class {static x}", "class {x}"),
+                ("class {[x]}", "class {x}"),
+                ("class {static accessor x}", "class {accessor x}"),
+                ("class {accessor [x]}", "class {accessor x}"),
+            ] {
+                assert_ne!(key(left), key(right), "{left} and {right}");
+            }
+        }
+
+        #[test]
         fn typescript_stream_contract() {
             let kit = ExclusiveProfiler::default();
             let (walk, language) = register_typescript(kit.clone()).unwrap();
@@ -3644,6 +3694,7 @@ mod structural {
             );
             let executor = shared_flow::factory::new(
                 shared_flow::concepts::directives::factory::new(kit.clone()),
+                shared_flow::concepts::flow_reachability::factory::new(kit.clone()),
                 &worker,
                 &worker,
                 ryo_engine::anchor_match::factory::new(
@@ -3684,7 +3735,7 @@ mod structural {
                 ]
             };
             let baseline = kit.snapshot().unwrap();
-            let guarded_pattern = r#"match n: literal where n.file matches "^used" and n.pattern_status = "parsed"; emit n;"#;
+            let guarded_pattern = r#"match n: literal where n.file matches "^used" and n.pattern_status = "valid"; emit n;"#;
             assert!(
                 run(guarded_pattern, "other.js", "/hello/;")
                     .unwrap()
@@ -3696,6 +3747,22 @@ mod structural {
                     .is_empty()
             );
             assert_eq!(counts(), [0, 0, 0, 0]);
+            let decoded = r#"match n: "member-expression" { property: p: literal } where p.string_decoded = "name"; emit n;"#;
+            assert_eq!(
+                run(
+                    decoded,
+                    "used.js",
+                    r#"a[0]; a[1n]; a[false]; a[null]; a["name"];"#
+                )
+                .unwrap(),
+                [r#"a["name"]"#]
+            );
+            let numeric = "match n: literal where n.numeric_value = 15; emit n;";
+            assert_eq!(
+                run(numeric, "used.js", "[0xf,15n];").unwrap(),
+                ["0xf", "15n"]
+            );
+            assert_eq!(counts(), [0, 0, 0, 0]);
             let guarded = r#"match n: identifier where n.file matches "^used" and n.binding_reads = 1 and n.flow_reachable = 1; emit n suppress comments(one,"(?P<same>here)","(?P<name>.+)");"#;
             for (path, src) in [
                 ("used.ts", "42; // here"),
@@ -3704,7 +3771,10 @@ mod structural {
                 assert!(run(guarded, path, src).unwrap().is_empty());
                 assert_eq!(counts(), [0, 0, 0, 0]);
             }
-            assert_eq!(run(guarded, "used.ts", "let x=0; x;").unwrap(), ["x", "x"]);
+            assert_eq!(
+                run(guarded, "used.ts", "let x=0; x; // unrelated").unwrap(),
+                ["x", "x"]
+            );
             assert_eq!(counts(), [1, 1, 1, 0]);
             let check = |rule: &str, source: &str, expected: &[&str]| {
                 assert_eq!(
@@ -3730,6 +3800,12 @@ mod structural {
                 &[r#"'h\x65llo'"#],
             );
             check(
+                r#"match x: "template-literal" where x.string_decoded = "hello"; emit x;"#,
+                "`hello`;",
+                &["`hello`"],
+            );
+            assert_eq!(counts(), [2, 1, 1, 0]);
+            check(
                 r#"match x: "binary-expression" {left: a: _, right: b: _} where a.expression_key = b.expression_key and x.op = "punctuator"; emit x;"#,
                 "x===x; x===y; f(1)===f(0x1);",
                 &["x===x", "f(1)===f(0x1)"],
@@ -3740,29 +3816,79 @@ mod structural {
                 &["test"],
             );
             check(
-                r#"match x: literal where x.pattern_status = "parsed" and x.pattern_flags = "gi"; emit x;"#,
+                r#"match x: literal where x.pattern_status = "valid" and x.pattern_flags = "gi"; emit x;"#,
                 "/[ab]/gi;",
                 &["/[ab]/gi"],
             );
             assert_eq!(counts(), [2, 1, 1, 1]);
             check(
-                r#"match x: literal where x.pattern_character = "a"; emit x;"#,
+                r#"match x: literal where x.pattern_character matches " U[+]0061$"; emit x;"#,
                 "/[ab]/gi;",
                 &["a"],
             );
             check(
-                r#"match x: literal where x.pattern_class = "[ab]"; emit x;"#,
+                r#"match x: literal where x.pattern_class = "populated"; emit x;"#,
                 "/[ab]/gi;",
                 &["[ab]"],
             );
+            assert_eq!(counts(), [2, 1, 1, 3]);
             check(
                 r#"match x: identifier where x.binding_access = "declaration" and x.binding_reads = 1; emit x;"#,
                 "const n: number = 1; function f(x: number){return x + n;}",
                 &["n: number", "x: number"],
             );
+            check(
+                r#"match f: "function-expression" where f.flow_path = repeated("expression-statement"/"logical-expression"/"call-expression"/super); emit f;"#,
+                "class A extends B { constructor(){ super(1) && super(2); } }",
+                &["super(2)"],
+            );
+            check(
+                r#"match f: "function-expression" where f.flow_path = present("expression-statement"/"conditional-expression"/"call-expression"/super); emit f;"#,
+                "class A extends B { constructor(){ x ? super(1) : super(2); } }",
+                &["super(1)", "super(2)"],
+            );
+            check(
+                r#"match f: "function-expression" where f.flow_path = repeated("expression-statement"/"call-expression"/super); emit f;"#,
+                "class A extends B { constructor(){ try { super(1); throw e; } catch { super(2); } } }",
+                &["super(2)"],
+            );
             let unreachable =
                 r#"match x: "expression-statement" where x.flow_reachable = 0; emit x;"#;
             check(unreachable, "function f(){return; dead();}", &["dead();"]);
+            check(
+                unreachable,
+                "do { f(); } while (true); dead();",
+                &["dead();"],
+            );
+            check(unreachable, "do { f(); } while (false); alive();", &[]);
+            check(
+                unreachable,
+                "do { if(x) break; } while (true); alive();",
+                &[],
+            );
+            check(unreachable, "for (;;) {} dead();", &["dead();"]);
+            check(
+                r#"match x: identifier where x.binding_kind = "parameter" and x.binding_access = "declaration" and x.scope_id = 1; emit x;"#,
+                "function f(x?){return x;}",
+                &["x?"],
+            );
+            for (kind, exit, source, expected) in [
+                ("throw-statement", "throw", "throw x;", "throw x;"),
+                ("break-statement", "break", "while(x){break;}", "break;"),
+                (
+                    "continue-statement",
+                    "continue",
+                    "while(x){continue;}",
+                    "continue;",
+                ),
+                ("expression-statement", "fallthrough", "if(x){f();}", "f();"),
+            ] {
+                check(
+                    &format!(r#"match x: "{kind}" where x.flow_exit = "{exit}"; emit x;"#),
+                    source,
+                    &[expected],
+                );
+            }
             check(unreachable, "while(true){} dead();", &["dead();"]);
             check(unreachable, "while(true){if(x) break;} alive();", &[]);
             check(
@@ -3838,7 +3964,7 @@ mod structural {
             let (walk, language) = register(kit.clone()).unwrap();
             let worker = walk.try_worker().unwrap();
             let vocab = vocabulary(&worker, language);
-            check_cases(&worker, &vocab, kit);
+            check_cases(&worker, &vocab, kit, "rust", "clippy", 70, 1015);
             verify(worker, vocab);
         }
 
@@ -3866,6 +3992,7 @@ mod structural {
             let filter = Filter(&calls);
             let executor = shared_flow::factory::new(
                 shared_flow::concepts::directives::factory::new(kit),
+                shared_flow::concepts::flow_reachability::factory::new(kit),
                 &worker,
                 &filter,
                 ryo_engine::anchor_match::factory::new(
@@ -3906,6 +4033,7 @@ mod structural {
 
             let native = shared_flow::factory::new(
                 shared_flow::concepts::directives::factory::new(kit),
+                shared_flow::concepts::flow_reachability::factory::new(kit),
                 &worker,
                 &worker,
                 ryo_engine::anchor_match::factory::new(
@@ -3980,6 +4108,8 @@ mod structural {
 
         #[derive(Deserialize)]
         struct Example {
+            #[serde(default)]
+            comparison: String,
             name: String,
             files: BTreeMap<String, String>,
             expected: Vec<Expected>,
@@ -3987,26 +4117,50 @@ mod structural {
 
         #[derive(Deserialize, Debug, PartialEq, Eq, PartialOrd, Ord)]
         struct Expected {
+            #[serde(default)]
+            rule: String,
             file: String,
             start: u32,
             end: u32,
         }
 
-        fn check_cases(
-            worker: &(impl SyntaxStreamServicePort + PolicyServicePort),
+        #[test]
+        fn oxlint_pack_cases() {
+            let kit = ExclusiveProfiler::default();
+            let (walk, language) = register_typescript(kit.clone()).unwrap();
+            let worker = walk.try_worker().unwrap();
+            let vocab = vocabulary(&worker, language);
+            check_cases(&worker, &vocab, kit, "typescript", "oxlint", 96, 2720);
+        }
+
+        struct TestPack<E> {
+            pack: PathBuf,
+            rules: Vec<String>,
+            owners: Vec<String>,
+            failures: Vec<String>,
+            branches: usize,
+            program: ryo_engine::pack_compile::schema::AnchorProgram,
+            executor: E,
+        }
+
+        fn compile_cases<'a, W: SyntaxStreamServicePort + PolicyServicePort>(
+            worker: &'a W,
             vocab: &KindVocabulary,
             kit: ExclusiveProfiler,
-        ) {
-            let pack = Path::new(env!("CARGO_MANIFEST_DIR")).join(
-                "../../../../projects/ryo/crates/languages/adapters/rust/benchmarks/linters/clippy",
-            );
+            language: &str,
+            linter: &str,
+        ) -> TestPack<impl SharedFlowServicePort + 'a> {
+            let pack = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../../../projects/ryo/crates/languages/adapters")
+                .join(language)
+                .join("benchmarks/linters")
+                .join(linter);
             let rules = discover_rule_names(&pack).unwrap();
-            assert_eq!(rules.len(), 70);
             let mut library = pattern::types::PatternLibrary::default();
             for entry in fs::read_dir(pack.join("fragments")).unwrap() {
                 let file = entry.unwrap().path();
                 let key = format!(
-                    "rust/clippy/{}",
+                    "{language}/{linter}/{}",
                     file.file_stem().unwrap().to_str().unwrap()
                 );
                 library
@@ -4030,7 +4184,7 @@ mod structural {
                     fs::read_to_string(pack.join("rules").join(name).join("query.ryoql")).unwrap();
                 match planner.lower(query.as_str().into(), vocab, grammar.node_kinds) {
                     Ok(plan) => {
-                        owners.push(name);
+                        owners.push(name.clone());
                         plans.push(plan);
                     }
                     Err(error) => failures.push(format!("{name}: {error:?}")),
@@ -4047,6 +4201,7 @@ mod structural {
             .expect("valid pack");
             let executor = shared_flow::factory::new(
                 shared_flow::concepts::directives::factory::new(kit.clone()),
+                shared_flow::concepts::flow_reachability::factory::new(kit.clone()),
                 worker,
                 worker,
                 ryo_engine::anchor_match::factory::new(
@@ -4056,12 +4211,131 @@ mod structural {
                 ),
                 kit.clone(),
             );
+            TestPack {
+                pack,
+                rules,
+                owners,
+                failures,
+                program,
+                executor,
+                branches: plans.iter().map(|plan| 1 + plan.alternatives.len()).sum(),
+            }
+        }
+
+        #[test]
+        fn oxlint_regressions() {
+            let kit = ExclusiveProfiler::default();
+            let (walk, language) = register_typescript(kit.clone()).unwrap();
+            let worker = walk.try_worker().unwrap();
+            let vocab = vocabulary(&worker, language);
+            let TestPack {
+                rules,
+                owners,
+                failures,
+                program,
+                executor,
+                ..
+            } = compile_cases(&worker, &vocab, kit, "typescript", "oxlint");
+            assert_eq!(owners.len(), rules.len(), "{failures:?}");
+            for (rule, source, expected) in [
+                (
+                    "eslint.no-new-native-nonconstructor",
+                    "function f(Symbol){return new Symbol()} foo(Symbol);",
+                    0,
+                ),
+                (
+                    "eslint.no-import-assign",
+                    r#"import * as ns from "n"; delete ns.y; if (x) { ns.w = 1; }"#,
+                    2,
+                ),
+                (
+                    "eslint.constructor-super",
+                    "class A extends B { constructor(){ do { super() } while (x); } }",
+                    1,
+                ),
+                (
+                    "eslint.constructor-super",
+                    "class A extends B { constructor(){ if (a) { super() } else { super(); super() } } }",
+                    1,
+                ),
+                (
+                    "eslint.constructor-super",
+                    "class A extends B { constructor(){const t = super();} }",
+                    0,
+                ),
+                (
+                    "eslint.constructor-super",
+                    "class A extends B { constructor(){ try { super(); throw e; } catch { super(); } } }",
+                    1,
+                ),
+                (
+                    "eslint.constructor-super",
+                    "class A extends B { constructor(){ let a = super(), b = super(), c = super(); } }",
+                    2,
+                ),
+                (
+                    "eslint.no-this-before-super",
+                    "class A extends B { constructor(){ super(a ? this.x : 1); } }",
+                    1,
+                ),
+                (
+                    "eslint.no-this-before-super",
+                    "class A extends B { constructor(){ super(a ? () => this.x : 1); } }",
+                    0,
+                ),
+                ("eslint.no-invalid-regexp", r#"new RegExp("a+")"#, 0),
+                ("eslint.no-invalid-regexp", r#"new RegExp("(a)")"#, 0),
+                ("eslint.no-invalid-regexp", r#"new RegExp("a{1,2}")"#, 0),
+                ("eslint.no-invalid-regexp", r#"new RegExp("^foo.*")"#, 0),
+                ("eslint.no-invalid-regexp", r#"new RegExp("a**b")"#, 1),
+                ("eslint.no-useless-backreference", r"/x(a\1)/", 1),
+                ("eslint.no-empty-character-class", "/[a[]]/", 0),
+                ("eslint.no-empty-character-class", r"/\[][]/", 1),
+                (
+                    "eslint.constructor-super",
+                    "class A extends B { constructor(){super();} foo(){} }",
+                    0,
+                ),
+                (
+                    "eslint.no-this-before-super",
+                    "class A extends B { constructor(){super();} foo(){this.x;} }",
+                    0,
+                ),
+            ] {
+                let hits = executor
+                    .execute(&program, "case.js".into(), source.as_bytes().into())
+                    .unwrap();
+                assert_eq!(
+                    hits.iter().filter(|hit| owners[hit.rule] == rule).count(),
+                    expected,
+                    "{rule} {source}"
+                );
+            }
+        }
+
+        fn check_cases(
+            worker: &(impl SyntaxStreamServicePort + PolicyServicePort),
+            vocab: &KindVocabulary,
+            kit: ExclusiveProfiler,
+            language: &str,
+            linter: &str,
+            expected_rules: usize,
+            expected_cases: usize,
+        ) {
+            let TestPack {
+                pack,
+                rules,
+                owners,
+                mut failures,
+                program,
+                executor,
+                branches,
+            } = compile_cases(worker, vocab, kit.clone(), language, linter);
+            assert_eq!(rules.len(), expected_rules);
+
             // Registration may intern grammar names. Capture a baseline after compilation.
             let before = kit.snapshot().unwrap();
-            let branches = plans
-                .iter()
-                .map(|plan| 1 + plan.alternatives.len())
-                .sum::<usize>();
+
             let branches = u64::try_from(branches).unwrap();
             assert_eq!(before.points["ryo_engine::pack_compile::service"].calls, 1);
             assert_eq!(
@@ -4069,14 +4343,35 @@ mod structural {
                 branches
             );
             assert_eq!(before.stages["pack_compile_ms"].calls, 1 + branches);
+            let empty_file = if linter == "clippy" {
+                "empty.rs"
+            } else {
+                "empty.ts"
+            };
             executor
-                .execute(&program, "empty.rs".into(), b"".as_slice().into())
+                .execute(&program, empty_file.into(), b"".as_slice().into())
                 .unwrap();
             let empty = kit.snapshot().unwrap();
-            assert_eq!(
-                empty.stages["shared_flow_ms"].calls,
-                before.stages["shared_flow_ms"].calls
-            );
+            if linter == "clippy" {
+                assert_eq!(
+                    empty.stages["shared_flow_ms"].calls,
+                    before.stages["shared_flow_ms"].calls
+                );
+            }
+            if linter == "oxlint" {
+                for (point, metric) in &empty.points {
+                    if [".semantic", ".cfg", ".pattern", ".comments"]
+                        .iter()
+                        .any(|suffix| point.ends_with(suffix))
+                    {
+                        assert_eq!(
+                            metric.calls,
+                            before.points.get(point).map_or(0, |metric| metric.calls),
+                            "{point} ran on an empty file"
+                        );
+                    }
+                }
+            }
             let mut total = 0;
             let mut passed = 0;
             for name in &rules {
@@ -4084,24 +4379,58 @@ mod structural {
                     &fs::read_to_string(pack.join("rules").join(name).join("cases.toml")).unwrap(),
                 )
                 .unwrap();
-                for mut case in tests.cases {
+                'cases: for mut case in tests.cases {
                     total += 1;
-                    if !owners.contains(&name) {
+                    if !owners.contains(name) {
                         continue;
                     }
                     let mut actual = Vec::new();
                     for (file, source) in case.files {
-                        let hits = executor
-                            .execute(&program, file.as_str().into(), source.as_bytes().into())
-                            .unwrap_or_else(|err| panic!("{name}/{}: {err:?}", case.name));
-                        for hit in hits {
-                            if owners[hit.rule] == name {
-                                actual.push(Expected {
-                                    file: file.clone(),
-                                    start: hit.start,
-                                    end: hit.end,
-                                });
+                        let mut diagnostics = Vec::new();
+                        let result = executor.execute_diagnosed(
+                            &program,
+                            file.as_str().into(),
+                            source.as_bytes().into(),
+                            &mut diagnostics,
+                        );
+                        match result {
+                            Ok(hits) => {
+                                for hit in hits {
+                                    if owners[hit.rule] == *name {
+                                        actual.push(Expected {
+                                            rule: String::new(),
+                                            file: file.clone(),
+                                            start: hit.start,
+                                            end: hit.end,
+                                        });
+                                    }
+                                }
                             }
+                            Err(ryo_language::connection::errors::WalkError::Rejected)
+                                if case.comparison == "full"
+                                    && case.expected.iter().any(|item| {
+                                        item.rule == "invalid-syntax" && item.file == file
+                                    })
+                                    && !diagnostics.is_empty() => {}
+                            Err(err) => {
+                                failures.push(format!("{name}/{}: {err:?}", case.name));
+                                continue 'cases;
+                            }
+                        }
+                        if case.comparison != "full" && !diagnostics.is_empty() {
+                            failures.push(format!(
+                                "{name}/{}: unexpected diagnostics {diagnostics:?}",
+                                case.name
+                            ));
+                            continue 'cases;
+                        }
+                        if case.comparison == "full" {
+                            actual.extend(diagnostics.into_iter().map(|span| Expected {
+                                rule: "invalid-syntax".to_owned(),
+                                file: file.clone(),
+                                start: span.start.into(),
+                                end: span.end.into(),
+                            }));
                         }
                     }
                     actual.sort();
@@ -4116,163 +4445,167 @@ mod structural {
                     }
                 }
             }
-            for failure in failures {
+            for failure in &failures {
                 eprintln!("{failure}");
             }
             eprintln!("{passed}/{total} cases passed");
-            assert_eq!((passed, total), (1015, 1015));
-            for (rule, text, expected) in [
-                (
-                    "manual_range_patterns",
-                    "fn f(x:i32){match x { (1) | (2) | (3) => (), _ => () }}",
-                    vec!["(1) | (2) | (3)"],
-                ),
-                (
-                    "if_same_then_else",
-                    "fn f(){if a { 0.1f32 as f64 } else { 0.1 as f64 }}",
-                    vec![],
-                ),
-                (
-                    "self_assignment",
-                    "fn f(){obj\x0B.field = obj.field;}",
-                    vec!["obj\x0B.field = obj.field"],
-                ),
-                (
-                    "impossible_comparisons",
-                    "fn f(x:f32){let _=x + 0.1f32 < 1.0 && x + 0.1 > 2.0;}",
-                    vec!["x + 0.1f32 < 1.0 && x + 0.1 > 2.0"],
-                ),
-                (
-                    "if_same_then_else",
-                    "fn f(){if a { 0.1f32 } else { 0.1 }}",
-                    vec!["{ 0.1f32 }"],
-                ),
-                (
-                    "if_same_then_else",
-                    "fn f(){if a { 1u8 } else { 1u16 }}",
-                    vec![],
-                ),
-                (
-                    "if_same_then_else",
-                    "fn f(){if a { stringify!(1u8) } else { stringify!(1u16) }}",
-                    vec![],
-                ),
-                (
-                    "if_same_then_else",
-                    "fn f(){if a { stringify!(1) } else { stringify!(0x1) }}",
-                    vec![],
-                ),
-                (
-                    "impossible_comparisons",
-                    "fn f(x:f32){let _=x <= 0.1 && x >= 0.1f32;}",
-                    vec![],
-                ),
-                (
-                    "impossible_comparisons",
-                    "fn f(x:f32){let _=x < 0.1f32 && x >= 0.1;}",
-                    vec!["x < 0.1f32 && x >= 0.1"],
-                ),
-                (
-                    "four_forward_slashes",
-                    "fn f() {} //// trailing\nfn g() {}",
-                    vec![],
-                ),
-                (
-                    "four_forward_slashes",
-                    "//// detached\n\n//// attached\nfn g() {}",
-                    vec!["//// detached\n\n//// attached\n"],
-                ),
-                (
-                    "impossible_comparisons",
-                    "fn f(x:f32){let _=x >= 0.1f32 && x <= 0.1;}",
-                    vec![],
-                ),
-                (
-                    "four_forward_slashes",
-                    "//// hi\n#[allow(clippy::four_forward_slashes)]\nfn a(){}",
-                    vec![],
-                ),
-                (
-                    "four_forward_slashes",
-                    "//// hi\n\n//// hi\nfn a(){}",
-                    vec!["//// hi\n\n//// hi\n"],
-                ),
-                ("four_forward_slashes", "//// macro\ncall!();", vec![]),
-                (
-                    "empty_line_after_outer_attr",
-                    "#[must_use]\n\n#[repr(C)]\n#[derive(Clone)]\nstruct S;",
-                    vec!["#[must_use]\n"],
-                ),
-                (
-                    "single_element_loop",
-                    r#"fn f(){ for x in [1] { let _ = "break"; /*continue*/ use_it(x); } }"#,
-                    vec![r#"for x in [1] { let _ = "break"; /*continue*/ use_it(x); }"#],
-                ),
-                (
-                    "empty_loop",
-                    "#[doc = \"panic_handler\"] fn f(){loop {}}",
-                    vec!["loop {}"],
-                ),
-                (
-                    "too_many_arguments",
-                    "#[doc = \"fn wrong()\"] pub(crate) unsafe fn f(a:u8,b:u8,c:u8,d:u8,e:u8,f:u8,g:u8,h:u8) {}",
-                    vec!["pub(crate) unsafe fn f(a:u8,b:u8,c:u8,d:u8,e:u8,f:u8,g:u8,h:u8)"],
-                ),
-                (
-                    "impossible_comparisons",
-                    "fn f(x:f64){let _=x < 2.0 && x > 1f64;}",
-                    vec![],
-                ),
-                (
-                    "if_same_then_else",
-                    "fn f(){if a { // note\n 1 } else { // note\n 1 }}",
-                    vec!["{ // note\n 1 }"],
-                ),
-                (
-                    "if_same_then_else",
-                    "fn f(){if a { // one\n 1 } else { // two\n 1 }}",
-                    vec![],
-                ),
-                (
-                    "if_same_then_else",
-                    "fn f(){if a { -x // one\n } else { -x // two\n }}",
-                    vec!["{ -x // one\n }"],
-                ),
-                (
-                    "if_same_then_else",
-                    "fn f(){if a { 1 } else if b && let Some(_) = o { 1 }}",
-                    vec![],
-                ),
-                (
-                    "empty_line_after_doc_comments",
-                    "/// Docs\n\nmod m {\n#[test]\nfn t(){}\n}",
-                    vec!["/// Docs\n"],
-                ),
-                (
-                    "empty_line_after_outer_attr",
-                    "#[cold]\n\nmod m {\n#[derive(Clone)]\nstruct S;\n}",
-                    vec!["#[cold]\n"],
-                ),
-                (
-                    "four_forward_slashes",
-                    "// ordinary\nfn f(){\n//// body\n}",
-                    vec![],
-                ),
-                (
-                    "four_forward_slashes",
-                    "//// a\n\nfn a(){}\n    //// b\n    //// c\n\nfn b(){}",
-                    vec!["//// a\n\n", "    //// b\n    //// c\n\n"],
-                ),
-            ] {
-                let hits = executor
-                    .execute(&program, "src/lib.rs".into(), text.as_bytes().into())
-                    .unwrap();
-                let actual = hits
-                    .iter()
-                    .filter(|hit| owners[hit.rule] == rule)
-                    .map(|hit| &text[hit.start as usize..hit.end as usize])
-                    .collect::<Vec<_>>();
-                assert_eq!(actual, expected, "{rule} {text}");
+            assert_eq!(owners.len(), expected_rules);
+            assert_eq!((passed, total), (expected_cases, expected_cases));
+            assert!(failures.is_empty());
+            if linter == "clippy" {
+                for (rule, text, expected) in [
+                    (
+                        "manual_range_patterns",
+                        "fn f(x:i32){match x { (1) | (2) | (3) => (), _ => () }}",
+                        vec!["(1) | (2) | (3)"],
+                    ),
+                    (
+                        "if_same_then_else",
+                        "fn f(){if a { 0.1f32 as f64 } else { 0.1 as f64 }}",
+                        vec![],
+                    ),
+                    (
+                        "self_assignment",
+                        "fn f(){obj\x0B.field = obj.field;}",
+                        vec!["obj\x0B.field = obj.field"],
+                    ),
+                    (
+                        "impossible_comparisons",
+                        "fn f(x:f32){let _=x + 0.1f32 < 1.0 && x + 0.1 > 2.0;}",
+                        vec!["x + 0.1f32 < 1.0 && x + 0.1 > 2.0"],
+                    ),
+                    (
+                        "if_same_then_else",
+                        "fn f(){if a { 0.1f32 } else { 0.1 }}",
+                        vec!["{ 0.1f32 }"],
+                    ),
+                    (
+                        "if_same_then_else",
+                        "fn f(){if a { 1u8 } else { 1u16 }}",
+                        vec![],
+                    ),
+                    (
+                        "if_same_then_else",
+                        "fn f(){if a { stringify!(1u8) } else { stringify!(1u16) }}",
+                        vec![],
+                    ),
+                    (
+                        "if_same_then_else",
+                        "fn f(){if a { stringify!(1) } else { stringify!(0x1) }}",
+                        vec![],
+                    ),
+                    (
+                        "impossible_comparisons",
+                        "fn f(x:f32){let _=x <= 0.1 && x >= 0.1f32;}",
+                        vec![],
+                    ),
+                    (
+                        "impossible_comparisons",
+                        "fn f(x:f32){let _=x < 0.1f32 && x >= 0.1;}",
+                        vec!["x < 0.1f32 && x >= 0.1"],
+                    ),
+                    (
+                        "four_forward_slashes",
+                        "fn f() {} //// trailing\nfn g() {}",
+                        vec![],
+                    ),
+                    (
+                        "four_forward_slashes",
+                        "//// detached\n\n//// attached\nfn g() {}",
+                        vec!["//// detached\n\n//// attached\n"],
+                    ),
+                    (
+                        "impossible_comparisons",
+                        "fn f(x:f32){let _=x >= 0.1f32 && x <= 0.1;}",
+                        vec![],
+                    ),
+                    (
+                        "four_forward_slashes",
+                        "//// hi\n#[allow(clippy::four_forward_slashes)]\nfn a(){}",
+                        vec![],
+                    ),
+                    (
+                        "four_forward_slashes",
+                        "//// hi\n\n//// hi\nfn a(){}",
+                        vec!["//// hi\n\n//// hi\n"],
+                    ),
+                    ("four_forward_slashes", "//// macro\ncall!();", vec![]),
+                    (
+                        "empty_line_after_outer_attr",
+                        "#[must_use]\n\n#[repr(C)]\n#[derive(Clone)]\nstruct S;",
+                        vec!["#[must_use]\n"],
+                    ),
+                    (
+                        "single_element_loop",
+                        r#"fn f(){ for x in [1] { let _ = "break"; /*continue*/ use_it(x); } }"#,
+                        vec![r#"for x in [1] { let _ = "break"; /*continue*/ use_it(x); }"#],
+                    ),
+                    (
+                        "empty_loop",
+                        "#[doc = \"panic_handler\"] fn f(){loop {}}",
+                        vec!["loop {}"],
+                    ),
+                    (
+                        "too_many_arguments",
+                        "#[doc = \"fn wrong()\"] pub(crate) unsafe fn f(a:u8,b:u8,c:u8,d:u8,e:u8,f:u8,g:u8,h:u8) {}",
+                        vec!["pub(crate) unsafe fn f(a:u8,b:u8,c:u8,d:u8,e:u8,f:u8,g:u8,h:u8)"],
+                    ),
+                    (
+                        "impossible_comparisons",
+                        "fn f(x:f64){let _=x < 2.0 && x > 1f64;}",
+                        vec![],
+                    ),
+                    (
+                        "if_same_then_else",
+                        "fn f(){if a { // note\n 1 } else { // note\n 1 }}",
+                        vec!["{ // note\n 1 }"],
+                    ),
+                    (
+                        "if_same_then_else",
+                        "fn f(){if a { // one\n 1 } else { // two\n 1 }}",
+                        vec![],
+                    ),
+                    (
+                        "if_same_then_else",
+                        "fn f(){if a { -x // one\n } else { -x // two\n }}",
+                        vec!["{ -x // one\n }"],
+                    ),
+                    (
+                        "if_same_then_else",
+                        "fn f(){if a { 1 } else if b && let Some(_) = o { 1 }}",
+                        vec![],
+                    ),
+                    (
+                        "empty_line_after_doc_comments",
+                        "/// Docs\n\nmod m {\n#[test]\nfn t(){}\n}",
+                        vec!["/// Docs\n"],
+                    ),
+                    (
+                        "empty_line_after_outer_attr",
+                        "#[cold]\n\nmod m {\n#[derive(Clone)]\nstruct S;\n}",
+                        vec!["#[cold]\n"],
+                    ),
+                    (
+                        "four_forward_slashes",
+                        "// ordinary\nfn f(){\n//// body\n}",
+                        vec![],
+                    ),
+                    (
+                        "four_forward_slashes",
+                        "//// a\n\nfn a(){}\n    //// b\n    //// c\n\nfn b(){}",
+                        vec!["//// a\n\n", "    //// b\n    //// c\n\n"],
+                    ),
+                ] {
+                    let hits = executor
+                        .execute(&program, "src/lib.rs".into(), text.as_bytes().into())
+                        .unwrap();
+                    let actual = hits
+                        .iter()
+                        .filter(|hit| owners[hit.rule] == rule)
+                        .map(|hit| &text[hit.start as usize..hit.end as usize])
+                        .collect::<Vec<_>>();
+                    assert_eq!(actual, expected, "{rule} {text}");
+                }
             }
             let after = kit.snapshot().unwrap();
             assert!(after.stages["shared_flow_ms"].calls > 0);
@@ -4284,6 +4617,7 @@ mod structural {
                 if point.contains("symbols.intern")
                     || point.contains("encode-row")
                     || point.contains("encode_row")
+                    || point.contains("NumberedFieldsService")
                     || point.starts_with("operators.")
                     || point.starts_with("execute.rule.")
                 {

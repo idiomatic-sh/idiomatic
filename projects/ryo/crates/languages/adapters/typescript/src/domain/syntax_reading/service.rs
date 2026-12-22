@@ -10,10 +10,10 @@ use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::model::types::WordBuffer;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::{
-    COOKED_VALUE, FLOAT_NUMBER, LEGACY_OCTAL_PREFIX, NUMERIC_KIND, NUMERIC_VALUE, RECEIVER, REQUIRE,
+    COOKED_VALUE, FLOAT_NUMBER, NUMERIC_KIND, NUMERIC_VALUE, RECEIVER, REQUIRE,
 };
 use crate::domain::syntax::types as syntax_types;
-use crate::domain::syntax::types::{Kind, Leaf};
+use crate::domain::syntax::types::{Kind, Leaf, WrittenDigits};
 use crate::domain::tokens::types::Token;
 use ryo_language::Dictionary;
 use ryo_language::Element;
@@ -35,7 +35,6 @@ use ryo_language::Symbol;
 use ryo_language::TextBytes;
 use ryo_language::TextId;
 use ryo_language::TreeLookupServicePort as TreeLookup;
-use ryo_language::author::concepts::decoded::constants::WRITTEN_DIGITS_BYTES;
 use ryo_language::author::concepts::decoded::interface::DecodedServicePort as Decoded;
 use ryo_language::author::concepts::decoded::types::FloatBits;
 use ryo_language::author::concepts::symbol_table::types::SymbolText;
@@ -88,42 +87,12 @@ where
         let Ok(parsed_value) = <&str>::from(value).parse::<f64>() else {
             return Flag::Lowered;
         };
-        let raw = <&str>::from(raw).as_bytes();
-        let (prefix, rest) = match raw {
-            [
-                b'0',
-                prefix @ (b'x' | b'X' | b'o' | b'O' | b'b' | b'B'),
-                rest @ ..,
-            ] => (Some([b'0', prefix.to_ascii_lowercase()]), rest),
-            [b'0', rest @ ..]
-                if !rest.is_empty() && rest.iter().all(|byte| matches!(byte, b'0'..=b'7')) =>
-            {
-                (Some(LEGACY_OCTAL_PREFIX), rest)
-            }
-            decimal => (None, decimal),
+        let written = WrittenDigits::from(raw);
+        let Some(digits) = Option::<NameText<'_>>::from(&written) else {
+            return Flag::Lowered;
         };
-        let decimal = prefix.is_none();
-        let mut digits = [0_u8; WRITTEN_DIGITS_BYTES.0];
-        let mut length = 0;
-        let significant = rest
-            .iter()
-            .take_while(|byte| !decimal || !matches!(byte, b'e' | b'E'))
-            .filter(|byte| **byte != b'_')
-            .skip_while(|byte| **byte == b'0');
-        for byte in prefix.iter().flatten().chain(significant) {
-            let Some(slot) = digits.get_mut(length) else {
-                return Flag::Lowered;
-            };
-            *slot = *byte;
-            length += 1;
-        }
-        match digits.get(..length).map(std::str::from_utf8) {
-            Some(Ok(text)) => self.decoder.exact_digits(
-                NameText::from(text),
-                FloatBits::from(parsed_value.to_bits()),
-            ),
-            Some(Err(_)) | None => Flag::Lowered,
-        }
+        self.decoder
+            .exact_digits(digits, FloatBits::from(parsed_value.to_bits()))
     }
 }
 

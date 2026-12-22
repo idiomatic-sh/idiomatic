@@ -11,9 +11,11 @@ type PrefixByte = u8;
 
 /// Grammar-only streaming capability of a registered worker.
 pub trait SyntaxStreamServicePort: Sized {
+    /// Reusable parser storage owned by a single execution worker.
+    type Storage: Default;
     /// A source reader borrowing the worker and consumer for the entire session.
     type Session<'a, Sink: SyntaxVisitServicePort + 'a>: SyntaxSessionServicePort
-        + From<(&'a Self, &'a mut Sink)>
+        + From<(&'a Self, &'a mut Sink, &'a mut Self::Storage)>
     where
         Self: 'a;
     /// File-relative properties this provider can resolve during a visit.
@@ -24,5 +26,10 @@ pub trait SyntaxStreamServicePort: Sized {
     fn expression_prefix<'a>(&self, source: ByteSlice<'a>)
     -> impl Iterator<Item = PrefixByte> + 'a;
     /// Read a fact from the original bytes of one surviving capture.
-    fn fact(&self, source: ByteSlice<'_>, property: SyntaxProperty) -> SyntaxValue;
+    fn fact(
+        &self,
+        storage: &mut Self::Storage,
+        source: ByteSlice<'_>,
+        property: SyntaxProperty,
+    ) -> SyntaxValue;
 }

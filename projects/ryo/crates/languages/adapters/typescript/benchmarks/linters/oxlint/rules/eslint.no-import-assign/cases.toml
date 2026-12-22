@@ -188,11 +188,13 @@ name = "mutator-on-a-member"
 files = { "case.ts" = "import * as ns from \"n\";\nObject.assign(ns.x, {});\n" }
 expected = []
 
+# Oxlint 1.76.0 suppresses later writes to the same namespace after delete.
 [[cases]]
 name = "after-a-delete"
 files = { "case.ts" = "import * as ns from \"n\";\nns.z = 1;\ndelete ns.y;\nns.w = 1;\nObject.assign(ns, {});\nns = 1;\n" }
-expected = [{ file = "case.ts", start = 25, end = 29 }, { file = "case.ts", start = 42, end = 46 }]
+expected = [{ file = "case.ts", start = 25, end = 29 }, { file = "case.ts", start = 42, end = 46 }, { file = "case.ts", start = 48, end = 52 }, { file = "case.ts", start = 72, end = 74 }, { file = "case.ts", start = 81, end = 83 }]
 
+# Oxlint 1.76.0 suppresses writes after delete only for the same import. Both independent writes count here.
 [[cases]]
 name = "after-a-delete-other-import"
 files = { "case.ts" = "import * as ns from \"n\";\nimport { a } from \"m\";\ndelete ns.y;\na = 1;\n" }

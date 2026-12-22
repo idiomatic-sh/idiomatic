@@ -123,7 +123,11 @@ where
     S: SyntaxOutboundPort + SyntaxReadServicePort<QuietKit, Scratch = ParserScratch<S::Projection>>,
 {
     assert_eq!(
-        adapter.fact(b"name".as_slice().into(), SyntaxProperty::NumericValue),
+        adapter.fact(
+            &mut Default::default(),
+            b"name".as_slice().into(),
+            SyntaxProperty::NumericValue
+        ),
         SyntaxValue::Absent
     );
     let words = adapter.source_words();

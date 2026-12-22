@@ -18,6 +18,7 @@ fn bound_projection() {
     let program = compiler.compile(&[plan]).expect("valid");
     let worker = shared_flow::factory::new(
         shared_flow::concepts::directives::factory::new(Off),
+        shared_flow::concepts::flow_reachability::factory::new(Off),
         &Document,
         &Whole,
         anchor_match::factory::new(

@@ -25,13 +25,12 @@ use ryo_language::walk::concepts::syntax_visit::interface::SyntaxVisitServicePor
 
 use crate::domain::syntax::types::{Dialect, ScriptPath};
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
-use oxc_allocator::{Allocator, AllocatorPool};
-use oxc_ast_visit::Visit as _;
+use oxc_allocator::Allocator;
+use oxc_ast_visit::Visit;
 use oxc_parser::config::RuntimeParserConfig;
 use oxc_parser::{Parser, ParserReturn};
 use oxc_semantic::SemanticBuilder;
 use oxc_span::Span;
-use ryo_language::FileColumns;
 use ryo_language::Instruments;
 use ryo_language::NameText;
 use ryo_language::Offset;
@@ -49,14 +48,24 @@ use ryo_language::connection::errors::WalkError;
 use ryo_language::connection::types::{FieldRequest, FillDemand, WalkRequest};
 use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort as BoundSyntaxServicePort;
 use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort;
+use ryo_language::{ByteSpan, FileColumns};
 use ryo_language::{TreeLookupServicePort as Lookup, author::types::ValidatedSource};
 
+use super::passes::ExpressionKeyServicePort;
+use crate::domain::syntax::types::WrittenDigits;
 use core::mem;
+use oxc_ast::ast::Expression;
+use oxc_span::GetSpan as _;
+use oxc_syntax::number::{BigintBase, NumberBase};
+use ryo_language::Flag;
+use ryo_language::author::concepts::decoded::types::FloatBits;
+/// Integer catalog value.
+type Magnitude = i64;
+/// Source spelling for a captured expression.
+type SourceText = str;
 
 /// The Oxc syntax adapter.
 pub(super) struct SyntaxOxcParserAdapter<I, T, F, R, D, H> {
-    /// Sessions are short-lived, the worker retains the parse arena across files.
-    arena: AllocatorPool,
     /// Selected number formatter shared with the syntax reader.
     decoder: D,
     /// Worker-bound child role classifier.
@@ -81,7 +90,6 @@ impl<I, T, F, R, D, H> SyntaxOxcParserAdapter<I, T, F, R, D, H> {
         lookup: F,
     ) -> Self {
         Self {
-            arena: AllocatorPool::new(1),
             decoder,
             roles: roles.numbered,
             holding: roles.holding,
@@ -363,13 +371,122 @@ fn lexical_demand(source: NameText<'_>) -> TokenDemand {
     TokenDemand::NodesOnly
 }
 
+impl<I, T, F, R, D: Decoded, H> SyntaxOxcParserAdapter<I, T, F, R, D, H> {
+    /// A spelling is decoded only on a miss in the engine's candidate fact cache.
+    fn spelling<'a, Reader>(
+        &self,
+        arena: &'a Allocator,
+        source: ByteSlice<'a>,
+        property: SyntaxProperty,
+    ) -> SyntaxValue
+    where
+        Reader: Visit<'a> + From<&'a str> + ExpressionKeyServicePort,
+    {
+        let Ok(source) = str::from_utf8(source.into()) else {
+            return SyntaxValue::Absent;
+        };
+        let Some(expression) = parse_spelling(arena, source) else {
+            return SyntaxValue::Absent;
+        };
+        if matches!(
+            property,
+            SyntaxProperty::ExpressionKey | SyntaxProperty::ExpressionPure
+        ) {
+            let mut key = Reader::from(source);
+            key.visit_expression(&expression);
+            if property == SyntaxProperty::ExpressionPure {
+                return SyntaxValue::Number(i64::from(key.pure()).into());
+            }
+            return SyntaxValue::Expression(key.finish());
+        }
+        let number = |value: Magnitude| SyntaxValue::Number(value.into());
+        match (expression, property) {
+            (Expression::Identifier(it), SyntaxProperty::StaticName) => {
+                SyntaxValue::Text(it.name.to_string())
+            }
+            (Expression::NumericLiteral(it), SyntaxProperty::StaticName) => {
+                SyntaxValue::Text(it.value.to_string())
+            }
+            (Expression::BigIntLiteral(it), SyntaxProperty::StaticName) => {
+                SyntaxValue::Text(it.value.to_string())
+            }
+            (
+                Expression::BooleanLiteral(_)
+                | Expression::NullLiteral(_)
+                | Expression::RegExpLiteral(_),
+                SyntaxProperty::StaticName,
+            ) => SyntaxValue::Text(source.to_owned()),
+            (Expression::NumericLiteral(it), SyntaxProperty::NumericExact) => {
+                let digits = WrittenDigits::from(NameText::from(source));
+                let exact = Option::<NameText<'_>>::from(&digits).is_some_and(|text| {
+                    self.decoder
+                        .exact_digits(text, FloatBits::from(it.value.to_bits()))
+                        == Flag::Raised
+                });
+                number(i64::from(exact))
+            }
+            (Expression::NumericLiteral(it), SyntaxProperty::NumericRadix) => {
+                number(match it.base {
+                    NumberBase::Decimal | NumberBase::Float => 10,
+                    NumberBase::Binary => 2,
+                    NumberBase::Octal => 8,
+                    NumberBase::Hex => 16,
+                })
+            }
+            (Expression::NumericLiteral(it), SyntaxProperty::NumericValue) => it
+                .value
+                .to_string()
+                .parse::<i64>()
+                .map_or(SyntaxValue::Absent, number),
+            (Expression::NumericLiteral(_), SyntaxProperty::NumericWidth) => number(64),
+            (Expression::BigIntLiteral(it), SyntaxProperty::NumericRadix) => {
+                number(match it.base {
+                    BigintBase::Decimal => 10,
+                    BigintBase::Binary => 2,
+                    BigintBase::Octal => 8,
+                    BigintBase::Hex => 16,
+                })
+            }
+            (Expression::BigIntLiteral(it), SyntaxProperty::NumericValue) => {
+                it.value.parse::<i64>().map_or(SyntaxValue::Absent, number)
+            }
+            (
+                Expression::StringLiteral(it),
+                SyntaxProperty::StringDecoded | SyntaxProperty::StaticName,
+            ) => SyntaxValue::Text(it.value.to_string()),
+            (
+                Expression::TemplateLiteral(it),
+                SyntaxProperty::StringDecoded | SyntaxProperty::StaticName,
+            ) if it.is_no_substitution_template() => it
+                .quasis
+                .first()
+                .and_then(|it| it.value.cooked)
+                .map_or(SyntaxValue::Absent, |value| {
+                    SyntaxValue::Text(value.to_string())
+                }),
+            (Expression::StringLiteral(_), SyntaxProperty::StringEscaped) => {
+                number(i64::from(source.contains('\\')))
+            }
+            (Expression::TemplateLiteral(it), SyntaxProperty::StringEscaped)
+                if it.is_no_substitution_template() =>
+            {
+                number(i64::from(source.contains('\\')))
+            }
+            (_, _) => SyntaxValue::Absent,
+        }
+    }
+}
+/// Release unusually large retained chunks after Oxc has discarded older ones.
+fn reset(arena: &mut Allocator) {
+    arena.reset();
+    if arena.capacity() > ALLOCATOR_RETAIN_BYTES {
+        *arena = Allocator::default();
+    }
+}
+
 /// Clear visit data and cap retained parser allocations.
 fn release(buffers: &mut OxcBuffers) {
-    if buffers.allocator.capacity() > ALLOCATOR_RETAIN_BYTES {
-        buffers.allocator = Allocator::default();
-    } else {
-        buffers.allocator.reset();
-    }
+    reset(&mut buffers.allocator);
     buffers.open.clear();
     buffers.open.shrink_to(ARENA_RETAIN_ITEMS);
     buffers.owners.clear();
@@ -389,15 +506,21 @@ impl<
 > SyntaxOutboundPort for SyntaxOxcParserAdapter<I, T, F, R, D, H>
 {
     type Native<'a, V: SyntaxVisitServicePort + 'a> = NativeSyntaxSessionService<'a, Self, V>;
-    fn fact(&self, source: ByteSlice<'_>, property: SyntaxProperty) -> SyntaxValue {
+    fn fact(
+        &self,
+        storage: &mut OxcBuffers,
+        source: ByteSlice<'_>,
+        property: SyntaxProperty,
+    ) -> SyntaxValue {
         self.instruments.measure_leaf(
             concat!(module_path!(), stringify!(.), stringify!(fact)).into(),
             || {
-                schemas::fact::<<Self as OxcPassSession<I, T, F>>::Expression<'_>>(
-                    &self.arena.get(),
-                    source,
-                    property,
-                )
+                let arena = &mut storage.allocator;
+                let value = self.spelling::<<Self as OxcPassSession<I, T, F>>::Expression<'_>>(
+                    arena, source, property,
+                );
+                reset(arena);
+                value
             },
         )
     }
@@ -480,14 +603,22 @@ impl<I, R, D, Tree: TreeRead> SyntaxOxcWriterReader<'_, '_, I, R, D, Tree> {
 
 /// One native visit on the registered worker.
 pub(super) struct NativeSyntaxSessionService<'a, W, V> {
-    /// Owner of the reusable parse arena.
+    /// Borrowed parser scratch.
+    storage: &'a mut OxcBuffers,
+    /// Worker supplying the bound grammar and instruments.
     worker: &'a W,
     /// Matcher bound for the duration of the source borrow.
     sink: &'a mut V,
 }
-impl<'a, W, V> From<(&'a W, &'a mut V)> for NativeSyntaxSessionService<'a, W, V> {
-    fn from((worker, sink): (&'a W, &'a mut V)) -> Self {
-        Self { worker, sink }
+impl<'a, W, V> From<(&'a W, &'a mut V, &'a mut OxcBuffers)>
+    for NativeSyntaxSessionService<'a, W, V>
+{
+    fn from((worker, sink, storage): (&'a W, &'a mut V, &'a mut OxcBuffers)) -> Self {
+        Self {
+            storage,
+            worker,
+            sink,
+        }
     }
 }
 impl<I: Instruments, T, F, R, D, H: FieldHoldingServicePort, V: SyntaxVisitServicePort>
@@ -509,36 +640,65 @@ impl<I: Instruments, T, F, R, D, H: FieldHoldingServicePort, V: SyntaxVisitServi
         } else {
             dialect.with_jsx(true)
         };
-        // AllocatorGuard resets the worker arena on every exit, including rejection.
-        let arena = self.worker.arena.get();
-        let instruments = &self.worker.instruments;
+        let storage = &mut self.storage.allocator;
+        let result = (|| {
+            let arena = &*storage;
+            let instruments = &self.worker.instruments;
 
-        let tokens = demand == TokenDemand::WithTokens;
-        if tokens && lexical_demand(source.into()) == TokenDemand::NodesOnly {
-            return Err(WalkError::Rejected);
-        }
-        let parsed = instruments.measure_leaf(
-            concat!(module_path!(), stringify!(.), stringify!(parse)).into(),
-            || {
-                Parser::new(&arena, source, dialect)
-                    .with_options(schemas::parse_options())
-                    .with_config(RuntimeParserConfig::new(tokens))
-                    .parse()
-            },
-        );
-        if parsed.panicked || !parsed.diagnostics.is_empty() {
-            return Err(WalkError::Rejected);
-        }
-        let mut reader = <Self as NativeSession>::Reader::from((
-            instruments,
-            &parsed,
-            &*arena,
-            &mut *self.sink,
-            &self.worker.holding,
-        ));
-        reader.stream(demand)?;
-        let comments = reader.sink.requests(&mut facts.requests)?;
-        reader.resolve(facts, comments)?;
-        Ok(SyntaxAcceptance::Accepted)
+            let tokens = demand == TokenDemand::WithTokens;
+            if tokens && lexical_demand(source.into()) == TokenDemand::NodesOnly {
+                return Err(WalkError::Rejected);
+            }
+            let parsed = instruments.measure_leaf(
+                concat!(module_path!(), stringify!(.), stringify!(parse)).into(),
+                || {
+                    Parser::new(arena, source, dialect)
+                        .with_options(schemas::parse_options())
+                        .with_config(RuntimeParserConfig::new(tokens))
+                        .parse()
+                },
+            );
+            if parsed.panicked || !parsed.diagnostics.is_empty() {
+                facts.diagnostics.extend(
+                    parsed
+                        .diagnostics
+                        .iter()
+                        .filter_map(|issue| issue.labels.as_slice().first())
+                        .map(|label| ByteSpan {
+                            start: label.offset().into(),
+                            end: label.offset().saturating_add(label.len()).into(),
+                        }),
+                );
+                return Err(WalkError::Rejected);
+            }
+            let mut reader = <Self as NativeSession>::Reader::from((
+                instruments,
+                &parsed,
+                arena,
+                &mut *self.sink,
+                &self.worker.holding,
+            ));
+            reader.stream(demand)?;
+            let comments = reader.sink.requests(&mut facts.requests)?;
+            reader.resolve(facts, comments)?;
+            Ok(SyntaxAcceptance::Accepted)
+        })();
+        reset(storage);
+        result
     }
+}
+
+/// Parse a complete captured expression.
+fn parse_spelling<'a>(arena: &'a Allocator, source: &'a SourceText) -> Option<Expression<'a>> {
+    [SourceType::tsx(), SourceType::ts()]
+        .into_iter()
+        .find_map(|dialect| {
+            let Ok(expression) = Parser::new(arena, source, dialect)
+                .with_options(schemas::parse_options())
+                .parse_expression()
+            else {
+                return None;
+            };
+            (expression.span().source_text(source) == source).then_some(expression)
+        })
 }

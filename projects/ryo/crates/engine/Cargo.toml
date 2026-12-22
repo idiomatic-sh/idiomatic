@@ -29,8 +29,9 @@ regex-syntax.workspace = true
 rustc-hash.workspace = true
 thiserror.workspace = true
 
-[dev-dependencies]
 idiomatic-sh-ryo-ryoql = { path = "../kernel/ryoql", version = "0.4.0" }
+
+[dev-dependencies]
 bumpalo.workspace = true
 dhat.workspace = true
 divan.workspace = true

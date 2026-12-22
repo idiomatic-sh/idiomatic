@@ -2,16 +2,21 @@
 use crate::structural::{self, Document, Whole};
 use instrumentation::Off;
 use ryo_engine::anchor_match;
+use ryo_engine::pack_compile::schema::Capture as Region;
 use ryo_engine::pack_compile::{
     self,
     interface::PackCompileServicePort as _,
     schema::{AnchorProgram, BoundCandidate},
 };
+use ryo_engine::shared_flow::concepts::flow_reachability::interface::FlowReachabilityServicePort as _;
 use ryo_engine::shared_flow::{self, interface::SharedFlowServicePort as _};
 use ryo_language::connection::errors::WalkError;
+use ryo_language::walk::concepts::syntax_stream::schema::{FileFlow, FlowBlock, FlowEnd};
+use ryo_language::{ByteSpan, Flag};
 use ryo_replay::{
     Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
 };
+use ryo_ryoql::pattern::types::{OccurrenceTest, PathQuery};
 /// One independently selected service replay.
 pub(crate) struct SharedFlowReplay<const COMMENTS: bool, const GUARDS: bool>;
 impl<const COMMENTS: bool, const GUARDS: bool> ReplayCase<RecordingKit>
@@ -56,6 +61,7 @@ impl<const COMMENTS: bool, const GUARDS: bool> ReplayCase<RecordingKit>
         if GUARDS {
             return shared_flow::factory::new(
                 shared_flow::concepts::directives::factory::new(Off),
+                shared_flow::concepts::flow_reachability::factory::new(Off),
                 &Document,
                 &Whole,
                 anchor_match::factory::new(
@@ -65,11 +71,17 @@ impl<const COMMENTS: bool, const GUARDS: bool> ReplayCase<RecordingKit>
                 ),
                 Off,
             )
-            .execute(&state.0, "sample".into(), state.1.as_slice().into());
+            .execute_diagnosed(
+                &state.0,
+                "sample".into(),
+                state.1.as_slice().into(),
+                &mut Vec::new(),
+            );
         }
         if COMMENTS {
             return shared_flow::factory::new(
                 shared_flow::concepts::directives::factory::new(state.2.clone()),
+                shared_flow::concepts::flow_reachability::factory::new(state.2.clone()),
                 &Document,
                 &Whole,
                 anchor_match::factory::new(
@@ -83,6 +95,7 @@ impl<const COMMENTS: bool, const GUARDS: bool> ReplayCase<RecordingKit>
         }
         shared_flow::factory::new(
             shared_flow::concepts::directives::factory::new(Off),
+            shared_flow::concepts::flow_reachability::factory::new(Off),
             &Document,
             &Whole,
             anchor_match::factory::new(
@@ -109,6 +122,74 @@ impl<const COMMENTS: bool, const GUARDS: bool> ReplayCase<RecordingKit>
                 Ok(())
             } else {
                 Err(ReplayError::new("unexpected structural projection"))
+            },
+        );
+    }
+}
+
+/// An implicit exit in a single production without any selected instructions.
+pub(crate) struct ReachabilityReplay;
+impl ReplayCase<RecordingKit> for ReachabilityReplay {
+    const OPERATION: OperationId = OperationId::new("engine.flow_reachability");
+    type Prepared = (FileFlow, Region, RecordingKit);
+    type Expected = u32;
+    type Output<'a> = Result<Vec<ByteSpan>, WalkError>;
+    fn prepare(
+        capture: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let end = u32::try_from(capture.file("source.txt")?.len())
+            .map_err(|error| ReplayError::new(error.to_string()))?;
+        let expected = str::from_utf8(capture.file("expected.txt")?)
+            .map_err(|error| ReplayError::new(error.to_string()))?
+            .parse::<u32>()
+            .map_err(|error| ReplayError::new(error.to_string()))?;
+        let graph = FileFlow {
+            sites: Vec::new(),
+            blocks: vec![FlowBlock {
+                reachable: Flag::Raised,
+                edges: Vec::new(),
+                instructions: Vec::new(),
+                members: Vec::new(),
+                end: FlowEnd::Implicit,
+            }],
+        };
+        Ok(Preparation {
+            prepared: (
+                graph,
+                Region {
+                    slot: 0_usize.into(),
+                    id: 0,
+                    start: 0,
+                    end,
+                },
+                kit,
+            ),
+            expected,
+        })
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        shared_flow::concepts::flow_reachability::factory::new(state.2.clone()).paths(
+            &state.0,
+            0_usize.into(),
+            &PathQuery::Count(OccurrenceTest::Missing, Vec::new()),
+            state.1,
+        )
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        let range = ByteSpan {
+            start: 0_u32.into(),
+            end: (*expected).into(),
+        };
+        checks.check(
+            "projection",
+            if actual == Ok(vec![range]) {
+                Ok(())
+            } else {
+                Err(ReplayError::new("expected an uncovered implicit exit"))
             },
         );
     }

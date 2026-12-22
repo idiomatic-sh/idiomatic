@@ -1,4 +1,2 @@
-import directives from "typescript/oxlint/eslint-directives";
-let found = select n.id as id, n.file as file, n.span as span from "numeric-literal" as n where n."exact-digits" = "false";
-let violations = directives(candidates=found, names="(?:^|,)(?:[^,]*/)?no-loss-of-precision(?:,|$)");
-emit violations subject file key(id);
+match literal { has n: token numeric where n.excludes = "n$" and n.matches = "(?:[0-9a-fA-F_\.]{14}|[eE][+0-9_]{3})" } where n.numeric_exact = 0;
+emit n suppress comments("no-loss-of-precision") from "typescript/oxlint/eslint-directives";

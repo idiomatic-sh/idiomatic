@@ -28,7 +28,7 @@ use suites::anchor_match::AnchorMatchReplay;
 use suites::pack_compile::PackCompileReplay;
 use suites::scan::ScanReplay;
 use suites::screen::ScreenReplay;
-use suites::shared_flow::SharedFlowReplay;
+use suites::shared_flow::{ReachabilityReplay, SharedFlowReplay};
 use suites::{cross_file, scan, screen};
 
 /// Shared `RYOENG01` corpus decoder and synthetic file builder.
@@ -95,6 +95,7 @@ fn replay() -> Result<(), ReplayError> {
     suite.run::<AnchorMatchReplay<false>>(&structural_case)?;
     suite.run::<AnchorMatchReplay<true>>(&structural_case)?;
     suite.run::<SharedFlowReplay<false, false>>(&structural_case)?;
+    suite.run::<ReachabilityReplay>(&structural_case)?;
     let comments = Capture::manifest(
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/structural/comments"),
     );

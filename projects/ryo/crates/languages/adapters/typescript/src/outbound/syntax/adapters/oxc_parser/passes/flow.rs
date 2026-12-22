@@ -1,6 +1,8 @@
 //! Project the live Oxc CFG onto positions assigned during the syntax walk.
-use super::SyntaxOxcPassReader;
+use super::super::{constants as words, schemas};
+use super::{NativeReader, SyntaxOxcPassReader};
 use crate::domain::file_view::types::FlowFacts;
+use crate::domain::packages::constants::EMPTY;
 use oxc_ast::AstKind;
 use oxc_cfg::graph::visit::{Control, DfsEvent, EdgeRef as _};
 use oxc_cfg::graph::{Direction, visit};
@@ -8,7 +10,17 @@ use oxc_cfg::{
     BlockNodeId, ControlFlowGraph, EdgeType, ErrorEdgeKind, EvalConstConditionResult, Instruction,
     InstructionKind, IterationInstructionKind, LabeledInstruction, ReturnInstructionKind,
 };
+use oxc_semantic::AstNode;
+use oxc_semantic::SemanticBuilder;
 use oxc_semantic::{AstNodes, Semantic};
+use oxc_span::GetSpan as _;
+use ryo_language::SyntaxProperty as Property;
+use ryo_language::walk::concepts::syntax_stream::schema::FactRequest;
+use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
+use ryo_language::walk::concepts::syntax_stream::schema::{FileFlow, FlowBlock, FlowEnd, FlowSite};
+use ryo_language::{ByteSpan, connection::errors::WalkError};
+use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
 use ryo_language::Flag;
 use ryo_language::Instruments;
@@ -198,7 +210,7 @@ fn step_kind(kind: InstructionKind) -> Option<FlowStepKind> {
 }
 
 /// The kind of an edge of oxc's graph.
-fn edge_kind(kind: &EdgeType) -> FlowEdgeKind {
+pub(super) fn edge_kind(kind: &EdgeType) -> FlowEdgeKind {
     match kind {
         EdgeType::Normal => FlowEdgeKind::Normal,
         EdgeType::Jump => FlowEdgeKind::Jump,
@@ -271,5 +283,268 @@ impl<I: Instruments, T, L> OxcGraphCollectionServicePort for SyntaxOxcPassReader
             }
         }
         self.instruments.leave(mark, &[]);
+    }
+}
+
+/// Subscription to graph reachability.
+type Requested = bool;
+/// Keep syntax identities and graph edges independent of any path query.
+fn project(semantic: &Semantic<'_>, output: &mut FileFlow) -> Result<(), WalkError> {
+    let cfg = semantic.cfg().ok_or(WalkError::Library)?;
+    let graph = cfg.graph();
+    for index in graph.node_indices() {
+        let block = cfg.basic_block(index);
+        let mut end = FlowEnd::Open;
+        let mut instructions = Vec::new();
+        for instruction in block.instructions() {
+            match instruction.kind {
+                InstructionKind::ImplicitReturn => end = FlowEnd::Implicit,
+                InstructionKind::Return(ReturnInstructionKind::ImplicitUndefined) => {
+                    end = FlowEnd::Empty;
+                }
+                InstructionKind::Return(ReturnInstructionKind::NotImplicitUndefined) => {
+                    end = FlowEnd::Value;
+                }
+                InstructionKind::Throw => end = FlowEnd::Throw,
+                InstructionKind::Condition
+                | InstructionKind::Iteration(_)
+                | InstructionKind::Statement
+                | InstructionKind::Break(_)
+                | InstructionKind::Continue(_)
+                | InstructionKind::Unreachable => {
+                    if end == FlowEnd::Open
+                        && let Some(id) = instruction.node_id
+                    {
+                        instructions.push(id.index().into());
+                    }
+                }
+            }
+        }
+        output.blocks.push(FlowBlock {
+            reachable: if block.is_unreachable() {
+                Flag::Lowered
+            } else {
+                Flag::Raised
+            },
+            edges: graph
+                .edges(index)
+                .map(|edge| (edge_kind(edge.weight()), edge.target().index().into()))
+                .collect(),
+            instructions,
+            end,
+            members: Vec::new(),
+        });
+    }
+    let nodes = semantic.nodes();
+    for node in nodes.iter() {
+        let block = nodes.cfg_id(node.id()).index();
+        let members = &mut output
+            .blocks
+            .get_mut(block)
+            .ok_or(WalkError::Library)?
+            .members;
+        output.sites.push(FlowSite {
+            operator: if let AstKind::LogicalExpression(expr) = node.kind() {
+                expr.operator.as_str()
+            } else if let AstKind::BinaryExpression(expr) = node.kind() {
+                expr.operator.as_str()
+            } else if matches!(node.kind(), AstKind::ComputedMemberExpression(_)) {
+                words::INDEX
+            } else if matches!(node.kind(), AstKind::PrivateFieldExpression(_)) {
+                words::PRIVATE
+            } else {
+                EMPTY
+            },
+            span: ByteSpan {
+                start: node.span().start.into(),
+                end: node.span().end.into(),
+            },
+            kind: schemas::node_kind(node.kind()).map_or(EMPTY, Into::into),
+            parent: nodes.parent_id(node.id()).index().into(),
+            block: block.into(),
+            ordinal: members.len().into(),
+        });
+        members.push(node.id().index().into());
+    }
+    Ok(())
+}
+
+/// Trace only requested reachability, including non-breaking loops.
+fn reachable_blocks(semantic: &Semantic<'_>, reach: Requested) -> Result<Vec<Flag>, WalkError> {
+    if !reach {
+        return Ok(Vec::new());
+    }
+    let cfg = semantic.cfg().ok_or(WalkError::Library)?;
+    let graph = cfg.graph();
+    let nodes = semantic.nodes();
+    let mut pending = vec![nodes.cfg_id(nodes.program().node_id.get())];
+    let mut reached = vec![Flag::Lowered; graph.node_count()];
+    let mut always_taken = BTreeSet::new();
+    for block in graph.node_indices() {
+        // A pre-test loop checks its backedge target. A post-test loop
+        // checks the source, independently of the body instruction count.
+        for edge in graph
+            .edges(block)
+            .filter(|edge| matches!(edge.weight(), EdgeType::Backedge))
+        {
+            let header = edge.target();
+            for condition in [header, block] {
+                let instructions = cfg.basic_block(condition).instructions();
+                let unconditional = condition == header
+                    && instructions.is_empty()
+                    && graph
+                        .edges(header)
+                        .any(|it| matches!(it.weight(), EdgeType::Jump));
+                if unconditional
+                    || instructions.iter().any(|it| {
+                        matches!(it.kind, InstructionKind::Condition)
+                            && it.node_id.is_some_and(|id| {
+                                matches!(nodes.kind(id), AstKind::BooleanLiteral(lit) if lit.value)
+                                    && matches!(
+                                        nodes.parent_kind(id),
+                                        AstKind::DoWhileStatement(_)
+                                            | AstKind::WhileStatement(_)
+                                            | AstKind::ForStatement(_)
+                                    )
+                            })
+                    })
+                {
+                    let _inserted = always_taken.insert(condition);
+                }
+            }
+        }
+        // Function bodies have independent entries, even after a terminating statement.
+        pending.extend(
+            graph
+                .edges(block)
+                .filter(|edge| matches!(edge.weight(), EdgeType::NewFunction))
+                .map(|edge| edge.target()),
+        );
+    }
+    while let Some(block) = pending.pop() {
+        let flag = reached.get_mut(block.index()).ok_or(WalkError::Library)?;
+        if *flag == Flag::Raised || cfg.basic_block(block).is_unreachable() {
+            continue;
+        }
+        *flag = Flag::Raised;
+        for edge in graph.edges(block) {
+            // Exclude only the false branch. A break has its own jump to the successor.
+            if matches!(edge.weight(), EdgeType::Unreachable)
+                || (matches!(edge.weight(), EdgeType::Normal) && always_taken.contains(&block))
+            {
+                continue;
+            }
+            pending.push(edge.target());
+        }
+    }
+    Ok(reached)
+}
+/// Resolve the requested basic block column.
+pub(super) fn answer(
+    semantic: &Semantic<'_>,
+    node: &AstNode<'_>,
+    property: Property,
+    live: &[Flag],
+) -> Option<SyntaxValue> {
+    let block = semantic.nodes().cfg_id(node.id());
+    if property == Property::FlowPath {
+        let Ok(index) = u32::try_from(block.index()) else {
+            return None;
+        };
+        return Some(SyntaxValue::Number(i64::from(index).into()));
+    }
+    if property == Property::FlowReachable {
+        return Some(SyntaxValue::Number(
+            i64::from(*live.get(block.index())? == Flag::Raised).into(),
+        ));
+    }
+    let instructions = semantic.cfg()?.basic_block(block).instructions();
+    if property == Property::FlowImplicitReturn {
+        return Some(SyntaxValue::Number(
+            i64::from(
+                instructions
+                    .iter()
+                    .any(|it| matches!(it.kind, InstructionKind::ImplicitReturn)),
+            )
+            .into(),
+        ));
+    }
+    let exit = instructions.iter().rev().find_map(|it| match it.kind {
+        InstructionKind::ImplicitReturn => Some(words::IMPLICIT_RETURN),
+        InstructionKind::Return(_) => Some(words::RETURN),
+        InstructionKind::Throw => Some(words::THROW),
+        InstructionKind::Break(_) => Some(words::BREAK),
+        InstructionKind::Continue(_) => Some(words::CONTINUE),
+        InstructionKind::Unreachable => Some(words::UNREACHABLE),
+        InstructionKind::Statement | InstructionKind::Condition | InstructionKind::Iteration(_) => {
+            None
+        }
+    });
+    Some(SyntaxValue::Text(
+        exit.unwrap_or(words::FALLTHROUGH).to_owned(),
+    ))
+}
+/// Resolve requests that require binding or control-flow analysis.
+pub(super) trait GraphServicePort {
+    /// Build the shared scope and flow graph only for surviving requests.
+    fn resolve_graph(
+        &self,
+        diagnose: Requested,
+        diagnostics: &mut Vec<ByteSpan>,
+        output: &mut FileFlow,
+        reads: BTreeMap<ByteSpan, Vec<&mut FactRequest>>,
+        cfg: Requested,
+        reach: Requested,
+    ) -> Result<(), WalkError>;
+}
+impl<I: Instruments, V, H> GraphServicePort for NativeReader<'_, '_, I, V, H> {
+    /// Build the shared scope and flow graph only for surviving requests.
+    fn resolve_graph(
+        &self,
+        diagnose: Requested,
+        diagnostics: &mut Vec<ByteSpan>,
+        output: &mut FileFlow,
+        reads: BTreeMap<ByteSpan, Vec<&mut FactRequest>>,
+        cfg: Requested,
+        reach: Requested,
+    ) -> Result<(), WalkError> {
+        let program = &self.parsed.program;
+        let mark = self
+            .instruments
+            .enter(concat!(module_path!(), stringify!(.), stringify!(semantic)).into());
+        let graph = cfg.then(|| {
+            self.instruments
+                .enter(concat!(module_path!(), stringify!(.), stringify!(cfg)).into())
+        });
+        let analysis = SemanticBuilder::new()
+            .with_check_syntax_error(diagnose)
+            .with_build_nodes(true)
+            .with_cfg(cfg)
+            .build(program);
+        diagnostics.extend(
+            analysis
+                .diagnostics
+                .iter()
+                .filter_map(|issue| issue.labels.as_slice().first())
+                .map(|label| ByteSpan {
+                    start: label.offset().into(),
+                    end: label.offset().saturating_add(label.len()).into(),
+                }),
+        );
+        let semantic = analysis.semantic;
+        if let Some(graph) = graph {
+            self.instruments.leave(graph, &[]);
+        }
+        self.instruments.leave(mark, &[]);
+        if reads
+            .values()
+            .flatten()
+            .any(|read| read.property == Property::FlowPath)
+        {
+            project(&semantic, output)?;
+        }
+        let live = reachable_blocks(&semantic, reach)?;
+        self.fill(&semantic, &live, reads);
+        Ok(())
     }
 }

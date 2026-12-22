@@ -59,6 +59,10 @@ pub(super) const NUMERIC_FLOAT: &str = "numeric_float";
 pub(super) const NUMERIC_WIDTH: &str = "numeric_width";
 /// The `string_decoded` terminal.
 pub(super) const STRING_DECODED: &str = "string_decoded";
+/// Static name of a leaf.
+pub(super) const STATIC_NAME: &str = "static_name";
+/// Significant digits represented exactly.
+pub(super) const NUMERIC_EXACT: &str = "numeric_exact";
 /// The `string_raw` terminal.
 pub(super) const STRING_RAW: &str = "string_raw";
 /// The `string_escaped` terminal.
@@ -124,3 +128,19 @@ pub(super) const PATTERN_FLAGS: &str = "pattern_flags";
 pub(super) const PATTERN_CHARACTER: &str = "pattern_character";
 /// Character classes of a pattern with source ranges.
 pub(super) const PATTERN_CLASS: &str = "pattern_class";
+/// Number of stable initializer steps to a target.
+pub(super) const BINDING_DEPTH: &str = "binding_depth";
+/// Number of reads in value position.
+pub(super) const BINDING_VALUE_READS: &str = "binding_value_reads";
+/// File locations of the declarations of a symbol.
+pub(super) const BINDING_DECLARATION: &str = "binding_declaration";
+/// Path query scoped to a control flow region.
+pub(super) const FLOW_PATH: &str = "flow_path";
+/// Adjacent character sequences in a bracket expression.
+pub(super) const PATTERN_SEQUENCE: &str = "pattern_sequence";
+/// Parser diagnostic ranges for a pattern or its flags.
+pub(super) const PATTERN_ISSUE: &str = "pattern_issue";
+/// Backreferences and their relation to the capture.
+pub(super) const PATTERN_REFERENCE: &str = "pattern_reference";
+/// Stable target of an unreassigned declaration.
+pub(super) const BINDING_TARGET: &str = "binding_target";

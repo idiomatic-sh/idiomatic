@@ -553,7 +553,7 @@ where
     let input = "#![warn(x)]\n#[deny(y)] fn one() {}\nfn two() {}";
     let mut annotated = GrammarTrace::default();
     let mut annotations = FileFacts::default();
-    let result = Worker::Session::from((worker, &mut annotated))
+    let result = Worker::Session::from((worker, &mut annotated, &mut Default::default()))
         .visit(
             "sample".into(),
             input.as_bytes().into(),
@@ -579,7 +579,7 @@ where
         "\u{feff}fn f(){ for x in 0..3 { let _ = x.1.0; } }",
     ] {
         let mut trace = GrammarTrace::default();
-        let acceptance = Worker::Session::from((worker, &mut trace))
+        let acceptance = Worker::Session::from((worker, &mut trace, &mut Default::default()))
             .visit(
                 "sample".into(),
                 source.as_bytes().into(),
@@ -590,7 +590,7 @@ where
         assert_eq!(acceptance, ryo_language::SyntaxAcceptance::Accepted);
         assert_eq!(trace.stack.len(), 0);
         let mut full = GrammarTrace::default();
-        let status = Worker::Session::from((worker, &mut full))
+        let status = Worker::Session::from((worker, &mut full, &mut Default::default()))
             .visit(
                 "sample".into(),
                 source.as_bytes().into(),
@@ -648,7 +648,7 @@ where
         ..GrammarTrace::default()
     };
     let mut facts = FileFacts::default();
-    let result = W::Session::from((worker, &mut trace))
+    let result = W::Session::from((worker, &mut trace, &mut Default::default()))
         .visit(
             "sample".into(),
             input.as_bytes().into(),

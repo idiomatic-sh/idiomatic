@@ -68,6 +68,8 @@ pub(super) const FROM_LINE: Terminal = Terminal("from_line");
 pub(super) const THROUGH_LINE: Terminal = Terminal("through_line");
 /// The open interval between captures.
 pub(super) const GAP: Terminal = Terminal("gap");
+/// Identify the diagnostic by a separate witness.
+pub(super) const KEYED: Terminal = Terminal("keyed");
 /// Comparison operators with compound spellings before their prefixes.
 pub(super) const COMPARISONS: &[Terminal] = &[
     Terminal("!="),
@@ -113,3 +115,17 @@ pub(super) const LINE_HEAD: Terminal = Terminal("line_head");
 pub(super) const YES: Terminal = Terminal("true");
 /// Raw comment policy.
 pub(super) const COMMENTS: &str = "comments";
+/// The `void` path predicate.
+pub(super) const VOID: Terminal = Terminal("void");
+/// The `missing` path predicate.
+pub(super) const MISSING: Terminal = Terminal("missing");
+/// The `repeated` path predicate.
+pub(super) const REPEATED: Terminal = Terminal("repeated");
+/// The `present` path predicate.
+pub(super) const PRESENT: Terminal = Terminal("present");
+/// The `absent` path predicate.
+pub(super) const ABSENT: Terminal = Terminal("absent");
+/// Control flow predicate.
+pub(super) const FLOW_PATH: Terminal = Terminal("flow_path");
+/// Set difference over projected spans.
+pub(super) const EXCLUDE: Terminal = Terminal("exclude");

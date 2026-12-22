@@ -130,6 +130,7 @@ fn scalar<'lhs>(
     let read = |index: Count| bindings.get(usize::from(index));
     match expr {
         MatchValue::Bytes(text) => Some(GuardValue::Bytes(text.as_ref().as_bytes().into())),
+        MatchValue::Path(_) => None,
         MatchValue::Number(value) => Some(GuardValue::Number(i64::from(*value))),
         MatchValue::Read(index, field) => property(*read(*index)?, *field, source, file, values),
         MatchValue::Between(lhs, rhs) => Some(GuardValue::Bytes(

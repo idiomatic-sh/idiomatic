@@ -5,12 +5,32 @@ use rustc_hash::FxHashMap;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::ScopedAnnotation;
-use ryo_language::walk::concepts::syntax_stream::schema::{FactValue, FileFacts};
+use ryo_language::walk::concepts::syntax_stream::schema::{FactValue, FileFacts, FileFlow};
 use ryo_language::walk::concepts::syntax_stream::schema::{
     FloatPrecision, LiteralKey, RawComment, SyntaxValue,
 };
 use ryo_language::{ByteSpan, SyntaxProperty};
 use ryo_table::table::types::Count;
+use std::cell::OnceCell;
+use std::collections::{BTreeMap, BTreeSet};
+/// An output identity scoped to a rule.
+type OutputKey = (usize, u32);
+/// Byte bounds of a projected match.
+type OutputRange = (u32, u32);
+/// Per-file projection and policy state.
+#[derive(Default)]
+pub(super) struct Projections<F> {
+    /// Accepted rows.
+    pub(super) published: Vec<BoundCandidate>,
+    /// Rows awaiting comment suppression.
+    pub(super) governed: Vec<Governed>,
+    /// Exclusions for the same witness and range.
+    pub(super) excluded: BTreeSet<(OutputKey, OutputRange)>,
+    /// First projected range per witness.
+    pub(super) earliest: BTreeMap<OutputKey, OutputRange>,
+    /// Policy metadata initialized on first use.
+    pub(super) policy: OnceCell<F>,
+}
 
 /// Size of an owned property.
 type CatalogSize = usize;
@@ -90,7 +110,9 @@ pub(super) struct WindowMaximum<'a> {
 /// Facts depend exclusively on a property and its captured bytes. All returned
 /// spans are relative, so identical spellings can share the provider result.
 #[derive(Default)]
-pub(super) struct SpellingCatalog {
+pub(super) struct SpellingCatalog<S> {
+    /// Provider scratch reused between files and spelling reads.
+    pub(super) storage: S,
     /// Owned keys never retain the input file.
     pub(super) entries: FxHashMap<SyntaxProperty, FxHashMap<Box<SourceBytes>, SyntaxValue>>,
     /// Bytes accounted for by the keys and values of this generation.
@@ -99,6 +121,8 @@ pub(super) struct SpellingCatalog {
 
 /// Line starts are indexed at most once on the first coordinate read.
 pub(super) struct FileLocations<'a> {
+    /// Shared control flow positions.
+    pub(super) graph: FileFlow,
     /// Scopes recorded during the grammar visit.
     pub(super) annotations: Vec<ScopedAnnotation>,
     /// Comment offsets borrowed from this parse.
@@ -110,7 +134,7 @@ pub(super) struct FileLocations<'a> {
 }
 
 /// Scratch and source for one candidate guard.
-pub(super) struct GuardEvaluation<'a, 's> {
+pub(super) struct GuardEvaluation<'a, 's, S> {
     /// Subscriber.
     pub(super) flow: &'a CandidateFlow,
     /// Source bytes.
@@ -118,7 +142,7 @@ pub(super) struct GuardEvaluation<'a, 's> {
     /// File indices.
     pub(super) locations: &'a FileLocations<'s>,
     /// Worker-local spelling store.
-    pub(super) catalog: &'a mut SpellingCatalog,
+    pub(super) catalog: &'a mut SpellingCatalog<S>,
     /// Expansion queue.
     pub(super) pending: &'a mut Vec<PendingRow>,
     /// The original row's known values.
@@ -136,6 +160,7 @@ impl<'a> TryFrom<(FileCoordinates<'a>, FileFacts)> for FileLocations<'a> {
             let _previous = answers.insert((request.span, request.property), value);
         }
         Ok(Self {
+            graph: facts.flow,
             annotations: facts.annotations,
             comments: facts.comments,
             answers,

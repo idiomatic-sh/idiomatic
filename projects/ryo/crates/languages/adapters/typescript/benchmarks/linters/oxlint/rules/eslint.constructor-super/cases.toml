@@ -383,10 +383,11 @@ name = "oxlint-fail-33"
 files = { "case.ts" = "class A extends B { constructor() { switch (a) { case 0: super(); default: super(); } } }" }
 expected = [{ file = "case.ts", start = 75, end = 82 }]
 
+# Oxlint 1.76.0 misses the repeat when the while condition stays true after the first call.
 [[cases]]
 name = "oxlint-fail-34"
 files = { "case.ts" = "class A extends B { constructor(a) { while (a) super(); } }" }
-expected = [{ file = "case.ts", start = 20, end = 57 }]
+expected = [{ file = "case.ts", start = 20, end = 57 }, { file = "case.ts", start = 47, end = 54 }]
 
 [[cases]]
 name = "oxlint-fail-35"
@@ -408,30 +409,34 @@ name = "oxlint-fail-38"
 files = { "case.ts" = "class C extends D {\n\n                            constructor() {\n                                for (let i = 1;;i++) {\n                                    if (bar) {\n                                        break;\n                                    }\n                                }\n                            }\n\n                        }" }
 expected = [{ file = "case.ts", start = 49, end = 315 }]
 
+# Oxlint 1.76.0 reports a missing call even though do-while enters once and can repeat.
 [[cases]]
 name = "oxlint-fail-39"
 files = { "case.ts" = "class C extends D {\n\n                            constructor() {\n                                do {\n                                    super();\n                                } while (foo);\n                            }\n\n                        }" }
-expected = [{ file = "case.ts", start = 49, end = 223 }]
+expected = [{ file = "case.ts", start = 138, end = 145 }]
 
 [[cases]]
 name = "oxlint-fail-40"
 files = { "case.ts" = "class C extends D {\n\n                            constructor() {\n                                while (foo) {\n                                    if (bar) {\n                                        super();\n                                        break;\n                                    }\n                                }\n                            }\n\n                        }" }
 expected = [{ file = "case.ts", start = 49, end = 355 }]
 
+# Oxlint 1.76.0 misses the repeat when both the loop and the inner guard stay true.
 [[cases]]
 name = "oxlint-fail-41"
 files = { "case.ts" = "class A extends B {\n            constructor() {\n                while (condition) {\n                    if (x) { super(); }\n                }\n            }\n        }" }
-expected = [{ file = "case.ts", start = 32, end = 155 }]
+expected = [{ file = "case.ts", start = 32, end = 155 }, { file = "case.ts", start = 113, end = 120 }]
 
+# Oxlint 1.76.0 drops the backedge at the guarded call in the value-insensitive loop graph.
 [[cases]]
 name = "oxlint-fail-42"
 files = { "case.ts" = "class A extends B {\n            constructor() {\n                for (let i = 0; i < 10; i++) {\n                    if (i === 5) { super(); }\n                }\n            }\n        }" }
-expected = [{ file = "case.ts", start = 32, end = 172 }]
+expected = [{ file = "case.ts", start = 32, end = 172 }, { file = "case.ts", start = 130, end = 137 }]
 
+# Oxlint 1.76.0 loses the repeat path when the inner guard succeeds on successive do-while visits.
 [[cases]]
 name = "oxlint-fail-43"
 files = { "case.ts" = "class A extends B {\n            constructor() {\n                do {\n                    if (x) { super(); }\n                } while (condition);\n            }\n        }" }
-expected = [{ file = "case.ts", start = 32, end = 159 }]
+expected = [{ file = "case.ts", start = 32, end = 159 }, { file = "case.ts", start = 98, end = 105 }]
 
 [[cases]]
 name = "super-in-branch"
@@ -558,35 +563,40 @@ name = "sequence-ends-invalid"
 files = { "case.ts" = "class A extends (B, 5) { constructor() { super(); } }\n" }
 expected = [{ file = "case.ts", start = 41, end = 48 }]
 
+# Oxlint 1.76.0 drops the catch call before finally and misses both repeats in the cleanup.
 [[cases]]
 name = "all-paths-exit-before-super"
 files = { "case.ts" = "class A extends B { constructor() { try { throw e; } catch (e) { super(); } finally { super(); super(); } } }\n" }
-expected = [{ file = "case.ts", start = 20, end = 107 }]
+expected = [{ file = "case.ts", start = 86, end = 93 }, { file = "case.ts", start = 95, end = 102 }]
 
+# Oxlint 1.76.0 misses the first call on re-entry after the second call in the loop body.
 [[cases]]
 name = "loop-with-two-calls"
 files = { "case.ts" = "class A extends B { constructor() { for (;;) { super(); super(); } } }\n" }
-expected = [{ file = "case.ts", start = 20, end = 68 }, { file = "case.ts", start = 56, end = 63 }]
+expected = [{ file = "case.ts", start = 20, end = 68 }, { file = "case.ts", start = 47, end = 54 }, { file = "case.ts", start = 56, end = 63 }]
 
+# Oxlint 1.76.0 reports a missing call despite the mandatory first test in the do-while body.
 [[cases]]
 name = "loop-grows-from-never"
 files = { "case.ts" = "class A extends B { constructor() { do { if (super()) {} } while (x); } }\n" }
-expected = [{ file = "case.ts", start = 20, end = 71 }]
+expected = [{ file = "case.ts", start = 45, end = 52 }]
 
 [[cases]]
 name = "loop-grows-from-once"
 files = { "case.ts" = "class A extends B { constructor() { if (x) { throw e; } else { x ? super() : y(); } while (x) { for (const a of b) { if (super()) {} } } } }\n" }
 expected = [{ file = "case.ts", start = 20, end = 138 }, { file = "case.ts", start = 121, end = 128 }]
 
+# Oxlint 1.76.0 misses the inner condition's repeat on the for backedge before finally.
 [[cases]]
 name = "loop-grows-from-mixed"
 files = { "case.ts" = "class A extends B { constructor() { try { for (let i = 0; i < n; i++) { if (y) { do { throw e; } while (x); break; } if (x) { if (super()) {} } } } catch (e) { try { l: { x(); break l; {} } } finally { if (x) { return a; } else { return a; } } } finally { while (true) { l: { super(); break l; x(); } } } } }\n" }
-expected = [{ file = "case.ts", start = 20, end = 306 }, { file = "case.ts", start = 276, end = 283 }]
+expected = [{ file = "case.ts", start = 20, end = 306 }, { file = "case.ts", start = 130, end = 137 }, { file = "case.ts", start = 276, end = 283 }]
 
+# Oxlint 1.76.0 overlooks the missing call when x is true and only y() executes.
 [[cases]]
 name = "ternary-alternate"
 files = { "case.ts" = "class A extends B { constructor() { x ? y() : super(); } }\n" }
-expected = []
+expected = [{ file = "case.ts", start = 20, end = 56 }]
 
 [[cases]]
 name = "conjunction-of-calls"
@@ -603,15 +613,17 @@ name = "directive"
 files = { "case.ts" = "class A extends B {\n  // eslint-disable-next-line constructor-super\n  constructor() {}\n}\n" }
 expected = []
 
+# Oxlint 1.76.0's FIFO worklist loses the empty then branch when the else branch repeats.
 [[cases]]
 name = "worklist-order-rand-11-209"
 files = { "case.ts" = "class A extends B { constructor() { if (x) { {} } else { super(); super(); } } }\n" }
-expected = [{ file = "case.ts", start = 66, end = 73 }]
+expected = [{ file = "case.ts", start = 20, end = 78 }, { file = "case.ts", start = 66, end = 73 }]
 
+# Oxlint 1.76.0's FIFO worklist drops the bare return reached when the first call throws.
 [[cases]]
 name = "worklist-order-rand-23-435"
 files = { "case.ts" = "class A extends B { constructor() { try { super() || super(); } catch (e) { return; } if (x) { (x && super()); } } }\n" }
-expected = [{ file = "case.ts", start = 53, end = 60 }]
+expected = [{ file = "case.ts", start = 20, end = 114 }, { file = "case.ts", start = 53, end = 60 }]
 
 [[cases]]
 name = "worklist-order-rand-11-273"
@@ -623,90 +635,105 @@ name = "worklist-order-rand-11-147"
 files = { "case.ts" = "class A extends B { constructor() { try { try { l: { super() || super(); break l; return; } } finally { while (true) { (x && super()); } } } finally { do { try { {} } catch (e) { {} } finally { x(); } } while (x); } throw e; super(); super(); } }\n" }
 expected = [{ file = "case.ts", start = 64, end = 71 }]
 
+# Oxlint 1.76.0's FIFO worklist loses the zero-count edge into finally when processing the catch condition.
 [[cases]]
 name = "worklist-order-rand-11-247"
 files = { "case.ts" = "class A extends B { constructor() { try { super() || super(); } catch (e) { if (super()) {} } finally { x || super(); } } }\n" }
-expected = [{ file = "case.ts", start = 53, end = 60 }, { file = "case.ts", start = 80, end = 87 }]
+expected = [{ file = "case.ts", start = 20, end = 121 }, { file = "case.ts", start = 53, end = 60 }, { file = "case.ts", start = 80, end = 87 }]
 
+# Oxlint 1.76.0's FIFO worklist visits the switch after break and loses the path through catch that skips both ternaries.
 [[cases]]
 name = "worklist-order-rand-11-294"
 files = { "case.ts" = "class A extends B { constructor() { l: { try { { super() || super(); x ? super() : y(); super() || super(); } } catch (e) { for (let i = 0; i < n; i++) { if (y) { x ? super() : y(); break; } throw e; } } break l; switch (x) { case 1: try { {} } catch (e) { super(); } finally { x ? super() : y(); } case 2: if (x) { return a; } break; default: while (x) { super(); } } } while (x) { x ? super() : y(); } } }\n" }
-expected = [{ file = "case.ts", start = 60, end = 67 }, { file = "case.ts", start = 73, end = 80 }, { file = "case.ts", start = 88, end = 95 }, { file = "case.ts", start = 99, end = 106 }, { file = "case.ts", start = 167, end = 174 }, { file = "case.ts", start = 257, end = 264 }, { file = "case.ts", start = 282, end = 289 }, { file = "case.ts", start = 356, end = 363 }, { file = "case.ts", start = 387, end = 394 }]
+expected = [{ file = "case.ts", start = 20, end = 405 }, { file = "case.ts", start = 60, end = 67 }, { file = "case.ts", start = 73, end = 80 }, { file = "case.ts", start = 88, end = 95 }, { file = "case.ts", start = 99, end = 106 }, { file = "case.ts", start = 167, end = 174 }, { file = "case.ts", start = 387, end = 394 }]
 
+# Oxlint 1.76.0's FIFO worklist drops the zero-count exit edge of the catch loop in the flow graph.
 [[cases]]
 name = "worklist-order-rand-11-375"
 files = { "case.ts" = "class A extends B { constructor() { try { l: { super() || super(); break l; super(); } } catch (e) { for (;;) { {} } } } }\n" }
-expected = [{ file = "case.ts", start = 58, end = 65 }]
+expected = [{ file = "case.ts", start = 20, end = 120 }, { file = "case.ts", start = 58, end = 65 }]
 
+# Oxlint 1.76.0's FIFO worklist loses the short-circuit path through the then branch before the loops.
 [[cases]]
 name = "worklist-order-rand-11-396"
 files = { "case.ts" = "class A extends B { constructor() { if (x) { x || super(); } else { super() || super(); } for (const a of b) { while (x) { while (x) { x(); } } } } }\n" }
-expected = [{ file = "case.ts", start = 79, end = 86 }]
+expected = [{ file = "case.ts", start = 20, end = 147 }, { file = "case.ts", start = 79, end = 86 }]
 
+# Oxlint 1.76.0's FIFO worklist loses the catch path that skips the finalizer call and the conditional loop.
 [[cases]]
 name = "worklist-order-rand-23-15"
 files = { "case.ts" = "class A extends B { constructor() { try { super(); super(); } catch (e) { x(); } finally { x || super(); } if (x) { for (;;) { switch (x) { case 1: (x && super()); case 2: super(); break; default: super(); } } } } }\n" }
-expected = [{ file = "case.ts", start = 51, end = 58 }, { file = "case.ts", start = 172, end = 179 }, { file = "case.ts", start = 197, end = 204 }]
+expected = [{ file = "case.ts", start = 20, end = 213 }, { file = "case.ts", start = 51, end = 58 }, { file = "case.ts", start = 172, end = 179 }, { file = "case.ts", start = 197, end = 204 }]
 
 [[cases]]
 name = "worklist-order-rand-23-29"
 files = { "case.ts" = "class A extends B { constructor() { switch (x) { case 1: super(); case 2: x ? super() : y(); break; default: x || super(); } try { super() || super(); } catch (e) { return a; } finally { super(); super(); } } }\n" }
 expected = [{ file = "case.ts", start = 78, end = 85 }, { file = "case.ts", start = 131, end = 138 }, { file = "case.ts", start = 142, end = 149 }, { file = "case.ts", start = 187, end = 194 }, { file = "case.ts", start = 196, end = 203 }]
 
+# Oxlint 1.76.0's FIFO worklist drops the path where the finalizer call throws and the catch loop is skipped.
 [[cases]]
 name = "worklist-order-rand-23-148"
 files = { "case.ts" = "class A extends B { constructor() { try { try { x ? super() : y(); } finally { super(); } } catch (e) { while (x) { x || super(); } } } }\n" }
-expected = [{ file = "case.ts", start = 79, end = 86 }]
+expected = [{ file = "case.ts", start = 20, end = 135 }, { file = "case.ts", start = 79, end = 86 }]
 
+# Oxlint 1.76.0's FIFO worklist loses the short-circuit edge when joining the branch with two calls.
 [[cases]]
 name = "worklist-order-rand-23-169"
 files = { "case.ts" = "class A extends B { constructor() { if (x) { (x && super()); } else { super(); super(); } } }\n" }
-expected = [{ file = "case.ts", start = 79, end = 86 }]
+expected = [{ file = "case.ts", start = 20, end = 91 }, { file = "case.ts", start = 79, end = 86 }]
 
+# Oxlint 1.76.0's FIFO worklist merges mutually exclusive branches and reaches calls after return while missing a bare return.
 [[cases]]
 name = "worklist-order-rand-23-210"
 files = { "case.ts" = "class A extends B { constructor() { if (x) { switch (x) { case 1: x(); case 2: x(); break; default: super(); super(); } } else { if (x) { super(); super(); } else { if (super()) {} } } try { return; } catch (e) { x(); } try { return; } finally { return a; } switch (x) { case 1: return a; case 2: (x && super()); break; default: super(); super(); } } }\n" }
-expected = [{ file = "case.ts", start = 109, end = 116 }, { file = "case.ts", start = 138, end = 145 }, { file = "case.ts", start = 147, end = 154 }, { file = "case.ts", start = 169, end = 176 }, { file = "case.ts", start = 329, end = 336 }, { file = "case.ts", start = 338, end = 345 }]
+expected = [{ file = "case.ts", start = 20, end = 350 }, { file = "case.ts", start = 109, end = 116 }, { file = "case.ts", start = 147, end = 154 }]
 
+# Oxlint 1.76.0's FIFO worklist loses the exception path that skips the conditional calls in catch and finally.
 [[cases]]
 name = "worklist-order-rand-23-238"
 files = { "case.ts" = "class A extends B { constructor() { switch (x) { case 1: {} case 2: (x && super()); break; default: x(); } try { try { super(); super(); } catch (e) { (x && super()); } } finally { if (x) { (x && super()); } else { x ? super() : y(); } } } }\n" }
-expected = [{ file = "case.ts", start = 128, end = 135 }, { file = "case.ts", start = 219, end = 226 }]
+expected = [{ file = "case.ts", start = 20, end = 239 }, { file = "case.ts", start = 128, end = 135 }, { file = "case.ts", start = 219, end = 226 }]
 
+# Oxlint 1.76.0's FIFO worklist visits the loop after an unconditional finally return and misses its empty return path.
 [[cases]]
 name = "worklist-order-rand-23-287"
 files = { "case.ts" = "class A extends B { constructor() { l: { try { super() || super(); } catch (e) { return a; } finally { return; } break l; while (true) { {} } } for (let i = 0; i < n; i++) { if (y) { super(); super(); break; } return; } } }\n" }
-expected = [{ file = "case.ts", start = 58, end = 65 }, { file = "case.ts", start = 183, end = 190 }, { file = "case.ts", start = 192, end = 199 }]
+expected = [{ file = "case.ts", start = 20, end = 221 }, { file = "case.ts", start = 58, end = 65 }]
 
+# Oxlint 1.76.0's FIFO worklist loses the zero-call path through the final conditional after the loop.
 [[cases]]
 name = "worklist-order-rand-23-542"
 files = { "case.ts" = "class A extends B { constructor() { try { for (let i = 0; i < n; i++) { if (y) { { throw e; super(); super(); super(); } break; } for (;;) { throw e; } } } catch (e) { if (x) { if (x) { x ? super() : y(); } else { return a; } } } l: { if (x) { super(); super(); } else { (x && super()); } break l; do { return; } while (x); } } }\n" }
-expected = [{ file = "case.ts", start = 244, end = 251 }, { file = "case.ts", start = 253, end = 260 }]
+expected = [{ file = "case.ts", start = 20, end = 327 }, { file = "case.ts", start = 244, end = 251 }, { file = "case.ts", start = 253, end = 260 }]
 
+# Oxlint 1.76.0's FIFO worklist loses the empty catch path that bypasses the conditional loop.
 [[cases]]
 name = "worklist-order-rand-23-564"
 files = { "case.ts" = "class A extends B { constructor() { try { super() || super(); } catch (e) { {} } if (x) { while (true) { try { if (super()) {} } catch (e) { return a; } } } else { if (x) { l: { x(); break l; return; } } } } }\n" }
-expected = [{ file = "case.ts", start = 53, end = 60 }, { file = "case.ts", start = 115, end = 122 }]
+expected = [{ file = "case.ts", start = 20, end = 207 }, { file = "case.ts", start = 53, end = 60 }, { file = "case.ts", start = 115, end = 122 }]
 
+# Oxlint 1.76.0's FIFO worklist loses the switch path that breaks without calling when the default branch repeats.
 [[cases]]
 name = "worklist-order-rand-23-582"
 files = { "case.ts" = "class A extends B { constructor() { switch (x) { case 1: x(); case 2: (x && super()); break; default: super(); super(); } } }\n" }
-expected = [{ file = "case.ts", start = 111, end = 118 }]
+expected = [{ file = "case.ts", start = 20, end = 123 }, { file = "case.ts", start = 111, end = 118 }]
 
+# Oxlint 1.76.0 only reports zero iterations and misses the repeat on the while backedge.
 [[cases]]
 name = "lr-cs-loop-while"
 files = { "case.ts" = "class A extends B { constructor() { while (x) { super(); } } }" }
-expected = [{ file = "case.ts", start = 20, end = 60 }]
+expected = [{ file = "case.ts", start = 20, end = 60 }, { file = "case.ts", start = 48, end = 55 }]
 
 [[cases]]
 name = "lr-cs-loop-for-break"
 files = { "case.ts" = "class A extends B { constructor() { for (;;) { super(); break; } } }" }
 expected = [{ file = "case.ts", start = 20, end = 66 }]
 
+# Oxlint 1.76.0 reports a missing call although do-while runs at least once and can repeat.
 [[cases]]
 name = "lr-cs-loop-dowhile"
 files = { "case.ts" = "class A extends B { constructor() { do { super(); } while (x); } }" }
-expected = [{ file = "case.ts", start = 20, end = 64 }]
+expected = [{ file = "case.ts", start = 41, end = 48 }]
 
 [[cases]]
 name = "lr-cs-loop-dowhile-break"
@@ -813,15 +840,17 @@ name = "lr-cs-while-true"
 files = { "case.ts" = "class A extends B { constructor() { while (true) { if (x) { super(); break; } } } }" }
 expected = [{ file = "case.ts", start = 20, end = 81 }]
 
+# Oxlint 1.76.0 misses the guarded backedge in the value-insensitive for-loop graph.
 [[cases]]
 name = "lr-cs-loop-cond-super"
 files = { "case.ts" = "class A extends B { constructor() { for (let i = 0; i < 2; i++) { if (i) super(); } } }" }
-expected = [{ file = "case.ts", start = 20, end = 85 }]
+expected = [{ file = "case.ts", start = 20, end = 85 }, { file = "case.ts", start = 73, end = 80 }]
 
+# Oxlint 1.76.0 misses the repeat when either loop revisits the inner body.
 [[cases]]
 name = "lr-cs-nested-loops"
 files = { "case.ts" = "class A extends B { constructor() { while (a) { while (b) { super(); } } } }" }
-expected = [{ file = "case.ts", start = 20, end = 74 }]
+expected = [{ file = "case.ts", start = 20, end = 74 }, { file = "case.ts", start = 60, end = 67 }]
 
 [[cases]]
 name = "lr-cs-try-catch-super"
@@ -853,10 +882,11 @@ name = "lr-cs-labeled-block-loop"
 files = { "case.ts" = "class A extends B { constructor() { l: while (x) { if (y) { super(); break l; } } } }" }
 expected = [{ file = "case.ts", start = 20, end = 83 }]
 
+# Oxlint 1.76.0 accounts for an empty iterable but misses a repeat on the second element.
 [[cases]]
 name = "lr-cs-for-of"
 files = { "case.ts" = "class A extends B { constructor() { for (const a of b) { super(); } } }" }
-expected = [{ file = "case.ts", start = 20, end = 69 }]
+expected = [{ file = "case.ts", start = 20, end = 69 }, { file = "case.ts", start = 57, end = 64 }]
 
 [[cases]]
 name = "lr-cs-for-in-return"
@@ -883,10 +913,11 @@ name = "lr-tb-arrow-super"
 files = { "case.ts" = "class A extends B { constructor() { const f = () => super.x; super(); } }" }
 expected = []
 
+# Oxlint 1.76.0 misses the backedge to the call after the assignment in the while body.
 [[cases]]
 name = "lr-tb-loop"
 files = { "case.ts" = "class A extends B { constructor() { while (x) { this.a = 1; super(); } } }" }
-expected = [{ file = "case.ts", start = 20, end = 72 }]
+expected = [{ file = "case.ts", start = 20, end = 72 }, { file = "case.ts", start = 60, end = 67 }]
 
 [[cases]]
 name = "lr-tb-loop2"
@@ -953,10 +984,11 @@ name = "lr-tb-logical"
 files = { "case.ts" = "class A extends B { constructor() { x || super(); this.a = 1; } }" }
 expected = [{ file = "case.ts", start = 20, end = 63 }]
 
+# Oxlint 1.76.0 reports a missing call even though the call precedes the first test and can repeat.
 [[cases]]
 name = "lr-tb-dowhile"
 files = { "case.ts" = "class A extends B { constructor() { do { super(); } while (this.x); } }" }
-expected = [{ file = "case.ts", start = 20, end = 69 }]
+expected = [{ file = "case.ts", start = 41, end = 48 }]
 
 [[cases]]
 name = "lr-nu-if-both-return"

@@ -1,7 +1,7 @@
 //! The types of the `syntax` concept: plain data, public fields and derives, with no constructor
 //! and no inherent impl. A kind of node or token is a node, a token or an extra, named in kebab case; the element table holds its number.
 
-use super::constants::{DOC_OPEN, EMPTY_BLOCK};
+use super::constants::{DOC_OPEN, EMPTY_BLOCK, LEGACY_OCTAL_PREFIX};
 use crate::domain::extras::types::Extra;
 use crate::domain::language::constants::{
     COMMONJS_EXTENSION, DECLARATIONS_END, DECLARATIONS_MARK, EXTENSION, JSX_EXTENSION,
@@ -14,6 +14,7 @@ use crate::domain::tokens::types::Token;
 use ryo_language::Count;
 use ryo_language::Flag;
 use ryo_language::NameText;
+use ryo_language::author::concepts::decoded::constants::WRITTEN_DIGITS_BYTES;
 use ryo_language::author::types::SourcePath;
 use ryo_language::connection::types::Recognition;
 
@@ -281,3 +282,69 @@ impl From<SyntaxFlag<'_>> for Flag {
 #[repr(transparent)]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ScriptStretches(pub Vec<Stretch>);
+
+/// Fixed storage for the decoder input.
+pub(crate) struct DigitBuffer(pub(crate) [u8; WRITTEN_DIGITS_BYTES.0]);
+/// Significant digits and normalized radix prefix shared by both syntax readers.
+pub(crate) struct WrittenDigits {
+    /// Initialized prefix.
+    pub(crate) length: Count,
+    /// Whether the spelling exceeded the decoder capacity.
+    pub(crate) overflow: Flag,
+    /// Fixed storage for the decoder input.
+    pub(crate) digits: DigitBuffer,
+}
+impl From<NameText<'_>> for WrittenDigits {
+    fn from(raw: NameText<'_>) -> Self {
+        let raw = <&str>::from(raw).as_bytes();
+        let (prefix, rest) = match raw {
+            [
+                b'0',
+                prefix @ (b'x' | b'X' | b'o' | b'O' | b'b' | b'B'),
+                rest @ ..,
+            ] => (Some([b'0', prefix.to_ascii_lowercase()]), rest),
+            [b'0', rest @ ..]
+                if !rest.is_empty() && rest.iter().all(|byte| matches!(byte, b'0'..=b'7')) =>
+            {
+                (Some(LEGACY_OCTAL_PREFIX), rest)
+            }
+            decimal => (None, decimal),
+        };
+        let decimal = prefix.is_none();
+        let mut digits = [0_u8; WRITTEN_DIGITS_BYTES.0];
+        let mut length = 0;
+        let significant = rest
+            .iter()
+            .take_while(|byte| !decimal || !matches!(byte, b'e' | b'E'))
+            .filter(|byte| **byte != b'_')
+            .skip_while(|byte| **byte == b'0');
+        for byte in prefix.iter().flatten().chain(significant) {
+            let Some(slot) = digits.get_mut(length) else {
+                return Self {
+                    length: length.into(),
+                    overflow: Flag::Raised,
+                    digits: DigitBuffer(digits),
+                };
+            };
+            *slot = *byte;
+            length += 1;
+        }
+        Self {
+            length: length.into(),
+            overflow: Flag::Lowered,
+            digits: DigitBuffer(digits),
+        }
+    }
+}
+impl<'a> From<&'a WrittenDigits> for Option<NameText<'a>> {
+    fn from(value: &'a WrittenDigits) -> Self {
+        if value.overflow == Flag::Raised {
+            return None;
+        }
+        let bytes = value.digits.0.get(..usize::from(value.length))?;
+        let Ok(raw) = std::str::from_utf8(bytes) else {
+            return None;
+        };
+        Some(raw.into())
+    }
+}
