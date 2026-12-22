@@ -94,7 +94,10 @@ fn intern<'a>(
             StructuralTest::Excludes(word) => forbidden.push(expression(word.as_ref())?),
             StructuralTest::Capture(word) => {
                 let pattern = expression(word.as_ref())?;
-                if pattern.static_captures_len() != Some(2) || projection.is_some() {
+                if pattern.captures_len() != 2
+                    || pattern.static_captures_len() != Some(2)
+                    || projection.is_some()
+                {
                     return Err(ScheduleError::InvalidExpression);
                 }
                 projection = Some(pattern);

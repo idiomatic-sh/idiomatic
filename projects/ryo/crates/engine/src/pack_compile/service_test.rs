@@ -56,6 +56,7 @@ fn invalid_byte_patterns_fail_before_any_visit() {
         r#"n.matches = "[""#,
         r#"n.capture = "abc""#,
         r#"n.capture = "(a)?b""#,
+        r#"n.capture = "(a)|(b)""#,
     ] {
         let plan = lower(&format!("match n: item where {test}; emit n;"));
         assert!(matches!(

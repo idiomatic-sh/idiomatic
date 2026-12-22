@@ -339,18 +339,17 @@ impl<I, F: FieldsServicePort, S> GrammarSyntaxSessionService<'_, I, F, S> {
 
 /// Original input offset or preorder position.
 type Boundary = u32;
-impl<I: Instruments, D, F: FieldsServicePort, S: SyntaxVisitServicePort>
-    GrammarSyntaxSessionService<'_, SyntaxRaApSyntaxAdapter<I, D>, F, S>
-{
+impl<I: Instruments, D> SyntaxRaApSyntaxAdapter<I, D> {
     /// Measure parser work independently of event delivery.
     fn parse_grammar(&self, lexed: &LexedStr<'_>) -> Output {
-        self.parser
-            .instruments
+        self.instruments
             .measure(concat!(module_path!(), stringify!(.grammar)).into(), || {
                 TopEntryPoint::SourceFile.parse(&lexed.to_input(Edition::CURRENT))
             })
     }
+}
 
+impl<I, F: FieldsServicePort, S: SyntaxVisitServicePort> GrammarSyntaxSessionService<'_, I, F, S> {
     /// Keep ordinals independent of token subscriptions.
     fn deliver_token(
         &mut self,
@@ -399,7 +398,7 @@ impl<I: Instruments, D, F: FieldsServicePort, S: SyntaxVisitServicePort> SyntaxS
         let lexed = kit.measure(concat!(module_path!(), stringify!(.lex)).into(), || {
             LexedStr::new(Edition::CURRENT, text)
         });
-        let output = self.parse_grammar(&lexed);
+        let output = self.parser.parse_grammar(&lexed);
         let heads = kit.measure(concat!(module_path!(), stringify!(.headers)).into(), || {
             self.headers(&output)
         })?;

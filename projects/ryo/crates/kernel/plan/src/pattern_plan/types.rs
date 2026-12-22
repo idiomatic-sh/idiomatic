@@ -1,6 +1,7 @@
 //! Typed, file-local shapes with provider positions substituted for words.
 
-use ryo_ryoql::query_tokens::types::{ByteOffset, WordText};
+use ryo_ryoql::pattern::types::PatternError;
+use ryo_ryoql::query_tokens::types::WordText;
 use ryo_table::table::types::Count;
 use ryo_tree::tree_read::types::{FieldCode, KindBits};
 
@@ -8,7 +9,7 @@ use ryo_tree::tree_read::types::{FieldCode, KindBits};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PatternFault {
     /// Malformed source.
-    Syntax(ByteOffset),
+    Syntax(PatternError),
     /// Unknown provider kind.
     Kind(WordText),
     /// Unknown provider field.

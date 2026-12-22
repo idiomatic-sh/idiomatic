@@ -1,6 +1,6 @@
 //! Parse one structural rule.
-use super::types::MatchRule;
-use crate::query_tokens::types::{ByteOffset, QueryView};
+use super::types::{MatchRule, PatternError};
+use crate::query_tokens::types::QueryView;
 
 /// Structural syntax admission.
 pub trait PatternServicePort: Send + Sync {
@@ -8,6 +8,6 @@ pub trait PatternServicePort: Send + Sync {
     ///
     /// # Errors
     ///
-    /// Returns the first unconsumed byte on malformed input.
-    fn parse(&self, source: QueryView<'_>) -> Result<MatchRule, ByteOffset>;
+    /// Returns the offending document and byte offset on malformed input.
+    fn parse(&self, source: QueryView<'_>) -> Result<MatchRule, PatternError>;
 }

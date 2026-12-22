@@ -2,7 +2,8 @@
 use super::interface::PatternServicePort;
 use super::types::PatternLibrary;
 use super::types::{
-    ElementClass, NodeProperty, PatternAxis, PatternHead, Quantifier, WrittenSuppression,
+    ElementClass, NodeProperty, PatternAxis, PatternError, PatternHead, Quantifier,
+    WrittenSuppression,
 };
 use crate::query_tokens;
 use instrumentation::Off;
@@ -63,7 +64,10 @@ fn property_binding_and_terminal_are_checked() {
         "match x: a | ; emit x;",
     ] {
         let fault = parser.parse(source.into()).expect_err("invalid grammar");
-        assert!(usize::from(fault) > 0, "{source}");
+        assert!(
+            matches!(fault, PatternError::Rule(offset) if usize::from(offset) > 0),
+            "{source}"
+        );
     }
 }
 
@@ -71,6 +75,7 @@ fn property_binding_and_terminal_are_checked() {
 fn imported_declarations_are_typed_and_single() {
     let mut library = PatternLibrary::default();
     for (name, text) in [
+        ("broken", "pattern leaf = ;"),
         ("items", "pattern leaf = item;"),
         ("path", "step peel = wrap.inner;"),
         ("extra", "pattern leaf = item; step x = a.b;"),
@@ -86,15 +91,23 @@ fn imported_declarations_are_typed_and_single() {
     let source = "import step peel from path; import pattern leaf from items; match n: root {has through(peel)* @leaf}; emit n;";
     let rule = parser.parse(source.into()).expect("linked definitions");
     assert_eq!((rule.steps.len(), rule.patterns.len()), (1, 1));
-    for bad in [
-        "import step leaf from items;",
-        "import pattern other from items;",
-        "import pattern leaf from extra;",
-        "import pattern leaf from absent;",
+    for (bad, module, expected) in [
+        ("import step leaf from items;", "items", 0_usize),
+        ("import pattern other from items;", "items", 8),
+        ("import pattern leaf from extra;", "extra", 21),
+        ("import pattern leaf from broken;", "broken", 15),
     ] {
         let fault = parser
             .parse(format!("{bad} match n: root; emit n;").as_str().into())
             .expect_err("invalid import");
-        assert!(usize::from(fault) > 0);
+        assert_eq!(
+            fault,
+            PatternError::Module(module.to_owned().into(), expected.into())
+        );
     }
+    let missing = "import pattern leaf from absent";
+    assert_eq!(
+        parser.parse(format!("{missing}; match n: root; emit n;").as_str().into()),
+        Err(PatternError::Rule(missing.len().into()))
+    );
 }
